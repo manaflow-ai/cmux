@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 // timeout: a server that does not start in this long is left out of the chat.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -21,7 +21,8 @@ type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 
 /// A running server. Dropped, its process ends.
 struct Server {
-    stdin: Arc<tokio::sync::Mutex<ChildStdin>>,
+    /// To the task that writes: a cancelled call never leaves half a line in the pipe.
+    out: mpsc::UnboundedSender<Value>,
     /// `None` once the server's output ended: nothing answers any more.
     waiting: Waiting,
     next: AtomicU64,
@@ -112,10 +113,11 @@ async fn open(name: &str, entry: &Value, cwd: &Path, tasks: &Scope) -> Result<Ve
         bail!("it has no pipes");
     };
     let (stdin, stdout) = (ChildStdin::from_std(stdin)?, ChildStdout::from_std(stdout)?);
-    let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
+    let (out, writes) = mpsc::unbounded_channel();
+    tasks.spawn_named("mcp server requests", send_all(stdin, writes));
     let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
     tasks.spawn_named("mcp server answers", {
-        let (stdin, waiting) = (Arc::downgrade(&stdin), waiting.clone());
+        let (out, waiting) = (out.downgrade(), waiting.clone());
         async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -129,8 +131,8 @@ async fn open(name: &str, entry: &Value, cwd: &Path, tasks: &Scope) -> Result<Ve
                     } else {
                         answer["error"] = json!({"code": -32601, "message": "not supported"});
                     }
-                    let Some(stdin) = stdin.upgrade() else { break };
-                    let _ = write(&stdin, &answer).await;
+                    let Some(out) = out.upgrade() else { break };
+                    let _ = out.send(answer);
                 } else if let Some(id) = message["id"].as_u64() {
                     let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
                     if let Some(asker) = waiting.as_mut().and_then(|all| all.remove(&id)) {
@@ -141,14 +143,14 @@ async fn open(name: &str, entry: &Value, cwd: &Path, tasks: &Scope) -> Result<Ve
             waiting.lock().unwrap_or_else(PoisonError::into_inner).take();
         }
     });
-    let server = Arc::new(Server { stdin, waiting, next: AtomicU64::new(1), _child: child });
+    let server = Arc::new(Server { out, waiting, next: AtomicU64::new(1), _child: child });
     let hello = json!({
         "protocolVersion": "2025-06-18",
         "capabilities": {},
         "clientInfo": {"name": "cmux-ollama-agent", "version": env!("CARGO_PKG_VERSION")},
     });
     server.request("initialize", hello).await?;
-    write(&server.stdin, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
+    let _ = server.out.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     let mut tools = Vec::new();
     let mut cursor = Value::Null;
     loop {
@@ -181,10 +183,32 @@ fn called(server: &str, tool: &str) -> String {
     named.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect()
 }
 
-async fn write(stdin: &tokio::sync::Mutex<ChildStdin>, message: &Value) -> Result<()> {
-    let mut stdin = stdin.lock().await;
-    stdin.write_all(format!("{message}\n").as_bytes()).await?;
-    Ok(stdin.flush().await?)
+async fn send_all(mut stdin: ChildStdin, mut writes: mpsc::UnboundedReceiver<Value>) {
+    while let Some(message) = writes.recv().await {
+        let line = format!("{message}\n");
+        if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+            break;
+        }
+    }
+}
+
+/// A request that waits for its answer. Dropped before it came (a cancelled turn), it tells the
+/// server to stop.
+struct Asked<'a> {
+    server: &'a Server,
+    id: u64,
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        let mut waiting = self.server.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        if waiting.as_mut().and_then(|all| all.remove(&self.id)).is_some() {
+            let _ = self.server.out.send(json!({
+                "jsonrpc": "2.0", "method": "notifications/cancelled",
+                "params": {"requestId": self.id, "reason": "The user cancelled"},
+            }));
+        }
+    }
 }
 
 impl Server {
@@ -197,11 +221,10 @@ impl Server {
             .as_mut()
             .ok_or_else(|| anyhow!("the server ended"))?
             .insert(id, asker);
-        write(
-            &self.stdin,
-            &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
-        )
-        .await?;
+        let _asked = Asked { server: self, id };
+        self.out
+            .send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .map_err(|_| anyhow!("the server ended"))?;
         let mut answer = answer.await.map_err(|_| anyhow!("the server ended"))?;
         if let Some(error) = answer.get("error") {
             bail!("{}", error["message"].as_str().unwrap_or("the server refused the call"));

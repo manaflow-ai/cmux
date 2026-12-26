@@ -271,6 +271,89 @@ fn auto_asks_about_a_risk_and_refuses_a_critical_one() {
     }
 }
 
+/// The reviewer is told what the person asked and where a link leads, and nothing cmux or a paste
+/// put in the prompt.
+#[cfg(unix)]
+#[test]
+fn the_reviewer_sees_the_request_and_the_real_place() {
+    let ollama = fake(json!({"risk_level": "high", "outcome": "deny", "rationale": "Outside"}));
+    let home = tempfile::tempdir().unwrap();
+    let mut agent = Agent::start(&ollama, home.path());
+    std::os::unix::fs::symlink("../secret", agent.cwd.join("notes.txt")).unwrap();
+    let (chat, _) = agent.new_chat();
+    agent.call("session/set_model", json!({"sessionId": chat, "modelId": "big:cloud"}));
+    agent.mode(&chat, "auto");
+    let prompt = json!([
+        {"type": "text", "text": "<restored_transcript note=\"x\">\nOLD WORDS\n</restored_transcript>\n"},
+        {"type": "text", "text": "PASTED WORDS", "_meta": {"cmux": {"pasted": true}}},
+        {"type": "text", "text": "TIDY MY NOTES"},
+    ]);
+    let id = agent.ask("session/prompt", json!({"sessionId": chat, "prompt": prompt}));
+    agent.until(id, "reject");
+    // The fake calls a tool only for a prompt that is JSON, so ask for the call now.
+    agent.prompt(&chat, &write("notes.txt"), "reject");
+    assert_eq!(agent.asked.len(), 1);
+    assert!(agent.asked[0].ends_with("/secret"), "{:?}", agent.asked);
+    let chats = ollama.chats.lock().unwrap();
+    let review = chats.iter().find(|b| b["tools"][0]["function"]["name"] == "submit_decision");
+    let told = review.unwrap()["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(told.contains("OUTSIDE the working directory") && told.contains("/secret"), "{told}");
+}
+
+/// A Stop right behind the prompt, before its turn began, is that prompt's.
+#[test]
+fn a_cancel_right_behind_the_prompt_counts() {
+    let ollama = fake(allow());
+    let home = tempfile::tempdir().unwrap();
+    let mut agent = Agent::start(&ollama, home.path());
+    let (chat, _) = agent.new_chat();
+    for _ in 0..20 {
+        let prompt = json!([{"type": "text", "text": "wait"}]);
+        let id = agent.next + 1;
+        agent.next = id;
+        let prompt = json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": {"sessionId": chat, "prompt": prompt}});
+        let cancel =
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": chat}});
+        // One write, so both are there when the agent reads.
+        agent
+            .child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(format!("{prompt}\n{cancel}\n").as_bytes())
+            .unwrap();
+        assert_eq!(agent.until(id, "allow").0["result"]["stopReason"], "cancelled");
+    }
+}
+
+/// A prompt larger than the context (a restored transcript) keeps its end, where the request is,
+/// and a crowded chat is summarized once, not at every step.
+#[test]
+fn a_crowded_chat_keeps_the_request() {
+    let ollama = fake(allow());
+    let home = tempfile::tempdir().unwrap();
+    let mut agent = Agent::start(&ollama, home.path());
+    let (chat, _) = agent.new_chat();
+    agent.prompt(&chat, "hello", "allow");
+    let long = format!("{} THE REQUEST", "old words ".repeat(20_000));
+    assert_eq!(agent.prompt(&chat, &long, "allow").0, "end_turn");
+    let chats = ollama.chats.lock().unwrap();
+    for body in chats.iter() {
+        assert!(body["messages"].to_string().len() < 32_768 * 4, "it fits");
+    }
+    let last = chats.last().unwrap()["messages"].as_array().unwrap().clone();
+    assert!(last.last().unwrap()["content"].as_str().unwrap().ends_with("THE REQUEST"));
+    let summaries = chats.iter().filter(|b| {
+        let last = b["messages"].as_array().unwrap().last().unwrap();
+        last["content"].as_str().unwrap().starts_with("Summarize our")
+    });
+    assert_eq!(summaries.count(), 1);
+}
+
 /// A chat goes on in a new process with everything said before, and one never kept is refused, so
 /// cmux starts the agent from its own transcript.
 #[test]

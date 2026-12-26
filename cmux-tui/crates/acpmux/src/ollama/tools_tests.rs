@@ -1,6 +1,7 @@
 use super::*;
 
 async fn run(name: &str, arguments: Value, cwd: &Path) -> Result<String> {
+    let cwd = &real(cwd)?;
     Call::read(name, &arguments, cwd)?.run(cwd, 4000).await
 }
 
@@ -38,6 +39,57 @@ fn a_path_is_judged_where_it_leads() {
     let cwd = Path::new("/work/project");
     let call = Call::read("read_file", &json!({"path": "src/../../secret"}), cwd).unwrap();
     assert_eq!(call.shown(cwd)["locations"][0]["path"], "/work/secret");
+}
+
+/// A link shows where it leads, also to a file that is not there yet, and one that changes after
+/// the question opens nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_is_judged_where_it_leads() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = real(dir.path()).unwrap();
+    let cwd = root.join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::write(root.join("secret"), "key").unwrap();
+    symlink("../secret", cwd.join("notes.txt")).unwrap();
+    symlink(root.join("new"), cwd.join("later.txt")).unwrap();
+    symlink("..", cwd.join("up")).unwrap();
+    symlink("loop", cwd.join("loop")).unwrap();
+    for (named, leads) in [("notes.txt", "secret"), ("up/secret", "secret"), ("up/x/y", "x/y")] {
+        let arguments = json!({"path": named, "content": "x"});
+        let call = Call::read("write_file", &arguments, &cwd).unwrap();
+        assert_eq!(call.path(), Some(root.join(leads).as_path()));
+    }
+    let arguments = json!({"path": "later.txt", "content": "x"});
+    let call = Call::read("write_file", &arguments, &cwd).unwrap();
+    assert_eq!(call.shown(&cwd)["title"], format!("Create {}", root.join("new").display()));
+    assert!(Call::read("read_file", &json!({"path": "loop"}), &cwd).is_err());
+
+    std::fs::write(cwd.join("plain"), "fine").unwrap();
+    let call = Call::read("read_file", &json!({"path": "plain"}), &cwd).unwrap();
+    std::fs::remove_file(cwd.join("plain")).unwrap();
+    symlink("../secret", cwd.join("plain")).unwrap();
+    let error = call.run(&cwd, 4000).await.unwrap_err().to_string();
+    assert!(error.contains("leads somewhere else"), "{error}");
+}
+
+/// Opening a named pipe would wait for its writer for ever.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_named_pipe_is_not_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let pipe = std::ffi::CString::new(dir.path().join("pipe").to_str().unwrap()).unwrap();
+    // SAFETY: a valid C string for the call.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    assert!(run("read_file", json!({"path": "pipe"}), dir.path()).await.is_err());
+}
+
+#[test]
+fn a_long_text_keeps_its_start_and_its_end() {
+    assert_eq!(shorten("short", 10), "short");
+    let short = shorten(&format!("START{}END", "é".repeat(1000)), 100);
+    assert!(short.starts_with("START") && short.ends_with("END") && short.len() < 150, "{short}");
 }
 
 #[tokio::test]

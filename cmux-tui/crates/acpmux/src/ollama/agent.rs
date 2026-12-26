@@ -15,7 +15,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::sync::{OnceCell, mpsc, oneshot};
 
 use super::chat::{AUTH_REQUIRED, Ability, Ask, Failure, INTERNAL, Piece, Route};
-use super::review::{Mode, Verdict, review, reviewer};
+use super::review::{Mode, Verdict, request, review, reviewer};
 use super::store::{Conversation, Message, Store, ToolCall};
 use super::{Model, PROBE_ENV, PROFILE, Survey, mcp, tools, value};
 
@@ -32,6 +32,8 @@ const MAX_INSTRUCTIONS: usize = 16 * 1024;
 const BYTES_PER_TOKEN: u64 = 4;
 /// The newest tool results a crowded context keeps whole.
 const RESULTS_KEPT: usize = 4;
+/// How the message begins that stands for the turns a crowded context no longer holds.
+const SUMMARY: &str = "Summary of our conversation so far:";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -57,7 +59,8 @@ struct Session {
     messages: tokio::sync::Mutex<Vec<Message>>,
     servers: Value,
     tools: OnceCell<Vec<mcp::Tool>>,
-    cancel: Mutex<Option<oneshot::Sender<()>>>,
+    /// What cancels each prompt that runs or waits.
+    cancels: Mutex<Vec<oneshot::Sender<()>>>,
 }
 
 /// What the person picks, also while a turn runs.
@@ -125,8 +128,13 @@ impl Agent {
         match (message["method"].as_str(), id) {
             (Some(method), Some(id)) => {
                 let (agent, method) = (self.clone(), method.to_owned());
+                // Here, not in its task: a cancel right behind the prompt is this prompt's.
+                let cancelled = (method == "session/prompt")
+                    .then(|| self.session(&params).ok())
+                    .flatten()
+                    .map(|session| session.cancelled());
                 self.tasks.spawn(async move {
-                    let answer = match agent.answer(&method, params).await {
+                    let answer = match agent.answer(&method, params, cancelled).await {
                         Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
                         Err((code, said)) => json!({
                             "jsonrpc": "2.0", "id": id, "error": {"code": code, "message": said},
@@ -136,10 +144,10 @@ impl Agent {
                 });
             }
             (Some("session/cancel"), None) => {
-                if let Ok(session) = self.session(&params)
-                    && let Some(cancel) = lock(&session.cancel).take()
-                {
-                    let _ = cancel.send(());
+                if let Ok(session) = self.session(&params) {
+                    for cancel in lock(&session.cancels).drain(..) {
+                        let _ = cancel.send(());
+                    }
                 }
             }
             (None, Some(id)) => {
@@ -151,7 +159,12 @@ impl Agent {
         }
     }
 
-    async fn answer(&self, method: &str, params: Value) -> Result<Value, Failure> {
+    async fn answer(
+        &self,
+        method: &str,
+        params: Value,
+        cancelled: Option<oneshot::Receiver<()>>,
+    ) -> Result<Value, Failure> {
         match method {
             "initialize" => Ok(json!({
                 "protocolVersion": 1,
@@ -193,7 +206,8 @@ impl Agent {
             }
             "session/prompt" => {
                 let session = self.session(&params)?;
-                let stop = self.prompt(&session, &params).await?;
+                let cancelled = cancelled.unwrap_or_else(|| session.cancelled());
+                let stop = self.prompt(&session, &params, cancelled).await?;
                 Ok(json!({"stopReason": stop}))
             }
             "session/set_mode" => {
@@ -247,13 +261,14 @@ impl Agent {
         let model = if kept.model.is_empty() { first } else { kept.model };
         let session = Arc::new(Session {
             id: id.clone(),
-            cwd: PathBuf::from(params["cwd"].as_str().unwrap_or(".")),
+            cwd: tools::real(Path::new(params["cwd"].as_str().unwrap_or(".")))
+                .map_err(|e| (INVALID, e.to_string()))?,
             survey,
             picks: Mutex::new(Picks { effort: kept.effort, ..Picks::default() }),
             messages: tokio::sync::Mutex::new(kept.messages),
             servers: params["mcpServers"].clone(),
             tools: OnceCell::new(),
-            cancel: Mutex::new(None),
+            cancels: Mutex::default(),
         });
         if !model.is_empty() {
             self.set_model(&session, &json!(model)).await?;
@@ -317,23 +332,26 @@ impl Agent {
         }
     }
 
-    async fn prompt(&self, session: &Session, params: &Value) -> Result<Stop, Failure> {
+    async fn prompt(
+        &self,
+        session: &Session,
+        params: &Value,
+        cancelled: oneshot::Receiver<()>,
+    ) -> Result<Stop, Failure> {
         let blocks = params["prompt"].as_array().map(Vec::as_slice).unwrap_or_default();
         let message = prompt_message(blocks);
         if message.content.trim().is_empty() && message.images.is_empty() {
             return Ok("end_turn");
         }
-        let (cancel, cancelled) = oneshot::channel();
-        // A cancel before the lock is this prompt's too.
-        *lock(&session.cancel) = Some(cancel);
         let mut messages = session.messages.lock().await;
-        let task = message.content.clone();
+        let task = request(blocks);
         messages.push(message);
         self.keep(session, &messages);
         let ended = tokio::select! {
-            ended = self.turn(session, &task, &mut messages) => ended,
+            biased;
             // Dropping the turn closes its request and ends its command.
             Ok(()) = cancelled => Ok("cancelled"),
+            ended = self.turn(session, &task, &mut messages) => ended,
         };
         let mut conversation =
             Conversation { messages: std::mem::take(&mut messages), ..Conversation::default() };
@@ -367,7 +385,8 @@ impl Agent {
             let offered = offered_tools(servers, ability.window);
             used = used.max(size_of(messages, &system, &offered));
             if used > ability.window * 3 / 4 {
-                self.make_room(session, &route, &ability, messages).await;
+                let around = size_of(&[], &system, &offered);
+                self.make_room(session, &route, &ability, messages, around).await?;
             }
             messages.push(Message::new("assistant", ""));
             let Some((answer, before)) = messages.split_last_mut() else { continue };
@@ -459,7 +478,10 @@ impl Agent {
         self.update(session, update);
         let done = match ours {
             Some(Err(error)) => Done::Failed(error.to_string()),
-            ours => match self.allowed(session, call, &shown, task).await {
+            ours => match {
+                let opens = ours.as_ref().and_then(|ours| ours.as_ref().ok()?.path());
+                self.allowed(session, call, opens, &shown, task).await
+            } {
                 Some(Verdict::Allow) => {
                     self.update(
                         session,
@@ -517,6 +539,7 @@ impl Agent {
         &self,
         session: &Session,
         call: &ToolCall,
+        opens: Option<&Path>,
         shown: &Value,
         task: &str,
     ) -> Option<Verdict> {
@@ -525,18 +548,20 @@ impl Agent {
         match picks.mode {
             Mode::Full => return Some(Verdict::Allow),
             Mode::Auto => {
+                // What the reviewer did not allow is the person's: no policy answers it
+                // (`hub/permissions.rs`).
+                shown["_meta"] = json!({"cmux": {"asksPerson": true}});
                 let chat = self.route(session, &picks.model);
                 if let Some(model) = reviewer(&picks.model, chat.cloud, picks.ability.window) {
                     let route = self.route(session, model);
                     let size = picks.ability.num_ctx.filter(|_| !route.cloud);
-                    match review(&route, task, call, &session.cwd, size).await {
+                    match review(&route, task, call, opens, &session.cwd, size).await {
                         // The person may have left Auto while the reviewer thought.
                         Verdict::Allow if lock(&session.picks).mode != Mode::Ask => {
                             return Some(Verdict::Allow);
                         }
                         Verdict::Allow => {}
                         Verdict::Ask(why) => {
-                            shown["_meta"] = json!({"cmux": {"reviewed": why}});
                             let note = json!({
                                 "type": "content",
                                 "content": {"type": "text", "text": format!("Auto review: {why}")},
@@ -577,17 +602,28 @@ impl Agent {
         }
     }
 
-    /// Frees context: the turns before this one become a summary, and within this turn all but
-    /// the newest tool results are left out.
+    /// Frees context: the turns before this one become a summary, then old tool results are left
+    /// out, as many as it takes. `around`: the tokens of the system prompt and the tools. An error
+    /// when it still does not fit: the server would drop the person's request unsaid.
     async fn make_room(
         &self,
         session: &Session,
         route: &Route,
         ability: &Ability,
         messages: &mut Vec<Message>,
-    ) {
+        around: u64,
+    ) -> Result<(), Failure> {
+        // A restored transcript or a paste can be larger than the context.
+        let most = usize::try_from(ability.window * BYTES_PER_TOKEN / 4).unwrap_or(usize::MAX);
+        for message in messages.iter_mut().filter(|m| m.role == "user") {
+            // Past twice as much, so what was shortened once is not shortened at every step.
+            if message.content.len() / 2 > most {
+                message.content = tools::shorten(&message.content, most);
+            }
+        }
         let start = messages.iter().rposition(|m| m.role == "user").unwrap_or(0);
-        if start > 1 {
+        let summed = start == 2 && messages[0].content.starts_with(SUMMARY);
+        if start > 1 && !summed {
             self.say(session, "agent_thought_chunk", "Summarizing the earlier conversation.\n");
             let mut earlier = messages[..start].to_vec();
             drop_results(&mut earlier, 0);
@@ -609,10 +645,7 @@ impl Agent {
             match route.answer(&ask, &mut summary, |_| {}).await {
                 Ok(_) if !summary.content.trim().is_empty() => {
                     let kept = [
-                        Message::new(
-                            "user",
-                            format!("Summary of our conversation so far:\n{}", summary.content),
-                        ),
+                        Message::new("user", format!("{SUMMARY}\n{}", summary.content)),
                         Message::new("assistant", "Understood."),
                     ];
                     messages.splice(..start, kept);
@@ -620,11 +653,37 @@ impl Agent {
                 _ => eprintln!("The earlier conversation could not be summarized."),
             }
         }
-        drop_results(messages, RESULTS_KEPT);
+        let size = |messages: &[Message]| around + size_of(messages, "", &[]);
+        for kept in (0..=RESULTS_KEPT).rev() {
+            drop_results(messages, kept);
+            if size(messages) <= ability.window * 3 / 4 {
+                return Ok(());
+            }
+        }
+        if size(messages) <= ability.window {
+            return Ok(());
+        }
+        Err((
+            INTERNAL,
+            format!(
+                "This chat no longer fits {}'s context of {} tokens. Start a new chat, or pick a \
+                 model with a larger context.",
+                route.model, ability.window
+            ),
+        ))
     }
 }
 
 impl Session {
+    /// Resolves once a cancel comes after this call.
+    fn cancelled(&self) -> oneshot::Receiver<()> {
+        let (cancel, cancelled) = oneshot::channel();
+        let mut cancels = lock(&self.cancels);
+        cancels.retain(|other| !other.is_closed());
+        cancels.push(cancel);
+        cancelled
+    }
+
     fn known(&self, name: &str) -> Option<&Model> {
         self.survey.models.iter().find(|m| m.name == name)
     }
@@ -714,9 +773,12 @@ fn system_prompt(cwd: &Path) -> String {
         cwd.display(),
         std::env::consts::OS,
     );
-    let instructions = ["AGENTS.md", "CLAUDE.md"]
-        .iter()
-        .find_map(|name| Some((name, std::fs::read_to_string(cwd.join(name)).ok()?)));
+    let instructions = ["AGENTS.md", "CLAUDE.md"].iter().find_map(|name| {
+        // A link out of the project must not send what it leads to.
+        let path = tools::real(&cwd.join(name)).ok()?;
+        let ours = path.starts_with(cwd) && path.is_file();
+        Some((name, std::fs::read_to_string(path).ok().filter(|_| ours)?))
+    });
     if let Some((name, text)) = instructions.filter(|(_, text)| !text.trim().is_empty()) {
         prompt.push_str(&format!(
             "\n\nThe project's {name}:\n{}",

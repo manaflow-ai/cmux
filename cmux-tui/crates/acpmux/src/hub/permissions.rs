@@ -59,6 +59,8 @@ mod delivery_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 mod inbound_close_tests;
 #[cfg(all(test, acpmux_tests_hub))]
+mod ollama_auto_tests;
+#[cfg(all(test, acpmux_tests_hub))]
 mod repo_sync_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 mod review_policy_tests;
@@ -612,8 +614,11 @@ impl Hub {
         // the chat's policy leaves to the person, judged before the lock (it waits on a model).
         // Under the lock only a clear allow, with no rule, policy, deny or Web turn deciding,
         // answers it, and only `allow_once`.
+        // Ollama's Auto has its own reviewer, and a chat on a local model sends nothing to a cloud
+        // one (`ollama/review.rs`).
         let auto_review = if !needs_person
             && !off.off()
+            && crate::web_modes::family_of(&session.meta()) != "ollama"
             && start_full_access.is_none()
             && super::approval_review::offers_allow_once(&request)
             && super::approval_review::enabled()
@@ -698,6 +703,7 @@ impl Hub {
                 Some(super::rules::RuleDecision::Approve) => pick(&["allow_once", "allow_always"]),
                 Some(super::rules::RuleDecision::Deny) => pick(&["reject_once", "reject_always"]),
                 Some(super::rules::RuleDecision::Ask) => None,
+                None if policy != PermissionPolicy::DenyAll && asks_person(&request) => None,
                 None => match policy {
                     PermissionPolicy::ApproveAll => pick(&["allow_once", "allow_always"]),
                     PermissionPolicy::DenyAll => pick(&["reject_once", "reject_always"]),
@@ -1345,6 +1351,12 @@ fn full_access_mode(m: &SessionMeta) -> Option<String> {
     (m.mode_set_by_cmux.as_deref() == Some(mode.as_str())
         && super::start_mode::is_full_access(&mode))
     .then_some(mode)
+}
+
+/// Whether the agent's own reviewer left `request` to the person (Ollama's Auto,
+/// `ollama/agent.rs`): no policy answers it. Any agent may say so, as it only asks more.
+fn asks_person(request: &Value) -> bool {
+    request.pointer("/toolCall/_meta/cmux/asksPerson").and_then(Value::as_bool) == Some(true)
 }
 
 /// The Full access mode and the one-time allow with which a chat in Full access answers `request`

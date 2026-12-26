@@ -588,6 +588,15 @@ impl Hub {
         params: &Value,
     ) {
         if self.refuse_wider_mode(session, m, params).await.is_ok() {
+            // Ollama's Ask promises a question before every action, which an approve-all left by an
+            // earlier pick of Auto or Full access would answer.
+            let meta = session.meta();
+            if crate::web_modes::family_of(&meta) == "ollama"
+                && picked_mode(m, params) == Some("ask")
+                && meta.permission_policy.as_deref() == Some("approve-all")
+            {
+                self.set_policy(session, PermissionPolicy::Ask).await;
+            }
             return;
         }
         let default = self.config.read().await.permission_policy;
@@ -628,16 +637,7 @@ impl Hub {
         params: &Value,
         granted: bool,
     ) -> Result<(), RpcError> {
-        let mode = match m {
-            method::SESSION_SET_MODE => params.get("modeId"),
-            method::SESSION_SET_CONFIG_OPTION
-                if params.get("configId").and_then(Value::as_str) == Some("mode") =>
-            {
-                params.get("value")
-            }
-            _ => None,
-        };
-        let Some(mode) = mode.and_then(Value::as_str) else { return Ok(()) };
+        let Some(mode) = picked_mode(m, params) else { return Ok(()) };
         let Some(policy) = self.wider_mode_policy(&session.meta(), mode, granted).await else {
             return Ok(());
         };
@@ -671,6 +671,20 @@ impl Hub {
         }
         Some(policy)
     }
+}
+
+/// The mode a `session/set_mode`, or a `mode` config option, picks.
+fn picked_mode<'a>(m: &str, params: &'a Value) -> Option<&'a str> {
+    let mode = match m {
+        method::SESSION_SET_MODE => params.get("modeId"),
+        method::SESSION_SET_CONFIG_OPTION
+            if params.get("configId").and_then(Value::as_str) == Some("mode") =>
+        {
+            params.get("value")
+        }
+        _ => None,
+    };
+    mode.and_then(Value::as_str)
 }
 
 /// Fails chat `meta` whose policy is narrower than approve-all and that its agent cannot keep

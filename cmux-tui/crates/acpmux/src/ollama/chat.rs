@@ -39,7 +39,9 @@ impl Route {
     /// that a key reaches ollama.com, which has the same models under their plain names.
     pub fn new(survey: &Survey, key: Option<&str>, name: &str) -> Route {
         let plain = name.strip_suffix(":cloud").or_else(|| name.strip_suffix("-cloud"));
-        let cloud = plain.is_some() || survey.models.iter().any(|m| m.name == name && m.cloud);
+        // A listed model is what its server says: a local one may be named like a cloud one.
+        let listed = survey.models.iter().find(|m| m.name == name);
+        let cloud = listed.map_or(plain.is_some(), |m| m.cloud);
         match (key, cloud && survey.signed_in != Some(true)) {
             (Some(key), true) => Route {
                 base: CLOUD.into(),

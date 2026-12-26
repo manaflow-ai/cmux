@@ -18,6 +18,8 @@ const CANCEL_LOOK: Duration = Duration::from_millis(100);
 /// The most matches or names one call returns.
 const MAX_HITS: usize = 200;
 const MAX_LINE: usize = 500;
+/// The most links one path goes through, as the system's own limit.
+const MAX_LINKS: usize = 40;
 /// The largest file a search or an edit reads.
 const MAX_FILE: u64 = 10 * 1024 * 1024;
 
@@ -140,28 +142,29 @@ impl Call {
         let count = |key: &str, default: usize| {
             number(key).and_then(|n| usize::try_from(n).ok()).unwrap_or(default)
         };
-        let folder = || resolve(cwd, optional("path").unwrap_or("."));
+        let named = |key: &str| real(&at_home_or(cwd, text(key)?));
+        let folder = || real(&at_home_or(cwd, optional("path").unwrap_or(".")));
         Ok(match name {
             "read_file" => Call::Read {
-                path: resolve(cwd, text("path")?),
+                path: named("path")?,
                 offset: count("offset", 1).max(1),
                 limit: count("limit", usize::MAX).max(1),
             },
             "list_files" => {
-                Call::List { path: folder(), glob: optional("glob").map(str::to_owned) }
+                Call::List { path: folder()?, glob: optional("glob").map(str::to_owned) }
             }
             "search_files" => Call::Search {
-                path: folder(),
+                path: folder()?,
                 glob: optional("glob").map(str::to_owned),
                 pattern: text("pattern")?.to_owned(),
             },
             "write_file" => {
-                let path = resolve(cwd, text("path")?);
+                let path = named("path")?;
                 let new = text("content")?.to_owned();
                 Call::Write { old: existing(&path)?, path, new }
             }
             "edit_file" => {
-                let path = resolve(cwd, text("path")?);
+                let path = named("path")?;
                 let (from, to) = (text("old_text")?, text("new_text")?);
                 let all = arguments.get("replace_all").and_then(Value::as_bool) == Some(true);
                 let old =
@@ -177,6 +180,17 @@ impl Call {
             },
             _ => bail!("there is no tool named {name}"),
         })
+    }
+
+    /// The file or folder the call opens; `None` for a command.
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Call::Read { path, .. }
+            | Call::List { path, .. }
+            | Call::Search { path, .. }
+            | Call::Write { path, .. } => Some(path),
+            Call::Run { .. } => None,
+        }
     }
 
     /// The call as an ACP `toolCall`, which the client shows and its policy judges.
@@ -212,15 +226,23 @@ impl Call {
             return run_command(&command, cwd, Duration::from_secs(seconds), room).await;
         }
         let cwd = cwd.to_owned();
-        tokio::task::spawn_blocking(move || self.run_on_files(&cwd, room)).await?
+        let stop = Arc::new(AtomicBool::new(false));
+        let _ends = EndsWork(stop.clone());
+        tokio::task::spawn_blocking(move || self.run_on_files(&cwd, room, &stop)).await?
     }
 
-    fn run_on_files(self, cwd: &Path, room: usize) -> Result<String> {
+    fn run_on_files(self, cwd: &Path, room: usize, stop: &Arc<AtomicBool>) -> Result<String> {
+        // What was shown and judged is what is opened, also when a link changed since.
+        if let Some(path) = self.path()
+            && real(path)? != path
+        {
+            bail!("{} leads somewhere else now. Try again.", path.display());
+        }
         match self {
             Call::Read { path, offset, limit } => read_lines(&path, offset, limit, room),
             Call::List { path, glob } => {
                 let mut names = Vec::new();
-                for file in files(&path, glob.as_deref())? {
+                for file in files(&path, glob.as_deref(), stop)? {
                     if names.len() == MAX_HITS {
                         names.push(format!("[Only the first {MAX_HITS} are listed.]"));
                         break;
@@ -230,7 +252,7 @@ impl Call {
                 Ok(if names.is_empty() { "No files.".into() } else { names.join("\n") })
             }
             Call::Search { path, glob, pattern } => {
-                search(&path, glob.as_deref(), &pattern, cwd, room)
+                search(&path, glob.as_deref(), &pattern, cwd, room, stop)
             }
             Call::Write { path, old, new } => {
                 // The person approved this change to the text they were shown.
@@ -248,22 +270,43 @@ impl Call {
     }
 }
 
-/// `path` as the model wrote it: absolute, under `~`, or under `cwd`, with no `.` or `..` left, so
-/// what is shown and judged is what is opened.
-fn resolve(cwd: &Path, path: &str) -> PathBuf {
+/// `path` as the model wrote it: absolute, under `~`, or under `cwd`.
+fn at_home_or(cwd: &Path, path: &str) -> PathBuf {
     let home = path.strip_prefix("~/").and_then(|rest| Some(dirs::home_dir()?.join(rest)));
-    let whole = home.unwrap_or_else(|| cwd.join(path));
+    home.unwrap_or_else(|| cwd.join(path))
+}
+
+/// Where `path` leads: no `.`, `..` or link left, so what is shown and judged is what is opened.
+/// Unlike `canonicalize` it also follows a link to a file that is not there yet, which a write
+/// would create.
+pub(super) fn real(path: &Path) -> Result<PathBuf> {
+    let own = |path: &Path| -> Vec<std::ffi::OsString> {
+        path.components().rev().map(|part| part.as_os_str().to_owned()).collect()
+    };
+    let mut left = own(path);
     let mut out = PathBuf::new();
-    for part in whole.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
+    let mut links = 0;
+    while let Some(part) = left.pop() {
+        match Path::new(&part).components().next() {
+            None | Some(Component::CurDir) => {}
+            Some(Component::ParentDir) => {
                 out.pop();
             }
-            part => out.push(part),
+            Some(_) => {
+                let at = out.join(&part);
+                let Ok(target) = std::fs::read_link(&at) else {
+                    out = at;
+                    continue;
+                };
+                links += 1;
+                if links > MAX_LINKS {
+                    bail!("{} has too many links", path.display());
+                }
+                left.extend(own(&target));
+            }
         }
     }
-    out
+    Ok(out)
 }
 
 /// The text of the file at `path`; `None` when there is none.
@@ -294,13 +337,15 @@ fn replaced(old: &str, from: &str, to: &str, all: bool) -> Result<String> {
 
 fn read_lines(path: &Path, offset: usize, limit: usize, room: usize) -> Result<String> {
     let at = path.display();
-    if path.is_dir() {
+    // Looked at before it is opened: opening a named pipe waits for its writer.
+    let meta = std::fs::metadata(path).map_err(|e| anyhow!("{at}: {e}"))?;
+    if meta.is_dir() {
         bail!("{at} is a folder; use list_files");
     }
-    let file = std::fs::File::open(path).map_err(|e| anyhow!("{at}: {e}"))?;
-    if !file.metadata()?.is_file() {
+    if !meta.is_file() {
         bail!("{at} is not a file");
     }
+    let file = std::fs::File::open(path).map_err(|e| anyhow!("{at}: {e}"))?;
     let mut reader = std::io::BufReader::new(file);
     let mut out = String::new();
     let mut line = Vec::new();
@@ -338,8 +383,12 @@ fn read_lines(path: &Path, offset: usize, limit: usize, room: usize) -> Result<S
     })
 }
 
-/// The files under `path` in name order, without what git ignores.
-fn files(path: &Path, glob: Option<&str>) -> Result<impl Iterator<Item = PathBuf>> {
+/// The files under `path` in name order, without what git ignores, until `stop`.
+fn files(
+    path: &Path,
+    glob: Option<&str>,
+    stop: &Arc<AtomicBool>,
+) -> Result<impl Iterator<Item = PathBuf> + use<>> {
     if !path.exists() {
         bail!("{} does not exist", path.display());
     }
@@ -351,8 +400,10 @@ fn files(path: &Path, glob: Option<&str>) -> Result<impl Iterator<Item = PathBuf
         only.add(glob).map_err(|e| anyhow!("glob: {e}"))?;
         walk.overrides(only.build()?);
     }
+    let stop = stop.clone();
     Ok(walk
         .build()
+        .take_while(move |_| !stop.load(Ordering::Relaxed))
         .flatten()
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .map(ignore::DirEntry::into_path))
@@ -364,11 +415,12 @@ fn search(
     pattern: &str,
     cwd: &Path,
     room: usize,
+    stop: &Arc<AtomicBool>,
 ) -> Result<String> {
     let pattern = regex::Regex::new(pattern).map_err(|e| anyhow!("pattern: {e}"))?;
     let mut out = String::new();
     let mut hits = 0;
-    for file in files(path, glob)? {
+    for file in files(path, glob, stop)? {
         if std::fs::metadata(&file).map_or(true, |meta| meta.len() > MAX_FILE) {
             continue;
         }
@@ -389,6 +441,18 @@ fn search(
 /// The first `most` bytes of `text`, at a character's edge.
 pub(super) fn cut(text: &str, most: usize) -> String {
     text[..text.floor_char_boundary(most)].to_owned()
+}
+
+/// `text` in at most about `most` bytes: its start and, three times as much, its end, with what is
+/// between said to be left out.
+pub(super) fn shorten(text: &str, most: usize) -> String {
+    if text.len() <= most {
+        return text.to_owned();
+    }
+    let head = cut(text, most / 4);
+    let tail = &text[text.ceil_char_boundary(text.len() - (most - most / 4))..];
+    let left = text.len() - head.len() - tail.len();
+    format!("{head}\n[{left} bytes left out here]\n{tail}")
 }
 
 /// A command's output: its start and its end, which name what ran and how it ended.
@@ -420,10 +484,10 @@ impl Output {
     }
 }
 
-/// Tells the thread that waits for a command to end it: a cancelled turn drops the call.
-struct EndsCommand(Arc<AtomicBool>);
+/// Tells the thread that does a call's work to end it: a cancelled turn drops the call.
+struct EndsWork(Arc<AtomicBool>);
 
-impl Drop for EndsCommand {
+impl Drop for EndsWork {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Relaxed);
     }
@@ -446,7 +510,7 @@ async fn run_command(command: &str, cwd: &Path, most: Duration, room: usize) -> 
     let stdout = tokio::process::ChildStdout::from_std(stdout)?;
     let stderr = tokio::process::ChildStderr::from_std(stderr)?;
     let ended = Arc::new(AtomicBool::new(false));
-    let ends = EndsCommand(ended.clone());
+    let ends = EndsWork(ended.clone());
     let mut waits = tokio::task::spawn_blocking(move || {
         let deadline = Instant::now() + most;
         loop {

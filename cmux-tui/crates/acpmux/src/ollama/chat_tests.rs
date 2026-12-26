@@ -20,6 +20,17 @@ fn a_model_runs_where_it_can() {
     let keyed = to(false, Some("k"), "gpt-oss:20b-cloud");
     assert_eq!((keyed.base.as_str(), keyed.model.as_str()), (CLOUD, "gpt-oss:20b"));
     assert_eq!(keyed.key.as_deref(), Some("k"));
+    // The person's own model, named like a cloud one.
+    let mut own = survey(false);
+    own.models.push(crate::ollama::Model {
+        name: "mine:my-cloud".into(),
+        context: None,
+        reasoning: false,
+        vision: false,
+        cloud: false,
+    });
+    let own = Route::new(&own, Some("k"), "mine:my-cloud");
+    assert_eq!((own.key, own.cloud, own.model.as_str()), (None, false, "mine:my-cloud"));
 }
 
 #[test]
