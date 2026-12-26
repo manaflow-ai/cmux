@@ -24,6 +24,13 @@ def job(text: str, name: str) -> str:
     return text[start:start + 1 + nxt.start()] if nxt else text[start:]
 
 
+def resolve_aliases(text: str, step: str) -> str:
+    """Expand `*name` scalar aliases with the `&name VALUE` they point to, so an `if: *left-slot` reads as its
+    condition (cmux#84142 moved the repeated `${{ !env.LEFT_SLOT }}` into one anchor to shrink nightly.yml)."""
+    anchors = dict(re.findall(r"&([A-Za-z0-9_-]+) ([^\n]+)", text))
+    return re.sub(r"\*([A-Za-z0-9_-]+)$", lambda m: anchors.get(m.group(1), m.group(0)), step, flags=re.M)
+
+
 def anchor_step(text: str, anchor: str) -> str:
     start = text.index(f"- &{anchor}\n")
     nxt = re.search(r"\n      - ", text[start + 1:])
@@ -49,7 +56,7 @@ class PrebuildRegate(unittest.TestCase):
         self.assertIn("!env.LEFT_SLOT", anchor_step(self.text, "x46"))
         for name in ("Pack the prebuilt app", "Upload the prebuilt app"):
             step = self.prebuild[self.prebuild.index(f"- name: {name}"):]
-            self.assertIn("!env.LEFT_SLOT", step.split("\n      - ", 1)[0], name)
+            self.assertIn("!env.LEFT_SLOT", resolve_aliases(self.text, step.split("\n      - ", 1)[0]), name)
 
     def test_the_gate_writes_left_slot(self) -> None:
         source = (ROOT / "scripts/ci/nightly_prebuild.py").read_text()
