@@ -183,8 +183,8 @@ public struct ReadGrantAskStrings {
     public init() {}
     public static func title(_ ask: ReadGrantAsk) -> String {
         switch ask.kind {
-        case .read: String(localized: "readGrantAsk.title.read", defaultValue: "\(ask.who) wants to read a folder on this Mac")
-        case .owner: String(localized: "readGrantAsk.title.owner", defaultValue: "\(ask.who) wants to use a protected file on this Mac")
+        case .read: String(localized: "readGrantAsk.title.read", defaultValue: "\(plain(ask.who)) wants to read a folder on this Mac")
+        case .owner: String(localized: "readGrantAsk.title.owner", defaultValue: "\(plain(ask.who)) wants to use a protected file on this Mac")
         case .trust: String(localized: "readGrantAsk.title.trust", defaultValue: "Trust this folder for a chat from another computer?")
         }
     }
@@ -192,24 +192,43 @@ public struct ReadGrantAskStrings {
     public static func lines(_ ask: ReadGrantAsk) -> [String] {
         switch ask.kind {
         case .read:
-            [(ask.folder as NSString).abbreviatingWithTildeInPath,
+            [shown(ask.folder),
              String(localized: "readGrantAsk.note.read", defaultValue: "Allow lets it read, list and search this folder until you revoke it (cmux mac revoke). It cannot change anything.")]
         case .owner:
-            [ask.action + " " + (ask.paths.isEmpty ? [ask.folder] : ask.paths).map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: ", "),
+            [plain(ask.action) + " " + (ask.paths.isEmpty ? [ask.folder] : ask.paths).map(shown).joined(separator: ", "),
              String(localized: "readGrantAsk.note.owner", defaultValue: "This touches credentials or startup files. Allow lets this one call run once, within 10 minutes.")]
         case .trust:
-            [(ask.folder as NSString).abbreviatingWithTildeInPath,
+            [shown(ask.folder),
              String(localized: "readGrantAsk.note.trust", defaultValue: "Someone using cmux on another computer that can reach this Mac chose Trust. Allow lets agents run commands and change files in this folder.")]
         }
+    }
+
+    /// A path as the card names it: from `~`, with every character that draws nothing or changes how
+    /// the rest draws written out (``plain(_:)``).
+    static func shown(_ path: String) -> String { plain((path as NSString).abbreviatingWithTildeInPath) }
+
+    /// SECURITY: a name another program chose, as one line that reads as it is. A line break, a
+    /// bidirectional mark or another invisible character is written as `\u{202E}`, so a folder
+    /// cannot look like another one or add a line to the card.
+    static func plain(_ name: String) -> String {
+        name.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
+                "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            default: String(scalar)
+            }
+        }.joined()
     }
 
     public static let allow = String(localized: "readGrantAsk.allow", defaultValue: "Allow")
     public static let allowOnce = String(localized: "readGrantAsk.allowOnce", defaultValue: "Allow Once")
     public static let notNow = String(localized: "readGrantAsk.notNow", defaultValue: "Not Now")
     public static let confirmReason = String(localized: "readGrantAsk.confirmReason", defaultValue: "let another of your machines read files on this Mac")
-    public static let confirmTrustReason = String(localized: "readGrantAsk.confirmTrustReason", defaultValue: "let agents work in this folder")
     /// What Allow does, for the Touch ID or password prompt.
-    public static func confirm(_ ask: ReadGrantAsk) -> String { ask.kind == .trust ? confirmTrustReason : confirmReason }
+    public static func confirm(_ ask: ReadGrantAsk) -> String {
+        guard ask.kind == .trust else { return confirmReason }
+        return String(localized: "readGrantAsk.confirmTrustReason", defaultValue: "let agents work in \(shown(ask.folder))")
+    }
     public static let confirmCancelled = String(localized: "readGrantAsk.confirmCancelled", defaultValue: "Not allowed: the confirm was cancelled.")
     public static let confirmUnavailable = String(localized: "readGrantAsk.confirmUnavailable", defaultValue: "This Mac can't ask for Touch ID or your password, so nothing was allowed.")
     public static let notTaken = String(localized: "readGrantAsk.notTaken", defaultValue: "cmux could not save your answer, so nothing was allowed. The request stays open here.")
