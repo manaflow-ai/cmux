@@ -10,7 +10,9 @@ use crate::mesh_relay_config::{MOVE_FORGET_OP, MOVE_OP, MOVE_OUT_OP};
 /// grant, which only the owner adds (`MeshControlFrom::allows`).
 pub(super) fn target_only_refusal(hub: &Hub, message: &InMessage) -> Option<Ack> {
     let moves = matches!(message.op.as_deref(), Some(MOVE_OP | MOVE_OUT_OP | MOVE_FORGET_OP));
-    (!moves && hub.mesh_target_only_sender(&message.from)).then(|| Ack::refused(TARGET_ONLY))
+    // Asked for a move too: its mark is kept for the chat it brings.
+    let target_only = hub.mesh_target_only_sender(&message.from);
+    (target_only && !moves).then(|| Ack::refused(TARGET_ONLY))
 }
 
 /// A start's params with `_meta.acpmux.cmuxTools` (the answer of the Mac that sends the start,
