@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
+
 use base64::Engine;
 use serde_json::{Value, json};
 
-use super::is_act;
+use super::{counts, is_act};
 
 fn act(line: Value) -> bool {
     is_act(line.to_string().as_bytes())
@@ -34,7 +36,9 @@ fn typing_pasting_and_clicking_are_acts() {
     for line in [
         json!({"id": 1, "cmd": "send", "surface": 3, "text": "ls\n", "paste": true}),
         json!({"id": 1, "cmd": "send-key", "surface": 3, "key": "enter"}),
-        json!({"id": 1, "cmd": "paste-image", "op": "commit", "surface": 3}),
+        json!({"id": 1, "cmd": "new-tab", "pane": 3}),
+        json!({"id": 1, "cmd": "split", "pane": 3, "direction": "right"}),
+        json!({"id": 1, "operation": "workspace.run", "params": {"argv": ["true"]}}),
         json!({"id": 1, "cmd": "browser-key", "surface": 3, "key": "a"}),
         json!({"id": 1, "cmd": "browser-insert-text", "surface": 3, "text": "a"}),
         json!({"id": 1, "cmd": "browser-mouse", "surface": 3, "kind": "down"}),
@@ -109,14 +113,13 @@ fn polls_attaches_forwards_and_syncs_are_no_act() {
         "loopback-data",
         "agent-session-attach",
         "agent-transfer-page",
-        "new-pane",
+        "create-terminal",
+        "shell-run",
         "a-command-added-later",
     ] {
         let line = json!({"id": 1, "cmd": cmd, "surface": 3, "text": "x", "bytes": "bHM="});
         assert!(!act(line), "{cmd}");
     }
-    let chunk = json!({"id": 1, "cmd": "paste-image", "op": "chunk", "bytes": "bHM="});
-    assert!(!act(chunk));
 }
 
 #[test]
@@ -126,4 +129,61 @@ fn a_line_that_does_not_read_is_no_act() {
     {
         assert!(!is_act(line), "{line:?}");
     }
+}
+
+/// What macOS dictates into a terminal arrives as committed text (`insertText` with no key), so as
+/// the same line as typing; a text box above the terminal sends it whole.
+#[test]
+fn dictated_text_is_an_act() {
+    assert!(act(send("schreib mir die Tests, bitte".as_bytes())));
+    let whole = "list the files in here";
+    assert!(act(json!({"id": 1, "cmd": "send", "surface": 3, "text": whole, "paste": false})));
+}
+
+/// A file dropped into a terminal of another machine is uploaded (`cmux-tui __terminal-paste`):
+/// begin, chunks, commit. On this machine, and for text, a drop is its path as a paste.
+#[test]
+fn a_file_dropped_into_a_terminal_is_an_act_and_its_chunks_are_not() {
+    let upload = |op: &str| json!({"id": 1, "cmd": "paste-image", "op": op, "bytes": "bHM="});
+    assert!(act(upload("begin")));
+    assert!(!act(upload("chunk")), "a long upload keeps nothing awake by itself");
+    assert!(act(upload("commit")));
+    assert!(act(send(b"\x1b[200~'/tmp/a file.png'\x1b[201~")));
+}
+
+/// Every kind of line the daemon takes is sorted: a person's act, or not. One nobody has sorted
+/// would count as "by itself" with no word, and a person's new command would leave a paused machine
+/// asleep.
+#[test]
+fn every_kind_of_line_is_sorted() {
+    let sorted: BTreeSet<&str> = include_str!("person_acts_by_itself.txt")
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let known = daemon_kinds();
+    let unsorted: Vec<_> =
+        known.iter().filter(|name| counts(name).is_none() && !sorted.contains(&***name)).collect();
+    assert!(
+        unsorted.is_empty(),
+        "sort these into `counts` (a person's act) or person_acts_by_itself.txt: {unsorted:?}"
+    );
+    let twice: Vec<_> = sorted.iter().filter(|name| counts(name).is_some()).collect();
+    assert!(twice.is_empty(), "both an act and not: {twice:?}");
+    let gone: Vec<_> = sorted.iter().filter(|name| !known.contains(**name)).collect();
+    assert!(gone.is_empty(), "the daemon knows no such line: {gone:?}");
+}
+
+/// The names of every command and resource operation, from the places that define them.
+fn daemon_kinds() -> BTreeSet<String> {
+    let commands = include_str!("../../cmux-tui-core/src/server/connection_frame/command_names.rs");
+    let table = commands.split("fn wire_name").nth(1).expect("the table of command names");
+    let mut names: BTreeSet<String> =
+        table.split('"').skip(1).step_by(2).map(str::to_owned).collect();
+    assert!(names.len() > 300, "only {} commands read", names.len());
+    let spec: Value =
+        serde_json::from_str(include_str!("../../../spec/resource-operations-v2.json")).unwrap();
+    let operations: Vec<String> = spec["operations"].as_object().unwrap().keys().cloned().collect();
+    assert!(operations.len() > 300, "only {} operations read", operations.len());
+    names.extend(operations);
+    names
 }
