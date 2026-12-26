@@ -76,8 +76,10 @@ async function chat(name: string, seq: number, status: string, subbed: (send: (m
   stops.push(() => (proc.kill(), plane.stop(true)));
   const peer = new RpcPeer((line) => (proc.stdin.write(line), proc.stdin.flush()));
   const said: string[] = [];
+  const idle = Promise.withResolvers<void>();
   peer.onNotify = (method, p) => {
-    const u = p.update as { sessionUpdate?: string; content?: { text?: string } } | undefined;
+    const u = p.update as { sessionUpdate?: string; content?: { text?: string }; _meta?: { "cmux.cloud"?: { status?: string } } } | undefined;
+    if (u?.sessionUpdate === "session_info_update" && u._meta?.["cmux.cloud"]?.status === "idle") idle.resolve();
     if (method === "session/update" && u?.sessionUpdate === "agent_message_chunk") said.push(u.content?.text ?? "");
   };
   void (async () => {
@@ -96,7 +98,7 @@ async function chat(name: string, seq: number, status: string, subbed: (send: (m
     );
   const open = (how: "load" | "resume") => peer.request(`session/${how}`, { sessionId: "cv2_x", cwd: "/tmp", mcpServers: [] });
   const fresh = async () => (await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] })).sessionId;
-  return { prompts, said, snapshot, event, ask, open, fresh, held, drop: () => (sock as unknown as { close(): void }).close() };
+  return { prompts, said, idle: idle.promise, snapshot, event, ask, open, fresh, held, drop: () => (sock as unknown as { close(): void }).close() };
 }
 
 const within = <T>(p: Promise<T>, ms = 8000) => Promise.race([p, Bun.sleep(ms).then(() => "still at work" as const)]);
@@ -217,16 +219,18 @@ for (const id of ["p1", "other"]) {
     const ended = c.ask();
     await until(() => c.prompts.length === 1);
     c.event(3, { t: "user", text: "again", id: "p1" });
-    c.event(4, { t: "queue", items: [{ id, text: "again" }] });
-    c.event(5, { t: "queue", items: [] });
-    c.event(6, { t: "turn_end", stop: "cancelled" });
-    c.event(7, { t: "status", status: "idle" });
-    if (id !== "p1") {
-      c.event(8, { t: "turn_start", id: "p1" });
-      c.event(9, { t: "text", text: "mine" });
-      c.event(10, { t: "turn_end", stop: "end_turn" });
-    }
+    c.event(4, { t: "user", text: "again", id: "other" });
+    c.event(5, { t: "queue", items: [{ id, text: "again" }] });
+    c.event(6, { t: "queue", items: [] });
+    c.event(7, { t: "turn_end", stop: "cancelled" });
+    c.event(8, { t: "status", status: "idle" });
+    await c.idle; // The bridge saw the full cancellation before HTTP identified its prompt.
     release.resolve();
+    if (id !== "p1") {
+      c.event(9, { t: "turn_start", id: "p1" });
+      c.event(10, { t: "text", text: "mine" });
+      c.event(11, { t: "turn_end", stop: "end_turn" });
+    }
     expect(await within(ended)).toBe(id === "p1" ? "cancelled" : "end_turn");
   }, 20_000);
 }

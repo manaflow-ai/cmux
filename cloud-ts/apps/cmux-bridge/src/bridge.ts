@@ -219,6 +219,8 @@ type Turn = {
   /** The prompts the log showed since this one was sent, and how each that ended did: its own end may be among them. */
   logged: Set<string>;
   ends: Map<string, string>;
+  /** The machine's queue can empty both on Stop and when the next prompt is about to start. */
+  queue?: { ids: string[]; state: "waiting" | "cleared" | "cancelled" };
   /** An end whose start the bridge did not see. */
   loose?: string;
   /** A steer took over: the prompt ends with the steer's turn. */
@@ -1255,8 +1257,14 @@ export class Bridge {
   }
 
   /** Whose turn the log's prompts, starts and ends are, also where they come as history. */
-  private follow(s: Session, ev: Extract<ChatEvent, { t: "user" | "turn_start" | "turn_end" }>, live: boolean) {
+  private follow(s: Session, ev: Extract<ChatEvent, { t: "user" | "queue" | "turn_start" | "turn_end" }>, live: boolean) {
     const turn = s.turn;
+    if (ev.t === "queue") {
+      if (!turn) return;
+      if (ev.items.length) turn.queue = { ids: ev.items.map((item) => item.id), state: "waiting" };
+      else if (turn.queue?.state === "waiting") turn.queue.state = "cleared";
+      return;
+    }
     if (ev.t === "user") {
       if (!turn || !ev.id) return;
       if (ev.steer) {
@@ -1271,6 +1279,7 @@ export class Bridge {
       s.running = ev.id;
       if (!turn) return;
       turn.starting = false;
+      if (turn.queue?.state !== "waiting") turn.queue = undefined;
       // Older machines can omit the id. Take the first pending prompt at the start, before any
       // more prompts can join the queue. Never assign an end to every prompt logged by then.
       if (!s.running) s.running = [...turn.logged].find((id) => !turn.ends.has(id));
@@ -1291,6 +1300,10 @@ export class Bridge {
     if (!turn || (!live && !ended)) return;
     if (live && turn.cancelled) return this.endTurn(s, ev.stop);
     turn.idle = false;
+    if (turn.queue?.state === "cleared") {
+      if (ev.stop === "cancelled") turn.queue.state = "cancelled";
+      else turn.queue = undefined;
+    }
     if (ended) turn.ends.set(ended, ev.stop);
     // Joining at the log tail can skip a running turn's start. Its end belongs to none of the
     // prompts that arrived in the meantime, even if Cloud already logged them in the queue.
@@ -1535,7 +1548,7 @@ export class Bridge {
     if (e.seq <= s.lastSeq) return;
     s.lastSeq = e.seq;
     const ev = e.ev;
-    if (ev.t === "user") this.follow(s, ev, how === "live");
+    if (ev.t === "user" || ev.t === "queue") this.follow(s, ev, how === "live");
     if (how === "skip") {
       if (ev.t === "tool") s.tools.add(ev.id);
       else if (ev.t === "turn_start" || ev.t === "turn_end") this.follow(s, ev, false);
@@ -1696,13 +1709,18 @@ export class Bridge {
           this.announce(s);
         }
         if (live && ev.status === "idle" && s.turn) {
+          // Stop clears the queue before cancelling the running turn. Idle confirms no queued
+          // turn followed. Keep the exact ids in case the prompt's HTTP answer is still in flight.
+          if (s.turn.queue?.state === "cancelled") {
+            for (const id of s.turn.queue.ids) if (s.turn.logged.has(id)) s.turn.ends.set(id, "cancelled");
+          }
+          s.turn.queue = undefined;
           s.turn.idle = true;
           if (s.turn.stop !== undefined) this.endTurn(s, s.turn.stop);
           else this.settle(s);
         }
         return;
-      // `queue` is the machine's own queue (cmux queues before the bridge), `resolved` a card
-      // answered (cmux knows its own answer), `resumed` the agent coming back by itself.
+      // `resolved` is a card cmux answered, `resumed` the agent coming back by itself.
     }
   }
 

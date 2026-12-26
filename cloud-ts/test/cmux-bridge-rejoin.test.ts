@@ -351,8 +351,10 @@ for (const method of ["session/load", "session/resume"]) {
       expect(reply()).toBe(queued ? "echo: three" : "echo: twoecho: three");
       expect(said(id)).toEqual(["Ask question: first", "two", "three"]);
       const events = app.control.events(id).map((e) => e.ev);
-      const ids = events.flatMap((e) => (e.t === "user" ? [e.id] : []));
-      expect(events.flatMap((e) => (e.t === "queue" ? [e.items.map((item) => item.id)] : []))).toEqual(queued ? [[ids[1]], []] : []);
+      const ids = events.flatMap((e) => (e.t === "user" && e.id ? [e.id] : []));
+      expect(new Set(ids).size).toBe(3);
+      const queues = events.flatMap((e) => (e.t === "queue" ? [e.items.map((item) => item.id)] : []));
+      expect(queues).toEqual(queued ? [[ids[1]!], []] : []);
       expect(events.flatMap((e) => (e.t === "turn_start" ? [e.id] : []))).toEqual(queued ? [ids[0], ids[2]] : ids);
       expect(app.control.getThread(id)!.machineId).toBe(machineId);
       expect(app.control.listThreads()).toHaveLength(threads);
