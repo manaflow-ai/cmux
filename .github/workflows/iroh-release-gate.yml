@@ -69,8 +69,7 @@ jobs:
     # ~/Library/Developer/Xcode/DerivedData, writes the tagged app's defaults
     # and keychain items, and drives the console session and a simulator for
     # up to two hours. docs/ci-runners.md keeps jobs with secrets off the
-    # owned Macs, and glaeda keeps ios-streamed-validate's `validate`, the
-    # same shape, on Blacksmith.
+    # owned Macs.
     needs: resolve-ref
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 5
