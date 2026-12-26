@@ -15,6 +15,7 @@ import {
   type TeamStackApp,
 } from "./stack";
 import type { TeamPermissionName, TeamRole, TeamViewerPermissions } from "./types";
+import { isPersonalCloudTeam } from "./personalCloud";
 
 /** A verified member's view of one team, loaded in three Stack calls. */
 export type TeamAccess = {
@@ -82,14 +83,17 @@ export async function requireTeamAccess(
   return { ok: true, access };
 }
 
-/** Load a team, its members, and every member's recursive grants. */
+/**
+ * Load a team, its members, and every member's recursive grants. The team behind a personal Cloud account reads as
+ * no team, so no route can show, change, leave or delete it.
+ */
 export async function loadTeamAccess(
   userId: string,
   teamId: string,
   stack: TeamStackApp,
 ): Promise<TeamAccess | null> {
   const team = await withStackDeadline(() => stack.getTeam(teamId));
-  if (!team) return null;
+  if (!team || isPersonalCloudTeam(team.clientReadOnlyMetadata)) return null;
   const [members, rows] = await Promise.all([
     withStackDeadline(() => team.listUsers()),
     withStackDeadline(() => stack.listTeamMemberPermissions(teamId, { recursive: true })),

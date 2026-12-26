@@ -101,7 +101,7 @@ export async function PATCH(request: Request): Promise<Response> {
       });
       if (!user) return unauthorized();
 
-      if (!teamId || (!user.teamIds.includes(teamId) && teamId !== user.id)) {
+      if (!teamId || (!user.teamIds.includes(teamId) && teamId !== user.id) || personalCloudTeamIds(user).has(teamId)) {
         return jsonResponse({ error: "team_not_found" }, 403);
       }
 
@@ -142,7 +142,8 @@ export async function organizationsGet(request: Request,
       });
       if (!user) return unauthorized();
 
-      const authorized = await listTeams(user, signal);
+      const hidden = personalCloudTeamIds(user);
+      const authorized = (await listTeams(user, signal)).filter((team) => !hidden.has(team.teamId));
       let selectedTeamId: string | null = null;
       let stackSelectedTeamId: string | null = null;
       const teams = [];
@@ -182,6 +183,11 @@ export async function organizationsGet(request: Request,
     }
     throw error;
   }
+}
+
+/** The teams behind personal Cloud accounts: no list shows them and none can be selected. */
+function personalCloudTeamIds(user: AuthedUser): ReadonlySet<string> {
+  return new Set(user.teams.filter((team) => team.personalCloud).map((team) => team.id));
 }
 
 /** Report a Stack authorization failure (deadline, outage, or misconfiguration)
