@@ -667,8 +667,8 @@ fn daemon_stop_is_daemon_shutdown_and_help_says_so() {
     ] {
         let cli = Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
         match cli.command.map(flatten) {
-            Some(Command::Shutdown { end_agents, .. }) => {
-                assert_eq!(end_agents, want_end_agents, "{argv:?}")
+            Some(Command::Shutdown(args)) => {
+                assert_eq!(args.end_agents, want_end_agents, "{argv:?}")
             }
             _ => panic!("{argv:?} is not daemon shutdown"),
         }

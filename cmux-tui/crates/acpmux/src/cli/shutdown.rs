@@ -9,6 +9,7 @@
 //! when none is left. `--keep-agents` is accepted and changes nothing.
 
 use crate::agent_host::{self, sweep};
+use crate::cli::command_daemon::ShutdownArgs;
 use crate::clock::{Clock, TokioClock};
 use crate::config::Config;
 use crate::daemon::connect;
@@ -23,21 +24,33 @@ use std::time::Duration;
 /// SIGKILL (and the SIGKILL until its lock drops).
 const HOST_GRACE: Duration = Duration::from_secs(3);
 
-pub(crate) async fn run(
-    end_agents: bool,
-    keep_agents: bool,
-    restart: bool,
-    json_out: bool,
-) -> Result<()> {
-    // `--keep-agents` is a compatibility no-op; only the explicit restart
+pub(crate) async fn run(args: ShutdownArgs, json_out: bool) -> Result<()> {
+    // `keep_agents` is a compatibility no-op; only the explicit restart
     // command or --restart updater flag requests service-restart signaling.
-    let _ = keep_agents;
-    let Some(was) = run_on(&*TokioClock::new(), end_agents, json_out, false, restart, None).await?
-    else {
+    let ShutdownArgs { keep_agents: _, restart, no_handoff, end_agents } = args;
+    let clock = TokioClock::new();
+    let stop = if !restart {
+        Stop::Exit
+    } else if no_handoff {
+        Stop::RestartByExit
+    } else {
+        Stop::Restart
+    };
+    let Some(was) = run_on(&*clock, end_agents, json_out, false, stop, None).await? else {
         return Ok(());
     };
     // With `acpmux.v2` `start` a restart never exits: the installed build runs in its place.
-    let Some(status) = back_from_handoff(was).await? else {
+    let mut back = back_from_handoff(was).await?;
+    if stop == Stop::RestartByExit && back.is_some() {
+        // A daemon of a build before `inPlace` ran the installed build in its place anyway.
+        // That build knows it: asked once more, it exits.
+        let Some(was) = run_on(&*clock, end_agents, json_out, false, stop, None).await? else {
+            return Ok(());
+        };
+        back = back_from_handoff(was).await?;
+        anyhow::ensure!(back.is_none(), "the daemon restarted in place again; it is still running");
+    }
+    let Some(status) = back else {
         // A stop signal during the restart, or an exec that failed: it exited after all.
         if json_out {
             print_json(&json!({"stopped": true, "restarted": false, "handoff": false}));
@@ -109,7 +122,7 @@ pub(crate) async fn restart(json_out: bool) -> Result<()> {
         let target = if attempt == 1 { before.as_ref() } else { Some(&status) };
         let handed_off = if let Some(target) = target {
             let pid = target.get("pid").and_then(Value::as_u64);
-            run_on(&*TokioClock::new(), false, json_out, true, true, pid).await?
+            run_on(&*TokioClock::new(), false, json_out, true, Stop::Restart, pid).await?
         } else {
             None
         };
@@ -328,6 +341,17 @@ fn cli_reason(restart: bool, end_agents: bool) -> String {
     }
 }
 
+/// What [`run_on`] asks of the daemon.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// Stop.
+    Exit,
+    /// Stop for a restart; the daemon may exec in place instead (`daemon/handoff.rs`).
+    Restart,
+    /// Stop for a restart whose caller starts the next daemon: never in place.
+    RestartByExit,
+}
+
 /// Stop the daemon and wait for its exit. Some when it answered with `handoff` instead: a
 /// restart that execs in place, which never exits (`daemon/handoff.rs`); nothing is waited for
 /// or swept then. The value is the daemon's `handoffs` before this one.
@@ -336,7 +360,7 @@ async fn run_on(
     end_agents: bool,
     json_out: bool,
     quiet: bool,
-    restart: bool,
+    stop: Stop,
     expected_pid: Option<u64>,
 ) -> Result<Option<u64>> {
     let keep_agents = !end_agents;
@@ -353,8 +377,12 @@ async fn run_on(
     if let Some(pid) = expected_pid {
         params.set("expectedPid", json!(pid));
     }
+    let restart = stop != Stop::Exit;
     if restart {
         params.set("restart", json!(true));
+    }
+    if stop == Stop::RestartByExit {
+        params.set("inPlace", json!(false));
     }
     params.set("reason", json!(cli_reason(restart, end_agents)));
     // A refusal (a shutdown already under way hands its agents off) or a

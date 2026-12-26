@@ -3861,8 +3861,11 @@ async fn dispatch_method(
             // With `acpmux.v2` `start`, a restart execs the installed build in place
             // (`daemon/handoff.rs`). Its check runs before anything changes: a failed one is the
             // answer, and the daemon serves on.
+            // `inPlace: false`: the asker starts the next daemon itself (a keyed start,
+            // `daemon/person_key.rs`), so this restart exits.
             let restart = params.get("restart").and_then(Value::as_bool) == Some(true);
-            let handoff = if restart {
+            let in_place = params.get("inPlace").and_then(Value::as_bool) != Some(false);
+            let handoff = if restart && in_place {
                 tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: prepare");
                 // Build off this frame too: direct boxing leaves a large stack temporary.
                 let reason = shutdown_reason(&params);

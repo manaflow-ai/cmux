@@ -347,11 +347,11 @@ where
 
 /// Whether a listener keeper holds `home`'s socket while no daemon holds its lock.
 #[cfg(unix)]
-fn keeper_without_daemon(home: &std::path::Path) -> bool {
+pub(super) fn keeper_without_daemon(home: &std::path::Path) -> bool {
     listener_keeper::holds(home) && lock::live_holder_pid(&home.join("daemon.lock")).is_none()
 }
 #[cfg(not(unix))]
-fn keeper_without_daemon(_home: &std::path::Path) -> bool {
+pub(super) fn keeper_without_daemon(_home: &std::path::Path) -> bool {
     false
 }
 
