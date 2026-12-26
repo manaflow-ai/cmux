@@ -85,12 +85,12 @@ extension AppOnboardingServices {
             notice = said
             retry = !outcome.failures.isEmpty || outcome.summary.leftSSH
         } catch {
-            owner.classicRestoreProgress.finish(nil, failure: ClassicImportStrings.failed, summarize: ClassicImportStrings.notice)
+            notice = ClassicImportStrings.failure(error); retry = true
+            owner.classicRestoreProgress.finish(nil, failure: notice, summarize: ClassicImportStrings.notice)
             services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
             if !FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults).classicRestorePending {
                 guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
             }
-            notice = ClassicImportStrings.failed
         }
         owner.classicImportNotice = notice
         guard !owner.classicRestoreProgress.waitingForWelcome, !services.environment.noActivate else { return done }
@@ -199,7 +199,7 @@ extension AppOnboardingServices {
         let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
             settingsImported: settingsError == nil, observed: probe.observed, progress: progress)
-        if let settingsError { throw settingsError }
+        if let settingsError { throw restored.failures.isEmpty ? ClassicSettingsNotImported(settingsError) : settingsError }
         return restored
     }
 
@@ -331,7 +331,8 @@ extension AppOnboardingServices {
         let window = run.plan.windows[index]
         let frame = index == 0 ? nil : window.frame(onScreens: NSScreen.screens.map(\.visibleFrame))
         let client = run.client
-        try await client.record(.workspace(key: saved.key, stage: .pending))
+        let key = WorkspaceKey.generate() // recorded before the daemon has it: a run cut off in between knows it as its own
+        try await client.record(.workspace(key: saved.key, stage: .pending, nextWorkspace: key.rawValue))
         var made: String?
         var resumes: [SurfaceID: ClassicSessionAgent] = [:]
         // This call's own copies, merged after: nothing holds the run's state across a suspension.
@@ -345,11 +346,9 @@ extension AppOnboardingServices {
         let scope = saved.key == window.selectedKey ? ActionRunScope.current : ActionRunScope(origin: .user, allowsViewChange: false)
         do {
             made = try await ActionRunScope.$current.withValue(scope) { // concurrency-allow: the async overload binds inside this run's task
-                try await importClassicWorkspace(saved, into: run.targets[index], frame: frame, summary: &summary,
+                try await importClassicWorkspace(saved, as: key, into: run.targets[index], frame: frame, summary: &summary,
                                                  unreachable: &unreachable, resumes: &resumes,
-                                                 on: saved.remote.flatMap { run.hosts[$0.sshDestination] }) { id in
-                    _ = try? await client.record(.workspace(key: saved.key, stage: .created, nextWorkspace: id))
-                }
+                                                 on: saved.remote.flatMap { run.hosts[$0.sshDestination] })
             }
         } catch {
             // Stays pending with its half-made workspace: the next manual run closes and remakes it.
