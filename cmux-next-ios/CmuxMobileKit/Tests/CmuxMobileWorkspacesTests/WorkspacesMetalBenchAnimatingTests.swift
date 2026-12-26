@@ -75,10 +75,15 @@ import UIKit
         #expect(surface.mountedController === controller)
         _ = surface.benchIsAnimating()
         let shown = Set(list.engine.lastFrame.rows.map(\.id))
-        #expect(!shown.contains(WorkspacesListModel.rowID("r30")), "r30 is below the screen")
+        // The last row drawn (it reaches past the screen's bottom): rows that come after it are off screen but inside
+        // the engine's overscan, where it animates them, as the bench's insert-remove at n500 (its rows come at the top
+        // of the loose section, just below Needs You and Pinned).
+        let lastShown = try #require(list.engine.lastFrame.rows.filter { $0.index != nil }.max { $0.origin.y < $1.origin.y })
+        let after = try #require(ids.firstIndex { WorkspacesListModel.rowID($0) == lastShown.id }) + 1
+        #expect(after < ids.count - 2, "rows follow the last row drawn")
 
-        // Rows come below the screen, as the bench's insert-remove at n500: the rows under them move, off screen.
-        ids.insert(contentsOf: ["new0", "new1"], at: 30)
+        // Rows come below the screen: they and the rows under them move, off screen.
+        ids.insert(contentsOf: ["new0", "new1"], at: after)
         controller.update(model: model(ids, version: 2), actions: actions, animated: true, membershipKey: 0)
         controller.applyPending()
         let below = ticks(list, surface, 20)
