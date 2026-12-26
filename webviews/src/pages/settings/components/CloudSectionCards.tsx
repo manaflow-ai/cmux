@@ -840,7 +840,7 @@ export function CloudMachinesCard({
   };
 
   const deleteSnapshot = (snap: CloudSnapshot) => {
-    run("other", snap.id, snap.archive_of?.name ?? snap.name ?? snap.id, () =>
+    run("delete", snap.id, snap.archive_of?.name ?? snap.name ?? snap.id, () =>
       store.cloudCalls.call(ACTION_RUN, {
         action: CloudOps.snapshotDelete,
         args: { snapshot: snap.id, name: snap.name ?? snap.id, idempotency_key: newIdempotencyKey() },

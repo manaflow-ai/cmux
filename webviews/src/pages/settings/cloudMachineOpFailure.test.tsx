@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
-import type { CloudMachine } from "../cloud/ops";
+import type { CloudMachine, CloudSnapshot } from "../cloud/ops";
 
 const restore = installDom();
 afterAll(restore);
@@ -58,4 +58,25 @@ test("the next try takes the old failure away", async () => {
 test("a sheet the person closed is not a failure", async () => {
   const shown = await pauseWith(() => Promise.reject(pageError("cmux.page.cancelled", "closed")));
   expect(shown.alert()).toBeNull();
+});
+
+test("a snapshot's Delete that fails says it may still be there", async () => {
+  const snapshot = {
+    id: "snap_1",
+    name: "before the upgrade",
+    size_mb: 1024,
+    archive_of: { name: "old builder" },
+  } as unknown as CloudSnapshot;
+  page = await renderCard(
+    <CloudMachinesCard machines={[]} snapshots={[]} archives={[snapshot]} plan={null} hasPlan onMutated={() => {}} />,
+  );
+  Object.assign(page.store.cloudCalls, { call: () => Promise.reject(new Error("no")) });
+  const button = (text: string) =>
+    [...page!.container.querySelectorAll("button")].find((b) => b.textContent?.startsWith(text))!;
+  await click(button("Archived"));
+  await click(button("Delete"));
+  await act(async () => settle());
+  expect(page.container.querySelector("[role=alert]")?.textContent).toBe(
+    "Couldn't delete old builder. It may still be there.",
+  );
 });
