@@ -327,6 +327,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            scripts/ci/fleet_config.py
             scripts/ci/api_call_log/
             scripts/ci/cmux_tui_superseded_push.py
             scripts/ci/ci_pool_tokens.py
@@ -1865,7 +1866,18 @@ jobs:
     outputs:
       target_set: ${{ steps.plan.outputs.target_set }}
     steps:
+      - *mirror-action-step
+      - &mirror-scripts-ci-step
+        name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: scripts/ci
       - name: Checkout the retry plan script
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -3101,7 +3113,17 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *mirror-action-step
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: scripts
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           sparse-checkout: scripts
 
@@ -3172,8 +3194,17 @@ jobs:
         if: ${{ needs.tree-preflight.outputs.variant == 'darwin-only' }}
         shell: bash
         run: echo 'CMUX_TUI_DARWIN_ONLY=' >> "$GITHUB_ENV"
+      - *mirror-action-step
+      - &mirror-full-step
+        name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -4514,6 +4545,7 @@ jobs:
             wait "$pid" || status=$?
           done
           exit "$status"
+      - *drop-mirror-store-step
 
   # The first pass's read-back of the published manifests through
   # files.cmux.com, beside publish-tree instead of before it (publish's
@@ -4878,8 +4910,11 @@ jobs:
       actions: write
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-scripts-ci-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -5299,8 +5334,11 @@ jobs:
         if: ${{ needs.tree-preflight.outputs.variant == 'darwin-only' }}
         shell: bash
         run: echo 'CMUX_TUI_DARWIN_ONLY=' >> "$GITHUB_ENV"
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -5911,6 +5949,7 @@ jobs:
             --uploader scripts/ci/upload-r2-object.py \
             --endpoint-url "$R2_ENDPOINT" \
             --bucket cmux-binaries
+      - *drop-mirror-store-step
 
   # The Windows pass of publish-tree (the same steps): adds this commit's
   # Windows daemon to the tree the first pass published, with its own
@@ -5955,7 +5994,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -5994,6 +6036,7 @@ jobs:
         run: |
           scripts/ci/cmux-tui-point-channel.sh feat-cmux-next "$KEY"
           echo "pointed=true" >> "$GITHUB_OUTPUT"
+      - *drop-mirror-store-step
 
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-team-signed-tree-request.md
   request-team-signed-tree:
@@ -6012,8 +6055,11 @@ jobs:
       actions: write
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-scripts-ci-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -6077,7 +6123,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           fetch-depth: 400
@@ -6095,6 +6144,7 @@ jobs:
           CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/cmux_tui_channel_keeper.py drive --point-only --limit 300
+      - *drop-mirror-store-step
 
   point-feat-channel:
     # As noted above ("R2 credentials. Only a base branch's publish ...").
@@ -6116,7 +6166,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           # The keeper walks feat-cmux-next back to the channel's commit.
@@ -6152,6 +6205,7 @@ jobs:
           CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/cmux_tui_channel_keeper.py drive --point-only --limit 300
+      - *drop-mirror-store-step
 
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
   point-windows-channel:
@@ -6169,7 +6223,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -6190,6 +6247,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: scripts/ci/cmux-tui-point-channel.sh windows-feat-cmux-next "$KEY"
+      - *drop-mirror-store-step
 
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-the-treecommit-markers-scriptscmuxnexttreecommitmarkersh-has-the.md
   mark-tree-commits:
@@ -6314,8 +6372,11 @@ jobs:
       # the tree notify sweep reads a waiting pull request's head (is_current)
       pull-requests: read
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           filter: blob:none
@@ -6351,6 +6412,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
         run: python3 scripts/ci/cmux_tui_manifest_sweep.py --repo "$GITHUB_REPOSITORY" --window 40 --tip-branch feat-cmux-next
+      - *drop-mirror-store-step
 
       - name: Request nightly-next promotion on main
         id: nightly_next
@@ -6399,7 +6461,10 @@ jobs:
       # the tree notify sweep reads a waiting pull request's head (is_current)
       pull-requests: read
     steps:
+      - *mirror-action-step
+      - *mirror-scripts-ci-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -6488,8 +6553,11 @@ jobs:
       contents: read
       actions: read  # this run's own build artifacts (gh run download)
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -6538,6 +6606,7 @@ jobs:
           if ! timeout 1500 scripts/ci/linux-release-sign.sh "$RUNNER_TEMP/linux-release" feat-cmux-next --commit-only; then
             echo "::warning::the signed Linux release file of $GITHUB_SHA was not published; linux-nightly keeps its commit"
           fi
+      - *drop-mirror-store-step
 
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-machine-channel-fallback.md
   point-machine-channel:
@@ -6562,8 +6631,11 @@ jobs:
       contents: read
       actions: read  # the Linux release file: this run's own build artifacts (gh run download)
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           # cmux-tui-tree-key.sh --same-tree reads history: a single-commit checkout cannot name the tree's key inputs.
@@ -6734,6 +6806,7 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           ARCHIVE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_ARCHIVE_SIGNING_KEY }}
         run: scripts/ci/linux-appimage-publish.sh - "$RUNNER_TEMP/linux-appimage-stable" stable
+      - *drop-mirror-store-step
 
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-more-mac-live-channel-delivery.md
   point-mac-live-channel:
@@ -6751,8 +6824,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           filter: blob:none
@@ -6819,6 +6895,7 @@ jobs:
                    --download-dir "$ml/binaries" --out "$ml/payload.json" "$@"
                  rm -rf "$ml/binaries"
                  scripts/ci/cmux-machine-channel-point.sh "$ml/payload.json" "$ml" ${only:+"$only"}' _ ${helper[@]+"${helper[@]}"}
+      - *drop-mirror-store-step
 
   # MAC_LIVE_ONLY (inputs.mac_live_only): the PR try build's Mac live update, from the darwin leg alone. Leo
   # (2026-12-09): "we need to like, fundmaentally just do this, with or without prism rn" and "this aint it".
@@ -6844,8 +6921,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-full-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           # live-from walks at most 400 first parents, including a merge's parents.
@@ -6901,6 +6981,7 @@ jobs:
                  rm -rf "$ml/binaries"
                  scripts/ci/cmux-machine-channel-point.sh "$ml/payload.json" "$ml" --commit-only' _ ${extra[@]+"${extra[@]}"}
           echo "\`cmux app try\` takes https://files.cmux.com/cmux-tui/$GITHUB_SHA/mac-live.json (try build: darwin only)" >> "$GITHUB_STEP_SUMMARY"
+      - *drop-mirror-store-step
 
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-cloud-image-roll-fallback.md
   request-image-roll:
@@ -6919,8 +7000,11 @@ jobs:
       contents: read
     steps:
       # BASH_ENV (the API call log) lives in the checkout.
+      - *mirror-action-step
+      - *mirror-scripts-ci-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -6973,8 +7057,18 @@ jobs:
     steps:
       # Another branch's run asks from feat-cmux-next's own checkout and
       # scripts, at the commit it may promote.
+      - *mirror-action-step
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.sha || 'refs/heads/feat-cmux-next' }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           filter: blob:none
@@ -7036,6 +7130,7 @@ jobs:
             sha="$found"
           fi
           scripts/cmux-next/request-nightly-next.sh --tree-ready "$sha" --repo "$GITHUB_REPOSITORY"
+      - *drop-mirror-store-step
 
   # A run that took the build and ended without publishing its tree (a failed
   # build or publish) tells the cmux-next runs waiting for that
@@ -7062,8 +7157,11 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      - *mirror-action-step
+      - *mirror-scripts-ci-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -7176,7 +7274,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *mirror-action-step
+      - *mirror-scripts-ci-step
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
