@@ -153,10 +153,11 @@ test("the whole folder comes down behind the chat, and reads then need no comput
 test("nothing is fetched while the chat is using the folder", async () => {
   const { src } = checkout("yield");
   const { tree, asked, cacheDir } = treeOver(src, "yield");
+  // In use means: each time the hydrator looks, there were calls since it last did. (Calls made by a timer come late on
+  // a loaded computer, and that is a pause.)
   let ops = 0;
   let busy = true;
-  const use = setInterval(() => busy && ops++, 5);
-  const h = startHydration(tree, quick(cacheDir, { ops: () => ops, quietMs: 60 }));
+  const h = startHydration(tree, quick(cacheDir, { ops: () => (busy ? (ops += 1_000_000) : ops), quietMs: 60 }));
   await sleep(250);
   // The kernel has been calling the whole time: not one question was asked for the hydrator.
   expect(asked).toEqual([]);
@@ -164,20 +165,21 @@ test("nothing is fetched while the chat is using the folder", async () => {
   expect(h.stats().bytes).toBe(0);
   busy = false;
   expect(await until(() => h.stats().state === "done")).toBe(true);
-  clearInterval(use);
   // A call in the middle of a pass stops it before its next question.
   const again = checkout("yield-mid");
   const t = treeOver(again.src, "yield-mid");
   let ops2 = 0;
-  const h2 = startHydration(t.tree, quick(t.cacheDir, { ops: () => ops2, quietMs: 80 }));
+  let hold = false;
+  const h2 = startHydration(t.tree, quick(t.cacheDir, { ops: () => (hold ? (ops2 += 1_000_000) : ops2), quietMs: 80 }));
   expect(await until(() => t.asked.length > 0)).toBe(true);
-  const hold = setInterval(() => ops2++, 5);
+  hold = true;
+  expect(await until(() => ["paused", "done"].includes(h2.stats().state))).toBe(true);
   await sleep(120); // past any question already on its way
   const during = t.asked.length;
   await sleep(150);
   expect(t.asked.length).toBe(during);
   expect(["paused", "done"]).toContain(h2.stats().state);
-  clearInterval(hold);
+  hold = false;
   expect(await until(() => h2.stats().state === "done")).toBe(true);
   h.stop();
   h2.stop();
