@@ -26,11 +26,21 @@ export type EdgeStackOpts = {
 export type DriverCall = { method: string; args: unknown[] };
 export type EdgeStack = { url: string; port: number; driver: MachineDriver; calls: DriverCall[]; stop(): Promise<void> };
 
-async function freePort(): Promise<number> {
-  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
-  const port = s.port!;
-  await s.stop(true);
-  return port;
+/**
+ * A port nothing listens on, from below the range the system takes ports from by itself (32768 on Linux, 49152 on
+ * macOS): one from there can go to any connection or server started before the simulator, which takes seconds to
+ * come up, listens on it.
+ */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = 15_000 + Math.floor(Math.random() * 17_000);
+    try {
+      await Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("") }).stop(true);
+      return port;
+    } catch {
+      // Taken: another one.
+    }
+  }
 }
 
 let webBuild: Promise<string> | null = null;

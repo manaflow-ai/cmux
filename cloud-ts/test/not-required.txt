@@ -1,0 +1,2 @@
+# Test files whose red does not hold a change back (scripts/run-tests.sh still runs them and names their reds).
+# A file stays out of here when all its tests pass 50 times of 50 on a loaded computer. Each line: the file # why.

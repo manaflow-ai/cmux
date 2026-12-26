@@ -8,10 +8,11 @@ reads_diff = false
 # No tier: a push-tier step stays out of the landing check (ci_steps.controller_land_gates).
 land_gate = true
 pr_scope = false
-timeout = 300
+# The suite takes about a minute and a half. When it is red, the base's copy runs too, to tell whose red it is.
+timeout = 480
 title = "cloud-ts tests"
-about = "bun test in cloud-ts, each file in its own process"
-inputs = ["ci/steps.d/cloud-ts-tests.toml", "cloud-ts/**", "scripts/ci/ensure-bun.sh"]
+about = "cloud-ts/scripts/run-tests.sh: every file in its own process; the files of cloud-ts/test/not-required.txt are said, not required"
+inputs = ["ci/steps.d/cloud-ts-tests.toml", "cloud-ts/**", "scripts/ci/ensure-bun.sh", "scripts/ci/new_red_only.sh"]
 ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
@@ -21,9 +22,5 @@ if [ ! -x "$CI_TOOLS/bin/bun" ]; then
   flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
 fi
 case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
-cd cloud-ts
-unset BUN_OPTIONS
-flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-# 30 s, not Bun's 5 s per test: they start real processes, and beside seven others a start takes seconds.
-bun test --parallel=8 --timeout=30000
+scripts/ci/new_red_only.sh cloud-ts-tests -- cloud-ts/scripts/run-tests.sh
 '''

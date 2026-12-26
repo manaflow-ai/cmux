@@ -207,8 +207,8 @@ test("it stops at the byte cap, and never fills the disk past headroom", async (
   expect(await until(() => h.stats().state === "partial")).toBe(true);
   expect(h.stats().reason).toBe("bytes");
   expect(h.stats().bytes).toBeLessThanOrEqual(cap);
-  // The small files of the folder itself came before the cap was met.
-  expect(capped.asked.some((a) => a.op === "bulk" && a.paths.includes("src/main.ts"))).toBe(true);
+  // The small files of the folder itself came before the cap was met. (Which folder in it is next is the disk's order.)
+  expect(capped.asked.some((a) => a.op === "bulk" && a.paths.includes("README.md"))).toBe(true);
   h.stop();
 
   const full = treeOver(src, "disk");

@@ -277,7 +277,7 @@ test("keep: a kept machine is not idle-paused, until its keep expires", async ()
   const later = await newMachine(idle, "later");
   await until(() => state(idle, later.id) === "paused");
   expect(state(idle, forever.id)).toBe("ready");
-});
+}, 30_000); // three idle pauses, each after `IDLE_MS`
 
 test("caps: max machines and max running per team, on create, resume, snapshot routes and threads", async () => {
   const limits = async () => (await call<LimitsResponse>(app, "GET", "/v1/limits")).body;

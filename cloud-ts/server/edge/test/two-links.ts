@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { apiOf, textOf, until } from "../../../test/control-suite.ts";
 import { removeDir, tempDir } from "../../../test/tmp.ts";
-import { type EdgeStack, startEdge } from "../scripts/stack.ts";
+import { type EdgeStack, freePort, startEdge } from "../scripts/stack.ts";
 
 // A machine's agent may dial a second time while its first connection is only slow, or after one that opened and then
 // carried nothing. The real agent and the real Worker, with a proxy between them that makes a connection slow or dead:
@@ -63,12 +63,6 @@ const proxyTo = (port: number): Server =>
 let rt: EdgeStack;
 let proxy: Server;
 export const api = apiOf(() => rt.url);
-const freePort = async () => {
-  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
-  const port = s.port!;
-  await s.stop(true);
-  return port;
-};
 
 /** Starts this file's stack before its tests and stops it after them. */
 export function stack() {
