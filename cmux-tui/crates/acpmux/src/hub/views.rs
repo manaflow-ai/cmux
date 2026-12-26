@@ -209,6 +209,9 @@ pub fn status_indicator(summary: &Value) -> Option<&'static str> {
         _ if crate::session_liveness::blocked(summary) => Some("failed"),
         // acpmux holds a turn a capacity error cut and goes on by itself (`row_last_turn`).
         _ if last == Some("capacity") => Some("working"),
+        // A prompt whose agent is still starting (a cold spawn, a resume) has its turn before
+        // the session runs: it works from the prompt on (#22995). Every turn's end clears it.
+        _ if !summary["turn"].is_null() => Some("working"),
         // Work the session started after its failed turn ended, or a clean turn after it (a
         // background or trigger turn, `background_turn.rs` `recoveredAt`), is newer than the
         // failure: the chat is working again, not erroring (Leo, 2026-11-27: "this isn't leaving
