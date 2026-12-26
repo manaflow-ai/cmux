@@ -150,13 +150,21 @@ class Local implements LocalChats {
     if (!c) throw new Error(`no chat ${sessionId} on this computer`);
     return { sessionId, harness: "claude", agent: "claude", agentSessionId: c.agentSessionId, cwd: c.cwd, working: Boolean(c.working) };
   }
-  async stop(sessionId: string) {
+  /** What the daemon was told of where a chat runs, in order. */
+  told: unknown[] = [];
+  async inCloud(sessionId: string, at: { chatId: string; threadId: string }) {
+    this.told.push([sessionId, at]);
+    return true;
+  }
+  async stop(sessionId: string, o: { cloud?: unknown } = {}) {
+    this.told.push([sessionId, "stop", o.cloud]);
     const c = this.chats.get(sessionId)!;
     c.session?.close();
     c.session = null;
     c.working = false;
   }
   async resume(sessionId: string) {
+    this.told.push([sessionId, "resume"]);
     const c = this.chats.get(sessionId)!;
     if (c.session) return;
     const { session } = await this.host().start({ sessionId: newId("s"), cwd: c.cwd, load: { agentSessionId: c.agentSessionId } }, (e) => c.evs.push(e));
@@ -683,6 +691,34 @@ test("a move to Cloud carries the person's model login, as a start does: with th
   } finally {
     (client as { call: unknown }).call = call;
   }
+});
+
+test("the daemon holds the chat from its stop on, by the thread once there is one, until it is home or the move failed", async () => {
+  const local = new Local();
+  const b = bridge(local, "held");
+  const chat = await local.start(makeRepo("held-proj"));
+  await local.say(chat, "the word is heron");
+  const list = b.deps.registry.path;
+  const up = await toCloud(b.deps, chat);
+  const at = { chatId: up.entry.chatId, threadId: up.thread.id };
+  // The list named the thread before the daemon was told: a move that ends in between is found there.
+  expect(local.told).toEqual([[chat, "stop", { list }], [chat, at]]);
+  expect(b.deps.registry.find(chat)).toMatchObject({ place: "cloud", held: true });
+  local.told = [];
+  await comeBack(b.deps, b.deps.registry.find(chat)!, { force: true });
+  expect(local.told).toEqual([[chat, "resume"]]);
+  expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", held: false });
+  // A move that fails after the stop lets the chat go on here.
+  local.told = [];
+  const call = client.call.bind(client);
+  (client as { call: unknown }).call = (method: string, path: string, body?: unknown) => (path.endsWith("/to-cloud") ? Promise.reject(new Error("no machine")) : call(method, path, body));
+  try {
+    await expect(toCloud(b.deps, chat)).rejects.toThrow("no machine");
+  } finally {
+    (client as { call: unknown }).call = call;
+  }
+  expect(local.told).toEqual([[chat, "stop", { list }], [chat, "resume"]]);
+  expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", held: false });
 });
 
 test("a move whose Cloud machine never answers stops nothing here: the chat goes on, and is known as no moved chat", async () => {
