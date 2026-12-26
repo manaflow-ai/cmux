@@ -1418,7 +1418,7 @@ async fn a_parked_allocation_waits_until_the_allocation_deadline() {
         slot: "test-slot".into(),
         ticket: "client-ticket".into(),
         maximum_frame_bytes: 64,
-        control_timeout: Duration::from_millis(100),
+        control_timeout: Duration::from_secs(1),
     };
     let request = |address: std::net::SocketAddr| ConnectRequest {
         endpoint: Url::parse(&format!("relay+ws://{address}/v1/relay")).unwrap(),
@@ -1426,11 +1426,11 @@ async fn a_parked_allocation_waits_until_the_allocation_deadline() {
         lane_policy: LanePolicy::Isolated,
         routing: BTreeMap::new(),
     };
-    // Past the 100 ms control timeout, inside the 5 s deadline.
-    let (address, server) = answer_connect_after(Duration::from_millis(400)).await;
+    // Past the 1 s control timeout, inside the 10 s deadline.
+    let (address, server) = answer_connect_after(Duration::from_millis(1500)).await;
     let provider = RelayProvider::new(config.clone())
         .unwrap()
-        .with_allocation_deadline(Instant::now() + Duration::from_secs(5));
+        .with_allocation_deadline(Instant::now() + Duration::from_secs(10));
     let group = provider.connect(request(address)).await.unwrap();
     let link = group
         .open(LinkRequest { lane: Lane::Interactive, generation: 0 })
@@ -1469,7 +1469,7 @@ async fn a_parked_allocation_waits_until_the_allocation_deadline() {
     let started = Instant::now();
     let provider = RelayProvider::new(config)
         .unwrap()
-        .with_allocation_deadline(started + Duration::from_millis(600));
+        .with_allocation_deadline(started + Duration::from_secs(2));
     let group = provider.connect(request(address)).await.unwrap();
     let error = group
         .open(LinkRequest { lane: Lane::Interactive, generation: 0 })
@@ -1478,8 +1478,8 @@ async fn a_parked_allocation_waits_until_the_allocation_deadline() {
         .expect("a park past the deadline fails");
     let waited = started.elapsed();
     assert!(error.to_string().contains("allocation timed out"), "{error}");
-    assert!(waited >= Duration::from_millis(500), "gave up after {waited:?}, before the deadline");
-    assert!(waited < Duration::from_secs(5), "waited {waited:?}, past the deadline");
+    assert!(waited >= Duration::from_millis(1900), "gave up after {waited:?}, before the deadline");
+    assert!(waited < Duration::from_secs(10), "waited {waited:?}, past the deadline");
     let _ = group.close().await;
     server.abort();
 }
@@ -1633,7 +1633,7 @@ fn first_allocation_test_config() -> RelayClientConfig {
         slot: "test-slot".into(),
         ticket: "client-ticket".into(),
         maximum_frame_bytes: 64,
-        control_timeout: Duration::from_millis(100),
+        control_timeout: Duration::from_secs(1),
     }
 }
 
@@ -1646,20 +1646,19 @@ fn first_allocation_test_request(address: std::net::SocketAddr) -> ConnectReques
     }
 }
 
-/// The carrier's park redial at a tenth of its scale (a 1 s first-lane
-/// deadline for its 10 s, a 5 s dial deadline): a first lane allocated just
-/// inside the first-lane deadline (0.95 s) leaves a later lane, opened after
-/// it, the dial's deadline to be allocated in (0.6 s more), not the 50 ms left
-/// of the first lane's.
+/// The carrier's park redial at a smaller scale: a first lane allocated 2 s
+/// into its 3 s deadline leaves a later lane, opened after it, the dial's 20 s
+/// to be allocated in (2 s more), not the 1 s left of the first lane's. Every
+/// step has 1 s to spare: with 50 ms a busy host failed this.
 #[tokio::test]
 async fn a_later_lane_waits_the_dial_deadline_after_a_slow_first_allocation() {
     let (address, server) =
-        answer_connects_after(vec![Duration::from_millis(950), Duration::from_millis(600)]).await;
+        answer_connects_after(vec![Duration::from_secs(2), Duration::from_secs(2)]).await;
     let started = Instant::now();
     let provider = RelayProvider::new(first_allocation_test_config())
         .unwrap()
-        .with_allocation_deadline(started + Duration::from_secs(5))
-        .with_first_allocation_deadline(started + Duration::from_secs(1));
+        .with_allocation_deadline(started + Duration::from_secs(20))
+        .with_first_allocation_deadline(started + Duration::from_secs(3));
     let group = provider.connect(first_allocation_test_request(address)).await.unwrap();
     let first = group
         .open(LinkRequest { lane: Lane::Interactive, generation: 0 })
@@ -1670,8 +1669,8 @@ async fn a_later_lane_waits_the_dial_deadline_after_a_slow_first_allocation() {
         .await
         .expect("a later lane waits the dial's deadline, not what is left of the first lane's");
     let waited = started.elapsed();
-    assert!(waited >= Duration::from_millis(1500), "both allocations took {waited:?}");
-    assert!(waited < Duration::from_secs(5), "waited {waited:?}, past the dial's deadline");
+    assert!(waited >= Duration::from_millis(3900), "both allocations took {waited:?}");
+    assert!(waited < Duration::from_secs(20), "waited {waited:?}, past the dial's deadline");
     first.close().await.unwrap();
     second.close().await.unwrap();
     group.close().await.unwrap();
@@ -1697,8 +1696,8 @@ async fn a_first_lane_parked_past_its_deadline_times_out_at_it() {
     let started = Instant::now();
     let provider = RelayProvider::new(first_allocation_test_config())
         .unwrap()
-        .with_allocation_deadline(started + Duration::from_secs(5))
-        .with_first_allocation_deadline(started + Duration::from_secs(1));
+        .with_allocation_deadline(started + Duration::from_secs(20))
+        .with_first_allocation_deadline(started + Duration::from_secs(3));
     let group = provider.connect(first_allocation_test_request(address)).await.unwrap();
     let error = group
         .open(LinkRequest { lane: Lane::Interactive, generation: 0 })
@@ -1707,8 +1706,8 @@ async fn a_first_lane_parked_past_its_deadline_times_out_at_it() {
         .expect("a first lane parked past its deadline fails");
     let waited = started.elapsed();
     assert!(error.to_string().contains("allocation timed out"), "{error}");
-    assert!(waited >= Duration::from_millis(900), "gave up after {waited:?}, before the deadline");
-    assert!(waited < Duration::from_secs(3), "waited {waited:?}, toward the dial's deadline");
+    assert!(waited >= Duration::from_millis(2900), "gave up after {waited:?}, before the deadline");
+    assert!(waited < Duration::from_secs(15), "waited {waited:?}, toward the dial's deadline");
     let _ = group.close().await;
     server.abort();
 }
