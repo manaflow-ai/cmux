@@ -385,6 +385,8 @@ jobs:
       job_minutes: ${{ steps.plan.outputs.job_minutes }}
       frame_pacing: ${{ steps.plan.outputs.frame_pacing }}
       harness_parity: ${{ steps.plan.outputs.harness_parity }}
+      memory_item: ${{ steps.plan.outputs.memory_item }}
+      memory_item_base_run: ${{ steps.plan.outputs.memory_item_base_run }}
       # The Linux parts' runner label (the linux leg's runs-on repeats this expression, so it needs no plan output): every linux leg runs on it, and its rows carry it as
       # their host (rows are compared only within one runner class). A part measures the machine it runs on, so it
       # takes a one-job VM of one machine type (cmuxterm-hq runner_pool.py PERF_JIT_LABEL: n2d-standard-8, on-demand,
@@ -927,6 +929,18 @@ jobs:
           set -euo pipefail
           gh workflow run acpmux-harness-parity-nightly.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next
           echo "Started the acpmux harness parity gate on feat-cmux-next." >> "$GITHUB_STEP_SUMMARY"
+
+      # What a hibernated item costs, once a day, outside the nightly and Stable hours (perf-cron.py memory_item_due).
+      - name: Start the memory-per-item run on feat-cmux-next
+        if: ${{ !cancelled() && needs.plan.outputs.memory_item == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_RUN: ${{ needs.plan.outputs.memory_item_base_run }}
+        run: |
+          set -euo pipefail
+          gh workflow run memory-per-item-nightly.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f base_run="$BASE_RUN"
+          echo "Started the memory-per-item run on feat-cmux-next." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the state for the next tick
         if: ${{ steps.report.outputs.changed == 'true' }}

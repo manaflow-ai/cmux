@@ -924,16 +924,14 @@ def _write_github_output(entries: Mapping[str, str]) -> None:
 
 
 def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
     with path.open("rb") as fh:
-        if hasattr(hashlib, "file_digest"):
-            return hashlib.file_digest(fh, "sha256").hexdigest()
-        h = hashlib.sha256()
         while True:
             chunk = fh.read(1024 * 1024)
             if not chunk:
                 break
             h.update(chunk)
-        return h.hexdigest()
+    return h.hexdigest()
 
 
 def validate_xcode_verification(

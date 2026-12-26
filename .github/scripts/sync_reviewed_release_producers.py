@@ -52,32 +52,8 @@ def validate_blobs(blobs: Mapping[str, str]) -> dict[str, str]:
     return out
 
 
-_ORIG_SUBPROCESS_RUN = subprocess.run
-
-
-def _subprocess_run_is_real() -> bool:
-    fn = subprocess.run
-    return (
-        fn is _ORIG_SUBPROCESS_RUN
-        and getattr(fn, "__module__", None) == "subprocess"
-        and getattr(fn, "__qualname__", None) == "run"
-    )
-
-
 def read_producer_blobs(repo_dir: Path, ref: str = "HEAD") -> dict[str, str]:
     """Read the exact git blob SHAs for PRODUCER_FILES at REF in REPO_DIR."""
-    if _subprocess_run_is_real():
-        specs = [f"{ref}:{rel}" for rel in PRODUCER_FILES]
-        proc = subprocess.run(
-            ["git", "-C", str(repo_dir), "rev-parse", *specs],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0:
-            lines = [ln.strip().lower() for ln in proc.stdout.splitlines() if ln.strip()]
-            if len(lines) == len(PRODUCER_FILES):
-                return validate_blobs(dict(zip(PRODUCER_FILES, lines)))
     blobs: dict[str, str] = {}
     for rel in PRODUCER_FILES:
         proc = subprocess.run(

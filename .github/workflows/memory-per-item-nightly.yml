@@ -1,0 +1,94 @@
+name: memory per item nightly
+
+# What a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item), once a day: today's build against
+# the one of the last good run, in turn on one machine (scripts/measure/memory_item_nightly.py). Leo, 2026-11-22
+# (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and workspaces and s*** without
+# getting starved of cpu/ram".
+# It was a step of every base leg and post-merge batch (memory-per-item in ci/steps.toml). On 2026-12-25 that ran 97
+# times for one verdict: it built both sides and was cut in the middle of its rounds. Here one side is built, once a
+# day, and kept as this run's artifact; the next run compares with it.
+# Growth is a warning for now and no red; a run that could not measure is red, so it never goes quiet.
+#   gh workflow run memory-per-item-nightly.yml --ref feat-cmux-next [-f base_run=RUN_ID] [-f repeat=5]
+#   With no base_run the build is measured against itself: the spread a verdict has to beat.
+
+# Once a day the perf cron starts it (scripts/cmux-next/perf-cron.py memory_item_due, from cmux-next-perf-budgets.yml):
+# a schedule here would fire only on main.
+on:
+  push:
+    branches: [lane/memory-item-selftest-fixed]
+    paths:
+      - .github/workflows/memory-per-item-nightly.yml
+      - scripts/measure/memory_item_nightly.py
+  workflow_dispatch:
+    inputs:
+      base_run:
+        description: "run of this workflow whose build to compare with (empty: today's build against itself)"
+        required: false
+        default: ""
+        type: string
+      repeat:
+        description: "rounds of each build"
+        required: false
+        default: "3"
+        type: string
+
+permissions:
+  contents: read
+  actions: read # the last good run's artifact
+
+concurrency:
+  group: memory-per-item-nightly
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing). RFD 0107.
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  measure:
+    if: github.repository == 'manaflow-ai/cmux'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-quiet-m' }} # owned-pool-unfit: a bench needs its VM to itself
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      # As the step built it: no LTO, 16 codegen units. Both sides are built this way.
+      - name: Build today's side
+        timeout-minutes: 40
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          scripts/measure/infinite-items-linux.sh build-only 2>&1 | tee "$RUNNER_TEMP/build.log"
+          bin="$(sed -n 's/^INFINITE-BUILD .*bin=//p' "$RUNNER_TEMP/build.log" | tail -n 1)"
+          mkdir -p "$RUNNER_TEMP/after"
+          cp "$bin/acpmux" "$bin/cmux-tui" "$bin/cmux-tui-host" "$RUNNER_TEMP/after/"
+          git rev-parse HEAD > "$RUNNER_TEMP/after/commit"
+      - name: Keep it for the next run
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: memory-item-build
+          path: ${{ runner.temp }}/after
+          if-no-files-found: error
+          retention-days: 14
+      - name: Take the last good run's build
+        if: ${{ inputs.base_run }}
+        continue-on-error: true # gone: today's build runs against itself
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: memory-item-build
+          path: ${{ runner.temp }}/before
+          run-id: ${{ inputs.base_run }}
+          github-token: ${{ github.token }}
+      - name: Measure today's build against it
+        env:
+          REPEAT: ${{ inputs.repeat || '3' }}
+        run: |
+          set -euo pipefail
+          ulimit -n 65536 2>/dev/null || true
+          python3 scripts/measure/memory_item_nightly.py --before "$RUNNER_TEMP/before" --after "$RUNNER_TEMP/after" --repeat "$REPEAT"

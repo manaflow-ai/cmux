@@ -141,8 +141,7 @@ def sample_proc(pid):
             for line in rollup.splitlines():
                 if line.startswith(b"Pss:"):
                     out["pss"] = int(line.split()[1]) * 1024
-                elif line.startswith((b"Pss_Anon:", b"Private_Dirty:", b"Swap:")):
-                    out[line.split(b":")[0].decode().lower()] = int(line.split()[1]) * 1024
+                    break
             fd_count = 0
             with os.scandir(f"/proc/{pid}/fd") as it:
                 for _ in it:
@@ -546,13 +545,6 @@ def idle_window(top, seconds, disks):
                     wakes[key] = wakes.get(key, 0) + 1
                     if w.group(4):
                         asked.add(w.group(4))
-    parts = {}
-    for s in after.values():
-        p = parts.setdefault(s["role"], {"n": 0, "pss": 0, "pss_anon": 0, "private_dirty": 0, "swap": 0})
-        p["n"] += 1
-        for k in ("pss", "pss_anon", "private_dirty", "swap"):
-            p[k] += round((s.get(k) or 0) / 1048576, 3)
-    print("SELF-PARTS " + json.dumps(parts), flush=True)
     roles = {}
     for pid, s in after.items():
         r = roles.setdefault(s["role"], {"count": 0, "threads": 0, "rss": 0, "pss": 0, "fds": 0, "cpu_s": 0.0,
@@ -941,15 +933,6 @@ class Run:
                     lines += [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in f if "hibernated:" in line]
             except OSError:
                 pass
-        woke = []
-        for name in ("acpmux.out", "acpmux.log"):
-            try:
-                with open(os.path.join(self.root, name), errors="replace") as f:
-                    woke += [int(m.group(1)) for line in f
-                             if "woke" in line and (m := re.search(r"took_ms=(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", line)))]
-            except OSError:
-                pass
-        print("SELF-WAKES " + json.dumps({"n": len(woke), "over_2s": sum(w >= 2000 for w in woke), "ms": sorted(woke)}), flush=True)
         if not lines:
             return
         exits = sorted(int(m.group(1)) for line in lines if (m := re.search(r"exit_ms=(\d+)", line)))
@@ -1194,7 +1177,10 @@ class Run:
         while not self.stop_working.is_set():
             turn += 1
             try:
-                self.prompt(acp, sid, "slow" if turn % 4 == 0 else self.turn_text(index, turn))
+                if turn % 4:
+                    self.prompt(acp, sid, self.turn_text(index, turn))
+                else:  # a turn of some seconds by itself: untimed, or it would pass for a slow wake
+                    acp.call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": "slow"}]})
             except (OSError, RuntimeError, ValueError) as exc:
                 self.error("working turn", exc)
                 time.sleep(1)  # bench: a failed turn waits before the next
