@@ -34,7 +34,10 @@ fn hub() -> Arc<Hub> {
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-    Hub::new(cfg, store)
+    let hub = Hub::new(cfg, store);
+    // A server, on each machine: a Mac's question is kept in the person's own ~/.acpmux.
+    hub.set_trust_mac(Some(false));
+    hub
 }
 
 struct Client(mpsc::Sender<String>, mpsc::Receiver<String>, i64);
@@ -710,7 +713,10 @@ fn owner_hub() -> Arc<Hub> {
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-    Hub::new(cfg, store)
+    let hub = Hub::new(cfg, store);
+    // A server, on each machine: a Mac's question is kept in the person's own ~/.acpmux.
+    hub.set_trust_mac(Some(false));
+    hub
 }
 
 fn with_via(mut p: Value, via: Option<&str>) -> Value {

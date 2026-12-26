@@ -41,6 +41,8 @@ fn hub() -> Arc<Hub> {
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
+    // A server, on each machine: a Mac's question is kept in the person's own ~/.acpmux.
+    hub.set_trust_mac(Some(false));
     hub.set_trust_gate(Some(acpmux::trust::Paths::current().expect("a home folder")));
     hub
 }

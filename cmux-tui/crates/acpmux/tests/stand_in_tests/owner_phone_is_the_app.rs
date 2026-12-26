@@ -69,7 +69,10 @@ fn hub(d: &Path) -> Arc<Hub> {
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
-    Hub::new(cfg, store)
+    let hub = Hub::new(cfg, store);
+    // A server, on each machine: a Mac's question is kept in the person's own ~/.acpmux.
+    hub.set_trust_mac(Some(false));
+    hub
 }
 
 /// A connection; replies that came in while another was awaited wait for their own `reply`.
