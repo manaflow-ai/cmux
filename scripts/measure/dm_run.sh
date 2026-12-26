@@ -9,6 +9,5 @@ for name, local in {"cmux-tui": "cmux-tui", "cmux-tui-host": "cmux-tui-host"}.it
     name += "-x86_64-unknown-linux-musl"; body = get(name); assert hashlib.sha256(body).hexdigest() == sums[name], name
     open(f"{into}/{local}", "wb").write(body); os.chmod(f"{into}/{local}", 0o755)
 P
-g() { local n="$1" b="$2"; shift 2; for r in 1 2 3; do echo "DM $n r$r $(python3 scripts/measure/daemon-memory.py "$b/cmux-tui" "$@" 2>&1 | tail -3 | tr '\n' ' ')"; done; }
-for b in "$T/shipped" "$T"/arms/*; do [ -f "$b/cmux-tui" ] || continue; chmod +x "$b"/*; a=$(basename $b)
- g $a-both "$b"; g $a-tabs "$b" --switches 0; g $a-switch "$b" --terminals 0; done
+g() { local n="$1" b="$2"; shift 2; for r in 1 2 3 4 5; do echo "DM $n r$r $(python3 scripts/measure/daemon-memory.py "$b/cmux-tui" "$@" 2>&1 | tail -3 | tr '\n' ' ')"; done; }
+b="$T/shipped"; g c4d10 "$b"; g c4tabs "$b" --switches 0 ; g c8d10 "$b" --clients 8; g c1d40tabs "$b" --clients 1 --days 40 --switches 0; g c4d20tabs "$b" --days 20 --switches 0

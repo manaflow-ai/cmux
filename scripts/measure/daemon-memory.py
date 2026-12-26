@@ -7,6 +7,7 @@ A day is what a person does in one: 200 workspace switches, 60 terminals opened 
 same, so memory after the last day is memory after the second, plus what the daemon failed to give back.
 """
 import argparse
+import concurrent.futures
 import json
 import os
 import random
@@ -19,6 +20,25 @@ import tempfile
 import time
 
 WORKSPACES, SWITCHES, TERMINALS = 10, 200, 60
+
+
+class Client:
+    def __init__(self, path):
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.settimeout(60)
+        self.socket.connect(path)
+        self.lines, self.next = self.socket.makefile("r"), 0
+
+    def call(self, command, **fields):
+        self.next += 1
+        self.socket.sendall((json.dumps({"id": self.next, "cmd": command, **fields}) + "\n").encode())
+        for line in self.lines:
+            answer = json.loads(line)
+            if answer.get("id") == self.next and "ok" in answer:
+                if not answer["ok"]:
+                    raise RuntimeError(f"{command}: {answer.get('error')}")
+                return answer.get("data") or {}
+        raise RuntimeError(f"{command}: the daemon hung up")
 
 
 class Daemon:
@@ -36,27 +56,14 @@ class Daemon:
             stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         deadline = time.monotonic() + 90
         while True:
-            self.socket = socket.socket(socket.AF_UNIX)
-            self.socket.settimeout(60)
             try:
-                self.socket.connect(path)
+                Client(path).socket.close()
                 break
             except OSError:
                 if self.process.poll() is not None or time.monotonic() > deadline:
                     raise SystemExit("the daemon did not start: " + open(self.log.name).read()[-2000:])
                 time.sleep(0.05)  # the daemon says it is up by its socket only
-        self.lines, self.next = self.socket.makefile("r"), 0
-
-    def call(self, command, **fields):
-        self.next += 1
-        self.socket.sendall((json.dumps({"id": self.next, "cmd": command, **fields}) + "\n").encode())
-        for line in self.lines:
-            answer = json.loads(line)
-            if answer.get("id") == self.next and "ok" in answer:
-                if not answer["ok"]:
-                    raise SystemExit(f"{command}: {answer.get('error')}")
-                return answer.get("data") or {}
-        raise SystemExit(f"{command}: the daemon hung up")
+        self.path = path
 
     def private_mb(self):
         with open(f"/proc/{self.process.pid}/smaps_rollup") as rollup:
@@ -84,25 +91,32 @@ def main():
     options.add_argument("--days", type=int, default=10)
     options.add_argument("--switches", type=int, default=SWITCHES)
     options.add_argument("--terminals", type=int, default=TERMINALS)
+    options.add_argument("--clients", type=int, default=4)
     options.add_argument("--max-growth-mb", type=float, default=15)
     options = options.parse_args()
     root = tempfile.mkdtemp(prefix="cmux-mem.")
     started = time.monotonic()
     daemon = Daemon(os.path.abspath(options.binary), root)
     try:
+        clients = [Client(daemon.path) for _ in range(options.clients)]
         for index in range(WORKSPACES):
-            daemon.call("new-workspace", name=f"w{index}", cols=80, rows=24)
-        listed = daemon.call("list-workspaces")["workspaces"]
+            clients[0].call("new-workspace", name=f"w{index}", cols=80, rows=24)
+        listed = clients[0].call("list-workspaces")["workspaces"]
         panes = [space["screens"][0]["panes"][0]["id"] for space in listed]
-        chance, days = random.Random(1), []
-        for _ in range(options.days):
+
+        def work(number, day):
+            client, chance = clients[number], random.Random(1000 * day + number)
             for step in range(max(options.switches, options.terminals)):
                 if step < options.switches:
-                    daemon.call("select-workspace", index=chance.randrange(len(listed)))
+                    client.call("select-workspace", index=chance.randrange(len(listed)))
                 if step < options.terminals:
-                    opened = daemon.call("new-tab", pane=chance.choice(panes), cols=80, rows=24)
-                    daemon.call("close-surface", surface=opened["surface"])
-            days.append(daemon.settled_mb())
+                    opened = client.call("new-tab", pane=chance.choice(panes), cols=80, rows=24)
+                    client.call("close-surface", surface=opened["surface"])
+        days = []
+        with concurrent.futures.ThreadPoolExecutor(options.clients) as pool:
+            for day in range(options.days):
+                list(pool.map(work, range(options.clients), [day] * options.clients))
+                days.append(daemon.settled_mb())
     finally:
         daemon.stop()
         shutil.rmtree(root, ignore_errors=True)
