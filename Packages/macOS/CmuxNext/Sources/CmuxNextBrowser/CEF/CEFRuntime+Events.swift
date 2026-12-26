@@ -241,6 +241,7 @@ extension CEFRuntime {
         tabsByBrowser[browser] = tab; if isLiveWebPage(tab) { liveWebPageBrowsers.insert(browser) }
         let initialURL = tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url; drawOnInput.addressChanged(browser: browser, url: initialURL); if CEFPageRendererGC.isCmuxPage(initialURL), shutdownSequence == nil { pageRendererGC.pageOpened() }
         tab.attach(browser: browser)
+        forgetCertificateBypasses(of: tab)
         accessibility.attached(browser)
         signInCallbacks.attached(tab)
         // A web page live again keeps (or asks back) the web spare window and page.

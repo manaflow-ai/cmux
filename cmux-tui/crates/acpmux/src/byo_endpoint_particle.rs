@@ -13,18 +13,41 @@ const PARTICLE_HOST: &str = "particle.ai";
 /// https://github.com/manaflow-ai/cmux/issues/82812: a Particle endpoint the person had added
 /// stayed in Settings > Models after the gate closed).
 pub fn is_particle(id: &str, profile: &crate::config::HarnessProfile) -> bool {
-    let named = |name: &str| {
-        let name = name.trim().to_ascii_lowercase();
-        name == "particle" || name.starts_with("particle-")
-    };
+    profile.models.iter().any(|m| is_particle_model(m.id()))
+        || profile.model.as_deref().is_some_and(is_particle_model)
+        || serves_only_particle(id, profile)
+}
+
+/// Whether harness profile `id` running `model` (`None`: its default) runs Particle's inference.
+/// Narrower than [`is_particle`]: a harness that lists Particle beside other models runs it only
+/// on a Particle model.
+pub fn runs_particle(
+    id: &str,
+    profile: &crate::config::HarnessProfile,
+    model: Option<&str>,
+) -> bool {
+    let default = || profile.model.as_deref().or_else(|| profile.models.first().map(|m| m.id()));
+    serves_only_particle(id, profile)
+        || model.filter(|m| !m.is_empty()).or_else(default).is_some_and(is_particle_model)
+}
+
+/// Whether model id `model` is Particle's, bare or behind a provider (`particle-1`,
+/// `particle-ai/particle-1`, `openrouter/particle-ai/particle-1`).
+pub fn is_particle_model(model: &str) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    let mut parts = model.rsplit('/');
+    parts.next().is_some_and(named) || parts.any(|provider| provider == "particle-ai")
+}
+
+fn named(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    name == "particle" || name.starts_with("particle-")
+}
+
+/// A profile named for Particle, or an endpoint at Particle's API: every model it runs is
+/// Particle's.
+fn serves_only_particle(id: &str, profile: &crate::config::HarnessProfile) -> bool {
     if named(id) || profile.family.as_deref().is_some_and(named) {
-        return true;
-    }
-    let model = |id: &str| {
-        let id = id.strip_prefix(&format!("{OPENCODE_PROVIDER}/")).unwrap_or(id);
-        id.starts_with("particle-ai/") || named(id)
-    };
-    if profile.models.iter().any(|m| model(m.id())) || profile.model.as_deref().is_some_and(model) {
         return true;
     }
     let base_url = match Kind::of_env(&profile.env) {

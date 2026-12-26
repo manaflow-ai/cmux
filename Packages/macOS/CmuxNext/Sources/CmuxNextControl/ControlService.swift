@@ -1,4 +1,5 @@
 public import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextDaemon
 public import CmuxNextSettings
 public import Foundation
@@ -21,7 +22,7 @@ private let accessModeLog = Logger(subsystem: "com.cmuxterm.app.next", category:
 ///
 /// Path: ``LaunchIdentity/socketPath`` (the bundle/tag convention, or
 /// `CMUX_NEXT_SOCKET_PATH`), with a symlink at its old `/tmp` name. Inherited `CMUX_*` variables never choose it.
-/// Access mode: `CMUX_NEXT_SOCKET_MODE`, else cmux.json
+/// Access mode: `SocketControlMode` when an administrator forces it, else `CMUX_NEXT_SOCKET_MODE`, else cmux.json
 /// `automation.socketControlMode`, else the mode classic cmux's Settings
 /// window stored for this bundle (`classicMode`), else `automation` (any
 /// process of this user; see ``defaultAccessMode``). The retired password mode fails closed
@@ -32,6 +33,7 @@ public final class ControlService {
     public let router: ControlRouter
     public let bridge: RegistryControlBridge
     private var listenerAccessMode: (@MainActor () -> ControlAccessMode)?
+    private var managedModeTask: Task<Void, Never>?
 
     init(server: ControlSocketServer, router: ControlRouter, bridge: RegistryControlBridge) {
         self.server = server
@@ -80,8 +82,8 @@ public final class ControlService {
     ) throws -> ControlService {
         let listenerAccessMode: @MainActor () -> ControlAccessMode = {
             let configuredMode = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
-            return Self.resolveAccessMode(explicit: explicitMode, environment: environment, configured: configuredMode,
-                                          classic: classicMode)
+            return managedAccessMode(settings?.managedPolicy ?? [:])
+                ?? Self.resolveAccessMode(explicit: explicitMode, environment: environment, configured: configuredMode, classic: classicMode)
         }
         let identity = ControlIdentity(
             version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
@@ -108,6 +110,7 @@ public final class ControlService {
             sessionConsent: sessionConsent
         )
         service.listenerAccessMode = listenerAccessMode
+        if let settings { service.followManagedAccessMode(settings) }
         return service
     }
 
@@ -133,7 +136,26 @@ public final class ControlService {
         return ControlService(server: server, router: router, bridge: bridge)
     }
 
+    /// A profile installed, changed or removed while cmux runs restarts the listener in its mode,
+    /// which closes the connections the old mode admitted.
+    private func followManagedAccessMode(_ settings: SettingsController) {
+        let atStart = Self.managedAccessMode(settings.managedPolicy)
+        // task-owner: managedModeTask, cancelled by stop().
+        managedModeTask = Task { [weak self, weak settings] in
+            guard let settings else { return }
+            var applied = atStart
+            for await mode in ObservationStream({ Self.managedAccessMode(settings.managedPolicy) }) where mode != applied {
+                guard let self else { return }
+                applied = mode
+                do { try restartListener() } catch {
+                    accessModeLog.error("the control socket did not restart in its managed mode: \(String(describing: error), privacy: .public)")
+                }
+            }
+        }
+    }
+
     public func stop() {
+        managedModeTask?.cancel()
         server.stop()
         bridge.detach()
     }
@@ -155,6 +177,13 @@ public final class ControlService {
     /// by other supervisors (acpmux). `cmuxOnly`, `password` and `off` stay
     /// available in cmux.json.
     public nonisolated static let defaultAccessMode: ControlAccessMode = .automation
+
+    /// The mode an administrator forces with `SocketControlMode`, which nothing else overrides: `cmuxOnly`
+    /// or `off`, and `off` for any other forced value, as in classic cmux. Nil when nothing forces it.
+    public nonisolated static func managedAccessMode(_ policy: [String: JSONValue]) -> ControlAccessMode? {
+        guard let value = policy["SocketControlMode"] else { return nil }
+        return value.stringValue.flatMap(parseAccessMode) == .cmuxOnly ? .cmuxOnly : .off
+    }
 
     /// `explicit`, else `CMUX_NEXT_SOCKET_MODE`, else cmux.json, else classic's
     /// stored choice, else the default.

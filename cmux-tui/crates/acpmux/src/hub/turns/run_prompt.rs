@@ -11,6 +11,7 @@ impl Hub {
         steer: bool,
         opts: PromptOptions,
     ) -> Result<Value, RpcError> {
+        self.check_particle_policy(session).await?;
         // The agent messages that go in with this one (`digest.rs`) answer with its answer, or
         // wait again when it failed.
         let joined = super::digest::DigestTurn::default();
@@ -26,6 +27,23 @@ impl Hub {
         }
         joined.answer.send_replace(Some(result.clone()));
         result
+    }
+
+    /// Refuses a prompt of a chat that runs Particle's inference while a policy turns it off
+    /// (`particle_lock.rs`): the chat may have started before the policy.
+    async fn check_particle_policy(&self, session: &Session) -> Result<(), RpcError> {
+        if !crate::particle_lock::off() {
+            return Ok(());
+        }
+        let meta = session.meta();
+        let reported = meta.models.as_ref().and_then(|m| m.get("currentModelId"));
+        let option = super::super::model_options::model_config_option(meta.config_options.as_deref())
+            .and_then(|o| o.get("currentValue"));
+        let model = option.or(reported).and_then(Value::as_str).or(meta.model_request.as_deref());
+        match self.config.read().await.harnesses.get(&meta.harness) {
+            Some(profile) => crate::particle_lock::check(&meta.harness, profile, model),
+            None => model.map_or(Ok(()), crate::particle_lock::check_model),
+        }
     }
 
     /// A prompt's setup up to its acceptance, bounded (`prompt_admission.rs`): it waits for admission

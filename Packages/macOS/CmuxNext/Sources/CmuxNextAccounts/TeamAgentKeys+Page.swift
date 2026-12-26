@@ -100,6 +100,7 @@ extension TeamAgentKeys {
         switch code {
         case "auth.forbidden": String(localized: "teamAgentKeys.error.forbidden", defaultValue: "Only team owners and admins can change team keys.", table: "TeamAgentKeys", bundle: .localizedModule)
         case "validation.invalid": String(localized: "teamAgentKeys.error.invalid", defaultValue: "This key is not valid. Paste the whole key or sign-in file again.", table: "TeamAgentKeys", bundle: .localizedModule)
+        case "policy.credential_upload_disabled": String(localized: "teamAgentKeys.error.managedOff", defaultValue: "Your organization doesn’t allow saving AI provider keys to cmux.", table: "TeamAgentKeys", bundle: .localizedModule)
         case "revision.conflict": String(localized: "teamAgentKeys.error.conflict", defaultValue: "Another admin changed this key; try again.", table: "TeamAgentKeys", bundle: .localizedModule)
         case "team_agent_key.not_configured": notConfigured
         case "owner.unreachable": String(localized: "teamAgentKeys.error.unreachable", defaultValue: "The Cloud service could not be reached. Try again.", table: "TeamAgentKeys", bundle: .localizedModule)

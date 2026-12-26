@@ -17,7 +17,12 @@ extension MobileHostSupervisor {
     }
 
     private nonisolated func followFolderAccess(of settings: @escaping @MainActor @Sendable () -> SettingsController?) async {
-        for await enabled in ObservationStream({ settings()?.snapshot.mobile.phoneFolderAccess ?? MobileSettings.phoneFolderAccessDefault }) {
+        for await enabled in ObservationStream({
+            let settings = settings()
+            let on = settings?.snapshot.mobile.phoneFolderAccess ?? MobileSettings.phoneFolderAccessDefault
+            // An organization can keep files on this Mac.
+            return on && settings?.managedPolicy["DisableFileTransfer"] != .bool(true)
+        }) {
             await self.setPhoneFolderAccess(enabled: enabled)
         }
     }

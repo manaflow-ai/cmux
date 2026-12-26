@@ -12,6 +12,12 @@ public nonisolated enum ActionFeature: String, CaseIterable, Sendable, Hashable 
     case cloud
     case apps
     case remoteHosts
+    /// Particle's models, on top of their release gate: acpmux refuses them (`particle_lock.rs`). Not
+    /// ``released``, so no message, schema or document names it yet.
+    case particleInference
+
+    /// The features cmux names to an administrator.
+    public static let released = allCases.filter { $0 != .particleInference }
 
     /// The feature `descriptor` belongs to, or nil. Rules by id, category and
     /// owning catalog, so a new action of a feature is covered with no edit.

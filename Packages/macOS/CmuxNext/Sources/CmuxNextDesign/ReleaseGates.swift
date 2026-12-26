@@ -15,7 +15,7 @@ extension DesignSettings {
     #endif
 
     /// Whether gate `name` (`"cloudRelease"`) is open.
-    public func releaseGate(_ name: String) -> Bool { experiments[name] ?? Self.releaseGateFallback }
+    public func releaseGate(_ name: String) -> Bool { !gatesClosedByPolicy.contains(name) && experiments[name] ?? Self.releaseGateFallback }
 
     /// Replaces every gate with `values` (the App's, each explicit), keeping the `experiments.*` switches.
     public func setReleaseGates(_ values: [String: Bool]) {

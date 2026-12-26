@@ -36,6 +36,9 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
     public let lockdown: Bool
     public let lockdownHarnesses: String
     public let lockdownModels: String
+    /// Whether the organization leaves Particle's models on (``ActionFeature/particleInference``). acpmux
+    /// refuses them while this is false (`cmux-tui/crates/acpmux/src/particle_lock.rs`).
+    public let particleInference: Bool
 
     // Paths and defaults: schemas/settings/source/chats.json (SettingsSchema+Chats.generated.swift).
     public static let booleanKeys = [enabledPath, discoveryPath, sessionRecapPath, terminalChatWritablePath].map { $0.joined(separator: ".") }
@@ -44,7 +47,8 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
     /// Builds the daemon payload from the effective switches and each roots layer. Refused roots
     /// remain visible in Settings but never reach the daemon.
     public init(effective: JSONValue, file: JSONValue, managedRoots: [String], managedKeys: [String: ManagedSource] = [:],
-                validator: ChatRootValidator = .init()) {
+                particleInference: Bool = true, validator: ChatRootValidator = .init()) {
+        self.particleInference = particleInference
         enabled = effective.value(at: Self.enabledPath)?.boolValue ?? Self.enabledDefault
         discovery = effective.value(at: Self.discoveryPath)?.boolValue ?? Self.discoveryDefault
         sessionRecap = effective.value(at: Self.sessionRecapPath)?.boolValue ?? Self.sessionRecapDefault
@@ -81,6 +85,7 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
          "terminalChatWritable": .bool(terminalChatWritable),
          "promptSuggestions": promptSuggestionsManaged.map(JSONValue.bool) ?? .null,
          "promptSuggestionsManaged": .bool(promptSuggestionsManaged != nil),
+         "particleInference": .bool(particleInference),
          "lockdown": lockdown ? ["harnesses": .string(lockdownHarnesses), "models": .string(lockdownModels)] : .null]
     }
 

@@ -402,13 +402,12 @@ impl DirectRunner<'_> {
             Err(error) => return refused(error),
         };
         let session = format!("chat-{}", &self.cloud.new_key().replace('-', "")[..12]);
-        let program = start_program(
-            &session,
-            agent,
-            flag(args, "--model"),
-            flag(args, "--cwd"),
-            self.cloud.launch_credential(agent),
-        );
+        // An administrator can keep this computer's AI credentials off Cloud machines.
+        let credential = (!cmux_config::managed::locked("DisableAICredentialUpload"))
+            .then(|| self.cloud.launch_credential(agent))
+            .flatten();
+        let program =
+            start_program(&session, agent, flag(args, "--model"), flag(args, "--cwd"), credential);
         let ran = match self.cloud.exec(&row.id, &program, EXEC_TIMEOUT_MS) {
             Ok(ran) => ran,
             Err(error) => return refused(error),

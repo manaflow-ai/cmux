@@ -1293,7 +1293,7 @@ pub(crate) fn clears(name: &str, profile_env: &BTreeMap<String, String>) -> bool
 
 #[path = "byo_endpoint_particle.rs"]
 mod particle;
-pub use particle::is_particle;
+pub use particle::{is_particle, is_particle_model, runs_particle};
 
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "byo_endpoint_tests.rs"]

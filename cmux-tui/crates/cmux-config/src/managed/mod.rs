@@ -12,7 +12,7 @@ mod cf;
 pub mod chrome;
 #[cfg(feature = "managed-read")]
 pub mod classic;
-#[cfg(feature = "full")]
+#[cfg(any(feature = "managed-read", feature = "full"))]
 pub mod features;
 #[cfg(feature = "full")]
 pub mod manifest;
@@ -125,6 +125,22 @@ pub fn applied_to(key: &str, file: Option<Value>) -> Option<Value> {
         .filter(allowed)
         .or(file)
         .or_else(|| values.recommended.remove(key).filter(allowed))
+}
+
+/// Whether an administrator forces the lock `key` (`DisableFileTransfer`) in cmux's domain or
+/// classic's, read now, so a profile installed meanwhile holds from the next call. Only `true`
+/// locks, as in classic.
+#[cfg(feature = "managed-read")]
+pub fn locked(key: &str) -> bool {
+    read_keys(&[key], |name| std::env::var(name).ok()).forced.get(key) == Some(&Value::Bool(true))
+}
+
+/// Whether an administrator turns `feature` off with `DisabledFeatures`, read now. A value that
+/// cannot be read turns every feature off ([`features::disabled_features`]).
+#[cfg(feature = "managed-read")]
+pub fn feature_off(feature: &str) -> bool {
+    let values = read_keys(&["DisabledFeatures"], |name| std::env::var(name).ok());
+    features::disabled_features(values.forced.get("DisabledFeatures")).0.contains(&feature)
 }
 
 /// Who manages a settings key: the device's MDM profile, or the policy of

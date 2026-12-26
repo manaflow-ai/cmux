@@ -6,19 +6,27 @@ nonisolated extension ManagedPreferences {
     /// `managed::classic`; this copy only names the keys to read and stands in when Rust gives no
     /// answer (``withoutRust(_:)``). A test holds the two equal, key by key.
     static let classicKeys: [String: ClassicEffect] = [
-        "DisableAutoUpdate": .kept, "DisableTelemetry": .kept,
+        "DisableAutoUpdate": .kept, "DisableTelemetry": .kept, "SocketControlMode": .kept,
+        "BrowserURLAllowlist": .kept, "BrowserAllowLocalhost": .kept, "BrowserAllowLocalFiles": .kept,
+        "DisableTLSTrustBypass": .lock, "DisableFileTransfer": .lock,
+        "DisableDeviceDiscovery": .lock, "DisableAICredentialUpload": .lock,
         "DisableCloud": .features(["cloud"]),
         "DisableComputerUse": .features(["computerUse"]),
         "DisableRemoteConnections": .features(["remoteHosts", "cloud"]),
-        "DisableRemoteControl": .noDevices, "DisableIncomingDeviceAccess": .noDevices,
-        "DisableIrohNetworking": .noDevices,
+        "DisableCustomSidebars": .features(["apps"]),
+        "DisableRemoteControl": .settingOff("mobile.allowIPhoneConnections"),
+        "DisableIncomingDeviceAccess": .settingOff("mobile.allowIPhoneConnections"),
+        "DisableIrohNetworking": .settingOff("mobile.allowIPhoneConnections"),
+        "DisableEmbeddedBrowser": .settingOff("browser.enabled"),
     ]
 
     enum ClassicEffect {
-        /// 2.0 reads the key under its own name.
+        /// 2.0 reads the key under its own name, whatever its value.
         case kept
+        /// 2.0 reads the key under its own name, taken only when `true`.
+        case lock
         case features([String])
-        case noDevices
+        case settingOff(String)
     }
 
     /// These values with the forced classic ones added. `lookup` answers a key's value in
@@ -48,8 +56,10 @@ nonisolated extension ManagedPreferences {
             switch Self.classicKeys[key] {
             case .kept?:
                 result.forced[key] = forced[key] ?? value
-            case .noDevices? where value == .bool(true):
-                result.forced["mobile.allowIPhoneConnections"] = forced["mobile.allowIPhoneConnections"] ?? .bool(false)
+            case .lock? where value == .bool(true):
+                result.forced[key] = forced[key] ?? value
+            case .settingOff(let setting)? where value == .bool(true):
+                result.forced[setting] = forced[setting] ?? .bool(false)
             case .features(let names)? where value == .bool(true):
                 // A value of another type already turns every feature off.
                 guard case .array(let list) = result.forced["DisabledFeatures"] ?? [] else { continue }

@@ -174,8 +174,10 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     }
 
     func pasteFiles(_ pasteboard: TerminalFilePaste) async throws {
-        try await fileTransfer.paste(files: pasteboard.files, imageData: pasteboard.image?.data,
-                                     imageMIME: pasteboard.image?.mime)
+        do {
+            try await fileTransfer.paste(files: pasteboard.files, imageData: pasteboard.image?.data,
+                                         imageMIME: pasteboard.image?.mime)
+        } catch is TerminalFileTransfer.TurnedOff { throw TerminalFilePaste.TurnedOff() }
     }
 
     /// Focus takes geometry back after another client sized the terminal,

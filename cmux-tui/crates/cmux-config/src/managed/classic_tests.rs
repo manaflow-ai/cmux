@@ -48,6 +48,7 @@ fn each_classic_key_has_its_own_effect() {
         ("DisableAutoUpdate", json!({"DisableAutoUpdate": true})),
         ("DisableTelemetry", json!({"DisableTelemetry": true})),
         ("DisableAICredentialUpload", json!({"DisableAICredentialUpload": true})),
+        ("DisableDeviceDiscovery", json!({"DisableDeviceDiscovery": true})),
         ("DisableFileTransfer", json!({"DisableFileTransfer": true})),
         ("DisableTLSTrustBypass", json!({"DisableTLSTrustBypass": true})),
         ("DisableEmbeddedBrowser", json!({"browser.enabled": false})),
@@ -64,7 +65,7 @@ fn each_classic_key_has_its_own_effect() {
     }
     // The four that are not on/off locks are taken as they are, whatever their value: the reader
     // of each decides what a value it cannot use means (`a_value_policy_keeps_a_broken_value`).
-    assert_eq!(keys().count(), 13 + 4);
+    assert_eq!(keys().count(), 14 + 4);
 }
 
 /// These fail closed where they are used, so a value that cannot be read must get there.

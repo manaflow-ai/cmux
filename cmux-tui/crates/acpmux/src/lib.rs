@@ -421,6 +421,7 @@ pub mod lossy_lines;
 #[cfg(test)]
 mod lost_home_race_tests;
 pub mod mac_lock;
+mod particle_lock;
 /// Calls this machine runs for the person's other machines, over the hub carrier
 /// (`machine_call_service.rs`).
 #[cfg(feature = "hub-carrier")]

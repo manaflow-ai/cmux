@@ -249,6 +249,8 @@ final class CEFRuntime {
     let keyReturn = AgentRenderKeyReturn()
     /// The App's sign-in tabs (`adopt`): the shim's AUTH_CALLBACK events go here.
     private(set) var signInCallbacks = CEFSignInCallbacks()
+    /// Profiles whose remembered certificate Proceed choices were forgotten under the organization's lock.
+    var profilesWithoutCertificateBypass: Set<BrowserProfileID> = []
     /// Omnibox edits each profile's predictor could not learn yet (its database loads after start-up).
     var omniboxPendingLearns: [BrowserProfileID: OmniboxPendingLearns] = [:]
 
@@ -749,6 +751,8 @@ final class CEFRuntime {
         // Chromium never opens a window (fork API 8) nor focuses a page of its own.
         shim.setWindowRequestHandler(cefWindowRequestCallback)
         shim.setFocusRequestHandler(cefFocusRequestCallback)
+        shim.setPageBlockedHandler(cefPageBlockedCallback)
+        shim.setCertificateBypassRefused(stores.managedLocks.refusesCertificateBypass ? 1 : 0)
         let ok = switchStorage.withUnsafeBufferPointer { buffer in  // never empty (ends with nil); no base: 0, a failed init
             buffer.baseAddress?.withMemoryRebound(to: UnsafePointer<CChar>?.self, capacity: buffer.count) { list in
                 CEFStartSteps.shared.timed("cef_initialize") { shim.initialize(

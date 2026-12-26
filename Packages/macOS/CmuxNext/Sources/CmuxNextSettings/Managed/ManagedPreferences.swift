@@ -53,6 +53,22 @@ public nonisolated struct ManagedPreferences: Sendable, Equatable {
                          help: "Computer use can act as me: clicks and key presses computer use makes in a chat count as the person's for Send, Retry and Approve, and nothing else. Off by default. Honored only as a forced value from an installed profile; the person can still turn it off until cmux restarts, and every action it lets through is logged."),
         ManagedPolicyKey("HelpersAllowedSources", type: .choice(["any", "developerID"]),
                          help: "Force which code-signing sources may run as helpers. developerID requires a Developer ID signature and sealed code."),
+        ManagedPolicyKey("BrowserURLAllowlist", type: .stringArray([]),
+                         help: "Hosts a browser tab may open: example.com, *.example.com (its subdomains only) or https://example.com:8443. An empty list allows no website. Local servers and files stay available unless the two keys below turn them off. URLBlocklist still applies."),
+        ManagedPolicyKey("BrowserAllowLocalhost", type: .boolean,
+                         help: "false blocks localhost and loopback addresses in browser tabs, even one BrowserURLAllowlist names."),
+        ManagedPolicyKey("BrowserAllowLocalFiles", type: .boolean,
+                         help: "false blocks local files in browser tabs."),
+        ManagedPolicyKey("DisableTLSTrustBypass", type: .boolean,
+                         help: "Offer no way past a certificate warning in browser tabs, and honor no earlier choice to proceed."),
+        ManagedPolicyKey("DisableFileTransfer", type: .boolean,
+                         help: "Refuse files cmux would copy between this Mac and another machine or phone."),
+        ManagedPolicyKey("DisableDeviceDiscovery", type: .boolean,
+                         help: "Do not list the other computers on this Mac's private network as machines to add. A machine added by its address still works."),
+        ManagedPolicyKey("DisableAICredentialUpload", type: .boolean,
+                         help: "Refuse saving this Mac's AI provider keys and sign-ins to cmux."),
+        ManagedPolicyKey("SocketControlMode", type: .choice(["off", "cmuxOnly"]),
+                         help: "Force who may use the automation socket: off, or cmuxOnly for processes cmux started. Any other forced value means off."),
     ]
 
     /// Whether `key` names a cmux.json setting (as opposed to a policy key).

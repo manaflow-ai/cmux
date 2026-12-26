@@ -775,6 +775,9 @@ fn check_step(step: &str, (status, stderr): (i32, String)) -> anyhow::Result<()>
 
 pub(super) fn run_cp(args: &[String]) -> anyhow::Result<()> {
     let parsed = parse_cp_args(args)?;
+    if cmux_config::managed::locked("DisableFileTransfer") {
+        return Err(anyhow!(catalog().remote_client.cp_managed_off));
+    }
     let mut flags = parse_connect_flags(&parsed.connect)?;
     // A refusal that ends the connect is a JSON line too.
     flags.json |= parsed.json;
