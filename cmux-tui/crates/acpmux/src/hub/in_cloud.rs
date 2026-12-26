@@ -15,6 +15,8 @@
 //!   ([`Hub::settle_in_cloud`]): it has a thread for the chat, and the chat runs there; else the
 //!   mark goes and the chat runs here.
 //! - `_acpmux/wake {fromCloud: true}` clears it: the bring back, or a move that failed.
+//!   `{fromCloud: {move: ID}}` clears the mark of that one move only, also one whose pause is still
+//!   on its way: its mover never heard whether the chat was stopped ([`Hub::give_up_move`]).
 //!
 //! Both parameters count from this machine's own socket only. A daemon without [`FEATURE`] ignores
 //! them and pauses and wakes as before.
@@ -55,9 +57,17 @@ pub struct Mover {
     /// The kernel's start time of `pid`: another process under the same pid is not the mover.
     pub started: u64,
     pub list: PathBuf,
+    /// The mover's own name for this move, so it can give up this one and no other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_id: Option<String>,
 }
 
 impl Mover {
+    /// A process runs one move of a chat at a time: its next one means the last is over.
+    fn same_process(&self, other: &Self) -> bool {
+        (self.pid, self.started) == (other.pid, other.started)
+    }
+
     fn alive(&self) -> bool {
         crate::daemon::owner_exit::process_start(self.pid) == Some(self.started)
     }
@@ -85,7 +95,8 @@ impl InCloud {
         let SocketPeer::Pid(pid) = peer else { return None };
         let started = crate::daemon::owner_exit::process_start(pid)?;
         let list = PathBuf::from(text("list")?);
-        Some(Self { chat_id, thread_id: None, mover: Some(Mover { pid, started, list }) })
+        let mover = Mover { pid, started, list, move_id: text("move").map(str::to_owned) };
+        Some(Self { chat_id, thread_id: None, mover: Some(mover) })
     }
 }
 
@@ -158,6 +169,26 @@ impl Session {
 }
 
 impl Session {
+    /// Whether `mark` is of a move its mover gave up ([`Hub::give_up_move`]).
+    fn gave_up(&self, mark: &InCloud) -> bool {
+        let id = mark.mover.as_ref().and_then(|m| m.move_id.as_ref());
+        let gone = self.given_up_move.lock().unwrap_or_else(|e| e.into_inner());
+        id.is_some() && gone.as_ref() == id
+    }
+
+    /// Puts back what `mark` replaced, unless another change came since.
+    fn unmark(&self, mark: &InCloud, before: Option<InCloud>) {
+        let still = before.as_ref().map(|_| IN_CLOUD.to_owned());
+        {
+            let mut meta = self.meta.lock().unwrap_or_else(|e| e.into_inner());
+            if meta.in_cloud.as_ref() != Some(mark) {
+                return;
+            }
+            meta.in_cloud = before;
+        }
+        *self.moving.lock().unwrap_or_else(|e| e.into_inner()) = still;
+    }
+
     /// The mark, for a client ([`InCloud::told`]).
     pub(crate) fn in_cloud_now(&self) -> Option<InCloud> {
         self.in_cloud().map(|mark| mark.told())
@@ -172,9 +203,10 @@ impl Hub {
         next: Option<&InCloud>,
     ) -> Result<(), RpcError> {
         let Some(next) = next.filter(|next| next.moving()) else { return Ok(()) };
-        match self.settle_in_cloud(session) {
-            Some(mark) if mark.mover != next.mover => Err(refusal(session, &mark)),
-            _ => Ok(()),
+        let Some(mark) = self.settle_in_cloud(session) else { return Ok(()) };
+        match (&mark.mover, &next.mover) {
+            (Some(now), Some(next)) if now.same_process(next) => Ok(()),
+            _ => Err(refusal(session, &mark)),
         }
     }
 
@@ -210,6 +242,10 @@ impl Hub {
     }
 
     /// Sets or clears the mark, durably. One that names no thread is watched until it does.
+    ///
+    /// A move that could not be saved never began: the chat is as it was, or it stayed "moving" for
+    /// as long as its mover lived. A thread's mark, and a cleared one, stand though the save failed:
+    /// the chat does run there, or here, and the next start asks the bridge's list.
     pub(super) fn mark_in_cloud(
         &self,
         session: &Session,
@@ -225,8 +261,23 @@ impl Hub {
         }
         let here = mark.is_none();
         let InCloud { chat_id, thread_id, .. } = mark.clone().unwrap_or_default();
-        session.meta.lock().unwrap_or_else(|e| e.into_inner()).in_cloud = mark;
-        self.save_meta_answered(session)?;
+        let begins = mark.clone().filter(InCloud::moving);
+        let before = {
+            let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut meta.in_cloud, mark)
+        };
+        // Given up while its pause was still under way: looked at after the mark is set, as
+        // `give_up_move` looks for the mark after it says so. One of the two sees the other.
+        if begins.as_ref().is_some_and(|mark| session.gave_up(mark)) {
+            self.mark_in_cloud(session, None)?;
+            return Err(RpcError::new(-32000, "chat.in_cloud: this move was given up"));
+        }
+        if let Err(e) = self.save_meta_answered(session) {
+            if let Some(mark) = begins {
+                session.unmark(&mark, before);
+            }
+            return Err(e);
+        }
         let log = json!({"chatId": chat_id, "threadId": thread_id, "here": here});
         self.append(session, "mux", "in_cloud", log);
         session.queue_moved.notify_waiters();
@@ -246,6 +297,36 @@ impl Hub {
                 tokio::time::sleep(MOVER_CHECK_EVERY).await;
             }
         });
+    }
+
+    /// What a `_acpmux/wake` of this machine says of Cloud in its `fromCloud`, if anything.
+    pub(crate) fn asked_from_cloud(
+        &self,
+        session: &Session,
+        params: &Value,
+        peer: SocketPeer,
+    ) -> Result<(), RpcError> {
+        let from = params.get("fromCloud");
+        if let Some(id) = from.and_then(|from| from.get("move")).and_then(Value::as_str) {
+            return self.give_up_move(session, peer, id);
+        }
+        if from.and_then(Value::as_bool) != Some(true) {
+            return Ok(());
+        }
+        let force = params.get("force").and_then(Value::as_bool) == Some(true);
+        self.back_from_cloud(session, peer, force)
+    }
+
+    /// `_acpmux/wake {fromCloud: {move: ID}}`: the mover `peer` gives up its move `id`, whose pause
+    /// failed or whose answer never came. Frees the chat of that move's mark, now or once a pause
+    /// still under way would set it. A mark of another move, or of a thread, stays.
+    fn give_up_move(&self, session: &Session, peer: SocketPeer, id: &str) -> Result<(), RpcError> {
+        let its = |m: &Mover| m.move_id.as_deref() == Some(id) && peer == SocketPeer::Pid(m.pid);
+        *session.given_up_move.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_owned());
+        if session.in_cloud().and_then(|mark| mark.mover).is_some_and(|m| its(&m)) {
+            self.mark_in_cloud(session, None)?;
+        }
+        Ok(())
     }
 
     /// `_acpmux/wake {fromCloud: true}`: the chat runs here again. Refused while another process

@@ -1,12 +1,29 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
-import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, readyForMove, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
+import {
+  type BringBackResult,
+  type MoveChat,
+  type MoveStep,
+  MoveError,
+  type MovePolicy,
+  bringBack,
+  checkpoint,
+  getChat,
+  moveToCloud,
+  presence,
+  readyForMove,
+  registerChat,
+  setPolicy,
+  type LocalSession,
+  localTranscript,
+} from "../../../packages/client/src/move.ts";
 import { EXIT, OpError } from "../../../packages/client/src/ops.ts";
-import type { LocalChats } from "./acpmux.ts";
+import type { LocalChats, LocalChat } from "./acpmux.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
 //
@@ -26,6 +43,8 @@ export type MoveEntry = {
   cwd: string;
   /** The local chat in cmux's agent daemon. */
   local?: string;
+  /** The folder that chat's harness was given for its files, when it moved. */
+  agentHome?: string;
   /** The bridge's chat (cv2_...) that shows the thread. */
   session?: string;
   /** The agent daemon's id of that chat, when the daemon opened it for a move. */
@@ -35,6 +54,8 @@ export type MoveEntry = {
   place: "local" | "cloud";
   /** The agent daemon holds the local chat for Cloud: nothing wakes it here. Absent: moved before it could, or home. */
   held?: boolean;
+  /** When it last went to Cloud. Absent: before this was kept. `updatedAt` is any change's, a new policy's too. */
+  movedAt?: number;
   updatedAt: number;
 };
 
@@ -195,21 +216,54 @@ export function failureOf(e: unknown): MoveFailure {
   return { code: "failed", message: e instanceof Error ? e.message : String(e) };
 }
 
+type MoveOpts = { policy?: MovePolicy; interrupt?: boolean; prompt?: string };
+type Moved = { entry: MoveEntry; thread: ThreadInfo; skipped: string[] };
+
+/** The moves to Cloud this process runs, by list and chat. */
+const underWay = new Map<string, Promise<Moved>>();
+
+/** The folder of a known chat's harness. The daemon's record of today first: the person may have given it another since. */
+async function agentHomeOf(d: MoveDeps, e: MoveEntry): Promise<string | undefined> {
+  return (e.local ? await d.local.agentHome?.(e.local) : undefined) ?? e.agentHome;
+}
+
+/** The local chat as a move names it, with the folder the daemon recorded for its harness. */
+async function sessionOf(d: MoveDeps, chat: LocalChat): Promise<LocalSession> {
+  const agentHome = await d.local.agentHome?.(chat.sessionId);
+  return { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId, ...(agentHome ? { agentHome } : {}) };
+}
+
 /**
  * Move the local chat `sessionId` to Cloud: its harness stops here, the folder and transcript
- * go up, and the same harness session goes on in a thread. If the upload fails the local
- * harness is started again, so the chat is never stopped on both sides.
+ * go up, and the same harness session goes on in a thread. If the stop or the upload fails the
+ * local harness is started again, so the chat is never stopped on both sides. A second call for a
+ * chat this process is moving is the same move: the daemon takes a process at its word that its
+ * last move of a chat is over.
  */
-export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: MovePolicy; interrupt?: boolean; prompt?: string } = {}): Promise<{ entry: MoveEntry; thread: ThreadInfo; skipped: string[] }> {
+export function toCloud(d: MoveDeps, sessionId: string, o: MoveOpts = {}): Promise<Moved> {
+  const key = `${d.registry.path}\n${sessionId}`;
+  const running = underWay.get(key) ?? takeToCloud(d, sessionId, o).finally(() => underWay.delete(key));
+  underWay.set(key, running);
+  return running;
+}
+
+async function takeToCloud(d: MoveDeps, sessionId: string, o: MoveOpts): Promise<Moved> {
   const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
+  const s = await sessionOf(d, chat);
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
-  const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId }, { size: d.size }));
-  await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt, cloud: { list: d.registry.path } }));
+  // Asked before a machine is taken and before the harness stops: a chat that cannot move goes on here untouched.
+  localTranscript(s);
+  const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, s, { size: d.size }));
+  const move = randomUUID();
+  let stopped = false;
   try {
+    await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt, cloud: { list: d.registry.path, move } }));
+    stopped = true;
+    const movedAt = Date.now();
     const credentials = await runStep(d, "model_login", async () => d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined));
     const r = await moveToCloud(
       d.client,
-      { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId },
+      s,
       { size: d.size, machineId: ready.machineId, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
     );
     if (!r.thread) throw new Error("Cloud stored the chat but started no thread");
@@ -222,17 +276,21 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
       agentSessionId: chat.agentSessionId,
       cwd: chat.cwd,
       local: sessionId,
+      agentHome: s.agentHome,
       session: before?.session,
       threadId: r.thread.id,
       policy,
       place: "cloud",
+      movedAt,
       updatedAt: 0,
     });
     await hold(d, entry);
     d.log?.(`moved ${sessionId} to Cloud: ${r.thread.id} (${r.bundleBytes} bundle bytes, ${r.skipped.length} files left here)`);
     return { entry, thread: r.thread, skipped: r.skipped };
   } catch (e) {
-    await runStep(d, "local_resume_after_failure", () => d.local.resume(sessionId).catch(() => {}));
+    // A stop that failed may still have the chat held (its answer was lost), for this move or for another's: only
+    // this one's is let go.
+    await runStep(d, "local_resume_after_failure", () => d.local.resume(sessionId, stopped ? {} : { move }).catch((x) => d.log?.(`resume ${sessionId}: ${(x as Error).message}`)));
     throw e;
   }
 }
@@ -243,7 +301,8 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
  * the files) unless `force`, which keeps the old state under a backup ref.
  */
 export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean; chat?: MoveChat } = {}): Promise<{ entry: MoveEntry; result: BringBackResult }> {
-  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt, step: d.step, ...(o.chat ? { chat: o.chat } : {}) });
+  const agentHome = await agentHomeOf(d, entry);
+  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, agentHome, force: o.force, interrupt: o.interrupt, step: d.step, ...(o.chat ? { chat: o.chat } : {}) });
   let next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
   // The local harness loads its session again, now with the turns made in Cloud.
   if (entry.local)
@@ -259,7 +318,11 @@ export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boole
 async function hold(d: MoveDeps, entry: MoveEntry): Promise<void> {
   if (!entry.local || !entry.threadId || !d.local.inCloud) return;
   try {
-    if (await d.local.inCloud(entry.local, { chatId: entry.chatId, threadId: entry.threadId })) d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), held: true });
+    if (!(await d.local.inCloud(entry.local, { chatId: entry.chatId, threadId: entry.threadId }))) return;
+    const now = d.registry.find(entry.chatId) ?? entry;
+    // Another process brought it home meanwhile: the hold came too late, so it is taken back.
+    if (now.place === "local") await d.local.resume(entry.local);
+    d.registry.put({ ...now, held: now.place === "cloud" });
   } catch (e) {
     d.log?.(`hold ${entry.local}: ${(e as Error).message}`);
   }
@@ -287,8 +350,9 @@ export async function holdMoved(d: MoveDeps): Promise<void> {
       );
     } else if (e.place === "cloud" && e.threadId && !e.held && d.local.inCloud) {
       const chat = await d.local.get(e.local).catch(() => undefined);
-      if (!chat) continue;
-      if (chat.working || (chat.lastTurnAt ?? 0) > e.updatedAt) d.log?.(`${e.local} was used here after its move: not held for Cloud`);
+      const now = d.registry.find(e.chatId);
+      if (!chat || now?.place !== "cloud" || now.threadId !== e.threadId) continue;
+      if (chat.working || (chat.lastTurnAt ?? 0) > (e.movedAt ?? e.updatedAt)) d.log?.(`${e.local} was used here after its move: not held for Cloud`);
       else await hold(d, e);
     }
   }
@@ -302,8 +366,16 @@ async function heldEntry(d: MoveDeps, target: string, o: { force?: boolean }): P
     await d.local.resume(target, o);
     return "freed";
   }
-  const [here, { chat }] = [await d.local.get(target), await getChat(d.client, at.chatId)];
-  return d.registry.put({ chatId: at.chatId, agent: here.agent, agentSessionId: here.agentSessionId, cwd: here.cwd, local: target, threadId: at.threadId, policy: chat.policy, place: "cloud", held: true, updatedAt: 0 });
+  const here = await d.local.get(target);
+  const entry: MoveEntry = { chatId: at.chatId, agent: here.agent, agentSessionId: here.agentSessionId, cwd: here.cwd, local: target, threadId: at.threadId, policy: "here", place: "cloud", held: true, updatedAt: 0 };
+  try {
+    return d.registry.put({ ...entry, policy: (await getChat(d.client, at.chatId)).chat.policy });
+  } catch (e) {
+    // Neither the list nor Cloud has it: the copy here is all there is, and nothing else would ever let it go.
+    if (!unknownInCloud(e)) throw e;
+    await homeWithoutCloud(d, entry, o);
+    return "freed";
+  }
 }
 
 /** Cloud does not know the chat: not a server that lacks the route. */
@@ -427,9 +499,9 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
   // auto: here while this computer is awake, in Cloud while it is away.
   if (!entry) {
     const chat = await d.local.get(target);
-    const s = { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId };
+    const s = await sessionOf(d, chat);
     const r = await registerChat(d.client, s, "auto");
-    entry = d.registry.put({ chatId: r.chat.id, agent: chat.agent, agentSessionId: chat.agentSessionId, cwd: chat.cwd, local: target, policy: "auto", place: r.chat.place, threadId: r.chat.threadId ?? undefined, updatedAt: 0 });
+    entry = d.registry.put({ chatId: r.chat.id, agent: chat.agent, agentSessionId: chat.agentSessionId, cwd: chat.cwd, local: target, agentHome: s.agentHome, policy: "auto", place: r.chat.place, threadId: r.chat.threadId ?? undefined, updatedAt: 0 });
     // A copy Cloud can take the chat over from if this computer goes away without a word.
     await checkpoint(d.client, s, { home: d.home, hostId: d.hostId }).catch((e) => d.log?.(`checkpoint: ${(e as Error).message}`));
     return out("set", entry);
@@ -490,7 +562,7 @@ export class AutoCloud {
         else if (a.action === "stop_local") {
           // Cloud took the chat over from its checkpoint while this computer was away.
           if (entry.local) await d.local.stop(entry.local, { interrupt: true }).catch(() => {});
-          const there = d.registry.put({ ...entry, place: "cloud", threadId: a.threadId ?? entry.threadId });
+          const there = d.registry.put({ ...entry, place: "cloud", threadId: a.threadId ?? entry.threadId, movedAt: Date.now() });
           await hold(d, there);
           await show(d, d.registry.find(there.chatId) ?? there);
         } else continue;
@@ -506,7 +578,9 @@ export class AutoCloud {
         if (!c.working || Date.now() - (this.checkpointed.get(c.entry.chatId) ?? 0) < (this.o.checkpointMs ?? 60_000)) continue;
         this.checkpointed.set(c.entry.chatId, Date.now());
         const e = c.entry;
-        void checkpoint(d.client, { cwd: e.cwd, agent: e.agent, agentSessionId: e.agentSessionId, home: d.home, hostId: d.hostId }, { home: d.home }).catch(() => {});
+        void agentHomeOf(d, e)
+          .then((agentHome) => checkpoint(d.client, { cwd: e.cwd, agent: e.agent, agentSessionId: e.agentSessionId, home: d.home, agentHome, hostId: d.hostId }, { home: d.home }))
+          .catch(() => {});
       }
     }
     return out;

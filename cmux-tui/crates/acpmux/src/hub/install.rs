@@ -354,6 +354,7 @@ impl Hub {
             team_information: Default::default(),
             queue_moved: Notify::new(),
             moving: FastMutex::new(moving),
+            given_up_move: Default::default(),
             ownership_epoch: AtomicU64::new(0),
             ownership_epoch_valid: AtomicBool::new(true),
             transfer_authority: FastMutex::new(Some((0, false))),

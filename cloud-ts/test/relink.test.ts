@@ -310,15 +310,19 @@ test("a command waiting on the chat sends the login again when the plane asks, a
     // The CLI's own context: its login is the one this process runs on (the environment source).
     const cli = cloudContext({ CMUX_CLOUD_V2_URL: app.url, CMUX_CLOUD_V2_TOKEN: "local", CLAUDE_CODE_OAUTH_TOKEN: OWN, CMUX_CLOUD_V2_STATE: `${dataDir}/cli-state` });
     const waiting = cli.ops.chatSend({ thread: thread.id, text: "again", wait: true, timeout_s: 8 });
-    await until(() => m.got.some((x) => x.op === "session.prompt"));
+    const prompts = () => m.got.filter((x) => x.op === "session.prompt");
+    // As a machine does: a turn's first word is that it took the prompt.
+    const begins = (seq: number) => m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_start", id: prompts().at(-1)!.promptId }, seq: ["ep", seq] });
+    await until(() => prompts().length === 1);
+    begins(2);
     seen.length = 0;
     // The agent calls the model for that turn; the plane holds no login, asks on the thread, and the command answers.
     const res = await call(app.url, token, thread);
     expect(res.status).toBe(200);
     expect(seen).toEqual([`Bearer ${OWN}`]);
     expect(asked(c, thread.id)).toHaveLength(1);
-    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "text", text: "done" }, seq: ["ep", 2] });
-    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 3] });
+    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "text", text: "done" }, seq: ["ep", 3] });
+    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 4] });
     const out = (await waiting) as { state?: string; reply?: string };
     expect(out.state).toBe("ended");
     expect(out.reply).toBe("done");
@@ -327,13 +331,15 @@ test("a command waiting on the chat sends the login again when the plane asks, a
     // A command that begins to watch after the plane asked (the agent's call is already waiting) answers too.
     await fetch(`${app.url}/v1/model-route/threads/${thread.id}/credentials`, { method: "PUT", body: JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: OWN }, expiresAt: Date.now() - 1000 }) });
     await c.prompt(thread.id, "third");
+    await until(() => prompts().length === 2);
+    begins(5);
     seen.length = 0;
     const held = call(app.url, token, thread);
     await until(() => asked(c, thread.id).length === 2);
     const late = cli.ops.chatState({ thread: thread.id, wait_s: 8 });
     expect((await held).status).toBe(200);
     expect(seen).toEqual([`Bearer ${OWN}`]);
-    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 4] });
+    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 6] });
     expect(((await late) as { state?: string }).state).toBe("ended");
   } finally {
     app.stop();

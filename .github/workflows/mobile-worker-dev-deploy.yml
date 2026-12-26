@@ -238,7 +238,8 @@ jobs:
     concurrency:
       group: cmux-next-vitess-development
       cancel-in-progress: false
-    timeout-minutes: 10
+    # Up to 6 of them the wait before a contract file (--settle-seconds).
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend/db
@@ -266,7 +267,7 @@ jobs:
         env:
           VITESS_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_ADMIN_URL }}
         run: |
-          bun migrate-mysql.ts --url-env VITESS_URL --phase all
+          bun migrate-mysql.ts --url-env VITESS_URL --phase all --settle-seconds 360
           bun migrate-mysql.ts --url-env VITESS_URL --verify
 
   # The last 3 TestFlight phone builds and two Mac hosts (this head's, NIGHTLY's) through the Worker

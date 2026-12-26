@@ -1784,6 +1784,7 @@ async fn dispatch_method(
             // Ordered by the chat's prompt admission from here (`hub/prompt_admission.rs`), bounded.
             let admission = crate::hub::prompt_admission::admit(&s, &hub.scope, received).await;
             let answer_due = admission.answer_due();
+            prompt_sender::settle_pane(hub, conn, &s, &params).await?;
             attach(hub, conn, &s.id);
             if person_asks(conn) {
                 super::lane_parent::person_wrote(hub, &s);
@@ -1994,6 +1995,8 @@ async fn dispatch_method(
                 .or(declared)
                 .or_else(|| conn.caller().map(|id| hub.session_name(id)))
                 .filter(|_| !person_message);
+            let persons_own =
+                provenance.is_none() && agent.is_none() && person_admitted(conn, &params);
             let flag = |k| mux_meta(&params).and_then(|m| m.get(k)).and_then(Value::as_bool);
             let steer = flag("steer").or_else(|| params.get("steer").and_then(Value::as_bool));
             let steer = steer.unwrap_or(false);
@@ -2160,11 +2163,8 @@ async fn dispatch_method(
                 steer_now: steer && flag("steerNow") == Some(true),
                 interrupt_turn: s.guarded_steer(&params)?,
                 provenance,
-                // The peer's word only on a peer daemon's own link (`person_admitted`): a paired
-                // machine's client link is served as Peer too; its flag proves nothing.
-                human_authenticated: person_message
-                    && (conn.is_person()
-                        || (conn.origin == super::Origin::Peer && person_admitted(conn, &params))),
+                human_authenticated: person_message && prompt_sender::teammate(conn, &params),
+                persons_own,
                 unproven_owner,
                 agent,
                 class,
@@ -3708,15 +3708,14 @@ async fn dispatch_method(
         }
         method::MUX_WAKE => {
             let s = hub.resolve(session_key(&params)?)?;
-            let set = |k: &str| params.get(k).and_then(Value::as_bool) == Some(true);
             // `ask` only reads the mark.
             if conn.origin == Origin::Local
                 && params.get("fromCloud").and_then(Value::as_str) == Some("ask")
             {
                 return Ok(json!({"sessionId": s.id, "woke": false, "inCloud": s.in_cloud_now()}));
             }
-            if conn.origin == Origin::Local && set("fromCloud") {
-                hub.back_from_cloud(&s, conn.socket_peer, set("force"))?;
+            if conn.origin == Origin::Local {
+                hub.asked_from_cloud(&s, &params, conn.socket_peer)?;
             }
             heap(|| hub.wake(&s)).await
         }
