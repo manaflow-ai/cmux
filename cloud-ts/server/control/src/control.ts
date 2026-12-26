@@ -67,6 +67,8 @@ type TermOwner = {
   /** Its client is back and may lack output: the machine is asked for that before anything else (`termResume`). */
   behind?: boolean;
   resuming?: Promise<Link | "over" | "no link">;
+  /** Its client is back: how far it had the output, and how much beyond that had gone into its dead connection as shown. */
+  back?: { from: TermSeq; unseen: number };
   /** While the machine is asked. `met`: what follows the client's last byte has come. `past`: the end of what came beyond it. */
   asked?: { met?: boolean; past?: TermSeq };
   /** Its program ended while its client was away, and the client lacks some of the output before that. */
@@ -2406,10 +2408,12 @@ export class Control {
     this.termOwners.set(termId, o);
     const state = this.machines.get(machineId)?.state;
     const awake = state !== "paused" && state !== "pausing" ? this.links.get(machineId) : undefined;
+    if (has) o.back = { from: has, unseen: was?.out?.[0] === has[0] ? Math.max(0, was.out[1] - has[1]) : 0 };
     if (exit) {
       const lacks = !!was?.out && was.out[0] === out?.[0] && was.out[1] > out[1];
       if (lacks && awake) return void this.termResume(termId, o, awake);
       this.termOwners.delete(termId);
+      this.termCaughtUp(o, true);
       return sub.send(exit);
     }
     // Nobody is waiting for it: this is no use of the machine. Typed input that waits is somebody.
@@ -2447,6 +2451,17 @@ export class Control {
    * link it was asked on.
    */
   private caughtUp = new Map<number, { machineId: string; link: Link; done(all: boolean): void }>();
+  /**
+   * One line for each client that lacked output when it came back: how much, and whether it has all of it now. Never what.
+   * To the console: the edge has no `log`. scripts/cmux-next/cmux-platform-prod-logs.py counts it and takes only these words.
+   */
+  private termCaughtUp(o: TermOwner, whole: boolean) {
+    const b = o.back;
+    o.back = undefined;
+    if (!b || !o.out) return;
+    const behind = o.out[0] === b.from[0] ? o.out[1] - b.from[1] : 0;
+    if (behind || b.unseen || !whole) console.log(`terminal client back: ${behind} bytes behind, ${b.unseen} lost in its dead connection, ${whole ? "all" : "not all"} sent again`);
+  }
   /** The machine has another link, or none: what was asked on the one before is not answered any more. */
   private askedInVain(machineId: string) {
     for (const a of this.caughtUp.values()) if (a.machineId === machineId && a.link !== this.links.get(machineId)) a.done(false);
@@ -2482,6 +2497,7 @@ export class Control {
       o.asked = undefined;
       o.behind = false;
       if (past) o.out = past;
+      this.termCaughtUp(o, all && !past);
       // Not all of it, and more has been passed over meanwhile: it hears of the hole.
       if (all || past) o.sub.send({ op: "term.data", termId, data: "", seq: o.out! });
       if (o.exit) {
