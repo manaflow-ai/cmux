@@ -636,7 +636,7 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "reserve_ms": INT, "claim_to_fill_ms": INT, "fill_age_ms": INT, "claimable": INT,
                  # machines.alarm.failed and machines.lease.store_large: how many leases one object keeps, how they
                  # stand, and the size of the one value that holds them.
-                 "leases": INT, "released": INT, "failed": INT, "bound": INT, "bytes": INT,
+                 "leases": INT, "released": INT, "failed": INT, "bound": INT, "kib": INT,
                  # cloud.prune_probe.long (cmux-platform#2391): ledger rows pruneAt walked on one commit, and how many abandoned.
                  "walked": INT, "abandoned": INT,
                  # cmux-platform#2407's busy-object probe: cloud.commit_probe.size (state and last event's sizes, commits

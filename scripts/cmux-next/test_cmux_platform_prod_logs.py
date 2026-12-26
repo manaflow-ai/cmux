@@ -906,13 +906,13 @@ class ProjectionTests(unittest.TestCase):
                 self.assertNotIn("image_rev", row["log"])
 
     def test_a_failed_alarm_and_a_large_lease_store_keep_their_code_and_counts_only(self):
-        counts = {"leases": 4986, "released": 3100, "failed": 6, "bound": 1880, "bytes": 2096506}
+        counts = {"leases": 4986, "released": 3100, "failed": 6, "bound": 1880, "kib": 2047}
         for line, kept in (
             ({"msg": "machines.alarm.failed", "code": "value_too_big", "error": "Error: secret text", **counts},
              {"code": "value_too_big", "error": True, **counts}),
             ({"msg": "machines.lease.store_large", **counts}, counts),
             ({"msg": "machines.lease.pruned", "leases": 2600}, {"leases": 2600}),
-            ({"msg": "machines.lease.store_large", "leases": "many", "bytes": "x"}, {}),
+            ({"msg": "machines.lease.store_large", "leases": "many", "kib": "x"}, {}),
         ):
             with self.subTest(line=line):
                 row = logs.line(event({**line, "team": TEAM}))
