@@ -164,3 +164,30 @@ test("a chat opened again after its running turn failed ends that turn too", asy
   await c.open("load");
   expect(await within(ended)).toBe("failed: the machine was lost");
 }, 20_000);
+
+test("a start without an id belongs only to a prompt already waiting at that start", async () => {
+  const c = await chat("unnamed", 2, "working", () => c.snapshot("working", []));
+  await c.open("resume");
+  const ended = c.ask();
+  await until(() => c.prompts.length === 1);
+  c.event(3, { t: "turn_start" });
+  c.event(4, { t: "user", text: "again", id: "p1" });
+  c.event(5, { t: "turn_end", stop: "cancelled" });
+  c.event(6, { t: "turn_start" });
+  c.event(7, { t: "text", text: "second" });
+  c.event(8, { t: "turn_end", stop: "end_turn" });
+  expect(await within(ended)).toBe("end_turn");
+  expect(c.said.join("")).toBe("second");
+}, 20_000);
+
+test("a logged prompt whose harness fails before turn_start still reports the failure", async () => {
+  const c = await chat("no-start", 2, "idle", () => c.snapshot("idle", []));
+  await c.open("resume");
+  const ended = c.ask();
+  await until(() => c.prompts.length === 1);
+  c.event(3, { t: "user", text: "again", id: "p1" });
+  c.event(4, { t: "error", message: "harness failed" });
+  c.event(5, { t: "turn_end", stop: "error" });
+  c.event(6, { t: "status", status: "idle" });
+  expect(await within(ended)).toBe("failed: harness failed");
+}, 20_000);

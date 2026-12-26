@@ -217,7 +217,7 @@ type Turn = {
   /** The prompts the log showed since this one was sent, and how each that ended did: its own end may be among them. */
   logged: Set<string>;
   ends: Map<string, string>;
-  /** An end with neither a prompt nor a start before it in what the log showed. */
+  /** An end whose start the bridge did not see. */
   loose?: string;
   /** A steer took over: the prompt ends with the steer's turn. */
   steered?: boolean;
@@ -247,7 +247,7 @@ type Session = SessionRecord & {
   tools: Set<string>;
   /** Prompts sent as a steer that have not started a turn of their own. */
   steers: Set<string>;
-  /** The machine turn under way: the id of its prompt, "" for one that names none. None is known: undefined. */
+  /** The id of the prompt whose turn is under way, when known. */
   running?: string;
   configuring?: Configuring;
   /** A `session/load` waiting for its snapshot. */
@@ -649,8 +649,9 @@ export class Bridge {
    * on in a new thread on another machine, without its folder.
    */
   private async rejoin(s: Session, blocks: unknown): Promise<unknown> {
-    if (s.threadId || s.forkOf) return blocks;
-    const chat = s.chat ?? this.chat;
+    if (s.threadId) return blocks;
+    // A fork can rejoin its own session, never its parent's chat or a sibling.
+    const chat = s.forkOf ? undefined : s.chat ?? this.chat;
     const rest = chat && Array.isArray(blocks)
       ? (blocks as Json[]).filter((b) => !(b.type === "text" && String(b.text ?? "").startsWith("<restored_transcript ")))
       : undefined;
@@ -1264,8 +1265,11 @@ export class Bridge {
       return;
     }
     if (ev.t === "turn_start") {
-      s.running = ev.id ?? "";
+      s.running = ev.id;
       if (!turn) return;
+      // Older machines can omit the id. Take the first pending prompt at the start, before any
+      // more prompts can join the queue. Never assign an end to every prompt logged by then.
+      if (!s.running) s.running = [...turn.logged].find((id) => !turn.ends.has(id));
       turn.idle = false;
       turn.loose = undefined;
       // A steer the harness could not take into the turn now runs as the next one.
@@ -1282,9 +1286,9 @@ export class Bridge {
     if (live && turn.cancelled) return this.endTurn(s, ev.stop);
     turn.idle = false;
     if (ended) turn.ends.set(ended, ev.stop);
-    else if (ended === undefined && !turn.logged.size) turn.loose = ev.stop;
-    // A machine that names no prompt: the end is this one's once the log has it.
-    else for (const id of turn.logged) turn.ends.set(id, ev.stop);
+    // Joining at the log tail can skip a running turn's start. Its end belongs to none of the
+    // prompts that arrived in the meantime, even if Cloud already logged them in the queue.
+    else turn.loose = ev.stop;
     this.settle(s);
   }
 
@@ -1296,8 +1300,9 @@ export class Bridge {
   private settle(s: Session) {
     const turn = s.turn;
     if (!turn || turn.asking) return;
-    // Where the log never showed the prompt, an end that says nothing of its own is taken once nothing runs any more.
-    const missed = turn.idle && !(turn.promptId && turn.logged.has(turn.promptId)) ? turn.loose : undefined;
+    // At idle an unmatched end can cover a missing prompt event or a harness that failed before
+    // turn_start. A logged prompt needs its own start and end to succeed.
+    const missed = turn.idle && (turn.loose === "error" || !(turn.promptId && turn.logged.has(turn.promptId))) ? turn.loose : undefined;
     const stop = (turn.promptId ? turn.ends.get(turn.promptId) : undefined) ?? missed;
     if (stop === undefined) return;
     turn.stop = stop;

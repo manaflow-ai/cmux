@@ -187,11 +187,13 @@ function replies(b: B) {
 
 function expectTwoTurns(threadId: string) {
   const events = app.control.events(threadId).map((e) => e.ev);
-  const ids = events.flatMap((e) => e.t === "user" ? [e.id] : []);
+  const ids = events.flatMap((e) => (e.t === "user" ? [e.id] : []));
   expect(ids).toHaveLength(2);
   expect(ids.every(Boolean)).toBe(true);
   expect(ids[0]).not.toBe(ids[1]);
-  expect(events.flatMap((e) => e.t === "turn_start" ? [e.id] : e.t === "turn_end" ? [e.stop] : [])).toEqual([ids[0], "end_turn", ids[1], "end_turn"]);
+  const turns = events.flatMap((e) => (e.t === "turn_start" ? [e.id] : e.t === "turn_end" ? [e.stop] : []));
+  expect(turns).toEqual([ids[0], "end_turn", ids[1], "end_turn"]);
+  return ids;
 }
 
 // Two bridges opened the same draft before either sent a prompt. One starts it and disconnects.
@@ -287,7 +289,11 @@ for (const method of ["session/load", "session/resume"]) {
     expect(answer.stopReason).toBe("end_turn");
     expect(threadOf(answer)).toBe(thread.id);
     expect(said(thread.id)).toEqual(["Ask question: first", "two"]);
-    expectTwoTurns(thread.id);
+    const [, queued] = expectTwoTurns(thread.id);
+    const events = app.control.events(thread.id);
+    expect(events.some(({ ev }) => ev.t === "queue" && ev.items.some((q) => q.id === queued && q.text === "two"))).toBe(true);
+    const own = events.slice(events.findIndex(({ ev }) => ev.t === "turn_start" && ev.id === queued));
+    expect(own.map(({ ev }) => (ev.t === "text" ? ev.text : "")).join("")).toBe("echo: two");
     // The bridge streams the conversation, including the other client's answer.
     expect(reply()).toBe("oneecho: two");
     expect(threadOf(await first)).toBe(thread.id);
