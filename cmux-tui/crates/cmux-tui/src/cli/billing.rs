@@ -189,8 +189,10 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
             // `billing.status` reads the Stripe plan only; the Cloud grant (cmux NEXT, company)
             // lives in `cloud.plan.get`, so read it too or the team looks free and limited.
             if matches!(verb, Verb::Status { .. })
-                && let (Some(object), Some(cloud)) =
-                    (value.as_object_mut(), super::chat_start::hybrid_start::read_plan_answer())
+                && let (Some(object), Some(cloud)) = (
+                    value.as_object_mut(),
+                    super::chat_start::hybrid_start::read_plan_answer(global),
+                )
             {
                 object.insert("cloudPlan".into(), cloud);
             }
@@ -284,7 +286,7 @@ fn status_text(value: &Value, messages: &BillingMessages) -> String {
     text
 }
 
-/// The `cloud.plan.get` line: the plan the current team's Cloud machines are billed on and its
+/// The `cloud.plan.get` line: the plan this Mac's Cloud machines are billed on and its
 /// machine limit (`max_machines` null or absent means no limit).
 fn cloud_text(answer: &Value, messages: &BillingMessages) -> Option<String> {
     let plan = super::chat_start::hybrid_start::plan_of(answer)?;

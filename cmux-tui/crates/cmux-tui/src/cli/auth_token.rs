@@ -65,7 +65,17 @@ pub(super) fn app_token_in_for(
     global: &GlobalArgs,
     team: Option<&str>,
 ) -> Result<AppToken, String> {
-    let value = app_token_answer(global, team)?;
+    app_token_of(&app_token_answer(global, team)?)
+}
+
+/// [`app_token`] for the team the app makes and lists this Mac's Cloud machines in
+/// ([`machine_routes_request`]): the person's own one, whose plan those machines run on. The
+/// app's current team is often another one (every account has a sign-up team), with no plan.
+pub(super) fn machines_app_token(global: &GlobalArgs) -> Result<AppToken, String> {
+    app_token_of(&token_answer(global, machine_routes_request())?)
+}
+
+fn app_token_of(value: &Value) -> Result<AppToken, String> {
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let token = text("access_token").filter(|token| !token.trim().is_empty());
     match (token, text("team"), text("api_origin")) {
@@ -79,15 +89,15 @@ pub(super) fn app_token_in_for(
 /// The app's whole `auth.token` answer for `team` (the app's current team when `None`): what
 /// `cmux --json auth token` prints, expiry included. `Err` as [`app_token_in`].
 pub(super) fn app_token_answer(global: &GlobalArgs, team: Option<&str>) -> Result<Value, String> {
+    token_answer(global, request(team))
+}
+
+fn token_answer(global: &GlobalArgs, params: Map<String, Value>) -> Result<Value, String> {
     let mut stream = super::app::connect_command(global).map_err(|error| {
         error.get("code").and_then(Value::as_str).unwrap_or("app.unreachable").to_owned()
     })?;
-    let answer = super::app::request(
-        &mut stream,
-        "auth.token",
-        Value::Object(request(team)),
-        AUTH_TOKEN_TIMEOUT,
-    )?;
+    let answer =
+        super::app::request(&mut stream, "auth.token", Value::Object(params), AUTH_TOKEN_TIMEOUT)?;
     answer
         .map_err(|error| error.get("code").and_then(Value::as_str).unwrap_or("refused").to_owned())
 }
