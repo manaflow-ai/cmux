@@ -743,7 +743,7 @@ START_BEFORE = frozenset({"paused", "stopped", "pausing", "starting", "running",
 # A create trace's `kind`, why the create ran (cmux-platform#2507 CloudCore.ts createKind): an unclaimed spare's, a
 # restore's or fork's, else a start kind. cmux-vm's create queue is 3 slots, shared by development and staging, and
 # 2026-11-28 01:36-01:48Z it refused 61 of 69 creates; only this says who filled it. Fixed words only, as above.
-# `chat_spare` is a Cloud v2 standby, made ahead of a chat that has not come: 2026-12-25 read 99 of them as a person's.
+# `chat_spare` is a Cloud v2 standby, made ahead of a chat that has not come: nobody waits for it, so it is no person's.
 CREATE_KINDS = START_KINDS | {"spare", "restore", "chat_spare"}
 # A line's `team_tag` (cmux-platform TeamTag.ts): already one way, so a count reads how many teams and never which.
 TEAM_TAG_OK = re.compile(r"t[0-9a-f]{10}")
