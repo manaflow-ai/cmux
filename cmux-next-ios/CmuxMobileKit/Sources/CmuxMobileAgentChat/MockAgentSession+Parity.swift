@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only: mock content is never compiled into Production.
 #if DEBUG
 import CmuxMobileArtifacts
+import CmuxMobileModel
 import Foundation
 
 /// The mock session's history turn with subagents and artifacts, and its
@@ -67,6 +68,25 @@ extension MockAgentSession {
             emit(.update(.agentMessageChunk(text: answer, messageId: "\(turnID)-m")))
             emit(.turnResult(turnId: turnID, status: .completed, errorText: nil, at: at.addingTimeInterval(8)))
         }
+    }
+
+    /// The turn before the waiting question in setup's intro pictures (`DemoTour`): none on a short
+    /// display, a line on a taller one, a table and the report's diff on an iPad's.
+    func replayTourTurn(_ tour: DemoTour, at start: Date) {
+        let turn = tour.agentTurn
+        guard turn != .none else { return }
+        let turnID = "history-tour"
+        emit(.userMessage(text: "Audit the transport switch", promptId: "p-tour", turnId: turnID, attachments: [], at: start))
+        emit(.turnStarted(turnId: turnID, at: start))
+        if turn == .report {
+            emit(.update(.toolCall(ACPToolCall(
+                id: "tour-w1", title: "Write transport-report.html", kind: .edit, status: .completed,
+                content: [.diff(path: "cmux-next-ios/verify/transport-report.html", oldText: nil, newText: MockArtifactSource.reportHTML)],
+                locations: [.init(path: "cmux-next-ios/verify/transport-report.html")]
+            ))))
+        }
+        emit(.update(.agentMessageChunk(text: turn == .line ? MockScript.tourShortAnswer : turn == .table ? MockScript.tourTable : MockScript.tourAnswer, messageId: "tour-m1")))
+        emit(.turnResult(turnId: turnID, status: .completed, errorText: nil, at: start.addingTimeInterval(41)))
     }
 
     /// A finished turn that fanned out to three subagents and left a report,

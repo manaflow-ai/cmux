@@ -105,6 +105,22 @@ class UIStateCaptureCase: XCTestCase {
         if choose.exists, app.buttons["Manaflow"].exists { app.buttons["Manaflow"].tap() }
     }
 
+    /// The whole display the app is on: a phone with two (iPhone Duo) has the app on one of them. Not
+    /// `app.screenshot()`, which cuts a turned iPad's window off (Xcode 27.2). A turned display's picture
+    /// comes as the panel is, upright.
+    @MainActor
+    static func display(of app: XCUIApplication) -> XCUIScreenshot {
+        let screens = XCUIScreen.screens
+        guard screens.count > 1 else { return XCUIScreen.main.screenshot() }
+        let window = app.windows.firstMatch.frame.size
+        let ratio = max(window.width, window.height) / max(min(window.width, window.height), 1)
+        func off(_ shot: XCUIScreenshot) -> CGFloat {
+            let size = shot.image.size
+            return abs(max(size.width, size.height) / max(min(size.width, size.height), 1) - ratio)
+        }
+        return screens.map { $0.screenshot() }.min { off($0) < off($1) } ?? XCUIScreen.main.screenshot()
+    }
+
     /// A bounded settle for demo drivers and animations, which give the test no signal to wait on.
     static func pause(_ seconds: Double) {
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: seconds)

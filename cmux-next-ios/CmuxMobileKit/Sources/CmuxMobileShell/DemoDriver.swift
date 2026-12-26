@@ -258,6 +258,18 @@ struct DemoDriver {
             // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
             // the zsh tab, the Claude session or the browser tab (setup's intro screenshots).
             let tab = ["ws-agent-idle": "t-claude", "ws-browser-idle": "t-docs"][name] ?? "t-zsh"
+            // CMUX_MOBILE_DEMO_TERMINAL_THEME=light: a Mac whose Ghostty theme is light (GitHub Light's
+            // colors), so the light pictures show a light terminal.
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_TERMINAL_THEME"] == "light",
+               let ws = shell.store.workspace(id: "ws-cmux") {
+                let background = "#ffffff", foreground = "#1f2328"
+                let palette = ["#24292f", "#cf222e", "#116329", "#4d2d00", "#0969da", "#8250df", "#1b7c83", "#6e7781",
+                               "#57606a", "#a40e26", "#1a7f37", "#633c01", "#218bff", "#a475f9", "#3192aa", "#8c959f"]
+                CmuxMobileTerminalThemes.shared.apply(CmuxMobileMacAppearance(
+                    theme: .init(background: background, foreground: foreground, palette: palette),
+                    terminal: ["background = \(background)", "foreground = \(foreground)"]
+                        + palette.enumerated().map { "palette = \($0.offset)=\($0.element)" }), macID: ws.macID)
+            }
             if name == "ws-browser-idle", let w = shell.store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }),
                let t = shell.store.workspaces[w].tabs.firstIndex(where: { $0.id == tab }) {
                 // The page CMUX_MOBILE_DEMO_BROWSER_URL names (setup's intro screenshot shows

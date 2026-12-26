@@ -735,6 +735,11 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
    "Continue" moves to the next page (VoiceOver hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
    (trailing) leaves it from any other page for the next planned step (Aziz 2026-12-01). At
    accessibility sizes the page scrolls and the screenshots keep a readable height.
+   The screenshots are of the display the app is on, never another device's (Aziz 2026-12-22): the
+   preview has that display's exact width over height, and the picture is cmux as it lays itself out
+   there (`IntroShotLayout`: iPhone, iPhone SE, iPhone Duo's cover and its inner display both ways,
+   iPad mini, 11 and 13 inch both ways). It is the display, not the window: an iPad in Split View or
+   Stage Manager shows an iPad. Turning, folding or unfolding redraws the page's preview in place.
 2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
    Zero teams: "Create your team" with a name field and the color/emoji editor inline.
 3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone): the welcome

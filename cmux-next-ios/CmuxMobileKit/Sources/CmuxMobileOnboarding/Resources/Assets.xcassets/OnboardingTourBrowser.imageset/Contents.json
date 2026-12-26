@@ -1,1 +1,22 @@
-{"images":[{"filename":"browser-light.jpg","idiom":"universal"},{"appearances":[{"appearance":"luminosity","value":"dark"}],"filename":"browser-dark.jpg","idiom":"universal"}],"info":{"author":"xcode","version":1}}
+{
+  "images": [
+    {
+      "filename": "browser-light.heic",
+      "idiom": "iphone"
+    },
+    {
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "filename": "browser-dark.heic",
+      "idiom": "iphone"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

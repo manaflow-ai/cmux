@@ -5,10 +5,12 @@ import Foundation
 extension AppStore {
     /// Sample data for previews, UI verification and first-run demos.
     public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard, groupFolds: WorkspaceGroupFolds = .inMemory()) -> AppStore {
+        // CMUX_MOBILE_DEMO_PLAIN_MACS=1: no person's name, for setup's intro pictures.
+        let plain = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_PLAIN_MACS"] == "1"
         let teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
             Team(id: "team-manaflow", name: "Manaflow", macs: [
-                MacDevice(id: "mac-studio", name: "Aziz's Mac Studio", isOnline: true),
+                MacDevice(id: "mac-studio", name: plain ? "Mac Studio" : "Aziz's Mac Studio", isOnline: true),
                 MacDevice(id: "mbp", name: "MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-2 * 3600)),
             ]),
             Team(id: "personal-mock", name: "Personal", appearance: TeamAppearance(colorHex: "#30D158", emoji: "🌵"), macs: [
@@ -189,7 +191,7 @@ extension AppStore {
         if let variant = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_PINNED_PARITY"], !variant.isEmpty {
             all = Self.mockPinnedParity(all, variant: variant)
         }
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all.filter { !(DemoTour.current?.hiddenWorkspaces.contains($0.id) ?? false) }, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
     }
 
     /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a
