@@ -93,6 +93,13 @@ impl Asked {
     }
 }
 
+/// `CarrierAnswer::peers_age_s`: a bad age is none, so it never costs the whole answer.
+pub(super) fn age_or_none<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<u64>, D::Error> {
+    Ok(serde_json::Value::deserialize(from)?.as_u64())
+}
+
 /// The keys the platform's last answer lets in, and when it was asked for; none before the first.
 #[derive(Default)]
 pub(super) struct Held {
@@ -152,7 +159,7 @@ impl Allowed {
             }
             let unread = answer.unread_peers.iter().filter_map(|k| key_bytes(k));
             let mut keys: HashMap<_, _> =
-                unread.filter_map(|key| Some((key, *held.keys.get(&key)?))).collect();
+                unread.filter_map(|key| Some((key, held.listed(&key)?))).collect();
             // The machines the platform's list names, the target-only ones too.
             let peers: HashSet<_> =
                 answer.peers.iter().filter_map(|k| key_bytes(k)).chain(targets).collect();

@@ -132,8 +132,8 @@ pub struct CarrierAnswer {
     pub target_peers: Vec<String>,
     /// Register: how old the list `peers` comes from was, in seconds, rounded up: the platform
     /// answers from a list it read before, for minutes while its registry does not answer. None
-    /// from a platform that does not say.
-    #[serde(default)]
+    /// from a platform that does not say, or says no whole number of seconds.
+    #[serde(default, deserialize_with = "peers::age_or_none")]
     pub peers_age_s: Option<u64>,
     /// Connect: the far machine's join name (`cmux16`), when the platform says
     /// (cmux-platform#1917). It names machines the carrier lends from another team of the
