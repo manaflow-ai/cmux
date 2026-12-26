@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { Markdown } from "./conversation/Markdown";
+import { PromptTyped } from "./conversation/PromptText";
 import { useT } from "./i18n";
 import { type PastTurn } from "./pastChatModel";
 export function PastChat({ turns, githubRepository }: { turns: PastTurn[]; githubRepository?: string }) {
@@ -13,7 +14,9 @@ export function PastChat({ turns, githubRepository }: { turns: PastTurn[]; githu
       {turns.map((turn, index) => (
         <div className="acpmux-past-chat-turn" key={index}>
           <div className="cv-user">
-            <div className="ui-glass cv-user__bubble selectable">{turn.prompt}</div>
+            <div className="ui-glass cv-user__bubble selectable">
+              <PromptTyped text={turn.prompt} lead />
+            </div>
           </div>
           {turn.answer && (
             <Markdown className="selectable" {...(githubRepository ? { githubRepository } : {})}>
