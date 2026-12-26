@@ -16,7 +16,7 @@ public nonisolated struct WorkspaceHibernationSettings: Sendable, Equatable {
     public var freeingEnabled: Bool
     /// `workspaces.freeing.idleMinutes`: minutes of no use before a hibernated workspace's idle shells end.
     public var freeingIdleMinutes: Double
-    /// `workspaces.freeing.agents`: whether an idle Claude Code or Codex TUI with a recorded session frees too (on).
+    /// `workspaces.freeing.agents`: whether an idle Claude Code or Codex TUI with a recorded session frees too (off by default).
     public var freeingAgents: Bool
     /// `workspaces.freeing.runningCommands`: whether a running command keeps its terminal (`never`, the default) or
     /// ends and is typed again on show (`relaunch`).
@@ -28,7 +28,7 @@ public nonisolated struct WorkspaceHibernationSettings: Sendable, Equatable {
     ///   - hiddenSpaceMinutes: the generated default (``hiddenSpaceMinutesDefault``).
     ///   - freeingEnabled: on by default (``freeingEnabledDefault``).
     ///   - freeingIdleMinutes: one day by default (``freeingIdleMinutesDefault``).
-    ///   - freeingAgents: on by default (``freeingAgentsDefault``).
+    ///   - freeingAgents: off by default (``freeingAgentsDefault``).
     ///   - freeingRunningCommands: `never` by default (``freeingRunningCommandsDefault``).
     public init(enabled: Bool = Self.enabledDefault, idleMinutes: Double = Self.idleMinutesDefault,
                 hiddenSpaceMinutes: Double = Self.hiddenSpaceMinutesDefault,

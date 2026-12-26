@@ -47,8 +47,11 @@
 
 use std::time::{Duration, Instant};
 
+mod prompt_wait;
 mod unmarked;
 
+pub(in crate::mux) use self::prompt_wait::PromptWait;
+use self::prompt_wait::{PROMPT_WAIT, QUIET, wait_for_first_prompt, wait_for_quiet_prompt};
 use self::unmarked::{empty_prompt_line, unmarked_prompt};
 use super::*;
 use crate::terminal_loss_log::Prefilled;
@@ -57,32 +60,6 @@ use crate::workspace_registry::program_resume_store::ProgramResumeRecord;
 use crate::workspace_registry::relaunch_store::{
     AgentLaunch, RelaunchKind, StoredRelaunch, harness_program, resumable_session_id,
 };
-
-/// The longest wait for a running shell's prompt, and for a prompt to settle.
-const PROMPT_WAIT: Duration = Duration::from_secs(10);
-/// The longest wait for a new shell's first marked prompt. A shell's startup
-/// files can run silently for many seconds after login(1)'s "Last login"
-/// line, longer when many terminals start at once (a classic import or a
-/// respawn): 14 s for 8 oh-my-zsh shells on a busy Mac, and an upgrade can
-/// bring over a hundred. Waiting is safe: a new shell runs nothing of the
-/// person's before its first prompt.
-const NEW_SHELL_WAIT: Duration = Duration::from_secs(5 * 60);
-/// Output quiet this long counts as a settled prompt; for a running shell,
-/// quiet after its first output also counts as its prompt.
-const QUIET: Duration = Duration::from_millis(400);
-
-/// Which shell [`Prefill::type_on_prompt`] waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::mux) enum PromptWait {
-    /// A shell this daemon just started: its first marked prompt (OSC 133),
-    /// however long its startup files run. It cannot run a command before
-    /// that prompt, so the text never lands after one the person ran.
-    NewShell,
-    /// A shell that was already running (adopted): the prompt it is at now,
-    /// or the next quiet one. Waiting longer could type after a command the
-    /// person ran meanwhile.
-    Running,
-}
 
 /// Import uses the same empty-prompt and foreground checks as a daemon restart.
 /// A saved session supplies only data for a known CLI, never an executable or arguments.
@@ -153,16 +130,21 @@ impl Mux {
         if prefill.run {
             self.keep_classic_agent(&surface, agent);
         }
-        self.type_imported_resume(surface, prefill);
+        self.type_imported_resume(surface, prefill, PromptWait::NewShell);
     }
 
     /// Type an imported session's resume on the first prompt of `surface`'s
     /// new shell, and say so in its tab when that does not happen.
-    fn type_imported_resume(self: &Arc<Self>, surface: Arc<Surface>, prefill: Prefill) {
+    fn type_imported_resume(
+        self: &Arc<Self>,
+        surface: Arc<Surface>,
+        prefill: Prefill,
+        wait: PromptWait,
+    ) {
         let mux = Arc::clone(self);
         let started = std::thread::Builder::new().name("classic-resume".into()).spawn(move || {
             let at_ms = crate::session_ledger::now_ms();
-            let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+            let typed = prefill.type_on_prompt(&surface, wait, || {});
             mux.note_resume_outcome(&surface, &prefill, typed, at_ms);
             let Err(why) = typed else { return };
             eprintln!("cmux-tui: classic terminal resume skipped: {why}");
@@ -275,7 +257,9 @@ impl Prefill {
     ) -> Result<(), &'static str> {
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
         match wait {
-            PromptWait::NewShell => seen = wait_for_first_prompt(surface, seen)?,
+            PromptWait::NewShell | PromptWait::AdoptedNewShell => {
+                seen = wait_for_first_prompt(surface, seen)?;
+            }
             PromptWait::Running => seen = wait_for_quiet_prompt(surface, seen)?,
         }
         // What the person typed while the shell started is echoed only after
@@ -296,7 +280,7 @@ impl Prefill {
                     || crate::platform::foreground_process_name(pid)
                         .is_some_and(|name| shell_reads(&name, &self.text)))
         });
-        let unmarked = wait == PromptWait::NewShell && shell_foreground && unmarked_prompt(surface);
+        let unmarked = wait != PromptWait::Running && shell_foreground && unmarked_prompt(surface);
         // Counted before the screen is read: input from here on keeps the resume away.
         let input = surface.input_starts();
         let untouched = input == 0 && surface.terminal_last_input().is_none();
@@ -308,7 +292,9 @@ impl Prefill {
                     (true, true) => Ok(self.bytes()),
                 };
             }
-            self.input(term, shell_foreground).ok_or_else(|| skipped(term, shell_foreground))
+            // Only this daemon's own shell: what an earlier daemon wrote is not counted here.
+            let empty = untouched && wait == PromptWait::NewShell;
+            self.input(term, shell_foreground, empty).ok_or_else(|| skipped(term, shell_foreground))
         });
         let text = match typed {
             Ok(Ok(text)) => text,
@@ -336,69 +322,29 @@ impl Prefill {
     /// prompt: marked by shell integration, the shell in the foreground
     /// (`shell_foreground`), and no input on it (the person typed during the
     /// shell's startup). The text, and Return when it runs. Else none.
-    fn input(&self, term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> Option<String> {
+    ///
+    /// `untouched`: no client wrote to the shell since it started, so the prompt is empty and the
+    /// cells are not asked. They can be wrong: for a prompt its theme rebuilds (powerlevel10k)
+    /// the integration marks the input's start (OSC 133 B) once, after the prompt, and the
+    /// redraw of a resize then draws the prompt's own `❯` as input. Showing a freed tab resizes
+    /// it, so its agent was never resumed and the tab stayed a bare shell (2026-12-24).
+    fn input(
+        &self,
+        term: &mut ghostty_vt::Terminal,
+        shell_foreground: bool,
+        untouched: bool,
+    ) -> Option<String> {
         if !shell_foreground || !live_prompt(term) {
             return None;
         }
-        term.latest_input_text(0).is_none_or(|input| input.trim().is_empty()).then(|| self.bytes())
+        (untouched || term.latest_input_text(0).is_none_or(|input| input.trim().is_empty()))
+            .then(|| self.bytes())
     }
 
     /// The text, and Return when it runs.
     fn bytes(&self) -> String {
         if self.run { format!("{}\r", self.text) } else { self.text.clone() }
     }
-}
-
-/// [`PromptWait::NewShell`]: until the new shell marks its prompt (OSC 133),
-/// not until a quiet pause. A pause after its first output ("Last login")
-/// while startup files still ran silently ended the wait before the prompt
-/// came, and an imported agent was never resumed. A phase a replay restored
-/// is not the new shell's: it waits too. A shell that marks no prompt is at
-/// one once its line editor reads the terminal; nothing announces that, so it
-/// is looked at again after each quiet interval. The stream revision last seen.
-fn wait_for_first_prompt(surface: &Surface, mut seen: u64) -> Result<u64, &'static str> {
-    let deadline = Instant::now() + NEW_SHELL_WAIT;
-    while !surface.try_with_terminal(|term| live_prompt(term)).unwrap_or(false)
-        && !unmarked_prompt(surface)
-    {
-        let now = Instant::now();
-        if now >= deadline {
-            break;
-        }
-        match surface.wait_for_terminal_stream_change(seen, Some((now + QUIET).min(deadline))) {
-            Ok(Some(revision)) => seen = revision,
-            Ok(None) => {}
-            Err(_) => return Err("terminal_ended"),
-        }
-    }
-    Ok(seen)
-}
-
-/// [`PromptWait::Running`]: the prompt the shell is at, else output quiet
-/// after its first byte. The stream revision last seen.
-fn wait_for_quiet_prompt(surface: &Surface, mut seen: u64) -> Result<u64, &'static str> {
-    let deadline = Instant::now() + PROMPT_WAIT;
-    let mut output = surface.try_with_terminal(|term| term.cursor_is_at_prompt()).unwrap_or(false);
-    loop {
-        let now = Instant::now();
-        if now >= deadline {
-            break;
-        }
-        if output && surface.try_with_terminal(|term| term.cursor_is_at_prompt()).unwrap_or(false) {
-            break;
-        }
-        let until = if output { (now + QUIET).min(deadline) } else { deadline };
-        match surface.wait_for_terminal_stream_change(seen, Some(until)) {
-            Ok(Some(revision)) => {
-                seen = revision;
-                output = true;
-            }
-            Ok(None) if output => break,
-            Ok(None) => {}
-            Err(_) => return Err("terminal_ended"),
-        }
-    }
-    Ok(seen)
 }
 
 /// Replay preserves the prompt phase but loses the cells' input marks.
@@ -718,7 +664,7 @@ impl Mux {
         };
         let Some(prefill) = agent_prefill(&record, true) else { return };
         if pending {
-            self.type_imported_resume(Arc::clone(surface), prefill);
+            self.type_imported_resume(Arc::clone(surface), prefill, PromptWait::AdoptedNewShell);
             return;
         }
         let at_ms = crate::session_ledger::now_ms();

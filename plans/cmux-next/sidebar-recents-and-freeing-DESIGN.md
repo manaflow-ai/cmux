@@ -67,7 +67,8 @@ A tab frees only when every fact below holds; any unknown fact keeps it running.
 - A Claude Code or Codex TUI whose agent is idle (no turn, no permission or question waiting) and whose session id
   is recorded (`relaunch_store` agent_json): it frees and resumes with `claude --resume` / `codex resume` (the
   existing prefill rules: runs at once only when `sessions.resumeAgents` is on and no approval flag is off).
-  `workspaces.freeing.agents` (default **true**).
+  `workspaces.freeing.agents` (default **false** since 2026-12-24: it ended 17 idle agents of one person at once, and
+  some did not come back; ending a program the person started is theirs to choose).
 - Never: pinned, Keep Awake, a running command, an agent working or waiting on the person, an ssh or remote
   terminal, a Cloud machine's terminal.
 - Running commands (a dev server, `tail -f`): `workspaces.freeing.runningCommands` = `never` (default) or
@@ -109,7 +110,7 @@ terminal shows the marker line alone.
 | --- | --- |
 | `workspaces.freeing.enabled` | false (first release; on after dogfood, see below) |
 | `workspaces.freeing.idleMinutes` | 1440 (one day) |
-| `workspaces.freeing.agents` | true |
+| `workspaces.freeing.agents` | false |
 | `workspaces.freeing.runningCommands` | `never` |
 | `terminal.persistence.parkedTiers` | the table above |
 | `terminal.persistence.parkedMaxTotalBytes` | 256 MiB |
@@ -144,7 +145,7 @@ default-off setting first). Flip it on once a week of dogfood shows no lost stat
    newest finished command, typed as a paste without Return only while the shell itself is in front);
    `workspaces.freeing.runningCommands: relaunch` (the park keeps the running command line, which the freed shell
    offers again; `never`, the default, keeps every terminal of a workspace that runs a command); and
-   `workspaces.freeing.agents` (default on): an agent TUI that is idle, has a harness session id and asks the
+   `workspaces.freeing.agents` (off by default since 2026-12-24): an agent TUI that is idle, has a harness session id and asks the
    person nothing frees, and the respawn's agent prefill resumes it (without an agent record the shell offers the
    agent's command line instead). Tests: `WorkspaceFreeingTests`, `a_parked_running_command_is_kept_as_its_last_command`,
    `a_live_shell_reports_its_last_command`, `TerminalLastCommandRequestTests`.

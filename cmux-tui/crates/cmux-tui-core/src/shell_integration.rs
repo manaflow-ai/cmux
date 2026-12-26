@@ -753,6 +753,19 @@ mod fork_watch;
 #[cfg(all(test, unix))]
 mod fork_count_tests;
 
+/// [`integrate_default_shell`] for a test's real shell: the scripts go under the test's own
+/// `base`, and the environment is only what the test passes. A host whose state directory
+/// another user could replace gets no integration, so its shell never marks a prompt.
+#[cfg(test)]
+pub(crate) fn integrate_under(
+    base: &Path,
+    command: Vec<String>,
+    env: Vec<(String, String)>,
+) -> ShellLaunch {
+    let root = || Some(base.join("shell-integration").join(content_digest()));
+    integrate_in(command, env, &|_| None, &root)
+}
+
 #[cfg(test)]
 #[path = "shell_integration_tests.rs"]
 mod tests;

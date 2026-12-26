@@ -1664,7 +1664,9 @@ session id from `agent list --terminal` (`extra.agent_session_id`), else from
 the terminal itself: an agent that quit leaves the roster, and the daemon keeps
 its last harness session id and harness on the terminal's snapshot value
 (`extra.agent_session_id`, `extra.agent`; memory only, a daemon restart forgets
-it). With neither, the error is `agent.no_session`. They take the launcher
+it). Beside them `extra.agent_running` says whether that agent still runs: false
+once it ended or the shell is back at its prompt. The other two alone never mean
+a running agent. With neither, the error is `agent.no_session`. They take the launcher
 from `terminal <t> process show`, but not the extra arguments the start
 passed (`-- ARGS` may hold the first prompt, which a resume must not send
 again; put launcher flags in `--cmd`), add this command's own `-- ARGS`, and

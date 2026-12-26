@@ -11,7 +11,7 @@ import Testing
 @MainActor @Suite struct WorkspaceFreeingTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
     static let day = 24.0 * 60 * 60
-    static let on = WorkspaceFreeingPlanner.Policy(enabled: true, idleMinutes: 1440)
+    static let on = WorkspaceFreeingPlanner.Policy(enabled: true, idleMinutes: 1440, agents: true)
 
     static func idle(_ surface: String, workspace: String = "w", hoursAgo: Double = 30) -> WorkspaceFreeingPlanner.Terminal {
         let at = now.addingTimeInterval(-hoursAgo * 3600)
@@ -141,7 +141,8 @@ import Testing
     }
 
     @Test func settingsParseTheAgentAndRunningCommandKeys() throws {
-        #expect(WorkspaceHibernationSettings().freeingAgents == true)
+        // Ending an agent the person started is opt-in (2026-12-24).
+        #expect(WorkspaceHibernationSettings().freeingAgents == false)
         #expect(WorkspaceHibernationSettings().freeingRunningCommands == .never)
         let json = #"{"workspaces":{"freeing":{"agents":false,"runningCommands":"relaunch"}}}"#
         let snapshot = CmuxConfigSnapshot.parse(try JSONValue.parse(Data(json.utf8)), validDensities: [], validMetrics: [])
@@ -155,7 +156,7 @@ import Testing
     final class Host: WorkspaceHibernationHost, WorkspaceTerminalFreeing {
         var residents: [WorkspaceHibernationResident]
         var shown: Set<String> = []
-        var freeing = WorkspaceFreeingPlanner.Policy(enabled: true, idleMinutes: 1440)
+        var freeing = WorkspaceFreeingPlanner.Policy(enabled: true, idleMinutes: 1440, agents: true)
         var terminals: [WorkspaceFreeingPlanner.Terminal] = []
         var parked: [String] = []
         var asked: [Set<String>] = []
