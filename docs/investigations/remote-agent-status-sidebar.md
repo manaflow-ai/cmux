@@ -18,6 +18,7 @@ SessionStart       {agent, state: idle}
 UserPromptSubmit   {agent, state: working}
 PermissionRequest   {agent, state: blocked}
 Stop               {agent, state: idle}
+StopFailure        {agent, state: blocked}   (Claude only: a turn ended by an API error)
 SessionEnd         clear
 ```
 
