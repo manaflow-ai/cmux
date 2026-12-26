@@ -73,6 +73,27 @@ Code: `CmuxNextSettings/Managed/Chrome/` (readers, mapping,
 | DeveloperToolsAvailability, IncognitoModeAvailability, DownloadRestrictions, SafeBrowsing* | Native for Chromium's own UI; cmux's own DevTools/incognito entrypoints do not read them yet | Unsupported | later |
 | BrowserSignin, SyncDisabled, CloudPrint*, Chrome-OS-only policies | Native/irrelevant (cmux has no Google sign-in or sync) | n/a | — |
 
+## Classic cmux's own locks (#89361)
+
+Forced under `com.cmuxterm.app` or `com.manaflow.cmux` (which wins); the key table is
+`cmux-config` `managed::classic`. They hold beside the Chrome lists: a page must pass both.
+
+| Key | Where 2.0 enforces it |
+| --- | --- |
+| `BrowserURLAllowlist`, `BrowserAllowLocalhost`, `BrowserAllowLocalFiles`, `DisableEmbeddedBrowser` | `BrowserOriginPolicy`, asked for each main-frame navigation: WebKit's `decidePolicyFor`, Chromium's `OnBeforeBrowse` (redirects included) |
+| `DisableTLSTrustBypass` | no Proceed in either engine; Chromium's `OnCertificateError` cancels, and earlier choices are forgotten |
+| `SocketControlMode` | `ControlService.managedAccessMode`; a changed profile restarts the listener |
+| `DisableFileTransfer` | `cmux remote cp`, terminal paste, chat uploads to and from another machine, the Cloud scp endpoint, a phone's folder access |
+| `DisableDeviceDiscovery` | the host candidates acpmux lists |
+| `DisableAICredentialUpload` | team keys (CLI and app), the key a new Cloud chat carries, the login a moved chat carries |
+| `DisableCustomSidebars` | `DisabledFeatures`: `apps` |
+
+- A page open when a lock arrives loads again, which shows why it is blocked.
+- As in classic, the allowlist is asked for the page's own address only, not for frames or requests in it.
+- `DisableAutomationWebhooks` has nothing to act on: automations send no webhooks.
+- `DisabledFeatures` also takes `particleInference` (acpmux `particle_lock.rs`, and the release gate stays shut).
+  No schema, document or message names it until Particle is released (`features::GATED_FEATURES`).
+
 ## Settings: "Managed by your organization"
 
 A mapped policy becomes a forced (or recommended) key of the MDM layer, so
