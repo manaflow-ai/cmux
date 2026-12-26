@@ -9,6 +9,13 @@
  *       commit or a newer one (monotonic; the serving commit is read from its version tag, needs
  *       CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; unknown deploys). A newer push queued
  *       behind it never skips it. A checkout that is not an ancestor of BRANCH refuses.
+ *   bun worker-release.ts guard --worker NAME --serving-url URL --candidate SHA --branch BRANCH
+ *       [--allow-first-deploy] [--older-reason TEXT]
+ *       Run right BEFORE the upload, inside the deployment lock. Refuses (exit 1) unless SHA is on BRANCH and is
+ *       the commit URL serves (its x-cmux-commit header) or a descendant of it, by history (GitHub's compare).
+ *       An older commit, an unrelated one, an unreadable URL and an unreadable history all refuse: unlike
+ *       `advance`, unknown never deploys. A person's --older-reason deploys anyway and is written to the log.
+ *       Reads GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_API_URL.
  *   bun worker-release.ts verify --worker NAME --url BASE --routes FILE --previous-file FILE
  *       [--changed-since REV] [--source-dir DIR] [--wrangler BIN] [--attempts N] [--interval-ms MS]
  *       Smokes every route of FILE without `sources`, and each route whose
@@ -136,6 +143,62 @@ export const advanceDecision = (
   if (sha === candidate) return { deploy: false, reason: `already serving ${sha}; nothing to deploy` }
   if (isAncestor(candidate, sha)) return { deploy: false, reason: `serving ${sha} is newer than this commit; a deploy would step back` }
   return { deploy: true, reason: `source admitted: newer than serving ${sha}` }
+}
+
+/** How SHA stands to the serving commit by history: GitHub's compare status of `serving...candidate`. */
+export type Relation = "ahead" | "behind" | "identical" | "diverged"
+
+/** (pure) Whether CANDIDATE may replace what serves now. `serving` and `relation` are undefined when they could not be
+ * read; `onBranch` is whether CANDIDATE is on the branch that deploys. */
+export const guardDecision = (s: {
+  candidate: string
+  branch: string
+  onBranch: boolean | undefined
+  serving: string | undefined
+  relation: Relation | undefined
+}): { deploy: boolean; reason: string } => {
+  const no = (reason: string) => ({ deploy: false, reason })
+  if (s.onBranch === undefined) return no(`could not read whether ${s.candidate} is on ${s.branch}`)
+  if (!s.onBranch) return no(`${s.candidate} is not on ${s.branch}`)
+  if (!s.serving) return no("could not read the commit that serves now")
+  if (s.relation === undefined) return no(`could not compare ${s.candidate} with the serving ${s.serving}`)
+  if (s.relation === "behind") return no(`${s.serving} serves now and is newer than ${s.candidate}; this deploy would step back`)
+  if (s.relation === "diverged") return no(`${s.serving} serves now and is not an ancestor of ${s.candidate}`)
+  return { deploy: true, reason: s.relation === "identical" ? `${s.candidate} serves already; deploying it again` : `${s.candidate} is newer than the serving ${s.serving}` }
+}
+
+const SHA = /^[0-9a-f]{40}$/
+
+/** The commit a Worker's health answer names, or undefined. Three tries. */
+const servingCommit = async (url: string, wait: number): Promise<string | undefined> => {
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) await Bun.sleep(wait)
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { "cache-control": "no-cache" } })
+      const sha = r.headers.get("x-cmux-commit") ?? ""
+      if (r.ok && SHA.test(sha)) return sha
+    } catch {}
+  }
+  return undefined
+}
+
+/** GitHub's compare status of BASE...HEAD, or undefined. Three tries; page 2 leaves the changed files out. */
+const compareCommits = async (base: string, head: string, wait: number): Promise<Relation | undefined> => {
+  const api = process.env.GITHUB_API_URL || "https://api.github.com"
+  const token = process.env.GITHUB_TOKEN
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) await Bun.sleep(wait)
+    try {
+      const r = await fetch(`${api}/repos/${process.env.GITHUB_REPOSITORY}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=1&page=2`, {
+        signal: AbortSignal.timeout(20_000),
+        headers: { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      })
+      if (!r.ok) continue
+      const status = ((await r.json()) as { status?: string }).status
+      if (status === "ahead" || status === "behind" || status === "identical" || status === "diverged") return status
+    } catch {}
+  }
+  return undefined
 }
 
 export const currentVersion = (statusJson: string): string | undefined => {
@@ -343,6 +406,39 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO, serv
   if (!worker) {
     io.error("--worker is required")
     return 2
+  }
+  if (command === "guard") {
+    const url = value("--serving-url")
+    const candidate = value("--candidate") ?? ""
+    const branch = value("--branch")
+    if (!url || !branch || !SHA.test(candidate)) {
+      io.error("guard needs --serving-url, --branch and --candidate with a full commit id")
+      return 2
+    }
+    if (rest.includes("--allow-first-deploy")) {
+      io.log(`deploy guard: ${worker}'s first deploy, nothing serves yet`)
+      return 0
+    }
+    const wait = Number(value("--interval-ms") ?? 5000)
+    const toBranch = await compareCommits(candidate, branch, wait)
+    const serving = await servingCommit(url, wait)
+    const relation = serving ? await compareCommits(serving, candidate, wait) : undefined
+    const onBranch = toBranch === undefined ? undefined : toBranch === "ahead" || toBranch === "identical"
+    const decision = guardDecision({ candidate, branch, onBranch, serving, relation })
+    if (decision.deploy) {
+      io.log(`deploy guard: ${decision.reason}`)
+      return 0
+    }
+    // A reason never lets in a commit that is not on the branch.
+    const why = (value("--older-reason") ?? "").replace(/\s+/g, " ").trim()
+    if (why && onBranch) {
+      io.log(`::warning title=Deploy guard overridden (${worker})::${decision.reason}; deployed anyway, reason given: ${why}`)
+      return 0
+    }
+    // log, not error: error prefixes the line, and GitHub reads an annotation only at a line's start.
+    const next = onBranch ? " If it must ship, dispatch the deploy with older_reason." : ""
+    io.log(`::error title=Deploy stopped (${worker})::${decision.reason}. Nothing was uploaded.${next}`)
+    return 1
   }
   if (command === "previous") {
     const run = runWrangler(wrangler, ["deployments", "status", "--name", worker, "--json"])
