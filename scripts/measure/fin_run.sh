@@ -3,7 +3,7 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"; T="${RUNNER_TEMP:-/tmp}"; ulimit -n 65536 || true
 echo "TABLE $(uname -m) kernel=$(uname -r) cpu=$(nproc) $(free -g | sed -n 2p)"
-arms=(glibc today fixed); [ "$1" = build ] || chmod +x "$2"/*/*
+arms=(glibc fixed); [ "$1" = build ] || chmod +x "$2"/*/*
 harness() { python3 scripts/measure/alloc_patch.py harness && sed -i 's/random.Random(self.count \* 1000 + number)/random.Random(self.count * 1000 + number + 1000003 * int(os.environ.get("RUN_SEED", "0")))/' scripts/measure/infinite-items.py && grep -c RUN_SEED scripts/measure/infinite-items.py || exit 1; }
 case "$1" in
 build)
@@ -19,7 +19,7 @@ smoke)
     s=$SECONDS; "$a/cmux-tui" __one-allocator 2>&1 | sed "s/^/SMOKE $n /"; r=0; cmux-tui/scripts/smoke-remote-release.sh "$a/cmux-tui" > "$T/s" 2>&1 || r=$?; tail -3 "$T/s" | sed "s/^/SMOKE $n /"; echo "SMOKE $n exit=$r seconds=$((SECONDS-s))"; done ;;
 mem)
   harness; export RUN_SEED="$3"
-  for a in "${arms[@]}"; do ( python3 scripts/measure/infinite-items.py --acpmux "$2/$a/acpmux" --tui "$2/$a/cmux-tui" --counts 50,200 --days 10 > "$T/$a.log" 2>&1; grep -E "SELF-|INFINITE-ERRORS|Traceback|mb_per_item" "$T/$a.log" | sed "s/^/MEM $a r$3 /" > "$T/$a.out" ) & done; wait; cat "$T"/*.out ;;
+  for a in "${arms[@]}"; do ( export SMAPS="$SMAPS_DIR/$a"; mkdir -p "$SMAPS"; python3 scripts/measure/infinite-items.py --acpmux "$2/$a/acpmux" --tui "$2/$a/cmux-tui" --counts 50,200 --days 10 > "$T/$a.log" 2>&1; grep -E "SELF-|INFINITE-ERRORS|Traceback|mb_per_item" "$T/$a.log" | sed "s/^/MEM $a r$3 /" > "$T/$a.out" ) & done; wait; cat "$T"/*.out ;;
 long)
   harness; export RUN_SEED=1; python3 scripts/measure/infinite-items.py --acpmux "$2/$3/acpmux" --tui "$2/$3/cmux-tui" --counts 100 --days 40 > "$T/l.log" 2>&1; grep -E "SELF-|INFINITE-ERRORS|Traceback|mb_per_item" "$T/l.log" | sed "s/^/MEM $3 r40 /" ;;
 speed) python3 scripts/measure/alloc_speed.py "$2" "$3" "${arms[@]}" 2>"$T/err" || tail -30 "$T/err" ;;

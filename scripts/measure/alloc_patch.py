@@ -27,6 +27,11 @@ if sys.argv[1]=="harness":
         except (KeyError, OSError, ValueError):
             pass
     print("SELF-PARTS " + json.dumps(parts), flush=True)
+    SHOT.append(1)
+    for pid, s in after.items():
+        if s["role"] in ("cmux-tui", "acpmux") and len(SHOT) in (2, 3, 7, 12, 14, 15, 19, 24):
+            with open(f"/proc/{pid}/smaps") as src, open(f"{os.environ['SMAPS']}/{s['role']}-{len(SHOT):02d}", "w") as dst:
+                dst.write(src.read())
     roles = {}
     for pid, s in after.items():
 '''),('''        made = acp.call("session/new",''','''        began = time.monotonic()
@@ -42,6 +47,7 @@ if sys.argv[1]=="harness":
 '''),('''SLOW_WAKE_S = 2.0
 ''','''SLOW_WAKE_S = 2.0
 FIRST = []  # session/new to the first answer
+SHOT = []
 '''))
 else:
     THREAD='''    let _ = std::thread::Builder::new().name("je-stats".into()).spawn(|| {

@@ -1,0 +1,38 @@
+name: memory map of the daemons at 50 and 200 chats (measurement, not for merge)
+on:
+  push:
+    branches: ["lane/tui-memory-map-measure"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tui-memory-map
+  cancel-in-progress: true
+jobs:
+  map:
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2]
+    name: map ${{ matrix.seed }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: "x86_64-*"
+          merge-multiple: true
+          path: "${{ runner.temp }}/arms"
+          run-id: "51933120057"
+          github-token: ${{ github.token }}
+      - run: bash scripts/measure/fin_run.sh mem "$RUNNER_TEMP/arms" ${{ matrix.seed }}
+        env:
+          SMAPS_DIR: ${{ runner.temp }}/smaps
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: smaps-${{ matrix.seed }}
+          path: ${{ runner.temp }}/smaps
+          retention-days: 7
