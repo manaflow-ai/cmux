@@ -561,6 +561,27 @@ describe("auto-roll settle", () => {
     expect(settle(roll({ deploy: "failure", product: "", tipFirst: previous, tipHas: false })).outcome).toBe("superseded");
   });
 
+  test("a roll a newer one overtook before its image was tried is unjudged and stays listed", () => {
+    const newer = entry("501").id;
+    // cloud-native-auto-e1890dd7, 2026-12-26: its deploy was stopped before the upload (run 51917262893), and its third
+    // deploy (run 51919513964) already had the next roll's image first, which booted green.
+    const ahead = roll({ deployedFirst: newer, tipFirst: newer, bootImage: newer, attempt: ROLLBACK_DEPLOYS });
+    expect(settle(ahead).outcome).toBe("unjudged");
+    expect(settle(ahead).reason).toContain("stays listed");
+    for (const deploy of [{ deploy: "skipped" }, { deploy: "failure", workerDeployRan: false }] as const)
+      for (const attempt of [1, ROLLBACK_DEPLOYS]) expect(settle(roll({ ...deploy, product: "", bootImage: "", tipFirst: newer, attempt })).outcome).toBe("unjudged");
+    // Something did speak against it, or nothing says what booted: still a rollback.
+    expect(settle({ ...ahead, product: "failure" }).outcome).toBe("rollback");
+    expect(settle({ ...ahead, bootImage: "" }).outcome).toBe("rollback");
+    expect(settle({ ...ahead, bootImage: previous }).outcome).toBe("rollback");
+    expect(settle({ ...ahead, bootImage: image }).outcome).toBe("rollback");
+    // The newest image that another one booted instead of is not overtaken.
+    expect(settle(roll({ bootImage: newer })).outcome).toBe("rollback");
+    // Without a newer roll, a deploy that never runs is still rolled back after its last try.
+    expect(settle(roll({ deploy: "skipped", product: "", bootImage: "", attempt: ROLLBACK_DEPLOYS })).outcome).toBe("rollback");
+    expect(settle({ ...ahead, tipHas: false }).outcome).toBe("superseded");
+  });
+
   test("a rollback is verified only when the create booted the deployed first entry, not the rolled-back image", () => {
     expect(settle(back({})).outcome).toBe("verified");
     expect(settle(back({ bootImage: image })).outcome).not.toBe("verified");

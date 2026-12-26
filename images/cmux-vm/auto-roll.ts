@@ -511,14 +511,15 @@ export type SettleInput = {
   /** Rollback only: which production deploy of the rollback this was, 1 for the rollback commit's own. */
   attempt: number;
 };
-export type SettleOutcome = "green" | "superseded" | "rollback" | "verified" | "retry" | "rollback_failed";
+export type SettleOutcome = "green" | "superseded" | "unjudged" | "rollback" | "verified" | "retry" | "rollback_failed";
 export type Settle = { outcome: SettleOutcome; reason: string; nextAttempt: number };
 
 /**
  * A roll: green only when the deploy and the product create are green and the create booted this image. A deploy
  * that never ran (skipped: the check before it failed, as a hung checkout did for 6fde033d, 2026-11-26) with no
  * create is deployed again, up to ROLLBACK_DEPLOYS deploys (so is one that failed before its Worker deploy step), and so is a deploy whose smoke job never ran a step (a
- * lost runner). Anything else (failed, cancelled, timed out, skipped
+ * lost runner). A roll that a newer one overtook before anything tried its image is unjudged: nothing is known against
+ * it, so it stays listed, unproven, and only the newer roll is settled. Anything else (failed, cancelled, timed out, skipped
  * past the bound, another image booted) rolls back while the image is in either list
  * at the tip, first or not: a failed image a newer roll sits above would boot again the moment that newer roll is
  * rolled back. Only an image already gone from both lists (superseded) needs nothing. A cancelled deploy alone
@@ -536,12 +537,20 @@ export function settle(s: SettleInput): Settle {
   if (s.kind === "roll") {
     if (smokeGreen && s.bootImage === s.image && s.deployedFirst === s.image) return done("green", `${s.image} booted in production (${seen})`);
     if (!s.tipHas) return done("superseded", `${seen}; ${s.image} is already in neither list at the tip (production's first is ${s.tipFirst || "none"})`);
+    // A newer roll overtook this one before its image was tried: this run's deploy already listed the newer image first
+    // and the create booted that one, or the deploy never ran and the newer roll deploys the list anyway. Calling that red
+    // took a good image out of the fallbacks (cloud-native-auto-e1890dd7, 2026-12-26, run 51919513964).
+    const overtaken = (first: string) => first !== "" && first !== s.image;
+    if (smokeGreen && overtaken(s.deployedFirst) && s.bootImage === s.deployedFirst)
+      return done("unjudged", `${s.image} was not tried: ${s.deployedFirst} is ahead of it in the deployed list and booted (${seen}); it stays listed`);
     // The production deploy never ran (its check failed or hung first) and no create booted anything: production
     // still serves the last deploy, so nothing is known about the image. Deploy the roll again, as a rollback's
     // retry does; only ROLLBACK_DEPLOYS deploys that all never ran roll it back.
     // So did a deploy job that failed before its Worker deploy step (the ordering gate found the database full,
     // 53300, roll 46184101136 on 2026-11-28): the Worker was never touched.
     const neverDeployed = s.deploy === "skipped" || (s.deploy === "failure" && s.workerDeployRan === false);
+    if (neverDeployed && s.product === "" && overtaken(s.tipFirst))
+      return done("unjudged", `${s.image} was not tried: its production deploy did not run and ${s.tipFirst} is ahead of it at the tip (${seen}); it stays listed`);
     if (neverDeployed && s.product === "" && s.attempt < ROLLBACK_DEPLOYS)
       return done("retry", `${s.image}'s production deploy did not run on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} (${seen}); deploying the roll again`, s.attempt + 1);
     // The deploy ran but smoke-production never ran a step (99de33e5-45840828684-1, 2026-11-26: its runner lost the
