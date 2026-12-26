@@ -333,7 +333,7 @@ extension AppOnboardingServices {
     func makeClassicGroups(_ groups: [ClassicMigrationPlan.Group], client: ClassicImportClient) async -> [String: WorkspaceGroupID] {
         var made: [String: WorkspaceGroupID] = [:]
         let local = services.machines.local
-        guard let connection = local.connection, local.store.servesStateResources, connection.supportsProfiles else { return [:] }
+        guard let connection = local.connection, local.store.servesStateResources, await connection.supportsProfiles else { return [:] }
         for group in groups {
             if let existing = group.existing {
                 made[group.classic.id] = WorkspaceGroupID(rawValue: existing)
