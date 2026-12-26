@@ -5,11 +5,19 @@ step (pr-pipeline.yml ios-macos), runs this copy. cmux#71224 added `workflow = .
 while this copy refused the key, so every such job died in `ci/run` with
 `TableError: step compile-rust-changed: unknown keys ['workflow']` (cmux#83132, base web-browser run 49304190602).
 Run in a subprocess on the checkout's own files, so a laid copy in sys.modules cannot hide the mismatch.
+
+A job that lays ci-stable has replaced scripts/ci in the working tree by the time this test runs, so the working tree
+only proves the laid copy. The commit still holds the checkout's own: the second test loads that one. cmux#88740
+(2026-12-26) gave five steps `tier = "full"`, which ci-stable's copy knows and this repository's did not; every check
+laid first, and the fleet steps that keep the checkout's copy died with TableError after the merge.
 """
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -47,7 +55,21 @@ workflow = ".github/workflows/other.yml"
 
 class OwnCopyLoadsOwnTable(unittest.TestCase):
     def test_the_checkout_copy_loads_the_checkout_table(self) -> None:
-        proc = subprocess.run([sys.executable, "-I", "-c", PROBE, str(ROOT)], capture_output=True, text=True,
+        self.assert_loads(ROOT)
+
+    def test_the_committed_copy_loads_the_committed_table(self) -> None:
+        if not (ROOT / ".git").exists():
+            self.skipTest("no git commit here: this tree is an export, and the test above read it")
+        got = subprocess.run(["git", "-C", str(ROOT), "archive", "HEAD", "ci", "scripts/ci"], capture_output=True,
+                             timeout=300)
+        self.assertEqual(got.returncode, 0, got.stderr.decode("utf-8", "replace")[-2000:])
+        with tempfile.TemporaryDirectory() as tmp:
+            with tarfile.open(fileobj=io.BytesIO(got.stdout)) as tar:
+                tar.extractall(tmp, filter="data")
+            self.assert_loads(Path(tmp))
+
+    def assert_loads(self, root: Path) -> None:
+        proc = subprocess.run([sys.executable, "-I", "-c", PROBE, str(root)], capture_output=True, text=True,
                               timeout=300)
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         lines = dict(line.split(" ", 1) if " " in line else (line, "") for line in proc.stdout.splitlines())
