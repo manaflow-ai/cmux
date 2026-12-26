@@ -178,11 +178,16 @@ test("a seed adopt leaves New Tab in its own task and puts the seed's draft in t
   expect(shown(builtDock), "the chat view is hidden while New Tab shows").toBe(false);
   expect(composerText()).toBe("");
 
+  const { focusedArea } = await import("../src/agent-session/acpmux/composerFocus");
   await adopt(seed);
   expect(host.querySelector(".nt-field"), "New Tab left in the adopt's task").toBeNull();
   expect(dock(), "the adopt showed the dock the spare built").toBe(builtDock);
   expect(shown(builtDock)).toBe(true);
   expect(shown(stage())).toBe(true);
+  expect(
+    focusedArea(dom.window.document.activeElement),
+    "leaving New Tab on seed adopt moves DOM focus to the unparked chat composer instead of dropping to body",
+  ).toBe("composer");
   await until(() => composerText() === seed.draft, "the seed's draft is the composer's text");
   expect(rows(), "a new chat has no rows").toBe(0);
 }, 60_000);
