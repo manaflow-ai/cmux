@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 extension MarkdownPageResource {
