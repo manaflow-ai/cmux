@@ -266,6 +266,7 @@ extension WorkspaceTabsSource {
             let surface = surface(tab.id)
             return [
                 terminalChatItems(tab, in: workspace),
+                liveBuildItems(tab),
                 [
                     TabsKitMenuItem(title: "Agent Edits", systemImage: "plus.forwardslash.minus",
                                     isEnabled: AgentChatSurface.hasAgentEdits(store)) { surface.openAllChanges(of: store) },
@@ -419,7 +420,7 @@ extension WorkspaceTabsSource {
         switch tab.kind {
         case .agent:
             // No Duplicate Tab: a chat is copied with Fork Conversation…, which asks where the copy opens.
-            kept.formUnion(["Agent Edits", "Files and Artifacts", "chat.sessionInfo", "chat.copy", "Checkpoints", "Continue in…",
+            kept.formUnion([Self.liveBuildItemID, "Agent Edits", "Files and Artifacts", "chat.sessionInfo", "chat.copy", "Checkpoints", "Continue in…",
                             "fork-conversation", "Archive", "agentChat.toggleNotificationMute", "Find in Chat…"])
             if !chatStore(tab, workspace).subagents.isEmpty { kept.insert(Self.subagentsItemID) }
         case .terminal:

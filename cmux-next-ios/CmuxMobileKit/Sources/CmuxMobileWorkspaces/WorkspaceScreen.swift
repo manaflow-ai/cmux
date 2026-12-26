@@ -107,11 +107,12 @@ public struct WorkspaceScreen: View {
     public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
                 creator: WorkspaceCreator? = nil, startsInGrid: Bool = false,
                 openWorkspace: (@MainActor (Workspace) -> Void)? = nil, screenSharing: ScreenSharingService? = nil,
-                splitDetail: WorkspaceSplitDetail? = nil) {
+                splitDetail: WorkspaceSplitDetail? = nil, liveBuild: LiveBuildHost? = nil) {
         makeSource = {
             let source = WorkspaceTabsSource(store: store, workspaceID: workspaceID, terminal: terminal, creator: creator)
             source.offersScreenSharing = screenSharing != nil
             source.screenSharing = screenSharing
+            source.liveBuild = liveBuild
             return source
         }
         _showsGrid = State(initialValue: startsInGrid)
