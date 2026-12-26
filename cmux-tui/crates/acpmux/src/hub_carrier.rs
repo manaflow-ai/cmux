@@ -990,37 +990,6 @@ impl HubCarrier {
         Ok(())
     }
 
-    /// The keys of the machines the platform's last Register ticket let reach this one
-    /// (standard base64, sorted). Empty before the first registration.
-    pub fn registered_peers(&self) -> Vec<String> {
-        let held = self.allowed.held();
-        let mut keys: Vec<String> =
-            held.keys.iter().map(|k| base64::engine::general_purpose::STANDARD.encode(k)).collect();
-        keys.sort();
-        keys
-    }
-
-    /// The services machine `daemon` advertised in the last Register ticket; None when the ticket
-    /// named none for it (then nothing is refused locally).
-    pub fn peer_services(&self, daemon: &str) -> Option<Vec<String>> {
-        let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
-        let mut names: Vec<String> = known.get(daemon)?.iter().cloned().collect();
-        names.sort();
-        Some(names)
-    }
-
-    /// The machines (keys, standard base64) whose last Register ticket advertised `service`,
-    /// the freshest kept link first, then those with none, each group by key.
-    pub fn peers_serving(&self, service: &str) -> Vec<String> {
-        let mut keys: Vec<String> = {
-            let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
-            known.iter().filter(|(_, s)| s.contains(service)).map(|(k, _)| k.clone()).collect()
-        };
-        keys.sort();
-        keys.sort_by_key(|k| self.link_age(k).unwrap_or(Duration::MAX));
-        keys
-    }
-
     /// How long since anything came back on a live kept circuit to `daemon`, the freshest of its
     /// circuits: a local read of link liveness, no round trip (RFD 0127 cut 3). The dialer pings
     /// each kept circuit every [`Timings::keepalive`] and closes it after two silent periods, so a
@@ -1580,10 +1549,7 @@ pub async fn start_configured(
     // The lane-gh broker, to the machines the hub names, only once the owner names its socket.
     carrier.set_lane_gh_broker_gate(Arc::new(broker::ConfiguredBrokerGate::new(hub)));
     hub.set_transfer_dial(Arc::new(crate::transfer_service::CarrierDial::new(hub)));
-    // A Mac forgets a machine the platform cannot confirm. A machine joined from another device
-    // and with no screen of its own (a Cloud machine, a server) keeps its links through an outage.
-    let joined = tokio::task::spawn_blocking(crate::machine_record::joined_from_another_device);
-    carrier.keep_through_outages(!cfg!(target_os = "macos") && joined.await.unwrap_or(false));
+    carrier.keep_through_outages_as_joined().await;
     hub.hub_carrier.set(carrier.clone());
     carrier.keep_reopening();
     // Off unless `ACPMUX_HUB_HOLD_CIRCUITS` names machines (`hub_carrier_hold.rs`).

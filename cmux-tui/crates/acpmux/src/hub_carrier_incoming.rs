@@ -86,7 +86,7 @@ impl Incoming {
 
     /// The session socket a circuit from `from` (its proven key) may reach, as the session gate
     /// admits, and the circuit's place: it ends once the consent it was admitted on is off.
-    pub(super) async fn admit_session(
+    async fn admit_session(
         &self,
         from: Option<String>,
     ) -> Result<(std::path::PathBuf, live::SessionPlace), ServiceRefusal> {
@@ -114,6 +114,27 @@ impl Incoming {
                 "the circuit's machine key is not one this machine admitted",
             )),
         }
+    }
+}
+
+impl Incoming {
+    /// This machine's own session daemon for a circuit from `from`, and the circuit's place, or
+    /// why it may not have them.
+    pub(super) async fn open_session(
+        &self,
+        from: Option<String>,
+    ) -> Result<
+        (impl AsyncRead + AsyncWrite + Send + Unpin + 'static + use<>, live::SessionPlace),
+        ServiceRefusal,
+    > {
+        let (socket, place) = self.admit_session(from).await?;
+        let local = connect_session(&socket).await.map_err(|e| {
+            ServiceRefusal::new(
+                "service.unreachable",
+                format!("this machine's cmux-tui session is not running: {e}"),
+            )
+        })?;
+        Ok((local, place))
     }
 }
 
@@ -297,18 +318,7 @@ impl Incoming {
             // A session circuit reaches the cmux-tui session socket; the acpmux listener's
             // connection closes unused.
             drop(listener);
-            let admitted = self.admit_session(from).await;
-            let local = match admitted {
-                Ok((socket, place)) => match connect_session(&socket).await {
-                    Ok(local) => Ok((local, place)),
-                    Err(e) => Err(ServiceRefusal::new(
-                        "service.unreachable",
-                        format!("this machine's cmux-tui session is not running: {e}"),
-                    )),
-                },
-                Err(refusal) => Err(refusal),
-            };
-            let (local, place) = match local {
+            let (local, place) = match self.open_session(from).await {
                 Ok(local) => local,
                 Err(refusal) => {
                     tracing::info!("hub carrier: a session circuit was refused: {refusal}");

@@ -153,6 +153,47 @@ impl HubCarrier {
     }
 }
 
+impl HubCarrier {
+    /// The keys of the machines the platform's last Register ticket let reach this one
+    /// (standard base64, sorted). Empty before the first registration.
+    pub fn registered_peers(&self) -> Vec<String> {
+        let held = self.allowed.held();
+        let mut keys: Vec<String> =
+            held.keys.iter().map(|k| base64::engine::general_purpose::STANDARD.encode(k)).collect();
+        keys.sort();
+        keys
+    }
+
+    /// The services machine `daemon` advertised in the last Register ticket; None when the ticket
+    /// named none for it (then nothing is refused locally).
+    pub fn peer_services(&self, daemon: &str) -> Option<Vec<String>> {
+        let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
+        let mut names: Vec<String> = known.get(daemon)?.iter().cloned().collect();
+        names.sort();
+        Some(names)
+    }
+
+    /// The machines (keys, standard base64) whose last Register ticket advertised `service`,
+    /// the freshest kept link first, then those with none, each group by key.
+    pub fn peers_serving(&self, service: &str) -> Vec<String> {
+        let mut keys: Vec<String> = {
+            let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
+            known.iter().filter(|(_, s)| s.contains(service)).map(|(k, _)| k.clone()).collect()
+        };
+        keys.sort();
+        keys.sort_by_key(|k| self.link_age(k).unwrap_or(Duration::MAX));
+        keys
+    }
+
+    /// [`Self::keep_through_outages`] as this machine is joined. A Mac forgets a machine the
+    /// platform cannot confirm. A machine joined from another device and with no screen of its
+    /// own (a Cloud machine, a server) keeps its links through an outage.
+    pub(super) async fn keep_through_outages_as_joined(&self) {
+        let joined = tokio::task::spawn_blocking(crate::machine_record::joined_from_another_device);
+        self.keep_through_outages(!cfg!(target_os = "macos") && joined.await.unwrap_or(false));
+    }
+}
+
 /// The keys a circuit may come from: this person's other live machines, per the platform
 /// ([`HubCarrier::admits`]), and the key the handshake proved once it is admitted, with the
 /// answer that listed it.
