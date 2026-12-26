@@ -291,8 +291,7 @@ struct CloudBrowserEgressServiceTests {
         ))
         let browserSnap = TabSnapshot(surface: SurfaceID(rawValue: 42), kind: .browser)
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [browserSnap])])
-        // The store takes the registry's id from the tree, not from the handshake; without one there is no proxy.
-        ssh.daemon.store.apply(snapshot: DaemonTree(registryID: "reg-ssh-devbox", workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "dev", screens: [screen])]))
+        ssh.daemon.store.apply(snapshot: DaemonTree(registryID: "reg-ssh-devbox", workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "dev", screens: [screen])])) // no registry id in the tree, no proxy
         let tab = try #require(ssh.daemon.store.workspaces.first?.screens.first?.panes.first?.tabs.first)
 
         let service = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)

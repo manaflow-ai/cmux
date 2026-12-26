@@ -32,7 +32,8 @@ import Testing
         while !rows().contains(HomeSidebarView.teammateRowID(ada)), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        #expect(rows().contains(HomeSidebarView.teammateRowID(ada)))
+        let seen = "team \(services.home.directory.teamMembers.map(\.name)), setting \(HomeTunables.peopleMessaging.value), contacts \(services.home.contacts().map(\.name)), rows \(rows())"
+        #expect(rows().contains(HomeSidebarView.teammateRowID(ada)), "\(seen)")
         #expect(rows().contains(HomeSidebarView.teammateRowID(grace)))
     }
 }
