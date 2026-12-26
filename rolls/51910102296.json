@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51910102296",
+  "recorded_at": "2026-12-26T06:53:16Z",
+  "reason": "cmux-tui d3533c232dc2 changes the image's cmux-tui (pinned f5e25359c296)",
+  "dry_run": false,
+  "cmux_tui": "d3533c232dc27db55878bb83fda2e58bd4df6da6",
+  "fixes": [
+    {
+      "sha": "d3533c232dc27db55878bb83fda2e58bd4df6da6",
+      "mergedAt": "2026-12-26T06:17:06Z",
+      "subject": "perf(notices): fix TCP delayed-ACK stall, batch git blobs, and cut walks (#89565)"
+    },
+    {
+      "sha": "4d26a247e487fce94ea521acc93b3d0ecb7cdbab",
+      "mergedAt": "2026-12-26T06:12:52Z",
+      "subject": "perf(cmux-tui-platform): zero-alloc write_budget fingerprint, 1-read Linux /proc stat/statm, cached boot_seconds/sysconf, and 1-syscall browser_host_socket resolve (#89557)"
+    },
+    {
+      "sha": "376994e5240c309fe7cb584cecac46b87084e612",
+      "mergedAt": "2026-12-26T06:04:42Z",
+      "subject": "acpmux tests: distinguish mesh owner grants from daemon policy caps (#89480)"
+    },
+    {
+      "sha": "57b994d64fcd006412468ab88e3bad14390f8ca1",
+      "mergedAt": "2026-12-26T05:53:11Z",
+      "subject": "perf(cmux-tui/scripts): cut PR gate latency and proc forks in Wave 1 (#89551)"
+    },
+    {
+      "sha": "7450f15ea2eabca521768c876e1fbf109cb87c13",
+      "mergedAt": "2026-12-26T05:53:08Z",
+      "subject": "Cloud v3: daemon calls for a person's own machines (#89444)"
+    },
+    {
+      "sha": "df8534045d08a62ac97e720880591e07c0c6992f",
+      "mergedAt": "2026-12-25T21:48:08-08:00",
+      "subject": "acpmux: a watch a Cloud machine may not read ends and tells its owner (#89393)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T06:53:16Z",
+    "snapshot_id": "sh-49f61fdc247f48459a26e2fcdafe8dd9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51910102296): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e1890dd72bd4c42c15878d39c18a6d486cbab4c3",
+    "image": "cloud-native-auto-d3533c23-51910102296-1",
+    "revision": "ci-51910102296-1",
+    "at": "2026-12-26T06:53:16Z"
+  },
+  "rolled_back": false
+}
