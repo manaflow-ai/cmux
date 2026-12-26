@@ -6,6 +6,7 @@ const NAMES: [&str; 51] = [
     "AI_GATEWAY_API_KEY",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_FOUNDRY_API_KEY",
     "ANTHROPIC_OAUTH_TOKEN",
     "ANTHROPIC_TOKEN",
     "AWS_BEARER_TOKEN_BEDROCK",
@@ -16,7 +17,6 @@ const NAMES: [&str; 51] = [
     "CMUX_BYO_API_KEY",
     "CMUX_CHATGPT_ACCESS_TOKEN",
     "CMUX_CLAUDE_TEAM_API_KEY",
-    "CMUX_CODEX_AUTH",
     "CMUX_COPILOT_GITHUB_TOKEN",
     "CMUX_GROK_PLAN_ACCESS_TOKEN",
     "CODEX_ACCESS_TOKEN",
@@ -75,7 +75,7 @@ mod tests {
         for name in ["ANTHROPIC_API_KEY", "openai_api_key", " CLAUDE_CODE_OAUTH_TOKEN "] {
             assert!(is_ai_credential(name), "{name}");
         }
-        for name in ["GITHUB_TOKEN", "DATABASE_URL", "ANTHROPIC_BASE_URL", ""] {
+        for name in ["GITHUB_TOKEN", "DATABASE_URL", "CMUX_CODEX_AUTH", "ANTHROPIC_BASE_URL", ""] {
             assert!(!is_ai_credential(name), "{name}");
         }
     }

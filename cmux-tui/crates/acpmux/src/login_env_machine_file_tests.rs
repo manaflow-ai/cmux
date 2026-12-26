@@ -355,6 +355,7 @@ fn every_provider_key_is_an_ai_credential_to_the_policy() {
     // Sign-ins read by one harness's own code (`harness_health/agent_files.rs`,
     // `cli/machine_auth.rs`, `agent_credentials.rs`, `byo_endpoint.rs`), in no shared list.
     let own = [
+        "ANTHROPIC_FOUNDRY_API_KEY",
         "ANTHROPIC_OAUTH_TOKEN",
         "ANTHROPIC_TOKEN",
         "CHATGPT_ACCESS_TOKEN",
