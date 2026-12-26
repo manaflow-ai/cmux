@@ -68,6 +68,8 @@ mod local_actor;
 #[cfg(unix)]
 mod machine_identity;
 mod measure_clock;
+#[cfg(target_os = "linux")]
+mod one_allocator;
 #[cfg(unix)]
 mod own_build_helpers;
 mod page_listener;

@@ -28,6 +28,8 @@ whose private-store writer, hashing and typed projection this reuses. On top of 
 - The id `count` walks 1-7 whole days (`days`, from `start` or `days` ago) in one run, each needle one of the reader's
   own msg literals read server-side chunk by chunk, and keeps only counts by UTC day and fixed fields, ints summed:
   no id, no time finer than a day. A window is capped at 60 minutes, so a 7-day count took about 168 dispatches.
+- The id `after` (needle `after`) says what became of the teams whose VM account was not ready: how many had a machine
+  within 10 minutes, within a day, later or never, by cause and first day, and the lines of each hour. No id leaves.
 
   python3 -I cmux-platform-prod-logs.py --from 2026-11-11T13:20:00Z --minutes 30 --from-event "$GITHUB_EVENT_PATH" < token
   python3 -I cmux-platform-prod-logs.py --from ... --service cmux-platform-production --id vm_x --needles "spare" < token
@@ -41,6 +43,7 @@ import json
 import math
 import os
 import re
+import statistics
 import sys
 import time
 import urllib.error
@@ -158,6 +161,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.egress.failed",
     "cloud.egress.org_invalid",
     "cloud.egress.read",
+    "cloud.entitlement.no_stack_user",
+    "cloud.entitlement.paid_read_unavailable",
     "cloud.entitlement.profile_heal_failed",
     "cloud.entitlement.read_failed",
     "cloud.flight_join.long",
@@ -211,6 +216,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.machine_request",
     "cloud.machine_request.consent_failed",
     "cloud.member_removed.paused",
+    # A machine's hour of awake time nobody asked for is used up for the day: from here its minutes count again.
+    "cloud.meter.unused_wake_limit",
     "cloud.migration.classic_admitted",
     "cloud.mutations.orphan_resolved",
     "cloud.mutations.pre_fence",
@@ -219,6 +226,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.parked_wake_failed",
     "cloud.pass.abandoned",
     "cloud.pass.slow",
+    # The machine's agent could not be told of a pause (cmux-platform#5209): `outcome` is the kind of error.
+    "cloud.pause.agent_signal",
     "cloud.pause.page_cache",
     "cloud.pause.trace",
     "cloud.pause.watchdog_hold",
@@ -272,12 +281,16 @@ PLATFORM_MSGS = frozenset({
     "cloud.create.conflict",
     # A Cloud machine's refused edge sign-in: why, and whether its install key is refused too (MachineEdgeSigninRoute.ts).
     "cloud.edge_signin.refused",
+    "machines.alarm.failed",
     "machines.sweep.intent_refused",
+    "machines.sweep.intent_ended",
     # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
     "cloud.v2.create_refused",
     "cloud.v2.idle_pause",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
+    # A machine started ahead of time that never connected, and who waited for it (cloud-ts control.ts spareLink).
+    "cloud.v2.spare_silent",
     "cloud.v2.woken_not_told",
     "cloud.v2.woken_unknown",
     "cloud.verify.slow",
@@ -378,7 +391,12 @@ PLATFORM_MSGS = frozenset({
     "machines.gate.wait",
     "machines.lease.ended",
     "machines.lease.idle_pause",
+    "machines.lease.machine_deleted",
+    "machines.lease.pruned",
+    "machines.lease.rows",
+    "machines.lease.rows_failed",
     "machines.lease.side_state_pruned",
+    "machines.lease.store_large",
     "machines.lease.wake",
     "machines.outbox.unknown_op",
     "machines.parked_prune_failed",
@@ -419,6 +437,8 @@ PLATFORM_MSGS = frozenset({
     "mesh.hub.slow",
     "mesh.hub.unavailable",
     "mesh.node.detached",
+    # Mesh.ts: a control message its sender may not send, by `code` and the operation's fixed name (`op`).
+    "mesh.send.refused",
     "native network target",
     "outbox dead letters replayed",
     "outbox delivery failed",
@@ -625,6 +645,15 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # machines.spare.fill's refill timing (cmux-platform lane/spare-fill-log-timing, hq#31487): the create
                  # call, claim to fill start, the fill's age; and how many spares a claim could take.
                  "reserve_ms": INT, "claim_to_fill_ms": INT, "fill_age_ms": INT, "claimable": INT,
+                 # machines.alarm.failed and machines.lease.store_large: how many leases one object keeps, how they
+                 # stand, and the size of the one value that holds them.
+                 "leases": INT, "released": INT, "failed": INT, "bound": INT, "kib": INT,
+                 # machines.lease.machine_deleted (cmux-platform#5125): bound leases ended because their machine was
+                 # deleted (`leases`), machines nobody has a record of, and leases still to ask about.
+                 "unknown": INT, "left": INT,
+                 # machines.lease.rows (cmux-platform#5095): bound leases copied to rows of their own, and where the
+                 # list and a row disagree.
+                 "copied": INT, "differs": INT, "row_only": INT, "where": TOKEN,
                  # cloud.prune_probe.long (cmux-platform#2391): ledger rows pruneAt walked on one commit, and how many abandoned.
                  "walked": INT, "abandoned": INT,
                  # cmux-platform#2407's busy-object probe: cloud.commit_probe.size (state and last event's sizes, commits
@@ -670,10 +699,16 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 # cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
 # refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
 # cloud.pause.watchdog_hold `rehold` (a retry's second hold); cloud.guest.up `resumed` and `answered`.
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
+# mesh.hub.unavailable `retried`: the first of two tries (cmux-platform Mesh.ts hubCallRetried), not a refusal.
+PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
                 "rehold", "resumed", "answered",
                 # cloud.v2.resume: the wake was asked again after a draw of credits.
-                "credits")
+                "credits",
+                # machines.lease.rows: the copy of every bound lease is marked as complete.
+                "marked")
+# How a pause's signal to the machine's agent went (cmux-platform PauseWatchdogHold.ts agentSignalCommand), on every
+# cloud.pause.watchdog_hold line whose guest said it. Any other word reads `unknown`.
+AGENT_SIGNALS = frozenset({"ok", "no_unit", "not_running", "denied", "no_bus", "other", "none"})
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
@@ -739,7 +774,16 @@ START_BEFORE = frozenset({"paused", "stopped", "pausing", "starting", "running",
 # A create trace's `kind`, why the create ran (cmux-platform#2507 CloudCore.ts createKind): an unclaimed spare's, a
 # restore's or fork's, else a start kind. cmux-vm's create queue is 3 slots, shared by development and staging, and
 # 2026-11-28 01:36-01:48Z it refused 61 of 69 creates; only this says who filled it. Fixed words only, as above.
-CREATE_KINDS = START_KINDS | {"spare", "restore"}
+# `chat_spare` is a Cloud v2 standby, made ahead of a chat that has not come: nobody waits for it, so it is no person's.
+CREATE_KINDS = START_KINDS | {"spare", "restore", "chat_spare"}
+# A line's `team_tag` (cmux-platform TeamTag.ts): already one way, so a count reads how many teams and never which.
+TEAM_TAG_OK = re.compile(r"t[0-9a-f]{10}")
+
+
+def team_tag(j):
+    """{"team_tag": tag} when the line carries a well-formed one, else {}."""
+    v = j.get("team_tag")
+    return {"team_tag": v} if isinstance(v, str) and TEAM_TAG_OK.fullmatch(v) else {}
 
 
 # cloud.start.first_reply (cmux-platform StartTrace.ts firstReplyOf): `steps`, each hop's ms of one real chat's start
@@ -911,6 +955,16 @@ PROVIDER_REFUSAL = re.compile(
     r"^: (?:QuotaExceeded(?: \(([a-zA-Z][a-zA-Z0-9.]{0,40})\))?"
     r"|ServiceUnavailable(?: \(([a-zA-Z][a-zA-Z0-9._-]{0,63}(?: \((?:HTTP [0-9]{3}|no response)\))?)\))?"
     r"|ForkIncomplete)$")
+# The same for a 409 (vmapi/CloudProvider.ts vmApiError): "VM API: HTTP 409: Conflict (<name>)", the name one of the
+# platform's own fixed ones (its KNOWN_REFUSALS). Production 2026-12-25 12:33Z: one machine's create was refused four
+# times and the class read only "VM API: HTTP 409", so nobody could tell a create that still ran from a full provider.
+# A name not listed here is dropped, as is everything after the name.
+PROVIDER_CONFLICTS = frozenset({
+    "a create under this key is still running", "this create's key was used elsewhere", "this create was cancelled",
+    "no capacity for a new VM right now", "the team's private network is full", "the image's revision changed",
+    "this create's key refuses it for good",
+})
+PROVIDER_CONFLICT = re.compile(r"^: Conflict(?: \(([^()]{1,80})\))?")
 # Every provider module prefixes its messages with its name (vmapi/CloudProvider.ts unavailable: "VM API: ...",
 # vmapi/Network.ts "VM API network: ...", gce "GCE: ...", ownhost "own-host: "); the class keeps the prefix.
 PROVIDER_SOURCES = ("VM API network: ", "VM API: ", "GCE: ", "own-host: ")
@@ -979,6 +1033,10 @@ def _provider_phrase_class(message):
     m = PROVIDER_HTTP.match(message)
     if m:
         refusal = PROVIDER_REFUSAL.match(message[m.end():])
+        conflict = PROVIDER_CONFLICT.match(message[m.end():]) if m.group(1) == "409" else None
+        if conflict:
+            name = conflict.group(1)
+            return "HTTP 409: Conflict" + (f" ({name})" if name in PROVIDER_CONFLICTS else "")
         return f"HTTP {m.group(1)}" + (message[m.end():] if refusal else "")
     m = PROVIDER_STEP_HTTP.match(message)
     if m:
@@ -1035,7 +1093,7 @@ KNOWN_WORKLOAD_NAMES = frozenset({
     "fwupd", "fwupdmgr", "update-notifier", "ubuntu-advantag", "landscape-sysi", "motd-news", "man-db",
 })
 # cloud.idle.kept `recent`'s `active_at` (IdleKept.ts: the newest idle-clock time) and its age, in coarse bands.
-IDLE_ACTIVE_AT = frozenset({"input", "agent", "busy", "power"})
+IDLE_ACTIVE_AT = frozenset({"input", "agent", "busy", "power", "update"})
 ACTIVE_BANDS = ((60, "lt1m"), (300, "1m-5m"), (900, "5m-15m"), (3600, "15m-1h"))
 
 
@@ -1255,11 +1313,14 @@ def work_machine(j):
 # the handler's whole time with its caller gate, ownership read and audit. totalMs - startMs is cmux-vm's own share of a
 # start; the platform's power call_ms minus totalMs is the hop. wake-echo run 46000366770: call_ms minus provider_ms
 # was 1-2 s a start, and without this line no read could say which side held it.
-VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
+#
+# vm_create_over_limit (workers/cmux-vm src/handlers/over-service-creations.ts) is a service create refused at its
+# team's VM limit: the limit, the live VMs, the slots unfinished creates hold and how many of those are over.
+VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_create_over_limit", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
                "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs",
-               "admitMs", "reattachMs")
+               "admitMs", "reattachMs", "vmLimit", "vmLive", "heldCreates", "overCreates", "oldestHeldMin")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
@@ -1646,9 +1707,11 @@ def machine_event(j):
 # move's first codex start was refused team-unreachable while the second passed (cloud-move-matrix run 48778368226),
 # and a claimed machine stayed up 360 s with no pause, and only these lines say how long the route took or what held it.
 CV2_EVENTS = frozenset({"cv2.model_access.refused", "cv2.model_access.edge_kick", "cv2.idle.held", "cv2.idle.paused",
-                        "cv2.idle.error", "cv2.before_session"})
-CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s")
-CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature")
+                        "cv2.idle.error", "cv2.before_session", "cv2.wake.left", "cv2.chat.sent_again"})
+# cv2.wake.left (wakeLeft.ts): a wake or a pause that a restart of the chat's controller cut off, its state and age.
+# cv2.chat.sent_again (sentAgain.ts): what a person did in a chat went to the machine again, its kind and which send.
+CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s", "age_s", "sends")
+CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature", "state", "op")
 CV2_DIGITS = re.compile(r"^[0-9]{1,6}$")
 CV2_WHY_MAX = 8
 
@@ -1730,17 +1793,40 @@ CREATE_REFUSED_CODES = frozenset("""
     cloud.machine.unavailable cloud.machine.create_in_flight cloud.capacity.unavailable machine.placement_unavailable
     machine.provider_unavailable workspace_machine.machine_gone validation.invalid idempotency.conflict
     mutation.indeterminate owner.unreachable platform.unreachable
+    cloud_v2.boot_failed cloud_v2.agent_install_failed cloud_v2.machine_failed
+""".split())
+# Its `cause` (cmux-platform#4945): the code of what failed under a general one. The outages Refusals.ts answers as
+# "placement could not finish", what a provider or placement throws, and the Worker's words for one not given or unknown.
+CREATE_REFUSED_CAUSES = CREATE_REFUSED_CODES | frozenset("""
+    cloud.provider.power_unconfirmed cloud.provider.call_overdue cloud.provider.vm_missing cloud.provider.name_conflict
+    cloud.provider.conflict cloud.provider.unsupported cloud.machine.companion_missing cloud.machine.pause_unconfirmed
+    cloud.machine.idle_pause_settling cloud.machine.shape_unknown cloud.machine.not_found cloud.machine.not_running
+    cloud.platform.pause_pending cloud.carrier_pending cloud.snapshot.failed cloud.snapshot.capture_unconfirmed
+    cloud.environment.secrets_unavailable cloud.network.private_unavailable cloud.network.access_unavailable
+    machine.restore_not_ready machine.restore_cleanup_pending
+    invalid unavailable conflict unknown unsaid Error TypeError AbortError TimeoutError
 """.split())
 
 
 def create_refused(j):
-    """cloud.v2.create_refused's typed projection: what the machine was for and the refusal's code, each from a fixed
-    list ("other" for any other), and whether the platform called it retryable."""
+    """cloud.v2.create_refused's typed projection: what the machine was for, the refusal's code and the cause under it,
+    each from a fixed list ("other" for any other), and whether the platform called it retryable."""
     out = {"msg": "cloud.v2.create_refused"}
     for k, words in (("for", ("spare", "chat")), ("code", CREATE_REFUSED_CODES)):
         out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    if "cause" in j:
+        out["cause"] = j["cause"] if isinstance(j["cause"], str) and j["cause"] in CREATE_REFUSED_CAUSES else "other"
     if isinstance(j.get("retryable"), bool):
         out["retryable"] = j["retryable"]
+    return out
+
+
+def spare_silent(j):
+    """cloud.v2.spare_silent's typed projection: who waited (a new chat or a move), and how long in whole seconds."""
+    out = {"msg": "cloud.v2.spare_silent", "for": j["for"] if j.get("for") in ("chat", "move") else "other"}
+    ms = j.get("waited_ms")
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool) and 0 <= ms < 600_000:
+        out["waited_s"] = round(ms / 1000)
     return out
 
 
@@ -1775,11 +1861,19 @@ def create_conflict(j):
     return out
 
 
-def sweep_refused(j):
-    """machines.sweep.intent_refused's typed projection: the refusal's code from a fixed list, and how many in a row."""
-    code = j.get("code")
-    out = {"msg": "machines.sweep.intent_refused",
-           "code": code if isinstance(code, str) and code in CREATE_REFUSED_CODES else "other"}
+# The sweep's own codes beside a refusal's (SpareFill.ts spareFillError, Scaler.ts sweepEach), and what it read that the
+# lost create left (CreateLeft.ts).
+SWEEP_CODES = CREATE_REFUSED_CODES | {"create.indeterminate", "create.failed", "read.failed", "none"}
+SWEEP_LEFT = ("none", "deleted", "running", "present", "unknown")
+
+
+def sweep_intent(j):
+    """machines.sweep.intent_refused's and intent_ended's typed projection: the code and what the create left, each from
+    a fixed list, how many refusals in a row, and the one-way team tag."""
+    code, left = j.get("code"), j.get("left")
+    out = {"msg": j["msg"], "code": code if isinstance(code, str) and code in SWEEP_CODES else "other", **team_tag(j)}
+    if "left" in j:
+        out["left"] = left if isinstance(left, str) and left in SWEEP_LEFT else "other"
     if type(j.get("refusals")) is int and 0 < j["refusals"] < 100_000:
         out["refusals"] = j["refusals"]
     return out
@@ -1810,12 +1904,14 @@ def public_log(j):
         return http_request(j), None
     if msg == "cloud.v2.create_refused":
         return create_refused(j), None
+    if msg == "cloud.v2.spare_silent":
+        return spare_silent(j), None
     if msg == "cloud.edge_signin.refused":
         return edge_signin_refused(j), None
     if msg == "cloud.create.conflict":
         return create_conflict(j), None
-    if msg == "machines.sweep.intent_refused":
-        return sweep_refused(j), None
+    if msg in ("machines.sweep.intent_refused", "machines.sweep.intent_ended"):
+        return sweep_intent(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
@@ -1855,6 +1951,7 @@ def public_log(j):
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:
             out["kind"] = j["kind"]
+        out.update(team_tag(j))
     if msg == "cloud.start.trace":
         out.pop("kind", None)
         if j.get("kind") in START_KINDS:
@@ -1890,6 +1987,9 @@ def public_log(j):
         probe = bind_probe(j["bind_probe"])
         if probe is not None:
             out["bind_probe"] = probe
+    if msg == "cloud.pause.watchdog_hold" and isinstance(j.get("guest"), dict) and "agent_signal" in j["guest"]:
+        said = j["guest"]["agent_signal"]
+        out["agent_signal"] = said if isinstance(said, str) and said in AGENT_SIGNALS else "unknown"
     if msg == "cloud.machine.edge_dns":
         if isinstance(j.get("exit"), int) and not isinstance(j.get("exit"), bool):
             out["exit"] = j["exit"]
@@ -1922,7 +2022,10 @@ VM_MSGS = frozenset({
     # A person's start the 1 s hedge sent again (workers/cmux-vm src/upstream/live.ts hedgedStart): with its VM state and
     # resend count, a slow resume reads as a resent start or as one slow provider call. Before, the line was dropped.
     "cmux-vm start resent: the first start is unanswered and the VM has not started",
+    # A delete the provider failed, read once (src/upstream/live.ts deleteVm): the state a machine nobody can delete is in.
+    "cmux-vm delete failed and the VM is still there",
 })
+VM_DELETE_STATES = frozenset({"running", "paused", "stopped", "starting", "pausing", "unknown"})
 # The resent start's VM state (the provider's fixed state words) and its resend number.
 VM_START_STATES = frozenset({"paused", "stopped", "starting", "pausing"})
 # The agent reaper report's counts (ReapReport), kept as ints.
@@ -2000,6 +2103,8 @@ def vm_log(text):
             out["state"] = pairs["state"]
         if re.fullmatch(r"[0-9]", pairs.get("resend") or ""):
             out["resend"] = int(pairs["resend"])
+    if msg == "cmux-vm delete failed and the VM is still there" and pairs.get("state"):
+        out["state"] = pairs["state"] if pairs["state"] in VM_DELETE_STATES else "other"
     if msg == "cmux-vm agent reaper":
         for k in VM_REAPER_COUNTS:
             if re.fullmatch(r"[0-9]{1,6}", pairs.get(k) or ""):
@@ -2025,6 +2130,135 @@ def included_paid(e):
         m = INCLUDED_PAID_LINE.fullmatch(cand) if isinstance(cand, str) else None
         if m:
             return {"msg": INCLUDED_PAID, "paid_by": m.group(1)}
+    return None
+
+
+# cloud-ts server/control/src/control.ts termCaughtUp: a terminal's client came back and lacked output. How many bytes,
+# how many of them had gone into its dead connection (`dead`: any at all; they were missing for good before cmux#89465),
+# and whether all of it was sent again. Only that whole line is read, only its numbers and the fixed words leave.
+TERM_BACK = "terminal client back"
+TERM_BACK_LINE = re.compile(re.escape(TERM_BACK) + r": (\d{1,12}) bytes behind, (\d{1,12}) lost in its dead connection, "
+                            r"(all|not all) sent again", re.A)
+
+
+def term_back(e):
+    """The returning terminal client's line, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = TERM_BACK_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if m:
+            return {"msg": TERM_BACK, "dead": int(m.group(2)) > 0, "whole": m.group(3) == "all",
+                    "behind": int(m.group(1)), "lost": int(m.group(2))}
+    return None
+
+
+# Cloudflare's own words when a Durable Object is reset because its isolate is out of memory: everybody connected to it is
+# cut off, and the request under way answers 500. Staging said so on 2026-12-26 at a machine's create. It names no one;
+# only that it happened, and in which class, leaves.
+MEMORY_OUT = "isolate exceeded its memory limit"
+
+
+def memory_out(e):
+    """An event whose error is Cloudflare's own out-of-memory reset, or None for any other event."""
+    said = (base.dig(e, "$metadata", "error"), base.dig(e, "$metadata", "message"), base.dig(e, "message"),
+            base.dig(e, "source", "message"), base.dig(e, "source", "error"), base.dig(e, "source"))
+    if not any(isinstance(x, str) and MEMORY_OUT in x for x in said):
+        return None
+    entry = base.dig(e, "$workers", "entrypoint")
+    known = isinstance(entry, str) and RPC_METHOD.fullmatch(entry) and not base.ID_LIKE.search(entry)
+    return {"msg": MEMORY_OUT, "in": entry if known else "other"}
+
+
+# cmux-platform workers/cmux-cloud-v2 platform.ts bind: putting the agent on a chat machine answered a non-zero exit and
+# is tried once more. A text line whose end is the machine's own stderr, so only fixed words leave: the exit code, the
+# line of our install script its ERR trap names, that line's command word and our own file it touches, and one class of
+# the system's error. Everything else of the text is dropped.
+BIND_EXIT = "cloud v2 bind: install exec exit"
+BIND_EXIT_LINE = re.compile(re.escape(BIND_EXIT) + r" (\d{1,3}), trying again: (.*)", re.S)
+BIND_EXIT_AT = re.compile(r"cv2-install failed \(exit \d{1,3}\) at line (\d{1,4}): (.*)", re.S)
+BIND_EXIT_COMMANDS = frozenset({"mkdir", "chmod", "mv", "rm", "sed", "tr", "printf", "curl", "sha256sum", "cut", "cmp",
+                                "cat", "sudo", "systemctl", "date", "bash", "umask", "hostname", "id"})
+BIND_EXIT_FILES = ("boot.json", "agent.js", "adapters.sh", "claude-acp", "codex-acp", "launch.sh", ".installed", "warm",
+                   "/etc/systemd/system")
+BIND_EXIT_WHY = (("No space left on device", "disk_full"), ("Read-only file system", "read_only"),
+                 ("Permission denied", "permission"), ("Operation not permitted", "permission"),
+                 ("a password is required", "sudo_password"), ("No such file or directory", "no_file"),
+                 ("command not found", "no_command"), ("Transport endpoint", "mount_gone"),
+                 ("Input/output error", "io_error"), ("Cannot allocate memory", "no_memory"),
+                 ("Could not resolve host", "dns"), ("Failed to connect", "connect"), ("timed out", "timeout"),
+                 ("requested URL returned error", "http_error"), ("Failed to connect to bus", "systemd_bus"))
+
+
+def bind_exit(e):
+    """The failed agent install's fields, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = BIND_EXIT_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if not m:
+            continue
+        out, words = {"msg": BIND_EXIT, "exit": int(m.group(1))}, m.group(2)
+        at = BIND_EXIT_AT.search(words)
+        if at:
+            command = at.group(2)
+            out["at_line"] = int(at.group(1))
+            first = re.match(r"[a-z0-9]+", command)
+            out["step"] = first.group(0) if first and first.group(0) in BIND_EXIT_COMMANDS else "other"
+            touched = next((name for name in BIND_EXIT_FILES if name in command), None)
+            if touched:
+                out["file"] = touched
+        # The last class that fits: "Failed to connect to bus" is systemd's, not the network's.
+        why = [word for text, word in BIND_EXIT_WHY if text in words]
+        out["why"] = why[-1] if why else "no_output" if words.strip() == "no output" else "other"
+        return out
+    return None
+
+
+# The same bind when it came through: its wait until the machine took the command, how many asks that took, the time of
+# the command (both tries together when the first failed) and of its steps on the machine. Numbers and one fixed word.
+# `slow` sets apart an install of 20 s or more, so that a count, which only sums, still shows it by itself.
+BIND_DONE = "cloud v2 bind: wait"
+BIND_DONE_LINE = re.compile(re.escape(BIND_DONE) + r"=(\d{1,7})ms tries=(\d{1,4}) exec=(\d{1,7})ms "
+                            r"(?:unread|(installed|started|running) files=(\d{1,7})ms agent=(\d{1,7})ms unit=(\d{1,7})ms)")
+BIND_SLOW_MS = 20_000
+
+
+def bind_done(e):
+    """A finished agent install's times, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = BIND_DONE_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if not m:
+            continue
+        out = {"msg": BIND_DONE, "did": m.group(4) or "unread", "slow": int(m.group(3)) >= BIND_SLOW_MS,
+               "wait_ms": int(m.group(1)), "tries": int(m.group(2)), "exec_ms": int(m.group(3))}
+        if m.group(4):
+            out.update(files_ms=int(m.group(5)), agent_ms=int(m.group(6)), unit_ms=int(m.group(7)))
+        return out
+    return None
+
+
+# cmux-platform workers/cmux-cloud-v2 turnCensus.ts: the count of how a person's turns end broke in one object (it stops
+# there until the object starts anew), or the census did not take one day's put (sent again with the next event). The
+# error behind it is free text, so only one fixed word for it leaves.
+TURNS_OFF = "turns are not counted any more"
+TURNS_NOT_TAKEN = "the census did not take"
+TURNS_LINES = ((TURNS_OFF, re.compile(r"cloud v2: this object's turns are not counted any more: (.*)", re.S)),
+               (TURNS_NOT_TAKEN, re.compile(r"cloud v2: the census did not take this object's turns: (.*)", re.S)))
+TURNS_WHY = (("too big", "too_big"), ("no such", "no_table"), ("constraint", "constraint"), ("SQLITE", "sql"),
+             ("JSON", "json"), ("Cannot read properties", "type"), ("is not a function", "type"),
+             ("is not iterable", "type"), ("overloaded", "overloaded"), ("code was updated", "code_updated"),
+             ("connection lost", "connection_lost"))
+
+
+def turns_off(e):
+    """The turn count's fault as its line and one word for the cause, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        for msg, pattern in TURNS_LINES:
+            m = pattern.fullmatch(cand) if isinstance(cand, str) else None
+            if m:
+                words = m.group(1).lower()
+                return {"msg": msg, "why": next((word for text, word in TURNS_WHY if text.lower() in words), "other")}
     return None
 
 
@@ -2072,7 +2306,12 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
-    paid = included_paid(e) if j is None else None
+    # Asked before the console line: our own error line may quote it, and its fields say nothing of it.
+    out = memory_out(e)
+    if out is not None:
+        rec["log"] = out
+        return rec
+    paid = (included_paid(e) or term_back(e) or turns_off(e) or bind_exit(e) or bind_done(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
         return rec
@@ -2188,6 +2427,7 @@ def window_totals(events, needles):
     cpu = {}
     shapes = {}
     machines = {}
+    teams = {}
     for e in events:
         rec = line(e, counts)
         when = rec.get("t", "?")
@@ -2207,6 +2447,8 @@ def window_totals(events, needles):
                           if PUBLIC_FIELDS.get(k) != ID and WORK_MACHINE_FIELDS.get(k) != ID}
             if isinstance(log.get("machine"), str):
                 machines.setdefault(json.dumps(key["log"], sort_keys=True), set()).add(log["machine"])
+            elif isinstance(log.get("team"), str):
+                teams.setdefault(json.dumps(key["log"], sort_keys=True), set()).add(log["team"])
         k = json.dumps(key, sort_keys=True)
         totals[k] = totals.get(k, 0) + 1
         spent = cpu.setdefault(k, [0.0, 0.0, 0.0])
@@ -2234,6 +2476,11 @@ def window_totals(events, needles):
     distinct = [r for r in distinct if base.matches(r, needles)]
     if distinct:
         head["distinct_machines"] = distinct[:MAX_ROWS]
+    # The same for a line that names a team and no machine (a plan read): how many teams, never which.
+    distinct = [{"log": json.loads(k), "teams": len(v)} for k, v in sorted(teams.items())]
+    distinct = [r for r in distinct if base.matches(r, needles)]
+    if distinct:
+        head["distinct_teams"] = distinct[:MAX_ROWS]
     return head, rows[:MAX_ROWS]
 
 
@@ -2253,7 +2500,8 @@ def window_needle(needles):
         return None
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in FORUM_ROWS):
+            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS
+            or needle in (TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE, MEMORY_OUT)):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2270,6 +2518,9 @@ COUNT_NEEDLES_MAX = 8
 # needed about 168 dispatches per msg.
 COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5
+# After Cloudflare gave up on a query, before the halves of its period are asked for. 2026-12-26: four reads of one day in
+# a row ended at the first HTTP 504, and nothing of what they had read was kept.
+TOO_SLOW_WAIT_S = 5
 
 
 # Routes a count may ask for by name. A window leaves out the route of every call that worked (their number would hide
@@ -2291,7 +2542,8 @@ def route_call(e, route):
 def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS or needle == INCLUDED_PAID)
+            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
+            or needle in (INCLUDED_PAID, TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE, MEMORY_OUT))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
@@ -2331,9 +2583,9 @@ def count_key(log):
 
 def count_totals(by_needle, days):
     """(header, rows): each needle's events by UTC day and fixed fields, ids and times dropped, ints summed."""
-    rows, per_needle = {}, {}
+    rows, per_needle, distinct = {}, {}, {}
     for needle, (events, reads, cut) in by_needle.items():
-        seen, kept, other = set(), 0, 0
+        seen, kept, other, teams = set(), 0, 0, set()
         for e in events:
             # Adjacent chunks may both return an event on their shared edge: count it once.
             eid = base.dig(e, "$metadata", "id")
@@ -2348,6 +2600,8 @@ def count_totals(by_needle, days):
                 other += 1
                 continue
             kept += 1
+            if isinstance(log.get("team"), str):
+                teams.add(log["team"])
             day = (datetime.datetime.fromtimestamp(rec["_ts"] / 1000, datetime.timezone.utc).strftime("%Y-%m-%d")
                    if rec.get("_ts") else "?")
             fields, sums = count_key(log)
@@ -2357,6 +2611,9 @@ def count_totals(by_needle, days):
             for s, v in sums.items():
                 row["sums"][s] = row["sums"].get(s, 0) + v
         per_needle[needle] = {"events": kept, "other_text": other, "reads": reads, "chunks_cut": cut}
+        if teams:
+            # How many different teams the needle's lines name over the whole count: the number only.
+            distinct[needle] = len(teams)
     out = [{**json.loads(k), "n": r["n"], **({"sums": r["sums"]} if r["sums"] else {})}
            for k, r in sorted(rows.items())]
     by_day = {}
@@ -2364,11 +2621,36 @@ def count_totals(by_needle, days):
         day = by_day.setdefault(r["needle"], {})
         day[r["day"]] = day.get(r["day"], 0) + r["n"]
     head = {"days": days, "per_needle": per_needle, "by_day": by_day, "kept_any": bool(out),
-            "rows_cut": len(out) > MAX_ROWS}
+            "rows_cut": len(out) > MAX_ROWS, **({"distinct_teams": distinct} if distinct else {})}
     return head, out[:MAX_ROWS]
 
 
-def count_main(args, service, needles, gaps=False):
+WITHOUT_TEAMS_MAX = 20
+# Sets the creates and claims of the days before apart from the run's own events of the same msg.
+WHOSE = "whose:"
+
+
+def without_teams(text):
+    """The teams a count leaves out (our own test teams), from the dispatch's input; a bad one is refused, never echoed."""
+    teams = {t.strip() for t in text.split(",") if t.strip()}
+    if len(teams) > WITHOUT_TEAMS_MAX or any(id_kind(t) != "team" for t in teams):
+        sys.exit(f"without_teams: at most {WITHOUT_TEAMS_MAX} exact team_ ids, comma-separated")
+    return teams
+
+
+def leave_out(by_needle, teams):
+    """(the events of nobody in `teams`, how many were left out): every line of theirs, and of a machine any line of the
+    run gives to them."""
+    def named(e, kind):
+        return {v for v in identity_values(e, ID_KEYS[kind]) or () if isinstance(v, str)}
+    machines = {m for events, _, _ in by_needle.values() for e in events if named(e, "team") & teams
+                for m in named(e, "vm")}
+    kept = {needle: ([e for e in events if not (named(e, "team") & teams or named(e, "vm") & machines)], reads, cut)
+            for needle, (events, reads, cut) in by_needle.items()}
+    return kept, sum(len(v[0]) for v in by_needle.values()) - sum(len(v[0]) for v in kept.values())
+
+
+def count_main(args, service, needles, gaps=False, without=frozenset(), after=False):
     """`count`: each needle's events over whole days, by UTC day and fixed fields, in one run."""
     raw = args.days if args.days is not None else base.event_input(args.from_event, "days") if args.from_event else ""
     try:
@@ -2392,10 +2674,12 @@ def count_main(args, service, needles, gaps=False):
     token = sys.stdin.readline().strip()
 
     def read(a, b, needle):
-        return fetch(token, service, a, b, needle)
+        return fetch(token, service, a, b, needle, splits=True)
 
     if gaps:
-        needles = list(GAP_KINDS)
+        needles = [*GAP_KINDS, GAP_MADE]
+    if after:
+        needles = [AFTER_FAILED, AFTER_PLACED, *AFTER_MADE, *AFTER_SEEN]
     by_needle = {}
     for needle in needles:
         events, reads, cut = [], 0, 0
@@ -2405,25 +2689,177 @@ def count_main(args, service, needles, gaps=False):
             reads += n
             cut += c
         by_needle[needle] = (events, reads, cut)
+    whose = {}
     if gaps:
-        per, rows = gap_rows(by_needle)
-        head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "kept_any": bool(rows),
-                "rows_cut": False}
+        # Whose a machine is was said when it was made or taken: as far back as Workers Logs keep.
+        for needle in GAP_WHOSE:
+            events, reads, cut = [], 0, 0
+            for a, b in count_chunks(max(now - COUNT_DAYS_MAX * 86_400_000, 0), to):
+                got, n, c = fetch_split(read, a, b, needle)
+                events, reads, cut = events + got, reads + n, cut + c
+            whose[f"{WHOSE}{needle}"] = (events, reads, cut)
+    left = {}
+    if without:
+        kept, dropped = leave_out({**by_needle, **whose}, without)
+        by_needle, whose = {n: kept[n] for n in by_needle}, {n: kept[n] for n in whose}
+        left = {"without_teams": len(without), "events_left_out": dropped}
+    if gaps:
+        per, rows, hours = gap_rows(by_needle, frm)
+        head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "by_hour": hours,
+                "unasked": gap_unasked(by_needle, gap_whose({n.removeprefix(WHOSE): v for n, v in whose.items()})),
+                "whose_cut": sum(v[2] for v in whose.values()),
+                "kept_any": bool(rows), "rows_cut": False}
+    elif after:
+        head, rows = after_rows(by_needle, now)
+        head = {"days": days, **head, "kept_any": bool(rows), "rows_cut": False}
     else:
         head, rows = count_totals(by_needle, days)
+    kind = GAPS if gaps else AFTER if after else COUNT
     started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pointer = base.private_upload(private_token, {
-        "service": service, "id_kind": GAPS if gaps else COUNT, "id": GAPS if gaps else COUNT, "range_utc": [started, days],
-        "truncated": any(v[2] for v in by_needle.values()), **head}, rows)
+        "service": service, "id_kind": kind, "id": kind, "range_utc": [started, days],
+        "truncated": any(v[2] for v in by_needle.values()), **left, **head}, rows)
     print(json.dumps({"row_count": len(rows), "pointer": pointer}))
     return 0
+
+
+AFTER = "after"
+# `after`: what became of the teams whose VM account was not ready (cmux-platform VmApiTenant.ts), as numbers only. No
+# read could say whether such a team had a machine a minute later or never got one. A team is counted once for each
+# cause it met (`timeout`: cmux-api gave no answer in time; `no_account`: it answered and there is no account to use, or
+# the line's own `reason` word), from its first such line.
+AFTER_FAILED = "vm api tenant not ready"
+# The line stands for one offer asked, not one create: placement then asks its fallback provider, and says in its own
+# line, right after, which provider it chose, or none.
+AFTER_PLACED = "machine placement"
+AFTER_PLACED_MS = 30_000
+# The team has a machine: the chat-machine route answered one, a platform create did, or a chat took a spare.
+AFTER_MADE = ("workspace_machine.ensure", "platform machine call", "cloud.spare.claimed")
+# workspace_machine.ensure is also written for a machine that failed or stopped while its start ran.
+AFTER_ALIVE = frozenset({"running", "starting", "waking"})
+# A machine of the team was paused, so it had one, made in a way that writes none of the lines above or before the read.
+AFTER_SEEN = ("cloud.machine.pausing_told", "cloud.v2.idle_pause")
+AFTER_SOON_MS, AFTER_DAY_MS = 10 * 60_000, 86_400_000
+AFTER_BUSIEST = 5
+
+
+def after_event(e):
+    """(team, ms, message, line) of one event whose sources agree on one team and that has a time, else None."""
+    j = base.console_line(e)
+    if not isinstance(j, dict) or not isinstance(j.get("msg"), str):
+        return None
+    named = identity_values(e, ID_KEYS["team"])
+    if not named or any(v != named[0] for v in named) or not isinstance(named[0], str) or id_kind(named[0]) != "team":
+        return None
+    ts = base.dig(e, "timestamp")
+    if ts is None:
+        ts = base.dig(e, "$metadata", "timestamp")
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or not math.isfinite(ts) or ts < 0:
+        return None
+    return named[0], ts, j["msg"], j
+
+
+def after_cause(j):
+    reason = base.typed(TOKEN, j.get("reason"))
+    return reason or ("timeout" if j.get("code") == "timeout" else "no_account")
+
+
+def after_made(msg, j):
+    """Whether the line says the team has a machine: never one that only says a create was asked for or refused."""
+    if msg == "workspace_machine.ensure":
+        return j.get("state") in AFTER_ALIVE
+    if msg == "platform machine call":
+        return j.get("op") == "create" and j.get("ok") is True
+    return msg == "cloud.spare.claimed"
+
+
+def after_rows(by_needle, now):
+    """(header, rows): per cause and first day, how many teams had a machine before, and when they had one after, with
+    what placement chose after each line; the lines and teams of each hour; and how the teams with most lines ask. No
+    id leaves: a team is only ever a member of a counted set, or a rank. `reads_cut` stands beside every `never`: with
+    a read that was cut, a machine may have been missed."""
+    failed, made, seen, placed, unread = {}, {}, {}, {}, 0
+    hours, known = {}, set()
+    for events, _, _ in by_needle.values():
+        for e in events:
+            eid = base.dig(e, "$metadata", "id")
+            if isinstance(eid, str):
+                # Adjacent chunks may both return an event on their shared edge: count it once.
+                if eid in known:
+                    continue
+                known.add(eid)
+            got = after_event(e)
+            if got is None:
+                unread += 1
+                continue
+            team, ts, msg, j = got
+            if msg == AFTER_FAILED:
+                cause = after_cause(j)
+                failed.setdefault((cause, team), []).append(ts)
+                hour = hours.setdefault((_utc(ts, "%Y-%m-%dT%HZ"), cause), [0, set()])
+                hour[0] += 1
+                hour[1].add(team)
+            elif msg == AFTER_PLACED:
+                placed.setdefault(team, []).append((ts, base.typed(TOKEN, j.get("chosen")) or "none"))
+            elif msg in AFTER_SEEN:
+                seen.setdefault(team, []).append(ts)
+            elif after_made(msg, j):
+                made.setdefault(team, []).append(ts)
+    cut = sum(v[2] for v in by_needle.values())
+    out, ends = {}, {}
+    for (cause, team), times in failed.items():
+        first = min(times)
+        later = min((t for t in made.get(team, ()) if t >= first), default=None)
+        if later is not None:
+            wait = later - first
+            end = "within_10_min" if wait <= AFTER_SOON_MS else "within_a_day" if wait <= AFTER_DAY_MS else "later"
+        elif any(t >= first for t in seen.get(team, ())):
+            end = "had_one_paused_later"
+        else:
+            # A team first refused less than a day ago has not had its day yet: never is said only after one.
+            end = "never" if now - first > AFTER_DAY_MS else "not_yet"
+        ends[(cause, team)] = end
+        row = out.setdefault((_utc(first, "%Y-%m-%d"), cause),
+                             {"teams": 0, "lines": 0, "had_one_before": 0, "tried_once": 0, "reads_cut": cut,
+                              "placed": {}})
+        row["teams"] += 1
+        row["lines"] += len(times)
+        row["had_one_before"] += any(t < first for t in (*made.get(team, ()), *seen.get(team, ())))
+        row["tried_once"] += len(times) == 1
+        row[end] = row.get(end, 0) + 1
+        for t in times:
+            chosen = min(((at, c) for at, c in placed.get(team, ()) if 0 <= at - t <= AFTER_PLACED_MS),
+                         default=(0, "no_placement"))[1]
+            row["placed"][chosen] = row["placed"].get(chosen, 0) + 1
+    busiest = []
+    for (cause, team), times in sorted(failed.items(), key=lambda kv: -len(kv[1]))[:AFTER_BUSIEST]:
+        times = sorted(times)
+        waits = sorted((b - a) / 1000 for a, b in zip(times, times[1:]))
+        quart = [round(waits[int(q * (len(waits) - 1))]) for q in (0.1, 0.5, 0.9)] if waits else []
+        busiest.append({"cause": cause, "lines": len(times), "first": _utc(times[0], "%Y-%m-%dT%H:%MZ"),
+                        "last": _utc(times[-1], "%Y-%m-%dT%H:%MZ"),
+                        "hours_with_lines": len({_utc(t, "%Y-%m-%dT%H") for t in times}),
+                        "hours_of_day": len({_utc(t, "%H") for t in times}), "wait_s_p10_p50_p90": quart,
+                        "end": ends[(cause, team)]})
+    causes = {}
+    for cause, team in failed:
+        causes[cause] = causes.get(cause, 0) + 1
+    head = {"teams": len({team for _, team in failed}), "teams_by_cause": causes, "reads_cut": cut,
+            "lines_without_one_team": unread, "busiest": busiest,
+            "by_hour": [{"hour": h, "cause": c, "lines": n, "teams": len(t)} for (h, c), (n, t) in sorted(hours.items())]}
+    return head, [{"first_day": d, "cause": c, **row} for (d, c), row in sorted(out.items())]
+
+
+def _utc(ms, shape):
+    return datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).strftime(shape)
 
 
 GAPS = "gaps"
 # `gaps`: each machine's pauses and wakes over whole days, for the RFD 0017 pause-policy replay (Leo, 2026-12-04: "say
 # like some sort of exponential or whtaever good timing heuristics for how paused and how resumed things go"). Each
 # machine is a row named only by its index in the run; its events are seconds since the previous one and a one-letter
-# kind, so no id, team or clock time leaves the run. A wake with `paused_for_ms` uses that logged pause duration even
+# kind, so no id, team or clock time leaves the run with a machine; totals over all machines
+# come per hour since the start (`by_hour`), to set a change in how machines pause and wake beside a deploy. A wake with `paused_for_ms` uses that logged pause duration even
 # when failed starts were interleaved. The needles are fixed: every pause (CloudCore tells its pausing notice before
 # each pause call), each wake the platform logs with the machine, a person's first reply after a start, and the
 # provider's failed start calls (a capacity refusal is one).
@@ -2438,6 +2874,10 @@ GAP_KINDS = {
     "cloud.machine.person_pause_rewoken": "r",
     "cloud provider call failed": "f",
 }
+# What made a machine (`cloud.create.trace`'s kind), read beside the events above: a spare nobody has yet, or a person's.
+GAP_MADE = "cloud.create.trace"
+# Why the platform paused a machine a packet then woke (cmux-platform Cloud.ts IdlePauseReason): fixed words.
+PAUSE_REASONS = frozenset({"idle", "no_report", "room", "turn_sleep", "spend_cap", "pool", "lease"})
 GAPS_EVENTS_PER_ROW = 2500
 CAPACITY_TEXT = re.compile(
     r"capacity|HTTP\s+429|QueueFull|queue[ _-]*full|no[ _-]+room|provider[._ -]+unavailable|"
@@ -2479,9 +2919,209 @@ def gap_event(e, needle):
     return machine, int(ts), kind, pause_ms
 
 
-def gap_rows(by_needle):
-    """(per-needle counts, rows): each machine's events in time order, as `<seconds since previous><kind>` tokens."""
-    per, seen, timelines = {}, set(), {}
+# Who heard a machine's pausing notice (`pausing_told`'s `by`, cmux-platform WokenSource.ts clientKindOf): fixed words.
+TOLD_KINDS = frozenset({"mac", "ios", "web", "cli", "daemon", "session"})
+# A machine paused this often in one hour, at least half of its pauses ended by the same kind of wake, is in a loop.
+GAP_LOOP_PAUSES = 10
+GAP_CREST_MACHINES = 5
+HOUR_MS = 3_600_000
+
+
+def gap_pause_failed(e, needle):
+    """True for a line of the provider's failed pause call; the machine's own events leave it out."""
+    line = base.console_line(e)
+    ts = base.dig(e, "timestamp")
+    return (needle == "cloud provider call failed" and isinstance(line, dict) and line.get("msg") == needle
+            and line.get("op") == "pause" and isinstance(ts, (int, float)) and not isinstance(ts, bool)
+            and math.isfinite(ts) and ts >= 0)
+
+
+def gap_told(e):
+    """The client kinds that heard one pause, `none` when nobody did; empty when the line does not say."""
+    line = base.console_line(e) or {}
+    by = line.get("by")
+    if not isinstance(by, dict):
+        # Workers Logs hands a line back without its empty objects, so the pause nobody heard has no `by` (all 28,710
+        # pauses of one day, 2026-12-25): the line's own count of sockets says which it was.
+        sockets = line.get("sockets")
+        if not isinstance(sockets, int) or isinstance(sockets, bool):
+            return set()
+        return {"other"} if sockets > 0 else {"none"}
+    heard = {k if k in TOLD_KINDS else "other" for k, n in by.items()
+             if isinstance(n, int) and not isinstance(n, bool) and n > 0}
+    return heard or {"none"}
+
+
+def gap_made(e):
+    """(machine id, ms, what made it) of a create's trace, or None."""
+    j = base.console_line(e)
+    ids = identity_values(e, ID_KEYS["vm"])
+    if (not isinstance(j, dict) or j.get("msg") != GAP_MADE or not ids or any(v != ids[0] for v in ids[1:])
+            or not isinstance(ids[0], str) or id_kind(ids[0]) != "vm"):
+        return None
+    ts, kind = base.dig(e, "timestamp"), j.get("kind")
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or not math.isfinite(ts) or ts < 0:
+        return None
+    return ids[0], int(ts), kind if isinstance(kind, str) and kind in CREATE_KINDS else "other"
+
+
+def gap_awake(evs, frm):
+    """(seconds each packet or put-back wake kept the machine awake, those seconds by hour) as {kind: [s]} and
+    {(hour, kind): s}. A machine not paused again in the run counts nowhere: nothing says when it stopped."""
+    lengths, by_hour, since = {}, {}, None
+    for ts, kind, _ in sorted(evs, key=lambda e: e[0]):
+        if kind == "p":
+            if since and since[1] in "ir":
+                a, woke = since
+                lengths.setdefault(woke, []).append((a, (ts - a) / 1000))
+                while a < ts:
+                    hour = (a - frm) // HOUR_MS
+                    end = min(ts, frm + (hour + 1) * HOUR_MS)
+                    by_hour[hour, woke] = by_hour.get((hour, woke), 0) + (end - a) / 1000
+                    a = end
+            since = None
+        elif kind in "ilekr" and since is None:
+            since = (ts, kind)
+    return lengths, by_hour
+
+
+# The awake time nobody asked for that cmux-platform leaves free, per machine and day from its first such wake
+# (UnusedWake.ts UNUSED_WAKE_FREE_MS, UNUSED_WAKE_WINDOW_MS).
+UNASKED_FREE_MS = HOUR_MS
+UNASKED_WINDOW_MS = 24 * HOUR_MS
+# A person's create or chat took a spare: from here on it is theirs (CloudDO.ts).
+GAP_CLAIMED = "cloud.spare.claimed"
+GAP_WHOSE = (GAP_MADE, GAP_CLAIMED)
+
+
+def gap_whose(by_needle):
+    """{machine: (what made it, when a person took it)} from the creates' traces and the claims."""
+    made, claimed = {}, {}
+    for e in by_needle.get(GAP_MADE, ((), 0, 0))[0]:
+        fact = gap_made(e)
+        if fact:
+            made[fact[0]] = min(made.get(fact[0], fact[1:]), fact[1:])
+    for e in by_needle.get(GAP_CLAIMED, ((), 0, 0))[0]:
+        ids, ts, j = identity_values(e, ID_KEYS["vm"]), base.dig(e, "timestamp"), base.console_line(e)
+        if (ids and all(v == ids[0] for v in ids) and isinstance(ids[0], str) and isinstance(ts, (int, float))
+                and isinstance(j, dict) and j.get("msg") == GAP_CLAIMED):
+            claimed[ids[0]] = min(claimed.get(ids[0], ts), ts)
+    return {m: (made[m][1] if m in made else None, claimed.get(m)) for m in made.keys() | claimed.keys()}
+
+
+def gap_unasked(by_needle, whose=None):
+    """What wakes nobody asked for come to, by UTC day and whose machine it was then, none of them named: `person` (made
+    for one, or a spare one had taken), `spare` (nobody's yet: billed to nobody) or `unclear` (no line of the days read
+    says, or a chat's spare, whose taking has no line). How many machines, the minutes they ran until a pause or a
+    person's wake, claim or reply; and beyond the free hour how many machines, of how many teams, and how many minutes.
+    The hour runs as billing counts it: a day from the first wake, and a spare's use of it stays with the machine.
+    Too high where a person used the machine without a line of these. A machine not paused again in the run counts
+    nowhere."""
+    timelines, team_of = {}, {}
+    for needle, (events, _, _) in by_needle.items():
+        for e in events:
+            g = gap_event(e, needle) if needle in GAP_KINDS else None
+            if g is None:
+                continue
+            timelines.setdefault(g[0], {})[base.dig(e, "$metadata", "id") or len(timelines)] = (g[1], g[2])
+            for team in identity_values(e, ID_KEYS["team"]) or ():
+                if isinstance(team, str):
+                    team_of[g[0]] = team
+    days = {}
+
+    def add(what, whom, machine, a, b):
+        while a < b:
+            day = a // 86_400_000
+            end = min(b, (day + 1) * 86_400_000)
+            sums = days.setdefault((day, whom), {"awake": {}, "over": {}})[what]
+            sums[machine] = sums.get(machine, 0) + end - a
+            a = end
+    for machine, evs in timelines.items():
+        made, claimed = (whose or {}).get(machine, (None, None))
+        since, person, window, used = None, False, None, 0
+        for ts, kind in sorted([*evs.values(), *([(claimed, "c")] if claimed is not None else [])]):
+            if kind == "i":
+                since = ts if since is None and not person else since
+            elif kind in "pleksc":
+                if since is not None and since < ts:
+                    whom = ("person" if (claimed is not None and claimed <= since) or made not in (None, "spare", "chat_spare", "other")
+                            else "spare" if made == "spare" or claimed is not None else "unclear")
+                    if window is None or since - window >= UNASKED_WINDOW_MS:
+                        window, used = since, 0
+                    paid = min(ts, since + UNASKED_FREE_MS - used)
+                    used += paid - since
+                    add("awake", whom, machine, since, ts)
+                    add("over", whom, machine, paid, ts)
+                since, person = None, kind != "p"
+    return [{"day": datetime.datetime.fromtimestamp(day * 86_400, datetime.timezone.utc).strftime("%Y-%m-%d"),
+             "whose": whom, "machines": len(v["awake"]), "awake_min": round(sum(v["awake"].values()) / 60_000),
+             "over_machines": len(v["over"]), "over_teams": len({team_of.get(m, m) for m in v["over"]}),
+             "over_min": round(sum(v["over"].values()) / 60_000)} for (day, whom), v in sorted(days.items())]
+
+
+def gap_hours(timelines, frm, pause_failed=()):
+    """Totals per hour since `frm` over all machines, none of them named. `loop` counts the machines an inbound packet
+    woke again and again, `person_loop` those whose person's pause had to be put back again and again. `inbound_awake_s`
+    is the time machines ran in that hour because a packet woke them, `inbound_awake_p50_s` how long one such wake kept
+    its machine running, `pause_failed` the provider's failed pause calls. `crest` follows the machines that loop in the
+    run's worst hour through every other hour: what the same packets did to them before."""
+    hours, awake, stays = {}, {}, {}
+    for machine, evs in timelines.items():
+        for ts, kind, _ in evs:
+            if ts >= frm:
+                kinds = hours.setdefault((ts - frm) // HOUR_MS, {}).setdefault(machine, {})
+                kinds[kind] = kinds.get(kind, 0) + 1
+        lengths, by_hour = gap_awake([e for e in evs if e[0] >= frm], frm)
+        for a, s in lengths.get("i", ()):
+            stays.setdefault((a - frm) // HOUR_MS, []).append(s)
+        for (hour, kind), s in by_hour.items():
+            awake.setdefault((hour, kind), {})[machine] = s
+    failed = {}
+    for ts in pause_failed:
+        if ts >= frm:
+            failed[(ts - frm) // HOUR_MS] = failed.get((ts - frm) // HOUR_MS, 0) + 1
+    out, looping = [], {}
+    for hour in sorted(set(hours) | set(failed) | {h for h, _ in awake}):
+        machines = hours.get(hour, {})
+        row = {"hour": hour, "machines": len(machines), "pauses": 0, "inbound": 0, "rewoken": 0, "failed": 0,
+               "pause_failed": failed.get(hour, 0),
+               "inbound_awake_s": round(sum(awake.get((hour, "i"), {}).values())),
+               "inbound_awake_p50_s": round(statistics.median(stays[hour])) if hour in stays else None,
+               "rewoken_awake_s": round(sum(awake.get((hour, "r"), {}).values())),
+               "loop": 0, "loop_pauses": 0, "person_loop": 0, "person_loop_pauses": 0}
+        for machine, kinds in machines.items():
+            pauses, inbound, rewoken = (kinds.get(k, 0) for k in ("p", "i", "r"))
+            row["pauses"] += pauses
+            row["inbound"] += inbound
+            row["rewoken"] += rewoken
+            row["failed"] += sum(n for k, n in kinds.items() if k == "f" or k.isupper())
+            if pauses < GAP_LOOP_PAUSES:
+                continue
+            loop = "loop" if 2 * inbound >= pauses else "person_loop" if 2 * rewoken >= pauses else None
+            if loop:
+                row[loop] += 1
+                row[f"{loop}_pauses"] += pauses
+            if loop == "loop":
+                looping.setdefault(hour, set()).add(machine)
+        out.append(row)
+    crest = max(looping.values(), key=len, default=set())
+    # Fewer machines would tell the hours of single ones.
+    if len(crest) >= GAP_CREST_MACHINES:
+        for row in out:
+            seen = {m: k for m, k in hours.get(row["hour"], {}).items() if m in crest}
+            row["crest"] = {
+                "machines": len(seen), "pauses": sum(k.get("p", 0) for k in seen.values()),
+                "inbound": sum(k.get("i", 0) for k in seen.values()),
+                "inbound_awake_s": round(sum(s for m, s in awake.get((row["hour"], "i"), {}).items() if m in crest)),
+                "loop": len(crest & looping.get(row["hour"], set()))}
+    return out
+
+
+def gap_rows(by_needle, frm=0):
+    """(per-needle counts, rows, totals per hour since `frm`). A row is one machine's events in time order, as
+    `<seconds since previous><kind>` tokens, how many of its pauses each kind of client heard (`told`), what made it
+    (`made`, absent when that was before the run) and why it was paused before each packet that woke it (`why`)."""
+    per, seen, timelines, told, pause_failed, made, why = {}, set(), {}, {}, [], {}, {}
     for needle, (events, reads, cut) in by_needle.items():
         kept = 0
         for e in events:
@@ -2490,14 +3130,32 @@ def gap_rows(by_needle):
                 if eid in seen:
                     continue
                 seen.add(eid)
+            if needle == GAP_MADE:
+                fact = gap_made(e)
+                if fact:
+                    kept += 1
+                    # A create tried again keeps its first kind: a spare claimed meanwhile was still made as one.
+                    made[fact[0]] = min(made.get(fact[0], fact[1:]), fact[1:])
+                continue
             g = gap_event(e, needle)
+            if g is None and gap_pause_failed(e, needle):
+                pause_failed.append(int(e["timestamp"]))
             if g is None:
                 continue
             kept += 1
             timelines.setdefault(g[0], []).append((g[1], g[2], g[3]))
+            if g[2] == "i":
+                reason = (base.console_line(e) or {}).get("pause_reason")
+                reason = reason if isinstance(reason, str) and reason in PAUSE_REASONS else "other"
+                counts = why.setdefault(g[0], {})
+                counts[reason] = counts.get(reason, 0) + 1
+            if g[2] == "p":
+                heard = told.setdefault(g[0], {})
+                for k in gap_told(e):
+                    heard[k] = heard.get(k, 0) + 1
         per[needle] = {"events": kept, "reads": reads, "chunks_cut": cut}
     rows = []
-    for index, (_, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _, _ in kv[1]))):
+    for index, (machine, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _, _ in kv[1]))):
         evs.sort()
         prev, toks = evs[0][0], []
         for t, k, pause_ms in evs:
@@ -2506,7 +3164,17 @@ def gap_rows(by_needle):
             prev = t
         for part in range(0, len(toks), GAPS_EVENTS_PER_ROW):
             rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW])})
-    return per, rows
+            if part == 0 and told.get(machine):
+                rows[-1]["told"] = dict(sorted(told[machine].items()))
+            if part == 0 and machine in made:
+                rows[-1]["made"] = made[machine][1]
+            if part == 0 and machine in why:
+                rows[-1]["why"] = dict(sorted(why[machine].items()))
+    return per, rows, gap_hours(timelines, frm, pause_failed)
+
+
+class TooSlow(Exception):
+    """Cloudflare gave up on one query (HTTP 502, 503 or 504): too much for one read, or a bad moment."""
 
 
 def query(token, service, frm, to, offset=None, needle=None):
@@ -2524,19 +3192,35 @@ def query(token, service, frm, to, offset=None, needle=None):
         data=json.dumps(body).encode(), method="POST",
         headers={"authorization": f"Bearer {token}", "content-type": "application/json",
                  "user-agent": "cmux-platform-prod-logs/1"})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        # The refusal body is not printed: only the status.
-        sys.exit(f"telemetry query refused: HTTP {e.code}")
+    # A 7-day count is dozens of queries in a row and ran into the API's rate limit after 18 s (cmux run 51826429397):
+    # wait as long as the answer says, else 15 s, then 30 s, then a minute at a time.
+    for wait in (15, 30, 60, 60, 60, None):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code in (502, 503, 504):
+                raise TooSlow(f"telemetry query refused: HTTP {e.code}") from None
+            if e.code != 429 or wait is None:
+                # The refusal body is not printed: only the status.
+                sys.exit(f"telemetry query refused: HTTP {e.code}")
+            said = (e.headers.get("retry-after") or "").strip()
+            time.sleep(min(int(said), 300) if said.isdigit() else wait)
 
 
-def fetch(token, service, frm, to, needle):
-    """(events, complete): up to PAGES pages of the window's events for one query needle."""
+def fetch(token, service, frm, to, needle, splits=False):
+    """(events, complete): up to PAGES pages of the window's events for one query needle. `splits`: the caller reads a
+    period again in halves when it is not complete, so one Cloudflare gave up on counts as that. Any other read ends."""
     events, offset, pages = [], None, 0
     while pages < PAGES:
-        got = base.dig(query(token, service, frm, to, offset, needle=needle), "result", "events", "events") or []
+        try:
+            answer = query(token, service, frm, to, offset, needle=needle)
+        except TooSlow as e:
+            if not splits:
+                sys.exit(str(e))
+            time.sleep(TOO_SLOW_WAIT_S)
+            return [], False
+        got = base.dig(answer, "result", "events", "events") or []
         events += got
         pages += 1
         if len(got) < 1000:
@@ -2558,6 +3242,7 @@ def main():
     ap.add_argument("--service", default=None)
     ap.add_argument("--id", dest="ident", default=None)
     ap.add_argument("--needles", default=None)
+    ap.add_argument("--without-teams", default=None)
     args = ap.parse_args()
 
     def given(value, key):
@@ -2576,12 +3261,21 @@ def main():
         sys.exit("needles: at least one search term is required")
     if any(not base.NEEDLE_OK.match(n) for n in needles):
         sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
+    without = without_teams(given(args.without_teams, "without_teams"))
+    if without and ident not in (GAPS, COUNT, AFTER):
+        sys.exit("without_teams: only for `count`, `gaps` and `after`")
+    if ident == AFTER:
+        if service in VM_SERVICES:
+            sys.exit("id: `after` reads cmux-platform's own lines")
+        if needles != [AFTER]:
+            sys.exit("needles: `after` requires the fixed literal `after`")
+        return count_main(args, service, [], without=without, after=True)
     if ident == GAPS:
         if service in VM_SERVICES:
             sys.exit("id: `gaps` reads cmux-platform's own lines")
         if needles != [GAPS]:
             sys.exit("needles: `gaps` requires the fixed literal `gaps`")
-        return count_main(args, service, [], gaps=True)
+        return count_main(args, service, [], gaps=True, without=without)
     kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
     if service in VM_SERVICES and kind not in (WINDOW, COUNT):
         sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
@@ -2590,7 +3284,7 @@ def main():
     if kind == COUNT:
         if len(needles) > COUNT_NEEDLES_MAX or not all(count_needle_ok(n) for n in needles):
             sys.exit(f"needles: a count takes 1-{COUNT_NEEDLES_MAX} of the reader's own msg literals")
-        return count_main(args, service, needles)
+        return count_main(args, service, needles, without=without)
     if not args.frm:
         sys.exit("logs: --from is required")
     start = datetime.datetime.strptime(args.frm, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)

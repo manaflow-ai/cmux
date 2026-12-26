@@ -83,7 +83,7 @@ import Testing
 
     /// A wheel or trackpad scroll over the strip.
     private func wheel(_ strip: TabStripView, dy: Int32 = 0, dx: Int32 = 0, units: CGScrollEventUnit) throws {
-        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0))
+        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)?.withoutHeldKeys())
         strip.scrollWheel(with: try #require(NSEvent(cgEvent: cg)))
     }
 

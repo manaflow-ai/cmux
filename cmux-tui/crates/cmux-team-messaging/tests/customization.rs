@@ -2,7 +2,7 @@
 //! wins over the team's, and `Open in cmux` resolves every Slack root and reply to one forum thread
 //! without importing cmux's own echo.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
