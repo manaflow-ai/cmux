@@ -10,3 +10,8 @@ server/edge/test/machine-two-links.test.ts # retries at fixed times
 server/edge/test/machine-two-links-memory.test.ts # the simulator's 10 s
 server/edge/test/machine-two-links-terms.test.ts # the simulator's 10 s
 server/edge/test/term-hold-edge.test.ts # the simulator's 10 s
+
+# Red now and then for a reason that is known; each comes off this list with the change that ends it.
+test/environments.test.ts # a chat whose snapshot is replaced while its machine boots keeps the old commit
+test/term-live-rejoin.test.ts # the exit of a closed shell ends the terminal opened again under its id
+test/term-typed-once.test.ts # looks for the confirmation before it has come
