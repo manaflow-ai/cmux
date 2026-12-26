@@ -537,7 +537,7 @@ export function modelRoute(): ModelRouteFeature {
         if (other && other !== token) res = await send(other);
       }
       const body = (await res.json().catch(() => null)) as unknown;
-      if (path === "/retention" && res.status === 404) return { status: res.status, body };
+      if (res.status === 401 || (path === "/retention" && res.status === 404)) return { status: res.status, body };
       if (res.status >= 500 || body === null) return { reason: "upstream" };
       return { status: res.status, body };
     } catch {
@@ -547,12 +547,13 @@ export function modelRoute(): ModelRouteFeature {
 
   // Only a complete catalog and retention read can name a legacy chat's default. A balance does not
   // authorize a prepaid call, even when every model can run on credits and no free route is available.
-  type Catalog = { model?: string; offered?: ReadonlySet<string>; freeMode?: "free" | "free_zdr"; paidPlan?: boolean };
+  type Catalog = { model?: string; offered?: ReadonlySet<string>; freeMode?: "free" | "free_zdr"; paidPlan?: boolean; signedOut?: boolean };
   const defaults = new Map<string, Catalog & { at: number }>();
   const reading = new Map<string, Promise<InferenceStatus>>();
   const readInference = async (req: Request | null, userId: string | null | undefined): Promise<InferenceStatus> => {
     const [inc, ret] = await Promise.all([router(req, userId, "/included"), router(req, userId, "/retention")]);
     if ("reason" in inc) return { state: "unavailable", reason: inc.reason };
+    if (inc.status === 401 || ("reason" in ret ? ret.reason === "signed_out" : ret.status === 401)) return { state: "unavailable", reason: "signed_out" };
     const unavailable = { state: "unavailable", reason: "upstream" } as const;
     if (inc.status !== 200) return unavailable;
     const included = inc.body as Exclude<IncludedModels, { state: "unavailable" }>;
@@ -607,7 +608,8 @@ export function modelRoute(): ModelRouteFeature {
     // A cached free choice can only restrict the call. Reconfirm an unscoped paid choice each
     // time so a downgrade cannot turn it into implicit credit spend on a Free account.
     if (known?.freeMode && Date.now() - known.at < 300_000) return known;
-    await refreshInference(null, userId);
+    const status = await refreshInference(null, userId);
+    if (status.state === "unavailable" && status.reason === "signed_out") return { signedOut: true };
     return defaults.get(userId) ?? {};
   };
 
@@ -834,6 +836,12 @@ export function modelRoute(): ModelRouteFeature {
       // Today's preference cannot tell us whether an older chat contains ZDR turns.
       // Never send its history on a shared route. A free trial can only narrow its use.
       if (source === "included" && api.method === "POST" && !thread?.inferenceMode) {
+        // The catalog can be the first request to discover a revoked sign-in. Give the chat
+        // the same sign-in card as a refused model call, without sending the prompt upstream.
+        if (inc?.signedOut) {
+          if (api.metered && thread) failSignedOut(thread, r.cred.secret ? "token_refused" : "vouch_refused");
+          return routeError(family, 401, "authentication_error", SIGNED_OUT);
+        }
         if (inc?.freeMode === "free") return routeError(family, 400, "invalid_request_error", NEW_INFERENCE_CHAT);
         if (!inc?.freeMode && !inc?.paidPlan)
           return routeError(family, 503, "api_error", "The included model route could not be confirmed. Try again.");

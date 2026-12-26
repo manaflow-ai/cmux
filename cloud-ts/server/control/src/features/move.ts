@@ -43,6 +43,7 @@ const fail = (status: number, code: string, message: string, details?: Record<st
 
 const NO_ANSWER = "Your Cloud machine did not answer. This chat stays on your computer. Try again in a moment.";
 const NOT_STARTED = "This chat could not start on your Cloud machine. It stays on your computer.";
+const PINNED = "Moving this chat would lose its privacy or billing settings. Start a new chat at the destination instead.";
 
 type Row = {
   id: string;
@@ -139,6 +140,13 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   };
 
   const userTurns = (threadId: string) => ctx.control.events(threadId).filter((e) => e.ev.t === "user").length;
+
+  // MoveManifest v1 cannot carry a route restriction. An existing chat can acquire one
+  // on its first included turn, after registration, a checkpoint or even a previous export.
+  const pinned = (chat: Row) => !!chat.thread_id && ctx.control.getThread(chat.thread_id)?.inferenceMode !== undefined;
+  function requireMovable(chat: Row) {
+    if (pinned(chat)) throw new Refused("inference_mode", PINNED, undefined, 409);
+  }
 
   // ---------- blobs and transfers ----------
 
@@ -282,6 +290,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   }
 
   async function activate(chat: Row, manifest: MoveManifest, req: Omit<ToCloudRequest, "manifest">, principal: Principal | null): Promise<ThreadInfo> {
+    requireMovable(chat); // AutoCloud can also activate a checkpoint without a new client request.
     let t = threadOf(chat);
     let pipelined = false;
     if (!t) {
@@ -317,8 +326,10 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
     } else {
       const machineId = await machineFor(t, req.size, chat);
+      requireMovable(chat);
       const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id) };
       const r = await ctx.requestMachine<MachineRestoreResponse>(machineId, MOVE_NS, "restore", body, startTimeoutMs);
+      requireMovable(chat);
       ctx.control.updateThread(t.id, { cwd: r.cwd, status: "starting" });
       const started = waitStarted(t.id);
       ctx.sendToMachine(machineId, { op: "session.start", sessionId: t.sessionId, agent: t.agent, model: req.model ?? t.model ?? undefined, cwd: r.cwd });
@@ -357,6 +368,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   function decide(chat: Row, now = Date.now()): MoveAction {
     const a = (action: MoveAction["action"], reason: string): MoveAction => ({ chatId: chat.id, threadId: chat.thread_id, action, reason });
     if (busy.has(chat.id)) return a("none", "a move is running");
+    if (pinned(chat)) return a("none", PINNED);
     const p = presence(chat, now);
     if (chat.place === "cloud") {
       if (chat.policy === "cloud") return a("none", "kept in Cloud");
@@ -405,6 +417,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           local_cwd: b.localCwd ?? null, host_id: b.hostId ?? null, checkpoint: null, working: 0, updated_at: 0,
         }; // prettier-ignore
       } else {
+        if (b.policy && b.policy !== r.policy) requireMovable(r);
         if (b.title) r.title = b.title;
         if (b.policy) r.policy = b.policy;
         if (b.localCwd) r.local_cwd = b.localCwd;
@@ -426,6 +439,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       if (!r) return fail(404, "not_found", "no such chat");
       const b = (await req.json().catch(() => ({}))) as { policy?: MovePolicy };
       if (b.policy !== "here" && b.policy !== "auto" && b.policy !== "cloud") return fail(400, "bad_request", "policy is here, auto or cloud");
+      if (b.policy !== r.policy) requireMovable(r);
       r.policy = b.policy;
       save(r);
       const action = decide(r);
@@ -435,6 +449,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
     "POST /v1/move/chats/:id/haves": async (req, rc) => {
       const r = owned(req.params.id!, rc);
       if (!r) return fail(404, "not_found", "no such chat");
+      requireMovable(r);
       const t = r.thread_id ? ctx.control.getThread(r.thread_id) : undefined;
       const m = t?.machineId ? ctx.control.getMachine(t.machineId) : undefined;
       if (!t || !m || m.state === "deleted" || m.state === "error") return json({ haves: [] });
@@ -451,6 +466,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       if (r.place === "cloud") return fail(409, "in_cloud", "the chat already runs in Cloud");
       const b = (await req.json().catch(() => ({}))) as ReadyRequest;
       if (b.agent !== r.agent) return fail(400, "bad_request", "the readiness harness does not match the chat");
+      requireMovable(r);
       try {
         let machineId: string;
         const t = threadOf(r);
@@ -497,6 +513,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       if (!r) return fail(404, "not_found", "no such chat");
       const { manifest, ...opts } = (await req.json().catch(() => ({}))) as ToCloudRequest;
       if (r.place === "cloud") return fail(409, "in_cloud", "the chat already runs in Cloud");
+      requireMovable(r);
       const bad = checkManifest(manifest);
       if (bad) return fail(400, "bad_manifest", bad);
       if (manifest.agentSessionId !== r.agent_session_id || manifest.agent !== r.agent) return fail(400, "bad_manifest", "the copy is of another chat");
@@ -517,7 +534,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message, refusalFields(e).details);
+        return fail(code === "moving" || code === "inference_mode" ? 409 : 502, code ?? "restore_failed", (e as Error).message, refusalFields(e).details);
       }
     },
     "POST /v1/move/chats/:id/back/begin": async (req, rc) => {
@@ -526,6 +543,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       const b = (await req.json().catch(() => ({}))) as BackBeginRequest;
       const t = r.thread_id ? ctx.control.getThread(r.thread_id) : undefined;
       if (r.place !== "cloud" || !t?.machineId) return fail(409, "not_in_cloud", "the chat does not run in Cloud");
+      requireMovable(r);
       try {
         return await exclusive(r, async () => {
           if (t.status === "working" || t.status === "starting") {
@@ -533,6 +551,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
             ctx.control.cancel(t.id);
             for (let i = 0; i < 200 && t.status === "working"; i++) await sleep(50);
             if (t.status === "working") return fail(409, "busy", "the turn did not stop");
+            requireMovable(r);
           }
           const guard = userTurns(t.id);
           const existing = storedTransfer(r.id, "down", guard);
@@ -540,9 +559,11 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
             return json({ transferId: existing.id, manifest: JSON.parse(existing.manifest) as MoveManifest, chat: toChat(r) } satisfies BackBeginResponse);
           }
           const machineId = await machineFor(t, undefined, r);
+          requireMovable(r);
           const out = await ctx.requestMachine<MachineExportResponse>(
             machineId, MOVE_NS, "export", { chatId: r.id, sessionId: t.sessionId, haves: (b.haves ?? []).slice(0, 64) }, startTimeoutMs,
           ); // prettier-ignore
+          requireMovable(r);
           const bad = checkManifest(out.manifest);
           if (bad) return fail(502, "export_failed", bad);
           const transferId = storeTransfer(r, "down", out.manifest, null, guard);
@@ -550,7 +571,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "export_failed", (e as Error).message, refusalFields(e).details);
+        return fail(code === "moving" || code === "inference_mode" ? 409 : 502, code ?? "export_failed", (e as Error).message, refusalFields(e).details);
       }
     },
     "POST /v1/move/chats/:id/back/commit": async (req, rc) => {
@@ -562,6 +583,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       if (tr?.chat_id === r.id && tr.direction === "down" && tr.state === "applied" && r.place === "local") return json({ chat: toChat(r) });
       if (!tr || tr.chat_id !== r.id || tr.direction !== "down" || tr.state !== "stored" || !t) return fail(409, "no_transfer", "no such copy to finish");
       if (r.place !== "cloud") return fail(409, "not_in_cloud", "the chat does not run in Cloud");
+      requireMovable(r);
       // The copy must still be the chat's latest state: a prompt sent after it was made voids it.
       if (t.status === "working" || userTurns(t.id) !== tr.guard) {
         ctx.sql.run("UPDATE move_transfers SET state = 'aborted' WHERE id = ?", tr.id);
@@ -569,6 +591,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       }
       if (t.machineId && ctx.control.isLinked(t.machineId))
         await ctx.requestMachine(t.machineId, MOVE_NS, "release", { chatId: r.id, sessionId: t.sessionId }, 15_000).catch(() => {});
+      requireMovable(r);
       ctx.sql.run("UPDATE move_transfers SET state = 'applied' WHERE id = ?", tr.id);
       r.place = "local";
       r.epoch++;
@@ -598,6 +621,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       for (const c of b.chats ?? []) {
         const r = find(c.id);
         if (!r || r.owner_id !== owner) continue;
+        if (pinned(r)) continue;
         claimed.add(r.id);
         if (r.place === "cloud") {
           // The computer still thinks it runs the chat, but Cloud took it over.
