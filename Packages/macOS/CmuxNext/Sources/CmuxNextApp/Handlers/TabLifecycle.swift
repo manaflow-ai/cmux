@@ -29,11 +29,11 @@ enum TabLifecycle {
         let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudChatFocus.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
         let keep = invocation["keep"]?.boolValue == true ? true : nil
-        let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
+        let opensWorkspace = NewTerminalWorkspaceSetting.opensWorkspace(
             setting: ctx.services.settings?.snapshot.newTerminalOpensWorkspace ?? NewTerminalWorkspaceSetting.fallback,
-            toggled: invocation["toggleWorkspace"]?.boolValue == true
-        )
-        if invocation.origin == .user, opensWorkspace, case let windows = ctx.services.windows,
+            toggled: invocation["toggleWorkspace"]?.boolValue == true, byPerson: invocation.origin == .user,
+            byShortcut: invocation.byShortcut, allowsWorkspace: !invocation.staysInWorkspace)
+        if opensWorkspace, case let windows = ctx.services.windows,
            let windowID = ctx.activeWindow?.state.id {
             let daemon = ctx.services.daemon(for: focused)
             let selected = ctx.services.paneController(for: focused)?.selectedTab
@@ -149,7 +149,7 @@ enum TabLifecycle {
         let kind = WindowRules().newTabKind(facts)?.kind ?? .terminal
         switch kind {
         case .terminal:
-            newTerminal(ctx, invocation, slot: slot)
+            newTerminal(ctx, invocation.stayingInWorkspace(), slot: slot)
         case .browser(let engine):
             var invocation = invocation
             invocation.arguments["cwd"] = nil
