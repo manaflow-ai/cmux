@@ -373,8 +373,8 @@ impl From<Refusal> for TrustRefused {
 /// owner's own Cloud VM are not elsewhere.
 pub(super) fn answered_elsewhere(mux: &Mux, client: u64, vm_kind: &Option<Option<String>>) -> bool {
     !callers_own_cloud_vm(mux, vm_kind)
-        && !super::origin_gate::is_user(mux, client)
-        && !super::origin_gate::is_mobile_host_lane(mux, client)
+        && !crate::server::origin_gate::is_user(mux, client)
+        && !crate::server::origin_gate::is_mobile_host_lane(mux, client)
 }
 
 /// Asks the person at this machine to trust `cwd` (with `peek`, only whether that ask waits):
