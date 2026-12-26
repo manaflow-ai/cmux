@@ -92,7 +92,7 @@ public final class PerfProbes {
                 methods.append(.mainActor(name) { [self] call in .value(try handle(name, call.params)) })
             }
         }
-        return methods
+        return methods.map { $0.leavingSnapshotFresh() } // a probe records or posts events run after its frame: no poll rebuilds the topology
     }
 
     /// `{"on": true, "ttl_s": 600}` turns the probes on until `ttl_s` passes; `{"on": false}` turns them off and stops
