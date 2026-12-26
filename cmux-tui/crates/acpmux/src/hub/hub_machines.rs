@@ -26,6 +26,17 @@ impl Hub {
         }
     }
 
+    /// The machines of [`Self::mesh_book_machines`] no ssh peer of this daemon already names:
+    /// the app's workspace targets (`_acpmux/machine_routes`), where an ssh peer's machine is
+    /// listed by its ssh row, not twice.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn mesh_book_route_machines(&self) -> Vec<(String, String)> {
+        let ssh: std::collections::HashSet<String> = self.peers.load().keys().cloned().collect();
+        let mut machines = self.mesh_book_machines();
+        machines.retain(|(_, host)| !ssh.contains(host));
+        machines
+    }
+
     /// `(name, hub daemonId)` of each saved peer named `name` (any case) whose machine is known
     /// (`Peer::hub_machine_id`).
     pub(crate) fn hub_ids_of_peers_named(&self, name: &str) -> Vec<(String, String)> {

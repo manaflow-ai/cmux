@@ -718,17 +718,6 @@ impl Hub {
         }
     }
 
-    /// The machines of [`Self::mesh_book_machines`] no ssh peer of this daemon already names:
-    /// the app's workspace targets (`_acpmux/machine_routes`), where an ssh peer's machine is
-    /// listed by its ssh row, not twice.
-    #[cfg(feature = "hub-carrier")]
-    pub(crate) fn mesh_book_route_machines(&self) -> Vec<(String, String)> {
-        let ssh: std::collections::HashSet<String> = self.peers.load().keys().cloned().collect();
-        let mut machines = self.mesh_book_machines();
-        machines.retain(|(_, host)| !ssh.contains(host));
-        machines
-    }
-
     /// The role holders on this person's other machines, as the last hub read lists them
     /// (`BookSession::roles`): `{host, sessionId, name, roles}` each, and whether the book was
     /// read, the machines it lists, and why its last read failed. A session there holds its role while this machine
