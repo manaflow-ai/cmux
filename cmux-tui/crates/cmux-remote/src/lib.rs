@@ -6,6 +6,8 @@ pub mod admin;
 pub mod bridge;
 #[cfg(feature = "workspace")]
 pub mod client;
+#[cfg(feature = "workspace")]
+mod client_typed;
 pub mod connection;
 pub mod crypto;
 pub mod daemon;
@@ -32,6 +34,7 @@ mod mux_resume_order;
 pub mod observability;
 mod owner_lock;
 mod per_lane;
+mod person_acts;
 pub mod phase_timing;
 #[cfg(feature = "direct-ws-server")]
 mod port_holder;

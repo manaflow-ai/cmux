@@ -18,7 +18,7 @@
 //! - the link's own socket answers its state, and a wait by the caller's deadline;
 //! - a network change while a heartbeat probe is already blocked shortens that probe;
 //! - every failed redial, a gone session too, is the reason the link reports;
-//! - a redial says whether somebody uses the session, so only that starts a paused machine.
+//! - a redial says whether a person uses the session, so only that starts a paused machine.
 //!
 //! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test redial_budget_e2e`.
 
@@ -1241,14 +1241,21 @@ impl SleepGate for TestGate {
     }
 }
 
+/// What a session sends with nobody there: a resize, a poll, a forwarded port's bytes.
+async fn send_by_itself(client: &ClientConnection) {
+    let payload = Bytes::from_static(b"80x24");
+    client.send(Lane::Interactive, 1, payload, FrameFlags::empty()).await.unwrap();
+}
+
 async fn type_something(client: &ClientConnection) {
+    client.person_acts();
     let payload = Bytes::from_static(b"ls");
     client.send(Lane::Control, 1, payload, FrameFlags::empty()).await.unwrap();
 }
 
-/// A redial tells its source whether somebody uses the session: an idle link that rebuilds
-/// itself does not count, a link that dropped within the look of the last send does, and a
-/// link held quiet through a pause does from the send that ends the hold.
+/// A redial tells its source whether a person uses the session: an idle link that rebuilds
+/// itself does not count, a link that dropped shortly after they typed does, and a link held
+/// quiet through a pause does from what they type then.
 #[tokio::test(start_paused = true)]
 async fn a_redial_says_whether_the_session_is_in_use() {
     let h = harness_with(policy(), true, true).await;
@@ -1283,6 +1290,27 @@ async fn a_redial_says_whether_the_session_is_in_use() {
     type_something(&h.client).await;
     assert!(typed.elapsed() < Duration::from_secs(1), "took {:?}", typed.elapsed());
     assert_eq!(std::mem::take(&mut *lock(&source.redials)), [(lost, true)]);
+}
+
+/// Whatever a session sends by itself never counts, not right before a drop, not since, and not
+/// when it waits for the link: or its paused machine would be started again after every drop.
+#[tokio::test(start_paused = true)]
+async fn what_a_session_sends_by_itself_never_counts_as_use() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.clone().unwrap();
+    h.client.set_sleep_gate(Arc::new(TestGate(Arc::new(AtomicBool::new(false)))));
+    for _ in 0..3 {
+        for _ in 0..30 {
+            send_by_itself(&h.client).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        h.group.cut_all();
+        send_by_itself(&h.client).await;
+        let within = Instant::now() + Duration::from_secs(5);
+        h.client.await_ready(within).await.unwrap();
+    }
+    let redials = std::mem::take(&mut *lock(&source.redials));
+    assert!(redials.len() >= 3 && redials.iter().all(|(_, in_use)| !in_use), "{redials:?}");
 }
 
 /// A link that lost its network while idle keeps redialing; what is typed meanwhile makes the

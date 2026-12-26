@@ -44,16 +44,24 @@ pub struct MachinePipeDialer {
     socket: PathBuf,
     machine: String,
     stagger: Duration,
-    /// The next dial serves a person's act ([`Dialer::in_use`]): the first does, the command that
-    /// made this dialer. Kept until a dial opens.
+    /// The next dial serves a person's act ([`Self::for_act`], [`Dialer::in_use`]). Kept until a
+    /// dial opens.
     in_use: Arc<AtomicBool>,
 }
 
 impl MachinePipeDialer {
     /// `machine`: an acpmux peer name or the machine's node key (`wgPublicKey`).
     pub fn new(socket: PathBuf, machine: String) -> Self {
-        let in_use = Arc::new(AtomicBool::new(true));
+        let in_use = Arc::default();
         Self { socket, machine, stagger: PIPE_STAGGER, in_use }
+    }
+
+    /// The first dial serves a person's act, the command they gave: a machine cmux paused is
+    /// started for it, once. What a program does by itself (the app's own links, a poll beside a
+    /// chat) leaves this out and starts nothing, and so does every redial.
+    pub fn for_act(self) -> Self {
+        self.in_use();
+        self
     }
 
     #[cfg(test)]
@@ -115,6 +123,13 @@ fn loopback_host(host: &str) -> bool {
         || bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// Whether a person sits at this process: it has a controlling terminal. ssh runs a ProxyCommand
+/// the same way for a login somebody types and for one the app or a daemon opens again and again;
+/// only the first has one.
+pub fn at_a_terminal() -> bool {
+    cfg!(unix) && std::fs::File::open("/dev/tty").is_ok()
+}
+
 /// The pipe request line for `machine`'s daemon on `port`. `in_use`: a person's act asks, so a
 /// machine cmux paused is started for it; without, nothing is started.
 pub fn machine_pipe_request(machine: &str, port: u16, in_use: bool) -> String {
@@ -129,11 +144,15 @@ pub fn machine_pipe_request(machine: &str, port: u16, in_use: bool) -> String {
 }
 
 /// The request line for a pipe `machine`'s acpmux holds across this machine's acpmux
-/// restarting (RFD 0127 cut 4, [`MachinePipeDialer::hold`]).
-pub fn machine_pipe_resume_request(machine: &str, port: u16) -> String {
+/// restarting (RFD 0127 cut 4, [`MachinePipeDialer::hold`]). `in_use`: as in
+/// [`machine_pipe_request`].
+pub fn machine_pipe_resume_request(machine: &str, port: u16, in_use: bool) -> String {
+    let mut params = json!({"machine": machine, "port": port, "resume": true});
+    if in_use {
+        params["use"] = true.into();
+    }
     let request = json!({
-        "jsonrpc": "2.0", "id": 1, "method": MACHINE_PIPE_METHOD,
-        "params": {"machine": machine, "port": port, "resume": true},
+        "jsonrpc": "2.0", "id": 1, "method": MACHINE_PIPE_METHOD, "params": params,
     });
     format!("{request}\n")
 }

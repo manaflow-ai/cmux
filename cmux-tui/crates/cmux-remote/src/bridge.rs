@@ -426,6 +426,9 @@ where
                 if mux_line_payload_len(&line) > MAX_MUX_LINE_BYTES.saturating_sub(1) {
                     return Err(BridgeError::MuxLineTooLarge(line.len()));
                 }
+                if crate::person_acts::is_act(&line) {
+                    remote.person_acts();
+                }
                 if mux_input_v1 && let Some(input) = crate::mux_input::encode_local_line(&line)? {
                     remote.send_on(cmux_remote_protocol::Lane::Interactive, input).await?;
                 } else {

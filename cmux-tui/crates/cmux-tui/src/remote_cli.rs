@@ -69,11 +69,13 @@ mod spill;
 mod spill_cloud;
 mod ssh_bench;
 mod ssh_carrier;
+mod start;
 use daemon_lifecycle::*;
 use enroll::*;
 use exec_cp::{ExitWith, run_cp, run_exec};
 use remote_link_mux::{mux_owner_args, socket_for};
 use self_install::*;
+use start::start_connected;
 
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const WIREGUARD_HUB_START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -306,6 +308,9 @@ struct ConnectFlags {
     /// `--via-machine M`: dial the route, a loopback daemon on machine M, through this
     /// machine's acpmux and its hub carrier (`MachinePipeDialer`).
     via_machine: Option<String>,
+    /// Goes on by itself with nobody there ([`Self::unless_at_a_terminal`]), so it starts no
+    /// machine cmux paused; [`Self::exit_with_parent`], a program's own child, is the same.
+    by_itself: bool,
     /// Dial `ws`/`wss` routes with carrier authentication: no enrollment, no
     /// invitation. Only a daemon serving a trusted-network listener accepts it.
     carrier: bool,
@@ -783,30 +788,6 @@ struct ConnectedRuntime {
 /// Starts the connection `connect`, `exec`, `cp` and the rest share. A far machine's refusal no
 /// redial cures (`--via-machine`'s `consent_required`, ...) ends it at once with what to do;
 /// with `--json` it is also one stdout line, `{"event":"refused","reason","error","machine"}`.
-fn start_connected(flags: ConnectFlags) -> anyhow::Result<ConnectedRuntime> {
-    let json = flags.json;
-    let machine = flags.via_machine.clone();
-    start_connected_inner(flags).map_err(|error| {
-        let Some(refusal) = crate::remote_runtime::startup_refusal(&error) else {
-            return error;
-        };
-        let said = catalog().remote_client.machine_refused(&refusal.reason, &refusal.message);
-        if json {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "event": "refused",
-                    "reason": refusal.reason,
-                    "error": said,
-                    "machine": machine,
-                })
-            );
-            let _ = io::stdout().flush();
-        }
-        anyhow!(said)
-    })
-}
-
 fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRuntime> {
     let startup_started = Instant::now();
     cmux_remote::phase_timing::mark("start");
@@ -872,7 +853,9 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
                 Some(machine) => {
                     let socket = crate::acp::daemon_socket_path()
                         .ok_or_else(|| anyhow!(catalog().remote_client.acpmux_socket_unknown))?;
-                    Some(Arc::new(MachinePipeDialer::new(socket, machine)))
+                    let dialer = MachinePipeDialer::new(socket, machine);
+                    let by_itself = flags.by_itself || flags.exit_with_parent;
+                    Some(Arc::new(if by_itself { dialer } else { dialer.for_act() }))
                 }
                 None => None,
             },
@@ -1300,7 +1283,7 @@ fn reachable_unix_route(_: &Url) -> bool {
 }
 
 fn run_forward(args: &[String]) -> anyhow::Result<()> {
-    let flags = parse_connect_flags(args)?;
+    let flags = parse_connect_flags(args)?.unless_at_a_terminal();
     let owner = flags.exit_with_parent.then(current_parent_process_id);
     let workspace_root = flags
         .forward_workspace
@@ -1406,7 +1389,7 @@ enum RpcInputEvent {
 
 fn run_browser_proxy(args: &[String]) -> anyhow::Result<()> {
     let parsed = parse_browser_proxy_args(args)?;
-    let flags = parse_connect_flags(&parsed.connect)?;
+    let flags = parse_connect_flags(&parsed.connect)?.unless_at_a_terminal();
     let connected = start_connected(flags)?;
     let runtime = tokio_runtime()?;
     let result = runtime.block_on(serve_browser_proxy(&connected.runtime, parsed));

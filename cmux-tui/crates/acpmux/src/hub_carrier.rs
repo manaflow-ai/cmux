@@ -1304,36 +1304,6 @@ fn random_16() -> Result<[u8; 16], String> {
     Ok(bytes)
 }
 
-/// The platform's tickets, by this machine's `cmm_` credential, through the mesh hub's client.
-pub(crate) struct PlatformTickets {
-    hub: crate::mesh_http::HttpHub,
-    /// The hub's scheme, host and port (`MeshRelayConfig::shown`), for the log.
-    shown: String,
-}
-
-#[async_trait]
-impl Tickets for PlatformTickets {
-    async fn register(&self) -> Result<CarrierAnswer, String> {
-        self.hub.carrier(None).await
-    }
-
-    async fn connect(&self, peer: &str) -> Result<CarrierAnswer, String> {
-        self.hub.carrier(Some(peer)).await
-    }
-
-    async fn connect_in_use(&self, peer: &str) -> Result<(CarrierAnswer, bool), String> {
-        self.hub.carrier_in_use(peer).await
-    }
-
-    async fn connects(&self) -> Result<Option<Vec<CarrierAnswer>>, String> {
-        self.hub.carrier_connects().await
-    }
-
-    fn shown(&self) -> String {
-        self.shown.clone()
-    }
-}
-
 /// How often a carrier on its own key lock asks whether a cmux link now serves this home's node
 /// key (the transport's handoff asks as often, `daemon.rs` `LINK_HANDOFF_EVERY`).
 const LINK_HANDOFF_EVERY: Duration = Duration::from_secs(2);
@@ -1746,10 +1716,13 @@ mod serve_reason;
 #[path = "hub_carrier_serving.rs"]
 mod serving;
 
+#[path = "hub_carrier_platform.rs"]
+mod platform;
 #[path = "hub_carrier_tickets.rs"]
 pub mod tickets;
 #[path = "hub_carrier_wake.rs"]
 mod wake;
+pub(crate) use platform::PlatformTickets;
 
 #[path = "hub_carrier_mux.rs"]
 pub(crate) mod mux;

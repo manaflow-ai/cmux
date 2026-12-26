@@ -63,12 +63,12 @@ fn only_a_terminal_reason_ends_the_dial() {
 /// Answers the socket and how many pipes were asked for.
 fn fake_acpmux(
     plan: fn(usize) -> (Duration, Option<&'static str>),
-) -> (tempfile::TempDir, PathBuf, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+) -> (tempfile::TempDir, PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
     let count = asked.clone();
     tokio::spawn(async move {
         loop {
@@ -212,7 +212,7 @@ async fn the_dial_returns_the_connection_after_the_reply_line() {
     assert_eq!(&echo, b"ping");
     let request: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
     assert_eq!(request["method"], MACHINE_PIPE_METHOD);
-    assert_eq!(request["params"], json!({"machine": "mac", "port": 7781, "use": true}));
+    assert_eq!(request["params"], json!({"machine": "mac", "port": 7781}));
     assert!(dialer.dial("10.0.0.1", 7781).await.is_err());
 }
 
@@ -236,7 +236,7 @@ async fn a_pipe_says_whether_a_person_asked_for_it() {
             stream.write_all(format!("{OPENED}\n").as_bytes()).await.unwrap();
         }
     });
-    let dialer = MachinePipeDialer::new(socket, "mac".into());
+    let dialer = MachinePipeDialer::new(socket, "mac".into()).for_act();
     let plain = json!({"machine": "mac", "port": 7781});
     let used = json!({"machine": "mac", "port": 7781, "use": true});
     dialer.dial("127.0.0.1", 7781).await.unwrap();
@@ -248,4 +248,36 @@ async fn a_pipe_says_whether_a_person_asked_for_it() {
     dialer.in_use();
     dialer.dial("127.0.0.1", 7781).await.unwrap();
     assert_eq!(asked.recv().await.unwrap(), used, "something was typed");
+}
+
+/// ssh's ProxyCommand at a terminal: its first pipe is the person's, a pipe that resumes it after
+/// a break is not.
+#[tokio::test]
+async fn a_held_pipe_starts_a_paused_machine_once() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let (asked_tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        // Each pipe opens and breaks at once, as when acpmux restarts.
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut line = Vec::new();
+            while !line.ends_with(b"\n") {
+                line.push(stream.read_u8().await.unwrap());
+            }
+            let request: Value = serde_json::from_slice(&line).unwrap();
+            let _ = asked_tx.send(request["params"].clone());
+            let _ = stream.write_all(format!("{OPENED}\n").as_bytes()).await;
+        }
+    });
+    let (local, _ssh) = tokio::io::duplex(64);
+    let dialer = MachinePipeDialer::new(socket, "mac".into()).for_act();
+    let held = tokio::spawn(async move {
+        dialer.hold_within(22, local, Duration::from_secs(5)).await.map(|_| ())
+    });
+    let resumes = json!({"machine": "mac", "port": 22, "resume": true});
+    let used = json!({"machine": "mac", "port": 22, "resume": true, "use": true});
+    assert_eq!(asked.recv().await.unwrap(), used, "the ssh somebody typed");
+    assert_eq!(asked.recv().await.unwrap(), resumes, "the pipe asked for again");
+    held.abort();
 }

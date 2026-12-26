@@ -4,6 +4,7 @@
 //! carrier's circuit dropped), the pipe is asked for again and goes on where it stopped, with no
 //! byte lost or doubled. ssh's ProxyCommand runs this, so an ssh session outlives acpmux.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -38,8 +39,11 @@ impl MachinePipeDialer {
     where
         L: AsyncRead + AsyncWrite + Send + Unpin,
     {
-        let request = machine_pipe_resume_request(&self.machine, port);
-        let first = match self.open_pipe_with(request.clone()).await {
+        let in_use = self.in_use.load(Ordering::Acquire);
+        let asked = machine_pipe_resume_request(&self.machine, port, in_use);
+        // Only the first pipe is the person's: one that resumes it starts nothing.
+        let request = machine_pipe_resume_request(&self.machine, port, false);
+        let first = match self.open_pipe_with(asked).await {
             Ok(first) => first,
             Err(error) if error.refusal().is_some_and(|r| r.reason == NO_HELD_PIPES) => {
                 let mut pipe = self.open_pipe(port).await?;

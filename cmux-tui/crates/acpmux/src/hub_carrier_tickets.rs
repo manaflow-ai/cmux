@@ -72,8 +72,9 @@ struct Slot {
     refused: Option<(String, Instant)>,
     /// The hold the next refusal gets (zero: none yet).
     hold: Duration,
-    /// When a person's act last asked, and whether the machine was starting ([`TicketCache::in_use`]).
-    used: Option<(Instant, bool)>,
+    /// When a person's act last asked, and what it heard: whether the machine is starting, or the
+    /// refusal ([`TicketCache::in_use`]).
+    used: Option<(Instant, Result<bool, String>)>,
 }
 
 impl Slot {
@@ -212,15 +213,16 @@ impl TicketCache {
     pub async fn in_use(&self, peer: &str) -> Result<bool, String> {
         let slot = self.slot(peer);
         let mut held = slot.lock().await;
-        if let Some((_, starting)) = held.used.filter(|(at, _)| at.elapsed() < WAKE_AGAIN) {
-            return Ok(starting);
+        if let Some((_, heard)) = held.used.as_ref().filter(|(at, _)| at.elapsed() < WAKE_AGAIN) {
+            return heard.clone();
         }
-        held.used = Some((Instant::now(), false));
         self.count(|s| s.asks += 1);
-        let (answer, starting) = self.inner.connect_in_use(peer).await?;
-        held.keep(Kept::new(answer, now_unix()));
-        held.used = Some((Instant::now(), starting));
-        Ok(starting)
+        let heard = self.inner.connect_in_use(peer).await.map(|(answer, starting)| {
+            held.keep(Kept::new(answer, now_unix()));
+            starting
+        });
+        held.used = Some((Instant::now(), heard.clone()));
+        heard
     }
 
     async fn ask(&self, peer: &str, held: &mut Slot) -> Result<CarrierAnswer, String> {

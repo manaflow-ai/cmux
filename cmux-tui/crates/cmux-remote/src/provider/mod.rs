@@ -53,7 +53,7 @@ pub use iroh_config::{
 };
 #[cfg(unix)]
 pub use machine_pipe::{
-    MACHINE_PIPE_METHOD, MachinePipeDialer, TERMINAL_REFUSALS, machine_pipe_reply,
+    MACHINE_PIPE_METHOD, MachinePipeDialer, TERMINAL_REFUSALS, at_a_terminal, machine_pipe_reply,
     machine_pipe_request,
 };
 pub use relay::{

@@ -35,8 +35,11 @@ const PROCESS_TIMEOUT_MS: u64 = 30_000;
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Route options that keep a dead owner from holding a call: `cmux remote
 /// rpc` otherwise waits 90s to connect and reconnects forever. Given before
-/// `ownerArgs`, so the user's own values win.
-const CONNECT_ARGS: [&str; 4] = [
+/// `ownerArgs`, so the user's own values win. `--exit-with-parent` says that a
+/// program runs this one: it ends with this process, and an owner that cmux
+/// paused is not started for a search (the local index answers).
+const CONNECT_ARGS: [&str; 5] = [
+    "--exit-with-parent",
     "--connect-timeout-seconds",
     "15",
     "--reconnect-attempts",
@@ -595,9 +598,11 @@ mod tests {
     }
 
     /// Python stands in for `cmux remote rpc`: the owner's server is an echo
-    /// that answers the JSON-RPC line on stdin with its method.
+    /// that answers the JSON-RPC line on stdin with its method. It answers only a caller that says a
+    /// program runs it: `rpc` without that starts an owner cmux paused, for a mere search.
     const FAKE_CMUX: &str = r#"#!/usr/bin/env python3
 import base64, json, sys
+assert "--exit-with-parent" in sys.argv, sys.argv
 out = {}
 for line in sys.stdin:
     r = json.loads(line)

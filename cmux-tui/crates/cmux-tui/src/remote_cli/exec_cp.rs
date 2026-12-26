@@ -500,33 +500,6 @@ const STDIN_WRITES_IN_FLIGHT: usize = 16;
 /// A write's acknowledgement: true when the daemon accepted it.
 type StdinAck<'a> = std::pin::Pin<Box<dyn Future<Output = bool> + 'a>>;
 
-/// Sends local stdin to the process in order, with up to
-/// STDIN_WRITES_IN_FLIGHT writes unacknowledged, and EOF at local EOF. It runs
-/// beside the output loop so a command blocked on a full stdout can never
-/// stall its own input. A write the daemon refuses (the command closed stdin
-/// or exited) stops forwarding.
-///
-/// On a PTY, EOF is the daemon's one Control-D, which ends input only at the
-/// start of a line: after an unterminated line it just hands that line to
-/// the reader. So when the last byte sent was not a newline, an extra
-/// Control-D goes first to release the line (`printf foo | ... --tty -- cat`).
-async fn forward_stdin(client: &WorkspaceClient, process: ProcessId, tty: bool) {
-    let Ok(input) = spawn_stdin_reader() else { return };
-    forward_stdin_chunks(input, tty, STDIN_WRITES_IN_FLIGHT, |write_id, data, eof| {
-        let request = WorkspaceRequest::WriteProcess {
-            process,
-            write_id,
-            data: ByteString::from_bytes(&data),
-            eof,
-        };
-        Box::pin(async move {
-            let pending = client.begin_request(request).await.ok()?;
-            Some(Box::pin(async move { pending.receive().await.is_ok() }) as StdinAck<'_>)
-        })
-    })
-    .await;
-}
-
 /// The order and window of [`forward_stdin`]: `send` starts write `write_id`
 /// (None when it could not be sent) and returns its acknowledgement. Returns
 /// once EOF is acknowledged or a write fails.
@@ -1082,6 +1055,10 @@ async fn upload_parts(
     }
     Ok(index)
 }
+
+#[path = "exec_stdin.rs"]
+mod exec_stdin;
+use exec_stdin::forward_stdin;
 
 #[cfg(test)]
 #[path = "exec_cp_stdin_tests.rs"]

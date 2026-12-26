@@ -62,6 +62,8 @@ pub trait SessionEndpoint: Send + Sync {
     async fn receive_frame(&self) -> Result<Option<ReceivedFrame>, ServiceError>;
     fn subscribe_generation(&self) -> watch::Receiver<u64>;
     async fn close_session(&self) -> Result<(), ServiceError>;
+    /// A person acts on this session now ([`ClientConnection::person_acts`]).
+    fn person_acts(&self) {}
     /// True while the endpoint redials a carrier it lost: a send waits for the
     /// resume, which is not a wedged peer. A terminal RESET held up by it is
     /// not escalated to [`Self::close_session`]: that close would end the very
@@ -93,6 +95,10 @@ impl SessionEndpoint for ClientConnection {
 
     fn subscribe_generation(&self) -> watch::Receiver<u64> {
         ClientConnection::subscribe_generation(self)
+    }
+
+    fn person_acts(&self) {
+        ClientConnection::person_acts(self);
     }
 
     async fn close_session(&self) -> Result<(), ServiceError> {
@@ -402,6 +408,11 @@ impl fmt::Debug for ServiceMultiplexer {
 }
 
 impl ServiceMultiplexer {
+    /// A person acts on this session now ([`SessionEndpoint::person_acts`]).
+    pub fn person_acts(&self) {
+        self.endpoint.person_acts();
+    }
+
     pub fn new(endpoint: Arc<dyn SessionEndpoint>, role: EndpointRole) -> Arc<Self> {
         Self::new_with_incoming_budget(endpoint, role, MAX_BUFFERED_STREAM_BYTES)
     }
@@ -723,6 +734,11 @@ impl ServiceStream {
 
     pub async fn send(&self, payload: Bytes) -> Result<(), ServiceError> {
         self.send_on(self.default_lane, payload).await
+    }
+
+    /// What is sent next on this stream is a person's act ([`SessionEndpoint::person_acts`]).
+    pub fn person_acts(&self) {
+        self.endpoint.person_acts();
     }
 
     pub async fn send_on(&self, lane: Lane, payload: Bytes) -> Result<(), ServiceError> {

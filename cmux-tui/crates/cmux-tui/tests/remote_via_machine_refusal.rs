@@ -11,8 +11,10 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -28,6 +30,9 @@ const CONSENT_REFUSED: &str = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,
 
 /// A failure a redial can cure: the relay or the far slot is not there yet.
 const RELAY_DOWN: &str = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"relay connect failed: the relay did not answer","data":{"reason":"machine.unreachable"}}}"#;
+
+/// No daemon of the far machine is at the relay: it is off, or it sleeps.
+const NOT_SERVING: &str = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"that machine's hub carrier is off","data":{"reason":"carrier.not_serving"}}}"#;
 
 /// Bounds the wait for a command that should have ended; a passing run never waits this long.
 const HANG_GUARD: Duration = Duration::from_secs(20);
@@ -96,6 +101,25 @@ impl Scratch {
             }
         });
         (socket, dials)
+    }
+
+    /// The same, answering a refusal no redial cures, and handing out each pipe request.
+    fn recording_acpmux(&self) -> (PathBuf, mpsc::Receiver<String>) {
+        let socket = self.path("acpmux.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (asked, requests) = mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                let mut reader = BufReader::new(stream);
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                let _ = reader.into_inner().write_all(format!("{CONSENT_REFUSED}\n").as_bytes());
+                if asked.send(request).is_err() {
+                    return;
+                }
+            }
+        });
+        (socket, requests)
     }
 
     /// `cmux-tui remote ARGS --state-dir S --via-machine mac --invite-file F TAIL`: the connect
@@ -279,4 +303,115 @@ fn a_stalled_first_dial_says_it_is_still_connecting() {
     let _ = child.kill();
     let _ = child.wait();
     assert!(found, "no `still connecting` line within 7 s; stderr: {seen:?}");
+}
+
+/// Which commands start a machine that cmux paused: every one somebody gives by hand, and the same
+/// command run by a program (`--exit-with-parent`: the app's links, the memory search) does not.
+#[test]
+fn a_command_given_by_hand_starts_a_paused_machine_and_a_programs_own_does_not() {
+    let request = r#"{"method":"workspace.list"}"#;
+    let cases: [(&str, &[&str], &[&str]); 6] = [
+        ("exec", &["exec", ROUTE], &["--", "true"]),
+        ("cp", &["cp", ROUTE, "remote:/etc/hostname", "/tmp/never-written"], &[]),
+        ("connect", &["connect", ROUTE], &[]),
+        ("connect --headless", &["connect", ROUTE, "--headless"], &[]),
+        ("rpc", &["rpc", ROUTE], &[]),
+        ("rpc --request", &["rpc", ROUTE, "--request", request], &[]),
+    ];
+    for (name, args, tail) in cases {
+        assert!(asks_for_a_start(name, args, tail, None), "{name} by hand");
+        let own = [args, &["--exit-with-parent"]].concat();
+        assert!(!asks_for_a_start(name, &own, tail, None), "{name} by a program");
+    }
+}
+
+/// What goes on by itself once it runs starts the machine only where a person sits: a port left
+/// forwarded by a service, and ssh's ProxyCommand, which a program opens again and again the same
+/// way as a login somebody types. Without a terminal it says why, and which command starts it.
+#[test]
+fn what_goes_on_by_itself_starts_a_paused_machine_only_at_a_terminal() {
+    let forward = ["forward", ROUTE, "--workspace-root", "/tmp", "--port", "80"];
+    let cases: [(&str, &[&str], &[&str]); 4] = [
+        ("dial-tcp", &["dial-tcp", ROUTE, "--port", "22"], &[]),
+        ("forward", &forward, &[]),
+        ("browser-proxy", &["browser-proxy", ROUTE, "--allowed-host", "a.test"], &[]),
+        ("spill", &["spill", ROUTE], &["--to", ROUTE, "--", "true"]),
+    ];
+    let starts = format!("`cmux remote exec {ROUTE} --via-machine mac -- true` starts it");
+    for (name, args, tail) in cases {
+        assert!(asks_for_a_start(name, args, tail, Some(true)), "{name} at a terminal");
+        assert!(!asks_for_a_start(name, args, tail, Some(false)), "{name} with none");
+        let said = said_when_asleep(args, tail, false);
+        assert!(said.contains(&starts), "{name} with no terminal: {said}");
+        let said = said_when_asleep(args, tail, true);
+        assert!(!said.contains(&starts), "{name} at a terminal: {said}");
+    }
+}
+
+/// The stderr of the command when the far machine's daemon is at no relay.
+fn said_when_asleep(args: &[&str], tail: &[&str], terminal: bool) -> String {
+    let scratch = Scratch::new();
+    let (acpmux, _dials) = scratch.acpmux(Some(NOT_SERVING));
+    let mut command = scratch.command(&acpmux, &scratch.invitation(), args, tail);
+    let pty = own_session(&mut command, terminal);
+    let mut child = command.spawn().unwrap();
+    let (lines, _stdout) = watch(&mut child);
+    let ended = exit_within_guard(&mut child);
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(pty);
+    let said = lines.iter().collect::<Vec<_>>().join("\n");
+    assert!(ended.is_some_and(|status| !status.success()), "{args:?}: {ended:?}: {said}");
+    said
+}
+
+/// Whether the command's first pipe asks this machine's acpmux to start the far one. `terminal`:
+/// run in a session of its own, with a terminal or with none.
+fn asks_for_a_start(name: &str, args: &[&str], tail: &[&str], terminal: Option<bool>) -> bool {
+    let scratch = Scratch::new();
+    let (acpmux, asked) = scratch.recording_acpmux();
+    let invitation = scratch.invitation();
+    let mut command = scratch.command(&acpmux, &invitation, args, tail);
+    let pty = terminal.map(|with_terminal| own_session(&mut command, with_terminal));
+    let mut child = command.spawn().unwrap();
+    let (lines, _stdout) = watch(&mut child);
+    let request = asked.recv_timeout(HANG_GUARD);
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(pty);
+    let stderr: Vec<String> = lines.try_iter().collect();
+    let request = request.unwrap_or_else(|_| panic!("{name}: no pipe asked for: {stderr:?}"));
+    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["params"]["machine"], "mac", "{name}: {request}");
+    request["params"]["use"] == true
+}
+
+/// Puts `command` in a session of its own, whose controlling terminal is a new pty or nothing.
+/// The pty's two ends, to keep open while it runs.
+fn own_session(command: &mut Command, with_terminal: bool) -> Vec<OwnedFd> {
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: `openpty` writes two descriptors into the out params on success.
+    let opened = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
+    // SAFETY: both are fresh descriptors nobody else owns; the closure makes only
+    // async-signal-safe calls.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setsid() < 0
+                || (with_terminal && libc::ioctl(slave, libc::TIOCSCTTY as _, 0) < 0)
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+        vec![OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)]
+    }
 }

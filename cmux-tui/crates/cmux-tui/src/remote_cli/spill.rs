@@ -200,7 +200,7 @@ fn connect(runtime: &tokio::runtime::Runtime, connect: &[String]) -> Result<Link
         return Ok(Link { name, client: session.client.clone(), carried: Carried::Cloud(session) });
     }
     let made = (|| {
-        let connected = start_connected(parse_connect_flags(connect)?)?;
+        let connected = start_connected(parse_connect_flags(connect)?.unless_at_a_terminal())?;
         let client =
             runtime.block_on(WorkspaceClient::connect(connected.runtime.multiplexer().clone()))?;
         anyhow::Ok(Link { name: place_name(connect), client, carried: Carried::Route(connected) })
@@ -292,6 +292,9 @@ pub(super) fn run_spill(args: &[String]) -> anyhow::Result<()> {
                 );
             } else if matches!(decision.reason, Reason::NoRoom { .. }) {
                 eprintln!("{VERB}: running here: {}", decision.reason);
+                if let Some(error) = &place_error {
+                    eprintln!("{VERB}: {error}");
+                }
             }
             if let Some(link) = link.take() {
                 link.close(&runtime);
