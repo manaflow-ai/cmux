@@ -79,19 +79,31 @@ impl LatenessWindow {
     /// The window's lateness as of `now_ms`; none under [`MIN_WAKES`] wakes.
     pub fn stats(&self, now_ms: u64) -> Option<Lateness> {
         let keep_from = now_ms.saturating_sub(WINDOW.as_millis() as u64);
-        let mut late: Vec<f64> =
-            self.wakes.iter().filter(|(at, _)| *at >= keep_from).map(|(_, l)| *l).collect();
-        if late.len() < MIN_WAKES {
+        let mut late = Vec::with_capacity(self.wakes.len());
+        let mut over = 0usize;
+        for &(at, l) in &self.wakes {
+            if at >= keep_from {
+                late.push(l);
+                if l > LATE_MS {
+                    over += 1;
+                }
+            }
+        }
+        let len = late.len();
+        if len < MIN_WAKES {
             return None;
         }
-        late.sort_by(f64::total_cmp);
-        let over = late.iter().filter(|l| **l > LATE_MS).count();
-        Some(Lateness {
-            wakes: late.len(),
-            p50_ms: percentile(&late, 0.5)?,
-            p95_ms: percentile(&late, 0.95)?,
-            share_over_5ms: over as f64 / late.len() as f64,
-        })
+        let idx95 = ((0.95 * len as f64).ceil() as usize).saturating_sub(1).min(len - 1);
+        let idx50 = ((0.50 * len as f64).ceil() as usize).saturating_sub(1).min(len - 1);
+        let (_, p95_ref, _) = late.select_nth_unstable_by(idx95, f64::total_cmp);
+        let p95_ms = *p95_ref;
+        let p50_ms = if idx50 < idx95 {
+            let prefix = late.get_mut(..idx95)?;
+            *prefix.select_nth_unstable_by(idx50, f64::total_cmp).1
+        } else {
+            p95_ms
+        };
+        Some(Lateness { wakes: len, p50_ms, p95_ms, share_over_5ms: over as f64 / len as f64 })
     }
 }
 

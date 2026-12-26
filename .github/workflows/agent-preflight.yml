@@ -291,6 +291,14 @@ jobs:
                 "cmux-tui/crates/cmux-agent-pane-policy/policy.json" \
                 "scripts/cmux-next/gen-agent-pane-policy-swift.py"
             fi
+            # sandbox-profile-id computes one value from three files. Same trigger paths as agent_preflight.py's
+            # check_sandbox_profile_id.
+            if grep -qE '^cmux-tui/crates/acpmux/(sandbox/remote-chain\.sb|src/hub/remote_sandbox(_endpoint_tests)?\.rs)$' "$RUNNER_TEMP/changed-paths.txt"; then
+              printf '%s\n' \
+                "cmux-tui/crates/acpmux/sandbox/remote-chain.sb" \
+                "cmux-tui/crates/acpmux/src/hub/remote_sandbox.rs" \
+                "cmux-tui/crates/acpmux/src/hub/remote_sandbox_endpoint_tests.rs"
+            fi
             # no-godfiles sums a Swift type over every file of its module: a changed Sources file brings its module.
             sed -nE 's#^(Packages/macOS/CmuxNext/Sources/[^/]+)/.+\.swift$#\1/#p' "$RUNNER_TEMP/changed-paths.txt"
           } | awk 'NF && !seen[$0]++ { print "/" $0 }' > "$RUNNER_TEMP/preflight-sparse.txt"
