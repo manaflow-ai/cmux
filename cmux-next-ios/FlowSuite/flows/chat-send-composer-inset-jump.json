@@ -1,0 +1,15 @@
+{
+  "id": "chat-send-composer-inset-jump",
+  "title": "A Chief sent message stays anchored while the keyboard or composer moves after Send",
+  "source": [
+    "regression:chat-send-composer-inset-jump"
+  ],
+  "swift": [{"package": "Packages/iOS/CmuxConversation", "filter": "ConversationSendFlightAnchorTests"}],
+  "ui": [],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationSendFlightAnchor.swift",
+    "Packages/iOS/CmuxConversation/Tests/CmuxConversationGeometryTests/ConversationSendFlightAnchorTests.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Send.swift"
+  ]
+}
