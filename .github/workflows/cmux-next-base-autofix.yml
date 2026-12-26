@@ -203,6 +203,10 @@ jobs:
   # other job needs this one's run output, so a cancel that fails still skips them.
   window:
     name: batch window
+    # A dispatchable job that holds keys names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     if: >-
       ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -254,6 +258,9 @@ jobs:
   # The repair jobs read it under !cancelled(), so a preflight job that fails (no JIT runner) repairs as before too.
   push-preflight:
     name: push preflight
+    environment:
+      name: ci-routing-agent
+      deployment: false
     needs: window
     if: >-
       ${{ needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
@@ -1433,6 +1440,9 @@ jobs:
   # still makes the graph too; whichever lands second finds it current.
   target-graph:
     name: CI target graph
+    environment:
+      name: cmux-pr-autofix
+      deployment: false
     needs: [window, push-preflight, package-dump]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
@@ -1585,6 +1595,9 @@ jobs:
 
   autofix:
     name: autofix feat-cmux-next
+    environment:
+      name: cmux-pr-autofix
+      deployment: false
     # The other repairs still run when the webviews formatting or the Mac
     # action exports job fails or is skipped.
     needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix, cargo-repairs, action-exports-linux, settings-exports-linux, action-exports, pushed-exports, objc-probe, package-dump]
@@ -2167,6 +2180,9 @@ jobs:
   # cancels a wait in progress; a queued run is replaced by the newest push.
   ghosttykit-checksum:
     name: pin the GhosttyKit checksum
+    environment:
+      name: cmux-pr-autofix
+      deployment: false
     needs: [window, push-preflight]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
