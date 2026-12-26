@@ -171,6 +171,20 @@ test("a move to Cloud that did not happen: the person is back on their chat, wit
   expect(thrown.on()).toBe("local-1");
   expect(thrown.notices).toEqual(["this chat is working: stop it first"]);
 
+  // Refused with no word of why, or failed with none: the person is still told that it did not happen.
+  const mute = walk([undefined, { move: { state: "failed", to: "cloud" } }]);
+  await cloudV2Offload("move", mute.port);
+  const blank = walk([], {
+    set: async () => {
+      throw new Error("");
+    },
+  });
+  await cloudV2Offload("move", blank.port);
+  for (const p of [mute, blank]) {
+    expect(p.on()).toBe("local-1");
+    expect(p.notices).toEqual(["Could not move this chat"]);
+  }
+
   // The person went to another chat while it moved: they stay there, and are told.
   const away = walk([undefined, { move: { state: "moving", to: "cloud" } }, failed], {
     wait: async () => away.go("other"),
