@@ -32,7 +32,10 @@ fn a_classic_profile_keeps_its_locks() {
     assert_eq!(
         forced,
         map(json!({
+            "BrowserURLAllowlist": ["example.com"],
+            "DisableFileTransfer": true,
             "DisabledFeatures": ["cloud", "remoteHosts"],
+            "browser.enabled": false,
             "mobile.allowIPhoneConnections": false,
         }))
     );
@@ -44,6 +47,11 @@ fn each_classic_key_has_its_own_effect() {
     for (key, effect) in [
         ("DisableAutoUpdate", json!({"DisableAutoUpdate": true})),
         ("DisableTelemetry", json!({"DisableTelemetry": true})),
+        ("DisableAICredentialUpload", json!({"DisableAICredentialUpload": true})),
+        ("DisableFileTransfer", json!({"DisableFileTransfer": true})),
+        ("DisableTLSTrustBypass", json!({"DisableTLSTrustBypass": true})),
+        ("DisableEmbeddedBrowser", json!({"browser.enabled": false})),
+        ("DisableCustomSidebars", json!({"DisabledFeatures": ["apps"]})),
         ("DisableCloud", json!({"DisabledFeatures": ["cloud"]})),
         ("DisableComputerUse", json!({"DisabledFeatures": ["computerUse"]})),
         ("DisableRemoteConnections", json!({"DisabledFeatures": ["remoteHosts", "cloud"]})),
@@ -54,7 +62,29 @@ fn each_classic_key_has_its_own_effect() {
         assert!(keys().any(|k| k == key), "{key} is not read");
         assert_eq!(read(json!({}), json!({key: true})), map(effect), "{key}");
     }
-    assert_eq!(keys().count(), 8);
+    // The four that are not on/off locks are taken as they are, whatever their value: the reader
+    // of each decides what a value it cannot use means (`a_value_policy_keeps_a_broken_value`).
+    assert_eq!(keys().count(), 13 + 4);
+}
+
+/// These fail closed where they are used, so a value that cannot be read must get there.
+#[test]
+fn a_value_policy_keeps_a_broken_value() {
+    let classic = json!({
+        "BrowserAllowLocalFiles": false,
+        "BrowserAllowLocalhost": false,
+        "BrowserURLAllowlist": "example.com",
+        "SocketControlMode": "allowAll",
+    });
+    assert_eq!(read(json!({}), classic.clone()), map(classic));
+}
+
+/// Classic's opposite-sense switches never open what cmux's own domain closed.
+#[test]
+fn an_embedded_browser_lock_does_not_loosen_the_own_domain() {
+    let own = json!({"browser.enabled": false, "BrowserURLAllowlist": []});
+    let classic = json!({"DisableEmbeddedBrowser": false, "BrowserURLAllowlist": ["a.com"]});
+    assert_eq!(read(own.clone(), classic), map(own));
 }
 
 /// `defaults write com.cmuxterm.app DisableCloud -bool true` is the person's,
