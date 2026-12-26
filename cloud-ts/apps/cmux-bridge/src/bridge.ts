@@ -212,6 +212,8 @@ type Turn = {
    * at the same moment, and its prompt can be logged first.
    */
   promptId?: string;
+  /** This bridge created the thread and has not seen its first turn start yet. */
+  starting?: boolean;
   /** A prompt for a chat that runs, and Cloud has not answered it yet. */
   asking: boolean;
   /** The prompts the log showed since this one was sent, and how each that ended did: its own end may be among them. */
@@ -1157,6 +1159,7 @@ export class Bridge {
         void folder?.send();
         this.extras.started(thread, extra, s.repo);
         turn.sent = true;
+        turn.starting = true;
         s.threadId = thread.id;
         s.thread = thread;
         s.agent = thread.agent;
@@ -1267,6 +1270,7 @@ export class Bridge {
     if (ev.t === "turn_start") {
       s.running = ev.id;
       if (!turn) return;
+      turn.starting = false;
       // Older machines can omit the id. Take the first pending prompt at the start, before any
       // more prompts can join the queue. Never assign an end to every prompt logged by then.
       if (!s.running) s.running = [...turn.logged].find((id) => !turn.ends.has(id));
@@ -1279,7 +1283,9 @@ export class Bridge {
       }
       return;
     }
-    const ended = s.running;
+    // Stop during placement logs a cancelled end without a start. Only the bridge creating
+    // the thread knows that end belongs to its first logged prompt, never a queued follow-up.
+    const ended = s.running ?? (turn?.starting && ev.stop === "cancelled" ? turn.promptId : undefined);
     s.running = undefined;
     // An end in the history that names no prompt may be any turn's.
     if (!turn || (!live && !ended)) return;
