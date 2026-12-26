@@ -162,8 +162,25 @@ frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a pat
 # log names the budget for the left: message.
 # CMUX_BASE_AUTOFIX_CARGO_DEADLINE (epoch seconds) caps every step's budget at the time left before it, so a job's
 # steps together end before the job's timeout (cmux-next-base-autofix.yml cargo-repairs); past it a step does not start.
+#
+# Each `cargo test` here writes a file from one named test. When that test is gone, cargo passes with 0 tests run (or
+# says there is no such target) and the repair does nothing, so it is named as failed.
+missing_tests="$(mktemp)"
+trap 'rm -f "$missing_tests"' EXIT
 cargo_step() {
-  cargo_repair_step "cargo $1" cargo "$@"
+  local out status=0
+  if [[ "$1" != test ]]; then cargo_repair_step "cargo $1" cargo "$@"; return; fi
+  out="$(mktemp)"
+  cargo_repair_step "cargo $1" cargo "$@" >"$out" 2>&1 || status=$?
+  cat "$out"
+  if grep -q '^error: no test target named' "$out" \
+    || { ((status == 0)) && grep -q '^running 0 tests' "$out" && ! grep -qE '^running [1-9]' "$out"; }; then
+    echo "error: cargo $* ran no test"
+    printf '%s\n' "cargo $*" >> "$missing_tests"
+    status=1
+  fi
+  rm -f "$out"
+  return "$status"
 }
 
 # Some generators invoke cargo themselves. Bound their whole operation with
@@ -1035,5 +1052,6 @@ if (( job_inputs )) && [[ -f "$script_dir/../ci/job_inputs.py" ]]; then
     echo "left: job_inputs.py fix failed: $(tail -n 1 < <(printf '%s\n' "$out"))"
   fi
 fi
+while IFS= read -r name; do repair_failed "$name" "its test is missing"; done < "$missing_tests"
 if ((failed)); then exit 3; fi
 exit 0

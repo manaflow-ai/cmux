@@ -3,7 +3,7 @@
 //! `AuthCoordinatorFailedTokenReadTests`, `AuthCoordinatorLockedStorageTests`
 //! and `AuthCoordinatorStaleClearTests`.
 
-mod common;
+use crate::common;
 
 use cmux_auth_coordinator::{
     AuthFailure, AutoLoginCredentials, AutoLoginSource, Effect, Event,

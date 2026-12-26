@@ -5,7 +5,15 @@
 use super::super::Conn;
 use super::super::conn_auth::ConnAuth;
 use super::super::remote_guard;
-use serde_json::Value;
+use crate::hub::{Hub, Session};
+use crate::rpc::RpcError;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// How long a prompt from the app's pane to a held chat waits for the pane's proof: the app gives
+/// its key to a daemon that just started within a moment.
+// timeout: a person waits for the answer; an app that gives no proof by then is refused in words.
+const PANE_PROOF_WAIT: Duration = Duration::from_secs(5);
 
 /// Whether a prompt naming no sender is the person's, by a proof and never by a label: the
 /// connection proved the person (`hub/person.rs`: the app's own pane), a paired phone sent it (a
@@ -104,6 +112,35 @@ pub(super) fn app_pane_unproven(conn: &Conn, params: &Value) -> bool {
         && conn.caller().is_none()
         && conn.unproven_caller.get().is_none()
         && !claims_a_sender(params)
+}
+
+/// Whether the connection proved the teammate a shared chat's prompt names. The peer's word only on
+/// a peer daemon's own link (`person_admitted`): a paired machine's client link is served as Peer
+/// too; its flag proves nothing.
+pub(super) fn teammate(conn: &Conn, params: &Value) -> bool {
+    conn.is_person() || (conn.origin == super::super::Origin::Peer && person_admitted(conn, params))
+}
+
+/// Only the proven person's prompt lifts a hold (`hub/session_hold.rs`), and a pane may send before
+/// the daemon, just started, holds the key its proof answers ([`app_pane_unproven`]): such a prompt
+/// to a held chat waits for the proof, then goes on as the person's.
+pub(super) async fn settle_pane(
+    hub: &Hub,
+    conn: &Conn,
+    session: &Session,
+    params: &Value,
+) -> Result<(), RpcError> {
+    if !app_pane_unproven(conn, params) || !hub.session_held(session) {
+        return Ok(());
+    }
+    let mut proven = conn.person.subscribe();
+    if tokio::time::timeout(PANE_PROOF_WAIT, proven.wait_for(|person| *person)).await.is_ok() {
+        return Ok(());
+    }
+    Err(RpcError::invalid_params(
+        "cmux could not confirm that this message is yours, so the stopped chat stays stopped. Send it again, or restart cmux.",
+    )
+    .with_data(json!({"reason": "person.unconfirmed", "retryable": true, "sessionId": session.id})))
 }
 
 /// Whether a prompt names a sender, a harness or a relay of its own (`_meta.acpmux`): an agent's
