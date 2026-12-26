@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDaemon
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -24,7 +25,7 @@ struct CmdNSlowDaemonKeepsWorkspaceTests {
             let before = Set(store.workspaces.map(\.id))
 
             // The daemon stops answering for longer than a request's deadline, from the press.
-            #expect(kill(pid, SIGSTOP) == 0)
+            #expect(stopUntilResumed(pid) == 0)
             let work = services.registry.capturingWork {
                 _ = services.registry.perform("newTab", invocation: ActionInvocation(origin: .user))
             }

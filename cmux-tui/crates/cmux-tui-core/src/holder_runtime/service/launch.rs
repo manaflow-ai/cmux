@@ -15,6 +15,15 @@ pub(super) fn owner_args() -> [String; 2] {
     crate::terminal_host_runtime::holder_owner_args()
 }
 
+/// Under a test ([`crate::test_owner`]) the daemon ends its terminals and
+/// stops with the test process; the holder, empty and unlinked then, goes a
+/// second later instead of after its usual idle exit.
+/// Everyone else's holder gets no argument and keeps [`cmux_holder::holder::IDLE_EXIT`],
+/// so a terminal opened soon after the last one closed finds it running.
+pub(super) fn idle_exit_args(under_test: bool) -> &'static [&'static str] {
+    if under_test { &["--idle-exit-ms", "1000"] } else { &[] }
+}
+
 impl HolderService {
     /// Start a holder and wait until it listens: the standalone
     /// `cmux-holder` (std and libc only, its own content-addressed copy on
@@ -56,6 +65,7 @@ impl HolderService {
             // does not know.
             if std::env::var_os(crate::host_exe::HOLDER_ENV).is_none_or(|value| value.is_empty()) {
                 command.args(owner_args());
+                command.args(idle_exit_args(crate::test_owner::owner().is_some()));
             }
             let started = command.spawn().and_then(|child| self.handshake(child));
             match started {
@@ -84,6 +94,7 @@ impl HolderService {
             command.arg("__holder");
             configure(command);
             command.args(owner_args());
+            command.args(idle_exit_args(crate::test_owner::owner().is_some()));
         })?;
         self.handshake(child)
     }

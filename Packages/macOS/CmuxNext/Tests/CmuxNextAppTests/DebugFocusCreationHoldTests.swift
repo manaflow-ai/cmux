@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextSettings
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -20,7 +21,7 @@ struct DebugFocusCreationHoldTests {
             let window = try #require(services.windows.active?.window)
             let coordinator = services.keyRouter.creationInputCoordinator
             // The daemon answers nothing, so the Ctrl-`'s creation hold is open while the report is read.
-            #expect(kill(pid, SIGSTOP) == 0)
+            #expect(stopUntilResumed(pid) == 0)
             var resumed = false
             defer { if !resumed { kill(pid, SIGCONT) } }
             let work = services.registry.capturingWork {

@@ -270,3 +270,12 @@ fn a_holders_owner_mark_names_the_app_and_never_a_daemon_pid() {
     let [_, host] = crate::terminal_host_runtime::host_owner_args();
     assert_eq!(host, format!("{holder}@{}", std::process::id()));
 }
+
+/// Only a holder a test started leaves early; a person's gets no argument, so
+/// it keeps its 30 s and a terminal opened again in that time finds it.
+#[test]
+fn only_a_tests_holder_gets_a_shorter_idle_exit() {
+    assert!(super::launch::idle_exit_args(false).is_empty());
+    assert_eq!(super::launch::idle_exit_args(true), ["--idle-exit-ms", "1000"]);
+    assert_eq!(cmux_holder::holder::IDLE_EXIT, Duration::from_secs(30));
+}
