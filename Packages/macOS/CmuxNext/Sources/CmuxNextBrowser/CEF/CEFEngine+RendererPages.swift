@@ -66,7 +66,11 @@ extension CEFEngine {
     /// The browser id of the live page whose content view is `view` (a cmux page's Chromium view,
     /// such as an agent pane's ``focusTarget``), so `renderers.list` can name its owning tab.
     public func browserID(showing view: NSView) -> Int32? {
-        CEFRuntime.shared.tabsByBrowser.first { $0.value.contentView === view }?.key
+        loadedTab(showing: view)?.browserID
+    }
+
+    public func loadedTab(showing view: NSView) -> CEFTab? {
+        CEFRuntime.shared.tabsByBrowser.values.first { $0.contentView === view }
     }
 
     nonisolated static func origin(of url: URL?) -> String {
