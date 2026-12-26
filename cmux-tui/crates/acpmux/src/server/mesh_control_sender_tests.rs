@@ -187,3 +187,41 @@ async fn a_target_only_machine_reads_nothing_on_the_carrier() {
         b.shutdown_all().await;
     }
 }
+
+/// A direct send from a target-only machine reaches no chat, though `directSend` is on and the
+/// book lists it: with an older platform its circuit opens, and its text carries no mark that would
+/// make it a note. The person's Mac still sends.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_target_only_machine_sends_nothing_on_the_carrier() {
+    const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+    for (how, cloud, listed) in
+        [("neither", false, false), ("the book", true, false), ("the list", false, true)]
+    {
+        let b = daemon();
+        b.config.write().await.mesh_relay = Some(
+            serde_json::from_value(json!({"url": "https://hub.invalid", "directSend": true}))
+                .unwrap(),
+        );
+        let machine = crate::mesh::BookDaemon {
+            daemon_id: KEY.into(),
+            host: "machine-a".into(),
+            user: "person-1".into(),
+            cloud,
+            ..Default::default()
+        };
+        let book = crate::mesh::AddressBook { daemons: vec![machine], ..Default::default() };
+        b.apply_mesh_book(book, "person-1", None);
+        if listed {
+            b.hub_carrier.set(crate::hub_carrier::target_only::tests::carrier_naming(&[KEY]));
+        }
+        let post = json!({"to": {"name": "no-such-chat"}, "from": {}, "kind": "prompt",
+                          "body": "x", "mode": "turn-end", "idempotencyKey": "direct-target-1"});
+        let sent = json!({"message": post, "attempt": 1});
+        let e = crate::server::mesh_direct::run_from(&b, KEY, &sent).await.expect_err(how);
+        // Without the class it reaches delivery, which finds no such chat here.
+        let want = if cloud || listed { "machine.target_only" } else { "direct.refused" };
+        assert_eq!(e.data.unwrap()["code"], want, "{how}");
+        b.shutdown_all().await;
+    }
+}
