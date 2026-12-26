@@ -1,6 +1,6 @@
 //! A page-like WebSocket client must authenticate with its first frame.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

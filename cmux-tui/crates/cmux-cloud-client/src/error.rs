@@ -118,6 +118,33 @@ impl ApiError {
     /// Reads a generated method's error.
     #[cfg(feature = "http")]
     pub async fn from_api(error: Error<ByteStream>) -> Self {
+        match FailedCall::read(error).await {
+            FailedCall::Refused { status, retry_after, body } => {
+                Self::from_answer(status, retry_after.as_deref(), &body)
+            }
+            FailedCall::Unreachable(e) => Self::unreachable(&e),
+            FailedCall::Unreadable(why) => Self::unreadable(why),
+        }
+    }
+}
+
+/// How a generated method's call failed, with a refusal's body as it came: for a caller that reads
+/// more of it than an [`ApiError`] keeps.
+#[cfg(feature = "http")]
+#[derive(Debug)]
+pub enum FailedCall {
+    /// The platform answered with an error status.
+    Refused { status: u16, retry_after: Option<String>, body: Vec<u8> },
+    /// No answer came back.
+    Unreachable(reqwest::Error),
+    /// The answer is not what the spec says.
+    Unreadable(String),
+}
+
+#[cfg(feature = "http")]
+impl FailedCall {
+    /// Reads `error`, a refusal's body included.
+    pub async fn read(error: Error<ByteStream>) -> Self {
         match error {
             Error::ErrorResponse(response) => {
                 let status = response.status().as_u16();
@@ -130,7 +157,7 @@ impl ApiError {
                         _ => break,
                     }
                 }
-                Self::from_answer(status, retry_after.as_deref(), &body)
+                Self::Refused { status, retry_after, body }
             }
             Error::UnexpectedResponse(mut response) => {
                 let status = response.status().as_u16();
@@ -142,11 +169,11 @@ impl ApiError {
                         _ => break,
                     }
                 }
-                Self::from_answer(status, retry_after.as_deref(), &body)
+                Self::Refused { status, retry_after, body }
             }
-            Error::CommunicationError(e) | Error::ResponseBodyError(e) => Self::unreachable(&e),
-            Error::InvalidResponsePayload(_, e) => Self::unreadable(e),
-            other => Self::unreadable(other),
+            Error::CommunicationError(e) | Error::ResponseBodyError(e) => Self::Unreachable(e),
+            Error::InvalidResponsePayload(_, e) => Self::Unreadable(e.to_string()),
+            other => Self::Unreadable(other.to_string()),
         }
     }
 }

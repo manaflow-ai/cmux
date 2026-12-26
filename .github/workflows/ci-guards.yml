@@ -1251,7 +1251,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight-agent-chat' }}
         run: |
           python3 tests/test_auto_journal_nightly_artifact.py
-          bun test scripts/cmux-next/auto-journal-nightly-recovery.test.ts scripts/cmux-next/auto-journey-socket.test.ts scripts/cmux-next/auto-journey-s4.test.ts scripts/cmux-next/autocloud-sync-probe.test.ts scripts/cmux-next/autocloud-readiness.test.ts scripts/cmux-next/cloud-journey.test.ts scripts/cmux-next/cloud-journey-retry.test.ts scripts/cmux-next/cloud-journey-first-text.test.ts scripts/cmux-next/cloud-journey-v2-start.test.ts scripts/cmux-next/cloud-journey-v2-wakes.test.ts scripts/cmux-next/cloud-journey-asleep.test.ts scripts/cmux-next/cloud-journey-window.test.ts scripts/cmux-next/cloud-journey-preclaim-login.test.ts scripts/cmux-next/cloud-journey-teammate.test.ts
+          bun test scripts/cmux-next/service-smoke-outcome.test.ts scripts/cmux-next/auto-journal-nightly-recovery.test.ts scripts/cmux-next/auto-journey-socket.test.ts scripts/cmux-next/auto-journey-s4.test.ts scripts/cmux-next/autocloud-sync-probe.test.ts scripts/cmux-next/autocloud-readiness.test.ts scripts/cmux-next/cloud-journey.test.ts scripts/cmux-next/cloud-journey-retry.test.ts scripts/cmux-next/cloud-journey-first-text.test.ts scripts/cmux-next/cloud-journey-v2-start.test.ts scripts/cmux-next/cloud-journey-v2-wakes.test.ts scripts/cmux-next/cloud-journey-asleep.test.ts scripts/cmux-next/cloud-journey-window.test.ts scripts/cmux-next/cloud-journey-preclaim-login.test.ts scripts/cmux-next/cloud-journey-teammate.test.ts
 
       # The staging test account sweep's picker: age, state, activity and creator decide what goes (pure; no
       # network, no secret).
@@ -2721,6 +2721,7 @@ jobs:
           python3 tests/test_report_debug_labs_keys.py || status=1
           python3 tests/test_scroll_measurement_metrics.py || status=1
           python3 tests/test_side_instance_protected_root.py || status=1
+          python3 tests/test_side_instance_spare_leftovers.py || status=1
           python3 tests/test_static_analysis_daily_findings.py || status=1
           python3 tests/test_swap_classify.py || status=1
           python3 tests/test_unittest_shard.py || status=1

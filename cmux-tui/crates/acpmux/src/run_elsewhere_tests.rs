@@ -508,6 +508,111 @@ async fn a_dropped_connection_ends_the_command_on_the_other_machine() {
     assert!(!late.exists(), "the command ran on after the connection dropped");
 }
 
+/// Bash as the far machine starts it: no terminal, an empty stdin and nothing of this test's own
+/// environment. Its exit code and stdout.
+#[cfg(unix)]
+fn bash(home: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new("bash")
+        .args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .stdin(Stdio::null())
+        .output()
+        .expect("bash runs");
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The login shell a run used to have is the reference, in a home without a logout file.
+#[cfg(unix)]
+#[test]
+fn a_run_is_a_login_shell_whose_logout_file_never_changes_its_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Ubuntu's own logout file where this runs on Ubuntu, else its last line.
+    let ubuntu = std::fs::read_to_string("/etc/skel/.bash_logout")
+        .unwrap_or_else(|_| "[ -x /usr/bin/false ] && /usr/bin/false\n".to_owned());
+    let logouts = [None, Some(ubuntu.as_str()), Some("false\n"), Some("exit 7\n")];
+    let rich = "export EDITOR=vi\nplain=unexported\ngreet() { echo \"hello $1\"; return 6; }\n\
+                shopt -s extglob expand_aliases\nalias shout='echo LOUD'\nexport PATH=\"$HOME/x:$PATH\"\n";
+    let commands = [
+        "exit 0",
+        "set -e; exit 0",
+        "set -e; exit 3",
+        "false",
+        "set -e; false; echo no",
+        "exec sh -c 'exit 5'",
+        "nosuchcommand",
+        "set -u; echo $nope; echo no",
+        "kill -TERM $$; echo no",
+        "trap 'echo stopped; exit 1' TERM; kill -TERM $$; echo no",
+        "trap 'echo bye' EXIT; exit 4",
+        "echo ran\nif",
+        "printf '%s\\n' \"it's\" 'a \"b\"'; cat; exit 2",
+        "echo \"$plain|$EDITOR|$PATH|$#|$0\"\nshout it\necho !(x*) >/dev/null\ngreet you",
+    ];
+    let profiles: [&[(&str, &str)]; 11] = [
+        &[],
+        &[(".profile", rich)],
+        &[(".profile", "echo profile\nreturn 5\necho no\n")],
+        &[(".profile", "echo profile\nnosuchcommand\nfalse\n")],
+        &[(".profile", "echo profile\nif\n")],
+        &[(".profile", "echo profile\nset -e\nfalse\necho no\n")],
+        &[(".profile", "echo profile\nexit 9\n")],
+        &[(".profile", "trap 'echo bye' EXIT\n")],
+        &[(".profile", "export BASH_ENV=~/env\n"), ("env", "echo env\n")],
+        &[
+            (".bash_profile", "echo first\n"),
+            (".bash_login", "echo no\n"),
+            (".profile", "echo no\n"),
+        ],
+        &[(".bash_login", "echo second\n"), (".profile", "echo no\n")],
+    ];
+    let home = tmp.path().join("peer");
+    let fill = |files: &[(&str, &str)], logout: Option<&str>| {
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        for (name, text) in files {
+            write(&home.join(name), text.as_bytes());
+        }
+        if let Some(text) = logout {
+            write(&home.join(".bash_logout"), text.as_bytes());
+        }
+    };
+    for (n, files) in profiles.iter().enumerate() {
+        for command in commands {
+            fill(files, None);
+            let want = bash(&home, &["-lc", command]);
+            for logout in logouts {
+                fill(files, logout);
+                let got = bash(&home, &["--norc", "-c", &with_login_profile(command)]);
+                assert_eq!(got, want, "profile {n}, logout file {logout:?}: {command}");
+            }
+        }
+    }
+    // The fault: the same command in the login shell it used to be.
+    fill(&[], Some("false\n"));
+    assert_eq!(bash(&home, &["-lc", "set -e; exit 3"]).0, Some(1));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_remote_script_ends_with_the_commands_code_under_a_failing_logout_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = dirty_clone(tmp.path());
+    let home = tmp.path().join("peer-home");
+    write(&home.join("gitconfig"), b"[protocol \"file\"]\n\tallow = always\n");
+    write(&home.join(".profile"), b"greet() { echo hello; }\n");
+    write(&home.join(".bash_logout"), b"false\n");
+    let plan = plan(&work).await.unwrap();
+    for code in [0, 3, 42] {
+        let command = format!("set -e; greet; exit {code}");
+        let script = remote_script(&plan, b"", &[], &command, &format!("run-code-{code}")).unwrap();
+        let out = run_script(&script, &home);
+        assert_eq!(out.status.code(), Some(code), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "hello\n");
+    }
+}
+
 #[test]
 fn a_big_fetch_is_named_so_the_chip_can_offer_it_at_once() {
     for (command, kind) in [

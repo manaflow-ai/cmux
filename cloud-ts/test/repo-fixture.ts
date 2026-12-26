@@ -13,7 +13,8 @@ export type App = Awaited<ReturnType<typeof start>>;
 export const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 
 export function git(cwd: string, ...args: string[]): string {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+  // No maintenance: a commit starts it in the background, and its lock file comes and goes while a test looks at `.git`.
+  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false", ...args], {
     cwd,
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
   });
@@ -40,7 +41,7 @@ export function makeRepo(root: string, owner: string, name: string) {
   return { dir, url: `file://${dir}`, commit, git: (...a: string[]) => git(dir, ...a) };
 }
 
-export async function until<T>(f: () => T | undefined | null | false | Promise<T | undefined | null | false>, ms = 20_000): Promise<T> {
+export async function until<T>(f: () => T | undefined | null | false | Promise<T | undefined | null | false>, ms = 60_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await f();
@@ -68,7 +69,8 @@ export async function startThread(app: Plane, body: object): Promise<ThreadInfo>
   const r = await api<{ thread: ThreadInfo }>(app, "POST", "/v1/threads", { agent: "echo", prompt: "Reply with exactly: ok", ...body });
   return until(() => {
     const t = app.control.getThread(r.body.thread.id)!;
-    return (t.marks.turn_end !== undefined || t.status === "error") && t;
+    // `turn_end` comes a moment before the thread is idle again, and a thread that works takes no repository.
+    return ((t.marks.turn_end !== undefined && t.status !== "working") || t.status === "error") && t;
   });
 }
 

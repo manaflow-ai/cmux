@@ -508,6 +508,20 @@ jobs:
           MINT: ${{ steps.read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      # A pool token is already part of the way through its hour when this job takes it, and the wait below is up to
+      # 45 minutes: the lookup turns to this one, made now, only when the pool token answers 401. So the reads stay
+      # on the pool, and the App's own budget pays only after an expiry.
+      - name: Mint a spare read token for the wait
+        id: read-token-spare
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next') && steps.read-token-pool.outputs.token != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-actions: read
+
       # The first admission read uses github.token and fails open. Recheck with the token this
       # job already minted before starting another 45-minute lookup. Only an older carrier counts,
       # so simultaneous candidates cannot all defer to one another. Unknown still takes the fallback.
@@ -533,6 +547,7 @@ jobs:
         timeout-minutes: 50
         env:
           GH_TOKEN: ${{ steps.read-token.outputs.token }}
+          GH_TOKEN_SPARE: ${{ steps.read-token-spare.outputs.token }}
           SKIP_REASON: ${{ format('{0}', vars.CMUX_NEXT_BASE_EXPORTS_REUSE) == '0' && 'vars.CMUX_NEXT_BASE_EXPORTS_REUSE is 0' || '' }}
           # Whether pushes leave the generated files to the base tier run (cmux-next-base-tier-kick.yml):
           # then the pack comes from that run, up to 15 minutes after the landing plus its own run.
@@ -1247,7 +1262,7 @@ jobs:
 
   # The cargo builds of the autofix job's repairs (base-autofix.sh --cargo-only: the Cargo locks, then the daemon ABI
   # surface, the acpmux protocol bless, the phone API contract and the iPhone FFI bindings, as the areas ask), with a
-  # read-only token, on a cmux-linux pool runner whose cargo target is kept between jobs (scripts/ci/pool-warm-target.sh
+  # read-only token, on a Blacksmith runner whose cargo target is kept on a sticky disk (scripts/ci/pool-warm-target.sh
   # base-autofix-cargo). The autofix job holds the push token, so it runs on a one-shot VM where every one of those
   # builds starts cold: the acpmux bless printed "cargo test ran past its 900s budget (no warm build)" and was left,
   # as #71007's clippy-fix job found for cargo clippy --fix. The result goes to the autofix job as cargo.txt (the
@@ -1260,7 +1275,9 @@ jobs:
     needs: [window, push-preflight]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
-    runs-on: ${{ vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Always the size-matched Blacksmith label, also while the overflow switch is off: this job's kept target lives on a
+    # Blacksmith sticky disk, and 55 of 150 runs from 2026-12-19 to 26 went to an owned runner without it and built cold.
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
     # Each cargo step keeps the autofix job's 15-minute budget; warm, they take a few minutes together.
     timeout-minutes: 40
     permissions:
@@ -1350,6 +1367,11 @@ jobs:
         if: steps.areas.outputs.build == 'true'
         timeout-minutes: 5
         continue-on-error: true
+        env:
+          # One run leaves a tree of about 40 GiB, 25 of them incremental files. Those stay: the next run takes 519 s with
+          # them and 810 s without (2026-12-26). Over the script's 16 GiB default, all 95 runs with a kept disk from
+          # 2026-12-19 to 26 threw it away and built cold. The step that records the tree bounds it below this.
+          CMUX_POOL_WARM_TARGET_MAX_GIB: "100"
         run: bash scripts/ci/pool-warm-target.sh restore base-autofix-cargo /home/runner/cmux-next-base-autofix-cargo-warm
 
       # Always writes cargo.txt, so the autofix job takes this result (an empty patch when nothing needed repair) and
@@ -1390,7 +1412,12 @@ jobs:
       - name: Record this runner's warm cargo target
         if: ${{ !cancelled() && (steps.warm.outputs.linked == 'true' || steps.warm.outputs.keep == 'true') }}
         continue-on-error: true
-        run: bash scripts/ci/pool-warm-target.sh record base-autofix-cargo /home/runner/cmux-next-base-autofix-cargo-warm
+        run: |
+          # At most 80 GiB of the kept disk: incremental dirs unused for 3 days go, then the oldest others, then the oldest profile.
+          if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+            bash scripts/blacksmith-testbox-target-prune.sh "$CARGO_TARGET_DIR" $((80 * 1024 * 1024 * 1024)) || true
+          fi
+          bash scripts/ci/pool-warm-target.sh record base-autofix-cargo /home/runner/cmux-next-base-autofix-cargo-warm
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
