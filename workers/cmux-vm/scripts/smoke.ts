@@ -25,9 +25,10 @@
  * Before that create it clears what earlier service smokes left (smoke-leftovers.ts). A create the team's quota
  * refuses is "not run", its own state in the step's outputs (smoke-outcome.ts); it still exits 1.
  */
+import { appendFileSync } from "node:fs";
 import { retryWhileQueueFull } from "./create-retry.ts";
 import { clearLeftovers, type Machine } from "./smoke-leftovers.ts";
-import { NotRun, recordOutcome, refusedByVmQuota, stateOf, type SmokeState } from "./smoke-outcome.ts";
+import { NotRun, outcomeLines, refusedByVmQuota, stateOf, type SmokeState } from "./smoke-outcome.ts";
 const base = process.env["CMUX_VM_SMOKE_URL"];
 const key = process.env["CMUX_VM_SMOKE_API_KEY"];
 // Production has no tenant smoke key: there the smoke runs the service leg alone (on a dev/test team).
@@ -238,5 +239,6 @@ try {
   }
 }
 if (failed && outcome.state === "passed") outcome = { state: "failed", reason: "a delete after the smoke failed" };
-recordOutcome(outcome.state, outcome.reason);
+const outputs = process.env["GITHUB_OUTPUT"] ?? "";
+if (outputs !== "") appendFileSync(outputs, outcomeLines(outcome.state, outcome.reason));
 process.exit(failed ? 1 : 0);
