@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Ext } from "@cloud-ts/protocol";
 import { FOLDER_NS } from "@cloud-ts/protocol/ext/folder";
 import { HOST_NS } from "@cloud-ts/protocol/ext/host";
+import { MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { StreamClient, TermSession } from "../../../packages/client/src/streams.ts";
 import { apiOf, textOf, until } from "../../../test/control-suite.ts";
 import { removeDir, tempDir } from "../../../test/tmp.ts";
@@ -308,4 +309,64 @@ describe("edge: the features that were Bun only", () => {
     },
     180_000,
   );
+});
+
+describe("edge: a turn on the person's own model login, kept in memory only", () => {
+  const OWN = "own-login-TEST";
+  const NEXT_CALL_MS = HIBERNATE_MS + 3000;
+  // The agent says nothing for 20 s, as under a long command. No sealing key: the login is in the object's memory alone.
+  const quiet = startEdge({
+    dataDir: `${root}/own`,
+    quiet: true,
+    machineEnv: { ECHO_FIRST_TOKEN_MS: "20000" },
+    vars: {
+      CLOUD_TS_POOL: "sm:1",
+      CLOUD_TS_WARM: "echo:0",
+      CLOUD_TS_IDLE_PAUSE_MS: "0",
+      CLOUD_TS_ANTHROPIC_API_KEY: PLATFORM_KEY,
+      CLOUD_TS_ANTHROPIC_UPSTREAM: `http://127.0.0.1:${upstream.port}`,
+      CLOUD_TS_MODEL_LOGIN_WAIT_MS: "1000",
+    },
+  });
+  quiet.catch(() => {});
+  afterAll(() => quiet.then((s) => s.stop()).catch(() => {}));
+
+  test("its next model call is answered after a long quiet command, with no client there; memory goes once the turn ends", async () => {
+    const rt = await quiet;
+    const api = apiOf(() => rt.url);
+    const status = () => api.call<Status>("GET", "/v1/edge/status");
+    await api.pooledReady();
+    const { thread } = await api.call<{ thread: { id: string } }>("POST", "/v1/threads", { agent: "echo", prompt: "build it", credentials: { env: { CLAUDE_CODE_OAUTH_TOKEN: OWN } } });
+    const t = await until(async () => {
+      const now = await api.thread(thread.id);
+      return now.status === "working" && now;
+    }, 60_000);
+    const boot = (rt.calls.find((c) => c.method === "create" && (c.args[0] as { boot: Boot }).boot.machineId === t.machineId)!.args[0] as { boot: Boot }).boot;
+    const model = () =>
+      fetch(`${rt.url}/v1/model/anthropic/v1/messages`, {
+        method: "POST",
+        headers: { "x-api-key": boot.env.ANTHROPIC_AUTH_TOKEN!, "content-type": "application/json", [MODEL_ROUTE_THREAD_HEADER]: t.id },
+        body: JSON.stringify({ model: "claude-test-1", stream: true, messages: [] }),
+      });
+    const first = await model();
+    expect([first.status, (await first.text()).includes("hello edge")]).toEqual([200, true]);
+    const before = await status();
+
+    await Bun.sleep(NEXT_CALL_MS); // no request and no socket message: the platform drops an idle object's memory
+    const next = await model();
+    expect([next.status, (await next.text()).includes("hello edge")]).toEqual([200, true]);
+    expect(upstreamSeen.at(-1)!.auth).toBe(`Bearer ${OWN}`);
+    const after = await status();
+    expect([after.instance, after.held]).toEqual([before.instance, 1]);
+
+    const log = await until(async () => {
+      const evs = await api.events(t.id);
+      return evs.some((e) => e.ev.t === "turn_end") && evs;
+    }, 60_000);
+    expect(log.filter((e) => e.ev.t === "error" || e.ev.t === "raw")).toEqual([]);
+    expect(JSON.stringify(log)).not.toContain(OWN);
+    await until(async () => (await status()).held === 0, 10_000);
+    await Bun.sleep(NEXT_CALL_MS);
+    expect((await status()).instance).not.toBe(after.instance);
+  }, 180_000);
 });
