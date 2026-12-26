@@ -2,11 +2,13 @@
 import CmuxAgentBrands
 import CmuxMobileDesign
 import struct CmuxMobileModel.AgentHarnessChoice
+import struct CmuxMobileModel.AgentModelChoice
 import struct CmuxMobileModel.AgentNewChatChoices
 import CmuxMobileRealtime
 import CmuxMobileSupport
 import CmuxMobileTransport
 import SwiftUI
+import UIKit
 
 /// What the composer's model and effort pickers show (`ChatPickerMenu`): the store's values they
 /// list, none of which change per streamed token or with the chat's status.
@@ -70,6 +72,11 @@ struct ChatPickerModel: Equatable {
 /// an open menu as it is (cmux-next-ios/CLAUDE.md, "Menus that hold still"); it reads nothing
 /// from the store, only `model`, and calls the store only for a pick.
 ///
+/// Each menu is a UIKit one built as it opens (`StillMenuButton`): a value the pickers do show also
+/// changes while a menu is open (the Mac's agents read again, a mode the agent switched), and SwiftUI's
+/// `Menu` then replaced the open menu's rows and jumped back to the first one (issue 89369). The chips
+/// follow such a change at once; the open menu lists what it opened with.
+///
 /// The model menu: the model in force first, checked; then one row per provider, each opening its
 /// models (Aziz, 2026-12-19: "have each provider be an arrow which opens into an additional menu
 /// with model selection"), the chat's own provider with a check on its logo, older releases under
@@ -105,99 +112,84 @@ struct ChatPickerMenu: View, Equatable {
     }
 
     private var modelMenu: some View {
-        Menu {
-            #if DEBUG
-            let _ = MenuBuildProbe.built("chat.picker")
-            #endif
-            if let agents = model.agents, model.hasModel, !AgentPickerList(agents: agents, own: model.harness).isEmpty {
-                currentModelRow
-                ownProviderMenu
-                otherAgentsSection(agents)
-            } else {
-                // No other agents to list: the chat's models are the menu itself.
-                modelList
-                if let agents = model.agents { otherAgentsSection(agents) }
+        modelLabel
+            // Loading: the chip's own shape, its words a placeholder bar until the Mac answers.
+            .redacted(reason: model.loading ? .placeholder : [])
+            .modifier(ComposerChip(lineLimit: model.ownRow ? 2 : 1))
+            .accessibilityHidden(true)
+            .overlay {
+                StillMenuButton(
+                    label: model.loading || model.hasModel ? String(localized: "Model") : String(localized: "Mode"),
+                    value: model.loading ? String(localized: "Loading")
+                        : [model.currentModelName ?? model.currentModelID, model.currentModeName].compactMap { $0 }.joined(separator: ", "),
+                    identifier: "agentChat.composer.model") { modelUIMenu() }
             }
-            // An agent with modes and no models: its modes are what the chip picks.
-            if model.models.isEmpty, model.currentModelID == nil, !model.modes.isEmpty { modeList }
-        } label: {
-            modelLabel
-                // Loading: the chip's own shape, its words a placeholder bar until the Mac answers.
-                .redacted(reason: model.loading ? .placeholder : [])
-                .modifier(ComposerChip(lineLimit: model.ownRow ? 2 : 1))
+            // Nothing to open until the Mac answered.
+            .disabled(model.loading)
+            .padding(.vertical, -5)
+            // Ahead of the effort chip: at large text sizes the model's name truncates first.
+            .layoutPriority(1)
+    }
+
+    /// The model picker's rows as of now, in source order: the model in force, the chat's provider,
+    /// then the others.
+    func modelUIMenu() -> UIMenu {
+        #if DEBUG
+        MenuBuildProbe.built("chat.picker")
+        #endif
+        var rows: [UIMenuElement] = []
+        if let agents = model.agents, model.hasModel, !AgentPickerList(agents: agents, own: model.harness).isEmpty {
+            rows += currentModelRow
+            rows.append(ownProviderMenu)
+            rows += otherAgents(agents)
+        } else {
+            // No other agents to list: the chat's models are the menu itself.
+            rows += modelList
+            if let agents = model.agents { rows += otherAgents(agents) }
         }
-        .padding(.vertical, -5)
-        // Ahead of the effort chip: at large text sizes the model's name truncates first.
-        .layoutPriority(1)
-        // Source order (the model in force, the chat's provider, then the others), not the reversed
-        // order of a menu opened near the bottom of the screen.
-        .menuOrder(.fixed)
-        // Nothing to open until the Mac answered.
-        .disabled(model.loading)
-        .accessibilityLabel(model.loading || model.hasModel ? "Model" : "Mode")
-        .accessibilityValue(model.loading ? Text("Loading")
-            : Text([model.currentModelName ?? model.currentModelID, model.currentModeName]
-                .compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityIdentifier("agentChat.composer.model")
+        // An agent with modes and no models: its modes are what the chip picks.
+        if model.models.isEmpty, model.currentModelID == nil, !model.modes.isEmpty { rows.append(modeList) }
+        return UIMenu(children: rows)
     }
 
     /// The model in force, first in the menu with the system's own checkmark and its provider under
     /// it: the selection reads at a glance when the menu opens (Aziz, 2026-12-21: the badge on the
     /// provider's logo alone did not say clearly enough which model is selected).
-    @ViewBuilder private var currentModelRow: some View {
-        if let name = model.currentModelName ?? model.currentModelID {
-            Section {
-                Toggle(isOn: .constant(true)) {
-                    Text(name)
-                    Text(AgentPickerList.title(family: model.family) ?? model.harnessName)
-                }
-                .accessibilityIdentifier("agentChat.composer.model.current")
-            }
-        }
+    private var currentModelRow: [UIMenuElement] {
+        guard let name = model.currentModelName ?? model.currentModelID else { return [] }
+        let row = UIAction(title: name, subtitle: AgentPickerList.title(family: model.family) ?? model.harnessName, state: .on) { _ in }
+        row.accessibilityIdentifier = "agentChat.composer.model.current"
+        return [section([row])]
     }
 
     /// The chat's own provider: its logo with a check (a submenu row has no checkmark of its own
     /// on iOS), the model in force under its name, and its models inside, that one checked.
-    private var ownProviderMenu: some View {
+    private var ownProviderMenu: UIMenu {
         // Named as the row it is when another chat's agent ("Claude Code", not "Claude").
         let title = AgentPickerList.title(family: model.family) ?? model.harnessName
-        return Menu {
-            modelRows
-            ownOlderModels
-        } label: {
-            Label {
-                Text(title)
-                if let name = model.currentModelName ?? model.currentModelID { Text(name) }
-            } icon: {
-                if let mark = AgentPickerList.mark(model.family, dark: model.dark, checked: true) {
-                    mark
-                } else {
-                    Image(systemName: "checkmark")
-                }
-            }
-        }
-        .menuOrder(.fixed)
-        .accessibilityLabel(Text("\(title), selected"))
-        .accessibilityIdentifier("agentChat.composer.provider.own")
+        let menu = UIMenu(title: title, subtitle: model.currentModelName ?? model.currentModelID,
+                          image: AgentPickerList.mark(model.family, dark: model.dark, checked: true) ?? UIImage(systemName: "checkmark"),
+                          children: modelRows + ownOlderModels)
+        menu.accessibilityLabel = String(localized: "\(title), selected")
+        menu.accessibilityIdentifier = "agentChat.composer.provider.own"
+        return menu
     }
 
     /// The chat's agent's older releases from the Mac's catalog, not already among its models: a
     /// submenu at the end of its models, the one in force checked.
-    @ViewBuilder private var ownOlderModels: some View {
-        if let agent = model.agents?.first(where: { $0.id == model.harness }) {
-            let older = AgentNewChatChoices.olderModels(of: agent).filter { choice in !model.models.contains { $0.id == choice.id } }
-            if !older.isEmpty {
-                Section {
-                    Menu("Older Models") {
-                        ForEach(older) { choice in
-                            checkButton(choice.displayName, checked: choice.id == model.currentModelID) { store.setModel(choice.id) }
-                        }
-                    }
-                    .menuOrder(.fixed)
-                    .accessibilityIdentifier("agentChat.composer.olderModels")
-                }
-            }
-        }
+    private var ownOlderModels: [UIMenuElement] {
+        guard let agent = model.agents?.first(where: { $0.id == model.harness }) else { return [] }
+        let older = AgentNewChatChoices.olderModels(of: agent).filter { choice in !model.models.contains { $0.id == choice.id } }
+        return olderModels(older.map { choice in
+            checkRow(choice.displayName, checked: choice.id == model.currentModelID) { [store] in store.setModel(choice.id) }
+        }, identifier: "agentChat.composer.olderModels")
+    }
+
+    private func olderModels(_ rows: [UIMenuElement], identifier: String? = nil) -> [UIMenuElement] {
+        guard !rows.isEmpty else { return [] }
+        let menu = UIMenu(title: String(localized: "Older Models"), children: rows)
+        menu.accessibilityIdentifier = identifier
+        return [section([menu])]
     }
 
     /// The model chip as the Mac's model chip draws it: the harness's mark and the model. A mode
@@ -223,59 +215,55 @@ struct ChatPickerMenu: View, Equatable {
     /// level marked "(Default)" when the Mac's catalog names it.
     private func effortMenu(_ effort: ChatEffortMenu) -> some View {
         let title = effort.title ?? String(localized: "mobile.agentChat.composer.effort", defaultValue: "Effort", bundle: .module)
-        return Menu {
-            #if DEBUG
-            let _ = MenuBuildProbe.built("chat.effort")
-            #endif
-            // The agent may call it "Reasoning"; it is always Effort here.
-            Section(String(localized: "mobile.agentChat.composer.effort", defaultValue: "Effort", bundle: .module)) {
-                ForEach(effort.levels) { level in
-                    checkButton(level.isDefault
-                                ? String(localized: "mobile.agentChat.composer.effortDefault", defaultValue: "\(level.name) (Default)", bundle: .module)
-                                : level.name,
-                                checked: level.value == effort.current) {
-                        store.setConfig(effort.optionID, value: level.value)
-                    }
-                }
+        // The level alone, in a quieter ink than the model, as the inline composer's effort.
+        return Text(title)
+            .foregroundStyle(CmuxMobileTheme.standard.colors.label3.color)
+            .modifier(ComposerChip(lineLimit: 1))
+            .accessibilityHidden(true)
+            .overlay {
+                // As the inline composer's effort chip reads ("Effort, High").
+                StillMenuButton(label: String(localized: "mobile.agentChat.composer.effortLabel", defaultValue: "Effort, \(title)", bundle: .module),
+                                identifier: "agentChat.composer.effort") { effortUIMenu(effort) }
             }
-        } label: {
-            // The level alone, in a quieter ink than the model, as the inline composer's effort.
-            Text(title)
-                .foregroundStyle(CmuxMobileTheme.standard.colors.label3.color)
-                .modifier(ComposerChip(lineLimit: 1))
-        }
-        .padding(.vertical, -5)
-        // Never squeezed: the model's name truncates first.
-        .fixedSize(horizontal: true, vertical: false)
-        .layoutPriority(2)
-        .menuOrder(.fixed)
-        // As the inline composer's effort chip reads ("Effort, High").
-        .accessibilityLabel(String(localized: "mobile.agentChat.composer.effortLabel", defaultValue: "Effort, \(title)", bundle: .module))
-        .accessibilityIdentifier("agentChat.composer.effort")
+            .padding(.vertical, -5)
+            // Never squeezed: the model's name truncates first.
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
+    }
+
+    func effortUIMenu(_ effort: ChatEffortMenu) -> UIMenu {
+        #if DEBUG
+        MenuBuildProbe.built("chat.effort")
+        #endif
+        // The agent may call it "Reasoning"; it is always Effort here.
+        let title = String(localized: "mobile.agentChat.composer.effort", defaultValue: "Effort", bundle: .module)
+        return UIMenu(children: [section(effort.levels.map { level in
+            checkRow(level.isDefault
+                     ? String(localized: "mobile.agentChat.composer.effortDefault", defaultValue: "\(level.name) (Default)", bundle: .module)
+                     : level.name,
+                     checked: level.value == effort.current) { [store] in
+                store.setConfig(effort.optionID, value: level.value)
+            }
+        }, title: title)])
     }
 
     /// The chat's models, the one in force checked. With no list (only a current model reported),
     /// that model alone, as a row that does nothing.
-    @ViewBuilder private var modelList: some View {
-        if model.models.isEmpty {
-            if let name = model.currentModelName ?? model.currentModelID {
-                Button {} label: { Text(name) }
-                    .disabled(true)
-            }
-        } else {
-            Section(model.harnessName) { modelRows }
-        }
+    private var modelList: [UIMenuElement] {
+        guard model.models.isEmpty else { return [section(modelRows, title: model.harnessName)] }
+        guard let name = model.currentModelName ?? model.currentModelID else { return [] }
+        return [UIAction(title: name, attributes: .disabled) { _ in }]
     }
 
-    /// One checkable row per model of the chat. Toggles rather than an inline picker: an inline
-    /// picker inside a menu section drops the section's header.
-    @ViewBuilder private var modelRows: some View {
+    /// One checkable row per model of the chat.
+    private var modelRows: [UIMenuElement] {
         if model.models.isEmpty, let name = model.currentModelName ?? model.currentModelID {
-            checkButton(name, checked: true) {}
+            return [checkRow(name, checked: true) {}]
         }
-        ForEach(model.models) { choice in
-            checkButton(choice.name, checked: choice.id == model.currentModelID) { store.setModel(choice.id) }
-                .accessibilityIdentifier("agentChat.composer.model.\(choice.id)")
+        return model.models.map { choice in
+            checkRow(choice.name, checked: choice.id == model.currentModelID, identifier: "agentChat.composer.model.\(choice.id)") { [store] in
+                store.setModel(choice.id)
+            }
         }
     }
 
@@ -284,86 +272,56 @@ struct ChatPickerMenu: View, Equatable {
     /// launcher's `unavailable`) shows disabled with the Mac's reason. Before the first message a
     /// pick makes it the chat's agent; in a started chat it opens a new chat on that agent, as the
     /// Mac's `chat.new {harness}` (a session keeps its agent).
-    @ViewBuilder private func otherAgentsSection(_ agents: [AgentHarnessChoice]) -> some View {
+    private func otherAgents(_ agents: [AgentHarnessChoice]) -> [UIMenuElement] {
         let list = AgentPickerList(agents: agents, own: model.harness)
-        ForEach(list.main) { row in otherAgentRow(row) }
-        if !list.more.isEmpty {
-            Section {
-                Menu {
-                    ForEach(list.more) { row in otherAgentRow(row) }
-                } label: {
-                    Label("More Agents", systemImage: "ellipsis.circle")
-                }
-                .menuOrder(.fixed)
-                .accessibilityIdentifier("agentChat.composer.agent.more")
-            }
-        }
+        let main = list.main.map(otherAgentRow)
+        guard !list.more.isEmpty else { return main }
+        let more = UIMenu(title: String(localized: "More Agents"), image: UIImage(systemName: "ellipsis.circle"),
+                          children: list.more.map(otherAgentRow))
+        more.accessibilityIdentifier = "agentChat.composer.agent.more"
+        return main + [section([more])]
     }
 
     /// One agent: its mark and plain name. With models it opens them; one the Mac can't start now
     /// is disabled, its row naming the Mac's reason.
-    @ViewBuilder private func otherAgentRow(_ row: AgentPickerList.Row) -> some View {
+    private func otherAgentRow(_ row: AgentPickerList.Row) -> UIMenuElement {
         let agent = row.agent
         let models = AgentNewChatChoices.models(of: agent)
-        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: model.dark)
+        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: model.dark) ?? UIImage(systemName: "terminal")
+        let element: UIMenuElement
         if let reason = agent.unavailableReason {
-            // The Mac's words for why its launcher can't run now (acpmux `unavailable`): two texts,
-            // no icon, so iOS draws the reason as the row's subtitle.
-            Button {} label: {
-                Text(row.title)
-                Text(reason)
-            }
-            .disabled(true)
-            .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
+            // The Mac's words for why its launcher can't run now (acpmux `unavailable`), under the name.
+            element = UIAction(title: row.title, subtitle: reason, attributes: .disabled) { _ in }
         } else if models.isEmpty {
-            Button { actions.pick((agent.id, nil)) } label: { agentLabel(row.title, mark) }
-                .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
+            element = UIAction(title: row.title, image: mark) { [actions] _ in actions.pick((agent.id, nil)) }
         } else {
-            Menu {
-                ForEach(models) { choice in
-                    Button(choice.displayName) { actions.pick((agent.id, choice.id)) }
-                }
-                let older = AgentNewChatChoices.olderModels(of: agent).filter { choice in !models.contains { $0.id == choice.id } }
-                if !older.isEmpty {
-                    Section {
-                        Menu("Older Models") {
-                            ForEach(older) { choice in
-                                Button(choice.displayName) { actions.pick((agent.id, choice.id)) }
-                            }
-                        }
-                        .menuOrder(.fixed)
-                    }
-                }
-            } label: {
-                agentLabel(row.title, mark)
+            func pick(_ choice: AgentModelChoice) -> UIMenuElement {
+                UIAction(title: choice.displayName) { [actions] _ in actions.pick((agent.id, choice.id)) }
             }
-            .menuOrder(.fixed)
-            .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
+            let older = AgentNewChatChoices.olderModels(of: agent).filter { choice in !models.contains { $0.id == choice.id } }
+            element = UIMenu(title: row.title, image: mark, children: models.map(pick) + olderModels(older.map(pick)))
         }
-    }
-
-    @ViewBuilder private func agentLabel(_ title: String, _ mark: Image?) -> some View {
-        if let mark {
-            Label { Text(title) } icon: { mark }
-        } else {
-            Label(title, systemImage: "terminal")
-        }
+        element.accessibilityIdentifier = "agentChat.composer.agent.\(agent.id)"
+        return element
     }
 
     /// ACP `session/set_mode` over the link, for an agent whose only setting is its mode.
-    private var modeList: some View {
-        Section("Mode") {
-            ForEach(model.modes) { mode in
-                checkButton(mode.name, checked: mode.id == model.currentModeID) { store.setMode(mode.id) }
-            }
-        }
+    private var modeList: UIMenu {
+        section(model.modes.map { mode in
+            checkRow(mode.name, checked: mode.id == model.currentModeID) { [store] in store.setMode(mode.id) }
+        }, title: String(localized: "Mode"))
     }
 
-    /// A menu row checked when it is the value in force. A Toggle, not a Button with a checkmark
-    /// image: iOS draws a menu Toggle's own checkmark at every text size, while it drops a row's
-    /// image at accessibility sizes. Choosing the checked row again changes nothing.
-    private func checkButton(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
-        Toggle(title, isOn: Binding(get: { checked }, set: { on in if on { action() } }))
+    /// Rows set apart by separators, under `title` when it has one.
+    private func section(_ rows: [UIMenuElement], title: String = "") -> UIMenu {
+        UIMenu(title: title, options: .displayInline, children: rows)
+    }
+
+    /// A menu row checked when it is the value in force. Choosing the checked row again changes nothing.
+    private func checkRow(_ title: String, checked: Bool, identifier: String? = nil, action: @escaping @MainActor () -> Void) -> UIAction {
+        let row = UIAction(title: title, state: checked ? .on : .off) { _ in if !checked { action() } }
+        row.accessibilityIdentifier = identifier
+        return row
     }
 }
 #endif
