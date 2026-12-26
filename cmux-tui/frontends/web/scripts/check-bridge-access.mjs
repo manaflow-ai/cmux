@@ -10,6 +10,25 @@ const R = mkdtempSync(join(tmpdir(), "bridge-access-"));
 const S = join(import.meta.dir, "mac-bridge.mjs");
 mkdirSync(`${R}/dist`);
 writeFileSync(`${R}/dist/mac.html`, "page");
+writeFileSync(`${R}/dist/signin.html`, "sign in");
+mkdirSync(`${R}/dist/assets`);
+writeFileSync(`${R}/dist/assets/a.js`, "script");
+// The session file as signIn.mjs keeps it. "a" is the owner on the phone; the others are wrong in one way each.
+const account = `user_${"a".repeat(20)}`;
+const value = (c) => c.repeat(43);
+const cookie = (c) => ({ cookie: `__Host-cmux-web=${value(c)}` });
+const entry = (c, session) => [createHash("sha256").update(value(c)).digest("hex"), { account, ...session }];
+const later = Date.now() + 3600_000;
+writeFileSync(
+  `${R}/sign-ins`,
+  JSON.stringify([
+    entry("a", { device: "phone", until: later }),
+    entry("b", { device: "laptop", until: later }),
+    entry("c", { device: "phone", until: Date.now() - 1 }),
+    entry("d", { device: "phone", until: later, account: `user_${"b".repeat(20)}` }),
+  ]),
+  { mode: 0o600 },
+);
 const gate = crypto.randomUUID() + crypto.randomUUID(),
   O = "https://mac.example.ts.net:8450";
 writeFileSync(`${R}/gate`, gate, { mode: 0o600 });
@@ -23,10 +42,12 @@ writeFileSync(`${R}/helper`, `#!/bin/sh\necho ran >> ${R}/helper-ran\nsleep 20\n
 const base = [
   "--dist",
   `${R}/dist`,
-  "--login",
+  "--account",
+  account,
+  "--email",
   "me@example.com",
-  "--device",
-  "phone",
+  "--sign-ins",
+  `${R}/sign-ins`,
   "--origin",
   O,
   "--gate",
@@ -67,12 +88,19 @@ const without = (flag) => {
   return base.toSpliced(i, 2);
 };
 const starts = await Promise.all(
-  ["--device", "--login", "--gate", "--origin", "--cloud"].map((f) => code(without(f)).then((x) => [f, x])),
+  ["--account", "--email", "--sign-ins", "--gate", "--origin", "--cloud"].map((f) =>
+    code(without(f)).then((x) => [f, x]),
+  ),
 );
 for (const [f, x] of starts) check(`does not start without ${f}`, x === 2);
 chmodSync(`${R}/gate`, 0o644);
 check("does not start with a gate file others can read", (await code(base)) === 2);
 chmodSync(`${R}/gate`, 0o600);
+for (const [flag, wrong] of [
+  ["--account", "me@example.com"],
+  ["--email", "me"],
+])
+  check(`does not start with a wrong ${flag}`, (await code([...without(flag), flag, wrong])) === 2);
 const bridge = run(base);
 let log = "";
 bridge.stdout.on("data", (d) => (log += d));
@@ -82,23 +110,23 @@ const good = {
   host: "mac.example.ts.net:8450",
   "tailscale-user-login": "me@example.com",
   "x-forwarded-for": "100.64.0.1",
+  ...cookie("a"),
 };
 const get = async (path, h = {}, method = "GET") =>
   (await fetch(`http://127.0.0.1:8475${path}`, { method, headers: { ...good, ...h } })).status;
 check("the phone gets the page", (await get(`/${gate}/`)) === 200);
 check("a local program without the gate is refused", (await get("/")) === 403);
 check("a wrong gate is refused", (await get(`/${"x".repeat(72)}/`)) === 403);
+for (const [why, address] of [
+  ["an unknown address", "100.64.0.9"],
+  ["no address", ""],
+  ["a list of addresses", "100.64.0.1, 100.64.0.2"],
+])
+  check(`${why} is refused`, (await get(`/${gate}/`, { "x-forwarded-for": address })) === 503);
 check(
-  "another device on the same login is refused",
-  (await get(`/${gate}/`, { "x-forwarded-for": "100.64.0.2" })) === 403,
+  "a visitor from the open internet is refused, signed in or not",
+  (await get(`/${gate}/`, { "tailscale-funnel-request": "?1" })) === 403,
 );
-check("an unknown address is refused", (await get(`/${gate}/`, { "x-forwarded-for": "100.64.0.9" })) === 403);
-check("no address is refused", (await get(`/${gate}/`, { "x-forwarded-for": "" })) === 403);
-check(
-  "a list of addresses is refused",
-  (await get(`/${gate}/`, { "x-forwarded-for": "100.64.0.1, 100.64.0.2" })) === 403,
-);
-check("another login is refused", (await get(`/${gate}/`, { "tailscale-user-login": "you@example.com" })) === 403);
 check("another host name is refused", (await get(`/${gate}/`, { host: "evil.example" })) === 403);
 check("no POST", (await get(`/${gate}/`, {}, "POST")) === 405);
 check("no agent pane of this Mac", (await get(`/${gate}/app/index.html`)) === 404);
@@ -166,37 +194,13 @@ check(
 );
 bridge.kill();
 
-// The same bridge, now with a cmux sign-in in front. The session file is written as signIn.mjs keeps it.
-const account = `user_${"a".repeat(20)}`;
-const value = (c) => c.repeat(43);
-const entry = (c, session) => [createHash("sha256").update(value(c)).digest("hex"), { account, ...session }];
-const later = Date.now() + 3600_000;
-writeFileSync(
-  `${R}/sign-ins`,
-  JSON.stringify([
-    entry("a", { device: "phone", until: later }),
-    entry("b", { device: "laptop", until: later }),
-    entry("c", { device: "phone", until: Date.now() - 1 }),
-    entry("d", { device: "phone", until: later, account: `user_${"b".repeat(20)}` }),
-  ]),
-  { mode: 0o600 },
-);
-writeFileSync(`${R}/dist/signin.html`, "sign in");
-mkdirSync(`${R}/dist/assets`);
-writeFileSync(`${R}/dist/assets/a.js`, "script");
+// Who is let in, for every device and session. The list of devices is gone, so this is all there is.
 base[base.indexOf("--port") + 1] = "8476";
-for (const extra of [
-  ["--account", account],
-  ["--sign-ins", `${R}/x`],
-  ["--account", "me@example.com", "--sign-ins", `${R}/x`],
-])
-  check(`does not start with only ${extra.join(" ").replace(R, "")}`, (await code([...base, ...extra])) === 2);
-check("does not start with a tagged device and no sign-in", (await code([...base, "--tagged-device", "work"])) === 2);
-const locked = run([...base, "--account", account, "--sign-ins", `${R}/sign-ins`, "--tagged-device", "work"]);
+const locked = run(base);
 locked.stdout.on("data", (d) => (log += d));
 locked.stderr.on("data", (d) => (log += d));
 await new Promise((r) => setTimeout(r, 700));
-const cookie = (c) => ({ cookie: `__Host-cmux-web=${value(c)}` });
+delete good.cookie;
 const ask = async (path, h = {}, method = "GET") => {
   const r = await fetch(`http://127.0.0.1:8476/${gate}${path}`, { method, headers: { ...good, ...h } });
   return `${r.status} ${(await r.text()).slice(0, 7)}`;
@@ -211,6 +215,7 @@ check("signed out: the sign-in page", (await ask("/")) === "200 sign in");
 check("signed out: its script", (await ask("/assets/a.js")) === "200 script");
 for (const path of ["/mac.html", "/signin.html", "/session", "/app/index.html", "/assets/%2e%2e/mac.html"])
   check(`signed out: not ${path}`, (await ask(path)).startsWith("401"));
+check("nothing says which devices may come", !/may not use/.test(await ask("/")));
 check("signed out: no socket", !(await join2({})));
 for (const [c, why] of [
   ["b", "another device's"],
@@ -221,30 +226,31 @@ for (const [c, why] of [
   check(`${why} session gets the sign-in page`, (await ask("/", cookie(c))) === "200 sign in");
   check(`${why} session gets no socket`, !(await join2(cookie(c))));
 }
+const at = (ip, h = {}) => ask("/", { "x-forwarded-for": ip, ...h });
+for (const [ip, which] of [
+  ["100.64.0.2", "another device of the person"],
+  ["100.64.0.3", "a tagged device"],
+  ["100.64.0.4", "another tagged device"],
+]) {
+  check(`${which} gets the sign-in page`, (await at(ip)) === "200 sign in");
+  check(`${which} gets no more with the phone's cookie`, (await at(ip, cookie("a"))) === "200 sign in");
+  check(`${which} gets no socket with the phone's cookie`, !(await join2({ ...cookie("a"), "x-forwarded-for": ip })));
+}
+check("the laptop gets the page with its own session", (await at("100.64.0.2", cookie("b"))) === "200 page");
 check(
-  "a device that is not on the list is refused with its own session",
-  (await ask("/", { ...cookie("b"), "x-forwarded-for": "100.64.0.2" })).startsWith("403"),
+  "a login that Tailscale names does not open the page",
+  (await ask("/", { "tailscale-user-login": "me@example.com" })) === "200 sign in",
 );
-const at = async (ip, login) => {
-  const headers = { ...good, "x-forwarded-for": ip };
-  if (login) headers["tailscale-user-login"] = login;
-  else delete headers["tailscale-user-login"];
-  return (await fetch(`http://127.0.0.1:8476/${gate}/`, { headers })).text();
-};
-check("the named tagged device gets only the sign-in page", (await at("100.64.0.3")) === "sign in");
-check("another tagged device is refused", (await at("100.64.0.4")).startsWith("This device"));
 check(
-  "a tagged device that names a login is refused",
-  (await at("100.64.0.3", "me@example.com")).startsWith("This device"),
+  "a code without a request for one is refused",
+  (await ask("/sign-in/finish", { origin: O }, "POST")).startsWith("200 {"),
 );
-check("a device with a login that comes without it is refused", (await at("100.64.0.1")).startsWith("This device"));
-check("an unknown address without a login is refused", (await at("100.64.0.9")).startsWith("This device"));
 check("signed in: the page", (await ask("/", cookie("a"))) === "200 page");
 check(
   "a cookie of the same name from another port does not lock out",
   (await ask("/", { cookie: `__Host-cmux-web=${value("e")}; __Host-cmux-web=${value("a")}` })) === "200 page",
 );
-for (const path of ["/sign-in/start", "/sign-in/poll", "/sign-out"])
+for (const path of ["/sign-in/start", "/sign-in/finish", "/sign-out"])
   check(
     `${path} is refused from another page`,
     (await ask(path, { ...cookie("a"), origin: "https://mac.example.ts.net" }, "POST")).startsWith("403"),

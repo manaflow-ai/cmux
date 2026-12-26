@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { Devices, allowedDevice, refusal, throughGate } from "./access.mjs";
+import { Devices, deviceOf, refusal, throughGate } from "./access.mjs";
 
 const SECRET = "s".repeat(43);
-const access = { logins: ["me@example.com"], devices: ["phone"], origins: ["https://mac.example.ts.net:8450"] };
-const good = { host: "mac.example.ts.net:8450", login: "Me@example.com", origin: access.origins[0], upgrade: true };
+const access = { origins: ["https://mac.example.ts.net:8450"] };
+const good = { host: "mac.example.ts.net:8450", origin: access.origins[0], upgrade: true, funnel: false };
 
 describe("the gate", () => {
   it("passes only the secret path, and takes it off", () => {
@@ -19,43 +19,31 @@ describe("the gate", () => {
 });
 
 describe("a request", () => {
-  it("is let through for this person, from this page", () => {
+  it("goes on to the sign-in from this page's own address", () => {
     expect(refusal(good, access)).toBeNull();
     expect(refusal({ ...good, upgrade: false, origin: null }, access)).toBeNull();
   });
-  it("is refused for another host, login or page", () => {
+  it("is refused for another host or page, and from the open internet", () => {
     expect(refusal({ ...good, host: "evil.example:8450" }, access)).toBe("host");
     expect(refusal({ ...good, host: null }, access)).toBe("host");
-    expect(refusal({ ...good, login: null }, access)).toBe("login");
-    expect(refusal({ ...good, login: "other@example.com" }, access)).toBe("login");
     expect(refusal({ ...good, origin: "https://evil.example" }, access)).toBe("origin");
     expect(refusal({ ...good, origin: null }, access)).toBe("origin");
+    expect(refusal({ ...good, funnel: true }, access)).toBe("public");
   });
 });
 
 describe("a device", () => {
-  const whois = (node, login = "me@example.com") => ({ Node: node, UserProfile: { LoginName: login } });
-  it("must be one of those named, on this person's login", () => {
-    const phone = { StableID: "phone", Name: "my-phone.example.ts.net." };
-    expect(allowedDevice(whois(phone), access)).toEqual({ id: "phone", name: "my-phone", tagged: false });
-    expect(allowedDevice(whois({ StableID: "laptop" }), access)).toBeNull();
-    expect(allowedDevice(whois(phone, "other@example.com"), access)).toBeNull();
-    expect(allowedDevice(whois({ ...phone, Tags: ["tag:ci"] }), access)).toBeNull();
-    expect(allowedDevice(null, access)).toBeNull();
-    expect(allowedDevice({}, { logins: [], devices: [] })).toBeNull();
+  it("is any that Tailscale knows, with a login or a tag", () => {
+    expect(deviceOf({ Node: { StableID: "phone", Name: "my-phone.example.ts.net." } })).toEqual({
+      id: "phone",
+      name: "my-phone",
+    });
+    expect(deviceOf({ Node: { StableID: "ci", Name: "", Tags: ["tag:ci"] } })).toEqual({ id: "ci", name: "ci" });
+    for (const none of [null, {}, { Node: {} }, { Node: { StableID: "" } }, { Node: { StableID: 1 } }])
+      expect(deviceOf(none)).toBeNull();
   });
-  it("with a tag must be named as a tagged one", () => {
-    const own = { ...access, tagged: ["work"] };
-    const work = { StableID: "work", Name: "work.example.ts.net.", Tags: ["tag:mine"] };
-    expect(allowedDevice(whois(work, "tagged-devices"), own)).toEqual({ id: "work", name: "work", tagged: true });
-    expect(allowedDevice(whois({ ...work, StableID: "other" }, "tagged-devices"), own)).toBeNull();
-    expect(allowedDevice(whois({ ...work, StableID: "phone" }), own)).toBeNull();
-    expect(allowedDevice(whois({ ...work, Tags: [] }), own)).toBeNull();
-    expect(refusal({ ...good, login: null }, own)).toBeNull();
-    expect(refusal({ ...good, login: "other@example.com" }, own)).toBe("login");
-  });
-  it("is refused when Tailscale gives no answer or the address is not one", async () => {
-    const devices = new Devices({ tailscale: "/usr/bin/false", access });
+  it("is unknown when Tailscale gives no answer or the address is not one", async () => {
+    const devices = new Devices({ tailscale: "/usr/bin/false" });
     expect(await devices.find("100.64.0.1")).toBeNull();
     expect(await devices.find("--help")).toBeNull();
     expect(await devices.find(null)).toBeNull();

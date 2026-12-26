@@ -3,7 +3,6 @@ import { locale } from "../i18n";
 import "./signIn.css";
 import { m, type MacText } from "./strings";
 
-const POLL_MS = 2_000;
 const root = document.getElementById("sign-in")!;
 document.documentElement.lang = locale();
 
@@ -11,58 +10,65 @@ const title = document.createElement("h1");
 title.textContent = "cmux";
 const text = document.createElement("p");
 text.setAttribute("role", "status");
-const button = document.createElement("button");
-button.type = "button";
-const link = document.createElement("a");
-link.target = "_blank";
-link.rel = "noopener noreferrer";
-link.textContent = m("signInOpen");
-link.hidden = true;
-root.append(title, text, button, link);
+const form = document.createElement("form");
+const code = document.createElement("input");
+code.name = "code";
+code.autocomplete = "one-time-code";
+code.autocapitalize = "none";
+code.spellcheck = false;
+code.maxLength = 16;
+code.setAttribute("aria-label", m("signInCode"));
+code.placeholder = m("signInCode");
+const go = document.createElement("button");
+go.textContent = m("signInGo");
+form.append(code, go);
+const send = document.createElement("button");
+send.type = "button";
+root.append(title, text, form, send);
 
-const ask = async (path: string): Promise<{ state: string; link?: string }> => {
+const ask = async (path: string, body?: string): Promise<string> => {
   try {
-    const response = await fetch(path, { method: "POST" });
-    return response.ok ? await response.json() : { state: "failed" };
+    const response = await fetch(path, {
+      method: body === undefined && path.endsWith("/state") ? "GET" : "POST",
+      body,
+    });
+    return ((await response.json()) as { state: string }).state;
   } catch {
-    return { state: "offline" };
+    return "failed";
   }
 };
 
-function rest(message: MacText, action: MacText) {
+function show(message: MacText, typing: boolean) {
   text.textContent = m(message);
-  button.textContent = m(action);
-  button.disabled = false;
-  link.hidden = true;
+  form.hidden = !typing;
+  send.textContent = m(typing ? "signInAgain" : "signIn");
+  send.className = typing ? "quiet" : "";
+  send.disabled = go.disabled = false;
+  if (typing) code.focus();
 }
 
-let round = 0;
-button.onclick = async () => {
-  const mine = ++round;
-  button.disabled = true;
+send.onclick = async () => {
+  send.disabled = go.disabled = true;
   text.textContent = m("connecting");
-  // Opened during the click, or the browser blocks it.
-  const tab = window.open("", "_blank");
-  if (tab) tab.opener = null;
-  const started = await ask("/sign-in/start");
-  if (!started.link) {
-    tab?.close();
-    return rest("signInFailed", "retry");
-  }
-  link.href = started.link;
-  link.hidden = false;
-  if (tab) tab.location.replace(started.link);
-  text.textContent = m("signInConfirm");
-  button.textContent = m("signInAgain");
-  button.disabled = false;
-  while (mine === round) {
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    if (mine !== round) return;
-    const { state } = await ask("/sign-in/poll");
-    if (mine !== round) return;
-    if (state === "done") return location.replace("/");
-    if (state === "other") return rest("signInOther", "retry");
-    if (state === "ended" || state === "failed") return rest("signInFailed", "retry");
-  }
+  const state = await ask("/sign-in/start");
+  code.value = "";
+  if (state === "code") show("signInConfirm", true);
+  else show(state === "busy" ? "signInBusy" : "signInFailed", false);
 };
-rest("signInBody", "signIn");
+form.onsubmit = async (event) => {
+  event.preventDefault();
+  if (!code.value.trim()) return;
+  send.disabled = go.disabled = true;
+  const state = await ask("/sign-in/finish", code.value.trim());
+  if (state === "done") return location.replace("/");
+  code.select();
+  if (state === "ended") show("signInEnded", false);
+  else show(state === "wrong" ? "signInWrong" : "signInFailed", true);
+};
+
+show("signInBody", false);
+// A phone may load this page again on the way back from its mail app. The code still works then.
+void ask("/sign-in/state").then((state) => {
+  if (state === "done") location.replace("/");
+  else if (state === "code" && !send.disabled) show("signInConfirm", true);
+});

@@ -44,11 +44,34 @@ button {
 button:disabled {
   opacity: 0.5;
 }
-a {
-  color: #62a7fd;
-  padding: 10px;
-}
 :focus-visible {
   outline: 2px solid #fdfff1;
   outline-offset: 2px;
+}
+form {
+  display: flex;
+  gap: 8px;
+}
+form[hidden] {
+  display: none;
+}
+/* 16px: a smaller field makes an iPhone zoom in. */
+input {
+  font:
+    600 16px/1 ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+  min-width: 0;
+  width: 9em;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid #6b6d62;
+  border-radius: 10px;
+  background: #1f201b;
+  color: inherit;
+}
+button.quiet {
+  background: none;
+  color: #62a7fd;
 }

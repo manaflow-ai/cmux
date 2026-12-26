@@ -1,24 +1,24 @@
 #!/usr/bin/env bun
-// Serves the web client (mac.html) to this person's own devices: cmux Cloud, and nothing of this Mac.
+// Serves the web client (mac.html) to one person, on any device of the tailnet, after they sign in:
+// cmux Cloud, and nothing of this Mac.
 //
-//   bun scripts/mac-bridge.mjs --dist DIR --login you@example.com --device NODE_ID \
+//   bun scripts/mac-bridge.mjs --dist DIR --account USER_ID --email you@example.com --sign-ins FILE \
 //     --origin https://NAME.ts.net:8450 --gate FILE [--port 8450] [--theme GHOSTTY_THEME_FILE] \
-//     --cloud HELPER --cloud-state DIR --cloud-layout DIR --cloud-page DIR [--mac-socket PATH] \
-//     [--account USER_ID --sign-ins FILE [--tagged-device NODE_ID]]
+//     --cloud HELPER --cloud-state DIR --cloud-layout DIR --cloud-page DIR [--mac-socket PATH]
 //
 // It listens on loopback only, and `tailscale serve --https=8450 http://127.0.0.1:8450/SECRET` puts
-// HTTPS and the caller's identity in front. FILE holds SECRET. access.mjs says who gets in.
+// HTTPS and the caller's address in front. The gate file holds SECRET. Never put `tailscale funnel` there.
 //
 // Cloud comes through that helper (cloudLink.mjs). --cloud-state keeps the web's own Cloud layout;
 // --cloud-layout is where the Mac app keeps its own, only read. --cloud-page holds the app's built web
 // pages (scripts/cmux-next/build-pages-web.sh), for the Cloud chat's.
 //
-// --account also asks for a cmux sign-in as that account (`cmux whoami --json`), on top of the rest
-// (signIn.mjs). FILE keeps who is signed in, so a restart does not ask again.
-// --tagged-device lets in a machine that has a Tailscale tag in place of a login; only with --account.
+// --account and --email are that person's (`cmux whoami --json`). Signing in is the only thing that lets
+// a device in, so there is no way to run without it (signIn.mjs). The sign-ins file keeps who is signed
+// in, so a restart does not ask again. To sign everyone out, delete it and restart.
 //
 // --mac-socket joins the page to a running cmux session too. That is a shell on this Mac for whoever
-// holds an allowed device, so it is off unless given here; no page can turn it on. Even then the page
+// signs in, so it is off unless given here; no page can turn it on. Even then the page
 // can send only the commands in macState.mjs.
 import { readFileSync, statSync } from "node:fs";
 import { connect } from "node:net";
@@ -45,11 +45,9 @@ const { values: opts } = parseArgs({
     "mac-socket": { type: "string" },
     dist: { type: "string" },
     port: { type: "string", default: "8450" },
-    login: { type: "string", multiple: true },
-    device: { type: "string", multiple: true },
-    "tagged-device": { type: "string", multiple: true, default: [] },
     gate: { type: "string" },
     account: { type: "string" },
+    email: { type: "string" },
     "sign-ins": { type: "string" },
     tailscale: { type: "string", default: "tailscale" },
     origin: { type: "string", multiple: true },
@@ -64,25 +62,19 @@ const stop = (reason) => {
   console.error(`mac-bridge: ${reason}`);
   process.exit(2);
 };
-if (!opts.dist || !opts.login?.length || !opts.device?.length || !opts.origin?.length || !opts.gate)
-  stop("--dist, --login, --device, --origin and --gate are required");
+if (!opts.dist || !opts.origin?.length || !opts.gate) stop("--dist, --origin and --gate are required");
+if (!opts.account || !opts.email || !opts["sign-ins"]) stop("--account, --email and --sign-ins are required");
 if (!opts.cloud && !opts["mac-socket"]) stop("give --cloud, --mac-socket or both");
 if (opts.cloud && !(opts["cloud-state"] && opts["cloud-layout"] && opts["cloud-page"]))
   stop("--cloud needs --cloud-state, --cloud-layout and --cloud-page");
 if (statSync(opts.gate).mode & 0o077) stop("the --gate file must be readable by its owner only");
 const gate = readFileSync(opts.gate, "utf8").trim();
 if (!/^[\w-]{32,}$/.test(gate)) stop("the --gate secret must be 32 or more letters and digits");
-if (Boolean(opts.account) !== Boolean(opts["sign-ins"])) stop("--account and --sign-ins go together");
-if (opts.account && !/^user_[0-9a-f]{20}$/.test(opts.account)) stop("--account is the ID from `cmux whoami --json`");
-if (opts["tagged-device"].length && !opts.account) stop("--tagged-device needs --account");
-const signIn = opts.account ? new SignIn({ account: opts.account, file: opts["sign-ins"] }) : null;
-const access = {
-  logins: opts.login.map((login) => login.toLowerCase()),
-  devices: opts.device,
-  tagged: opts["tagged-device"],
-  origins: opts.origin,
-};
-const devices = new Devices({ tailscale: opts.tailscale, access });
+if (!/^user_[0-9a-f]{20}$/.test(opts.account)) stop("--account is the ID from `cmux whoami --json`");
+if (!/^[^\s@]+@[^\s@]+$/.test(opts.email)) stop("--email is the address of that account");
+const signIn = new SignIn({ account: opts.account, email: opts.email, file: opts["sign-ins"] });
+const access = { origins: opts.origin };
+const devices = new Devices({ tailscale: opts.tailscale });
 const macSocket = opts["mac-socket"] ?? null;
 const CAPABILITIES = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1", "page-tab-route-v1"];
 const REFRESH_MS = 700;
@@ -227,7 +219,7 @@ function show() {
         sidebar: withCloud(mac.sidebar, cloud.workspaces, { ...cloud.link, closed: cloud.closed }),
       }
     : mac;
-  state = { ...state, sidebar: { ...state.sidebar, mac: Boolean(macSocket), signedIn: Boolean(signIn) } };
+  state = { ...state, sidebar: { ...state.sidebar, mac: Boolean(macSocket), signedIn: true } };
   for (const viewer of viewers) viewer.sync();
 }
 
@@ -482,14 +474,17 @@ function note(what) {
 
 /** What a request gets from the sign-in; null when it may go on to the page. */
 async function signInRequest(request, pathname, from, session) {
-  const json = ({ state, link, cookie }, status = 200) =>
+  const json = ({ state, cookie }, status = 200) =>
     Response.json(
-      { state, link },
+      { state },
       { status, headers: { ...HEADERS, "Cache-Control": "no-store", ...(cookie ? { "Set-Cookie": cookie } : {}) } },
     );
   const cookie = request.headers.get("cookie");
-  if (pathname === "/sign-in/state") return json({ state: session ? "done" : "out" }, session ? 200 : 401);
-  if (request.method === "POST" && ["/sign-in/start", "/sign-in/poll", "/sign-out"].includes(pathname)) {
+  if (pathname === "/sign-in/state") {
+    const state = session ? "done" : signIn.waiting(cookie, from.id) ? "code" : "out";
+    return json({ state }, session ? 200 : 401);
+  }
+  if (request.method === "POST" && ["/sign-in/start", "/sign-in/finish", "/sign-out"].includes(pathname)) {
     // Only this page may ask. SameSite does not tell this port from another.
     if (!access.origins.includes(request.headers.get("origin"))) return new Response("not allowed", { status: 403 });
     if (pathname === "/sign-out") {
@@ -498,8 +493,11 @@ async function signInRequest(request, pathname, from, session) {
       note(`signed out on ${from.name}`);
       return json({ state: "out", cookie: cleared });
     }
-    const answer = pathname === "/sign-in/start" ? await signIn.start(from.id) : await signIn.poll(cookie, from.id);
-    if (answer.state !== "waiting") note(`sign-in on ${from.name}: ${answer.state}`);
+    const answer =
+      pathname === "/sign-in/start"
+        ? await signIn.start(from.id)
+        : await signIn.finish(cookie, from.id, await request.text().catch(() => ""));
+    note(`sign-in on ${from.name}: ${answer.state}`);
     return json(answer);
   }
   if (session) return null;
@@ -509,38 +507,39 @@ async function signInRequest(request, pathname, from, session) {
   return json({ state: "out" }, 401);
 }
 // A quiet page is let go too when its sign-in ends.
-if (signIn)
-  setInterval(() => {
-    for (const { ws } of viewers) if (!signIn.alive(ws.data.session)) ws.close(4401, "signed out");
-  }, 30_000);
+setInterval(() => {
+  for (const { ws } of viewers) if (!signIn.alive(ws.data.session)) ws.close(4401, "signed out");
+}, 30_000);
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(opts.port),
+  maxRequestBodySize: 1024,
   async fetch(request, self) {
     const { headers } = request;
     const upgrade = headers.get("upgrade")?.toLowerCase() === "websocket";
     const pathname = throughGate(new URL(request.url).pathname, gate);
     const asked = {
       host: headers.get("host"),
-      login: headers.get("tailscale-user-login"),
       origin: headers.get("origin"),
       upgrade,
+      funnel: headers.has("tailscale-funnel-request"),
     };
     const refused = pathname === null ? "gate" : refusal(asked, access);
-    const found = refused ? null : await devices.find(headers.get("x-forwarded-for"));
-    // Serve names a login exactly when the device has one.
-    const from = found && found.tagged === !asked.login ? found : null;
+    if (refused) {
+      note(`refused ${refused}`);
+      return new Response("Open cmux at its own address.\n", { status: 403 });
+    }
+    const from = await devices.find(headers.get("x-forwarded-for"));
     if (!from) {
-      note(`refused ${refused ?? `device ${headers.get("x-forwarded-for")}`}`);
-      return new Response("This device may not use this cmux.\n", { status: 403 });
+      note(`no device for ${headers.get("x-forwarded-for")}`);
+      return new Response("Tailscale did not answer. Try again.\n", { status: 503 });
     }
-    const session = signIn?.find(headers.get("cookie"), from.id);
-    if (signIn) {
-      const answer = await signInRequest(request, pathname, from, session);
-      if (answer) return answer;
-    }
-    if (upgrade && pathname === "/session") {
+    const session = signIn.find(headers.get("cookie"), from.id);
+    const answer = await signInRequest(request, pathname, from, session);
+    if (answer) return answer;
+    // Everything below needs the sign-in. signInRequest lets only the page's own scripts by without one.
+    if (upgrade && pathname === "/session" && session) {
       const device = /iPhone/.test(headers.get("user-agent") ?? "") ? "iphone" : "browser";
       const joined = self.upgrade(request, { data: { device, from: from.name, session } });
       return joined ? undefined : new Response("upgrade failed", { status: 400 });
@@ -569,7 +568,7 @@ const server = Bun.serve({
       queueRefresh();
     },
     message(ws, raw) {
-      if (signIn && !signIn.alive(ws.data.session)) return ws.close(4401, "signed out");
+      if (!signIn.alive(ws.data.session)) return ws.close(4401, "signed out");
       try {
         void ws.data.viewer
           .receive(JSON.parse(raw))

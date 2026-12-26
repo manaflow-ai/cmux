@@ -1,9 +1,13 @@
-// The cmux sign-in in front of the page. access.mjs has already let the device in; this asks who is
-// holding it.
+// The cmux sign-in in front of the page. It is the only thing that says who may use it.
 //
-// It is the link sign-in `cmux login --device` uses: Stack gives a code, the person confirms it on
-// cmux.com, and the answer says which account they are. Only that is wanted, so the cmux session is
-// ended at once and no cmux token is kept. The browser gets a session of this page's own:
+// cmux's sign-in service emails a code to the one address that is named here, and the person types it
+// into the page. The caller never chooses the address. A sign-in link would be easier, but it is not
+// safe here: anyone who can open this page could ask for a link, send it to the owner, and be let in
+// when the owner confirms it. A code helps only the browser that asked for it, and only the owner
+// can read it (cmux-stack-auth/src/browser_sign_in.rs does the same).
+//
+// Only the account is wanted from cmux, so its session is ended at once and no cmux token is kept.
+// The browser gets a session of this page's own:
 //
 //  - a random value in a cookie that no script can read, held here only as a hash;
 //  - good for one device. Cookies do not keep to one port, so another server on this machine could
@@ -13,9 +17,15 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 const CONFIG = "https://cmux.com/api/cli/config";
+// Where the link in that email goes. It signs the owner in to cmux.com only, never to this page.
+const CALLBACK = "https://cmux.com/handler/magic-link-callback";
 const KEEP_MS = 7 * 24 * 3600_000;
 const LOGIN_MS = 15 * 60_000;
-const MOST = 20;
+/** Emails in LOGIN_MS: for one device, and for all. One device cannot use up the owner's. */
+const MOST_EACH = 3;
+const MOST = 12;
+/** Codes one browser may try for one email. */
+const TRIES = 5;
 const COOKIE = "__Host-cmux-web";
 const PENDING = "__Host-cmux-web-pending";
 
@@ -42,8 +52,9 @@ export function cookies(header, name) {
 export class SignIn {
   #pending = new Map();
   #sessions = new Map();
-  constructor({ account, file, call = fetch, now = Date.now, config = CONFIG }) {
-    Object.assign(this, { account, file, call, now, config });
+  #emails = [];
+  constructor({ account, email, file, call = fetch, now = Date.now, config = CONFIG }) {
+    Object.assign(this, { account, email, file, call, now, config });
     try {
       for (const [id, session] of JSON.parse(readFileSync(file, "utf8")))
         if (session.account === account) this.#sessions.set(id, session);
@@ -82,64 +93,77 @@ export class SignIn {
     return false;
   }
 
-  /** Asks cmux for a sign-in link. The cookie ties the answer to the browser that asked. */
+  /** Emails the owner a code. The cookie ties the code to the browser that asked. */
   async start(device) {
-    for (const [id, one] of this.#pending) if (one.until < this.now()) this.#pending.delete(id);
-    if (this.#pending.size >= MOST) return { state: "busy" };
-    const value = randomBytes(32).toString("base64url");
-    const one = { device, until: this.now() + LOGIN_MS };
-    this.#pending.set(hash(value), one); // It counts from now, before cmux answers.
+    const now = this.now();
+    for (const [id, one] of this.#pending) if (one.until < now) this.#pending.delete(id);
+    this.#emails = this.#emails.filter(({ at }) => at > now - LOGIN_MS);
+    if (this.#emails.length >= MOST || this.#emails.filter((one) => one.device === device).length >= MOST_EACH)
+      return { state: "busy" };
+    this.#emails.push({ device, at: now }); // It counts from now, before cmux answers.
     try {
       const { data } = await this.#ask(this.config, { method: "GET" });
-      const { apiUrl, projectId, publishableClientKey, confirmUrl } = data.auth;
-      one.project = projectId;
-      one.api = apiUrl;
-      one.headers = {
+      const { apiUrl: api, projectId: project, publishableClientKey } = data.auth;
+      if (new URL(api).protocol !== "https:") throw new Error("not https");
+      const headers = {
         "content-type": "application/json",
         "x-stack-access-type": "client",
-        "x-stack-project-id": projectId,
+        "x-stack-project-id": project,
         "x-stack-publishable-client-key": publishableClientKey,
       };
-      const link = new URL(confirmUrl);
-      if (link.protocol !== "https:" || new URL(apiUrl).protocol !== "https:") throw new Error("not https");
-      const started = await this.#ask(`${apiUrl}/auth/cli`, {
-        headers: one.headers,
-        body: { expires_in_millis: LOGIN_MS },
+      const emailed = await this.#ask(`${api}/auth/otp/send-sign-in-code`, {
+        headers,
+        body: { email: this.email, callback_url: CALLBACK },
       });
-      if (!started.ok) throw new Error(`answer ${started.status}`);
-      const { polling_code: code, login_code: login } = started.data;
-      if (typeof code !== "string" || typeof login !== "string") throw new Error("no code");
-      one.code = code;
-      link.searchParams.set("login_code", login);
-      return { state: "waiting", link: link.href, cookie: set(PENDING, value, LOGIN_MS / 1000) };
+      if (!emailed.ok) throw new Error(`answer ${emailed.status}`);
+      const { nonce } = emailed.data;
+      if (typeof nonce !== "string" || !nonce) throw new Error("no nonce");
+      const value = randomBytes(32).toString("base64url");
+      this.#pending.set(hash(value), { device, until: now + LOGIN_MS, api, project, headers, nonce, tries: TRIES });
+      return { state: "code", cookie: set(PENDING, value, LOGIN_MS / 1000) };
     } catch (error) {
-      this.#pending.delete(hash(value));
       console.error("mac-bridge: sign-in start", error.message);
       return { state: "failed" };
     }
   }
 
-  /** Where a sign-in is: "waiting", "done" with the session's cookie, "other" for another account, or "ended". */
-  async poll(header, device) {
-    const id = cookies(header, PENDING)
-      .map(hash)
-      .find((one) => this.#pending.get(one)?.device === device);
-    const one = this.#pending.get(id);
-    if (!one?.code || one.until < this.now()) return { state: "ended" };
-    if (one.asking) return { state: "waiting" };
+  #waiting(header, device) {
+    for (const id of cookies(header, PENDING).map(hash)) {
+      const one = this.#pending.get(id);
+      if (one?.device === device && one.until > this.now()) return { id, one };
+    }
+    return null;
+  }
+  /** Whether this browser has a code to type: a phone may load the page again after its mail app. */
+  waiting(header, device) {
+    return this.#waiting(header, device) !== null;
+  }
+
+  /** Tries the code: "done" with the session's cookie, "wrong", "ended", or "failed" when cmux did not answer. */
+  async finish(header, device, code) {
+    const found = this.#waiting(header, device);
+    if (!found) return { state: "ended" };
+    const { id, one } = found;
+    const typed = String(code ?? "").replace(/[\s-]/g, "");
+    if (!/^[a-z0-9]{4,12}$/i.test(typed)) return { state: "wrong" };
+    if (one.asking) return { state: "failed" };
     one.asking = true;
     try {
-      const { ok, status, data } = await this.#ask(`${one.api}/auth/cli/poll`, {
+      // Counted before the answer, so that no failure gives a free guess.
+      if (--one.tries <= 0) this.#pending.delete(id);
+      const { ok, status, data } = await this.#ask(`${one.api}/auth/otp/sign-in`, {
         headers: one.headers,
-        body: { polling_code: one.code },
+        body: { code: typed.toLowerCase() + one.nonce },
       });
-      if (!ok && (status === 408 || status === 429 || status >= 500)) return { state: "waiting" };
-      if (ok && ["waiting", "pending"].includes(data?.status)) return { state: "waiting" };
+      if (!ok && (status === 408 || status === 429 || status >= 500)) return { state: "failed" };
+      if (!ok) return { state: this.#pending.has(id) ? "wrong" : "ended" };
       this.#pending.delete(id); // The code is spent, whatever comes next.
-      if (!ok || data?.status !== "success" || typeof data.refresh_token !== "string") return { state: "ended" };
+      if (typeof data?.refresh_token !== "string") return { state: "ended" };
       const user = await this.#who(one, data.refresh_token);
-      if (!user) return { state: "failed" };
-      if (!same(user, this.account)) return { state: "other" };
+      if (!user || !same(user, this.account)) {
+        console.error("mac-bridge: the emailed code signed in to another account than --account");
+        return { state: "ended" };
+      }
       const value = randomBytes(32).toString("base64url");
       const until = this.now() + KEEP_MS;
       for (const old of [...this.#sessions.keys()]) this.alive(old);
@@ -148,12 +172,12 @@ export class SignIn {
       return { state: "done", cookie: set(COOKIE, value, KEEP_MS / 1000) };
     } catch (error) {
       console.error("mac-bridge: sign-in", error.message);
-      return { state: this.#pending.has(id) ? "waiting" : "failed" };
+      return { state: this.#pending.has(id) ? "failed" : "ended" };
     } finally {
       one.asking = false;
     }
   }
-  /** The account that confirmed, from cmux itself. Its session ends here. */
+  /** The account the code belongs to, from cmux itself. Its session ends here. */
   async #who({ api, headers, project }, refresh) {
     const session = await this.#ask(`${api}/auth/sessions/current/refresh`, {
       headers: { ...headers, "x-stack-refresh-token": refresh },
@@ -164,7 +188,7 @@ export class SignIn {
     const own = { ...headers, "x-stack-access-token": access, "x-stack-refresh-token": refresh };
     try {
       const { ok, data } = await this.#ask(`${api}/users/me`, { method: "GET", headers: own });
-      if (!ok || typeof data?.id !== "string" || !data.id || data.is_anonymous) return null;
+      if (!ok || typeof data?.id !== "string" || !data.id || data.is_anonymous || data.is_restricted) return null;
       return cmuxUser(project, data.id);
     } finally {
       const ended = await this.#ask(`${api}/auth/sessions/current`, { method: "DELETE", headers: own }).catch(
