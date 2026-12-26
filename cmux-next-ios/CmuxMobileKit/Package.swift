@@ -223,7 +223,7 @@ let package = Package(
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
             .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
-        ]),
+        ], resources: [.process("Resources")]),
         .target(
             name: "CmuxMobileTerminal",
             // libghostty ships for iOS only here; macOS `swift test` builds the

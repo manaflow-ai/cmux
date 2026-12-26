@@ -513,9 +513,23 @@ impl Hub {
             let current = route_account::current_home(&meta, &family, &env);
             match &found {
                 Some(found) => route_account::switch_allowed(current.as_deref(), found)
-                    .map_err(|e| route_error(&e))?,
-                None => route_account::switch_to_default_allowed(current.as_deref(), &family)
-                    .map_err(|e| route_error(&e))?,
+                    .map_err(|e| restart::home_mismatch_route_error(&e, Some(&found.id)))?,
+                None => {
+                    let inherited_id = restart::inherited_route_id(&state, &meta, &family);
+                    let inherited_found = inherited_id
+                        .as_deref()
+                        .and_then(|id| routes::find(dir.as_deref(), id).ok());
+                    match &inherited_found {
+                        Some(target) => route_account::switch_allowed(current.as_deref(), target)
+                            .map_err(|e| {
+                            restart::home_mismatch_route_error(&e, Some(&target.id))
+                        })?,
+                        None => {
+                            route_account::switch_to_default_allowed(current.as_deref(), &family)
+                                .map_err(|e| restart::home_mismatch_route_error(&e, None))?
+                        }
+                    }
+                }
             }
         }
         let turn = session.turn_lock.try_lock().ok();

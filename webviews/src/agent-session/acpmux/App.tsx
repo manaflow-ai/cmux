@@ -2404,21 +2404,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A page without a session checks its own selected target (NewTabScreen), never a guessed one.
   const setChatRoute = useCallback(
     async (sessionId: string, routeId: string | null, stopWork?: boolean): Promise<string | void> => {
-    const client = directClient.current;
-    if (!client) throw new Error("acpmux.notConnected");
-    try {
-      await client.setChatRoute(sessionId, routeId, stopWork);
-    } catch (error) {
-      const candidate =
-        error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
-      const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
-      if (reason !== "route.account_home_mismatch") throw error;
-      // The chat goes on in a fork on the other account.
-      const forked = await client.forkToAccount(sessionId, routeId, stopWork);
-      markDocumentBecameChat();
-      await callNative("chat.persistSession", { sessionId: forked }).catch(() => undefined);
-      return forked;
-    }
+      const client = directClient.current;
+      if (!client) throw new Error("acpmux.notConnected");
+      try {
+        await client.setChatRoute(sessionId, routeId, stopWork);
+      } catch (error) {
+        const candidate =
+          error && typeof error === "object"
+            ? (error as { reason?: unknown; data?: { reason?: unknown; targetRouteId?: unknown } })
+            : undefined;
+        const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
+        if (reason !== "route.account_home_mismatch") throw error;
+        const data = candidate?.data;
+        const forkRouteId =
+          routeId === null && data && "targetRouteId" in data
+            ? typeof data.targetRouteId === "string"
+              ? data.targetRouteId
+              : null
+            : routeId;
+        // The chat goes on in a fork on the other account.
+        const forked = await client.forkToAccount(sessionId, forkRouteId, stopWork);
+        markDocumentBecameChat();
+        await callNative("chat.persistSession", { sessionId: forked }).catch(() => undefined);
+        return forked;
+      }
     },
     [],
   );
