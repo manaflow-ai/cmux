@@ -608,6 +608,9 @@ pub mod transfer_preflight;
 pub mod transfer_service;
 pub mod unattended_credentials;
 pub mod usage_limit;
+/// The same session for the person's own browsers, a consent of its own (`web_session_service.rs`).
+#[cfg(feature = "hub-carrier")]
+pub mod web_session_service;
 pub(crate) mod worker_lock;
 // The shadow admission verdict beside each placement and create (cmuxterm-hq#7342).
 pub mod memory_inbox;

@@ -126,6 +126,15 @@ pub struct Consent {
     /// account asks again and lets none of its machines in.
     #[serde(rename = "signedInMachinesUser", default, skip_serializing_if = "Option::is_none")]
     pub signed_in_machines_user: Option<String>,
+    /// Control from the person's own browsers signed in to this account: they reach this machine's
+    /// cmux session through the hub carrier (`hub_carrier_web.rs`, [`SIGNED_IN_BROWSERS`]). Off by
+    /// default, never implied by a join or by [`Self::signed_in_machines`], and never asked for.
+    #[serde(rename = "signedInBrowsers", default)]
+    pub signed_in_browsers: ConsentState,
+    /// The account (hub user id) [`Self::signed_in_browsers`] was granted for; it holds only
+    /// while this machine is joined as that account.
+    #[serde(rename = "signedInBrowsersUser", default, skip_serializing_if = "Option::is_none")]
+    pub signed_in_browsers_user: Option<String>,
     #[serde(rename = "grantedAt", skip_serializing_if = "Option::is_none")]
     pub granted_at: Option<String>,
     /// The owner's app on another machine turned [`Self::control`] on with a signed grant
@@ -185,9 +194,21 @@ pub fn signed_in_machines_granted(consent: &Value, account: Option<&str>) -> boo
     }) && consent.pointer("/consent/signedInMachines").and_then(Value::as_str) == Some("granted")
 }
 
+/// The consent surface "control from my browsers signed in to this account".
+pub const SIGNED_IN_BROWSERS: &str = "signedInBrowsers";
+
+/// Whether `consent` (a `_acpmux/machine_consent_get` answer) grants [`SIGNED_IN_BROWSERS`] while
+/// this machine is joined as `account`, by the rule of [`signed_in_machines_granted`].
+#[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's browser gate
+pub fn signed_in_browsers_granted(consent: &Value, account: Option<&str>) -> bool {
+    account.is_some_and(|account| {
+        consent.pointer("/consent/signedInBrowsersUser").and_then(Value::as_str) == Some(account)
+    }) && consent.pointer("/consent/signedInBrowsers").and_then(Value::as_str) == Some("granted")
+}
+
 /// Every consent surface the person can grant on this machine.
 pub(crate) fn is_consent_surface(surface: &str) -> bool {
-    matches!(surface, "screen" | "control" | SIGNED_IN_MACHINES)
+    matches!(surface, "screen" | "control" | SIGNED_IN_MACHINES | SIGNED_IN_BROWSERS)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

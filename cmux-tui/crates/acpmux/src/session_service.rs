@@ -189,6 +189,16 @@ pub fn ensured_socket(answer: &str) -> Option<PathBuf> {
     answer.get("socket").and_then(Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from)
 }
 
+/// The session daemon's socket on this machine: its app's, or the owner found or started here.
+/// Blocking.
+pub(crate) fn this_session_socket() -> Result<PathBuf, ServiceRefusal> {
+    let socket = std::env::var_os(crate::launch_credential::SESSION_SOCKET_ENV)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(ensure_local_session);
+    session_socket(socket.as_deref())
+}
+
 /// The daemon's gate: the machine's consent record and its own `CMUX_TUI_SOCKET`.
 pub struct ConfiguredSessionGate {
     hub: Weak<Hub>,
@@ -237,11 +247,7 @@ impl SessionGate for ConfiguredSessionGate {
                     // Workspace, Screen Sharing's Open Terminal and Run Command): its record
                     // names the machine that asked, here, under the `audit` target.
                     tracing::info!(target: "audit", host = %host, "session circuit admitted");
-                    let socket = std::env::var_os(crate::launch_credential::SESSION_SOCKET_ENV)
-                        .filter(|s| !s.is_empty())
-                        .map(PathBuf::from)
-                        .or_else(ensure_local_session);
-                    session_socket(socket.as_deref())
+                    this_session_socket()
                 }
                 Decision::Refuse { refusal, ask } => {
                     if ask {
