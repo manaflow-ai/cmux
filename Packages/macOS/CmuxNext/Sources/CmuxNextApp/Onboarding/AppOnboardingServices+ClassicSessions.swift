@@ -342,7 +342,7 @@ extension AppOnboardingServices {
             do {
                 let name = SidebarGroup.named(group.classic.name)
                 var id = GroupID.make().rawValue
-                if connection.supportsProfiles { // recorded before it is made, as a workspace
+                if await connection.supportsProfiles { // recorded before it is made, as a workspace
                     try await client.record(.group(classic: group.classic.id, next: id))
                     _ = try await connection.createPersonalGroup(name: name, id: WorkspaceGroupID(rawValue: id), room: .defaultProfile, color: group.classic.color, index: Int(Int32.max))
                 } else {
