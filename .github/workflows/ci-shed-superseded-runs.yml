@@ -69,11 +69,7 @@ jobs:
           permission-actions: write
           permission-contents: read
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
-      # The floor script lives on main, not in this branch's checkout above, nor in the laid scripts/ci.
+      # The floor script lives on main, not in this branch's checkout above, nor in the scripts/ci laid below.
       - name: Check out main's floor script
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 5
@@ -86,6 +82,10 @@ jobs:
             scripts/ci/app_spend_mark.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Under its floor the token this sweep spends is left alone, as in main's copy: the next run looks again
       # (scripts/ci/job_token_floor.py; GET /rate_limit is free).
       - name: Read the GITHUB_TOKEN floor
