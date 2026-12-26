@@ -54,3 +54,31 @@ async fn lines_from_the_middle_have_no_prompt() {
     assert!(pages.iter().flatten().all(|u| u["sessionUpdate"] != "user_message_chunk"));
     assert_eq!(pages[3][0]["content"]["text"], "Done.");
 }
+
+#[tokio::test]
+async fn a_replayed_transcript_preserves_line_timestamps_in_acpmux_meta() {
+    let stamped = vec![
+        json!({"type": "user", "isSidechain": true, "timestamp": "2026-12-21T14:00:00Z",
+               "message": {"role": "user", "content": "Fix the typo"}}),
+        json!({"type": "assistant", "timestamp": "2026-12-21T14:00:05Z",
+               "message": {"id": "msg_1", "role": "assistant", "content": [
+                   {"type": "text", "text": "Fixing it."},
+                   {"type": "tool_use", "id": "toolu_e1", "name": "Bash", "input": {"command": "ls"}}]}}),
+        json!({"type": "user", "timestamp": "2026-12-21T14:00:12Z",
+               "message": {"role": "user", "content": [
+                   {"type": "tool_result", "tool_use_id": "toolu_e1", "content": "ok"}]}}),
+    ];
+    let pages = replay(&stamped, 0, true).await;
+    let t0 = crate::adopt_replay::record_time(&stamped[0]).unwrap();
+    let t1 = crate::adopt_replay::record_time(&stamped[1]).unwrap();
+    let t2 = crate::adopt_replay::record_time(&stamped[2]).unwrap();
+    assert_eq!(pages[0][0].pointer("/_meta/acpmux/at"), Some(&json!(t0)));
+    assert!(!pages[1].is_empty());
+    for update in &pages[1] {
+        assert_eq!(update.pointer("/_meta/acpmux/at"), Some(&json!(t1)));
+    }
+    assert!(!pages[2].is_empty());
+    for update in &pages[2] {
+        assert_eq!(update.pointer("/_meta/acpmux/at"), Some(&json!(t2)));
+    }
+}

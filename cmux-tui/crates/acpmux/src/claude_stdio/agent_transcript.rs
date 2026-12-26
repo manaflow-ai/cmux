@@ -40,6 +40,11 @@ pub async fn replay(lines: &[Value], from: usize, prompt: bool) -> Vec<Vec<Value
                 updates.push(update.clone());
             }
         }
+        if let Some(ts) = crate::adopt_replay::record_time(&line).filter(|&ms| ms > 0) {
+            for update in &mut updates {
+                update.set_path(&["_meta", "acpmux", "at"], json!(ts));
+            }
+        }
         out.push(updates);
     }
     out
