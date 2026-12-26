@@ -16,8 +16,11 @@ import Foundation
 ///   whose open workspace another window lists belongs to it (#25776).
 extension SidebarDocProjection {
     /// `sections` arranged as this document places items; `drag` names each row's item and each list section's document section.
-    @MainActor public func arrange(_ sections: [SidebarSection], drag: SidebarDocDrag) -> [SidebarSection] {
+    /// `mixesMachines`: the machines draw as one list, so a loose workspace lists in the machine list that holds it
+    /// (``guests``); grouped by computer, each stays under its own computer.
+    @MainActor public func arrange(_ sections: [SidebarSection], drag: SidebarDocDrag, mixesMachines: Bool = true) -> [SidebarSection] {
         let projection = self
+        let sections = mixesMachines ? Self.seatingGuests(sections, projection, drag: drag) : sections
         let bandIDs = Set(projection.bandGroups.map(\.id))
         var pulled: [String: SidebarGroup] = [:]
         var arranged = sections.map { section in
@@ -217,7 +220,13 @@ extension SidebarDocProjection {
         guard let docSection = drag.section(section.id),
               let session = projection.machineSections.first(where: { $0.value == docSection })?.key,
               let order = projection.machines[session],
-              order.contains(where: { if case .link = $0 { true } else { false } }) else { return section.nodes }
+              order.contains(where: { node in
+                  switch node {
+                  case .link: true
+                  case .workspace(let ref, _): ref.sessionID != session
+                  case .group: false
+                  }
+              }) else { return section.nodes }
         var byItem: [String: SidebarNode] = [:]
         for node in section.nodes {
             let item: String? = switch node {

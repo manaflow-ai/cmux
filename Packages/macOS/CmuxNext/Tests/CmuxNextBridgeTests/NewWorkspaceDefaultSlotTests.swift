@@ -32,6 +32,53 @@ import Testing
         rule.move(for: "n", section: section, in: sections(home: home), home: home ? "home" : nil)
     }
 
+    static let box = MachineID("ssh:tinybox")
+
+    /// This Mac's `sections`, then tinybox's own list with `b`.
+    static func mixed(hostGroup: Bool = false) -> [SidebarSection] {
+        var remote = SidebarWorkspace(id: WorkspaceID("b"), title: "b")
+        remote.machineID = box
+        var own = SidebarSection(kind: .machine(SidebarMachine(id: box, name: "tinybox", kind: .ssh)), nodes: [.workspace(remote)])
+        own.isHostGroup = hostGroup
+        return sections() + [own]
+    }
+
+    /// Where a new tinybox workspace goes with `current` shown, as the app resolves it.
+    static func remotePosition(_ rule: NewWorkspaceDefaultSlot, in sections: [SidebarSection]) -> DropPosition? {
+        let list = rule.list(for: box, in: sections, mixes: true)
+        let sections = NewWorkspaceDefaultSlot.rows(for: box, in: list, of: sections)
+        return rule.slot(for: "new", section: list, in: sections, home: nil)?.position(moving: ["new"], section: list, in: sections)
+            .map { WorkspaceSlot.leavingForeignGroup($0, machine: box, moving: ["new"], in: sections) }
+    }
+
+    /// `cmux ssh tinybox` lists its workspace where Cmd-N would, not at the top of tinybox's rows below every local one.
+    @Test func aRemoteWorkspaceGoesWhereCmdNWouldPutIt() {
+        let sections = Self.mixed()
+        #expect(Self.remotePosition(NewWorkspaceDefaultSlot(placement: .afterCurrent, current: "a"), in: sections) == DropPosition(section: Self.section, index: 1))
+        #expect(Self.remotePosition(NewWorkspaceDefaultSlot(placement: .top, current: "f"), in: sections) == DropPosition(section: Self.section, index: 0))
+        // This Mac's group takes no other machine's workspace: right after the group.
+        #expect(Self.remotePosition(NewWorkspaceDefaultSlot(placement: .afterCurrent, current: "c"), in: sections) == DropPosition(section: Self.section, index: 2))
+        // From a tinybox workspace in tinybox's own rows: right below it there.
+        #expect(Self.remotePosition(NewWorkspaceDefaultSlot(placement: .afterCurrent, current: "b"), in: sections) == DropPosition(section: .machine(Self.box), index: 1))
+    }
+
+    /// From a pinned group of this Mac's, which takes no tinybox workspace: the list's top, as from any pinned workspace.
+    @Test func aRemoteWorkspaceFromAPinnedGroupGoesToTheTopOfTheList() {
+        let pinned = SidebarSection(kind: .pinned, nodes: [.group(SidebarGroup(id: GroupID("p1"), name: "pinned", workspaces: [Self.row("p")]))])
+        for placement in [NewWorkspacePlacement.afterCurrent, .top] {
+            let position = Self.remotePosition(NewWorkspaceDefaultSlot(placement: placement, current: "p"), in: [pinned] + Self.mixed())
+            #expect(position == DropPosition(section: Self.section, index: 0))
+        }
+    }
+
+    @Test func aRemoteWorkspaceKeepsItsOwnListWhenItMust() {
+        let rule = NewWorkspaceDefaultSlot(placement: .afterCurrent, current: "a")
+        #expect(rule.list(for: Self.box, in: Self.mixed(hostGroup: true), mixes: true) == .machine(Self.box))
+        #expect(rule.list(for: Self.box, in: Self.mixed(), mixes: false) == .machine(Self.box))
+        #expect(NewWorkspaceDefaultSlot(placement: .bottom, current: "a").list(for: Self.box, in: Self.mixed(), mixes: true) == .machine(Self.box))
+        #expect(rule.list(for: .local, in: Self.mixed(), mixes: true) == Self.section)
+    }
+
     @Test func topIsTheSectionsFirstSlotAndSendsNoMoveFromALooseCurrent() {
         // A loose current workspace changes nothing: still the section's top, where the daemon's create put it.
         let rule = NewWorkspaceDefaultSlot(placement: .top, current: "a")

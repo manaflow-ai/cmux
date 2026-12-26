@@ -116,6 +116,25 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
         }
     }
 
+    /// The list a new workspace of `machine` goes into in a window's `sections`: its machine's own section, or, while the
+    /// machines draw as one list (`mixes`), This Mac's section for another machine's workspace (`cmux ssh`), so
+    /// `afterCurrent` and `top` mean the same place as for Cmd-N. Its own section keeps it when it is a remote group,
+    /// when that section (or its group in Pinned) lists the current workspace, and under `bottom`.
+    public func list(for machine: MachineID, in sections: [SidebarSection], mixes: Bool) -> SectionID {
+        let own = SectionID.machine(machine)
+        guard mixes, placement != .bottom, let local = sections.first(where: { $0.machine?.kind == .local })?.id, local != own,
+              sections.first(where: { $0.id == own })?.isHostGroup != true else { return own }
+        let candidates = sections.filter { $0.id == own } + WorkspaceSlot.bands(for: own, in: sections)
+        if let current, candidates.contains(where: { $0.workspaces.contains { $0.id.rawValue == current } }) { return own }
+        return local
+    }
+
+    /// The rows a new workspace of `machine` resolves its slot against in `list` (``list(for:in:mixes:)``): in another
+    /// machine's list only the machine sections, since no group in Pinned or a custom section takes it there.
+    public static func rows(for machine: MachineID, in list: SectionID, of sections: [SidebarSection]) -> [SidebarSection] {
+        list == .machine(machine) ? sections : sections.filter { $0.machine != nil }
+    }
+
     /// The move the app sends once the daemon reports new workspace `id`, or nil when the daemon's create already put it
     /// at ``slot(for:section:in:home:catchingUp:)``: the daemon places every new workspace by `workspaces.newPlacement` in
     /// the commit that creates it (first below Home under `top`, last under `bottom`), so a second write would be a second

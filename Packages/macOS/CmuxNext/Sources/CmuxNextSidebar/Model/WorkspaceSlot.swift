@@ -59,6 +59,18 @@ public enum WorkspaceSlot: Hashable, Sendable {
         }
     }
 
+    /// `position` for a workspace of `machine`: a group holds one machine's workspaces, so a place inside another
+    /// machine's group becomes the loose place right after that group's whole tree.
+    public static func leavingForeignGroup(_ position: DropPosition, machine: MachineID, moving: Set<String>, in sections: [SidebarSection]) -> DropPosition {
+        guard let id = position.group, let section = sections.first(where: { $0.id == position.section }),
+              section.machine.map({ $0.id != machine }) ?? false else { return position }
+        let nodes = section.nodes.filter { node in node.workspaceID.map { !moving.contains($0) } ?? true }
+        guard let at = nodes.firstIndex(where: { $0.group?.id == id }) else { return position }
+        // Nested groups list flat, each after its parent: the tree ends at the next top-level node.
+        let end = nodes[(at + 1)...].firstIndex { $0.group?.parent == nil } ?? nodes.endIndex
+        return DropPosition(section: section.id, index: end)
+    }
+
     /// Pinned and the custom sections of `sections`, each with only the groups a workspace of `section`'s machine
     /// may join. A group holds one machine's workspaces (the sidebar document refuses any other, "Workspaces stay
     /// on their machine"), so a group that holds another machine's is no place, and neither is that machine's list.

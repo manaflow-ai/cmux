@@ -560,7 +560,7 @@ public final class SidebarModel {
         SidebarPerfCounters.add(.sectionSets) // each set arranges and compares every row
         SidebarPerfCounters.add(.rowsWalked, new.reduce(0) { $0 + $1.nodes.count })
         // The sidebar document places every item: links in machine lists, Pinned and custom groups in their own list sections.
-        let projected = docDrag.flatMap { drag in drag.document?.shown.map { $0.arrange(new, drag: drag) } } ?? new
+        let projected = docDrag.flatMap { drag in drag.document?.shown.map { $0.arrange(new, drag: drag, mixesMachines: !groupsByComputer) } } ?? new
         let projection = SidebarCustomizationPlanner.apply(projected, customization: sectionCustomization, selected: activeWorkspaceID)
         let shown = projection.sections
         selectionSpared = projection.selectionSpared

@@ -1,0 +1,33 @@
+/// Loose workspaces that another machine's list holds (`cmux ssh` puts its workspace where Cmd-N would).
+extension SidebarDocProjection {
+    /// `sections` with each loose workspace row in the machine section whose list holds it (``guests``), last there
+    /// (`machineNodes` orders it); one no other list holds any more goes back to its own machine's section. A row the
+    /// document does not place (a "Connecting to…" row) stays where it was put.
+    @MainActor static func seatingGuests(_ sections: [SidebarSection], _ projection: SidebarDocProjection, drag: SidebarDocDrag) -> [SidebarSection] {
+        let visiting = sections.contains { section in
+            guard let machine = section.machine?.id else { return false }
+            return section.nodes.contains { if case .workspace(let row) = $0 { row.machineID != machine } else { false } }
+        }
+        guard visiting || !projection.guests.isEmpty else { return sections }
+        var sections = sections.map { $0.unwrappedHostGroup() }
+        var listOf: [String: String] = [:]
+        for guest in projection.guests.values.joined() { listOf[guest.item] = projection.machineSections[guest.list] }
+        var byDocSection: [String: Int] = [:], byMachine: [MachineID: Int] = [:]
+        for (index, section) in sections.enumerated() {
+            guard let machine = section.machine else { continue }
+            byMachine[machine.id] = index
+            if let doc = drag.section(section.id) { byDocSection[doc] = index }
+        }
+        var moved: [Int: [SidebarNode]] = [:]
+        for index in sections.indices where sections[index].machine != nil {
+            sections[index].nodes.removeAll { node in
+                guard case .workspace(let row) = node, let item = drag.item(.workspace(row.id)),
+                      let seat = listOf[item].flatMap({ byDocSection[$0] }) ?? byMachine[row.machineID], seat != index else { return false }
+                moved[seat, default: []].append(node)
+                return true
+            }
+        }
+        for (index, nodes) in moved { sections[index].nodes += nodes }
+        return sections
+    }
+}
