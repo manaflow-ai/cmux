@@ -139,4 +139,33 @@ mod tests {
             assert!(!asks(line), "{line}");
         }
     }
+
+    /// `cmux ssh --repo` seeds its folder without a `cmux link` command. The policy is the
+    /// process's, so the test runs itself again with it.
+    #[test]
+    fn a_folder_seeded_by_ssh_is_refused_too() {
+        const CHILD: &str = "CMUX_TEST_POLICY_CHILD";
+        let policy = std::env::temp_dir().join(format!("seeded-by-ssh-{}", std::process::id()));
+        if std::env::var_os(CHILD).is_none() {
+            let text = if cfg!(target_os = "macos") {
+                "<plist version=\"1.0\"><dict><key>DisableFileTransfer</key><true/></dict></plist>"
+            } else {
+                r#"{"DisableFileTransfer": true}"#
+            };
+            std::fs::write(&policy, text).unwrap();
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["a_folder_seeded_by_ssh_is_refused_too", "--nocapture"])
+                .env(CHILD, "1")
+                .env("CMUX_NEXT_MANAGED_PREFS_FILE", &policy)
+                .output()
+                .unwrap();
+            let _ = std::fs::remove_file(&policy);
+            let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+            assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let nowhere = std::path::Path::new("/nonexistent");
+        let answer = crate::link::seed_repo(nowhere, nowhere, "/work");
+        assert_eq!(answer["error_code"], "policy.file_transfer_disabled", "{answer}");
+    }
 }

@@ -523,3 +523,104 @@ fn vault_env_refuses_bad_requests_and_pages_before_sending_anything() {
     assert_eq!(refused["reason"], "vault.too_large", "{refused}");
     assert!(!refused.to_string().contains("hunter2"));
 }
+
+/// Runs the test `name` again in a process of its own with `DisableAICredentialUpload` forced: the
+/// policy is the process's. True in that process, which then does the checks.
+fn under_the_credential_policy(name: &str) -> bool {
+    const CHILD: &str = "CMUX_TEST_POLICY_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let policy = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    let text = if cfg!(target_os = "macos") {
+        "<plist version=\"1.0\"><dict><key>DisableAICredentialUpload</key><true/></dict></plist>"
+    } else {
+        r#"{"DisableAICredentialUpload": true}"#
+    };
+    std::fs::write(&policy, text).unwrap();
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--nocapture"])
+        .env(CHILD, "1")
+        .env("CMUX_NEXT_MANAGED_PREFS_FILE", &policy)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&policy);
+    let said = [ran.stdout, ran.stderr].map(|text| String::from_utf8_lossy(&text).into_owned());
+    assert!(ran.status.success() && said[0].contains("1 passed"), "{}{}", said[0], said[1]);
+    false
+}
+
+const CREDENTIAL_POLICY: &str = "policy.credential_upload_disabled";
+
+#[test]
+fn a_provider_key_is_not_saved_as_a_secret_while_an_administrator_forbids_it() {
+    if !under_the_credential_policy(
+        "a_provider_key_is_not_saved_as_a_secret_while_an_administrator_forbids_it",
+    ) {
+        return;
+    }
+    let (mux, app, _, backend) = daemon();
+    let requests = |name: &str| {
+        let secret = json!([{"name": name, "value": "s3cret"}]);
+        [
+            vault("set", json!({"name": name, "value": "s3cret"})),
+            environment("update", json!({"id": "env_1", "patch": {"set_secrets": secret}})),
+            environment("create", json!({"environment": {"name": "x", "secrets": secret}})),
+            environment("create", json!({"environment": {"name": "x", "env_vars": secret}})),
+        ]
+    };
+    for name in ["ANTHROPIC_API_KEY", "GOOGLE_API_KEY"] {
+        for request in requests(name) {
+            let refused = reply(&mux, app, request);
+            assert_eq!(refused["reason"], CREDENTIAL_POLICY, "{refused}");
+            assert!(!refused.to_string().contains("s3cret"), "{refused}");
+        }
+    }
+    assert!(backend.platform_put.lock().unwrap().is_empty(), "nothing was sent");
+    assert!(backend.posted().is_empty() && backend.patched.lock().unwrap().is_empty());
+    // Another secret is saved, and a provider's key is taken away.
+    let paths = ["/v1/vault/env/GITHUB_TOKEN", "/v1/cloud-environments/env_1"];
+    for request in requests("GITHUB_TOKEN") {
+        for path in paths.into_iter().chain(["/v1/cloud-environments"]) {
+            backend.reply(path, 200, json!({"id": "env_1", "name": "GITHUB_TOKEN"}));
+        }
+        let saved = reply(&mux, app, request);
+        assert_eq!(saved["ok"], true, "{saved}");
+    }
+    backend.reply("/v1/vault/env/OPENAI_API_KEY", 200, json!({"name": "OPENAI_API_KEY"}));
+    let removed = reply(&mux, app, vault("rm", json!({"name": "OPENAI_API_KEY"})));
+    assert_eq!(removed["ok"], true, "{removed}");
+}
+
+/// An environment's plain variables are saved as a whole list: a provider's key that is there
+/// already does not stop another variable from changing, and only a new or changed one is refused.
+#[test]
+fn an_environment_that_holds_a_provider_key_can_still_be_edited() {
+    if !under_the_credential_policy(
+        "an_environment_that_holds_a_provider_key_can_still_be_edited",
+    ) {
+        return;
+    }
+    let (mux, app, _, backend) = daemon();
+    let key = json!({"name": "OPENAI_API_KEY", "value": "old"});
+    let other = |value: &str| json!({"name": "A", "value": value});
+    let save = |vars: &Value| {
+        let stored = json!({"id": "env_1", "env_vars": [key, other("1")]});
+        backend.reply("/v1/cloud-environments/env_1", 200, stored.clone());
+        backend.reply("/v1/cloud-environments/env_1", 200, stored);
+        let patch = json!({"id": "env_1", "patch": {"env_vars": vars}});
+        reply(&mux, app, environment("update", patch))
+    };
+    for vars in [json!([key, other("2")]), json!([key]), json!([other("1")])] {
+        let saved = save(&vars);
+        assert_eq!(saved["ok"], true, "{vars}: {saved}");
+    }
+    assert_eq!(backend.patched.lock().unwrap().len(), 3);
+    let changed = json!({"name": "OPENAI_API_KEY", "value": "new"});
+    let added = json!({"name": "GOOGLE_API_KEY", "value": "new"});
+    for vars in [json!([changed]), json!([key, added])] {
+        let saved = save(&vars);
+        assert_eq!(saved["reason"], CREDENTIAL_POLICY, "{vars}: {saved}");
+    }
+    assert_eq!(backend.patched.lock().unwrap().len(), 3, "a refused edit sends nothing");
+}
