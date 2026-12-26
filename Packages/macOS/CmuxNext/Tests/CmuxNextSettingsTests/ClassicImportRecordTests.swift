@@ -10,7 +10,7 @@ import Testing
 @MainActor @Suite(.serialized) struct ClassicImportRecordTests {
     static let classicJSON = ##"{ "sidebar": { "showBranchDirectory": true }, "app": { "newWorkspacePlacement": "end" }, "paneBorderColor": "#112233" }"##
     static let folder = ["sidebar", "workspaceRow", "directory"]
-    static let ports = ["sidebar", "workspaceRow", "ports"]
+    static let progress = ["sidebar", "workspaceRow", "progress"]
     static let toggle = ["shortcuts", "bindings", "toggleSidebar"]
 
     /// A Mac with classic's settings and one NEXT settings file; each channel is its own defaults over that file.
@@ -40,7 +40,7 @@ import Testing
         /// Classic's own preferences: a Settings window choice and a recorded shortcut.
         func classicPreferences() throws -> UserDefaults {
             let defaults = try channel()
-            defaults.set(true, forKey: "sidebarShowPorts")
+            defaults.set(true, forKey: "sidebarShowProgress")
             defaults.set(try ClassicShortcutsUpgradeTests.stored("e", command: true, option: true, control: true), forKey: "shortcut.toggleSidebar")
             return defaults
         }
@@ -76,13 +76,13 @@ import Testing
 
     /// Every value the import brought, set back to default by the person.
     func removeAll(_ settings: SettingsController) async throws {
-        for path in [Self.folder, Self.ports, Self.toggle, ["paneBorderColor"], ["layout", "paneBorderColor"], NewTabTemplate.configPath, ["shortcuts", "bindings", "splitBrowserRight"]] {
+        for path in [Self.folder, Self.progress, Self.toggle, ["paneBorderColor"], ["layout", "paneBorderColor"], NewTabTemplate.configPath, ["shortcuts", "bindings", "splitBrowserRight"]] {
             try await settings.file.remove(path)
         }
     }
 
     func expectNothingBack(_ settings: SettingsController) async throws {
-        for path in [Self.folder, Self.ports, Self.toggle, ["layout", "paneBorderColor"], NewTabTemplate.configPath, ["shortcuts", "bindings", "splitBrowserRight"]] {
+        for path in [Self.folder, Self.progress, Self.toggle, ["layout", "paneBorderColor"], NewTabTemplate.configPath, ["shortcuts", "bindings", "splitBrowserRight"]] {
             #expect(try await settings.file.value(at: path) == nil, "\(path.joined(separator: ".")) came back")
         }
     }
@@ -93,7 +93,7 @@ import Testing
         let first = await mac.launch()
         try await importAll(first, mac: mac, channel: nightly, others: [classic])
         #expect(try await first.file.value(at: Self.folder) == .bool(true))
-        #expect(try await first.file.value(at: Self.ports) == .bool(true))
+        #expect(try await first.file.value(at: Self.progress) == .bool(true))
         #expect(try await first.file.value(at: Self.toggle) != nil)
         #expect(try await first.file.value(at: ["layout", "paneBorderColor"]) == .string("#112233"))
         #expect(try await first.file.value(at: ["workspaces", "newPlacement"]) == .string("bottom"))
@@ -173,7 +173,7 @@ import Testing
 
         let settings = await mac.launch()
         try await importAll(settings, mac: mac, channel: nightly, others: [classic])
-        for path in [Self.folder, Self.ports, Self.toggle, NewTabTemplate.configPath] {
+        for path in [Self.folder, Self.progress, Self.toggle, NewTabTemplate.configPath] {
             #expect(try await settings.file.value(at: path) != nil, "\(path.joined(separator: "."))")
         }
     }
@@ -192,9 +192,9 @@ import Testing
 
         let settings = await mac.launch()
         #expect(try await settings.file.value(at: Self.toggle) != nil)
-        for path in [["paneBorderColor"], Self.ports, Self.toggle] { try await settings.file.remove(path) }
+        for path in [["paneBorderColor"], Self.progress, Self.toggle] { try await settings.file.remove(path) }
         try await importAll(settings, mac: mac, channel: rc, others: [classic])
-        for path in [["layout", "paneBorderColor"], Self.ports, Self.toggle] {
+        for path in [["layout", "paneBorderColor"], Self.progress, Self.toggle] {
             #expect(try await settings.file.value(at: path) == nil, "\(path.joined(separator: ".")) came back")
         }
         // The rest of the import still finishes: the key migration, the marker and the upgrade's own defaults.
@@ -210,15 +210,15 @@ import Testing
         let settings = await mac.launch()
         try await importAll(settings, mac: mac, channel: nightly, others: [classic])
         try await removeAll(settings)
-        // As left by a build whose tables had neither the ports row nor the sidebar shortcut.
+        // As left by a build whose tables had neither the progress row nor the sidebar shortcut.
         var record = try #require(await settings.file.classicImportRecord())
-        record.keys[.preferences]?.remove(Self.ports.joined(separator: "."))
+        record.keys[.preferences]?.remove(Self.progress.joined(separator: "."))
         record.keys[.shortcuts]?.remove(Self.toggle.joined(separator: "."))
         try Data(record.text.utf8).write(to: mac.record)
         try Data(##"{ "sidebar": { "showBranchDirectory": true, "showLog": true }, "paneBorderColor": "#112233" }"##.utf8).write(to: mac.classic)
 
         try await importAll(settings, mac: mac, channel: rc, others: [classic])
-        #expect(try await settings.file.value(at: Self.ports) == .bool(true))
+        #expect(try await settings.file.value(at: Self.progress) == .bool(true))
         #expect(try await settings.file.value(at: Self.toggle) != nil)
         #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "log"]) == .bool(true))
         #expect(try await settings.file.value(at: Self.folder) == nil)

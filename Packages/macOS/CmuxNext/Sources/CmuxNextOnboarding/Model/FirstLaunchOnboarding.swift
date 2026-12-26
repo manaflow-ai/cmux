@@ -30,6 +30,7 @@ public struct FirstLaunchOnboarding {
     /// the import specific to the 1.x to 2.0 transition.
     private static let lastLaunchVersionKey = "onboarding.v2.lastLaunchVersion"
 
+    private static let classicStartingWorkspaceKey = "onboarding.v2.classicStartingWorkspace"
     // Restoration can finish before a foreground window can show the welcome.
     private static let classicWelcomePendingKey = "onboarding.v2.classicWelcomePending"
     public static let demoFinishedKey = "onboarding.v2.demo.finished"
@@ -203,7 +204,17 @@ public struct FirstLaunchOnboarding {
     public var classicRestorePending: Bool { isClassicUpgrade && !defaults.bool(forKey: Self.classicRestoredKey) }
 
     /// The classic upgrade's restore ran to its end (``classicRestorePending`` turns false).
-    public func recordClassicRestored() { defaults.set(true, forKey: Self.classicRestoredKey) }
+    public func recordClassicRestored() {
+        defaults.set(true, forKey: Self.classicRestoredKey)
+        classicStartingWorkspace = nil
+    }
+
+    /// The empty workspace the update's launch opened, kept until the restore ends. A run closes it at its end, and the
+    /// launch that finishes a cut-off run made none of its own, so this names the one to close (`HalfMadeWorkspace.recorded`).
+    public var classicStartingWorkspace: String? {
+        get { defaults.string(forKey: Self.classicStartingWorkspaceKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.classicStartingWorkspaceKey) }
+    }
 
     /// An update from classic: the walk ends unseen and later launches keep restoring classic without asking.
     public func recordClassicUpgrade() {

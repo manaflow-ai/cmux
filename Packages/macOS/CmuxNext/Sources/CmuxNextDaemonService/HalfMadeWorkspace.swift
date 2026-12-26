@@ -6,11 +6,23 @@ import CmuxNextWakeups
 public struct HalfMadeWorkspace {
     private let id: String
     private let daemon: DaemonService
+    /// The daemon process that made it, by ``recorded``; nil when nobody recorded one.
+    private var maker: String?
 
     public init(_ id: String, on daemon: DaemonService) {
         self.id = id
         self.daemon = daemon
     }
+
+    /// The workspace a former launch kept as ``recorded``.
+    public init(recorded: String, on daemon: DaemonService) {
+        let parts = recorded.split(separator: "@", maxSplits: 1).map(String.init)
+        self.init(parts.first ?? recorded, on: daemon)
+        maker = parts.count > 1 ? parts[1] : nil
+    }
+
+    /// Its id and the daemon process that has it now, for a later launch's ``closeUntouched(windows:)``.
+    public var recorded: String { daemon.identity.map { "\(id)@\($0.pid)" } ?? id }
 
     /// Closes it with its terminals, unless a command or an agent runs in one of them.
     ///
@@ -18,6 +30,32 @@ public struct HalfMadeWorkspace {
     /// up with the daemon. When it cannot within five seconds the workspace stays open: a spare workspace is better
     /// than a lost command, and the import makes the workspace again beside it.
     public func closeUnlessUsed() async {
+        guard let (_, key, connection) = await idle() else { return }
+        _ = try? await connection.closeWorkspace(key, endTerminals: true)
+    }
+
+    /// Closes the workspace this launch started with once an import took its place; Home stays.
+    public func closeUnlessHome() async {
+        guard let workspace = daemon.store.workspace(id: id), workspace.kind != "home", let key = workspace.key else { return }
+        _ = try? await daemon.connection?.closeWorkspace(key, endTerminals: true, ifEmpty: false)
+    }
+
+    /// Closes the empty workspace a former launch started with, only when the person left it as it was: one terminal nobody
+    /// typed in, nothing running, and no name, color, icon, pin, description or task of theirs. What cannot be read
+    /// counts as used, and so does a terminal another daemon process started: only that one knew what was typed.
+    /// It also stays when it is all its window holds (`windows`: the workspaces of each).
+    public func closeUntouched(windows: [[String]]) async {
+        guard windows.contains(where: { $0.contains(id) && $0.count > 1 }), let (workspace, key, connection) = await idle(), maker != nil, maker == daemon.identity.map({ String($0.pid) }), workspace.kind == nil, workspace.nameSource == .auto,
+              !workspace.pinned, !workspace.keepAwake, workspace.color == nil, workspace.icon == nil,
+              workspace.workspaceDescription == nil, workspace.taskStatus == nil, workspace.checklist.isEmpty else { return }
+        let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
+        guard tabs.count == 1, let tab = tabs.first, tab.kind == .pty, let terminal = tab.terminalResourceID,
+              (try? await connection.terminalWasUsed(terminal)) == false else { return }
+        _ = try? await connection.closeWorkspace(key, endTerminals: true)
+    }
+
+    /// The workspace by the daemon's state now; nil when something runs in it, it is gone, or the store cannot catch up.
+    private func idle() async -> (WorkspaceModel, WorkspaceKey, DaemonConnection)? {
         let caughtUp = FirstOutcome<Bool>()
         let daemon = daemon
         let catchUp = Task { caughtUp.resolve((try? await daemon.appliedThroughSyncBarrier()) != nil) }
@@ -27,7 +65,7 @@ public struct HalfMadeWorkspace {
         bound.cancel()
         catchUp.cancel()
         guard current, daemon.store.session.hasCurrentSnapshot, let connection = daemon.connection,
-              let workspace = daemon.store.workspace(id: id), let key = workspace.key, !workspace.runsCommandOrAgent else { return }
-        _ = try? await connection.closeWorkspace(key, endTerminals: true)
+              let workspace = daemon.store.workspace(id: id), let key = workspace.key, !workspace.runsCommandOrAgent else { return nil }
+        return (workspace, key, connection)
     }
 }
