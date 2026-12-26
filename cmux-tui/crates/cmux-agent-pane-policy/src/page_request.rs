@@ -405,7 +405,8 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
             })
         }
         "pane.toast" => p.text("message").filter(|m| !m.is_empty()).map(|m| {
-            case("toast", json!({"message": m, "isError": p.text("tone") == Some("error"), "group": p.text("group")}))
+            let error = p.text("tone") == Some("error");
+            case("toast", json!({"message": m, "isError": error, "group": p.text("group"), "always": p.on("always")}))
         }),
         "pane.copyText" => p.text("text").map(|t| case("copyText", json!({"text": t}))),
         "customizations.menu" => {

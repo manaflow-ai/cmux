@@ -666,6 +666,7 @@ import {
   cloudV2MoveGrant,
   cloudV2Offload,
   cloudV2SetPolicy,
+  cloudV2ShowChat,
   splitCloudV2Options,
   type CloudV2MovePort,
 } from "./cloudV2Moves";
@@ -5152,6 +5153,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     grant: (folder) => cloudV2MoveGrant(callNative, folder),
     open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
+    dropFailedOpen: () => harnessSwitch.dropFailed(CLOUD_V2_HARNESS),
     ticket: (configId, value) =>
       postNative<{ ticket?: string }>("transport.gesture", {
         intent: { method: "session/set_config_option", params: { configId, value } },
@@ -5161,8 +5163,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ),
     set: async (configId, value, to) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value, to)),
     status: async () => directClient.current?.cloudV2MoveRecall(),
-    show: (sessionId) => void directClient.current?.select(sessionId),
-    notice: notices.transient,
+    show: (sessionId) =>
+      void cloudV2ShowChat(directClient.current, sessionId, (shown) =>
+        callNative("chat.persistSession", { sessionId: shown }),
+      ),
+    // The only word of a failed move while Session Info is closed, so no earlier click switches it off.
+    notice: notices.always,
     report: setCloudV2Move,
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });

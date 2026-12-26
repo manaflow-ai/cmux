@@ -121,7 +121,14 @@ fn pane_flags_and_numbers() {
     refused("pane.tabRowTools", json!({"width": 2001}));
     assert_eq!(
         ask("pane.toast", json!({"message": "hi", "tone": "error"})),
-        json!({"case": "toast", "message": "hi", "isError": true, "group": null})
+        json!({"case": "toast", "message": "hi", "isError": true, "group": null, "always": false})
+    );
+    assert_eq!(
+        ask(
+            "pane.toast",
+            json!({"message": "hi", "tone": "neutral", "group": "feedback", "always": true})
+        ),
+        json!({"case": "toast", "message": "hi", "isError": false, "group": "feedback", "always": true})
     );
     refused("pane.toast", json!({"message": ""}));
     assert_eq!(

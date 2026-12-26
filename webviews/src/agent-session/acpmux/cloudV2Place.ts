@@ -8,6 +8,7 @@
 import { useSyncExternalStore } from "react";
 import type { CloudV2Meta } from "./cloudV2Moves";
 import type { OffloadKind } from "./environments";
+import { translate, type StringKey } from "./i18n";
 import type { MoveView, PlaceMode, PlaceState } from "./place/placeModel";
 
 /// A move the page runs for a chat, or its failed end (kept until the next move of that chat).
@@ -95,15 +96,39 @@ const POLICY_MODE = { here: "local", cloud: "cloud", auto: "auto" } as const sat
 /// A conflict's files as a person reads them: the first few by name, then how many more.
 export const CONFLICT_FILES_SHOWN = 5;
 
-/// The failed move's reason in one line: the bridge's words, then the files a conflict names, the first few by
-/// name and the rest as a count (`a.txt, b.txt +3`: a number, so it needs no translation).
-export function cloudV2MoveReason(move: Pick<CloudV2MoveNow, "message" | "files">): string | undefined {
-  const files = move.files ?? [];
+/// Why a move failed, by the bridge's code: a sentence a person understands. The bridge's own words are for its log:
+/// they name paths of this computer, Git commands and hosts ("/Users/…/ec95f533… is not in a git repository").
+const MOVE_WHY: Readonly<Record<string, StringKey>> = {
+  not_a_repo: "place.move.why.notRepo",
+  no_commits: "place.move.why.noCommits",
+  unmerged: "place.move.why.unmerged",
+  busy: "place.move.why.busy",
+  too_big: "place.move.why.tooBig",
+  no_transcript: "place.move.why.noMessages",
+  conflict: "place.move.why.changedHere",
+};
+/// The server's answer when the machine was silent or could not start the chat (`failureOf` names it by its status).
+const NOT_STARTED: ReadonlySet<string> = new Set(["http_502", "http_503", "http_504"]);
+
+/// The failed move's reason in one line, then the files a conflict names, the first few by name and the rest as a
+/// count (`a.txt, b.txt +3`: a number, so it needs no translation). None for a failure with no sentence of its own:
+/// its row and its notice say only that the chat did not move.
+export function cloudV2MoveReason(move: Pick<CloudV2MoveNow, "kind" | "code" | "files">): string | undefined {
+  const code = move.code ?? "";
+  const known = Object.hasOwn(MOVE_WHY, code) ? MOVE_WHY[code] : undefined;
+  const key = known ?? (move.kind === "move" && NOT_STARTED.has(code) ? "place.move.why.cloudNotReady" : undefined);
+  if (!key) return undefined;
+  const files = code === "conflict" ? (move.files ?? []) : [];
   const shown = files.slice(0, CONFLICT_FILES_SHOWN).join(", ");
+  if (!shown) return translate(key);
   const rest = files.length - CONFLICT_FILES_SHOWN;
-  const list = shown && rest > 0 ? `${shown} +${rest}` : shown;
-  const message = move.message?.trim().replace(/[.:]$/, "");
-  return [message, list].filter(Boolean).join(": ") || undefined;
+  return `${translate(key).replace(/[.。។]$/, "")}: ${shown}${rest > 0 ? ` +${rest}` : ""}`;
+}
+
+/// What a failed move's notice says: that the chat was not moved and, when it has a sentence for it, why.
+export function cloudV2MoveNotice(move: Pick<CloudV2MoveNow, "kind" | "code" | "files">): string {
+  const reason = cloudV2MoveReason(move);
+  return reason ? translate("place.move.failedWhy", { reason }) : translate("place.move.failed");
 }
 
 /// The page's move as the app's `MoveView`, so the machine row draws it with the rows it has: Moving while it runs,
