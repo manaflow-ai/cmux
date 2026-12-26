@@ -342,7 +342,8 @@ extension ConversationPresentationOptions {
                 actionAccessibilityLabel: ChiefPageMenu.title,
                 avatarAccessibilityLabel: String(localized: "Chief"),
                 avatarAccessibilityHint: String(localized: "Opens Chief's settings")
-            )
+            ),
+            suggestsRecentPhoto: true
         )
     }
 }
