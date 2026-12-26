@@ -24,11 +24,15 @@ sed -E $'s/\x1b\\[[0-9;]*m//g' "$out" | awk '
   /^[0-9]+ tests? failed:$/ { exit } # the list at the end names them again, without their files
   /^\(fail\) / { name = substr($0, 8); sub(/ \[[0-9.]+m?s\]$/, "", name); say(name) }
   /^# Unhandled error between tests/ { say("an error outside a test") }
+  function held(dir) { # the file is on the list, or a folder above it
+    for (dir in spared) if (file == dir || (dir ~ /\/$/ && index(file, dir) == 1)) return 1
+    return 0
+  }
   function say(name, line) {
-    line = (file in spared ? "not required: " : "red: cloud-ts: ") file ": " name
+    line = (held() ? "not required: " : "red: cloud-ts: ") file ": " name
     if (line in said) return
     said[line] = 1; n++; print line
-    if (!(file in spared)) reds++
+    if (!held()) reds++
   }
   END {
     if (!n) { print "red: cloud-ts: the run failed and named no test"; reds++ }

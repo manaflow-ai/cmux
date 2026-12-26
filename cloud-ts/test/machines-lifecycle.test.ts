@@ -316,7 +316,7 @@ test("caps: max machines and max running per team, on create, resume, snapshot r
   // Restore replaces a machine, so it works at the cap.
   const snap = (await call<{ snapshot: SnapshotInfo }>(app, "POST", `/v1/machines/${a.id}/snapshot`, {})).body.snapshot;
   const restored = await call<RestoreMachineResponse>(app, "POST", `/v1/machines/${a.id}/restore`, { snapshotId: snap.id });
-  expect(restored.status).toBe(200);
+  expect({ status: restored.status, error: (restored.body as { error?: string }).error }).toEqual({ status: 200, error: undefined }); // a red says why
   const b = await ready(app, restored.body.machine.id);
   expect((await limits()).usage.machines).toBe(n.machines);
   expect((await call(app, "POST", `/v1/snapshots/${snap.id}/machines`, {})).status).toBe(409);
