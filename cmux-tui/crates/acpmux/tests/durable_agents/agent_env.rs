@@ -18,12 +18,22 @@ const PERSONS: [&str; 2] = ["GITHUB_TOKEN", "ANTHROPIC_API_KEY"];
 fn harnesses(daemon: &Daemon) {
     let mut all = serde_json::Map::new();
     for family in ["claude", "codex"] {
-        // Before it serves, it calls acpmux as an agent's shell does.
-        let calls = format!(
-            "#!/bin/sh\n\"$ACPMUX_BIN\" --json ls > {home}/{family}.ls 2> {home}/{family}.err; \
-             echo $? > {home}/{family}.exit; exec python3 {FAKE}\n",
-            home = daemon.home.display()
-        );
+        // Before it serves a chat, it calls acpmux the three ways an agent can, each from a shell,
+        // and a shell says which names it has. acpmux also starts an agent without a chat.
+        let mut calls = "#!/bin/sh\nif [ -n \"$ACPMUX_SESSION_ID\" ]; then\n".to_owned();
+        let out = daemon.home.join(family);
+        let out = out.display();
+        let program = daemon_env::sh_quote(daemon_env::bin().display());
+        for (way, program) in
+            [("path", program.as_str()), ("given", "\"$ACPMUX_BIN\""), ("name", "acpmux")]
+        {
+            calls += &format!(
+                "( {program} --json ls ) > {out}.{way}.ls 2> {out}.{way}.err; \
+                 echo $? > {out}.{way}.exit\n"
+            );
+        }
+        calls += &format!("sh -c env | sed -n 's/=.*//p' > {out}.names\nfi\n");
+        calls += &format!("exec python3 {FAKE}\n");
         // A program of its own: acpmux may add options to an agent's command.
         let agent = daemon.home.join(format!("{family}-agent"));
         std::fs::write(&agent, calls).unwrap();
@@ -152,20 +162,70 @@ fn agents_of_a_daemon_that_ran_before() {
     }
 }
 
-/// The daemon's own environment has them. The agents still reach the daemon through its socket.
-#[test]
-fn agents_reach_the_daemon_through_its_socket() {
-    let mut daemon = Daemon::with_env("ownhas", "approve-all", &EXPORTED);
+/// What the shell of the last `harness` agent wrote into the file `end`.
+fn wrote(daemon: &Daemon, harness: &str, end: &str) -> String {
+    let file = daemon.home.join(format!("{harness}.{end}"));
+    std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+}
+
+/// The daemon's own environment has them, and `acpmux` is on its `PATH`.
+fn daemon_that_has_them(tag: &str) -> Daemon {
+    let programs = daemon_env::bin().parent().unwrap().display();
+    let path = format!("{programs}:{}", daemon_env::bare_path(&[]));
+    let mut env = EXPORTED.to_vec();
+    env.push(("PATH", &path));
+    let mut daemon = Daemon::with_env(tag, "approve-all", &env);
     daemon.sigterm();
     harnesses(&daemon);
     daemon.start();
+    daemon
+}
+
+/// An agent that calls acpmux reaches the daemon that started it, while another daemon runs: by
+/// the program's path, by `ACPMUX_BIN`, and by its name through `PATH`.
+#[test]
+fn agents_reach_their_own_daemon() {
+    let chat = |daemon: &Daemon| -> String {
+        let made = shell(daemon, &[], &["--json", "new", "-n", "first", "-d"]);
+        let made: Value = serde_json::from_str(made.trim()).unwrap();
+        made["sessionId"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned()
+    };
+    let (daemon, other) = (daemon_that_has_them("ownhas"), daemon_that_has_them("ownoth"));
+    let (first, others) = (chat(&daemon), chat(&other));
+    assert_ne!(first, others);
     for harness in ["claude", "codex"] {
-        none_of_ours("the daemon has it", harness, &seen(&daemon, &[], harness));
-        let read = |end: &str| {
-            std::fs::read_to_string(daemon.home.join(format!("{harness}.{end}"))).unwrap()
-        };
-        assert_eq!(read("exit").trim(), "0", "{harness}: {}", read("err"));
-        assert!(!read("ls").trim().is_empty(), "{harness} listed no session");
+        seen(&daemon, &[], harness);
+        for way in ["path", "given", "name"] {
+            let read = |end: &str| wrote(&daemon, harness, &format!("{way}.{end}"));
+            assert_eq!(read("exit").trim(), "0", "{harness}, {way}: {}", read("err"));
+            let list = read("ls");
+            assert!(list.contains(&first), "{harness}, {way}: not its daemon's list: {list}");
+            assert!(!list.contains(&others), "{harness}, {way}: another daemon's list: {list}");
+        }
+        // How it finds the program and its daemon.
+        let names = wrote(&daemon, harness, "names");
+        for name in ["PATH", "ACPMUX_BIN", "ACPMUX_SOCKET", "ACPMUX_HOME"] {
+            assert!(names.lines().any(|line| line == name), "{harness} has no {name}: {names}");
+        }
+    }
+}
+
+/// A shell an agent starts has what the agent has.
+#[test]
+fn shells_an_agent_starts() {
+    let daemon = daemon_that_has_them("ownsub");
+    for harness in ["claude", "codex"] {
+        let agent = seen(&daemon, &[], harness);
+        let names = wrote(&daemon, harness, "names");
+        let shell: Vec<_> = EXPORTED
+            .map(|(name, _)| name)
+            .into_iter()
+            .filter(|name| names.lines().any(|line| line == *name))
+            .collect();
+        assert!(shell.contains(&"GITHUB_TOKEN"), "{harness}: {shell:?}");
+        assert_eq!(shell, agent, "{harness}: the shell and the agent");
+        none_of_ours("the daemon has it", harness, &agent);
+        none_of_ours("the daemon has it", &format!("shell of the {harness}"), &shell);
     }
 }
 
