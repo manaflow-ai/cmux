@@ -1131,6 +1131,10 @@ KNOWN_WORKLOAD_NAMES = frozenset({
     "systemd-hostnam", "systemd-machine", "systemd-timedat", "systemd-tmpfile", "cloud-init", "qemu-ga",
     "fwupd", "fwupdmgr", "update-notifier", "ubuntu-advantag", "landscape-sysi", "motd-news", "man-db",
 })
+# On a machine nobody has taken yet (IdleKept.ts keptOwner) a busy program the list above lacks is named too, if it reads
+# as a program's name; everywhere else it is still only counted.
+IDLE_KEPT_NOBODYS = ("unclaimed_spare", "standby")
+PROGRAM_NAME = re.compile(r"^[A-Za-z(][A-Za-z0-9_.:()+-]{0,14}$")
 # cloud.idle.kept `recent`'s `active_at` (IdleKept.ts: the newest idle-clock time) and its age, in coarse bands.
 IDLE_ACTIVE_AT = frozenset({"input", "agent", "busy", "power", "update"})
 ACTIVE_BANDS = ((60, "lt1m"), (300, "1m-5m"), (900, "5m-15m"), (3600, "15m-1h"))
@@ -1251,7 +1255,8 @@ def idle_kept(j):
     """cloud.idle.kept's typed projection: why, a timer_only flag for `workload`, the daemon version and a running
     band. The line's team and machine are ids and its process, port and timer names are the guest's own words: only
     whether the names were exactly cmux-chief-update.timer leaves the line, with `workload`'s busy and listening
-    counts and the process names that are a published program's (KNOWN_WORKLOAD_NAMES; any other is only counted),
+    counts and the process names that are a published program's (KNOWN_WORKLOAD_NAMES; any other is only counted,
+    except on a machine nobody has taken yet: IDLE_KEPT_NOBODYS),
     and `recent`'s active_at and its age band."""
     why = j.get("why")
     out = {"msg": "cloud.idle.kept", "why": why if why in IDLE_KEPT_WHY else "other"}
@@ -1274,6 +1279,9 @@ def idle_kept(j):
             known = sorted({n for n in procs if isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES})[:8]
             out["names"] = known
             out["names_other"] = sum(1 for n in procs if not (isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES))
+            if j.get("made") in IDLE_KEPT_NOBODYS:
+                out["names_nobodys"] = sorted({n for n in procs if isinstance(n, str) and n not in KNOWN_WORKLOAD_NAMES
+                                               and PROGRAM_NAME.match(n) and not base.ID_LIKE.search(n)})[:8]
     if why == "owner_clock" and isinstance(j.get("clock"), list):
         out["clock"] = [c if isinstance(c, str) and c in IDLE_KEPT_CLOCK else "other" for c in j["clock"][:4]]
     if why == "recent":

@@ -1533,6 +1533,17 @@ class IdleKeptTests(unittest.TestCase):
         self.assertNotIn("hunter2", json.dumps(log))
         self.assertNotIn("my-secret", json.dumps(log))
 
+    def test_only_a_machine_nobody_has_taken_prints_a_name_the_list_lacks(self):
+        w = {"busy": 6, "listening": 0, "timers": 0, "timer_names": [],
+             "process_names": ["sh", "warp-svc", "a b", "/opt/x", "vm_0123456789ab", 7]}
+        for made in ("unclaimed_spare", "standby"):
+            log = logs.line(event(self.kept(why="workload", workload=w, made=made)))["log"]
+            self.assertEqual((log["names"], log["names_other"], log["names_nobodys"]), (["sh"], 5, ["warp-svc"]))
+        for more in ({}, {"made": "claimed_spare"}, {"made": "cloud_v2"}, {"made": "person"}, {"made": ["standby"]}):
+            log = logs.line(event(self.kept(why="workload", workload=w, **more)))["log"]
+            self.assertNotIn("names_nobodys", log)
+            self.assertNotIn("warp-svc", json.dumps(log))
+
     def test_a_recent_line_names_which_clock_and_its_age_band(self):
         log = logs.line(event(self.kept(why="recent", active_at="busy", active_s=95)))["log"]
         self.assertEqual((log["active_at"], log["active"]), ("busy", "1m-5m"))
