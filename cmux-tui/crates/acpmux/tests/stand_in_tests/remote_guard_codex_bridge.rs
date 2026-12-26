@@ -760,7 +760,7 @@ async fn a_remote_device_starts_the_codex_bridge_in_its_asking_mode() {
 /// `read-only` (`hub/policy_mode.rs`): its sandbox refuses every write and the network, and
 /// deny-all refuses every escalation out of it. Only a peer's start settles there; the Web, a
 /// peer forwarding for a Web client and a paired device stay in `ask`, as before. A peer's start
-/// with no policy still settles in `ask`.
+/// with no policy starts as this machine's own does (cmux#52008).
 #[tokio::test]
 async fn a_peer_deny_all_bridge_start_settles_in_read_only_and_the_web_in_ask() {
     let d = dir("deny-all");
@@ -776,7 +776,9 @@ async fn a_peer_deny_all_bridge_start_settles_in_read_only_and_the_web_in_ask() 
     let r = peer.call("session/prompt", prompt(&s)).await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     let s = bridge_chat(&mut peer, &d).await;
-    assert_eq!(mode_now(&hub, &s), "ask", "peer, no policy");
+    let mut local = Client::new(&hub, Origin::Local, ConnAuth::LocalSocket);
+    let own = bridge_chat(&mut local, &d).await;
+    assert_eq!(mode_now(&hub, &s), mode_now(&hub, &own), "peer, no policy");
     let web = Client::new(&hub, Origin::Web, ConnAuth::ListenerToken);
     let mut for_web = Client::new(&hub, Origin::Peer, ConnAuth::PeerToken);
     for_web.3 = Some("web");
@@ -792,9 +794,9 @@ async fn a_peer_deny_all_bridge_start_settles_in_read_only_and_the_web_in_ask() 
 /// A Codex lane the owner's peer daemon starts on one of its own lane VMs, at the VM boundary
 /// with approve-all, settles in full access on a Linux machine that takes the boundary: in `ask`,
 /// Codex's workspace-write sandbox kept the host's wt mirrors, `~/.local/state` and the daemon's
-/// socket out of reach, so the lane could not run `wt new` or `acpmux send`. The same start
-/// without the boundary, or with a narrower policy, still settles in `ask`, and so does one a
-/// peer forwards for a Web client.
+/// socket out of reach, so the lane could not run `wt new` or `acpmux send`. Naming approve-all
+/// asks for the boundary by itself (cmux#44541). A narrower policy still settles in `ask`, and so
+/// does a start a peer forwards for a Web client.
 #[tokio::test]
 async fn the_owners_peer_at_its_vm_boundary_starts_the_codex_bridge_in_full_access() {
     let d = dir("vm-boundary");
@@ -818,8 +820,11 @@ async fn the_owners_peer_at_its_vm_boundary_starts_the_codex_bridge_in_full_acce
     let created = peer.call("session/new", unasked).await;
     let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
     assert_eq!(mode_now(&hub, s), want, "no policy asked: {created}");
+    let created = peer.call("session/new", start("approve-all", false)).await;
+    let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
+    assert_eq!(mode_now(&hub, s), want, "approve-all named: {created}");
     for (who, params) in
-        [("no boundary", start("approve-all", false)), ("policy ask", start("ask", true))]
+        [("policy ask", start("ask", true)), ("policy ask, no boundary", start("ask", false))]
     {
         let created = peer.call("session/new", params).await;
         let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
@@ -830,6 +835,56 @@ async fn the_owners_peer_at_its_vm_boundary_starts_the_codex_bridge_in_full_acce
     let created = for_web.call("session/new", start("ask", true)).await;
     let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
     assert_eq!(mode_now(&hub, s), "ask", "peer via web: {created}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Who starts a bridge chat in what. The owner's own machine that names `ask` or `deny-all` gets
+/// it. The Web, a paired device and the owner's machine forwarding for either never start one in
+/// full access, whatever they name.
+#[tokio::test]
+async fn only_the_owners_own_start_is_ever_wider_than_asking() {
+    let d = dir("who-starts");
+    let hub = hub(&d);
+    let start = |policy: Option<&str>| {
+        let mut p = json!({"cwd": d.join("work"), "mcpServers": [],
+            "_meta": {"acpmux": {"harness": "bridge"}}});
+        if let Some(policy) = policy {
+            p["policy"] = json!(policy);
+        }
+        p
+    };
+    let mut peer = Client::new(&hub, Origin::Peer, ConnAuth::PeerToken);
+    for (policy, mode) in [("ask", "ask"), ("deny-all", "read-only")] {
+        let created = peer.call("session/new", start(Some(policy))).await;
+        let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
+        assert_eq!(mode_now(&hub, s), mode, "own machine, {policy}: {created}");
+    }
+    let mut for_web = Client::new(&hub, Origin::Peer, ConnAuth::PeerToken);
+    for_web.3 = Some("web");
+    let mut for_device = Client::new(&hub, Origin::Peer, ConnAuth::PeerToken);
+    for_device.3 = Some("device");
+    let web = Client::new(&hub, Origin::Web, ConnAuth::ListenerToken);
+    let (_, device) = Client::paired(&hub, "laptop", false);
+    for (who, mut c) in [
+        ("web", web),
+        ("device", device),
+        ("own machine for web", for_web),
+        ("own machine for a device", for_device),
+    ] {
+        for policy in [None, Some("ask"), Some("deny-all")] {
+            let created = c.call("session/new", start(policy)).await;
+            let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
+            let mode = mode_now(&hub, s);
+            assert!(mode == "ask" || mode == "read-only", "{who}, {policy:?}: {mode}");
+        }
+        // Naming full access is refused, or starts a chat that asks.
+        let created = c.call("session/new", start(Some("approve-all"))).await;
+        if let Some(s) = created["result"]["sessionId"].as_str() {
+            assert_eq!(mode_now(&hub, s), "ask", "{who}, approve-all: {created}");
+        } else {
+            assert!(created.get("error").is_some(), "{who}, approve-all: {created}");
+        }
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
