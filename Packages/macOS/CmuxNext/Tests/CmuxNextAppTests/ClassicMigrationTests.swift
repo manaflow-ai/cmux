@@ -27,7 +27,7 @@ struct ClassicMigrationTests {
     private static let fixture = ClassicTestHome.groupsFixture
 
     /// What the tree holds after a run.
-    private struct Tree {
+    struct Tree {
         /// Workspace names (Home and the launch's New Tab page left out).
         var names: [String] = []
         /// Group name by workspace name.
@@ -43,7 +43,7 @@ struct ClassicMigrationTests {
 
     /// A Mac that ran classic: the daemon's home folder with classic's session file, the
     /// migration's folder the daemon keeps there, and a daemon state folder, all under one scratch folder.
-    private final class Mac {
+    final class Mac {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cn-migrate-\(UUID().uuidString.prefix(8))")
         var home: ClassicTestHome { ClassicTestHome(root: root) }
         var session: URL { home.session() }
@@ -54,6 +54,8 @@ struct ClassicMigrationTests {
         var bundleID = "com.cmuxterm.app.next"
         var migration: URL { home.migration(bundleID) }
         var ledger: URL { migration.appendingPathComponent("ledger.json") }
+        /// Connects the app to this Mac's daemon again after its connection went (set at launch).
+        var connect: (@Sendable () -> DaemonConnection)?
 
         func readLedger() throws -> ClassicTestLedger { try ClassicTestLedger.read(migration) }
 
@@ -83,7 +85,7 @@ struct ClassicMigrationTests {
     /// The first app launch on `mac`: restore and the launch's migration, then `after`.
     /// `verified: false` connects without the install key, so the daemon refuses `classic_import.*` as it refuses an
     /// app it cannot verify.
-    private func launch(_ mac: Mac, state: String = "state", answer: ClassicImportAnswer = .accepted, verified: Bool = true,
+    func launch(_ mac: Mac, state: String = "state", answer: ClassicImportAnswer = .accepted, verified: Bool = true,
                         after: @MainActor (AppServices) async throws -> Void = { _ in }) async throws -> Tree {
         let binary = try #require(SameTreeDaemonBinary.url)
         // `classic_import.*` is the verified app's only: the daemon gets an install key and the
@@ -105,10 +107,12 @@ struct ClassicMigrationTests {
         }
         services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
         services.onboarding.classicSessionsDirectory = mac.home.classic
-        services.daemon.start {
+        let connect: @Sendable () -> DaemonConnection = {
             DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, sessionEvents: true, clientHello: .init(installKey: verified ? key : nil)),
                              endpointProvider: launcher.endpointProvider)
         }
+        mac.connect = connect
+        services.daemon.start(makeConnection: connect)
         services.windows.restoreWhenLoaded()
         defer {
             services.daemon.shutdownConnection()
@@ -147,7 +151,7 @@ struct ClassicMigrationTests {
         try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic) { _ in .accepted }
     }
 
-    private static func read(_ services: AppServices) -> Tree {
+    static func read(_ services: AppServices) -> Tree {
         let store = services.daemon.store
         var tree = Tree(notice: services.onboarding.classicImportNotice)
         let groups = Dictionary(store.personal.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -276,27 +280,7 @@ struct ClassicMigrationTests {
     /// The first update keeps classic's sidebar order, groups between ungrouped workspaces included.
     @Test func theFirstUpdateKeepsClassicsOrder() async throws {
         let expected = ["alpha", "in one", "beta", "in two", "gamma"]
-        let mac = try Mac { json in
-            guard var windows = json["windows"] as? [[String: Any]], var tabs = windows[0]["tabManager"] as? [String: Any],
-                  let saved = tabs["workspaces"] as? [[String: Any]], let plain = saved.first,
-                  let groups = tabs["workspaceGroups"] as? [[String: Any]], var second = groups.first else { return }
-            let one = groups[0]["id"], two = "33333333-3333-4333-8333-333333333333"
-            second["id"] = two
-            second["name"] = "Second"
-            let owner: [String: Any?] = ["in one": one, "in two": two]
-            tabs["workspaceGroups"] = [groups[0], second]
-            tabs["workspaces"] = expected.enumerated().map { index, name in
-                var workspace = plain
-                workspace["stableId"] = "BBBBBBBB-0000-4000-8000-00000000000\(index)"
-                workspace["workspaceId"] = "CCCCCCCC-0000-4000-8000-00000000000\(index)"
-                workspace["customTitle"] = name
-                workspace["groupId"] = owner[name] ?? nil
-                return workspace
-            }
-            tabs["selectedWorkspaceIndex"] = 0
-            windows[0]["tabManager"] = tabs
-            json["windows"] = [windows[0]]
-        }
+        let mac = try Mac { Self.mixed(&$0, expected, one: ["in one"], two: ["in two"]) }
         let tree = try await launch(mac) { services in
             await services.placementsSettled()
             let store = services.daemon.store
