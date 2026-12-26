@@ -654,7 +654,7 @@ class GuardTests(unittest.TestCase):
                          "totalMs": 70})
         odd = event({"event": "vm_create", "vmId": VM, "ok": True, "admission": "hunter2", "admitQueued": "7"})
         unavailable = event({"event": "vm_create_admission_unavailable", "vmId": VM})
-        limit = {"event": "vm_create_over_limit", "vmLimit": 20, "vmLive": 0, "heldCreates": 20, "overCreates": 19,
+        limit = {"event": "vm_create_over_limit", "vmLimit": 20, "vmLive": 0, "heldCreates": 20, "overCreates": 19, "endedCreates": 8,
                  "oldestHeldMin": 32}
         path = event_file({"service": VM_PROD, "id": "window", "needles": "vm_create"})
         try:

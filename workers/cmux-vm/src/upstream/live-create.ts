@@ -555,6 +555,8 @@ const inspectCreation = (config: UpstreamConfig, tenantId: string, vmId: string,
 });
 export const makeRecoverCreation = (config: UpstreamConfig): UpstreamClientService["recoverCreation"] =>
   (caller, vm, { pending }) => inspectCreation(config, caller.value.tenantId, vm.value, pendingVmCreationEvidenceOf(pending), true);
+export const makeCreationAbsent = (config: UpstreamConfig): UpstreamClientService["creationAbsent"] =>
+  (caller, vm, { pending }) => inspectCreation(config, caller.value.tenantId, vm.value, pendingVmCreationEvidenceOf(pending), false).pipe(Effect.map((found) => found === null));
 export const makeInspectCancellation = (config: UpstreamConfig): UpstreamClientService["inspectCancellingCreation"] =>
   (caller, vm, { cancelling }) => inspectCreation(config, caller.value.tenantId, vm.value, cancellingVmCreationEvidenceOf(cancelling), false);
 export const makeDeleteCancellation = (config: UpstreamConfig): UpstreamClientService["deleteCancellingCreation"] =>

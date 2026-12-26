@@ -36,6 +36,8 @@ export interface TenantLimitsService {
   readonly settleAbsentCancellation: (tenantId: TenantId, key: string, vmId: string) => Effect.Effect<boolean, LimitsUnavailable>;
   /** Unfinished creates by `createdBy` that still hold a retained VM slot, oldest first (ledger.retainedCreations). */
   readonly retainedCreations: (tenantId: TenantId, createdBy: string, limit: number) => Effect.Effect<ReadonlyArray<RetainedCreationSlot>, LimitsUnavailable>;
+  /** Ends a create that is over and whose slug was read as absent; false when anything about it changed (ledger.endOverCreation). */
+  readonly endOverCreation: (tenantId: TenantId, key: string, vmId: string, startedMs: number, overMs: number) => Effect.Effect<boolean, LimitsUnavailable>;
   readonly readmitCreation: (tenantId: TenantId, key: string, vmId: string, limit: number, liveCount: number) => Effect.Effect<"readmitted" | "over_quota" | "none", LimitsUnavailable>;
   readonly rejectCreateSend: (tenantId: TenantId, key: string, vmId: string, token: string) => Effect.Effect<void, LimitsUnavailable>;
   readonly creationActive: (tenantId: TenantId, key: string, vmId: string) => Effect.Effect<boolean, LimitsUnavailable>;
@@ -86,6 +88,7 @@ interface LedgerHandle {
   beginCreateSend(key: string, vmId: string, token: string, nowMs: number): Promise<boolean>;
   settleAbsentCancellation(key: string, vmId: string, nowMs: number): Promise<boolean>;
   retainedCreations(createdBy: string, limit: number): Promise<ReadonlyArray<RetainedCreationSlot>>;
+  endOverCreation(key: string, vmId: string, startedMs: number, overMs: number, nowMs: number): Promise<boolean>;
   readmitCreation(key: string, vmId: string, limit: number, liveCount: number, nowMs: number): Promise<"readmitted" | "over_quota" | "none">;
   rejectCreateSend(key: string, vmId: string, token: string): Promise<boolean>;
   creationActive(key: string, vmId: string): Promise<boolean>;
@@ -130,6 +133,7 @@ const makeService = (ledgerFor: (tenantId: TenantId) => LedgerHandle): TenantLim
     beginCreateSend: (tenantId, key, vmId, token) => call((ledger, now) => ledger.beginCreateSend(key, vmId, token, now))(tenantId),
     settleAbsentCancellation: (tenantId, key, vmId) => call((ledger, now) => ledger.settleAbsentCancellation(key, vmId, now))(tenantId),
     retainedCreations: (tenantId, createdBy, limit) => call((ledger) => ledger.retainedCreations(createdBy, limit))(tenantId),
+    endOverCreation: (tenantId, key, vmId, startedMs, overMs) => call((ledger, now) => ledger.endOverCreation(key, vmId, startedMs, overMs, now))(tenantId),
     readmitCreation: (tenantId, key, vmId, limit, liveCount) => call((ledger, now) => ledger.readmitCreation(key, vmId, limit, liveCount, now))(tenantId),
     rejectCreateSend: (tenantId, key, vmId, token) => call((ledger) => ledger.rejectCreateSend(key, vmId, token))(tenantId).pipe(Effect.flatMap(confirmed)),
     creationActive: (tenantId, key, vmId) => call((ledger) => ledger.creationActive(key, vmId))(tenantId),
@@ -182,6 +186,7 @@ export const durableObjectLimitsLayer = (namespace: DurableObjectNamespace<Tenan
         snapshotCapture: (command, nowMs) => decoded(SnapshotCaptureResult)(stub.snapshotCapture(command, nowMs)),
         beginCreateSend: (key, vmId, token, nowMs) => decoded(Schema.Boolean)(stub.beginCreateSend(key, vmId, token, nowMs)),
         settleAbsentCancellation: (key, vmId, nowMs) => decoded(Schema.Boolean)(stub.settleAbsentCancellation(key, vmId, nowMs)),
+        endOverCreation: (key, vmId, startedMs, overMs, nowMs) => decoded(Schema.Boolean)(stub.endOverCreation(key, vmId, startedMs, overMs, nowMs)),
         retainedCreations: (createdBy, limit) => decoded(Schema.Array(RetainedCreationSlot))(stub.retainedCreations(createdBy, limit)),
         readmitCreation: (key, vmId, limit, liveCount, nowMs) => decoded(Schema.Literal("readmitted", "over_quota", "none"))(stub.readmitCreation(key, vmId, limit, liveCount, nowMs)),
         rejectCreateSend: (key, vmId, token) => decoded(Schema.Boolean)(stub.rejectCreateSend(key, vmId, token)),

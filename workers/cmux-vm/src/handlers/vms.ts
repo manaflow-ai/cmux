@@ -14,7 +14,7 @@
 import { HttpApiBuilder } from "@effect/platform";
 import { creationResult, issueCreation } from "./generated-creation.ts";
 import { cancelCreationAs, continueCancellation } from "./creation-cancellation.ts";
-import { countOverServiceCreations } from "./over-service-creations.ts";
+import { endOverServiceCreations } from "./over-service-creations.ts";
 import { scopedCreationKey, scopedForkSnapshotKey } from "../auth/idempotency-key.ts";
 import { acquireForkSnapshot } from "./fork-capture.ts";
 import { cleanupForkSnapshot } from "./fork-snapshot-cleanup.ts";
@@ -167,14 +167,16 @@ interface NewVm {
  * (429). Runs `k` with the proof and releases the slot afterwards, by which
  * time a created VM is counted in the ownership table.
  */
-const withCreateSlot = <C, A, E, R>(caller: Named<C, Principal>, k: (proof: TenantMayCreate<C, "vm">) => Effect.Effect<A, E, R>, resume?: { readonly key: string; readonly vmId: string }) =>
+const withCreateSlot = <C, A, E, R>(caller: Named<C, Principal>, scope: KeyHasScope<C, "vm:write">, k: (proof: TenantMayCreate<C, "vm">) => Effect.Effect<A, E, R>, resume?: { readonly key: string; readonly vmId: string }) =>
   Effect.gen(function* () {
-    const decision = yield* tenantMayCreate(caller, "vm", resume).pipe(Effect.mapError(unavailable));
+    const ask = tenantMayCreate(caller, "vm", resume).pipe(Effect.mapError(unavailable));
+    let decision = yield* ask;
+    // At the limit, a service's creates that are over give their slots back, and the slot is asked for once more.
+    if (decision._tag === "over_quota" && (yield* endOverServiceCreations(caller, scope, decision.limit)) > 0) decision = yield* ask;
     if (decision._tag === "not_entitled") {
       return yield* Effect.fail(new PaymentRequired({ message: "This team's plan does not include VMs" }));
     }
     if (decision._tag === "over_quota") {
-      yield* countOverServiceCreations(caller, decision.limit);
       return yield* Effect.fail(
         new QuotaExceeded({
           message: `This team already has its limit of ${decision.limit} VMs; delete one first`,
@@ -715,12 +717,12 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
             const attempt = { key, prior, entered, ...(holder === null ? {} : { holder }) };
             const joining = mesh === undefined ? {} : { mesh };
             const create = payload.snapshotId === undefined
-              ? withCreateSlot(caller, (mayCreate) => createRecorded(caller, spec, { mayCreate, scope, ...(network === undefined ? {} : { network }), ...(image === undefined ? {} : { image }), ...joining }, attempt), resumeSlot(key, prior))
+              ? withCreateSlot(caller, scope, (mayCreate) => createRecorded(caller, spec, { mayCreate, scope, ...(network === undefined ? {} : { network }), ...(image === undefined ? {} : { image }), ...joining }, attempt), resumeSlot(key, prior))
               : name(payload.snapshotId, (snapshot) =>
                 Effect.gen(function* () {
                   const owns = yield* tenantOwnsSnapshot(caller, snapshot).pipe(Effect.mapError(unavailable));
                   if (owns === null) return yield* Effect.fail(snapshotNotFound());
-                  return yield* withCreateSlot(caller, (mayCreate) =>
+                  return yield* withCreateSlot(caller, scope, (mayCreate) =>
                     createRecorded(caller, spec, { mayCreate, scope, source: { snapshot, owns }, ...(network === undefined ? {} : { network }), ...joining }, attempt),
                     resumeSlot(key, prior),
                   );
@@ -998,7 +1000,7 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
               ttlSeconds: payload.ttlSeconds,
               size: undefined,
             };
-            return yield* withCreateSlot(caller, (mayCreate) =>
+            return yield* withCreateSlot(caller, scope, (mayCreate) =>
               Effect.gen(function* () {
                 let snapshotId: string;
                 if (resumeFrom?.phase === "creating") {

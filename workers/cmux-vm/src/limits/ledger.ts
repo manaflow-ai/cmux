@@ -357,6 +357,25 @@ export class TenantLedger {
     });
   }
 
+  /**
+   * Ends a create nobody works on any more and gives its slot back, in one step. The caller has read its exact slug as
+   * absent and names the send it judged by `startedMs`. A send since then, a request still holding the key (it renews
+   * its claim), a send younger than `overMs` or than the provider's grace, or a finished create: nothing changes. The
+   * key stays as a cancelled create, so a late retry is refused and can never make a second VM.
+   */
+  async endOverCreation(key: string, vmId: string, startedMs: number, overMs: number, nowMs: number): Promise<boolean> {
+    return this.storage.transaction(async (storage) => {
+      const record = readRecord(await storage.get(`idem:${key}`));
+      const p = record?.progress;
+      if (record === undefined || p?.phase !== "creating" || p.vmId !== vmId || p.intent === undefined || p.dispatch === undefined) return false;
+      const started = p.dispatch.at ?? Date.parse(p.intent.createdAt);
+      if (started !== startedMs || !(nowMs - started >= Math.max(overMs, CREATE_SEND_GRACE_MS)) || record.leaseUntilMs > nowMs) return false;
+      await storage.delete(`reserve:${p.reservationId}`);
+      await putRecord(storage, `idem:${key}`, withHolder({ ...record, progress: { ...p, cancelRequested: true, phase: "cancelled" } }, undefined));
+      return true;
+    });
+  }
+
   /** A rejected send released its slot: a retry of the same intent takes one again under the same quota rule. */
   async readmitCreation(key: string, vmId: string, limit: number, liveCount: number, nowMs: number): Promise<"readmitted" | "over_quota" | "none"> {
     return this.storage.transaction(async (storage) => {
