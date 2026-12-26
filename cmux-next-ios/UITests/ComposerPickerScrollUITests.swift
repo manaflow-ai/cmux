@@ -4,7 +4,7 @@ import XCTest
 /// to its first row and sometimes closed while its rows were scrolled. The picker's data changed while it
 /// was open (`CMUX_MOBILE_MOCK_PICKER_CHURN`, `MockAgentSession+PickerChurn`) and SwiftUI replaced the open
 /// menu's content. Here the menu is scrolled to its end and then left alone for four seconds of streaming:
-/// its first agent must not come back by itself, and at rest no row may move. The menu still closes when
+/// it may only go where it is dragged, and at rest no row may move. The menu still closes when
 /// the person closes it.
 final class ComposerPickerScrollUITests: XCTestCase {
     override func setUp() {
@@ -73,8 +73,8 @@ final class ComposerPickerScrollUITests: XCTestCase {
         return app
     }
 
-    /// The picker open over the keyboard, scrolled by drags to its last agent and at rest. A drag only
-    /// ever moves the list on: its first agent, once scrolled away, must not be back.
+    /// The picker open over the keyboard, scrolled by drags to its end and at rest. A drag only ever moves
+    /// the list on, so a list found further back than before jumped.
     @MainActor
     private func openScrolledToTheEnd(_ app: XCUIApplication) {
         let field = app.textViews["chat.composer.field"].firstMatch
@@ -93,26 +93,38 @@ final class ComposerPickerScrollUITests: XCTestCase {
         // Inside the menu: from its lowest row up to its first agent.
         let low = min(opened.values.map(\.midY).max() ?? 0, app.keyboards.firstMatch.frame.minY - 60)
         let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: low))
-        var leftTop = false
+        var before = opened
+        var scrolled: CGFloat = 0
         for drag in 1 ... 16 {
             // The finger stops before it lifts, so a drag moves the list by its own length, with no fling.
             from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -170)), withVelocity: .fast, thenHoldForDuration: 0.1)
-            pause(0.8)
+            pause(1)
             let rows = agentRows(app)
             if rows.isEmpty { shoot(app, "closed-while-scrolling") }
             XCTAssertFalse(rows.isEmpty, "the menu closed by itself after drag \(drag)")
-            if leftTop, rows[0] != nil { shoot(app, "jumped-to-top") }
-            XCTAssertFalse(leftTop && rows[0] != nil, "the menu jumped back to its first agent after drag \(drag)")
-            if rows[0] == nil { leftTop = true }
-            if rows[Self.agents.count - 1] != nil, rows == agentRows(app) {
-                // At the end: one more drag bounces and rests.
-                from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -170)), withVelocity: .fast, thenHoldForDuration: 0.1)
-                pause(1)
+            let moved = travel(from: before, to: rows)
+            if moved < 0 || (drag == 1 && moved == 0) { shoot(app, "jumped-back") }
+            XCTAssertGreaterThanOrEqual(moved, 0, "the menu, scrolled by \(scrolled) pt, jumped back after drag \(drag)")
+            if drag == 1 { XCTAssertGreaterThan(moved, 0, "the menu was back at its first row a second after it was scrolled") }
+            scrolled += moved
+            before = rows
+            // A drag that no longer moves the list: its end, with the last agent on screen.
+            if moved == 0 {
+                XCTAssertNotNil(rows[Self.agents.count - 1], "the list ends before its last agent: \(rows)")
                 return
             }
         }
         shoot(app, "end-not-reached")
-        XCTFail("sixteen drags did not reach the last agent: \(agentRows(app))\n\(app.debugDescription)")
+        XCTFail("sixteen drags did not reach the list's end, scrolled by \(scrolled) pt: \(agentRows(app))")
+    }
+
+    /// How far up the list went between two readings, by a row both have.
+    private func travel(from: [Int: CGRect], to: [Int: CGRect]) -> CGFloat {
+        guard let place = from.keys.first(where: { to[$0] != nil }), let old = from[place], let new = to[place] else {
+            XCTFail("no agent is in both readings: \(from.keys.sorted()), then \(to.keys.sorted())")
+            return 0
+        }
+        return old.minY - new.minY
     }
 
     /// `AgentBrandCatalog.agents` without the chat's own: the demo Mac's list, in the menu's order.

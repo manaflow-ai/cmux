@@ -37,7 +37,8 @@ extension MockAgentSession {
                 start()
             }
             if kinds.contains("same") { emitPickerState() }
-            if !kinds.isDisjoint(with: ["hidden", "shown"]) { emit(.harnessChoices(Self.churnAgents(tick: step, kinds: kinds))) }
+            // Always sent: the tab's own read of the mock Mac's two agents may land after the first list.
+            emit(.harnessChoices(Self.churnAgents(tick: step, kinds: kinds)))
         }
     }
 

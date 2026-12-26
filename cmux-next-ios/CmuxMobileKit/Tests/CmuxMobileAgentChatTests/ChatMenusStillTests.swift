@@ -129,7 +129,8 @@ import UIKit
         frames(host, 10)
         let shown = try picker(in: window)
         #expect(shown === pill, "the menu's anchor was replaced")
-        #expect(pill.menu === opened, "an open menu was handed new rows")
+        // By what it lists: UIButton hands back a copy of its menu.
+        #expect(try checked(#require(pill.menu)) == ["Opus"], "an open menu was handed new rows")
         #expect(pill.accessibilityValue == "Sonnet, Default", "the pill follows the switch: \(pill.accessibilityValue ?? "-")")
         let buildNext = try #require(pill.build)
         #expect(checked(buildNext()) == ["Sonnet"], "the next menu checks the new model")
