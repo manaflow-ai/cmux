@@ -1774,6 +1774,18 @@ class CountTests(unittest.TestCase):
         self.assertEqual(sorted((r.get("state", ""), r["n"], r["sums"]["age_s"]) for r in rows),
                          [("", 1, 1), ("pausing", 1, 7), ("resuming", 2, 172_804)])
 
+    def test_what_went_to_a_machine_again_is_counted_by_kind(self):
+        self.assertEqual(logs.window_needle(["cv2.chat.sent_again"]), "cv2.chat.sent_again")
+        self.assertTrue(logs.count_needle_ok("cv2.chat.sent_again"))
+        again = [event({"event": "cv2.chat.sent_again", "op": op, "sends": sends})
+                 for op, sends in (("session.prompt", 2), ("session.prompt", 3), ("session.start", 2), ("a person's words", 2))]
+        for i, e in enumerate(again):
+            e["$metadata"]["id"] = f"e{i}"
+        _, rows = logs.count_totals({"cv2.chat.sent_again": (again, 1, 0)}, 1)
+        self.assertEqual(sorted((r.get("op", ""), r["n"], r["sums"]["sends"]) for r in rows),
+                         [("", 1, 2), ("session.prompt", 2, 5), ("session.start", 1, 2)])
+        self.assertNotIn("words", json.dumps(rows))
+
     def test_a_failed_agent_install_says_where_and_never_the_machines_words(self):
         head = "cloud v2 bind: install exec exit"
         def row(text):
