@@ -6,7 +6,10 @@
 # two good cmux-vm deploys unproven. A reader needs only git:
 #   git fetch origin cloud-journey-proofs && git show FETCH_HEAD:proofs/staging.json
 #
-#   TOKEN=... cloud-journey-proof-record.sh ENV RESULT AT
+#   TOKEN=... [STEPS=JSON] cloud-journey-proof-record.sh ENV RESULT AT
+#
+# STEPS (journey-rollback.ts record: each run's steps by name and result, no details) goes to proofs/<ENV>-steps.json in
+# the same commit, so the next deploy's journey can be compared with this one. Its own file: the gate's stays small.
 #
 # ENV is staging or production, RESULT pass|red|regressed|not-run, AT the verdict's UTC time. The entry names
 # this run's head commit (GITHUB_SHA: the commit the run deployed), run id and URL. Each file keeps the newest
@@ -43,6 +46,16 @@ file="proofs/${env_name}.json"
 entry="$(jq -nc --arg sha "$sha" --arg result "$result" --arg at "$at" --arg run "$run" \
   --arg url "${server}/${repo}/actions/runs/${run}" \
   '{commit: $sha, result: $result, at: $at, run: ($run | tonumber), run_url: $url}')"
+# Only names and known results get in, and only for the version this run deployed; anything else is left out, said so.
+steps=""
+if [ -n "${STEPS:-}" ]; then
+  steps="$(jq -ce --arg sha "$sha" --arg at "$at" --argjson run "$run" '
+    select(.commit == $sha and (.teams | type) == "object" and (.teams | length) > 0
+      and ([.teams[] | type == "array" and all(.[]; type == "object" and all(to_entries[];
+        (.key | length) <= 120 and (.value | IN("pass", "fail", "skip", "capacity"))))] | all))
+    | {commit, at: $at, run: $run, teams}' <<< "$STEPS" 2> /dev/null)" \
+    || { steps=""; echo "::warning title=Cloud journey proof::the journey's steps could not be recorded; the next deploy has none to compare with"; }
+fi
 attempts="${CMUX_JOURNEY_PROOF_ATTEMPTS:-8}"
 for attempt in $(seq 1 "$attempts"); do
   if [ "$attempt" -gt 1 ]; then
@@ -72,6 +85,15 @@ for attempt in $(seq 1 "$attempts"); do
   jq -n --slurpfile cur "$current" --argjson entry "$entry" --argjson keep "$keep" \
     '(($cur[0] // []) + [$entry]) | .[-$keep:]' > "$work/$file.next"
   mv "$work/$file.next" "$work/$file"
+  if [ -n "$steps" ]; then
+    steps_file="proofs/${env_name}-steps.json"
+    if [ -f "$work/$steps_file" ]; then current="$work/$steps_file"; else current=/dev/null; fi
+    # One entry a line: small, and each commit's diff is one line.
+    jq -c -n --slurpfile cur "$current" --argjson entry "$steps" --argjson keep "$keep" \
+      '(($cur[0] // []) + [$entry]) | .[-$keep:]' | sed 's/},{"commit"/},\n{"commit"/g' > "$work/$steps_file.next"
+    mv "$work/$steps_file.next" "$work/$steps_file"
+    git -C "$work" add "$steps_file"
+  fi
   git -C "$work" add "$file"
   git -C "$work" commit -q -m "cloud journey proof: ${env_name} ${sha:0:12} ${result}"
   if git -C "$work" push -q origin "HEAD:refs/heads/${branch}"; then
