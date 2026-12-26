@@ -28,7 +28,7 @@ impl HubCarrier {
 
     pub(super) async fn serve_once(self: Arc<Self>, websocket: SocketAddr, generation: u64) {
         let allowed = self.allowed.clone();
-        allowed.write().unwrap_or_else(|e| e.into_inner()).clear();
+        *allowed.write().unwrap_or_else(|e| e.into_inner()) = peers::Allowed::default();
         let mut wait = Duration::from_secs(1);
         let mut attempts: u64 = 0;
         let mut last_said: Option<tokio::time::Instant> = None;
@@ -92,7 +92,7 @@ impl HubCarrier {
             tracing::warn!("hub carrier off: the hub named no relay");
             return;
         };
-        set_allowed(&allowed, &answer.peers);
+        set_allowed(&allowed, &answer);
         set_peer_services(&self.peer_services, &answer);
         self.set_punch_pop_stun(&answer.stun);
         // Registered: from here the peers' Connect tickets are kept ready (cut 5), once per carrier.
@@ -194,7 +194,7 @@ impl HubCarrier {
                             .register()
                             .await
                             .inspect_err(|e| log_ticket_renewal_failure("Register", e))?;
-                        set_allowed(&allowed, &answer.peers);
+                        set_allowed(&allowed, &answer);
                         set_peer_services(&services, &answer);
                         Ok::<_, String>(answer.ticket)
                     }
@@ -328,7 +328,7 @@ impl HubCarrier {
                         return Ok(ticket.to_string());
                     }
                     let answer = tickets.register().await?;
-                    set_allowed(&allowed, &answer.peers);
+                    set_allowed(&allowed, &answer);
                     // A platform that stopped placing this relay gives no ticket for it.
                     answer
                         .placed

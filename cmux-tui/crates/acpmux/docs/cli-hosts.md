@@ -88,4 +88,11 @@ lane cap from the link; a host with no p50 yet is unknown there, not full.
 Screen and control consent, an allow, and turning Full access on are the person's: the daemon takes
 them only from the cmux app, never from a shell or an agent.
 
+`acpmux machine consent grant --signed-in-browsers` lets the person's own browsers, signed in to the
+account this machine is joined as, open this machine's cmux session through the hub carrier, and
+nothing else here (`revoke` ends the live ones within a second or two). It is off by default, joining
+never turns it on, and it is a consent apart from `--signed-in-machines`. Like the others it takes the
+cmux app, or `sudo` as this Mac's admin. A browser that is let in can type in a terminal, so it can do
+what the person's shell can.
+
 See also [sessions](cli-sessions.md), [harnesses](cli-harnesses.md) and [the daemon](cli-daemon.md).

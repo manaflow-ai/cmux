@@ -459,6 +459,12 @@ name = "pair_matrix_desktop"
 path = "tests/pair_matrix_desktop.rs"
 required-features = ["hub-carrier"]
 
+# The person's own browser on a machine's carrier: what lets it in, what it is refused, what ends it.
+[[test]]
+name = "hub_carrier_web"
+path = "tests/hub_carrier_web.rs"
+required-features = ["hub-carrier"]
+
 # Relay re-homing: the relay a host serves on dies and the host and its dialers move to the next.
 [[test]]
 name = "hub_carrier_rehome"

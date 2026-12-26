@@ -24,6 +24,9 @@
 //!   to the daemon's loopback WebSocket listener, as `wireguard.rs` bridges WireGuard streams.
 //! - Peers: a peer whose config names a WireGuard key reaches it through the carrier too
 //!   ([`HubCarrierSlot`]); [`HubCarrier::set_route`] names another.
+//! - Browsers: the person's own enrolled browsers (`web_peers`) are let in by the relay alone and
+//!   reach [`CircuitService::CmuxTuiSession`] alone, behind a consent of their own that is off by
+//!   default (`hub_carrier_web.rs`).
 //! - Services: a circuit reaches the acpmux listener unless its first record names another
 //!   service ([`CircuitService`]). [`CircuitService::CmuxTui`] reaches the machine's cmux-tui
 //!   remote daemon on loopback (`cmux remote exec|cp|connect --via-machine`), only while the
@@ -124,6 +127,11 @@ pub struct CarrierAnswer {
     /// Register: the keys this machine lets in.
     #[serde(default)]
     pub peers: Vec<String>,
+    /// Register: the keys of the person's own enrolled browsers, which reach only this machine's
+    /// session and only while the person here allows it (`hub_carrier_web.rs`). Its own field, so
+    /// a daemon from before it lets none of them in.
+    #[serde(default)]
+    pub web_peers: Vec<String>,
     /// Connect: the far machine's join name (`cmux16`), when the platform says
     /// (cmux-platform#1917). It names machines the carrier lends from another team of the
     /// person, which this team's mesh address book never lists ([`Self::peer_host`] too).
@@ -155,6 +163,7 @@ impl std::fmt::Debug for CarrierAnswer {
         f.debug_struct("CarrierAnswer")
             .field("relay", &cmux_remote::provider::sanitized_route_text(&self.relay))
             .field("peers", &self.peers.len())
+            .field("web_peers", &self.web_peers.len())
             .field("relays", &self.relays.len())
             .field("placed", &self.placed.len())
             .finish_non_exhaustive()
@@ -804,9 +813,9 @@ pub struct HubCarrier {
     generation: AtomicU64,
     rekeyed: tokio::sync::Notify,
     routes: Mutex<HashMap<String, String>>,
-    /// The keys the last Register ticket let in (`peers`): the machines that reach this one
-    /// under its current key.
-    allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
+    /// The keys the last Register ticket let in: the machines (`peers`) that reach this one
+    /// under its current key, and the person's browsers (`web_peers`).
+    allowed: Arc<RwLock<peers::Allowed>>,
     /// The services each of those machines serves, as the last Register ticket named them
     /// (`peer_services`), by key (standard base64). Empty when the ticket named none.
     peer_services: Arc<RwLock<HashMap<String, HashSet<String>>>>,
@@ -820,6 +829,8 @@ pub struct HubCarrier {
     cmux_tui: RwLock<Option<Arc<dyn CmuxTuiGate>>>,
     /// Whether a circuit may reach this machine's own cmux-tui session daemon; none refuses it.
     session: RwLock<Option<Arc<dyn SessionGate>>>,
+    /// Whether a browser may reach that session daemon; none refuses every browser.
+    web_session: RwLock<Option<(Arc<dyn web::WebSessionGate>, web::WebTimings)>>,
     /// Whether a circuit may reach this machine's consent service; none refuses it.
     consent: RwLock<Option<Arc<dyn crate::consent_grant_service::ConsentGate>>>,
     /// Who may have this machine run calls for them; None refuses every such circuit.
@@ -891,6 +902,7 @@ impl HubCarrier {
             key_check: None,
             cmux_tui: RwLock::new(None),
             session: RwLock::new(None),
+            web_session: RwLock::new(None),
             consent: RwLock::new(None),
             machine_call: RwLock::new(None),
             transfer: RwLock::new(None),
@@ -974,8 +986,11 @@ impl HubCarrier {
     /// (standard base64, sorted). Empty before the first registration.
     pub fn registered_peers(&self) -> Vec<String> {
         let allowed = self.allowed.read().unwrap_or_else(|e| e.into_inner());
-        let mut keys: Vec<String> =
-            allowed.iter().map(|k| base64::engine::general_purpose::STANDARD.encode(k)).collect();
+        let mut keys: Vec<String> = allowed
+            .machines
+            .iter()
+            .map(|k| base64::engine::general_purpose::STANDARD.encode(k))
+            .collect();
         keys.sort();
         keys
     }
@@ -1219,6 +1234,18 @@ async fn pump<S>(link: Box<dyn FrameLink>, io: S, stats: &Stats)
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
+    pump_until(link, io, stats, std::future::pending()).await;
+}
+
+/// [`pump`], ended by `stop` too: both sides are closed as soon as it answers.
+async fn pump_until<S>(
+    link: Box<dyn FrameLink>,
+    io: S,
+    stats: &Stats,
+    stop: impl Future<Output = ()> + Send,
+) where
+    S: AsyncRead + AsyncWrite + Send + Unpin,
+{
     // Held while the circuit is carried: `gauges.links.hubPlainOpen`.
     let _open = crate::gauges::Held::on(&crate::gauges::links().hub_plain_open);
     let link: Arc<dyn FrameLink> = Arc::from(link);
@@ -1249,6 +1276,7 @@ where
     tokio::select! {
         _ = up => {}
         _ = down => {}
+        () = stop => {}
     }
     let _ = write.shutdown().await;
     let _ = link.close().await;
@@ -1264,9 +1292,14 @@ fn set_peer_services(known: &RwLock<HashMap<String, HashSet<String>>>, answer: &
     *known.write().unwrap_or_else(|e| e.into_inner()) = named;
 }
 
-fn set_allowed(allowed: &RwLock<HashSet<[u8; 32]>>, peers: &[String]) {
-    let keys = peers.iter().filter_map(|k| key_bytes(k)).collect();
-    *allowed.write().unwrap_or_else(|e| e.into_inner()) = keys;
+/// Let in the keys `answer`, a Register answer just given, names. A key it names as a machine is
+/// a machine's, whatever `web_peers` says.
+fn set_allowed(allowed: &RwLock<peers::Allowed>, answer: &CarrierAnswer) {
+    let machines: HashSet<_> = answer.peers.iter().filter_map(|k| key_bytes(k)).collect();
+    let mut browsers: HashSet<_> = answer.web_peers.iter().filter_map(|k| key_bytes(k)).collect();
+    browsers.retain(|key| !machines.contains(key));
+    *allowed.write().unwrap_or_else(|e| e.into_inner()) =
+        peers::Allowed { machines, browsers, answered: Some(Instant::now()) };
 }
 
 /// A 32-byte key in standard or URL-safe base64.
@@ -1553,6 +1586,11 @@ pub async fn start_configured(
     carrier.set_cmux_tui_gate(Arc::new(crate::cmux_tui_service::ConfiguredGate::new(hub)));
     // Off unless the person on this machine allowed its other signed-in machines in.
     carrier.set_session_gate(Arc::new(crate::session_service::ConfiguredSessionGate::new(hub)));
+    // Off unless the person on this machine allowed their browsers in, a consent of its own.
+    carrier.set_web_session_gate(
+        Arc::new(crate::web_session_service::ConfiguredWebSessionGate),
+        web::WebTimings::default(),
+    );
     // Switches only by a grant a key pinned here signed (`consent_grant_service.rs`).
     carrier
         .set_consent_gate(Arc::new(crate::consent_grant_service::ConfiguredConsentGate::new(hub)));
@@ -1787,6 +1825,8 @@ mod hedge;
 
 #[path = "hub_carrier_peers.rs"]
 mod peers;
+#[path = "hub_carrier_web.rs"]
+pub mod web;
 use peers::PeerKeys;
 
 /// Which path a kept circuit runs on.

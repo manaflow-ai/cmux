@@ -116,7 +116,7 @@ impl Incoming {
         // every refused, timed-out or admitted circuit's line carries it. Fire 62, 2026-12-06:
         // about a thousand scanner connections to *:47791 were refused, and no log said from where.
         let via = link.description().to_owned();
-        let keys = PeerKeys { carrier: self.carrier.clone(), proved: Mutex::new(None) };
+        let keys = PeerKeys { carrier: self.carrier.clone(), via: peer, proved: Mutex::new(None) };
         let identity = self.carrier.identity();
         let accepted = tokio::time::timeout(
             self.carrier.timings.handshake,
@@ -154,9 +154,14 @@ impl Incoming {
         }
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
         let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());
-        let from = proved
-            .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
-            .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
+        let proved =
+            proved.filter(|(key, _)| public_key_fingerprint(key) == accepted.grant.device_id);
+        // A browser goes no further here: every service below is for the person's machines.
+        if let Some((key, peers::Dialer::Browser)) = proved {
+            self.serve_browser(Box::new(accepted.link), key).await;
+            return;
+        }
+        let from = proved.map(|(key, _)| base64::engine::general_purpose::STANDARD.encode(key));
         if peer != NetworkPeer::Relay {
             // A direct (TCP or iroh) circuit is rare next to the relay's: say each one admitted,
             // with the machine key that proved itself, beside the refused ones above.
