@@ -92,13 +92,18 @@ import Testing
             #expect(abs(exiting.frame.midX - leadingIcon.midX) <= 1.0)
         }
 
-        // Under Reduce Motion, no scale transform animation plays and the spinner removes immediately.
+        // Under Reduce Motion nothing moves or scales: the spinner fades out where it is.
         Motion.reduceMotionOverride = true
         let rmCell = TabCell(item: loading)
         rmCell.frame = CGRect(x: 0, y: 0, width: 220, height: 32)
         rmCell.layoutLayers()
+        let rmPlace = try #require(rmCell.spinnerLayer).frame
         rmCell.update(item: loaded)
-        #expect(rmCell.spinnerLayer == nil, "Reduce Motion removes the spinner at once")
+        if let exiting = rmCell.spinnerLayer {
+            #expect(exiting.layer.opacity == 0, "the spinner is on its way out")
+            #expect(exiting.layer.animation(forKey: "transform") == nil, "Reduce Motion skips the spinner's scale")
+            #expect(exiting.frame == rmPlace, "the spinner fades in its place")
+        }
         #expect(rmCell.iconLayer.opacity == 1)
         #expect(rmCell.iconLayer.animation(forKey: "transform") == nil, "Reduce Motion skips favicon scale animation")
     }
