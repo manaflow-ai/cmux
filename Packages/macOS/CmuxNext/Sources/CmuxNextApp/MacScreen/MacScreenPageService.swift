@@ -177,9 +177,9 @@ final class MacScreenPageService: InternalPageProvider {
         // SECURITY: a joined Mac serves only what its person allowed here (with the model gone, nothing),
         // and a session stops once that no longer allows it.
         let consent = services.joinConsent
-        pages.hubHost.consentGate = { [weak consent] ticket in await consent?.macScreenGate(ticket) ?? false }
+        pages.hubHost.consentGate = { [weak consent] ticket in await consent?.macScreenGate(control: ticket.scope == .full, requester: ticket.peer.name) ?? false }
         consent.changed = { [weak consent, weak host = pages.hubHost] in
-            host?.consentChanged { consent?.macScreenPermits($0) ?? false }
+            host?.consentChanged { consent?.macScreenPermits(control: $0 == .full) ?? false }
         }
         pages.deviceSetup.runner = MacScreenDeviceSetup.runner(daemon: services.daemon, store: services.daemon.store)
         // SECURITY: an approved phone with Full access on sees and controls this Mac with no prompt (``MacScreenApprovedPhone``).
