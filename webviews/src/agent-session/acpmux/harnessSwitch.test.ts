@@ -450,6 +450,33 @@ test("an open a newer open of the same chat won still sends the first prompt to 
   expect(harnessSwitch.view().intent?.phase).not.toBe("failed");
 });
 
+test("a failed start is taken off the pane by the one that asked for it, with its reason", async () => {
+  const failing = new HarnessSwitch();
+  failing.connect({
+    ...trustRefusingPort(),
+    create: async () => {
+      throw new Error("no room for it");
+    },
+  });
+  await failing.switchTo("cloud-v2", "/work");
+  expect(failing.view().intent?.phase).toBe("failed");
+  // Another harness's failed start is not the caller's to take.
+  expect(failing.dropFailed("claude")).toBeUndefined();
+  expect(failing.view().intent?.phase).toBe("failed");
+  expect(failing.dropFailed("cloud-v2")).toContain("no room for it");
+  expect(failing.view().intent).toBeUndefined();
+  expect(failing.dropFailed("cloud-v2")).toBeUndefined();
+
+  // The folder's trust question is no failure: it stays.
+  const asking = new HarnessSwitch();
+  asking.connect(trustRefusingPort());
+  void asking.switchTo("cloud-v2", "/work/untrusted");
+  for (let i = 0; i < 20 && asking.view().intent?.phase !== "trust"; i += 1) await Promise.resolve();
+  expect(asking.view().intent?.phase).toBe("trust");
+  expect(asking.dropFailed("cloud-v2")).toBeUndefined();
+  expect(asking.view().intent?.phase).toBe("trust");
+});
+
 test("an open that answers undefined with its chat not attached still fails", async () => {
   const calls: string[] = [];
   const harnessSwitch = new HarnessSwitch();

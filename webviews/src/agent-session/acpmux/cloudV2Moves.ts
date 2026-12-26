@@ -133,6 +133,9 @@ export type CloudV2MovePort = {
   grant?(folder: string): Promise<void>;
   /// Opens a chat on the `cloud-v2` harness in `folder` and shows it; its id once open.
   open(folder: string): Promise<string | undefined>;
+  /// After an `open` that gave no chat: takes its failed start off the pane and answers why it failed ("" when it
+  /// did not say). Undefined when it did not fail: the person went elsewhere meanwhile.
+  dropFailedOpen?(): string | undefined;
   /// Reserves the press that asked for the move for one option set later (`transport.gesture`): the host lets a
   /// `session/set_config_option` through only on the person's press or on the ticket of that exact pick, and the
   /// bridge chat's start spends the press.
@@ -219,7 +222,17 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
       await port.grant?.(chat.cwd);
       const opened = await port.open(chat.cwd);
       report(undefined);
-      if (!opened) return true;
+      if (!opened) {
+        // The bridge chat could not start: the pane goes back to the chat, which was not moved. The failed start's
+        // own Retry would have started an empty Cloud chat and moved nothing. Undefined: the person went elsewhere.
+        const reason = port.dropFailedOpen?.();
+        if (reason === undefined) return true;
+        port.show(chat.sessionId);
+        const message = reason.trim();
+        report({ state: "failed", ...(message ? { message } : {}) });
+        port.notice(cloudV2MoveReason({ message }) ?? notMoved());
+        return true;
+      }
       shown = opened;
       asked = await port.set(CLOUD_V2_OPTION.moveFrom, chat.sessionId, { ticket: await ticket, sessionId: opened });
     } else if (kind === "move") {

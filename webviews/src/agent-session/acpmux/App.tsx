@@ -5152,6 +5152,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     grant: (folder) => cloudV2MoveGrant(callNative, folder),
     open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
+    dropFailedOpen: () => harnessSwitch.dropFailed(CLOUD_V2_HARNESS),
     ticket: (configId, value) =>
       postNative<{ ticket?: string }>("transport.gesture", {
         intent: { method: "session/set_config_option", params: { configId, value } },

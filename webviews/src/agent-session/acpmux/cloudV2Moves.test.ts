@@ -195,6 +195,37 @@ test("a move to Cloud that did not happen: the person is back on their chat, wit
   expect(away.reports.at(-1)).toEqual(["local-1", "failed"]);
 });
 
+test("a move whose Cloud chat could not start: the person is back on their chat, with the reason and Retry there", async () => {
+  const local = { sessionId: "local-1", harness: "claude", cwd: "/w" };
+  const failing = (reason: string | undefined) =>
+    pane(local, [], { open: async () => undefined, dropFailedOpen: () => reason });
+
+  const refused = failing("This folder is outside the folders this pane may use.");
+  expect(await cloudV2Offload("move", refused.port)).toBe(true);
+  expect(refused.shown).toEqual(["local-1"]);
+  expect(refused.notices).toEqual(["This folder is outside the folders this pane may use"]);
+  expect(refused.reports).toEqual([
+    ["local-1", "moving"],
+    ["local-1", undefined],
+    ["local-1", "failed"],
+  ]);
+  // The chat was never named to a bridge chat: there is none.
+  expect(refused.sets).toEqual([]);
+
+  // It gave no reason: the person is still told that the chat did not move.
+  const mute = failing("");
+  await cloudV2Offload("move", mute.port);
+  expect(mute.shown).toEqual(["local-1"]);
+  expect(mute.notices).toEqual(["Could not move this chat"]);
+
+  // The person went to another chat while it started: nothing failed, and they stay there.
+  const away = failing(undefined);
+  expect(await cloudV2Offload("move", away.port)).toBe(true);
+  expect(away.shown).toEqual([]);
+  expect(away.notices).toEqual([]);
+  expect(away.reports.at(-1)).toEqual(["local-1", undefined]);
+});
+
 test("a move the bridge refuses outright is said in its words, and is still Cloud v2's", async () => {
   const p = pane({ sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS }, [], {
     set: async () => {

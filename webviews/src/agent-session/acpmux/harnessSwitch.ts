@@ -851,6 +851,17 @@ export class HarnessSwitch {
     this.changed();
   }
 
+  /// Takes a start of `harness` that failed off the pane and answers why it failed; the caller shows the chat it
+  /// left. Undefined, and nothing changes, when there is none: the person went elsewhere, or the folder's
+  /// question still waits. For a start made for another act (Move to Cloud), whose own Retry repeats that act.
+  dropFailed(harness: string): string | undefined {
+    const intent = this.intent;
+    if (intent?.phase !== "failed" || intent.harness !== harness) return undefined;
+    const reason = intent.error ?? "";
+    this.cancel();
+    return reason;
+  }
+
   /// The picker highlight rests on `harness` (pointer, arrows, or choices opening on it). Debounced;
   /// a repeat within PREWARM_REPEAT_MS and the pane's own harness are not sent. The hint names the
   /// folder a switch would use.
