@@ -103,6 +103,7 @@ impl HubCarrier {
         if !self.key_current() {
             return Err("the node key was replaced; this carrier is stopped".into());
         }
+        self.refuse_removed(daemon)?;
         if let Some(refusal) = self.advertised_off(daemon, service) {
             return Err(refusal.to_string());
         }
@@ -142,7 +143,7 @@ impl HubCarrier {
             Ok(Ok(secure)) => {
                 self.capacity.record_success(daemon, lane);
                 record_call(lane, false);
-                after_answer(self.carry_plain(secure)).await
+                after_answer(self.carry_plain(daemon, secure)).await
             }
             Ok(Err(refusal)) => Err(refusal.to_string()),
             Err(e) => {
@@ -261,7 +262,7 @@ impl HubCarrier {
         };
         stages.log(daemon, "plain");
         record_call(lane, false);
-        Ok(self.carry_plain(secure))
+        Ok(self.carry_plain(daemon, secure))
     }
 
     /// A plain circuit to `daemon` whose `hello` was answered: the circuit, else the refusal
@@ -313,11 +314,26 @@ impl HubCarrier {
         Ok(read_service_answer(&answer))
     }
 
-    pub(super) fn carry_plain(&self, secure: cmux_remote::crypto::SecureLink) -> HubStream {
+    pub(super) fn carry_plain(
+        &self,
+        daemon: &str,
+        secure: cmux_remote::crypto::SecureLink,
+    ) -> HubStream {
+        let link = self.dialed(daemon, secure);
         self.stats.dials.fetch_add(1, Ordering::Relaxed);
         let (ours, theirs) = tokio::io::duplex(DUPLEX_BYTES);
         let stats = self.stats.clone();
-        tokio::spawn(async move { pump(Box::new(secure), theirs, &stats).await });
+        tokio::spawn(async move {
+            let seat = link.seat().clone();
+            tokio::select! {
+                biased;
+                why = seat.ended() => {
+                    tracing::info!("hub carrier: a circuit this machine opened was ended: {why}");
+                    let _ = link.close().await;
+                }
+                () = pump(Box::new(link.clone()), theirs, &stats) => {}
+            }
+        });
         ours
     }
 }
