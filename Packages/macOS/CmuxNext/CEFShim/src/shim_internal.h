@@ -162,6 +162,11 @@ struct ForkApi {
                                 int, int, int, int, int, int64_t, const char*, int,
                                 void (*)(void*, int), void*) = nullptr;
   int (*list_partitioned_cookies)(const char*, void (*)(void*, const char*), void*) = nullptr;
+  // API version 45 (found by symbol, never by number): WebAuthn
+  // ceremonies in the embedder (shim_webauthn.mm). The argument is a
+  // cmux_webauthn_delegate_t.
+  int (*set_webauthn_delegate)(const void*) = nullptr;
+  int (*webauthn_complete)(int, const char*, const char*, const char*) = nullptr;
 };
 
 // cef_cmux.h's cmux_external_capture_handler_t: the fork calls start on a Chromium device thread for
@@ -365,6 +370,8 @@ void InstallExtensionUIHandlers();
 // so Chromium's bubble does not show (shim_password_core.mm).
 void InstallPasswordPromptHandler();
 void RemovePasswordPromptHandler();
+// Ends the WebAuthn delegate before shutdown (shim_webauthn.mm).
+void RemoveWebAuthnDelegate();
 // The visible entry's virtual URL when it is chrome://newtab (the New Tab
 // page, which loads another URL) or view-source: (whose frame URL drops the
 // prefix), else `url`.

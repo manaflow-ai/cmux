@@ -285,11 +285,11 @@ public final class CEFEngine: BrowserEngine {
     }
 
     /// Runs once CEF is initialized in this process (process-wide), after the
-    /// person's password settings (`setPasswordPolicy`) and search engine
-    /// (`setDefaultSearch`) reach Chromium.
+    /// person's password settings (`setPasswordPolicy`), search engine
+    /// (`setDefaultSearch`) and the passkey delegate (`CEFWebAuthnPrompts`) reach Chromium.
     public var onReady: (() -> Void)? {
         get { CEFRuntime.shared.onReady }
-        set { CEFRuntime.shared.onReady = { CEFPasswordPolicy.apply(); CEFDefaultSearch.apply(); newValue?() } }
+        set { CEFRuntime.shared.onReady = { CEFPasswordPolicy.apply(); CEFDefaultSearch.apply(); CEFWebAuthnPrompts.shared.route(); newValue?() } }
     }
 
     /// Runs when starting CEF fails in this process (process-wide). A failed

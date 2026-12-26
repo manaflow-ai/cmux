@@ -407,6 +407,13 @@ extension LiveCoordinator {
         // The Mac's theme and wallpaper, for as long as this link lives (ask-87d30da8e5).
         let appearance = self.appearance
         Task { await appearance.read(on: link, macID: macID) }
+        #if DEBUG
+        // Passkey requests of the Mac's browser, answered with test keys (off unless switched on).
+        if DevSwitch.passkeysTestKeys.current() == "on" {
+            let passkeys = self.passkeys, macName = session.name
+            Task { await passkeys.read(on: link, macName: macName) }
+        }
+        #endif
         await chats.value
         guard session.currentLink === link else { return }
         // A failed chat channel is shown, not only logged.

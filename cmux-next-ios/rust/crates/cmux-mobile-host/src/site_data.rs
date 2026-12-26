@@ -274,6 +274,11 @@ const MULTI_SUFFIXES: &[&str] = &[
     "onrender.com",
 ];
 
+/// Whether many sites share `host` as their suffix (`co.uk`, `github.io`): never one site's own.
+pub fn is_shared_suffix(host: &str) -> bool {
+    MULTI_SUFFIXES.contains(&host)
+}
+
 /// The site (registrable domain) of a host; an IP address, a single label
 /// (`localhost`) or a bracketed IPv6 address is its own site.
 pub fn site_of(host: &str) -> String {

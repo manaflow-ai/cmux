@@ -41,6 +41,8 @@ public struct MobileHostState: Sendable, Equatable {
     public var blockedSessionIDs: Set<String> = []
     public var sessionExposureAvailable = false
     public var sessionExposureKnown = false
+    /// The approved phones that would show a passkey request now (device ids).
+    public var passkeyPhones: [String] = []
     /// Starting cmux from a phone, as hostd last reported it (nil until it does). The login item and its
     /// files outlive hostd, so a stop keeps it.
     public var standby: MobileHostStandby?
@@ -69,7 +71,7 @@ public struct MobileHostState: Sendable, Equatable {
         case .deviceIDTaken:
             phase = .deviceIDTaken
             phones = []
-        case .needToken, .needAcpmux, .needCloudLinks, .needSiteData, .pairRequest, .unpaired, .needBrowser, .browserStop, .needSurface, .surfaceStop, .wentOffline:
+        case .needToken, .needAcpmux, .needCloudLinks, .needSiteData, .pairRequest, .unpaired, .needBrowser, .browserStop, .needSurface, .surfaceStop, .wentOffline, .passkeyEnded:
             break
         case let .sessionExposureState(available, configured, sessions, blockedSessions):
             sessionExposureAvailable = available
@@ -101,6 +103,8 @@ public struct MobileHostState: Sendable, Equatable {
             }
         case .phoneDown(let session, _):
             phones.removeAll { $0.sessionID == session }
+        case .passkeyPhones(let ids):
+            passkeyPhones = ids
         case .standbyState(let standby):
             self.standby = standby
         }
@@ -111,6 +115,7 @@ public struct MobileHostState: Sendable, Equatable {
         if phase != .deviceIDTaken, phase != .removed { stoppedDevice = nil }
         self.phase = phase
         phones = []
+        passkeyPhones = []
         sessionExposureAvailable = false
         sessionExposureKnown = false
     }

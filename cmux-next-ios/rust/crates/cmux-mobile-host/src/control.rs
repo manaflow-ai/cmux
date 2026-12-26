@@ -40,6 +40,11 @@
 //! - `{"type":"folder_access","enabled":bool}`: Settings > Mobile > Let iPhones Browse Folders,
 //!   sent at start and on every change. Off refuses `folders` and reads beyond the shared folders,
 //!   and forgets each phone's folder alert record (`folders.rs`; `drop_phone` forgets one).
+//! - `{"type":"passkey_approval","enabled":bool}`: whether an approved iPhone may answer this Mac's
+//!   passkey requests, sent at start and on every change; off until this line (`passkey.rs`).
+//! - `{"type":"passkey_request","request","kind":"get"|"create","origin","rp_id","cross_origin",
+//!   "options":{...},"timeout_ms"}`: one browser tab's request, after the person chose "Use
+//!   iPhone"; answered once with `passkey_answer` or `passkey_failed`. `passkey_cancel` ends it.
 //!
 //! - `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}`: the app's own
 //!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
@@ -457,6 +462,16 @@ pub enum Inbound {
         request: u64,
         reason: String,
     },
+    /// Whether an approved iPhone may answer passkey requests (`passkey.rs`); off until this line.
+    PasskeyApproval {
+        enabled: bool,
+    },
+    /// A browser tab's passkey request for the phone. Its options are never logged.
+    PasskeyRequest(Box<crate::passkey::FromApp>),
+    /// The tab let its passkey `request` go.
+    PasskeyCancel {
+        request: u64,
+    },
     /// The person's "Let Your Phone Start cmux" switch (`mobile.startFromPhone`,
     /// `standby_setup.rs`); off until this line.
     Standby {
@@ -580,6 +595,21 @@ pub enum Event {
         site: String,
         url: String,
     },
+    /// The approved phones that would see a passkey request now (`passkey.rs`).
+    PasskeyPhones {
+        phone_device_ids: Vec<String>,
+    },
+    /// The phone's checked answer to `passkey_request` `request`.
+    PasskeyAnswer {
+        request: u64,
+        phone_device_id: String,
+        response: serde_json::Value,
+    },
+    /// `passkey_request` `request` ended with no answer.
+    PasskeyFailed {
+        request: u64,
+        reason: crate::passkey::Reason,
+    },
     SessionExposureState {
         available: bool,
         configured: bool,
@@ -665,6 +695,7 @@ pub fn spawn_stdin_reader() -> Supplied {
     let broker = std::sync::Arc::clone(&browser);
     let surface = std::sync::Arc::new(crate::browser::BrowserBroker::for_surfaces(std::sync::Arc::new(emit)));
     let surfaces = std::sync::Arc::clone(&surface);
+    tokio::spawn(report_passkey_phones());
     tokio::spawn(async move {
         let mut lines = BufReader::new(tokio::io::stdin()).lines();
         while let Ok(Some(line)) = lines.next_line().await {
@@ -766,6 +797,12 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::SiteDataFailed { request, reason }) => {
                     crate::site_data::answer(request, Err(reason));
                 }
+                Some(Inbound::PasskeyApproval { enabled }) => crate::passkey::set_enabled(enabled),
+                Some(Inbound::PasskeyRequest(request)) => {
+                    let id = request.request;
+                    tokio::spawn(report_passkey(id, crate::passkey::ask(*request)));
+                }
+                Some(Inbound::PasskeyCancel { request }) => crate::passkey::cancel(request),
                 Some(Inbound::Standby { enabled }) => {
                     standby_tx.send_replace(Some(enabled));
                 }
@@ -777,6 +814,25 @@ pub fn spawn_stdin_reader() -> Supplied {
         std::process::exit(0);
     });
     Supplied { token, acpmux, devices, asking, identity, browser, surface, session_exposure, standby }
+}
+
+/// Tells the app how passkey request `request` ended.
+async fn report_passkey(request: u64, ended: impl Future<Output = crate::passkey::Outcome>) {
+    emit(&match ended.await {
+        crate::passkey::Outcome::Answer { phone_device_id, response } => {
+            Event::PasskeyAnswer { request, phone_device_id, response }
+        }
+        crate::passkey::Outcome::Failed(reason) => Event::PasskeyFailed { request, reason },
+    });
+}
+
+/// Tells the app which phones listen for passkey requests, at each change.
+async fn report_passkey_phones() {
+    let mut phones = crate::passkey::phones();
+    while phones.changed().await.is_ok() {
+        let phone_device_ids = phones.borrow_and_update().clone();
+        emit(&Event::PasskeyPhones { phone_device_ids });
+    }
 }
 
 /// The wire name of a transport.
