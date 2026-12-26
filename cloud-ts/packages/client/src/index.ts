@@ -171,7 +171,7 @@ export const LINE_SILENT_MS = 2_000;
  * wait costs no text.
  */
 export const LINE_LOST_MS = 10_000;
-/** How long a second socket may take to open before another is tried; twice as long each time, up to four times twice. */
+/** How long a second socket may take to open before another is tried; twice as long each time, up to eight times as long. */
 const SPARE_OPEN_MS = 5_000;
 /** The silent socket is let go this long after the second one took over: by then what moved over has its new place. */
 const SILENT_LINGER_MS = 10_000;
@@ -199,7 +199,7 @@ const realAfter = (ms: number, fn: () => void) => {
 export class LiveSocket {
   /** Set while an answer is awaited: ends the wait. */
   private awaited: (() => void) | undefined;
-  /** This socket has answered a ping once: only then does silence say anything about it. */
+  /** The far end has answered a ping once, on this socket or an earlier one: only then does silence say anything. */
   private answers = false;
   private silent = false;
   /** The silent socket has had its time (`LINE_LOST_MS`): the second one may take over, or does once it opens. */
@@ -233,7 +233,6 @@ export class LiveSocket {
 
   private open(ws = this.dial()) {
     this.ws = ws;
-    this.answers = false;
     if (this.watch) (ws as unknown as EventTarget).addEventListener?.("pong", () => this.heard(ws, true));
     const opened = () => {
       for (const [threadId, since] of this.subs) ws.send(JSON.stringify({ op: "sub", threadId, since } satisfies ToControl));

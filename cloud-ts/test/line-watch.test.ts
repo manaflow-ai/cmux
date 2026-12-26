@@ -149,6 +149,25 @@ test("a dead connection is noticed two seconds after the first key, and what is 
   expect(w.screen().slice(before.length).replaceAll("$ ", "")).toBe("cd");
 });
 
+test("the second connection dies as soon as it took over: noticed as well", () => {
+  const w = world();
+  w.type("a");
+  w.t.run(1_000);
+  w.lines[0]!.dead = true;
+  w.type("b");
+  // The second one opens and takes over, and is dead before it answered anything.
+  w.t.run(LINE_LOST_MS - 1);
+  expect(w.sockets).toHaveLength(2);
+  w.lines[1]!.dead = true;
+  w.t.run(1);
+  w.type("c");
+  w.t.run(3_000);
+  w.type("d");
+  w.t.run(60_000);
+  expect(w.sockets).toHaveLength(3);
+  expect(w.shell().endsWith("d")).toBe(true);
+});
+
 test("nothing is asked while nothing is typed, and never by the machine's own output", () => {
   const w = world();
   const asked = w.pings();

@@ -226,7 +226,8 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       now = waitedMs;
       if (failed) return;
       if (lost !== undefined && waitedMs - lost >= TERM_REJOIN_MS) return run.fail("the connection to the Cloud machine was lost");
-      if (rejoin !== undefined) {
+      // On a silent socket nothing is joined: what waits would go into a dead one.
+      if (rejoin !== undefined && !silent) {
         // One row less, then the real size: the program in front repaints, which also says the terminal is back.
         if (waitedMs - rejoin >= TERM_REJOIN_QUIET_MS) joined();
         else if (waitedMs > rejoin) {
