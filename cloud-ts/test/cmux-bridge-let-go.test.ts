@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { type Server, type Socket, createServer } from "node:net";
 import { join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
+import { claudeProjectDir } from "../packages/client/src/move-git.ts";
 import { AcpmuxSocket, DaemonAway, type LocalChats } from "../apps/cmux-bridge/src/acpmux.ts";
 import { type MoveDeps, MoveRegistry, holdMoved, toCloud } from "../apps/cmux-bridge/src/moves.ts";
 
@@ -16,6 +17,9 @@ afterEach(() => ends.splice(0).forEach((end) => end()));
 function bridge(away: number, answer: () => void = () => {}) {
   const dir = mkdtempSync("/tmp/cmux-let-go-");
   ends.push(() => rmSync(dir, { recursive: true, force: true }));
+  // A chat moves only with its saved conversation, so this one has one in this test's own home.
+  mkdirSync(claudeProjectDir(dir, "/tmp"), { recursive: true });
+  writeFileSync(join(claudeProjectDir(dir, "/tmp"), "a.jsonl"), "{}\n");
   const calls: unknown[] = [];
   const pauses: number[] = [];
   const log: string[] = [];
@@ -35,7 +39,7 @@ function bridge(away: number, answer: () => void = () => {}) {
   const client = { call: async (_: string, path: string) => (path.endsWith("/ready") ? { machineId: "m_1" } : { chat: { id: "mv_s1", policy: "cloud" } }) } as unknown as CloudClient;
   const registry = new MoveRegistry(join(dir, "moves.json"));
   const deps: MoveDeps = {
-    client, registry, local, hostId: "host", log: (l) => log.push(l),
+    client, registry, local, home: dir, hostId: "host", log: (l) => log.push(l),
     pause: async (ms) => {
       pauses.push(ms);
       paused();
