@@ -16,9 +16,7 @@
 use std::collections::HashSet;
 
 use super::{CarrierAnswer, HubCarrier, ServiceRefusal, key_bytes};
-
-/// The refusal reason a target-only machine gets, here and from the platform.
-pub const TARGET_ONLY: &str = "machine.target_only";
+use crate::mesh::TARGET_ONLY;
 
 pub(super) fn refusal() -> ServiceRefusal {
     ServiceRefusal::new(
@@ -53,4 +51,13 @@ impl HubCarrier {
     pub(super) fn target_only(&self, key: &[u8; 32]) -> bool {
         self.allowed.held().targets.holds(key)
     }
+
+    /// The same for a hub `daemonId`, which is that key in base64.
+    pub(crate) fn names_target_only(&self, daemon_id: &str) -> bool {
+        key_bytes(daemon_id).is_some_and(|key| self.target_only(&key))
+    }
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "hub_carrier_target_only_tests.rs"]
+pub(crate) mod tests;
