@@ -92,14 +92,10 @@ test("a refused send says whether Cloud has the prompt", async () => {
   const thread = (await cloud(["start-chat", "--prompt", "hello", "--wait", "--timeout", "60", "--json"])).json.thread_id as string;
   // The prompt's own request, answered as `answer` does; every other one goes to Cloud.
   const asked = async (answer: (real: () => Promise<Response>) => Promise<Response>, wait = false) => {
-    let after = false;
-    const fetching = async (url: string | URL | Request, init?: RequestInit) => {
-      if (after) throw new TypeError("fetch failed");
-      if (!String(url).endsWith("/prompt")) return fetch(url, init);
-      after = wait;
-      return answer(() => fetch(url, init));
-    };
+    const fetching = async (url: string | URL | Request, init?: RequestInit) =>
+      String(url).endsWith("/prompt") ? answer(() => fetch(url, init)) : fetch(url, init);
     const ops = new Ops(new CloudClient({ baseUrl: app.url, token: TOKEN, fetch: fetching as typeof fetch }));
+    if (wait) Object.assign(ops, { turn: () => Promise.reject(new TypeError("fetch failed")) });
     return ops.chatSend({ thread, text: "hi", wait, timeout_s: 5 }).then(
       () => "sent",
       (e: OpError) => (e.details as { sent?: unknown }).sent,
