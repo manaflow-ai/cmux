@@ -634,7 +634,7 @@ fn a_phases_block_that_does_not_match_its_count_is_dropped() {
 /// the capability, so the Cloud reads the machine as busy.
 #[test]
 fn the_workload_reaches_the_report_and_only_a_change_of_state_is_reported() {
-    use super::super::wire::ACTIVITY_WORKLOAD_CAPABILITY;
+    use super::super::wire::{ACTIVITY_WORKLOAD_CAPABILITY, ACTIVITY_WORKLOAD_CV2_CAPABILITY};
     let mut s = session();
     let send = |s: &mut Session, mut r: Vec<OpRequest>, now: u64| {
         r.extend(s.fire(now));
@@ -645,11 +645,11 @@ fn the_workload_reaches_the_report_and_only_a_change_of_state_is_reported() {
     };
     let start = s.start(0);
     send(&mut s, start, 0);
+    let has_cap = |r: &OpRequest, name: &str| {
+        r.params["daemon"]["capabilities"].as_array().unwrap().contains(&json!(name))
+    };
     let cap = |r: &OpRequest| {
-        r.params["daemon"]["capabilities"]
-            .as_array()
-            .unwrap()
-            .contains(&json!(ACTIVITY_WORKLOAD_CAPABILITY))
+        has_cap(r, ACTIVITY_WORKLOAD_CAPABILITY) && has_cap(r, ACTIVITY_WORKLOAD_CV2_CAPABILITY)
     };
     let busy = |comm: &str, at: u64| Workload {
         busy_processes: vec![comm.into()],
@@ -687,7 +687,8 @@ fn the_workload_reaches_the_report_and_only_a_change_of_state_is_reported() {
     let r = s.workload(None, 140_000);
     let r = send(&mut s, r, 140_000);
     assert_eq!(r.len(), 1);
-    assert!(!cap(&r[0]));
+    assert!(!has_cap(&r[0], ACTIVITY_WORKLOAD_CAPABILITY));
+    assert!(!has_cap(&r[0], ACTIVITY_WORKLOAD_CV2_CAPABILITY));
     assert!(r[0].params["activity"].get("workload").is_none());
     assert!(s.workload(None, 160_000).is_empty());
 }
