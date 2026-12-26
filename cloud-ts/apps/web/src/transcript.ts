@@ -17,7 +17,7 @@ import { type FileDiff, looksLikeDiff, parseUnifiedDiff } from "./diff.ts";
 export type Attachment = { name: string; text?: string; url?: string; mime?: string };
 export type PlanEntry = { content: string; status: "pending" | "in_progress" | "completed"; priority?: string };
 export type ToolStatus = "pending" | "running" | "done" | "failed";
-export type Option = { id: string; label: string; description?: string };
+export type Option = { id: string; label: string; description?: string; kind?: string };
 
 export type Item =
   // `q`: the prompt is in the server's queue ("queued"), or left it without a turn of its own
@@ -242,6 +242,7 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
         id: String(o.id ?? ""),
         label: String(o.label ?? o.id ?? ""),
         description: str(o.description),
+        ...(str(o.kind) ? { kind: str(o.kind) } : {}),
       }));
       const tool = (ev.tool && typeof ev.tool === "object" ? ev.tool : {}) as Loose;
       const detail = toDiffs(tool);

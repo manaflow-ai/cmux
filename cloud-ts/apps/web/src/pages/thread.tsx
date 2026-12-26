@@ -293,7 +293,7 @@ function ProjectPicker({ thread }: { thread: ThreadInfo }) {
  * (`thread.options`, from its `config` events); a change goes out as the `config` op and the
  * harness's answer comes back on the thread. Before that, what was asked for, as plain tags.
  */
-function ConfigPickers({ thread, onChange }: { thread: ThreadInfo; onChange: (patch: { model?: string; effort?: string; mode?: string }) => void }) {
+export function ConfigPickers({ thread, onChange }: { thread: Pick<ThreadInfo, "id" | "options" | "model" | "effort" | "mode">; onChange: (patch: { model?: string; effort?: string; mode?: string }) => void }) {
   const o = thread.options;
   const local = thread.id.startsWith("local_");
   const pick = (key: "model" | "effort" | "mode", label: string, current: string | null | undefined, list: { id: string; name: string }[] | undefined, suffix = "") => {
@@ -331,6 +331,8 @@ export function Timeline(p: {
   /** Absent for somebody else's chat: its creator answers. */
   onAnswer?: (requestId: string, optionId: string) => void;
   onQuestion?: OnQuestion;
+  /** Where a yes can only be given somewhere else: the words that say where. A no can be given here. */
+  yesElsewhere?: string;
   footer: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -370,7 +372,7 @@ export function Timeline(p: {
       <div className="chat-col">
         {p.loading && <div className="skeleton" aria-busy="true" />}
         {p.items.map((it, i) => (
-          <ItemView key={it.key} item={it} live={p.working && i === p.items.length - 1} owned={!!p.onAnswer} onAnswer={answer} onQuestion={question} />
+          <ItemView key={it.key} item={it} live={p.working && i === p.items.length - 1} owned={!!p.onAnswer} yesElsewhere={p.yesElsewhere} onAnswer={answer} onQuestion={question} />
         ))}
         {p.thread && starting && <StartProgress thread={p.thread} />}
         {p.working && !starting && last?.k !== "text" && last?.k !== "thinking" && last?.k !== "permission" && last?.k !== "question" && (
@@ -417,7 +419,7 @@ function answerText(f: QuestionField, v: unknown): string {
  * An ask-user question: one control per field (`QuestionField.kind`), answered with the
  * values by field key. A question that is only a link (`url`) has no fields to fill.
  */
-function QuestionCard({ item, onQuestion }: { item: Extract<Item, { k: "question" }>; onQuestion: OnQuestion }) {
+function QuestionCard({ item, yesElsewhere, onQuestion }: { item: Extract<Item, { k: "question" }>; yesElsewhere?: string; onQuestion: OnQuestion }) {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const closed = item.outcome !== undefined || item.stale;
   const set = (key: string, v: unknown) => setValues((prev) => ({ ...prev, [key]: v }));
@@ -466,19 +468,24 @@ function QuestionCard({ item, onQuestion }: { item: Extract<Item, { k: "question
             onQuestion(item.id, "accept", content());
           }}
         >
-          {item.fields.map((f) => (
-            <FieldInput key={f.key} field={f} value={values[f.key]} onChange={(v) => set(f.key, v)} />
-          ))}
+          <fieldset className="ask-fields" disabled={!!yesElsewhere}>
+            {item.fields.map((f) => (
+              <FieldInput key={f.key} field={f} value={values[f.key]} onChange={(v) => set(f.key, v)} />
+            ))}
+          </fieldset>
+          {yesElsewhere && <div className="muted small">{yesElsewhere}</div>}
           <div className="ask-options">
-            <button type="submit" className="btn sm primary" disabled={item.fields.some((f) => f.required && f.kind !== "boolean" && empty(f))}>
+            <button type="submit" className="btn sm primary" disabled={!!yesElsewhere || item.fields.some((f) => f.required && f.kind !== "boolean" && empty(f))}>
               {item.fields.length ? "Answer" : "Done"}
             </button>
             <button type="button" className="btn sm" onClick={() => onQuestion(item.id, "decline")}>
               Decline
             </button>
-            <button type="button" className="btn ghost sm" onClick={() => onQuestion(item.id, "cancel")}>
-              Dismiss
-            </button>
+            {!yesElsewhere && (
+              <button type="button" className="btn ghost sm" onClick={() => onQuestion(item.id, "cancel")}>
+                Dismiss
+              </button>
+            )}
           </div>
         </form>
       )}
@@ -530,7 +537,7 @@ function SentBy({ id }: { id: string }) {
   ) : null;
 }
 
-const ItemView = memo(function ItemView({ item, live, owned, onAnswer, onQuestion }: { item: Item; live: boolean; owned: boolean; onAnswer: (rid: string, oid: string) => void; onQuestion: OnQuestion }) {
+const ItemView = memo(function ItemView({ item, live, owned, yesElsewhere, onAnswer, onQuestion }: { item: Item; live: boolean; owned: boolean; yesElsewhere?: string; onAnswer: (rid: string, oid: string) => void; onQuestion: OnQuestion }) {
   switch (item.k) {
     case "user":
       return (
@@ -614,13 +621,23 @@ const ItemView = memo(function ItemView({ item, live, owned, onAnswer, onQuestio
           ) : !owned ? (
             <div className="muted small">Waiting for the owner</div>
           ) : (
-            <div className="ask-options">
-              {item.options.map((o, i) => (
-                <button key={o.id} type="button" className={`btn sm${i === 0 ? " primary" : ""}`} title={o.description} onClick={() => onAnswer(item.id, o.id)}>
-                  {o.label}
-                </button>
-              ))}
-            </div>
+            <>
+              {yesElsewhere && <div className="muted small">{yesElsewhere}</div>}
+              <div className="ask-options">
+                {item.options.map((o, i) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className={`btn sm${i === 0 ? " primary" : ""}`}
+                    title={o.description}
+                    disabled={!!yesElsewhere && !o.kind?.startsWith("reject")}
+                    onClick={() => onAnswer(item.id, o.id)}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </>
           )}
         </div>
       );
@@ -634,7 +651,7 @@ const ItemView = memo(function ItemView({ item, live, owned, onAnswer, onQuestio
             <div className="muted small">{item.outcome ? (OUTCOMES[item.outcome] ?? item.outcome) : item.stale ? "No longer waiting" : "Waiting for the owner"}</div>
           </div>
         );
-      return <QuestionCard item={item} onQuestion={onQuestion} />;
+      return <QuestionCard item={item} yesElsewhere={yesElsewhere} onQuestion={onQuestion} />;
     case "attachment":
       return item.file.url && item.file.mime?.startsWith("image/") ? <img className="attached-image" src={item.file.url} alt={item.file.name} /> : <Attachments files={[item.file]} />;
     case "error":

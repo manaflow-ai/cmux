@@ -20,7 +20,9 @@ export type MacState =
   /** This browser has no key, or it was removed. */
   | { k: "no-key" };
 export type MacTerminal = { surface: number; title: string };
-export type MacWorkspace = { id: number; name: string; terminals: MacTerminal[] };
+/** An agent tab of the Mac's own app. `session` is null until its first message; `host` names that app. */
+export type MacAgent = { surface: number; host: string; harness: string; session: string | null };
+export type MacWorkspace = { id: number; name: string; terminals: MacTerminal[]; agents: MacAgent[] };
 
 /** A Mac asks the platform for the person's browsers every 30 s; the platform's own answer can be 15 s old. */
 export const LEARN_MS = 75_000;
@@ -30,17 +32,17 @@ const PING_MS = 30_000;
 const ANSWER_MS = 20_000;
 /** A Mac that no page shows is let go after this, so a click from one to the next page keeps it. */
 const LINGER_MS = 10_000;
-const CAPABILITIES = ["view-attachment-lease-v1", "view-attachment-detach-v1"];
+const CAPABILITIES = ["view-attachment-lease-v1", "view-attachment-detach-v1", "conversation-tabs-v1", "agent-session-tabs-v1"];
 const PASTE_BYTES = 48 * 1024;
 
-type Rec = Record<string, unknown>;
+export type Rec = Record<string, unknown>;
 export const rec = (v: unknown): Rec => (v && typeof v === "object" ? (v as Rec) : {});
 export const list = (v: unknown): Rec[] => (Array.isArray(v) ? v.map(rec) : []);
 export const words = (...vs: unknown[]) => vs.find((v): v is string => typeof v === "string" && !!v.trim()) ?? "";
 /** An id is a u64 on the Mac. One that JavaScript cannot hold is left out, never rounded to another. */
 export const idOf = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) ? v : null);
 
-/** What the page shows of the session's tree: each workspace and its live terminals. */
+/** What the page shows of the session's tree: each workspace, its live terminals and its agent tabs. */
 export function readTree(tree: unknown): MacWorkspace[] {
   return list(rec(tree).workspaces).flatMap((w) => {
     const id = idOf(w.id);
@@ -50,7 +52,13 @@ export function readTree(tree: unknown): MacWorkspace[] {
       const surface = idOf(t.surface);
       return surface === null || t.kind !== "pty" || t.dead === true ? [] : [{ surface, title: words(t.name, t.title, t.cwd) || "Terminal" }];
     });
-    return [{ id, name: words(w.title, w.label, w.name) || "Workspace", terminals }];
+    const agents = tabs.flatMap((t) => {
+      const surface = idOf(t.surface);
+      const agent = rec(rec(t.conversation).agent_session);
+      const host = words(agent.host);
+      return surface === null || !host.startsWith("install:") || t.dead === true ? [] : [{ surface, host, harness: words(agent.harness), session: words(agent.session) || null }];
+    });
+    return [{ id, name: words(w.title, w.label, w.name) || "Workspace", terminals, agents }];
   });
 }
 
@@ -59,9 +67,18 @@ export class Refusal extends Error {
   constructor(
     message: string,
     readonly code: string,
+    readonly data: Rec = {},
   ) {
     super(message);
   }
+}
+/** Something of the page that follows one tab of the Mac over lost connections. */
+export interface Follower {
+  readonly surface: number;
+  /** The Mac is open: ask for the tab. */
+  attach(): void;
+  event(name: string, m: Rec): void;
+  disconnected(): void;
 }
 type Waiting = { done(data: unknown): void; failed(error: Error): void };
 
@@ -74,7 +91,7 @@ export class MacLink {
   private circuit: Circuit | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly waiting = new Map<number, Waiting>();
-  private readonly views = new Map<number, SurfaceView>();
+  private readonly views = new Map<number, Follower>();
   private seq = 0;
   private closes = 0;
   private over = false;
@@ -173,7 +190,7 @@ export class MacLink {
     if (typeof m.event !== "string") {
       const w = this.waiting.get(Number(m.id));
       if (m.ok === true) w?.done(m.data);
-      else w?.failed(new Refusal(words(m.error) || "The Mac refused.", words(m.error_code)));
+      else w?.failed(new Refusal(words(m.error) || "The Mac refused.", words(m.error_code), rec(m.data)));
       return;
     }
     const surface = idOf(m.surface);
@@ -220,12 +237,14 @@ export class MacLink {
 
   /** Shows one terminal, and follows it over a lost connection until `detach`. */
   view(surface: number, size: { cols?: number; rows?: number }, h: ViewHandlers): SurfaceView {
-    const view = new SurfaceView(this, surface, size, h);
-    this.views.set(surface, view);
+    return this.follow(new SurfaceView(this, surface, size, h));
+  }
+  follow<F extends Follower>(view: F): F {
+    this.views.set(view.surface, view);
     if (this.state.k === "open") view.attach();
     return view;
   }
-  forget(view: SurfaceView) {
+  forget(view: Follower) {
     if (this.views.get(view.surface) === view) this.views.delete(view.surface);
   }
   /** An older Mac cannot end one terminal's stream: only a new connection stops it. */
@@ -250,7 +269,7 @@ export class MacLink {
 }
 
 /** One terminal of the Mac on the page's renderer. The Mac's own terminal answers a program's questions, so this one never does. */
-class SurfaceView implements TermLink {
+class SurfaceView implements TermLink, Follower {
   next = 0;
   /** Everything counts as replayed: no answer to a program's question goes out from here. */
   readonly info = { head: Number.POSITIVE_INFINITY };
