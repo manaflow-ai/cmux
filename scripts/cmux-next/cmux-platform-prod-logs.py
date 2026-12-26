@@ -2676,7 +2676,7 @@ def count_main(args, service, needles, gaps=False, without=frozenset(), after=Fa
     if gaps:
         needles = [*GAP_KINDS, GAP_MADE]
     if after:
-        needles = [AFTER_FAILED, *AFTER_MADE]
+        needles = [AFTER_FAILED, AFTER_PLACED, *AFTER_MADE, *AFTER_SEEN]
     by_needle = {}
     for needle in needles:
         events, reads, cut = [], 0, 0
@@ -2721,14 +2721,23 @@ def count_main(args, service, needles, gaps=False, without=frozenset(), after=Fa
 
 
 AFTER = "after"
-# `after`: what became of the teams whose VM account was not ready (cmux-platform VmApiTenant.ts), as numbers only. Production
-# 2026-12-20..26: 581 different teams had that line, and no read could say how many of them had a machine a minute later
-# and how many never got one. A team is counted once for each cause it met (`timeout`: cmux-api gave no answer in time;
-# `no_account`: it answered and there is no account to use, or the line's own `reason` word), from its first such line.
+# `after`: what became of the teams whose VM account was not ready (cmux-platform VmApiTenant.ts), as numbers only. No
+# read could say whether such a team had a machine a minute later or never got one. A team is counted once for each
+# cause it met (`timeout`: cmux-api gave no answer in time; `no_account`: it answered and there is no account to use, or
+# the line's own `reason` word), from its first such line.
 AFTER_FAILED = "vm api tenant not ready"
-# The team has a machine: the chat-machine route answered one, or the fallback provider's create did.
-AFTER_MADE = ("workspace_machine.ensure", "platform machine call")
+# The line stands for one offer asked, not one create: placement then asks its fallback provider, and says in its own
+# line, right after, which provider it chose, or none.
+AFTER_PLACED = "machine placement"
+AFTER_PLACED_MS = 30_000
+# The team has a machine: the chat-machine route answered one, a platform create did, or a chat took a spare.
+AFTER_MADE = ("workspace_machine.ensure", "platform machine call", "cloud.spare.claimed")
+# workspace_machine.ensure is also written for a machine that failed or stopped while its start ran.
+AFTER_ALIVE = frozenset({"running", "starting", "waking"})
+# A machine of the team was paused, so it had one, made in a way that writes none of the lines above or before the read.
+AFTER_SEEN = ("cloud.machine.pausing_told", "cloud.v2.idle_pause")
 AFTER_SOON_MS, AFTER_DAY_MS = 10 * 60_000, 86_400_000
+AFTER_BUSIEST = 5
 
 
 def after_event(e):
@@ -2752,13 +2761,30 @@ def after_cause(j):
     return reason or ("timeout" if j.get("code") == "timeout" else "no_account")
 
 
+def after_made(msg, j):
+    """Whether the line says the team has a machine: never one that only says a create was asked for or refused."""
+    if msg == "workspace_machine.ensure":
+        return j.get("state") in AFTER_ALIVE
+    if msg == "platform machine call":
+        return j.get("op") == "create" and j.get("ok") is True
+    return msg == "cloud.spare.claimed"
+
+
 def after_rows(by_needle, now):
-    """(header, rows): per cause and first day, how many teams had a machine before, and when they had one after; and
-    the lines and teams of each hour. No id leaves: a team is only ever a member of a counted set."""
-    failed, made, unread = {}, {}, 0
-    hours = {}
+    """(header, rows): per cause and first day, how many teams had a machine before, and when they had one after, with
+    what placement chose after each line; the lines and teams of each hour; and how the teams with most lines ask. No
+    id leaves: a team is only ever a member of a counted set, or a rank. `reads_cut` stands beside every `never`: with
+    a read that was cut, a machine may have been missed."""
+    failed, made, seen, placed, unread = {}, {}, {}, {}, 0
+    hours, known = {}, set()
     for events, _, _ in by_needle.values():
         for e in events:
+            eid = base.dig(e, "$metadata", "id")
+            if isinstance(eid, str):
+                # Adjacent chunks may both return an event on their shared edge: count it once.
+                if eid in known:
+                    continue
+                known.add(eid)
             got = after_event(e)
             if got is None:
                 unread += 1
@@ -2770,24 +2796,53 @@ def after_rows(by_needle, now):
                 hour = hours.setdefault((_utc(ts, "%Y-%m-%dT%HZ"), cause), [0, set()])
                 hour[0] += 1
                 hour[1].add(team)
-            elif msg == AFTER_MADE[0] or (msg == AFTER_MADE[1] and j.get("op") == "create" and j.get("ok") is True):
+            elif msg == AFTER_PLACED:
+                placed.setdefault(team, []).append((ts, base.typed(TOKEN, j.get("chosen")) or "none"))
+            elif msg in AFTER_SEEN:
+                seen.setdefault(team, []).append(ts)
+            elif after_made(msg, j):
                 made.setdefault(team, []).append(ts)
-    out = {}
+    cut = sum(v[2] for v in by_needle.values())
+    out, ends = {}, {}
     for (cause, team), times in failed.items():
         first = min(times)
         later = min((t for t in made.get(team, ()) if t >= first), default=None)
         if later is not None:
             wait = later - first
             end = "within_10_min" if wait <= AFTER_SOON_MS else "within_a_day" if wait <= AFTER_DAY_MS else "later"
+        elif any(t >= first for t in seen.get(team, ())):
+            end = "had_one_paused_later"
         else:
             # A team first refused less than a day ago has not had its day yet: never is said only after one.
             end = "never" if now - first > AFTER_DAY_MS else "not_yet"
-        row = out.setdefault((_utc(first, "%Y-%m-%d"), cause), {"teams": 0, "had_one_before": 0, "tried_once": 0})
+        ends[(cause, team)] = end
+        row = out.setdefault((_utc(first, "%Y-%m-%d"), cause),
+                             {"teams": 0, "lines": 0, "had_one_before": 0, "tried_once": 0, "reads_cut": cut,
+                              "placed": {}})
         row["teams"] += 1
-        row["had_one_before"] += any(t < first for t in made.get(team, ()))
+        row["lines"] += len(times)
+        row["had_one_before"] += any(t < first for t in (*made.get(team, ()), *seen.get(team, ())))
         row["tried_once"] += len(times) == 1
         row[end] = row.get(end, 0) + 1
-    head = {"teams": len({team for _, team in failed}), "lines_without_one_team": unread,
+        for t in times:
+            chosen = min(((at, c) for at, c in placed.get(team, ()) if 0 <= at - t <= AFTER_PLACED_MS),
+                         default=(0, "no_placement"))[1]
+            row["placed"][chosen] = row["placed"].get(chosen, 0) + 1
+    busiest = []
+    for (cause, team), times in sorted(failed.items(), key=lambda kv: -len(kv[1]))[:AFTER_BUSIEST]:
+        times = sorted(times)
+        waits = sorted((b - a) / 1000 for a, b in zip(times, times[1:]))
+        quart = [round(waits[int(q * (len(waits) - 1))]) for q in (0.1, 0.5, 0.9)] if waits else []
+        busiest.append({"cause": cause, "lines": len(times), "first": _utc(times[0], "%Y-%m-%dT%H:%MZ"),
+                        "last": _utc(times[-1], "%Y-%m-%dT%H:%MZ"),
+                        "hours_with_lines": len({_utc(t, "%Y-%m-%dT%H") for t in times}),
+                        "hours_of_day": len({_utc(t, "%H") for t in times}), "wait_s_p10_p50_p90": quart,
+                        "end": ends[(cause, team)]})
+    causes = {}
+    for cause, team in failed:
+        causes[cause] = causes.get(cause, 0) + 1
+    head = {"teams": len({team for _, team in failed}), "teams_by_cause": causes, "reads_cut": cut,
+            "lines_without_one_team": unread, "busiest": busiest,
             "by_hour": [{"hour": h, "cause": c, "lines": n, "teams": len(t)} for (h, c), (n, t) in sorted(hours.items())]}
     return head, [{"first_day": d, "cause": c, **row} for (d, c), row in sorted(out.items())]
 
