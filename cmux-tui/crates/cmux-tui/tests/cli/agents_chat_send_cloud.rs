@@ -30,10 +30,8 @@ impl Beside {
         let ran = Acp::connect(&daemon).call("session/prompt", hello);
         assert!(ran["error"].is_null(), "{ran}");
         let root = tempfile::tempdir().unwrap();
-        // The app names its chats' acpmux: `/{target}.sock`.
-        let acpmux = daemon.dir.join("acpmux/acpmux");
-        let target = acpmux.to_str().unwrap().trim_start_matches('/').to_owned();
-        fake_app(&root.path().join("app.sock"), Box::leak(target.into_boxed_str()));
+        let (acpmux, own) = (daemon.dir.join("acpmux/acpmux.sock"), daemon.socket.clone());
+        fake_app_with_acpmux(&root.path().join("app.sock"), Some(acpmux), Some(own));
         fs::copy(bin(), root.path().join("cmux")).unwrap();
         let bridge = root.path().join("cmux-cloud-v2-bridge");
         fs::write(&bridge, BRIDGE).unwrap();
