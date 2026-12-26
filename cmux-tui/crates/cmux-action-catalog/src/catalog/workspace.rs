@@ -990,8 +990,8 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "workspace.importClassic",
         group: GROUP,
-        title: t("ActionCatalog", "action.workspace.importClassic", "Import Workspaces from Classic cmux"),
-        keywords: &["classic", "import", "migrate", "session", "restore"],
+        title: t("ActionCatalog", "action.workspace.importClassic", "Import Settings and Workspaces from Classic cmux"),
+        keywords: &["classic", "import", "migrate", "session", "restore", "retry", "settings", "theme", "shortcuts", "keybindings", "font"],
         category: "workspace",
         symbol: "square.and.arrow.down",
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },

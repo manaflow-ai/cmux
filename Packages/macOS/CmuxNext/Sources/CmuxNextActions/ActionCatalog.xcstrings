@@ -98281,127 +98281,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Import Workspaces from Classic cmux"
+            "value": "Import Settings and Workspaces from Classic cmux"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arbeitsbereiche aus dem klassischen cmux importieren"
+            "value": "Einstellungen und Arbeitsbereiche aus dem klassischen cmux importieren"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Importer les espaces de travail de cmux classique"
+            "value": "Importer les réglages et les espaces de travail de cmux classique"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "استيراد مساحات العمل من cmux الكلاسيكي"
+            "value": "استيراد الإعدادات ومساحات العمل من cmux الكلاسيكي"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Importar espacios de trabajo de cmux clásico"
+            "value": "Importar ajustes y espacios de trabajo de cmux clásico"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "從經典版 cmux 匯入工作區"
+            "value": "從經典版 cmux 匯入設定和工作區"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "从经典版 cmux 导入工作区"
+            "value": "从经典版 cmux 导入设置和工作区"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "클래식 cmux에서 작업 공간 가져오기"
+            "value": "클래식 cmux에서 설정 및 작업 공간 가져오기"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クラシック版 cmux からワークスペースを読み込む"
+            "value": "クラシック版 cmux から設定とワークスペースを読み込む"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Uvezi radne prostore iz klasičnog cmux-a"
+            "state": "translated",
+            "value": "Uvezi postavke i radne prostore iz klasičnog cmux-a"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Importér arbejdsområder fra klassisk cmux"
+            "state": "translated",
+            "value": "Importér indstillinger og arbejdsområder fra klassisk cmux"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Importa spazi di lavoro da cmux classico"
+            "state": "translated",
+            "value": "Importa impostazioni e spazi di lavoro da cmux classico"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "នាំចូលកន្លែងធ្វើការពី cmux បុរាណ"
+            "state": "translated",
+            "value": "នាំចូលការកំណត់ និងកន្លែងធ្វើការពី cmux បុរាណ"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Importer arbeidsområder fra klassisk cmux"
+            "state": "translated",
+            "value": "Importer innstillinger og arbeidsområder fra klassisk cmux"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Importuj obszary robocze z klasycznego cmux"
+            "state": "translated",
+            "value": "Importuj ustawienia i obszary robocze z klasycznego cmux"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Importar Espaços de Trabalho do cmux Clássico"
+            "state": "translated",
+            "value": "Importar ajustes e espaços de trabalho do cmux clássico"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Импортировать рабочие пространства из классического cmux"
+            "state": "translated",
+            "value": "Импортировать настройки и рабочие пространства из классического cmux"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "นำเข้าพื้นที่ทำงานจาก cmux แบบคลาสสิก"
+            "state": "translated",
+            "value": "นำเข้าการตั้งค่าและพื้นที่ทำงานจาก cmux แบบคลาสสิก"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Klasik cmux'tan Çalışma Alanlarını İçe Aktar"
+            "state": "translated",
+            "value": "Klasik cmux'tan Ayarları ve Çalışma Alanlarını İçe Aktar"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Імпортувати робочі простори з класичного cmux"
+            "state": "translated",
+            "value": "Імпортувати параметри й робочі простори з класичного cmux"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Nhập không gian làm việc từ cmux cổ điển"
+            "state": "translated",
+            "value": "Nhập cài đặt và không gian làm việc từ cmux cổ điển"
           }
         }
       }

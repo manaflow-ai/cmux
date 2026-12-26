@@ -13,6 +13,8 @@ mod background_placement;
 mod background_recents;
 #[path = "../choice_or_url.rs"]
 mod choice_or_url;
+#[path = "../classic_import.rs"]
+mod classic_import;
 #[path = "../computer_use.rs"]
 mod computer_use;
 #[path = "../default_sidebar_is_plain.rs"]
