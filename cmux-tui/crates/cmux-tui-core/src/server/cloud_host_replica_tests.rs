@@ -667,3 +667,34 @@ fn the_daemon_publishes_the_chief_chat_and_takes_the_phones_messages_once() {
         f["stream"] == chief_stream() && f.to_string().contains("answer for the phone")
     });
 }
+
+/// The cloud copy of the workspace list leaves out a window's Dock panel
+/// (`workspace-kind-dock-v1`): the copy drops `kind`, so no reader of it could.
+#[test]
+fn the_published_workspace_list_leaves_out_a_dock_panel() {
+    let mux = Mux::new_for_test("host-replica-dock", crate::SurfaceOptions::default());
+    let work = create_workspace(&mux, "work");
+    let dock = resource(
+        &mux,
+        "workspace.create",
+        json!({"machine":"current","session":"current","name":"Dock","initial_content":"empty",
+               "kind":"dock"}),
+        "create-dock",
+    )["result"]["value"]["workspace_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let listed = super::list_workspaces_reply(&mux).unwrap();
+    let raw: Vec<&Value> = listed["workspaces"].as_array().unwrap().iter().collect();
+    assert!(raw.iter().any(|w| w["resource_id"] == dock.as_str() && w["kind"] == "dock"));
+    let published = super::published_state(&listed);
+    let ids: Vec<&str> = published["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w["resource_id"].as_str())
+        .collect();
+    assert!(ids.contains(&work.as_str()), "published: {published}");
+    assert!(!ids.contains(&dock.as_str()), "the Dock is published: {published}");
+    mux.shutdown();
+}

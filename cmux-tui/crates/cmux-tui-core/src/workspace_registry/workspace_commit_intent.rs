@@ -118,7 +118,7 @@ impl WorkspaceRegistry {
     /// it runs and the caller does not hold the connection, else locally. A
     /// borrowed `extra` cannot leave this thread, so it commits locally.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn commit_workspace_registry(
+    pub(crate) fn commit_workspace_registry(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,

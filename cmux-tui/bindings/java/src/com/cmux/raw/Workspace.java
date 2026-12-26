@@ -26,7 +26,7 @@ public final class Workspace implements WireValue {
     /** workspace-keep-awake-v1: the freeing timer never ends this workspace's shells. */
     private final Field<Boolean> keepAwake;
     private final Field<String> key;
-    /** What the workspace is. */
+    /** What the workspace is. dock (workspace-kind-dock-v1): a window's Dock panel, which no list of workspaces shows. */
     private final Field<WorkspaceKind> kind;
     /** workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only. */
     private final Field<String> label;

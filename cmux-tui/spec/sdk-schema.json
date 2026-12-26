@@ -2451,13 +2451,14 @@
       "values": [
        "normal",
        "home",
-       "app"
+       "app",
+       "dock"
       ]
      },
      "presence": "optional",
      "nullable": false,
      "since": 12,
-     "description": "What the workspace is."
+     "description": "What the workspace is. dock (workspace-kind-dock-v1): a window's Dock panel, which no list of workspaces shows."
     },
     "app": {
      "type": {
@@ -16144,6 +16145,20 @@
       "nullable": true,
       "default": null,
       "description": "user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace."
+     },
+     "kind": {
+      "type": {
+       "kind": "enum",
+       "values": [
+        "normal",
+        "dock"
+       ]
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "workspace-kind-dock-v1",
+      "description": "dock: the workspace behind a window's Dock panel (Toggle Right Dock), kind dock in every read and in no list of workspaces. Absent or normal: an ordinary workspace."
      },
      "origin": {
       "type": {

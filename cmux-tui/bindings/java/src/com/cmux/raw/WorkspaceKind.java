@@ -6,7 +6,8 @@ import java.util.Objects;
 public enum WorkspaceKind implements WireEnum {
     NORMAL("normal"),
     HOME("home"),
-    APP("app");
+    APP("app"),
+    DOCK("dock");
 
     private final Object wireValue;
 

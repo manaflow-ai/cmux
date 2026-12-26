@@ -5,10 +5,20 @@
 //! order. Without the document the default is the session order and
 //! `personal` the personal sidebar order (loose workspaces and each group's
 //! members at the group's slot), then the workspaces without a personal
-//! row, in session order.
+//! row, in session order. A window's Dock panel (`kind: "dock"`) is never
+//! listed.
 
 use super::*;
 use cmux_json::JsonSet as _;
+
+/// `workspace.create {kind}` (`workspace-kind-dock-v1`), checked before
+/// either creation path commits.
+pub(super) fn create_mark(
+    fields: &serde_json::Map<String, Value>,
+) -> Result<crate::state::home_store::EmptyWorkspaceMark, ResourceError> {
+    crate::state::home_store::EmptyWorkspaceMark::of_create(fields)
+        .map_err(|reason| validation_error(reason, json!({"field": "kind"})))
+}
 
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
@@ -33,6 +43,9 @@ pub(super) fn list_workspaces(
         }
     };
     let Value::Array(mut workspaces) = listed else { return Ok(listed) };
+    // `workspace-kind-dock-v1`: a window's Dock panel is no workspace of the
+    // list (state/dock_kind.rs); `workspace.get` still reads it by id.
+    workspaces.retain(|workspace| !is_dock_panel(workspace));
     // Committed rows on the read-only connection, as the list itself: no
     // wait for a writer that holds the registry lock.
     let document_order = crate::resource_api::read_committed_registry(mux, |connection, _| {
@@ -70,4 +83,9 @@ pub(super) fn list_workspaces(
         workspaces.retain(|workspace| workspace["pinned"].as_bool().unwrap_or(false) == pinned);
     }
     Ok(Value::Array(workspaces))
+}
+
+/// Whether a `workspace.list` row is a window's Dock panel (`extra.kind`).
+pub(super) fn is_dock_panel(workspace: &Value) -> bool {
+    workspace["extra"]["kind"].as_str() == Some(crate::state::home_store::DOCK_KIND)
 }

@@ -236,6 +236,9 @@ impl Mux {
         let id = record_id(install_id, window_id);
         // The snapshot a put wrote: the answer of a put that committed.
         let written = std::cell::Cell::new(None::<Value>);
+        // `workspace-kind-dock-v1`: the Dock panels the record names (dock_kind.rs).
+        let known_docks = self.presentation_snapshot().dock_workspaces.clone();
+        let docks_marked = std::cell::Cell::new(Vec::new());
         let commit = self.commit_state(
             mutation,
             operation,
@@ -309,6 +312,13 @@ impl Mux {
                             current.as_ref(),
                             &record_json,
                         )?);
+                        if let Some(record) = put_record {
+                            docks_marked.set(crate::state::dock_kind::mark_panels(
+                                transaction,
+                                record,
+                                &known_docks,
+                            )?);
+                        }
                         // The record is stored once more only, in the
                         // change above: the committed result names it.
                         let result = json!({"id": id, "revision": snapshot.get("revision")});
@@ -361,6 +371,7 @@ impl Mux {
         };
         if let Some(snapshot) = written.take() {
             commit.result = snapshot;
+            self.publish_dock_panels(docks_marked.take());
             // The record changed (an equal put writes nothing and sends nothing).
             self.emit(MuxEvent::WindowRecordsChanged);
         } else if commit.replayed && commit.result.get("record").is_none() {

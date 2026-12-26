@@ -842,8 +842,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "be738a5ce15ee0e285dbdff4969647b3b23d5599b99b3e155344ad310b6cec82",
-      "size": 91117
+      "sha256": "c9ceb06d50f7d4e6c7fe0094462d51715fa49ce5f76cee8e3934e61adfa92e8a",
+      "size": 91162
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1297,8 +1297,13 @@
     },
     {
       "path": "CreateWorkspaceRequest.java",
-      "sha256": "1009ee55b99e76ff412c85739bab7ea5b4f4052a05ef738788588bfc25283f9b",
-      "size": 7634
+      "sha256": "bcda6ea1e52068b3b9c61305c86f7fbc561926bd67fe879a714e60b8c1bfaa28",
+      "size": 8477
+    },
+    {
+      "path": "CreateWorkspaceRequestKind.java",
+      "sha256": "214bf505a3719939755a13b370915075de357d03ff040b5af80a17bb0692ccc6",
+      "size": 950
     },
     {
       "path": "CursorStyle.java",
@@ -2422,7 +2427,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "6df6e83db08d798302722a65b4b2d144849cea36e87057c271cec0f90abe4394",
+      "sha256": "bd80144d0b03e00150bbcae5c20aa368f80bd7c870520c30a0b73af8e8b333cc",
       "size": 8835
     },
     {
@@ -3962,8 +3967,8 @@
     },
     {
       "path": "Workspace.java",
-      "sha256": "238ffc063bc8271fd028a3369d7490ce51982651a2a0462e5c7ad5c41d2626fc",
-      "size": 16561
+      "sha256": "1a4a4bb2e441e553a0bb730f906f5e18327f59c88cd9fa9c88db862761c5eba0",
+      "size": 16650
     },
     {
       "path": "WorkspaceAddedEvent.java",
@@ -3997,8 +4002,8 @@
     },
     {
       "path": "WorkspaceKind.java",
-      "sha256": "6a7ef09312bfcd617bb69d198ddaefd687c67c02afe667beab15660a4cb3da17",
-      "size": 901
+      "sha256": "2cc12b4471ba76074ca88bae0d4044827e812da8aba78a70ffe140c407b2dc18",
+      "size": 919
     },
     {
       "path": "WorkspaceMovedEvent.java",
@@ -4042,7 +4047,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8",
+  "ir_sha256": "b9b4b94d0e5ee1fc291a3381ebebd99bcbd7a1a74f09f4acb0ef3ca0dced140d",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

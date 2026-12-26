@@ -109,6 +109,8 @@ impl WorkspaceRegistry {
         let home_workspace =
             crate::state::home_store::live_home(&self.connection.get())?.map(|h| h.1);
         let app_workspaces = crate::state::home_store::live_app_workspaces(&self.connection.get())?;
+        let dock_workspaces =
+            crate::state::home_store::live_dock_workspaces(&self.connection.get())?;
         let app_tabs = crate::state::app_workspaces::read_app_tabs(&self.connection.get())?;
         let recovered_terminals = read_recovered_terminals(&self.connection.get())?;
         Ok(PresentationSnapshot {
@@ -121,6 +123,7 @@ impl WorkspaceRegistry {
             remote_terminals,
             home_workspace,
             app_workspaces,
+            dock_workspaces,
             recovered_terminals,
             app_tabs,
             tab_groups,

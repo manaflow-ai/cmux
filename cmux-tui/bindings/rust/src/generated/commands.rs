@@ -1720,6 +1720,15 @@ pub struct CreateTerminalRequest {
 pub type CreateTerminalResult = T::TerminalPlacement;
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CreateWorkspaceRequestKind {
+    #[serde(rename = "normal")]
+    Normal,
+    #[serde(rename = "dock")]
+    Dock,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CreateWorkspaceRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -1731,6 +1740,9 @@ pub struct CreateWorkspaceRequest {
     pub first_tab: Optional<T::WorkspaceFirstTab>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub key: Optional<String>,
+    /// dock: the workspace behind a window's Dock panel (Toggle Right Dock), kind dock in every read and in no list of workspaces. Absent or normal: an ordinary workspace.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub kind: Optional<CreateWorkspaceRequestKind>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub mutation_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -5315,6 +5327,9 @@ impl CmuxClient {
     pub fn create_workspace(&mut self, request: CreateWorkspaceRequest) -> Result<CreateWorkspaceResult> {
         if !request.first_tab.is_missing() {
             self.require_capability_field("create-workspace", "workspace-first-tab-v1")?;
+        }
+        if !request.kind.is_missing() {
+            self.require_capability_field("create-workspace", "workspace-kind-dock-v1")?;
         }
         self.execute(&CREATE_WORKSPACE_METADATA, &request)
     }

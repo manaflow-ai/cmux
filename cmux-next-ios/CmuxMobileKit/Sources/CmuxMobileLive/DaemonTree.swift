@@ -13,8 +13,8 @@ public struct DaemonTree: Sendable {
 
     /// The workspaces the phone lists (Workspaces rows, search, counts).
     public var workspaces: [Workspace]
-    /// The Mac's Homes (`isHomeRow`: its home workspace and each window's own Home), never
-    /// listed: the Mac shows them as its sidebar's Home item, not workspace rows. Their tabs stay in the
+    /// The Mac's Homes (`isHomeRow`: its home workspace and each window's own Home) and its windows'
+    /// Dock panels (kind `dock`), never listed: the Mac shows them as its sidebar's Home item, not workspace rows. Their tabs stay in the
     /// tree (surfaces, agent bindings, markers) so an agent working there still
     /// reaches the Feed (`places`).
     public var homeWorkspaces: [Workspace] = []
@@ -133,6 +133,8 @@ public struct DaemonTree: Sendable {
 
     /// The workspace kind of the Mac's home workspace (`workspace-kind-v1`).
     static let homeKind = "home"
+    /// The workspace kind of a Mac window's Dock panel (`workspace-kind-dock-v1`, Toggle Right Dock).
+    static let dockKind = "dock"
     /// The page of Home's docked chat tab (the Mac's `WorkspaceModel.homeDockPage`).
     static let homeDockPage = "home-dock"
 
@@ -142,8 +144,11 @@ public struct DaemonTree: Sendable {
     /// tab (`isWindowHome`, cmux#27880). The Mac's sidebar lists neither as a workspace row
     /// (`SidebarMapping`); the phone reaches both from its Chief tab. Matched by kind and page,
     /// never by name: a renamed Home stays out, a workspace the person named "Chief" stays in.
+    /// A window's Dock panel (`kind` "dock") is window chrome the Mac's sidebar never lists either,
+    /// so it is kept with them, out of the Workspaces list, its tabs still known (the phone listed
+    /// the Mac's right Dock as a workspace named "Dock").
     static func isHomeRow(_ ws: [String: Any]) -> Bool {
-        if ws["kind"] as? String == homeKind { return true }
+        if let kind = ws["kind"] as? String, kind == homeKind || kind == dockKind { return true }
         for case let screen as [String: Any] in ws["screens"] as? [Any] ?? [] {
             for case let pane as [String: Any] in screen["panes"] as? [Any] ?? [] {
                 guard let first = (pane["tabs"] as? [Any])?.first as? [String: Any],

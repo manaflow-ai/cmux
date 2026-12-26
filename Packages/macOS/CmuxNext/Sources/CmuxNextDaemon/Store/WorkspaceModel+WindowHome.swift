@@ -21,4 +21,7 @@ extension WorkspaceModel {
 
     /// The store's home workspace or a window's own Home.
     public var isAnyHome: Bool { kind == "home" || isWindowHome }
+
+    /// A window's Dock panel (kind `dock`, `workspace-kind-dock-v1`): window chrome, never a workspace row.
+    public var isDockPanel: Bool { kind == "dock" }
 }

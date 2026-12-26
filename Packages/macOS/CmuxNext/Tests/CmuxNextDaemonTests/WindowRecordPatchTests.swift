@@ -267,4 +267,28 @@ struct WindowRecordPatchTests {
         #expect(store.records["w1"]?.image.head["docks"] == nil)
         #expect(store.patches == [.object(["unset": .array([.string("docks")])])])
     }
+
+    /// The right Dock's panel flag reaches the daemon (`sidebar_panel`, `workspace-kind-dock-v1`): the daemon marks that
+    /// workspace kind `dock`, so the phone, the CLI and Cloud list no Dock as a workspace (cmux iOS listed a "Dock" row).
+    /// A workspace docked by hand writes no flag, and the flag is set once, so hide/show still writes nothing.
+    @Test func theDockPanelFlagMirrorsIntoTheHead() async throws {
+        let store = FakeWindowRecords()
+        let mirror = WindowRecordMirror()
+        var docked = Self.window(["stage-1", "dock-1", "left-1"])
+        docked.docks = [WindowDockRecord(edge: "right", workspaceKey: WorkspaceKey(rawValue: "dock-1"),
+                                         mode: "docked", extentPermille: 300, hidden: true, isSidebarPanel: true),
+                        WindowDockRecord(edge: "left", workspaceKey: WorkspaceKey(rawValue: "left-1"),
+                                         mode: "docked", extentPermille: 300, hidden: false)]
+        #expect(await mirror.sync([docked], installID: "i", client: store, patches: true, log: { _ in }) == nil)
+        let expected: JSONValue = .array([
+            .object(["edge": .string("right"), "workspace_key": .string("dock-1"), "sidebar_panel": .bool(true)]),
+            .object(["edge": .string("left"), "workspace_key": .string("left-1")]),
+        ])
+        #expect(store.records["w1"]?.image.head["docks"] == expected)
+
+        store.patches = []
+        docked.docks?[0].hidden = false
+        #expect(await mirror.sync([docked], installID: "i", client: store, patches: true, log: { _ in }) == nil)
+        #expect(store.patches.isEmpty)
+    }
 }

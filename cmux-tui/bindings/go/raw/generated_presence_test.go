@@ -22909,6 +22909,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "key", true, "\"value\"")
 	})
+	t.Run("CreateWorkspaceRequest.Kind", func(t *testing.T) {
+		var missing CreateWorkspaceRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Kind.IsAbsent() {
+			t.Fatal("Kind did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "kind", false, "")
+		var nullValue CreateWorkspaceRequest
+		if err := json.Unmarshal([]byte("{\"kind\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Kind.IsNull() {
+			t.Fatal("Kind did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "kind", true, "null")
+		var presentValue CreateWorkspaceRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"normal\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Kind.Get(); !ok {
+			t.Fatal("Kind did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "kind", true, "\"normal\"")
+	})
 	t.Run("CreateWorkspaceRequest.MutationID", func(t *testing.T) {
 		var missing CreateWorkspaceRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -23116,6 +23142,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Key did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "key", true, "\"value\"")
+	})
+	t.Run("CreateWorkspaceOptions.Kind", func(t *testing.T) {
+		var missing CreateWorkspaceOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Kind.IsAbsent() {
+			t.Fatal("Kind did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "kind", false, "")
+		var nullValue CreateWorkspaceOptions
+		if err := json.Unmarshal([]byte("{\"kind\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Kind.IsNull() {
+			t.Fatal("Kind did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "kind", true, "null")
+		var presentValue CreateWorkspaceOptions
+		if err := json.Unmarshal([]byte("{\"kind\":\"normal\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Kind.Get(); !ok {
+			t.Fatal("Kind did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "kind", true, "\"normal\"")
 	})
 	t.Run("CreateWorkspaceOptions.MutationID", func(t *testing.T) {
 		var missing CreateWorkspaceOptions
@@ -70637,10 +70689,22 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field mode decoded successfully")
 		}
 	})
+	t.Run("CreateWorkspaceRequest.Kind", func(t *testing.T) {
+		var decoded CreateWorkspaceRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field kind decoded successfully")
+		}
+	})
 	t.Run("CreateWorkspaceRequest.NameSource", func(t *testing.T) {
 		var decoded CreateWorkspaceRequest
 		if err := json.Unmarshal([]byte("{\"name_source\":\"__cmux_invalid__\"}"), &decoded); err == nil {
 			t.Fatal("invalid constrained field name_source decoded successfully")
+		}
+	})
+	t.Run("CreateWorkspaceOptions.Kind", func(t *testing.T) {
+		var decoded CreateWorkspaceOptions
+		if err := json.Unmarshal([]byte("{\"kind\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field kind decoded successfully")
 		}
 	})
 	t.Run("CreateWorkspaceOptions.NameSource", func(t *testing.T) {
@@ -71893,6 +71957,16 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 			t.Fatal("invalid constrained field mode encoded successfully")
 		}
 	})
+	t.Run("CreateWorkspaceRequest.Kind", func(t *testing.T) {
+		var decoded CreateWorkspaceRequest
+		if err := json.Unmarshal([]byte("{}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Kind = Value(CreateWorkspaceRequestKind("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field kind encoded successfully")
+		}
+	})
 	t.Run("CreateWorkspaceRequest.NameSource", func(t *testing.T) {
 		var decoded CreateWorkspaceRequest
 		if err := json.Unmarshal([]byte("{}"), &decoded); err != nil {
@@ -71901,6 +71975,16 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 		decoded.NameSource = Value(NameSource("__cmux_invalid__"))
 		if _, err := json.Marshal(decoded); err == nil {
 			t.Fatal("invalid constrained field name_source encoded successfully")
+		}
+	})
+	t.Run("CreateWorkspaceOptions.Kind", func(t *testing.T) {
+		var decoded CreateWorkspaceOptions
+		if err := json.Unmarshal([]byte("{}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Kind = Value(CreateWorkspaceOptionsKind("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field kind encoded successfully")
 		}
 	})
 	t.Run("CreateWorkspaceOptions.NameSource", func(t *testing.T) {
@@ -72521,12 +72605,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2054
-	generatedOptionalNullableFieldCount    = 1422
+	generatedFieldShapeCount               = 2056
+	generatedOptionalNullableFieldCount    = 1424
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 451
 	generatedRequiredFieldCount            = 1689
 	generatedRequiredNonnullableFieldCount = 1508
-	generatedConstrainedFieldCount         = 149
-	generatedEncodedConstrainedFieldCount  = 149
+	generatedConstrainedFieldCount         = 151
+	generatedEncodedConstrainedFieldCount  = 151
 )

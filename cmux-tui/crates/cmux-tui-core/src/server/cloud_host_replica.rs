@@ -156,12 +156,17 @@ const PUBLISHED_WORKSPACE_FIELDS: &[&str] = &[
     "active",
 ];
 
-/// The published projection of the daemon's workspace list.
+/// The published projection of the daemon's workspace list. A window's Dock
+/// panel (`kind: "dock"`, state/dock_kind.rs) is no workspace of the list,
+/// and the copy drops `kind`, so it is left out here.
 fn published_state(listed: &Value) -> Value {
     let workspaces: Vec<Value> = listed["workspaces"]
         .as_array()
         .map(|all| {
             all.iter()
+                .filter(|workspace| {
+                    workspace["kind"].as_str() != Some(crate::state::home_store::DOCK_KIND)
+                })
                 .map(|workspace| {
                     let kept: Map<String, Value> = PUBLISHED_WORKSPACE_FIELDS
                         .iter()

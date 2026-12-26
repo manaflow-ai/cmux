@@ -356,10 +356,10 @@ pub struct PresentationSnapshot {
     pub remote_terminals: HashMap<String, RemoteTerminalRecord>,
     /// Key of the store's home workspace (`workspace-kind-v1`), if any.
     pub home_workspace: Option<String>,
-    /// The app of every live app workspace, by workspace key (`app-screens-v1`).
+    /// By workspace key: live app workspaces' apps (`app-screens-v1`), live Docks (`workspace-kind-dock-v1`).
     pub app_workspaces: HashMap<String, String>,
-    /// Terminal ids the daemon recovered from orphaned hosts (`workspace-recovered-v1`): their
-    /// durable rows keep the recovered launch spec (`mux/orphan_hosts.rs`).
+    pub dock_workspaces: HashSet<String>,
+    /// Terminals recovered from orphaned hosts (`workspace-recovered-v1`, `mux/orphan_hosts.rs`).
     pub recovered_terminals: HashSet<String>,
     /// App tab records, by public browser id (`app-screens-v1`).
     pub app_tabs: HashMap<String, crate::state::app_workspaces::AppTabRecord>,

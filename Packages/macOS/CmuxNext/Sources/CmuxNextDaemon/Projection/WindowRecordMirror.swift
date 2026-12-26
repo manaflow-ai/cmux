@@ -65,11 +65,15 @@ public final class WindowRecordMirror {
         if let screen = record.screenID { head["screen_id"] = .string(screen.rawValue) }
         // Docked workspaces (cmux#83826): the daemon reads `docks[].workspace_key` from open
         // `window_records` so closing a dock's last pane or tab keeps it empty for the Dock page
-        // instead of cascading into a workspace close. Only edge and key are mirrored so resize
-        // and hide/show do not write patches.
+        // instead of cascading into a workspace close. Only edge, key and the Dock panel flag are
+        // mirrored so resize and hide/show do not write patches. `sidebar_panel` (set once, when
+        // the Dock is made) marks the workspace kind `dock` (`workspace-kind-dock-v1`), so the
+        // phone, the CLI and Cloud list no Dock made before the kind as a workspace.
         if let docks = record.docks, !docks.isEmpty {
             head["docks"] = .array(docks.map { dock in
-                .object(["edge": .string(dock.edge), "workspace_key": .string(dock.workspaceKey.rawValue)])
+                var mirrored: [String: JSONValue] = ["edge": .string(dock.edge), "workspace_key": .string(dock.workspaceKey.rawValue)]
+                if dock.isSidebarPanel { mirrored["sidebar_panel"] = .bool(true) }
+                return .object(mirrored)
             })
         }
         return WindowRecordImage(head: head, workspaceKeys: record.workspaceKeys.map(\.rawValue),

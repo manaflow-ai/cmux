@@ -2149,8 +2149,8 @@ export type Workspace = {
   /** workspace-keep-awake-v1: the freeing timer never ends this workspace's shells. */
   "keep_awake"?: boolean;
   "key"?: string;
-  /** What the workspace is. */
-  "kind"?: "normal" | "home" | "app";
+  /** What the workspace is. dock (workspace-kind-dock-v1): a window's Dock panel, which no list of workspaces shows. */
+  "kind"?: "normal" | "home" | "app" | "dock";
   /** workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only. */
   "label"?: (string) | null;
   /** The person marked the workspace unread. */

@@ -1639,19 +1639,19 @@ enum Command {
     CreateWorkspace {
         #[serde(default)]
         name: Option<String>,
-        /// Optional frontend-generated stable key. When absent, the mux
-        /// generates a UUIDv4 key and returns it.
+        /// Optional frontend-generated stable key; absent: the mux makes a UUIDv4 key.
         #[serde(default)]
         key: Option<String>,
-        /// `workspace-first-tab-v1`: the workspace's first tab, made in the
-        /// same request (`{kind: "browser", url, engine, ...}`).
+        /// `workspace-first-tab-v1`: its first tab, in the same request (`{kind: "browser", ...}`).
         #[serde(default)]
         first_tab: Option<frontend_browser_history::FirstTabParams>,
-        /// `user`: `name` is exactly what the caller asked for (`agents chat
-        /// new --name`), pinned like a rename (#56422). Absent or `auto`: a
-        /// starting name the automatic namer may replace.
+        /// `user`: `name` is exactly the caller's (`agents chat new --name`), pinned like a
+        /// rename (#56422). Absent or `auto`: a starting name the automatic namer may replace.
         #[serde(default)]
         name_source: Option<crate::resource_name::NameSource>,
+        /// `workspace-kind-dock-v1`: `dock` makes a window's Dock panel (state/dock_kind.rs).
+        #[serde(default)]
+        kind: Option<String>,
         #[serde(flatten)]
         mutation: MutationRequest,
     },

@@ -1194,6 +1194,8 @@ export interface CreateWorkspaceRequest extends CmuxRequestBase {
   /** The workspace's first tab, made in the same request: {kind: "browser"} with the fields of new-frontend-browser-tab except pane, workspace, split and after. A first tab that cannot be made takes the workspace back; a replayed create replays a keyed tab and makes no second unkeyed one. The reply's first_tab is new-frontend-browser-tab's reply. */
   "first_tab"?: (T.WorkspaceFirstTab) | null;
   "key"?: (string) | null;
+  /** dock: the workspace behind a window's Dock panel (Toggle Right Dock), kind dock in every read and in no list of workspaces. Absent or normal: an ordinary workspace. */
+  "kind"?: ("normal" | "dock") | null;
   "mutation_id"?: (string) | null;
   "name"?: (string) | null;
   /** user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace. */

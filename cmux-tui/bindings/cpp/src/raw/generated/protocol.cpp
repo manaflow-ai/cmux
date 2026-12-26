@@ -27579,6 +27579,11 @@ Result<Json> Codec<CreateWorkspaceRequest>::encode(const CreateWorkspaceRequest&
         if (!encoded) return std::move(encoded).error();
         object.emplace("key", std::move(encoded).value());
     }
+    if (!value.kind.is_absent()) {
+        auto encoded = encode_value(value.kind);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("kind", std::move(encoded).value());
+    }
     if (!value.mutation_id.is_absent()) {
         auto encoded = encode_value(value.mutation_id);
         if (!encoded) return std::move(encoded).error();
@@ -27647,6 +27652,16 @@ Result<CreateWorkspaceRequest> Codec<CreateWorkspaceRequest>::decode(const Json&
             auto decoded = decode_value<std::string>(*field_key);
             if (!decoded) return std::move(decoded).error();
             result.key = Field<std::string>(std::move(decoded).value());
+        }
+    }
+    const Json* field_kind = value.find("kind");
+    if (field_kind) {
+        if (field_kind->is_null()) {
+            result.kind = Field<CreateWorkspaceRequestKind>::null();
+        } else {
+            auto decoded = decode_value<CreateWorkspaceRequestKind>(*field_kind);
+            if (!decoded) return std::move(decoded).error();
+            result.kind = Field<CreateWorkspaceRequestKind>(std::move(decoded).value());
         }
     }
     const Json* field_mutation_id = value.find("mutation_id");
@@ -50070,6 +50085,7 @@ Result<Json> Codec<WorkspaceKind>::encode(const WorkspaceKind& value) {
         case WorkspaceKind::normal: return Json(std::string("normal"));
         case WorkspaceKind::home: return Json(std::string("home"));
         case WorkspaceKind::app: return Json(std::string("app"));
+        case WorkspaceKind::dock: return Json(std::string("dock"));
     }
     return make_error(ErrorCode::invalid_argument, "invalid enum value");
 }
@@ -50078,6 +50094,7 @@ Result<WorkspaceKind> Codec<WorkspaceKind>::decode(const Json& value) {
     if (value == Json(std::string("normal"))) return WorkspaceKind::normal;
     if (value == Json(std::string("home"))) return WorkspaceKind::home;
     if (value == Json(std::string("app"))) return WorkspaceKind::app;
+    if (value == Json(std::string("dock"))) return WorkspaceKind::dock;
     return make_error(ErrorCode::decode, "unknown WorkspaceKind value");
 }
 
@@ -50476,6 +50493,20 @@ Result<CopyRequestMode> Codec<CopyRequestMode>::decode(const Json& value) {
     if (value == Json(std::string("selection"))) return CopyRequestMode::selection;
     if (value == Json(std::string("scrollback"))) return CopyRequestMode::scrollback;
     return make_error(ErrorCode::decode, "unknown CopyRequestMode value");
+}
+
+Result<Json> Codec<CreateWorkspaceRequestKind>::encode(const CreateWorkspaceRequestKind& value) {
+    switch (value) {
+        case CreateWorkspaceRequestKind::normal: return Json(std::string("normal"));
+        case CreateWorkspaceRequestKind::dock: return Json(std::string("dock"));
+    }
+    return make_error(ErrorCode::invalid_argument, "invalid enum value");
+}
+
+Result<CreateWorkspaceRequestKind> Codec<CreateWorkspaceRequestKind>::decode(const Json& value) {
+    if (value == Json(std::string("normal"))) return CreateWorkspaceRequestKind::normal;
+    if (value == Json(std::string("dock"))) return CreateWorkspaceRequestKind::dock;
+    return make_error(ErrorCode::decode, "unknown CreateWorkspaceRequestKind value");
 }
 
 Result<Json> Codec<IdsRequestKind>::encode(const IdsRequestKind& value) {
@@ -51463,8 +51494,9 @@ constexpr std::array<CommandFieldRequirement, 7> kCommand104FieldRequirements{{
     {"terminal_id", 9U, ""},
     {"workspace_name", 12U, "create-terminal-workspace-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand105FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 2> kCommand105FieldRequirements{{
     {"first_tab", 0U, "workspace-first-tab-v1"},
+    {"kind", 0U, "workspace-kind-dock-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand116FieldRequirements{{
     {"view", 12U, "shared-sizing-v1"},

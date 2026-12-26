@@ -295,7 +295,7 @@ extension WindowController {
         let members = services.windows.registry.members(of: state.id)
         let openable = { (id: String) -> Bool in
             guard let (workspace, _) = machines.workspace(id: id) else { return false }
-            return !workspace.isAnyHome
+            return !workspace.isAnyHome && !workspace.isDockPanel
         }
         guard let id = (state.workspaceRecency + members).first(where: openable) else { return false }
         state.showWorkspace(id)

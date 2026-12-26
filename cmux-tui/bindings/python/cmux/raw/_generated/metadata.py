@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8'
+IR_SHA256 = 'b9b4b94d0e5ee1fc291a3381ebebd99bcbd7a1a74f09f4acb0ef3ca0dced140d'
 
 
 @dataclass(frozen=True)
@@ -1473,6 +1473,7 @@ COMMANDS = {
             'expected_revision': CommandFieldMetadata(None, None),
             'first_tab': CommandFieldMetadata(None, 'workspace-first-tab-v1'),
             'key': CommandFieldMetadata(None, None),
+            'kind': CommandFieldMetadata(None, 'workspace-kind-dock-v1'),
             'mutation_id': CommandFieldMetadata(None, None),
             'name': CommandFieldMetadata(None, None),
             'name_source': CommandFieldMetadata(None, None),

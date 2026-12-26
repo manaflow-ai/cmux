@@ -262,6 +262,9 @@ impl Mux {
         });
         let id = record_id(install_id, window_id);
         let written = std::cell::Cell::new(None::<Value>);
+        // `workspace-kind-dock-v1`: the Dock panels the head names (dock_kind.rs).
+        let known_docks = self.presentation_snapshot().dock_workspaces.clone();
+        let docks_marked = std::cell::Cell::new(Vec::new());
         let mut commit = self.commit_state(
             mutation,
             operation,
@@ -343,6 +346,11 @@ impl Mux {
                     current.is_some() && is_open(&before),
                     &head,
                 )?);
+                docks_marked.set(crate::state::dock_kind::mark_panels(
+                    transaction,
+                    &head,
+                    &known_docks,
+                )?);
                 let result = json!({"id": id, "revision": snapshot.get("revision")});
                 written.set(Some(snapshot));
                 Ok(StateChanges::new(result, changes)
@@ -351,6 +359,7 @@ impl Mux {
         )?;
         if let Some(snapshot) = written.take() {
             commit.result = snapshot;
+            self.publish_dock_panels(docks_marked.take());
             self.emit(MuxEvent::WindowRecordsChanged);
         } else if commit.replayed && commit.result.get("record").is_none() {
             commit.result = self.read_registry_state(|connection| {

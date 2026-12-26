@@ -552,6 +552,7 @@ pub(super) fn advertised_capabilities(
         crate::state::home_store::WORKSPACE_KIND_CAPABILITY,
         crate::state::home_store::WORKSPACE_RECOVERED_CAPABILITY,
         crate::state::app_workspaces::APP_SCREENS_CAPABILITY,
+        crate::state::dock_kind::CAPABILITY,
         crate::state::agent_folder::CAPABILITY,
         crate::state::agent_start::CAPABILITY,
         crate::resource_router::OPEN_URL_CAPABILITY,

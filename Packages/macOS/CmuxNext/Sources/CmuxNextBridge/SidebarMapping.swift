@@ -145,10 +145,10 @@ public struct SidebarMapping {
         // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are the Chief's: the Chief item in
         // the top section shows them, and neither is ever a workspace row (nxdog28). With the Chief taken off the
         // sidebar it used to list as an unremovable "home" row (Leo 2026-12-10: "choosing "remove from sidebar" for
-        // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back.
+        // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back. Nor a Dock (`dock`).
         let listed = daemonSections.map { section in
             section.workspaces.filter { workspace in
-                let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
+                let lists = { !workspace.isAnyHome && !workspace.isDockPanel && workspaceFilter(workspace) }
                 return listing?(workspace, lists) ?? lists()
             }
         }

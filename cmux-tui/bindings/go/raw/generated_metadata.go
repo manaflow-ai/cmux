@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8"
+	SDKIRSHA256        = "b9b4b94d0e5ee1fc291a3381ebebd99bcbd7a1a74f09f4acb0ef3ca0dced140d"
 )
 
 type Authority string
@@ -167,7 +167,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"create-surface-with-receipt":        {Name: "create-surface-with-receipt", GoMethod: "CreateSurfaceWithReceipt", Authority: AuthorityControl, Since: 10, Capability: "creation-receipts-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"idempotency_key": "creation-attempt-keys-v1"}},
 	"create-tab-group":                   {Name: "create-tab-group", GoMethod: "CreateTabGroup", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"create-terminal":                    {Name: "create-terminal", GoMethod: "CreateTerminal", Authority: AuthorityControl, Since: 7, Capability: "workspace-registry-v1", Stream: "", FieldSince: map[string]uint32{"create_workspace": 12, "detached": 12, "env": 12, "keep": 12, "shell_args": 12, "terminal_id": 9, "workspace_name": 12}, FieldCapabilities: map[string]string{"create_workspace": "create-terminal-workspace-v1", "detached": "detached-terminals-v1", "env": "terminal-env-v1", "keep": "terminal-reap-v1", "shell_args": "terminal-shell-args-v1", "workspace_name": "create-terminal-workspace-v1"}},
-	"create-workspace":                   {Name: "create-workspace", GoMethod: "CreateWorkspace", Authority: AuthorityControl, Since: 7, Capability: "workspace-registry-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"first_tab": "workspace-first-tab-v1"}},
+	"create-workspace":                   {Name: "create-workspace", GoMethod: "CreateWorkspace", Authority: AuthorityControl, Since: 7, Capability: "workspace-registry-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"first_tab": "workspace-first-tab-v1", "kind": "workspace-kind-dock-v1"}},
 	"create-workspace-group":             {Name: "create-workspace-group", GoMethod: "CreateWorkspaceGroup", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"delete-bookmark":                    {Name: "delete-bookmark", GoMethod: "DeleteBookmark", Authority: AuthorityControl, Since: 12, Capability: "bookmarks-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"delete-browser-profile":             {Name: "delete-browser-profile", GoMethod: "DeleteBrowserProfile", Authority: AuthorityControl, Since: 12, Capability: "browser-profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
