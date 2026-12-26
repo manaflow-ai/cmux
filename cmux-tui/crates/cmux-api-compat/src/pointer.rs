@@ -37,14 +37,39 @@ fn unescape(token: &str, pointer: &str) -> Result<String, CompatError> {
     Ok(out)
 }
 
+fn push_escaped(token: &str, out: &mut String) {
+    if !token.bytes().any(|b| b == b'~' || b == b'/') {
+        out.push_str(token);
+        return;
+    }
+    for ch in token.chars() {
+        match ch {
+            '~' => out.push_str("~0"),
+            '/' => out.push_str("~1"),
+            _ => out.push(ch),
+        }
+    }
+}
+
 /// Escapes one token for use in a pointer.
 pub fn escape(token: &str) -> String {
-    token.replace('~', "~0").replace('/', "~1")
+    if !token.bytes().any(|b| b == b'~' || b == b'/') {
+        return token.to_owned();
+    }
+    let mut out = String::with_capacity(token.len() + 4);
+    push_escaped(token, &mut out);
+    out
 }
 
 /// Joins tokens back into a pointer.
 pub fn join(tokens: &[String]) -> String {
-    tokens.iter().map(|t| format!("/{}", escape(t))).collect()
+    let cap: usize = tokens.iter().map(|t| t.len() + 1).sum();
+    let mut out = String::with_capacity(cap);
+    for token in tokens {
+        out.push('/');
+        push_escaped(token, &mut out);
+    }
+    out
 }
 
 #[cfg(test)]
