@@ -14,7 +14,8 @@ import cloud_moved_chat  # noqa: E402
 
 
 class MovedChatTests(unittest.TestCase):
-    def run_proof(self, *, moved=None, send=None, cli_send=(1, "", '{"code": "chat.out_of_scope"}')):
+    def run_proof(self, *, moved=None, send=None, cli_send=(1, "", '{"code": "chat.out_of_scope"}'),
+                  bridge_beside=True):
         self.calls, self.steps = [], {}
 
         def word(words):
@@ -22,6 +23,8 @@ class MovedChatTests(unittest.TestCase):
 
         def cmux(*words, timeout=0):
             self.calls.append(words)
+            if words[0] == "acp":
+                return 0, json.dumps({"exe": f"{folder}/bin/acpmux", "build": "1.2.3"}), ""
             if words[:2] == ("chat", "move"):
                 return moved or (0, json.dumps({"path": "cloud_v2_move", "session": "s1", "status": "moved", "to": "cloud",
                                                 "answer": {"thread": "th_1"}}), "")
@@ -43,6 +46,9 @@ class MovedChatTests(unittest.TestCase):
             self.steps[name] = {"exit": code, **extra}
 
         with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "bin").mkdir()
+            if bridge_beside:
+                Path(folder, "bin", cloud_moved_chat.BRIDGE).touch(mode=0o755)
             self.proof = cloud_moved_chat.MovedChat(cmux=cmux, bridge=bridge, record=record,
                                                     why=lambda err, out: err or out, tag="ccp-1",
                                                     work=Path(folder), home=Path(folder))
@@ -67,6 +73,14 @@ class MovedChatTests(unittest.TestCase):
         self.assertEqual(cloud_moved_chat.app_env(env), {"PATH": "/bin", "ACPMUX_HOME": "/tmp/a"})
         proof = (ROOT / "scripts/cmux-next/cloud-chat-proof.py").read_text()
         self.assertLess(proof.index("ENV = cloud_moved_chat.app_env(ENV)"), proof.index("env=launch_env(ENV)"))
+
+    def test_an_acpmux_with_no_bridge_beside_it_stops_before_the_move(self):
+        said = self.run_proof(bridge_beside=False)
+        self.assertRegex(said, r"^fail: the app's acpmux can't offer Cloud \(.*/bin/acpmux; no cmux-cloud-v2-bridge beside it\)$")
+        self.assertFalse([words for words in self.calls if words[:2] == ("chat", "move")])
+        self.assertFalse(self.steps["the acpmux that moves the chat"]["bridge_beside_it"])
+        self.run_proof()
+        self.assertTrue(self.steps["the acpmux that moves the chat"]["bridge_beside_it"])
 
     def test_a_refused_move_or_one_that_was_there_already_sends_nothing(self):
         for moved in ((1, "", "refused"), (0, json.dumps({"status": "already", "to": "cloud"}), "")):
