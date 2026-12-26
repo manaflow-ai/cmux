@@ -688,6 +688,11 @@ pub struct Acpmux {
     builtins: std::sync::atomic::AtomicBool,
     /// When `refresh_preset` last ran, by preset.
     refreshed: Mutex<HashMap<String, std::time::Instant>>,
+    /// Local `(harness, model, effort)` triples where the session itself and
+    /// the model catalog both show the model takes no effort levels: later
+    /// sessions asking that effort send none. Other models and other effort
+    /// levels on the same model are unaffected.
+    no_effort: Mutex<HashSet<(String, String, String)>>,
     /// Whether the link may start a daemon on the socket when none answers
     /// (false: [`Acpmux::joining`]).
     starts: bool,
@@ -719,6 +724,7 @@ impl Acpmux {
             with_prompt: Mutex::new(HashSet::new()),
             builtins: std::sync::atomic::AtomicBool::new(false),
             refreshed: Mutex::new(HashMap::new()),
+            no_effort: Mutex::new(HashSet::new()),
             starts,
         }
     }
@@ -1591,6 +1597,91 @@ pub const SESSION_NEW_DEADLINE: Duration = Duration::from_secs(200);
 /// harness whose work it cannot read (not macOS), comes this far.
 pub const START_WAIT_CEILING: Duration = Duration::from_secs(30 * 60);
 
+/// Whether `session/new` failed while acpmux applied the session's `effort`:
+/// acpmux wraps its own answer as `session/new: effort "<e>" for <harness>:
+/// ...`. That can mean the model declares no effort levels (cursor, an
+/// opencode model without choices) or that it refuses this level; callers
+/// check the session and model catalog before remembering a refusal.
+fn effort_refused(error: &str) -> bool {
+    error.starts_with("session/new: effort \"")
+}
+
+/// Whether an effort refusal reads as the harness rejecting the option or
+/// level, not a transient start failure (a closed agent, timeout, ...). Only
+/// rejections are remembered; transient failures still retry without it.
+fn effort_rejected(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    [
+        "invalid params",
+        "unknown config option",
+        "unsupported",
+        "not supported",
+        "not available",
+        "method not found",
+    ]
+    .iter()
+    .any(|reason| lower.contains(reason))
+}
+
+/// The option ids that carry reasoning effort in a harness's `configOptions`.
+const EFFORT_OPTION_IDS: [&str; 6] = [
+    "effort",
+    "reasoning_effort",
+    "thinking",
+    "reasoning",
+    "thought_level",
+    "thinking_level",
+];
+
+fn is_effort_option(option: &Value) -> bool {
+    option
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| EFFORT_OPTION_IDS.contains(&id))
+        || option.get("category").and_then(Value::as_str) == Some("thought_level")
+}
+
+/// The model a successful session's own `configOptions` names when it is the
+/// requested model (or the full `<head>/<requested>` id) and lists no
+/// effort option at all. None when the response proves nothing: no options or
+/// model, another model, or any effort option (even if it lacks this level).
+fn response_takes_no_effort<'a>(result: &'a Value, asked: &str) -> Option<&'a str> {
+    let options = result.get("configOptions")?.as_array()?;
+    let model = options
+        .iter()
+        .find(|o| o["id"] == "model" || o["category"] == "model")
+        .and_then(|o| o["currentValue"].as_str())
+        .filter(|m| !m.is_empty())?;
+    let named = model == asked || (!asked.contains('/') && model.ends_with(&format!("/{asked}")));
+    if !named || options.iter().any(is_effort_option) {
+        return None;
+    }
+    Some(model)
+}
+
+/// Whether both the successful session itself and acpmux's model catalog
+/// show the requested model takes no effort levels at all. A catalog row
+/// alone proves nothing: a bundled or pre-probe row omits `efforts` because
+/// the model's levels are not known yet. An unreadable catalog or a model
+/// listing other levels leaves later sessions free to send effort.
+fn model_takes_no_effort(client: &RpcClient, spec: &SessionSpec, result: &Value) -> bool {
+    let Some(asked) = spec.model.as_deref() else {
+        return false;
+    };
+    let Some(model) = response_takes_no_effort(result, asked) else {
+        return false;
+    };
+    const CATALOG_DEADLINE: Duration = Duration::from_secs(2);
+    let Ok(answer) = client.request_within(
+        "_acpmux/models",
+        models_params(&spec.harness),
+        CATALOG_DEADLINE,
+    ) else {
+        return false;
+    };
+    ModelCatalog(answer).takes_effort(&spec.harness, model) == Some(false)
+}
+
 /// `session/new` with acpmux's name, harness, policy, model and preset.
 pub fn new_session(
     client: &RpcClient,
@@ -1607,6 +1698,17 @@ pub fn new_session_watching(
     preset: Option<&str>,
     keep_waiting: &mut dyn FnMut(Duration) -> bool,
 ) -> Result<String, String> {
+    new_session_watching_result(client, spec, preset, keep_waiting).map(|(id, _)| id)
+}
+
+/// [`new_session_watching`] with the daemon's `session/new` answer, whose
+/// `configOptions` report the model's actual choices (effort refusal cache).
+fn new_session_watching_result(
+    client: &RpcClient,
+    spec: &SessionSpec,
+    preset: Option<&str>,
+    keep_waiting: &mut dyn FnMut(Duration) -> bool,
+) -> Result<(String, Value), String> {
     let mut meta = session_meta(spec, preset);
     // A Cloud machine's Chief: its own Claude sessions sign in with the host's credential, as a
     // Cloud chat's launch does (turn_credential.rs). Only here, at the send: `session_meta` has
@@ -1686,7 +1788,7 @@ pub fn new_session_watching(
             spec.name
         ));
     }
-    Ok(id)
+    Ok((id, result))
 }
 
 impl Acpmux {
@@ -1742,7 +1844,56 @@ impl AgentPort for Acpmux {
             None if spec.peer.is_some() => None,
             None => self.default_preset_for(&spec.harness, &ready),
         };
-        new_session_watching(&*self.client()?, spec, preset, keep_waiting)
+        let client = self.client()?;
+        // A model that declares no effort refuses one at start (cursor,
+        // opencode: acpmux answers `effort "max" for <harness>`): the session
+        // runs on the model's own level, and later sessions on the same model
+        // asking the same effort send none. Never cache by harness alone, and
+        // never cache without checking the model's actual choices: one model
+        // with no choices must not disable effort for another model on the
+        // same harness or for a level the model supports. Local sessions
+        // only (the catalog and session options are this daemon's).
+        let mut spec = spec.clone();
+        let key = if spec.peer.is_none() {
+            spec.model.as_ref().and_then(|model| {
+                spec.effort
+                    .as_ref()
+                    .map(|effort| (spec.harness.clone(), model.clone(), effort.clone()))
+            })
+        } else {
+            None
+        };
+        if key.as_ref().is_some_and(|key| {
+            self.no_effort
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(key)
+        }) {
+            spec.effort = None;
+        }
+        match new_session_watching_result(&client, &spec, preset, keep_waiting) {
+            Err(e) if spec.effort.is_some() && effort_refused(&e) => {
+                crate::log::log(format!(
+                    "acpmux refused {}'s effort ({}); the session runs on the model's own level",
+                    spec.harness,
+                    spec.effort.as_deref().unwrap_or("")
+                ));
+                spec.effort = None;
+                let (id, result) =
+                    new_session_watching_result(&client, &spec, preset, keep_waiting)?;
+                if let Some((harness, model, effort)) = &key
+                    && effort_rejected(&e)
+                    && model_takes_no_effort(&client, &spec, &result)
+                {
+                    self.no_effort
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert((harness.clone(), model.clone(), effort.clone()));
+                }
+                Ok(id)
+            }
+            other => other.map(|(id, _)| id),
+        }
     }
 
     fn new_plain_session(&self, spec: &SessionSpec) -> Result<String, String> {

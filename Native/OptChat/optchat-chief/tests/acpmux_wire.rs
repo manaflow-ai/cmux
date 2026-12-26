@@ -66,8 +66,92 @@ fn turn_events(prompt_id: &str) -> Vec<Value> {
         .collect()
 }
 
+/// One fake model: the reasoning levels its session offers and what
+/// `_acpmux/models` has learned so far.
+#[derive(Clone, Copy)]
+struct FakeModel {
+    harness: &'static str,
+    id: &'static str,
+    /// Levels the model's session `configOptions` offers (empty: none).
+    choices: &'static [&'static str],
+    /// False: a bundled or pre-probe catalog row with no `efforts` yet.
+    catalog_efforts: bool,
+}
+
+impl FakeModel {
+    const fn new(
+        harness: &'static str,
+        id: &'static str,
+        choices: &'static [&'static str],
+    ) -> Self {
+        Self {
+            harness,
+            id,
+            choices,
+            catalog_efforts: true,
+        }
+    }
+
+    const fn unprobed(
+        harness: &'static str,
+        id: &'static str,
+        choices: &'static [&'static str],
+    ) -> Self {
+        Self {
+            harness,
+            id,
+            choices,
+            catalog_efforts: false,
+        }
+    }
+}
+
+/// OpenCode's picker: `big-pickle` declares no efforts, Claude models do.
+const OPENCODE_MODELS: &[FakeModel] = &[
+    FakeModel::new("opencode", "opencode/big-pickle", &[]),
+    FakeModel::new(
+        "opencode",
+        "opencode/claude-sonnet-5-5",
+        &["low", "medium", "high"],
+    ),
+];
+
+/// A model that takes only some levels (no `medium`).
+const LIMITED_EFFORT_MODELS: &[FakeModel] = &[FakeModel::new(
+    "opencode",
+    "opencode/limited",
+    &["low", "high"],
+)];
+
+/// A model whose bundled/pre-probe catalog row omits `efforts` even though
+/// its session does offer them.
+const UNPROBED_CATALOG_MODELS: &[FakeModel] = &[FakeModel::unprobed(
+    "opencode",
+    "opencode/claude-opus-5-5",
+    &["low", "high"],
+)];
+
+/// The fake harness's model row for a session (None: its first model is the
+/// default), matching an exact id, a `<head>/<model>` id, or a bare alias.
+fn fake_model<'a>(
+    models: &'a [FakeModel],
+    harness: Option<&str>,
+    requested: Option<&str>,
+) -> Option<&'a FakeModel> {
+    let harness = harness?;
+    match requested {
+        None => models.iter().find(|m| m.harness == harness),
+        Some(asked) => models.iter().find(|m| {
+            m.harness == harness
+                && (m.id == asked
+                    || m.id.ends_with(&format!("/{asked}"))
+                    || asked.ends_with(&format!("/{}", m.id)))
+        }),
+    }
+}
+
 fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Value>>>, fail_presets: bool) {
-    serve_with(listener, requests, fail_presets, &[]);
+    serve_with(listener, requests, fail_presets, &[], &[]);
 }
 
 /// The first of `set`'s keys (in acpmux's order: sorted) that a daemon
@@ -88,6 +172,7 @@ fn serve_with(
     requests: Arc<Mutex<Vec<Value>>>,
     fail_presets: bool,
     unknown: &'static [&'static str],
+    models: &'static [FakeModel],
 ) {
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
@@ -118,28 +203,86 @@ fn serve_with(
                         "_acpmux/sessions" => send(reply(
                             json!({"sessions": [{"sessionId": "old", "name": "x", "status": "idle"}]}),
                         )),
-                        "session/new" => {
-                            let mut answer = json!({"sessionId": "s-1"});
-                            let harness = &req["params"]["_meta"]["acpmux"]["harness"];
-                            let speed = match harness.as_str() {
-                                Some("codex" | "codex-sr2")
-                                    if req["params"]["_meta"]["acpmux"]["model"]
-                                        == "gpt-6-astra" =>
-                                {
-                                    "priority"
+                        "_acpmux/models" => {
+                            let mut harnesses: Vec<Value> = Vec::new();
+                            for fake in models {
+                                let mut row = json!({"id": fake.id, "name": fake.id});
+                                if fake.catalog_efforts && !fake.choices.is_empty() {
+                                    row["efforts"] = json!(fake.choices);
                                 }
-                                Some("codex-app-server") => "priority",
-                                Some("codex-acp") => "fast",
-                                Some("codex-old" | "claude-sr") => "on",
-                                Some("grok") => "true",
-                                _ => "",
-                            };
-                            if !speed.is_empty() {
-                                answer["configOptions"] = json!([{"id":if speed == "true" {"fast"} else {"fast-mode"},"options":[
-                                    {"value":"off"}, {"value":speed}, {"value":"ultrafast"}
-                                ]}]);
+                                if !fake.catalog_efforts {
+                                    row["curated"] = json!(true);
+                                }
+                                match harnesses
+                                    .iter_mut()
+                                    .find(|h| h["harness"].as_str() == Some(fake.harness))
+                                {
+                                    Some(h) => h["models"].as_array_mut().unwrap().push(row),
+                                    None => harnesses
+                                        .push(json!({"harness": fake.harness, "models": [row]})),
+                                }
                             }
-                            send(reply(answer));
+                            send(reply(json!({"harnesses": harnesses})));
+                        }
+                        "session/new" => {
+                            let meta = &req["params"]["_meta"]["acpmux"];
+                            let harness = meta["harness"].as_str();
+                            let requested = meta["model"].as_str();
+                            let fake = fake_model(models, harness, requested);
+                            let effort = meta.get("effort").and_then(Value::as_str);
+                            if let (Some(effort), Some(choices)) = (effort, fake.map(|m| m.choices))
+                                && !choices.contains(&effort)
+                            {
+                                // acpmux's wrapper for a model that takes no
+                                // effort or refuses this level.
+                                send(
+                                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("effort {effort:?} for {}: Invalid params", harness.unwrap_or(""))}}),
+                                );
+                            } else {
+                                let mut answer = json!({"sessionId": "s-1"});
+                                let mut options: Vec<Value> = Vec::new();
+                                let model = fake.map(|m| m.id).or(requested);
+                                if let Some(model) = model {
+                                    options.push(json!({
+                                        "id": "model", "name": "Model",
+                                        "category": "model", "type": "select",
+                                        "currentValue": model,
+                                        "options": [{"value": model, "name": model}],
+                                    }));
+                                }
+                                if let Some(choices) = fake.map(|m| m.choices)
+                                    && !choices.is_empty()
+                                {
+                                    options.push(json!({
+                                        "id": "effort", "name": "Effort",
+                                        "category": "thought_level", "type": "select",
+                                        "currentValue": choices[0],
+                                        "options": choices.iter().map(|c| json!({"value": c, "name": c})).collect::<Vec<_>>(),
+                                    }));
+                                }
+                                let harness = meta["harness"].as_str();
+                                let speed = match harness {
+                                    Some("codex" | "codex-sr2")
+                                        if meta["model"] == "gpt-6-astra" =>
+                                    {
+                                        "priority"
+                                    }
+                                    Some("codex-app-server") => "priority",
+                                    Some("codex-acp") => "fast",
+                                    Some("codex-old" | "claude-sr") => "on",
+                                    Some("grok") => "true",
+                                    _ => "",
+                                };
+                                if !speed.is_empty() {
+                                    options.push(json!({"id":if speed == "true" {"fast"} else {"fast-mode"},"options":[
+                                        {"value":"off"}, {"value":speed}, {"value":"ultrafast"}
+                                    ]}));
+                                }
+                                if !options.is_empty() {
+                                    answer["configOptions"] = json!(options);
+                                }
+                                send(reply(answer));
+                            }
                         }
                         // A selected peer's response names its provenance; old
                         // daemons answered with the local catalog and no marker.
@@ -476,6 +619,307 @@ fn a_required_preset_is_installed_and_named_in_session_new() {
     assert!(new["params"]["_meta"]["acpmux"].get("effort").is_none());
 }
 
+// The port's turn preset belongs to the harness family it was installed for:
+// a session on another family (an ACP harness, opencode) must not inherit
+// Claude Code's args and system prompt. acpmux refuses both there ("only
+// Claude Code harnesses take preset args"), so an engine swapped to opencode
+// failed every turn at session/new.
+#[test]
+fn another_harness_family_never_inherits_the_turn_preset() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let claude_turn = Preset {
+        name: "optchat-chief-1a2b3c4d".into(),
+        harness: "claude".into(),
+        env: Default::default(),
+        args: vec!["--tools".into(), String::new()],
+        system_prompt: Some("the Chief's system text".into()),
+    };
+    let acpmux = Acpmux::new(socket, Some(claude_turn), Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.preset = None;
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let new = requests
+        .iter()
+        .find(|r| r["method"] == "session/new")
+        .unwrap();
+    assert!(
+        new["params"]["_meta"]["acpmux"].get("preset").is_none(),
+        "an opencode session starts without Claude's preset: {new}"
+    );
+}
+
+// A model that declares no effort refuses it at session/new (cursor and
+// opencode: `effort "medium" for opencode: Invalid params`). The session
+// runs on the model's own level, and later sessions on that model send none.
+#[test]
+fn a_harness_that_refuses_effort_starts_on_its_own_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        OPENCODE_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = Some("opencode/big-pickle".into());
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    {
+        let requests = requests.lock().unwrap();
+        let sent: Vec<&Value> = requests
+            .iter()
+            .filter(|r| r["method"] == "session/new")
+            .collect();
+        assert_eq!(sent.len(), 2, "one refused attempt, then one retry");
+        assert!(sent[0]["params"]["_meta"]["acpmux"].get("effort").is_some());
+        assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    }
+    // The model is remembered: the next session sends no effort at all.
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[2]["params"]["_meta"]["acpmux"].get("effort").is_none());
+}
+
+// One refused effort must not disable effort for every later model on the
+// harness: opencode's big-pickle declares no choices, its Claude models do.
+#[test]
+fn an_effort_refusal_is_scoped_to_the_model_without_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        OPENCODE_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = Some("opencode/big-pickle".into());
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    // Switch to a model on the same harness that supports effort.
+    spec.model = Some("opencode/claude-sonnet-5-5".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(
+        sent.len(),
+        3,
+        "big-pickle refused once then retried; the supported model starts directly"
+    );
+    assert!(sent[0]["params"]["_meta"]["acpmux"].get("effort").is_some());
+    assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert_eq!(
+        sent[2]["params"]["_meta"]["acpmux"]["model"],
+        json!("opencode/claude-sonnet-5-5")
+    );
+    assert_eq!(
+        sent[2]["params"]["_meta"]["acpmux"]["effort"],
+        json!("medium"),
+        "a refused effort on one model must not strip effort from another model"
+    );
+}
+
+// The refusal can also mean this level is unsupported (not that the model
+// takes no effort): a later supported level on the same model still goes out.
+#[test]
+fn an_unsupported_effort_level_is_not_remembered_for_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        LIMITED_EFFORT_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = Some("opencode/limited".into());
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    spec.effort = Some("low".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["params"]["_meta"]["acpmux"]["effort"], "medium");
+    assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert_eq!(
+        sent[2]["params"]["_meta"]["acpmux"]["effort"],
+        json!("low"),
+        "an unsupported level must not disable a level the model supports"
+    );
+}
+
+// A bundled or pre-probe catalog row may omit `efforts` before acpmux has
+// learned the model's levels. The session's own options still show them, so
+// an unsupported level must not cache the model as taking no effort.
+#[test]
+fn a_pre_probe_catalog_row_without_efforts_keeps_a_supported_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        UNPROBED_CATALOG_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = Some("opencode/claude-opus-5-5".into());
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    spec.effort = Some("low".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["params"]["_meta"]["acpmux"]["effort"], "medium");
+    assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert_eq!(
+        sent[2]["params"]["_meta"]["acpmux"]["effort"],
+        json!("low"),
+        "a pre-probe catalog row without efforts proves nothing about the session's levels"
+    );
+}
+
+// A model named by its bare alias still resolves to the full id the session
+// reports; caching that alias never suppresses a different model's effort.
+#[test]
+fn a_model_alias_caches_only_that_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        OPENCODE_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = Some("big-pickle".into());
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    spec.model = Some("opencode/claude-sonnet-5-5".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 4);
+    assert!(sent[0]["params"]["_meta"]["acpmux"].get("effort").is_some());
+    assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert!(sent[2]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert_eq!(
+        sent[3]["params"]["_meta"]["acpmux"]["effort"],
+        json!("medium"),
+        "the alias's refusal must not strip the supported model's effort"
+    );
+}
+
+// A session naming no model uses the harness default: never cache that
+// decision under the harness or an empty model, so a later named model keeps
+// its supported effort.
+#[test]
+fn an_unnamed_default_model_does_not_cache_effort_for_another_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        OPENCODE_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = None;
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    spec.model = Some("opencode/claude-sonnet-5-5".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 5);
+    assert!(sent[0]["params"]["_meta"]["acpmux"].get("effort").is_some());
+    assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert!(sent[2]["params"]["_meta"]["acpmux"].get("effort").is_some());
+    assert!(sent[3]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert_eq!(
+        sent[4]["params"]["_meta"]["acpmux"]["effort"],
+        json!("medium"),
+        "the unnamed default's refusal must not strip a named model's effort"
+    );
+}
+
 // The compactor's cached layout needs preset args: a daemon that refuses the
 // key still gets the preset (without args), and the port says args are off,
 // so the compactor keeps the old layout.
@@ -490,6 +934,7 @@ fn preset_args_are_sent_and_feature_detected() {
             requests.clone(),
             false,
             if old { &["args"] } else { &[] },
+            &[],
         );
         let acpmux = Acpmux::new(socket, None, vec![compactor_preset()]);
         connect(&acpmux);
@@ -535,6 +980,7 @@ fn a_preset_system_prompt_is_installed_replaced_and_feature_detected() {
             requests.clone(),
             false,
             unknown,
+            &[],
         );
         let preset = Preset {
             system_prompt: Some("seed".into()),
