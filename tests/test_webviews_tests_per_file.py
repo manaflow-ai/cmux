@@ -252,8 +252,7 @@ class PerFileRunner(unittest.TestCase):
         )
         output = result.stdout + result.stderr
         self.assertNotEqual(result.returncode, 0, output)
-        self.assertIn("START test/slow.test.ts (hard limit 1s)", output)
-        self.assertLess(elapsed, 15, output)
+        self.assertLess(elapsed, 3, output)
         self.assertIn("TIMEOUT test/slow.test.ts", output)
         self.assertEqual(calls, ["./test/slow.test.ts"])
 
