@@ -278,3 +278,51 @@ async fn a_machine_removed_while_connected_loses_every_circuit_and_gets_no_new_o
         assert!(again.dial_service(&world.b_id, CircuitService::Echo).await.is_err());
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_removed_while_disconnected_gets_no_circuit() {
+    let world = world(LONG).await;
+    let a = world.machine(world.key_a);
+    drop(world.first(&a, CircuitService::Echo).await);
+    drop(a);
+    // A key the account never had makes B ask the platform now, while A is still listed: the
+    // answer to that ask is not a new one for A's circuit a moment later.
+    let stranger = world.machine(random_key());
+    assert!(stranger.dial_service(&world.b_id, CircuitService::Echo).await.is_err());
+
+    world.remove_a();
+    let again = world.machine(world.key_a);
+    let dialed = again.dial_service(&world.b_id, CircuitService::Echo).await;
+    assert!(dialed.is_err(), "a removed machine was admitted on an answer from before");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_outage_of_the_platform_cuts_nothing_and_a_long_one_does() {
+    let world = world(Duration::from_secs(6)).await;
+    let a = world.machine(world.key_a);
+    let mut circuit = world.first(&a, CircuitService::Echo).await;
+    // Admitted on an answer asked for just now, so the lapse runs from here.
+    world.platform.down.store(true, Ordering::SeqCst);
+
+    let inside = world.machine(world.key_a);
+    let mut second = inside
+        .dial_service(&world.b_id, CircuitService::Echo)
+        .await
+        .expect("a short outage refused a machine of the account");
+    assert!(carries(&mut circuit).await && carries(&mut second).await);
+
+    assert!(
+        ends(&mut circuit, Duration::from_secs(10)).await.is_some(),
+        "a circuit outlived the lapse with no word from the platform"
+    );
+    let outside = world.machine(world.key_a);
+    assert!(
+        outside.dial_service(&world.b_id, CircuitService::Echo).await.is_err(),
+        "an answer past the lapse admitted a machine"
+    );
+
+    world.platform.down.store(false, Ordering::SeqCst);
+    let back = world.machine(world.key_a);
+    let mut circuit = world.first(&back, CircuitService::Echo).await;
+    assert!(carries(&mut circuit).await);
+}
