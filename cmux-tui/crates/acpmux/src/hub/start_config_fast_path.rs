@@ -61,7 +61,76 @@ pub(super) struct StartConfig<'a> {
     pub retry_effort: Option<&'a str>,
 }
 
+use crate::hub::tap::start_options::advertises;
+
 impl Hub {
+    /// OpenCode can advertise a custom provider *after* session/new
+    /// and even just after refusing a model. Retry only the selector,
+    /// before the first prompt, on evidence from this same session.
+    async fn select_start_model(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        model: &str,
+        opencode: bool,
+    ) -> Result<(), RpcError> {
+        // Listen before sampling an incomplete catalog. A provider
+        // update can be on the wire before set_model returns its error.
+        let watch =
+            (opencode && model.contains('/')).then(|| session.watch_start_model(model)).flatten();
+        let missing = watch.is_some()
+            && !session.read_meta(|m| advertises(m.config_options.as_deref(), model));
+        let started = tokio::time::Instant::now();
+        let error = match self.set_model(session, model).await {
+            Ok(_) => return Ok(()),
+            Err(error) => error,
+        };
+        if error.code != -32602
+            || error.message != format!("Invalid params: model not found: {model}")
+            || error.data.as_ref().is_some_and(|data| {
+                data.get("modelId").and_then(Value::as_str) != Some(model)
+                    || data.get("providerId").and_then(Value::as_str) != model.split('/').next()
+            })
+        {
+            return Err(error);
+        }
+        let Some(watch) = watch.filter(|_| missing) else { return Err(error) };
+        if !watch.offered(started.elapsed()).await
+            || !self.child_for(session).await?.drain_updates().await
+            || !watch.current(session)
+        {
+            return Err(error);
+        }
+        self.set_model(session, model).await.map(|_| ())
+    }
+
+    /// Startup can set an effort and change mode after the model
+    /// selection. Validate what the provider actually retained before
+    /// publishing this session or sending the first prompt.
+    pub(super) fn confirm_picker(
+        session: &Session,
+        model_soft: bool,
+        effort_soft: bool,
+    ) -> Result<(), RpcError> {
+        if session.picker().is_none() {
+            return Ok(());
+        }
+        let meta = session.meta();
+        let mut applied = session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if applied.model.as_deref().is_some_and(|id| !already_on_start_model(&meta, id)) {
+            applied.model = None;
+            if !model_soft {
+                return Err(RpcError::invalid_params("OpenCode changed the model during startup"));
+            }
+        }
+        if applied.effort.as_deref().is_some_and(|id| !already_on_start_effort(&meta, id, false)) {
+            applied.effort = None;
+            if !effort_soft {
+                return Err(RpcError::invalid_params("OpenCode changed the effort during startup"));
+            }
+        }
+        Ok(())
+    }
+
     /// Applies the requested start `model` and `effort` to a newly created session, skipping any
     /// RPC whose target value already matches what the harness reported at `session/new`.
     /// Returns whether the session confirmed a preference the catalog had ruled out.
@@ -70,6 +139,10 @@ impl Hub {
         session: &Arc<Session>,
         cfg: StartConfig<'_>,
     ) -> Result<bool, RpcError> {
+        let opencode = super::super::tap::start_options::uses_picker(cfg.agent, cfg.profile);
+        if opencode {
+            session.remember_launch_picker(cfg.agent);
+        }
         let mut model_changed = false;
         if let Some(m) = cfg.model
             && !cfg.spawn_model
@@ -102,7 +175,7 @@ impl Hub {
                 crate::lockdown::check_model(&m)?;
                 super::super::start_defaults::model_applied(session, &m);
             } else {
-                match self.set_model(session, &m).await {
+                match self.select_start_model(session, &m, opencode).await {
                     Ok(_) => model_changed = true,
                     Err(e) => {
                         // A start value the harness refuses (start_defaults.rs): the
@@ -121,7 +194,7 @@ impl Hub {
                                 cfg.agent
                             )));
                         } else {
-                            let hint = if catalog.is_empty() {
+                            let hint = if opencode || catalog.is_empty() {
                                 String::new()
                             } else {
                                 format!("; models: {}", catalog.join(", "))
