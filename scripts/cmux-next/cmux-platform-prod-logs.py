@@ -41,6 +41,7 @@ stdin: one line, a Cloudflare API token that may read Workers observability. Nev
 import argparse
 import datetime
 import importlib.util
+import itertools
 import json
 import math
 import os
@@ -3350,21 +3351,27 @@ def query(token, service, frm, to, offset=None, needle=None):
         data=json.dumps(body).encode(), method="POST",
         headers={"authorization": f"Bearer {token}", "content-type": "application/json",
                  "user-agent": "cmux-platform-prod-logs/1"})
-    # A 7-day count is dozens of queries in a row and ran into the API's rate limit after 18 s (cmux run 51826429397):
-    # wait as long as the answer says, else 15 s, then 30 s, then a minute at a time. Every read shares the limit, so
-    # another run can hold it for minutes: three 7-day counts in a row gave up after four and lost all they had read.
-    for wait in (15, 30, *[60] * RATE_LIMIT_MINUTES, None):
+    # A 7-day count is dozens of queries in a row and ran into the API's rate limit after 18 s (cmux run 51826429397).
+    # Every read shares the limit, so another run can hold it for minutes. The answer says how long to wait, but often
+    # only seconds: 17 such waits were over after four minutes, and the count lost all it had read (run 51942040892).
+    # So it goes on until RATE_LIMIT_MINUTES have been waited, a minute at a time or longer if told so.
+    waited = 0
+    for least in itertools.chain((15, 30), itertools.repeat(60)):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code in (502, 503, 504):
                 raise TooSlow(f"telemetry query refused: HTTP {e.code}") from None
-            if e.code != 429 or wait is None:
+            if e.code != 429 or waited >= RATE_LIMIT_MINUTES * 60:
                 # The refusal body is not printed: only the status.
                 sys.exit(f"telemetry query refused: HTTP {e.code}")
             said = (e.headers.get("retry-after") or "").strip()
-            time.sleep(min(int(said), 300) if said.isdigit() else wait)
+            told = min(int(said), 300) if said.isdigit() else least
+            # Only the first refusal's word may be shorter than ours.
+            wait = told if least == 15 else max(told, least)
+            time.sleep(wait)
+            waited += wait
 
 
 def fetch(token, service, frm, to, needle, splits=False):
