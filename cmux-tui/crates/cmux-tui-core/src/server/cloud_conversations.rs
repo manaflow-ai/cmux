@@ -441,6 +441,37 @@ fn check_install_token_forwarder(mux: &Mux, client: u64) -> anyhow::Result<()> {
     .into())
 }
 
+/// Refuses saving a secret under an AI provider's name while an administrator forces
+/// `DisableAICredentialUpload`. Other secrets, listing and removing stay.
+fn check_secret_names(action: &str, params: &Value) -> anyhow::Result<()> {
+    if !cmux_config::managed::credentials::upload_locked(saved_secret_names(action, params)) {
+        return Ok(());
+    }
+    Err(CloudError::Rejected {
+        code: "policy.credential_upload_disabled".into(),
+        message: "Saving AI provider keys to cmux is turned off by your organization.".into(),
+        retryable: false,
+    }
+    .into())
+}
+
+/// The names `action` saves a secret under: the vault's `set`, and the secrets of a Cloud
+/// environment that is created or updated, its plain variables included.
+fn saved_secret_names<'a>(action: &str, params: &'a Value) -> Vec<&'a str> {
+    let fields = match action {
+        "set" => return params["name"].as_str().into_iter().collect(),
+        "create" => &params["environment"],
+        "update" => &params["patch"],
+        _ => return Vec::new(),
+    };
+    ["secrets", "set_secrets", "env_vars"]
+        .into_iter()
+        .filter_map(|list| fields[list].as_array())
+        .flatten()
+        .filter_map(|entry| entry["name"].as_str())
+        .collect()
+}
+
 /// The verified app, or a local process with its own install token
 /// ([`may_forward_install_token`]), forwards a platform origin and an install token.
 pub(super) fn environment(
@@ -449,6 +480,7 @@ pub(super) fn environment(
     params: EnvironmentParams,
 ) -> anyhow::Result<Value> {
     check_install_token_forwarder(mux, client)?;
+    check_secret_names(&params.action, &params.params)?;
     Ok(service(mux, client)?.environment(
         &params.action,
         &params.params,
@@ -466,6 +498,10 @@ pub(super) fn vault_env(
 ) -> anyhow::Result<Value> {
     check_install_token_forwarder(mux, client)?;
     let mut params = params;
+    if let Err(refused) = check_secret_names(&params.action, &params.params) {
+        crate::cloud_conversations::wipe_value(&mut params.params);
+        return Err(refused);
+    }
     let answer = service(mux, client)?.vault_env(
         &params.action,
         &params.params,

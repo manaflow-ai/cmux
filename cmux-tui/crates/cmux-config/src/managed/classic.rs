@@ -2,7 +2,8 @@
 //! which 2.0 updates in place (cmux#86216). A key 2.0 kept is taken as it is;
 //! the others become the 2.0 control that turns the same thing off. Nothing
 //! here turns anything on: a key that is absent or not forced changes
-//! nothing, and neither does a lock that is `false` or of the wrong type.
+//! nothing, and neither does a lock that is `false` or of the wrong type. The integers 1 and 0 are
+//! `true` and `false`, as classic read them: some MDM servers write a switch that way.
 //!
 //! The one place of this rule: the Rust reader calls [`read_into`], the Mac
 //! app's reader the `managed.classic` op.
@@ -21,6 +22,10 @@ const KEPT: [&str; 6] = [
     "DisableTelemetry",
     "SocketControlMode",
 ];
+
+/// The keys of [`KEPT`] that are switches.
+const KEPT_SWITCHES: [&str; 4] =
+    ["BrowserAllowLocalFiles", "BrowserAllowLocalhost", "DisableAutoUpdate", "DisableTelemetry"];
 
 /// Locks 2.0 still reads under their own name, taken only when `true`.
 const LOCKS: [&str; 4] = [
@@ -52,6 +57,20 @@ const SETTINGS_OFF: [(&str, &str); 4] = [
 ];
 const DISABLED_FEATURES: &str = "DisabledFeatures";
 
+const DISCOVERY: &str = "DisableDeviceDiscovery";
+/// Keys that also turned off looking for other computers in classic.
+const DISCOVERY_OFF: [&str; 3] =
+    ["DisableIrohNetworking", "DisableRemoteConnections", "DisableRemoteControl"];
+
+/// A switch as classic read it: a boolean, or the number 1 or 0.
+fn switch(value: &Value) -> Option<bool> {
+    value.as_bool().or_else(|| match value.as_f64()? {
+        1.0 => Some(true),
+        0.0 => Some(false),
+        _ => None,
+    })
+}
+
 /// Every classic key with an effect.
 pub fn keys() -> impl Iterator<Item = &'static str> {
     KEPT.into_iter()
@@ -81,14 +100,20 @@ pub fn read_into(
 /// domain forces for the same key wins; `DisabledFeatures` gets the features
 /// of both.
 pub fn apply(forced: &mut BTreeMap<String, Value>, classic: &BTreeMap<String, Value>) {
-    let on = |key: &str| classic.get(key).and_then(Value::as_bool) == Some(true);
+    let on = |key: &str| classic.get(key).and_then(switch) == Some(true);
     for key in KEPT {
         if let Some(value) = classic.get(key) {
-            forced.entry(key.to_string()).or_insert_with(|| value.clone());
+            let read = KEPT_SWITCHES.contains(&key).then(|| switch(value)).flatten();
+            forced
+                .entry(key.to_string())
+                .or_insert_with(|| read.map_or_else(|| value.clone(), Value::Bool));
         }
     }
     for key in LOCKS.into_iter().filter(|key| on(key)) {
         forced.entry(key.to_string()).or_insert(Value::Bool(true));
+    }
+    if DISCOVERY_OFF.into_iter().any(on) {
+        forced.entry(DISCOVERY.to_string()).or_insert(Value::Bool(true));
     }
     for (_, setting) in SETTINGS_OFF.iter().filter(|(key, _)| on(key)) {
         forced.entry((*setting).to_string()).or_insert(Value::Bool(false));

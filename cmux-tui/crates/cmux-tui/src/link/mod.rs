@@ -64,6 +64,7 @@ pub(crate) fn live_stop_chat(chat: &str) -> anyhow::Result<bool> {
     sync_cli::live::stop_chat(chat)
 }
 
+mod managed;
 mod spans;
 mod start_chat_cli;
 mod state;
@@ -158,6 +159,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
     // a refusal, and never hides the action from the dispatch below.
     let json = args.first().is_some_and(|arg| arg == "--json");
     let args = if json { args.get(1..).unwrap_or_default() } else { args };
+    if let Some(code) = managed::refused(args) {
+        return code;
+    }
     // `dial` has its own exit codes and always one JSON line on stderr.
     if args.first().map(String::as_str) == Some("dial") {
         return dial_cli::run(&args[1..]);

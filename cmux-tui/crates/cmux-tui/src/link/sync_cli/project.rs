@@ -561,6 +561,11 @@ fn prewarm_command(args: &[String]) -> anyhow::Result<Value> {
 /// `serve`: builds the streaming catalog and compressed snapshot, dials the machine, streams the
 /// manifest, prints the machine's ready line, and serves reads until the machine is gone.
 fn serve_command(args: &[String]) -> anyhow::Result<Value> {
+    // This process only serves the folder: ending it is how the machine loses it, as `stop` does.
+    crate::link::managed::when_forbidden(|| {
+        eprintln!("cmux link project: file transfer is turned off by the organization; stopping");
+        std::process::exit(1);
+    });
     let (mut socket, mut at, mut name, mut folder, mut any_size) = (None, None, None, None, false);
     let mut machine_arg: Option<String> = None;
     let mut store_handed = false;

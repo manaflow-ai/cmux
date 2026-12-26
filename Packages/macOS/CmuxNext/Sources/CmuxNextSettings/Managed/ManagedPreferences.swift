@@ -76,6 +76,16 @@ public nonisolated struct ManagedPreferences: Sendable, Equatable {
         SettingsRust.answer("managed.is_setting_key", ["key": .string(key)])["valid"]?.boolValue ?? false
     }
 
+    /// The forced value of `key` as JSON. A policy key whose value has no JSON form (`<data>`, `<date>`) keeps a
+    /// null: the administrator did force it, and a policy that closes on a value of the wrong type
+    /// (`BrowserURLAllowlist`, `DisabledFeatures`, `SocketControlMode`) must see one.
+    static func forcedJSON(_ key: String, fromPropertyList value: Any) -> JSONValue? {
+        if let json = json(fromPropertyList: value) { return json }
+        let isPolicy = key != "Recommended" && key.first.map { ("A"..."Z").contains($0) } == true
+        guard isPolicy else { return nil }
+        return .some(.null)
+    }
+
     /// Converts a property list value (CFPreferences or a plist file) to JSON.
     /// Dates and data have no cmux.json form and are dropped.
     public static func json(fromPropertyList value: Any) -> JSONValue? {

@@ -31,12 +31,14 @@ pub fn runs_particle(
         || model.filter(|m| !m.is_empty()).or_else(default).is_some_and(is_particle_model)
 }
 
-/// Whether model id `model` is Particle's, bare or behind a provider (`particle-1`,
-/// `particle-ai/particle-1`, `openrouter/particle-ai/particle-1`).
+/// Whether model id `model` is Particle's: `particle-1`, alone or at an endpoint the person added
+/// (`byo/`), or anything of the provider `particle-ai` behind any router
+/// (`openrouter/particle-ai/particle-1`). Another provider's model that is only named alike
+/// (`acme/particle-physics`) is not.
 pub fn is_particle_model(model: &str) -> bool {
     let model = model.trim().to_ascii_lowercase();
-    let mut parts = model.rsplit('/');
-    parts.next().is_some_and(named) || parts.any(|provider| provider == "particle-ai")
+    let own = model.strip_prefix(&format!("{OPENCODE_PROVIDER}/")).unwrap_or(&model);
+    named(own) || model.rsplit('/').skip(1).any(|provider| provider == "particle-ai")
 }
 
 fn named(name: &str) -> bool {

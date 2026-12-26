@@ -1170,9 +1170,9 @@ pub(crate) async fn forward_put(
     result
 }
 
-/// Refuses upload `m` between this computer and another one while an administrator forces
-/// `DisableFileTransfer`. Only what starts an upload is refused; a started one may still be
-/// cancelled.
+/// Refuses upload or file read `m` between this computer and another one while an administrator
+/// forces `DisableFileTransfer`. Only what starts one is refused: a started upload may still be
+/// cancelled, and a file that is open is read to its end.
 pub(crate) fn check_transfer_allowed(m: &str) -> Result<(), RpcError> {
     let starts = matches!(
         m,
@@ -1180,6 +1180,7 @@ pub(crate) fn check_transfer_allowed(m: &str) -> Result<(), RpcError> {
             | crate::rpc::method::MUX_FILE_PUT_BEGIN
             | crate::rpc::method::MUX_FILE_PUT_CHUNK
             | crate::rpc::method::MUX_FILE_PUT_DATA
+            | crate::rpc::method::MUX_MEDIA_OPEN
     );
     if !starts || !cmux_config::managed::locked("DisableFileTransfer") {
         return Ok(());

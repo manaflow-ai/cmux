@@ -191,6 +191,18 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     })
 }
 
+/// Refuses to keep a secret under an AI provider's name while an administrator forces
+/// `DisableAICredentialUpload`. Other secrets, listing and removing stay.
+fn check_managed<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+) -> Result<(), cmux_vault_e2e::client::Failure> {
+    if !cmux_config::managed::credentials::upload_locked(names) {
+        return Ok(());
+    }
+    let why = crate::localization::catalog().app_control.cloud_team_keys_managed_off;
+    Err(cmux_vault_e2e::client::Failure::new("policy.credential_upload_disabled", why))
+}
+
 /// The Cloud API and a bearer: flags and env first, else the signed-in app.
 fn auth(
     opts: &Opts,
@@ -464,6 +476,11 @@ pub(super) fn perform(
     json: bool,
 ) -> Result<(Value, String), cmux_vault_e2e::client::Failure> {
     use cmux_vault_e2e::client::Failure;
+    match &verb {
+        Verb::Set { name, .. } => check_managed([name.as_str()])?,
+        Verb::Import { only: Some(names), .. } => check_managed(names.iter().map(String::as_str))?,
+        _ => {}
+    }
     let (origin, bearer, team_header) = auth(opts)?;
     let header = opts.team.clone().or(team_header);
     let http = Transport::new(origin.clone(), bearer, header)
@@ -615,6 +632,7 @@ pub(super) fn perform(
                 .filter(|e| picked.contains(&e.name))
                 .map(|e| (e.name.as_str(), &scope, e.value.as_str()))
                 .collect();
+            check_managed(picked.iter().map(String::as_str))?;
             let done = vault.set_many(&entries)?;
             let synced = vault.sync().map(|rows| rows.len()).unwrap_or(0);
             let names: Vec<&str> = done.iter().map(|(n, _)| n.as_str()).collect();

@@ -20,6 +20,21 @@ nonisolated extension ManagedPreferences {
         "DisableEmbeddedBrowser": .settingOff("browser.enabled"),
     ]
 
+    /// The kept keys that are switches.
+    private static let keptSwitches: Set = ["BrowserAllowLocalFiles", "BrowserAllowLocalhost", "DisableAutoUpdate", "DisableTelemetry"]
+    /// Keys that also turned off looking for other computers in classic.
+    private static let discoveryOff: Set = ["DisableIrohNetworking", "DisableRemoteConnections", "DisableRemoteControl"]
+
+    /// A switch as classic read it: a boolean, or the number 1 or 0.
+    private static func classicSwitch(_ value: JSONValue) -> Bool? {
+        switch value {
+        case .bool(let on): on
+        case .number(1): true
+        case .number(0): false
+        default: nil
+        }
+    }
+
     enum ClassicEffect {
         /// 2.0 reads the key under its own name, whatever its value.
         case kept
@@ -53,14 +68,19 @@ nonisolated extension ManagedPreferences {
     private func withoutRust(_ classic: [String: JSONValue]) -> ManagedPreferences {
         var result = self
         for (key, value) in classic.sorted(by: { $0.key < $1.key }) {
+            let isOn = Self.classicSwitch(value) == true
+            if isOn, Self.discoveryOff.contains(key) {
+                result.forced["DisableDeviceDiscovery"] = forced["DisableDeviceDiscovery"] ?? .bool(true)
+            }
             switch Self.classicKeys[key] {
             case .kept?:
-                result.forced[key] = forced[key] ?? value
-            case .lock? where value == .bool(true):
-                result.forced[key] = forced[key] ?? value
-            case .settingOff(let setting)? where value == .bool(true):
+                let kept = Self.keptSwitches.contains(key) ? Self.classicSwitch(value).map(JSONValue.bool) : nil
+                result.forced[key] = forced[key] ?? kept ?? value
+            case .lock? where isOn:
+                result.forced[key] = forced[key] ?? .bool(true)
+            case .settingOff(let setting)? where isOn:
                 result.forced[setting] = forced[setting] ?? .bool(false)
-            case .features(let names)? where value == .bool(true):
+            case .features(let names)? where isOn:
                 // A value of another type already turns every feature off.
                 guard case .array(let list) = result.forced["DisabledFeatures"] ?? [] else { continue }
                 let missing = names.map(JSONValue.string).filter { !list.contains($0) }

@@ -12,6 +12,8 @@ mod cf;
 pub mod chrome;
 #[cfg(feature = "managed-read")]
 pub mod classic;
+#[cfg(feature = "managed-read")]
+pub mod credentials;
 #[cfg(any(feature = "managed-read", feature = "full"))]
 pub mod features;
 #[cfg(feature = "full")]

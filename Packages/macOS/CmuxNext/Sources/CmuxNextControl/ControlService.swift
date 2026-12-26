@@ -95,7 +95,7 @@ public final class ControlService {
             appCLIPath: bundle.resourceURL.map { $0.appendingPathComponent("bin/cmux").path }
                 .flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
         )
-        let service = try start(
+        let service = make(
             registry: registry,
             settingsStore: settings?.file,
             settingsWriter: settings,
@@ -109,6 +109,9 @@ public final class ControlService {
             watchdog: watchdog,
             sessionConsent: sessionConsent
         )
+        // Off because an administrator forces it: the service runs with no listener, so the socket opens
+        // once the profile lets it. Off by the person's own choice still throws.
+        if managedAccessMode(settings?.managedPolicy ?? [:]) != .off { try service.server.start() }
         service.listenerAccessMode = listenerAccessMode
         if let settings { service.followManagedAccessMode(settings) }
         return service
@@ -125,6 +128,23 @@ public final class ControlService {
         watchdog: MainThreadWatchdog? = nil,
         sessionConsent: SessionConsentResponder? = nil
     ) throws -> ControlService {
+        let service = make(registry: registry, settingsStore: settingsStore, settingsWriter: settingsWriter, configuration: configuration,
+                           identity: identity, frameSource: frameSource, watchdog: watchdog, sessionConsent: sessionConsent)
+        try service.server.start()
+        return service
+    }
+
+    /// The service with its listener not started.
+    private static func make(
+        registry: ActionRegistry,
+        settingsStore: (any ControlSettingsStore)?,
+        settingsWriter: (any ControlSettingsWriter)?,
+        configuration: ControlSocketServer.Configuration,
+        identity: ControlIdentity,
+        frameSource: any ControlFrameSource,
+        watchdog: MainThreadWatchdog?,
+        sessionConsent: SessionConsentResponder?
+    ) -> ControlService {
         let bridge = RegistryControlBridge(registry: registry)
         let router = ControlRouter(identity: identity, executor: bridge, settings: settingsStore, settingsWriter: settingsWriter,
                                    frameSource: frameSource)
@@ -132,7 +152,6 @@ public final class ControlService {
         bridge.attach(to: router)
         let server = ControlSocketServer(configuration: configuration, router: router)
         server.setSessionConsent(sessionConsent)
-        try server.start()
         return ControlService(server: server, router: router, bridge: bridge)
     }
 

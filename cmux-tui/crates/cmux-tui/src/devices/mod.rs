@@ -456,7 +456,13 @@ fn current(flags: &Flags, auth: &JoinAuth, notes: &mut Vec<String>) -> anyhow::R
     let net =
         network::pick(choice(flags)?, Box::new(WeftNetwork), || Box::new(TailscaleNetwork::read()));
     let sources = read_sources(auth, notes);
-    Ok(model::merge(&sources, net.status(), &net.nodes()))
+    let mut listing = model::merge(&sources, net.status(), &net.nodes());
+    // An administrator's lock: no computer the network knows is offered as one to add.
+    if cmux_config::managed::locked("DisableDeviceDiscovery") {
+        listing.available.retain(|computer| computer.found != model::Found::Network);
+        listing.pools.clear();
+    }
+    Ok(listing)
 }
 
 fn list(args: &[String]) -> anyhow::Result<()> {

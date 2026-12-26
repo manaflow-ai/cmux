@@ -72,7 +72,7 @@ impl ManagedReader for PlistFileManagedReader {
         split(
             dictionary
                 .into_iter()
-                .filter_map(|(key, value)| json_from_plist(&value).map(|json| (key, json))),
+                .filter_map(|(key, value)| forced_from_plist(&key, &value).map(|json| (key, json))),
         )
     }
 
@@ -94,6 +94,14 @@ fn split(entries: impl Iterator<Item = (String, Value)>) -> ManagedPreferences {
         }
     }
     result
+}
+
+/// The forced value of `key` as JSON. A policy key whose value has no JSON form (`<data>`,
+/// `<date>`) keeps a null: the administrator did force it, and a policy that closes on a value of
+/// the wrong type (`BrowserURLAllowlist`, `DisabledFeatures`, `SocketControlMode`) must see one.
+pub(super) fn forced_from_plist(key: &str, value: &plist::Value) -> Option<Value> {
+    let policy = key != "Recommended" && key.starts_with(|c: char| c.is_ascii_uppercase());
+    json_from_plist(value).or_else(|| policy.then_some(Value::Null))
 }
 
 /// A property list value as JSON. Dates, data and uids have no cmux.json
@@ -193,6 +201,33 @@ fn platform_reader() -> Box<dyn ManagedReader> {
 #[cfg(not(target_os = "macos"))]
 fn platform_reader() -> Box<dyn ManagedReader> {
     Box::new(JsonFileManagedReader { path: PathBuf::from(super::LINUX_MANAGED_FILE) })
+}
+
+#[cfg(test)]
+mod forced_tests {
+    use super::*;
+
+    /// `<data>` where a policy belongs still reaches the policy, which closes on it. A setting is
+    /// dropped, and so is anything recommended.
+    #[test]
+    fn a_forced_policy_with_no_json_form_is_kept_as_a_broken_value() {
+        let path = std::env::temp_dir().join(format!("cmux-forced-{}.plist", std::process::id()));
+        let data = || plist::Value::Data(vec![1, 2]);
+        let mut forced = plist::Dictionary::new();
+        for key in ["BrowserURLAllowlist", "SocketControlMode", "appearance.borders"] {
+            forced.insert(key.into(), data());
+        }
+        let mut recommended = plist::Dictionary::new();
+        recommended.insert("DisabledFeatures".into(), data());
+        forced.insert("Recommended".into(), plist::Value::Dictionary(recommended));
+        plist::Value::Dictionary(forced).to_file_xml(&path).unwrap();
+        let values = PlistFileManagedReader { path: path.clone() }.read();
+        let _ = std::fs::remove_file(&path);
+        let keys: Vec<_> = values.forced.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        let null = &Value::Null;
+        assert_eq!(keys, [("BrowserURLAllowlist", null), ("SocketControlMode", null)]);
+        assert!(values.recommended.is_empty());
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
