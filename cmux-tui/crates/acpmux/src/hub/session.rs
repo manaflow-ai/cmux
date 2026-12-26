@@ -167,6 +167,8 @@ pub struct Session {
     /// Being moved to another daemon (`transfer_out.rs`): the transfer id. It takes no prompt
     /// and starts nothing queued until the move commits (it closes) or aborts.
     pub(super) moving: FastMutex<Option<String>>,
+    /// The last move to Cloud its mover gave up, by its id (`in_cloud.rs` `give_up_move`).
+    pub(super) given_up_move: FastMutex<Option<String>>,
     /// Fencing epoch for the daemon that owns this session. A move increments it; transfer
     /// requests carry the value so a delayed writer from the previous owner cannot mutate state.
     pub(super) ownership_epoch: AtomicU64,

@@ -28,8 +28,9 @@ export type LocalChat = {
   lastTurnAt?: number;
 };
 
-/** Where the daemon is told a chat went: the thread it runs in, or, for a move under way, the list that will say so. */
-export type CloudMark = { chatId: string; threadId: string } | { list: string };
+/** Where the daemon is told a chat went: the thread it runs in, or, for a move under way, the list that will say so
+ * and the mover's own name for this `move`. */
+export type CloudMark = { chatId: string; threadId: string } | { list: string; move?: string };
 
 export interface LocalChats {
   get(sessionId: string): Promise<LocalChat>;
@@ -41,8 +42,8 @@ export interface LocalChats {
   /** What the daemon holds of a chat this computer's list does not name; undefined when it is not in Cloud. */
   whereInCloud?(sessionId: string): Promise<{ chatId?: string; threadId?: string } | undefined>;
   /** Starts the chat's harness again; it loads its own session, with what Cloud added. `force`: also while another
-   * process says it moves the chat. */
-  resume(sessionId: string, o?: { force?: boolean }): Promise<void>;
+   * process says it moves the chat. `move`: only if the chat is held for that move, or not at all. */
+  resume(sessionId: string, o?: { force?: boolean; move?: string }): Promise<void>;
   /** Opens a chat on the Cloud v2 harness in `cwd`; answers the daemon's id for it. */
   open(cwd: string): Promise<string>;
   /** The harness's own id of a chat: for a Cloud v2 chat, the id the bridge gave it. */
@@ -280,7 +281,7 @@ export class AcpmuxSocket implements LocalChats {
     return r.inCloud ?? undefined;
   }
 
-  async resume(sessionId: string, o: { force?: boolean } = {}) {
+  async resume(sessionId: string, o: { force?: boolean; move?: string } = {}) {
     // A daemon that restarts just now still holds the chat for Cloud: this has to reach it.
     for (const until = Date.now() + RESUME_WAIT_MS; ; await new Promise((r) => setTimeout(r, 500))) {
       try {
@@ -289,7 +290,7 @@ export class AcpmuxSocket implements LocalChats {
         if (Date.now() < until) continue;
         throw e;
       }
-      await this.request("_acpmux/wake", { sessionId, fromCloud: true, ...(o.force ? { force: true } : {}) });
+      await this.request("_acpmux/wake", { sessionId, fromCloud: o.move ? { move: o.move } : true, ...(o.force ? { force: true } : {}) });
       return;
     }
   }

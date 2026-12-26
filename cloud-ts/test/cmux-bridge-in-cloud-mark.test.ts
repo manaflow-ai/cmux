@@ -4,7 +4,7 @@ import { type Server, type Socket, createServer } from "node:net";
 import { join } from "node:path";
 import { type CloudClient, CloudError } from "@cloud-ts/client";
 import { AcpmuxSocket } from "../apps/cmux-bridge/src/acpmux.ts";
-import { type MoveDeps, type MoveEntry, MoveRegistry, holdMoved, place } from "../apps/cmux-bridge/src/moves.ts";
+import { type MoveDeps, type MoveEntry, MoveRegistry, holdMoved, place, toCloud } from "../apps/cmux-bridge/src/moves.ts";
 
 // The agent daemon holds a chat that runs in Cloud, so nothing wakes its copy here (acpmux `hub/in_cloud.rs`). These
 // are the bridge's words to it, over a real socket: what it sends for a chat that moved, came home, or was left between.
@@ -13,7 +13,7 @@ const ends: (() => void)[] = [];
 afterEach(() => ends.splice(0).forEach((end) => end()));
 
 type Call = { method: string; params: Record<string, unknown> };
-type Mark = { chatId?: string; threadId?: string } | null;
+type Mark = { chatId?: string; threadId?: string; list?: string; move?: string } | null;
 
 /** A daemon with the chats of `rows`; `held` is what it holds for Cloud. An `old` one knows no marks. */
 function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Record<string, Mark>; cloud?: (path: string) => unknown; asked?: (method: string) => void } = {}) {
@@ -31,6 +31,8 @@ function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Reco
     if (m.method === "_acpmux/pause") return { paused: true, ...(m.params.inCloud ? { inCloud: (held[id] = m.params.inCloud as Mark) } : {}) };
     if (m.params.fromCloud === "ask") return { woke: false, inCloud: held[id] ?? null };
     if (m.params.fromCloud === true) held[id] = null;
+    const given = (m.params.fromCloud as { move?: string } | undefined)?.move;
+    if (given && held[id]?.move === given) held[id] = null;
     return { woke: true };
   };
   const listen = (): Server => {
@@ -183,4 +185,55 @@ test("a chat brought home while the bridge starts is not held again", async () =
     expect(d.held.s1 ?? null).toBeNull();
     expect(d.registry.find("s1")).toMatchObject({ place: "local", held: false });
   }
+});
+
+test("a chat used here after its move is not held because only its policy changed since", async () => {
+  const d = daemon([row("s1", { lastTurn: { endedAt: 2_000 } }), row("s2", { lastTurn: { endedAt: 500 } })]);
+  for (const id of ["s1", "s2"]) d.registry.put(entry(id, { movedAt: 1_000 }));
+  for (const id of ["s1", "s2"]) d.registry.put({ ...d.registry.find(id)!, policy: "auto" });
+  expect(d.registry.find("s1")!.updatedAt).toBeGreaterThan(2_000);
+  await holdMoved(d.deps);
+  expect(d.calls.map((c) => c.params.sessionId)).toEqual(["s2"]);
+  expect(d.registry.find("s1")?.held).toBeUndefined();
+});
+
+/** Cloud up to the stop of a move: the chat is registered and its machine is ready. */
+const readyCloud = (path: string) => (path.endsWith("/ready") ? { machineId: "m_1" } : { chat: { id: "mv_s1", policy: "cloud" } });
+
+test("a stop whose answer is lost after the daemon held the chat lets the chat go again", async () => {
+  const d = daemon([row("s1")], { cloud: readyCloud });
+  d.local.stop = async (sessionId, o) => {
+    await d.local.request("_acpmux/pause", { sessionId, inCloud: o?.cloud });
+    expect(d.held.s1?.move).toBeString();
+    throw new Error("cmux's agent daemon closed the connection");
+  };
+  await expect(toCloud(d.deps, "s1")).rejects.toThrow("closed the connection");
+  expect(d.held.s1).toBeNull();
+  expect(d.registry.find("s1")).toBeUndefined();
+});
+
+test("a stop that is refused for another's move, or for the thread the chat has, lets go of neither", async () => {
+  for (const mark of [{ list: "/x/moves.json", move: "another" }, { chatId: "mv_s1", threadId: "th_s1" }]) {
+    const d = daemon([row("s1")], { cloud: readyCloud, held: { s1: mark } });
+    d.local.stop = async () => {
+      throw new Error("chat.in_cloud: this chat is moving to Cloud");
+    };
+    await expect(toCloud(d.deps, "s1")).rejects.toThrow("chat.in_cloud");
+    expect(d.held.s1).toEqual(mark);
+  }
+});
+
+test("a second move of a chat this process is moving is the same move", async () => {
+  const d = daemon([row("s1")], { cloud: readyCloud });
+  let stops = 0;
+  d.local.stop = async () => {
+    stops += 1;
+    await new Promise((r) => setTimeout(r, 20));
+    throw new Error("not stopped");
+  };
+  const both = await Promise.allSettled([toCloud(d.deps, "s1"), toCloud(d.deps, "s1")]);
+  expect(both.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+  expect(stops).toBe(1);
+  await expect(toCloud(d.deps, "s1")).rejects.toThrow("not stopped");
+  expect(stops).toBe(2);
 });

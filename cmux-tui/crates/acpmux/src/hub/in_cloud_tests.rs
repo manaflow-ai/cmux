@@ -31,8 +31,43 @@ fn there() -> InCloud {
 fn moving(list: &Path, alive: bool) -> InCloud {
     let pid = std::process::id();
     let started = crate::daemon::owner_exit::process_start(pid).unwrap() - u64::from(!alive);
-    let mover = Mover { pid, started, list: list.to_owned() };
+    let mover = Mover { pid, started, list: list.to_owned(), move_id: None };
     InCloud { mover: Some(mover), ..InCloud::default() }
+}
+
+/// The same, of a mover that names its move `id`.
+fn named(list: &Path, id: &str) -> InCloud {
+    let mut mark = moving(list, true);
+    mark.mover.as_mut().unwrap().move_id = Some(id.into());
+    mark
+}
+
+/// A memory store whose chats' records are not saved while `full`.
+struct FullDisk {
+    inner: Box<dyn Store>,
+    full: Arc<AtomicBool>,
+}
+
+impl Store for FullDisk {
+    fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
+        self.inner.list()
+    }
+    fn load(&self, id: &str) -> anyhow::Result<Option<SessionMeta>> {
+        self.inner.load(id)
+    }
+    fn save(&self, meta: &SessionMeta) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.full.load(Ordering::SeqCst), "No space left on device");
+        self.inner.save(meta)
+    }
+    fn append(&self, id: &str, record: &EventRecord) -> anyhow::Result<()> {
+        self.inner.append(id, record)
+    }
+    fn events(&self, id: &str, after: u64, limit: usize) -> anyhow::Result<Vec<EventRecord>> {
+        self.inner.events(id, after, limit)
+    }
+    fn delete(&self, id: &str) -> anyhow::Result<()> {
+        self.inner.delete(id)
+    }
 }
 
 /// A chat that ran a turn here and then went to Cloud.
@@ -226,6 +261,80 @@ async fn a_move_under_way_is_its_movers() {
     assert!(hub.back_from_cloud(&s, SocketPeer::Unknown, false).is_err());
     hub.back_from_cloud(&s, SocketPeer::Pid(std::process::id()), false).unwrap();
     hub.prompt(&s, text("go on"), "test", false).await.unwrap();
+}
+
+/// A move whose mark could not be saved never began, though its mover lives on: the chat runs here
+/// at once. One that was told its thread is there, saved or not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_that_could_not_be_saved_leaves_the_chat_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("moves.json");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let inner = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let full = Arc::new(AtomicBool::new(false));
+    let hub = Hub::new(cfg, Box::new(FullDisk { inner, full: full.clone() }));
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let s = hub.new_session(req).await.unwrap();
+    hub.prompt(&s, text("hello"), "test", false).await.unwrap();
+
+    full.store(true, Ordering::SeqCst);
+    let e = hub.pause_for_cloud(&s, Some(named(&list, "m1"))).await.unwrap_err();
+    assert_eq!(e.data.unwrap_or_default()["reason"], "store.save_failed");
+    assert_eq!((s.in_cloud(), s.moving()), (None, None), "the chat stayed on its way");
+    full.store(false, Ordering::SeqCst);
+    hub.prompt(&s, text("go on"), "test", false).await.unwrap();
+    assert_eq!(turns(&hub, &s), 2);
+
+    // The same move again; then it has its thread, and that is so on a full disk too.
+    hub.pause_for_cloud(&s, Some(named(&list, "m1"))).await.unwrap();
+    full.store(true, Ordering::SeqCst);
+    hub.pause_for_cloud(&s, Some(there())).await.unwrap_err();
+    assert_eq!(s.in_cloud(), Some(there()));
+    let e = hub.prompt(&s, text("go on"), "test", false).await.unwrap_err();
+    assert_eq!(e.data.unwrap_or_default()["reason"], "chat.in_cloud");
+    assert_eq!(turns(&hub, &s), 2);
+}
+
+/// Its mover never heard the answer of the pause and gives the move up: that frees the chat of this
+/// move, before or after the mark is set, and of nothing else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_given_up_frees_the_chat_of_that_move_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("moves.json");
+    let me = SocketPeer::Pid(std::process::id());
+    let give_up = |id: &str| json!({"fromCloud": {"move": id}});
+    let (hub, s) = chat().await;
+    hub.prompt(&s, text("hello"), "test", false).await.unwrap();
+
+    hub.pause_for_cloud(&s, Some(named(&list, "m1"))).await.unwrap();
+    // Another move's, another process's, and one with no name are not its to end.
+    hub.asked_from_cloud(&s, &give_up("m0"), me).unwrap();
+    hub.asked_from_cloud(&s, &give_up("m1"), SocketPeer::Pid(1)).unwrap();
+    hub.asked_from_cloud(&s, &json!({"fromCloud": {}}), me).unwrap();
+    assert_eq!(s.in_cloud(), Some(named(&list, "m1")));
+    hub.asked_from_cloud(&s, &give_up("m1"), me).unwrap();
+    assert_eq!((s.in_cloud(), s.moving()), (None, None));
+    hub.prompt(&s, text("go on"), "test", false).await.unwrap();
+
+    // The pause itself was still on its way.
+    hub.asked_from_cloud(&s, &give_up("m2"), me).unwrap();
+    hub.pause_for_cloud(&s, Some(named(&list, "m2"))).await.unwrap_err();
+    assert_eq!((s.in_cloud(), s.moving()), (None, None));
+    hub.prompt(&s, text("go on"), "test", false).await.unwrap();
+
+    // The next move of the same process is another one.
+    hub.pause_for_cloud(&s, Some(named(&list, "m3"))).await.unwrap();
+    assert!(s.move_under_way());
+    // A chat that has its thread is there, whatever becomes of the move that took it.
+    hub.pause_for_cloud(&s, Some(there())).await.unwrap();
+    hub.asked_from_cloud(&s, &give_up("m3"), me).unwrap();
+    assert_eq!(s.in_cloud(), Some(there()));
 }
 
 /// A second move would lose the thread it is in, or run beside the first.
