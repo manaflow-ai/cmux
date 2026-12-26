@@ -184,8 +184,10 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
             chatMachine,
             snapshot.isWorking,
             t,
-            (method, params) =>
-              method.startsWith("cloudMachine.") ? cloudMachinesHost(method, params) : callNative(method, params),
+            (method, params, confirmed) =>
+              method.startsWith("cloudMachine.")
+                ? cloudMachinesHost(method, params, confirmed)
+                : callNative(method, params),
             (picked) => void readUntilMoved(picked),
             () => {
               const now = directClient.current;

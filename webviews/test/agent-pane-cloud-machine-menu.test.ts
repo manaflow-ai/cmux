@@ -8,6 +8,7 @@
 // Pause pauses only once the turn has ended; the list is read until the machine's stage moves.
 import { expect, test } from "bun:test";
 import {
+  CHANGE_WAIT_MS,
   chatCloudMachine,
   cloudMachineRows,
   createStopWaiter,
@@ -297,6 +298,101 @@ test("while a change is under way the menu says so and offers none; after a refu
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(failed).toEqual(["cloudMachine.pause"]);
   expect(draw().map((item) => item.key)).toEqual(["pauseMachine", "deleteMachine"]);
+});
+
+/// The rows of one running machine whose calls the test answers itself.
+function slow(id: string, call: Parameters<typeof cloudMachineRows>[3], limit?: number) {
+  const said: string[] = [];
+  let reads = 0;
+  const draw = () =>
+    cloudMachineRows(
+      { id, name: id, stage: "ready" },
+      false,
+      t,
+      call,
+      () => (reads += 1),
+      () => ({ session: "s", running: false }),
+      () => Promise.resolve(true),
+      "s",
+      undefined,
+      () => true,
+      (method) => said.push(method),
+      limit,
+    ).filter((item): item is Exclude<ChatMenuItem, "separator"> => item !== "separator");
+  const pick = (key: string) => draw().find((item) => item.key === key)!.onSelect!();
+  return { draw, pick, said, reads: () => reads, keys: () => draw().map((item) => item.key) };
+}
+const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a change nobody ever answers ends at its limit: the rows are back, it is said, and the list is read", async () => {
+  let answer = () => {};
+  const menu = slow("vm_silent", () => new Promise((resolve) => (answer = () => resolve({}))), 20);
+  menu.pick("pauseMachine");
+  expect(menu.keys()).toEqual(["machineChanging"]);
+  await settle(40);
+  expect(menu.keys()).toEqual(["pauseMachine", "deleteMachine"]);
+  expect(menu.said).toEqual(["cloudMachine.pause"]);
+  expect(menu.reads()).toBe(1);
+  // Its answer after all: nothing more is said, and the list is read again.
+  answer();
+  await settle();
+  expect(menu.said).toHaveLength(1);
+  expect(menu.reads()).toBe(2);
+  expect(CHANGE_WAIT_MS).toBeGreaterThanOrEqual(120_000);
+});
+
+test("a stop nobody answers never pauses the machine after its limit", async () => {
+  const asked: string[] = [];
+  let stopped = () => {};
+  const rowsOf = cloudMachineRows(
+    { id: "vm_late_stop", name: "x", stage: "ready" },
+    true,
+    t,
+    (method) => {
+      asked.push(method);
+      return method === "chat.cancel" ? new Promise((resolve) => (stopped = () => resolve({}))) : Promise.resolve({});
+    },
+    () => {},
+    () => ({ session: "s", running: !asked.length }),
+    () => Promise.resolve(true),
+    "s",
+    undefined,
+    () => true,
+    () => {},
+    10,
+  );
+  const pause = rowsOf[0]!;
+  if (pause !== "separator") pause.onSelect!();
+  await settle(25);
+  stopped();
+  await settle();
+  expect(asked).toEqual(["chat.cancel"]);
+});
+
+test("Delete says Deleting… only after the person's yes; Cancel leaves the rows as they were", async () => {
+  let answer: (yes: boolean) => void = () => {};
+  let deleted = () => {};
+  const menu = slow("vm_asked", async (_method, _params, confirmed) => {
+    if (!(await new Promise<boolean>((resolve) => (answer = resolve)))) return {};
+    confirmed!();
+    return new Promise((resolve) => (deleted = () => resolve({})));
+  });
+  menu.pick("deleteMachine");
+  await settle();
+  // The question is open: nothing was agreed to yet.
+  expect(menu.keys()).toEqual(["pauseMachine", "deleteMachine"]);
+  answer(false);
+  await settle();
+  expect(menu.keys()).toEqual(["pauseMachine", "deleteMachine"]);
+  expect(menu.said).toEqual([]);
+  menu.pick("deleteMachine");
+  await settle();
+  answer(true);
+  await settle();
+  expect(menu.draw().map((item) => item.label)).toEqual([t("chatMenu.machineDeleting")]);
+  deleted();
+  await settle();
+  expect(menu.keys()).toEqual(["pauseMachine", "deleteMachine"]);
 });
 
 test("a running machine with a time to live says when it is deleted too", () => {

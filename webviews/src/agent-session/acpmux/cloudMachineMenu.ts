@@ -20,10 +20,15 @@ import type { CloudMachine } from "./cloudMachines";
 import { currentLanguage, type Translate } from "./i18n";
 import { intl } from "../../ui/intl";
 
-type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+/// `confirmed` runs once the person said yes to the call's own question (Delete Machine…).
+type Call = (method: string, params?: Record<string, unknown>, confirmed?: () => void) => Promise<unknown>;
 
 /// A machine's delete date within this long (7 days, in ms) is drawn as a warning.
 export const EVICT_WARN_MS = 7 * 24 * 60 * 60 * 1000;
+
+/// How long the menu says Pausing…, Resuming… or Deleting… for a change nobody answers: as long as the bridge
+/// itself waits for a machine to wake (cmux-bridge WAKE_WAIT_MS). Then the change counts as failed.
+export const CHANGE_WAIT_MS = 150_000;
 
 /// How long Stop and Pause waits for the chat's turn to end before it gives up on the pause.
 export const STOP_WAIT_MS = 10_000;
@@ -84,7 +89,7 @@ export function chatCloudMachine(
 
 /// The change the person asked for that has not been answered yet, by machine: a menu opened meanwhile says so
 /// instead of offering it again.
-const underway = new Map<string, string>();
+const underway = new Map<string, { method: keyof typeof UNDERWAY }>();
 const UNDERWAY = {
   "cloudMachine.pause": ["chatMenu.machinePausing", "action.pause"],
   "cloudMachine.resume": ["chatMenu.machineResuming", "action.resume"],
@@ -117,44 +122,62 @@ export function cloudMachineRows(
   /// Pause, Resume or Delete was refused, or never answered: the person must hear it, since a machine they
   /// believe paused or deleted goes on costing money.
   failed: (method: string, machine: CloudMachine) => void = () => {},
+  /// How long a change may stay unanswered before the rows come back (tests pass their own).
+  limit: number = CHANGE_WAIT_MS,
 ): ChatMenuItem[] {
   if (!machine) return [];
-  const changing = UNDERWAY[underway.get(machine.id) as keyof typeof UNDERWAY];
-  if (changing)
-    return [{ key: "machineChanging", label: t(changing[0]), icon: changing[1], disabled: true, note: true }];
-  const run = (method: keyof typeof UNDERWAY) => () =>
-    void (async () => {
-      // A menu drawn before the last pick was answered asks nothing twice.
-      if (!current() || underway.has(machine.id)) return;
-      underway.set(machine.id, method);
-      const { session, running } = live();
-      try {
-        if (method === "cloudMachine.pause" && (session === undefined || session !== drawnFor)) return;
-        if (method === "cloudMachine.pause" && running) {
-          await call("chat.cancel");
-          // A paused machine would freeze a turn that has not stopped yet: no pause then.
-          if (!(await stopped(session))) {
-            failed(method, machine);
-            return;
-          }
-        }
-        // The pane moved to another chat meanwhile (this pick was for the one it left), or a
-        // turn started again in it: no pause freezes it.
-        // A Resume freezes nothing, and a paused machine's chat may show no live session.
-        const before = live();
-        if (method === "cloudMachine.pause" && (session === undefined || before.session !== session || before.running))
-          return;
-        // A stop awaited above may outlast a chat switch: check the chat again before the call.
-        if (!current()) return;
-        await call(method, { id: machine.id });
-      } catch {
-        // The app or Cloud refused; the list read below shows the machine's stage.
-        failed(method, machine);
-      } finally {
-        underway.delete(machine.id);
-        after(machine);
+  const change = underway.get(machine.id);
+  if (change) {
+    const [label, icon] = UNDERWAY[change.method];
+    return [{ key: "machineChanging", label: t(label), icon, disabled: true, note: true }];
+  }
+  const run = (method: keyof typeof UNDERWAY) => () => {
+    // A menu drawn before the last pick was answered asks nothing twice.
+    if (!current() || underway.has(machine.id)) return;
+    const change = { method };
+    let over = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = (refused: boolean) => {
+      if (!over) {
+        over = true;
+        clearTimeout(timer);
+        if (underway.get(machine.id) === change) underway.delete(machine.id);
+        if (refused) failed(method, machine);
       }
-    })();
+      // An answer after the limit too: the list read here shows what became of the machine.
+      after(machine);
+    };
+    const begin = () => {
+      if (over || underway.has(machine.id)) return;
+      underway.set(machine.id, change);
+      timer = setTimeout(() => end(true), limit);
+    };
+    const work = async () => {
+      const { session, running } = live();
+      const pausing = method === "cloudMachine.pause";
+      if (pausing && (session === undefined || session !== drawnFor)) return;
+      if (pausing && running) {
+        await call("chat.cancel");
+        // A paused machine would freeze a turn that has not stopped yet: no pause then.
+        if (!(await stopped(session))) throw new Error("the turn still runs"); // l10n-allow: never shown.
+      }
+      // The pane moved to another chat meanwhile (this pick was for the one it left), or a
+      // turn started again in it: no pause freezes it.
+      // A Resume freezes nothing, and a paused machine's chat may show no live session.
+      const before = live();
+      if (pausing && (session === undefined || before.session !== session || before.running)) return;
+      // A stop awaited above may outlast a chat switch, or the limit: check again before the call.
+      if (!current() || over) return;
+      await call(method, { id: machine.id }, begin);
+    };
+    // A delete is under way only once the person said yes to its question (`begin`, from the call).
+    if (method !== "cloudMachine.delete") begin();
+    // Refused: the list read in `end` shows the machine's stage.
+    void work().then(
+      () => end(false),
+      () => end(true),
+    );
+  };
   // The app asks before it deletes (Kill Machine's sheet); the row's ellipsis says so.
   const remove: ChatMenuItem = {
     key: "deleteMachine",

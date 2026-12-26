@@ -46,7 +46,8 @@ export type CloudMachineRow = Environment & { cloudMachine: CloudMachine };
 /// and another page's last signed-out reply says nothing about the account signed in now.
 let accountSignedIn: boolean | undefined;
 
-type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+/// `confirmed` runs once the person said yes to a call's own question (cloudV2Machines.ts, Delete).
+type Call = (method: string, params?: Record<string, unknown>, confirmed?: () => void) => Promise<unknown>;
 
 /// The host the machine list asks: the app's own, or the one routed in front of it (Cloud v2's,
 /// cloudV2Machines.ts `cloudV2MachinesCall`, which App.tsx routes here and which passes every call through
@@ -59,7 +60,8 @@ export function routeCloudMachines(call: Call | undefined): void {
 }
 
 /// The page's host for `cloudMachine.*` calls, for a caller that makes its own (the chat menu's rows).
-export const cloudMachinesHost: Call = (method, params) => (routedHost ?? postNative)(method, params);
+export const cloudMachinesHost: Call = (method, params, confirmed) =>
+  routedHost ? routedHost(method, params, confirmed) : postNative(method, params);
 
 /// A row id no acpmux peer name takes (`cloud-machine:` and the machine's id).
 const ROW_PREFIX = "cloud-machine:";

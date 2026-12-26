@@ -137,10 +137,13 @@ test("Resume, Pause and Delete of a v2 machine ask the bridge; Delete asks the p
   // The action's answer is the list now: no second read to show the new stage.
   expect(cloudMachinesFromReply(await p.call("cloudMachine.list", {}))[0]?.stage).toBe("paused");
   expect(p.reads()).toBe(1);
-  await p.call("cloudMachine.delete", { id: "m_1" });
+  let yes = 0;
+  await p.call("cloudMachine.delete", { id: "m_1" }, () => (yes += 1));
   expect(p.asked).toHaveLength(2);
+  expect(yes).toBe(0);
   confirm = true;
-  await p.call("cloudMachine.delete", { id: "m_1" });
+  await p.call("cloudMachine.delete", { id: "m_1" }, () => (yes += 1));
+  expect(yes).toBe(1);
   expect(p.asked.at(-1)).toBe("delete:m_1");
   // Nothing of the app's to open or hint for a v2 machine; another machine goes to the app.
   expect(await p.call("cloudMachine.open", { id: "m_1" })).toEqual({});
@@ -337,4 +340,12 @@ test("a machine's delete date comes through only as a positive number", () => {
     cloudV2MachineRows(meta([{ id: "m_9", name: "n", stage: "paused", evictAt }]))![0]!.evictAt;
   expect(read(1_800_000_000_000)).toBe(1_800_000_000_000);
   for (const odd of [undefined, null, "soon", 0, -1]) expect(read(odd)).toBeUndefined();
+});
+
+test("after an action that failed the next list asks the bridge again, not the last answer", async () => {
+  const p = page(meta([paint]), { ask: () => Promise.reject(new Error("lost")) });
+  await p.call("cloudMachine.list", {});
+  await expect(p.call("cloudMachine.pause", { id: "m_1" })).rejects.toThrow("lost");
+  await p.call("cloudMachine.list", {});
+  expect(p.reads()).toBe(2);
 });
