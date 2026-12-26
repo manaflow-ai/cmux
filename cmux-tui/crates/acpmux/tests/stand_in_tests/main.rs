@@ -162,6 +162,7 @@ mod ssh_fallback_cli;
 mod start_defaults;
 mod start_priority;
 mod stop_condition;
+mod stopped_chats;
 mod stuck_liveness_cli;
 mod subsession_asks_below;
 mod suggestion_gate_per_person;
