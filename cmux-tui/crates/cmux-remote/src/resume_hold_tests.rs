@@ -188,6 +188,21 @@ async fn a_pipe_that_cannot_open_says_so_soon() {
     assert!(took >= OPEN_AGAIN && took < OPEN_AGAIN + Duration::from_secs(1), "{took:?}");
 }
 
+/// The ssh ProxyCommand's dial waits for its daemon's answer with no bound of its own.
+#[tokio::test(start_paused = true)]
+async fn a_second_dial_that_hangs_ends_with_the_time_for_a_second_transport() {
+    let (_near_app, near_local) = tokio::io::duplex(1024);
+    let (began, mut connects) = (tokio::time::Instant::now(), 0);
+    let connect = || {
+        connects += 1;
+        let first = connects == 1;
+        async move { if first { Ok(answers(b"").await) } else { std::future::pending().await } }
+    };
+    let held = tokio::time::timeout(RESUME_GRACE, hold(near_local, connect, RESUME_GRACE)).await;
+    assert!(matches!(held, Ok(Held::Failed(_))), "{held:?}");
+    assert_eq!((connects, began.elapsed()), (2, OPEN_AGAIN));
+}
+
 #[tokio::test]
 async fn a_pipe_past_its_grace_is_gone_and_the_hold_says_so() {
     let (_near_app, near_local) = tokio::io::duplex(1024);

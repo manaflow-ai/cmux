@@ -50,7 +50,8 @@ pub const RESUME_GRACE: Duration = Duration::from_secs(120);
 /// The longest time a handshake may take.
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(20);
 
-/// How long a pipe whose first handshake broke waits for its second transport.
+/// How long a pipe whose first handshake broke waits for its second transport, a dial that hangs
+/// included.
 const OPEN_AGAIN: Duration = Duration::from_secs(5);
 
 fn handshake(token: Token, received: u64) -> [u8; HANDSHAKE_BYTES] {
@@ -137,7 +138,18 @@ where
     // When the first transport broke in its handshake, while no pipe is open yet.
     let mut unopened: Option<tokio::time::Instant> = None;
     loop {
-        let why = match connect().await {
+        let next = match unopened {
+            // A caller's dial may hang with no bound of its own (the ssh ProxyCommand's has none).
+            Some(at) if token.is_none() => tokio::time::timeout_at(at + OPEN_AGAIN, connect())
+                .await
+                .unwrap_or_else(|_| {
+                    Err(format!(
+                        "the first transport broke in its handshake and no other came within {OPEN_AGAIN:?}"
+                    ))
+                }),
+            _ => connect().await,
+        };
+        let why = match next {
             Err(e) => e,
             Ok(mut transport) => {
                 let claim = pipe.claim().await;
