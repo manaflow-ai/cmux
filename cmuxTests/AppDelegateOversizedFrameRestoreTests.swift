@@ -231,7 +231,28 @@ struct AppDelegateOversizedFrameRestoreTests {
             displayFrames: [(frame: physical, visibleFrame: visible)]
         )
 
-        #expect(capped.height == physical.height)
+        #expect(capped.height == visible.height)
+        #expect(capped.maxY <= visible.maxY)
+        #expect(visible.contains(capped))
+        #expect(CmuxMainWindow.isTitlebarReachable(frame: capped, visibleFrame: visible))
+    }
+
+    /// A window that lived on a 2560x1440 display left of the laptop, after
+    /// that display is unplugged. The cap used to leave exactly 60pt on screen
+    /// at the physical display height (-1740, 0, 1800, 1169), with the titlebar
+    /// under the menu bar, and the non-movable window could not be recovered.
+    @Test
+    func runtimeCapPutsAFrameFromAnUnpluggedLeftDisplayFullyOnScreen() {
+        let physical = CGRect(x: 0, y: 0, width: 1_800, height: 1_169)
+        let visible = CGRect(x: 0, y: 0, width: 1_800, height: 1_131)
+        let formerExternal = CGRect(x: -2_560, y: 0, width: 2_560, height: 1_440)
+
+        let capped = CmuxMainWindow.frameByCappingOversizedDimensions(
+            formerExternal,
+            displayFrames: [(frame: physical, visibleFrame: visible)]
+        )
+
+        #expect(capped == visible)
         #expect(CmuxMainWindow.isTitlebarReachable(frame: capped, visibleFrame: visible))
     }
 

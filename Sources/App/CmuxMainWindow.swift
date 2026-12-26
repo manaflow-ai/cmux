@@ -246,19 +246,23 @@ final class CmuxMainWindow: NSWindow {
               !isTitlebarReachable(frame: capped, visibleFrame: target.visibleFrame)
         else { return capped }
 
-        let visibleWidth = min(60, capped.width)
-        capped.origin.x = min(
-            max(capped.minX, target.visibleFrame.minX - capped.width + visibleWidth),
-            target.visibleFrame.maxX - visibleWidth
+        // This window is non-movable: it drags only through cmux's own titlebar
+        // band, and AppKit never constrains it back (see `constrainFrameRect`).
+        // A frame moved here must therefore land wholly inside the target's
+        // visible frame, below the menu bar and above the Dock. Leaving a 60pt
+        // sliver sized to the physical display put the titlebar under the menu
+        // bar after an external display was unplugged; `isTitlebarReachable`
+        // still accepted it, so it was saved as the display configuration's
+        // frame and the window could not be dragged, resized or tiled.
+        let visible = target.visibleFrame
+        let width = min(capped.width, visible.width)
+        let height = min(capped.height, visible.height)
+        return NSRect(
+            x: min(max(capped.minX, visible.minX), visible.maxX - width),
+            y: min(max(capped.minY, visible.minY), visible.maxY - height),
+            width: width,
+            height: height
         )
-        let stripHeight = min(64, capped.height)
-        let visibleHeight = min(16, stripHeight)
-        let clampedMaxY = min(
-            max(capped.maxY, target.visibleFrame.minY + visibleHeight),
-            target.visibleFrame.maxY + stripHeight - visibleHeight
-        )
-        capped.origin.y = clampedMaxY - capped.height
-        return capped
     }
 
     /// Raises undersized dimensions to the policy floor. On macOS 26 the
