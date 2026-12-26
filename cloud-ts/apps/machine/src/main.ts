@@ -176,8 +176,8 @@ function openTerm(m: TermOpen) {
     if (terms.get(m.termId) !== t) return;
     if (t.closing) {
       terms.delete(m.termId);
-      if (t.again) return openTerm(t.again);
-      return send({ op: "term.exit", termId: m.termId, code: 0 });
+      if (t.again) openTerm(t.again);
+      return;
     }
     const shell = process.env.SHELL ?? "/bin/sh";
     const size = t.pendingResize ?? { cols: m.cols, rows: m.rows };
@@ -203,6 +203,8 @@ function openTerm(m: TermOpen) {
       terms.delete(m.termId);
       // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
       if (t.again) return openTerm(t.again);
+      // Closed by the control plane, which waits for no answer. Heard late, it would end the terminal opened since.
+      if (t.closing) return;
       t.ended = { code, sent: send({ op: "term.exit", termId: m.termId, code }) };
       endedTerms.set(m.termId, t);
       if (endedTerms.size > ENDED_MAX) endedTerms.delete(endedTerms.keys().next().value!);
