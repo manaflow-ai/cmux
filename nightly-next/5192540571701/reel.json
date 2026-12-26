@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "build": "5192540571701",
+  "notes": "notes/5192540571701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89655,
+      "title": "Cloud deploy guard: wait for the serving commit, and say what came back",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89076,
+      "title": "cmux automation: fork and bind a webhook's machine through the generated client",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89608,
+      "title": "Linux daemon: C code gives its memory back too (day 40: 36 MB, was 495 to 758)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89608/hv-50c1232cb5a4-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
