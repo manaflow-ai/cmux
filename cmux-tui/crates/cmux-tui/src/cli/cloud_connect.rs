@@ -23,6 +23,8 @@ use super::{OutputMode, UsageError};
 
 #[path = "cloud_connect/capture.rs"]
 pub(super) mod capture;
+#[path = "cloud_connect/shared_accounts.rs"]
+mod shared_accounts;
 
 /// What `claude setup-token` prints (`claudeTokenPrefix` in the app).
 pub(super) use acpmux::claude_token::pty::TOKEN_PREFIX;
@@ -61,8 +63,11 @@ cmux cloud connections --remove ID [--keychain-account ACCOUNT]
     `connect` stored for it (the `keychain.account` its --json answer names).
 Every verb takes --json.";
 
-/// Handles local OpenRouter login as well as Cloud connection management.
+/// Handles local OpenRouter login and `accounts shared` as well as Cloud connection management.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    if let Some(code) = shared_accounts::run_if_requested(args) {
+        return Some(code);
+    }
     let (global, command_args) = super::parse_globals(args).ok()?;
     let [cloud, verb, rest @ ..] = command_args.as_slice() else { return None };
     let openrouter = cloud == "openrouter" && verb == "login";
