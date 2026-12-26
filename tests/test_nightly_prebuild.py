@@ -595,8 +595,7 @@ class BasisTimeout(unittest.TestCase):
                 def stall(command, *, timeout, **kwargs):
                     now[0] += timeout
                     if staged is not None:
-                        archive = root / "fetch" / f".gh.staging{len(expected)}" / "artifact.zip"
-                        archive.parent.mkdir()
+                        archive = Path(command[command.index("--resume-dir") + 1]) / "artifact.zip"
                         archive.write_bytes(staged)
                         with archive.open("r+b") as handle:
                             handle.truncate(1 << 28)  # sparse ZIP length is not progress
@@ -614,7 +613,6 @@ class BasisTimeout(unittest.TestCase):
                       patch.object(pb, "sign_only", return_value=True),
                       patch.object(pb, "archive_size", return_value=123),
                       patch.object(pb, "stage_archive", side_effect=stage),
-                      patch.object(pb, "BASIS_TRY_SECONDS", 120),
                       patch.object(pb, "_fetch_basis_via_peer", return_value=None),
                       patch.object(pb, "run_bounded", side_effect=stall),
                       patch.object(pb.time, "monotonic", side_effect=lambda: now[0]),
@@ -628,7 +626,46 @@ class BasisTimeout(unittest.TestCase):
                 self.assertEqual(rows, [{"event": "nightly_basis_timeout", "operation": "github_download",
                                          "basis_run_id": "49784878368", "basis_run_attempt": "2",
                                          "observed_bytes": sum(expected) if expected else None,
-                                         "measurement": "staged_zip_allocated_bytes", "github_tries": 5}])
+                                         "measurement": "staged_zip_allocated_bytes", "github_tries": 1}])
+
+    def test_a_cut_basis_download_is_kept_between_two_tries_and_gone_after_the_take(self):
+        # About 650 MB: the second try goes on from it, and a job that failed for good must not leave it on the Mac.
+        for end in ("ready", "gives up", "crashes"):
+            with self.subTest(end=end), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                kept = root / "work" / "basis-kept"
+                kept.mkdir(parents=True)
+                (kept / "of-a-killed-run").write_bytes(b"x")
+                found = []
+
+                def stage(*args, **kwargs):
+                    found.append(sorted(p.name for p in kept.iterdir()) if kept.is_dir() else [])
+                    kept.mkdir(exist_ok=True)
+                    (kept / "artifact.zip").write_bytes(b"half")
+                    if len(found) == 1:
+                        raise subprocess.CalledProcessError(1, "download")
+                    if end == "gives up":
+                        raise subprocess.TimeoutExpired("download", 1)
+                    if end == "crashes":
+                        raise RuntimeError("a bug")
+
+                env = {"GITHUB_OUTPUT": str(root / "output"), "GITHUB_ENV": str(root / "env"), "GITHUB_RUN_ID": RUN,
+                       "GITHUB_REPOSITORY": REPO, "CI_CACHE_R2_PUBLIC_URL": ""}
+                with (patch.dict(os.environ, env, clear=True), patch.object(pb, "STAGING", root / "stage"),
+                      patch.object(pb, "stage_direct_archive", return_value=None),
+                      patch.object(pb, "take_wait", return_value=("ready", "")),
+                      patch.object(pb, "sign_only", return_value=True),
+                      patch.object(pb, "archive_size", return_value=123),
+                      patch.object(pb, "stage_archive", side_effect=stage),
+                      patch.object(pb, "POLL_SECONDS", 0),
+                      contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO())):
+                    try:
+                        code = pb.main(["take", "--workdir", str(root / "work")])
+                    except RuntimeError:
+                        code = "raised"
+                self.assertEqual(code, {"ready": 0, "gives up": 1, "crashes": "raised"}[end])
+                self.assertEqual(found, [[], ["artifact.zip"]])
+                self.assertFalse(kept.exists())
 
     def test_direct_retake_does_not_log_r2_url_or_untrusted_attempt(self):
         with tempfile.TemporaryDirectory() as tmp:

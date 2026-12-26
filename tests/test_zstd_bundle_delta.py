@@ -316,18 +316,21 @@ class NightlyPrebuildDeltaHandoffTests(unittest.TestCase):
         fetch_basis.assert_called_once()
         self.assertEqual(tree_digest(out2), tree_digest(self.prod2))
 
-    def test_basis_github_download_restarts_a_stalled_try(self) -> None:
-        """A basis download that stalls is replaced by a fresh try, not left to spend the whole budget."""
+    def test_basis_github_download_goes_on_where_a_failed_try_ended(self) -> None:
+        """Each try may use the whole budget and gets the folder with what already arrived."""
         from unittest.mock import patch
 
         payload = b"basis-archive"
         calls = []
 
         def fake_run(command, **kwargs):
-            calls.append(kwargs["timeout"])
+            arg = lambda name: command[command.index(name) + 1]  # noqa: E731
+            calls.append((kwargs["timeout"], float(arg("--deadline")), arg("--resume-dir")))
             if len(calls) == 1:
-                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-            out = Path(command[command.index("--out") + 1])
+                (Path(arg("--resume-dir")) / "artifact.zip").write_bytes(b"part")
+                raise subprocess.CalledProcessError(1, command)
+            self.assertEqual((Path(arg("--resume-dir")) / "artifact.zip").read_bytes(), b"part")
+            out = Path(arg("--out"))
             (out / self.pb.ARCHIVE_NAME).write_bytes(payload)
             return subprocess.CompletedProcess(command, 0)
 
@@ -335,11 +338,14 @@ class NightlyPrebuildDeltaHandoffTests(unittest.TestCase):
         env = {"GITHUB_REPOSITORY": self.REPO, "CI_CACHE_R2_PUBLIC_URL": ""}
         with patch.dict(os.environ, env), \
                 patch.object(self.pb, "_fetch_basis_via_peer", return_value=None), \
+                patch.object(self.pb, "BASIS_PAUSE_SECONDS", 0), \
                 patch.object(self.pb, "run_bounded", side_effect=fake_run):
-            got = self.pb._fetch_basis_archive(basis, self.dir / "fetch", 600.0)
+            got = self.pb._fetch_basis_archive(basis, self.dir / "fetch", 600.0, self.dir / "kept")
         self.assertEqual(got.read_bytes(), payload)
         self.assertEqual(len(calls), 2)
-        self.assertLessEqual(calls[0], self.pb.BASIS_TRY_SECONDS)
+        self.assertGreater(calls[0][0], 590)  # not cut at 120 s
+        self.assertLess(calls[0][1], calls[0][0])  # it ends itself, and saves what it has, before it is killed
+        self.assertEqual({c[2] for c in calls}, {str(self.dir / "kept")})
 
     def test_cold_basis_lan_fetch_hits_through_the_real_destination_claim(self) -> None:
         """The basis lookup must leave the destination for lan_fetch_exact to claim (it refuses an existing one)."""

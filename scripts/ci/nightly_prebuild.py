@@ -129,8 +129,10 @@ RUN_WAIT_SECONDS = 25 * 60
 # connection was reset 61 s in, the downloader's own retry was killed at the old 120 s budget, and nightly-next-one
 # compiled the same commit for itself.
 DOWNLOAD_WAIT_SECONDS = 10 * 60
-# One GitHub download try of a delta basis; a stalled try is replaced by a fresh one inside the budget.
-BASIS_TRY_SECONDS = float(os.environ.get("NIGHTLY_PREBUILD_BASIS_TRY_SECONDS", "120"))
+# A delta basis download ends itself this long before its budget does, so it can note what it has; and the pause after a
+# try that failed.
+BASIS_SAVE_SECONDS = 5.0
+BASIS_PAUSE_SECONDS = 5.0
 # When the signer may not compile (the off-signer build, Leo 2026-12-08), a timed-out download fails the nightly, so
 # there is no compile to leave time for: the download gets the mandatory artifacts' budget. Run 48486480319's
 # nightly-next-one failed at 120 s on an archive its prebuild took 146 s to upload.
@@ -145,6 +147,7 @@ SIGN_ONLY_DOWNLOAD_WAIT_SECONDS = 15 * 60
 # 723 MB archive gets about 24 min, still under a 30 min compile.
 DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(512 * 1024)))
 DOWNLOAD_SLACK_SECONDS = 60
+BASIS_KEPT = "basis-kept"  # under --workdir: a cut basis download, for the next try of the same take
 # Within that budget a sign-only take downloads again after a download that failed outright (the downloader exited,
 # say "range(s) failed after retries" or a refused redirect), since there is no compile to fall back on; a try that
 # timed out has spent the budget. In run 48486480319, 3 of the download's 16 ranges were reset at 06:56:00, the
@@ -1859,19 +1862,18 @@ def _fetch_basis_via_peer(basis: dict, dest: Path) -> Path | None:
     return None
 
 
-def _basis_timeout(basis: dict, dest: Path, operation: str, tries: int) -> None:
+def _basis_timeout(basis: dict, keep: Path, operation: str, tries: int) -> None:
     """One receipt per exhausted fetch. No exception text, commands, URLs or artifact names."""
     def identifier(key: str) -> str | None:
         value = str(basis.get(key, ""))
         return value if re.fullmatch(r"[1-9][0-9]{0,19}", value) else None
 
-    # download-run-artifact.py stages sparse ZIPs beside --out (or under TMPDIR).
-    # Count blocks still observable across tries, never the preallocated length or wire bytes.
+    # download-run-artifact.py fills one sparse ZIP in its --resume-dir.
+    # Count its blocks, never the preallocated length or wire bytes.
     observed = None
     if operation == "github_download":
         try:
-            archives = [*dest.glob(".gh.*/artifact.zip"),
-                        *dest.glob("gh/.download-run-artifact.*/artifact.zip")]
+            archives = [*keep.glob("artifact.zip")]
             if archives:
                 observed = sum(path.stat().st_blocks * 512 for path in archives)
         except OSError:
@@ -1885,7 +1887,7 @@ def _basis_timeout(basis: dict, dest: Path, operation: str, tries: int) -> None:
         pass  # Diagnostics cannot change the original timeout.
 
 
-def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
+def _fetch_basis_archive(basis: dict, dest: Path, timeout: float, keep: Path | None = None) -> Path:
     """Fetch a cold signer's full basis archive from LAN peer, R2, or GitHub Actions artifact."""
     import nightly_release_product_reuse as reuse
 
@@ -1896,11 +1898,13 @@ def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     started = time.monotonic()
     attempt = 0
+    keep = keep if keep is not None else dest / "kept"
+    keep.mkdir(parents=True, exist_ok=True)
 
     def remaining(phase: str) -> float:
         left = timeout - (time.monotonic() - started)
         if left <= 0:
-            _basis_timeout(basis, dest, "github_download" if attempt else "basis_budget", attempt)
+            _basis_timeout(basis, keep, "github_download" if attempt else "basis_budget", attempt)
             raise subprocess.TimeoutExpired(phase, timeout)
         return left
 
@@ -1918,7 +1922,7 @@ def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
             try:
                 r2.download(r2_dir, left)
             except subprocess.TimeoutExpired:
-                _basis_timeout(basis, dest, "r2_download", 0)
+                _basis_timeout(basis, keep, "r2_download", 0)
                 raise
             candidate = r2_dir / ARCHIVE_NAME
             if candidate.is_file() and sha256_file(candidate) == expected_sha:
@@ -1933,11 +1937,10 @@ def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
     pool_token = (os.environ.get("CI_POOL_GH_TOKEN") or "").strip()
     if pool_token and not dl_env.get("GH_TOKEN"):
         dl_env["GH_TOKEN"] = pool_token
-    # A cold signer's basis download stalls on the last range of GitHub's artifact store (runs 49797616842 and
-    # 49781451960, 2026-12-16: "reading the answer: nothing for 30 s; range remains", then nothing until the whole
-    # 600 s budget ended, the signer failed and the NIGHTLY lagged 60-110 min). One try used the whole budget, so
-    # a stalled connection was never replaced by a fresh one. Each try is bounded by BASIS_TRY_SECONDS; a stalled
-    # or failed try starts over in a clean directory until the budget is spent.
+    # The basis is about 650 MB. Each try had 120 s and started from zero, so a line that brought 1.0 to 1.7 GB in 300 s
+    # never finished one: 17 failed NIGHTLYs, 12-20..26. Now a try may use the whole budget: the downloader replaces a
+    # connection that hangs, ends itself when nothing arrives at all, and leaves what it has in KEEP for the next try,
+    # which take_direct's second take reads too.
     while True:
         left = remaining("GitHub basis artifact download")
         attempt += 1
@@ -1946,15 +1949,17 @@ def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
         try:
             run_bounded(
                 [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
-                 "--name", basis_artifact, "--run-id", basis_run_id, "--out", str(gh_dir)],
+                 "--name", basis_artifact, "--run-id", basis_run_id, "--out", str(gh_dir),
+                 "--resume-dir", str(keep), "--deadline", f"{max(1.0, left - BASIS_SAVE_SECONDS):.0f}"],
                 check=True,
-                timeout=min(left, BASIS_TRY_SECONDS),
+                timeout=left,
                 env=dl_env,
             )
             break
         except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
             print(f"::warning title=nightly prebuild::basis download try {attempt} failed "
-                  f"({type(error).__name__}); starting a fresh one", file=sys.stderr)
+                  f"({type(error).__name__}); the next one goes on from what arrived", file=sys.stderr)
+            time.sleep(max(0.0, min(BASIS_PAUSE_SECONDS, timeout - (time.monotonic() - started))))
     candidate = gh_dir / ARCHIVE_NAME
     if not candidate.is_file():
         raise reuse.reuse.Miss(f"basis artifact {basis_artifact} (run {basis_run_id}) has no {ARCHIVE_NAME}")
@@ -2065,7 +2070,7 @@ def unpack_verified_handoff(archive: Path, manifest: dict, products: Path, *,
             basis_source = "fetched"
             fetch_dir = tmp / "basis-fetch"
             fetch_dir.mkdir()
-            basis_archive = _fetch_basis_archive(basis, fetch_dir, timeout)
+            basis_archive = _fetch_basis_archive(basis, fetch_dir, timeout, scratch_parent / BASIS_KEPT)
             basis_tar = tmp / "basis.tar"
             try:
                 _extract_basis_tar(basis_archive, basis_tar, basis_sha, basis_bytes)
@@ -2345,28 +2350,35 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("::warning title=nightly prebuild::no runtime token (start take from an actions/github-script step): "
               "the hand-off is read over REST, on the repository's shared hour", file=sys.stderr)
+    # What a cut basis download got, about 650 MB, serves the next try of this take and nothing after it. Dropped before
+    # too: a killed run's `finally` never ran.
+    kept = Path(args.workdir) / BASIS_KEPT
+    shutil.rmtree(kept, ignore_errors=True)
     # The producer seeds the same archive on its Mac before the GitHub upload completes. A LAN hit is authoritative
     # after the manifest check and skips the GitHub API wait entirely. A LAN miss keeps the bounded API wait and the
     # artifact download as the fallback.
     direct = stage_direct_archive(Path(args.workdir), run_id)
     signer_only = None
-    if direct is not None:
-        verdict, why = take_direct(run_id, Path(args.workdir), direct, r2)
-    else:
-        verdict, why = take_wait(fetch, repo, run_id, r2=r2)
-    if direct is None and verdict == "ready":
-        signer_only = sign_only(fetch, repo, run_id)
-        size = archive_size(own, api_fetch, repo, run_id, r2=r2)
-        print(f"::notice title=nightly prebuild::the hand-off archive is {size or 'an unknown number of'} bytes; "
-              f"download bound {download_bound(size):.0f}s ({DOWNLOAD_MIN_BYTES_PER_SECOND / 1e6:.1f} MB/s floor)")
-        if signer_only:
-            verdict, why = download_until_verified(run_id, Path(args.workdir), size, r2=r2)
-    if direct is None and verdict == "ready" and not signer_only:
-        # A ready archive always gets the whole download budget, even when its prebuild finished at the end of the
-        # wait: RUN_WAIT_SECONDS bounds the wait for the prebuild, not the download, and compiling here costs about
-        # 30 min where the download costs seconds. Run 48510828754 (2026-12-10): the prebuild uploaded its app 24.5 min
-        # into the wait, the download was given the 43 s left of it, timed out, and nightly-next-one compiled for 31 min.
-        verdict, why = download_until_verified(run_id, Path(args.workdir), size, DOWNLOAD_WAIT_SECONDS, r2=r2)
+    try:
+        if direct is not None:
+            verdict, why = take_direct(run_id, Path(args.workdir), direct, r2)
+        else:
+            verdict, why = take_wait(fetch, repo, run_id, r2=r2)
+        if direct is None and verdict == "ready":
+            signer_only = sign_only(fetch, repo, run_id)
+            size = archive_size(own, api_fetch, repo, run_id, r2=r2)
+            print(f"::notice title=nightly prebuild::the hand-off archive is {size or 'an unknown number of'} bytes; "
+                  f"download bound {download_bound(size):.0f}s ({DOWNLOAD_MIN_BYTES_PER_SECOND / 1e6:.1f} MB/s floor)")
+            if signer_only:
+                verdict, why = download_until_verified(run_id, Path(args.workdir), size, r2=r2)
+        if direct is None and verdict == "ready" and not signer_only:
+            # A ready archive always gets the whole download budget, even when its prebuild finished at the end of the
+            # wait: RUN_WAIT_SECONDS bounds the wait for the prebuild, not the download, and compiling here costs about
+            # 30 min where the download costs seconds. Run 48510828754 (2026-12-10): the prebuild uploaded its app 24.5 min
+            # into the wait, the download was given the 43 s left of it, timed out, and nightly-next-one compiled for 31 min.
+            verdict, why = download_until_verified(run_id, Path(args.workdir), size, DOWNLOAD_WAIT_SECONDS, r2=r2)
+    finally:
+        shutil.rmtree(kept, ignore_errors=True)
     if verdict == "ready":
         print("::notice title=nightly prebuild::using the app compiled while the previous run signed")
         emit("hit", "true")

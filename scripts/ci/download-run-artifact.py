@@ -354,7 +354,7 @@ class RangeInterrupted(OSError):
         self.next_offset = next_offset
 
 
-def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
+def fetch_range(url: str, fd: int, lo: int, hi: int, size: int, wrote=None) -> None:
     _abort_if_orphaned(f"before range {lo}-{hi}")
     req = urllib.request.Request(url, headers={"Range": f"bytes={lo}-{hi}"})
     offset = lo
@@ -374,7 +374,10 @@ def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
                 raise OSError(f"range {lo}-{hi}: missing or incorrect Content-Range")
             while offset <= hi:
                 _abort_if_orphaned(f"during range {lo}-{hi}")
-                chunk = resp.read(min(1 << 20, hi + 1 - offset))
+                want = min(1 << 20, hi + 1 - offset)
+                # read() returns only once WANT bytes are there, so a trickling connection looked like a silent one that
+                # never stalls; read1() hands over what has come.
+                chunk = resp.read(want) if wrote is None else resp.read1(want)
                 if not chunk:
                     raise OSError(f"range {lo}-{hi}: short read ending at {offset}")
                 if len(chunk) > hi + 1 - offset:
@@ -387,6 +390,8 @@ def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
                         raise OSError(f"range {lo}-{hi}: incomplete positional write")
                     offset += written
                     view = view[written:]
+                    if wrote is not None:
+                        wrote(offset)  # may raise OSError to end this connection; the bytes so far count
     except (OSError, urllib.error.URLError, http.client.HTTPException) as error:
         # Only bytes successfully written under a matching Content-Range count.
         # The archive's recorded SHA-256 is still checked before extraction.
@@ -432,6 +437,157 @@ def download(artifact: dict, token: str, dest: str, connections: int, *, range_a
         raise SystemExit(f"{len(pending)} range(s) still incomplete after {range_attempts} attempt(s)")
     finally:
         os.close(fd)
+
+
+# --resume-dir: the download goes on for as long as bytes arrive, and what arrived outlives this process. A connection
+# that is silent for RANGE_STALL_SECONDS, or brings under SLOW_BYTES_PER_SECOND over that time, is replaced and its range
+# goes on from its last byte. (12-16, runs 49797616842 and 49781451960: one range was reset, then nothing was logged for
+# minutes until the caller's limit. Which connection hung was never seen; a trickling one passes the silence check.)
+# With no byte on any connection for SILENCE_SECONDS the download ends.
+SILENCE_SECONDS = float(os.environ.get("CMUX_ARTIFACT_SILENCE_SECONDS") or "90")
+SLOW_BYTES_PER_SECOND = 32 << 10
+RESUME_PART_BYTES = 16 << 20
+
+
+def _kept_ranges(folder: Path, want: dict) -> list[list[int]] | None:
+    """The ranges still missing from FOLDER's archive, or None when it holds nothing of this very artifact."""
+    try:
+        note = json.loads((folder / "artifact.json").read_text())
+        left = [[int(lo), int(hi)] for lo, hi in note.pop("left")]
+        if note != want or os.path.getsize(folder / "artifact.zip") != want["size"]:
+            return None
+        return left if all(0 <= lo <= hi < want["size"] for lo, hi in left) else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def _drop_kept(folder: Path) -> None:
+    for name in ("artifact.json", "artifact.zip"):
+        (folder / name).unlink(missing_ok=True)
+
+
+def download_resuming(artifact: dict, token: str, folder: Path, connections: int, deadline: float) -> Path:
+    """Fetch the archive into FOLDER, going on from what an earlier call left there. DEADLINE is a clock() time."""
+    size = int(artifact["size_in_bytes"])
+    want = {"id": artifact.get("id"), "size": size, "digest": artifact.get("digest") or ""}
+    archive, note = folder / "artifact.zip", folder / "artifact.json"
+    left = _kept_ranges(folder, want)
+    if left is None:
+        _drop_kept(folder)
+        with open(archive, "wb") as handle:
+            handle.truncate(size)
+        left = [[lo, min(size, lo + RESUME_PART_BYTES) - 1] for lo in range(0, size, RESUME_PART_BYTES)]
+    else:
+        print(f"going on with a kept download: {sum(hi + 1 - lo for lo, hi in left)} of {size} bytes missing",
+              file=sys.stderr)
+    lock, stop, failure = threading.Lock(), threading.Event(), []
+    waiting, link, last_byte = list(left), [blob_url(artifact, token), 0], [clock()]
+    fd = os.open(archive, os.O_WRONLY)
+
+    def save() -> None:
+        # A span moves on only after its bytes are written, so the note never claims more than the file has.
+        text = json.dumps({**want, "left": [[lo, hi] for lo, hi in left if lo <= hi]})
+        partial = note.with_suffix(".new")
+        partial.write_text(text)
+        os.replace(partial, note)
+
+    def fetch(span: list[int]) -> None:
+        idle = 0
+        while span[0] <= span[1] and not stop.is_set():
+            before, window = span[0], [clock(), span[0]]
+            with lock:
+                url, seen = link
+
+            def wrote(offset: int) -> None:
+                now = clock()
+                span[0], last_byte[0] = offset, now
+                if stop.is_set():
+                    raise OSError("the download ended")
+                if now - window[0] >= RANGE_STALL_SECONDS:
+                    if offset - window[1] < SLOW_BYTES_PER_SECOND * (now - window[0]):
+                        raise OSError(f"only {offset - window[1]} bytes in {now - window[0]:.0f} s")
+                    window[:] = [now, offset]
+
+            try:
+                fetch_range(url, fd, span[0], span[1], size, wrote)
+            except (OSError, urllib.error.URLError, http.client.HTTPException) as error:
+                if stop.is_set() or span[0] > span[1]:
+                    continue
+                print(f"{error}; range {span[0]}-{span[1]} goes on over a new connection", file=sys.stderr)
+                idle = 0 if span[0] > before else idle + 1
+                stop.wait(min(10, 2 * idle))
+                with lock:  # the signed URL is short-lived; one thread resolves a fresh one for all
+                    if link[1] == seen and not stop.is_set():
+                        link[:] = [blob_url(artifact, token), seen + 1]
+
+    def work() -> None:
+        try:
+            while not stop.is_set():
+                with lock:
+                    if not waiting:
+                        return
+                    span = waiting.pop(0)
+                fetch(span)
+        except BaseException as error:  # noqa: BLE001 - handed to the caller's thread below
+            failure.append(error)
+            stop.set()
+
+    # Daemon threads: a read that hangs must not hold the process past its deadline.
+    threads = [threading.Thread(target=work, daemon=True) for _ in range(min(connections, len(left)))]
+    last_byte[0] = clock()
+    for thread in threads:
+        thread.start()
+    saved, why = clock(), ""
+    while not failure and any(thread.is_alive() for thread in threads):
+        _abort_if_orphaned("during the download")
+        stop.wait(0.05)
+        now = clock()
+        if now >= deadline:
+            why = "the deadline is over"
+        elif now - last_byte[0] >= SILENCE_SECONDS:
+            why = f"no data for {now - last_byte[0]:.0f} s"
+        if why:
+            break
+        if now - saved >= 5:
+            save()
+            saved = now
+    save()
+    missing = sum(hi + 1 - lo for lo, hi in left if lo <= hi)
+    if failure or missing:
+        stop.set()
+        # The descriptor stays open: a hanging thread may still write to it, and this process ends now.
+        if failure:
+            raise failure[0]
+        raise SystemExit(f"{why or 'the download stopped'}; {size - missing} of {size} bytes are kept in {folder}")
+    os.close(fd)
+    return archive
+
+
+def resume_artifact(artifact: dict, token: str, folder: Path, out: Path, connections: int, deadline: float) -> None:
+    """download_resuming, then the whole archive's checksum. Wrong bytes are dropped and fetched once more."""
+    if not (artifact.get("digest") or "").startswith("sha256:"):
+        raise SystemExit("artifact has no recorded sha256 digest; refusing unverified input")
+    folder.mkdir(parents=True, exist_ok=True)
+    started = clock()
+    for last in (False, True):
+        archive = download_resuming(artifact, token, folder, connections, deadline)
+        try:
+            verify(str(archive), artifact)
+            break
+        except SystemExit as error:
+            _drop_kept(folder)
+            if last:
+                raise
+            print(f"{error}; dropped, downloading once more from zero", file=sys.stderr)
+    print(f"downloaded {artifact['name']} ({artifact['size_in_bytes']} bytes) in {clock() - started:.1f}s")
+    with _staging_dir(out) as tmp:
+        staging = Path(tmp) / "extracted"
+        staging.mkdir()
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(staging)
+        _abort_if_orphaned(f"before publishing {artifact['name']}")
+        _publish_extracted(staging, out)
+    _drop_kept(folder)
 
 
 def verify(path: str, artifact: dict) -> None:
@@ -547,7 +703,13 @@ def main() -> None:
     parser.add_argument("--connections", type=int, default=16)
     parser.add_argument("--range-attempts", type=int, choices=(1, 2, 3),
                         help="Attempts per artifact (RC publisher variants: 1; otherwise: 3).")
+    parser.add_argument("--resume-dir", type=Path,
+                        help="With --name: keep what arrives here, and go on from what an earlier call left here.")
+    parser.add_argument("--deadline", type=float, default=600.0, help="With --resume-dir: end after this many seconds.")
     args = parser.parse_args()
+    if args.resume_dir is not None and not args.name:
+        parser.error("--resume-dir takes one artifact, by --name")
+    resume_until = clock() + args.deadline
     range_attempts = args.range_attempts if args.range_attempts is not None else default_range_attempts(args.pattern)
     if range_attempts != 3:
         print(f"parallel artifact download: {range_attempts} range attempt(s) per artifact", flush=True)
@@ -569,6 +731,9 @@ def main() -> None:
             artifacts = [find_artifact_by_id(repo, run_id, i.strip(), token) for i in args.artifact_id.split(",") if i.strip()]
         _abort_if_orphaned("before creating output directory")
         os.makedirs(args.out, exist_ok=True)
+        if args.resume_dir is not None:
+            resume_artifact(artifacts[0], token, args.resume_dir, Path(args.out), max(1, args.connections), resume_until)
+            return
         for artifact in artifacts:
             _abort_if_orphaned(f"before downloading {artifact['name']}")
             # download-artifact puts an artifact-ids download (no name, no merge-multiple) in <path>/<name>/;
