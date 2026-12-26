@@ -326,7 +326,7 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
             let since = std::time::Instant::now();
             let held = hold(local, || daemons.connect(), RESUME_GRACE).await;
             if held != Held::Finished {
-                let hops = daemons.hops.lock().unwrap().len();
+                let hops = daemons.hops.lock().map_or(0, |h| h.len());
                 eprintln!("DIAG cut on hop {hops} after {} ms", since.elapsed().as_millis());
             }
             held
