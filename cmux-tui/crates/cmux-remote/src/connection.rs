@@ -356,7 +356,7 @@ pub struct ClientConnection {
     /// Read before an idle link sends a heartbeat or redials ([`SleepGate`]).
     sleep_gate: StdMutex<Option<Arc<dyn SleepGate>>>,
     /// When the application last sent a frame (heartbeats are not sends).
-    last_action: StdMutex<Instant>,
+    last_action: StdMutex<tokio::time::Instant>,
     /// True while the gate said asleep and nothing acted since: the link
     /// sends nothing. An application send clears it.
     quiet: watch::Sender<bool>,
@@ -554,7 +554,7 @@ impl ClientConnection {
             last_failure: StdMutex::new(None),
             last_handshake: StdMutex::new(None),
             sleep_gate: StdMutex::new(None),
-            last_action: StdMutex::new(Instant::now()),
+            last_action: StdMutex::new(tokio::time::Instant::now()),
             quiet: watch::channel(false).0,
         });
         Self::spawn_heartbeat(&connection);
@@ -588,7 +588,7 @@ impl ClientConnection {
     /// An application send: the link is in use, and a quiet hold ends.
     fn note_action(&self) {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Instant::now();
+            tokio::time::Instant::now();
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
     }
 
@@ -1327,7 +1327,7 @@ impl ClientConnection {
             source.begin_resolution().await;
         }
         let lost = *self.generation.borrow();
-        let recovery_started = Instant::now();
+        let recovery_started = tokio::time::Instant::now();
         let mut in_use = caller_deadline.is_some()
             || self.last_action_at().elapsed()
                 < self.sleep_gate().map_or(IN_USE_FOR, |gate| gate.look());
