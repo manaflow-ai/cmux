@@ -2236,6 +2236,12 @@ class CountTests(unittest.TestCase):
             text = f.read()
         written = re.findall(r'no\("(?:pending|unavailable)", (?:deps\.allowCreate \? )?["`]([^"`]+)["`]', text)
         self.assertGreater(len(written), 10)
+        # What the API says once the account exists: team-do.ts vmApiTenant and personalTenantOwnerOrWhy, and the solo read.
+        for name, least in (("team-do.ts", 10), ("team-vm-api-personal-solo.ts", 2)):
+            with open(os.path.join(os.path.dirname(source), name)) as f:
+                later = re.findall(r'(?:\bwhy: |\bno\(|" : )(?:"([^" ]+ [^"]+)"|`([^`]+)`)', f.read())
+            self.assertGreaterEqual(len(later), least, name)
+            written += [a or b for a, b in later]
         for reason in written:
             self.assertNotEqual(word(re.sub(r"\$\{[^}]*\}", "2", reason)), "unlisted", reason)
 
