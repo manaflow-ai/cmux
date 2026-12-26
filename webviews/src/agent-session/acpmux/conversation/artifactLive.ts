@@ -96,13 +96,15 @@ export class WrittenArtifactLive {
     if (this.disposed) return { artifact: this.accepted, versions: [] };
     const latest = latestWrittenArtifacts(rows).get(this.accepted.path!);
     const seen = this.seen;
-    if (latest && latest.artifact.code !== seen?.artifact.code) {
+    if (latest) {
       // Never move back: a replayed tail after a reconnect can end before the write already shown,
       // and an older end time never replaces a newer one, whatever produced the rows.
       const older = seen?.endedAt !== undefined && (latest.endedAt === undefined || latest.endedAt < seen.endedAt);
       if (!older) {
+        // A completed rewrite with identical contents still advances the accepted time.
+        // Keep the displayed revision stable unless the contents actually change.
         this.seen = latest;
-        if (latest.artifact.code !== this.accepted.code)
+        if (latest.artifact.code !== seen?.artifact.code && latest.artifact.code !== this.accepted.code)
           this.accepted = {
             ...latest.artifact,
             identity: this.accepted.identity,
