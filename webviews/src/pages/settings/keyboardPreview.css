@@ -1,0 +1,166 @@
+/* Tactile macOS keycap cheat-sheet & separated ⌘1–⌘9 target preview on Settings > Keyboard. */
+:root[data-settings-look="refined"] .settings .kb-preview-wrap {
+  margin-bottom: var(--ds-space-4);
+}
+
+:root[data-settings-look="refined"] .settings .kb-preview-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 3%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .kb-pane {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 2.5%, var(--polish-base));
+  border: 1px solid var(--look-line);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .kb-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 6%, transparent);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-ink);
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .kb-keys {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+
+/* Tactile macOS keycap with crisp top highlight and subtle bottom bevel. */
+:root[data-settings-look="refined"] .settings .kb-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-radius: var(--ds-radius-sm);
+  background: color-mix(in srgb, var(--polish-ink) 7.5%, var(--polish-base));
+  border: 1px solid var(--look-control-line);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--polish-ink) 12%, transparent),
+    0 1.5px 0 var(--look-control-line);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: var(--weight-emphasis);
+  color: var(--polish-ink);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-cap-sm {
+  min-inline-size: 20px;
+  padding: var(--grid-half-step) var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .kb-targets {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-target-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  color: var(--polish-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-target[data-active] .kb-target-label {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .kb-target-label svg {
+  width: 12px;
+  height: 12px;
+  color: var(--polish-placeholder);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-target[data-active] .kb-target-label svg {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .kb-target-ellipsis {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .kb-step-caps {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .kb-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 4.5%, transparent);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  :root[data-settings-look="refined"] .settings .kb-preview-card {
+    grid-template-columns: 1fr;
+  }
+}
