@@ -53,7 +53,7 @@ jobs:
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
-          key: cargo-warm-measure-dec26-v1
+          key: cargo-warm-measure-dec26-noinc-v1
           path: /home/runner/cmux-next-base-autofix-cargo-warm
           commit: on-change
 
@@ -75,6 +75,7 @@ jobs:
           CMUX_GHOSTTY_SRC: ""
           CMUX_GHOSTTY_VT_ZIG_CPU: baseline
           # The same budget as base-autofix-repair.sh gives each cargo step in the autofix job.
+          CARGO_INCREMENTAL: "0"
           CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S: "900"
         # Six cargo steps of 900 s each are 90 min, past the job's 40: a cold run was cancelled mid-build, so it
         # never reached "Record this runner's warm cargo target" and the next run started cold again (run 49002351778,
@@ -114,6 +115,7 @@ jobs:
           nproc; free -g | sed -n 2p
           df -h /home/runner/cmux-next-base-autofix-cargo-warm || true
           du -sh "${CARGO_TARGET_DIR:-/nonexistent}" || true
+          du -xh --max-depth=2 "${CARGO_TARGET_DIR:-/nonexistent}" | sort -h | tail -12 || true
 
   warm:
     needs: [cold]
@@ -163,7 +165,7 @@ jobs:
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
-          key: cargo-warm-measure-dec26-v1
+          key: cargo-warm-measure-dec26-noinc-v1
           path: /home/runner/cmux-next-base-autofix-cargo-warm
           commit: on-change
 
@@ -185,6 +187,7 @@ jobs:
           CMUX_GHOSTTY_SRC: ""
           CMUX_GHOSTTY_VT_ZIG_CPU: baseline
           # The same budget as base-autofix-repair.sh gives each cargo step in the autofix job.
+          CARGO_INCREMENTAL: "0"
           CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S: "900"
         # Six cargo steps of 900 s each are 90 min, past the job's 40: a cold run was cancelled mid-build, so it
         # never reached "Record this runner's warm cargo target" and the next run started cold again (run 49002351778,
@@ -224,4 +227,24 @@ jobs:
           nproc; free -g | sed -n 2p
           df -h /home/runner/cmux-next-base-autofix-cargo-warm || true
           du -sh "${CARGO_TARGET_DIR:-/nonexistent}" || true
+          du -xh --max-depth=2 "${CARGO_TARGET_DIR:-/nonexistent}" | sort -h | tail -12 || true
 
+  look:
+    if: github.repository == 'manaflow-ai/cmux'
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Mount the first measurement's disk
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+        with:
+          key: cargo-warm-measure-dec26-v1
+          path: /home/runner/cmux-next-base-autofix-cargo-warm
+          commit: 'false'
+      - name: What grew
+        run: |
+          cd /home/runner/cmux-next-base-autofix-cargo-warm/base-autofix-cargo/*/rust-*
+          du -xh --max-depth=2 . | sort -h | tail -14
+          du -xh --max-depth=1 debug/incremental 2>/dev/null | sort -h | tail -12
+          ls debug/incremental | wc -l
