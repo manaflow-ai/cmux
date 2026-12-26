@@ -64,6 +64,15 @@ fn cases() -> Vec<Case> {
             ],
         },
         Case {
+            id: "helper.openNamed",
+            argv: &["helper", "open-named", "cmux.sample", "--full-window"],
+            values: vec![
+                ("argument:helper", json!("cmux.sample")),
+                ("argument:fullWindow", json!(true)),
+                ("argument:focus", json!(false)),
+            ],
+        },
+        Case {
             id: "helper.add",
             argv: &["helper", "add", "/Applications/Helper.app"],
             values: vec![("argument:path", json!("/Applications/Helper.app"))],

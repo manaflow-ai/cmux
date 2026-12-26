@@ -15,7 +15,7 @@ public final class RemoteLayerPaneSession {
         /// No helper chosen (an empty pane).
         case empty
         /// Restored after a relaunch: the helper starts only when the person asks (a route from the store never
-        /// starts a program by itself).
+        /// starts a program by itself; a full-window helper is the exception, ``RemoteLayerPanes/startItself(_:)``).
         case paused
         /// Started, no picture yet. A helper that has not said `ready` stays here, never not responding, until
         /// ``readyTimeout``.

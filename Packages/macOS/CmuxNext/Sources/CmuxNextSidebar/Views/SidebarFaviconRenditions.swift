@@ -51,7 +51,7 @@ import Observation
         watchStyle()
         let style = SidebarFaviconStyle.tunable.value
         let source = favicon.image
-        let treatment = style == .current ? SidebarFaviconTreatment.original : style.treatment(for: ink(of: source), ground: ground)
+        let treatment = favicon.isAppIcon ? .smooth : style == .current ? SidebarFaviconTreatment.original : style.treatment(for: ink(of: source), ground: ground)
         // At least 2x, so a 1x screen still downsamples from a sharper bitmap.
         let pixels = max(1, Int((side * max(2, scale)).rounded()))
         let key = DrawnKey(treatment: treatment, pixels: pixels, side: side,

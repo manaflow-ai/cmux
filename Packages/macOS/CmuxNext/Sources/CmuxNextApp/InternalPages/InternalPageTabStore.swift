@@ -371,7 +371,7 @@ final class InternalPageTabStore {
         forgetUnusedStores()
     }
 
-    private func track(_ id: String, key: String, in store: DaemonStore, window: WindowController?) {
+    func track(_ id: String, key: String, in store: DaemonStore, window: WindowController?) {
         setKey(id, key)
         storeTabStores[id] = store
         if let window { windows[key] = window }

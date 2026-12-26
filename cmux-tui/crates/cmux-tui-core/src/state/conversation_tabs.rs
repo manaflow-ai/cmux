@@ -193,6 +193,8 @@ impl Mux {
             .ordinary_workspace_selectors(workspace)
             .with_context(|| format!("unknown workspace {workspace}"))?;
         fields.insert("url".into(), Value::String(CONVERSATION_TAB_URL.to_string()));
+        // A Reopen Closed creation takes the closed tab's own id here too.
+        tab_strip::reopen_identity::insert_field(&mut fields);
         let operation = crate::resource::ResourceOperation::TabCreateBrowser;
         let commit =
             self.commit_ordinary_topology_operation_by(actor, operation, selectors, fields)?;

@@ -63,6 +63,18 @@ fn each_verb_sends_its_method_and_params() {
             None,
         ),
         (
+            &["helper", "open", "/h", "--full-window", "--focus", "--", "--theme", "auto"],
+            "remoteLayer.open",
+            json!({ "path": "/h", "args": ["--theme", "auto"], "fullWindow": true, "focus": true }),
+            None,
+        ),
+        (
+            &["helper", "open-named", "cmux.sample", "--full-window"],
+            "remoteLayer.open",
+            json!({ "helper": "cmux.sample", "fullWindow": true, "focus": false }),
+            None,
+        ),
+        (
             &["helper", "add", "--path", "/Applications/Helper.app"],
             "remoteLayer.helpers.add",
             json!({ "path": "/Applications/Helper.app" }),
@@ -224,6 +236,15 @@ fn open_moves_the_focus_only_when_asked() {
     assert_eq!(sent(&["helper", "open", "/h", "--no-focus"]).1["focus"], false);
     assert_eq!(sent(&["helper", "open", "/h", "--focus"]).1["focus"], true);
     assert!(refused(&["helper", "open", "/h", "--focus", "--no-focus"]).contains("--no-focus"));
+}
+
+/// A helper that fills a window has a row of its own, so it goes in no pane.
+#[test]
+fn a_full_window_helper_takes_no_pane() {
+    for verb in [["open", "/h"], ["open-named", "cmux.sample"]] {
+        let words = ["helper", verb[0], verb[1], "--full-window", "--pane", "pane_1"];
+        assert!(refused(&words).contains("--full-window"), "{verb:?}");
+    }
 }
 
 /// A tab opened in a pane of a workspace no window shows is parked: the reply says so, and the

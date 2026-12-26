@@ -60,7 +60,9 @@ extension PaneHandlers {
             if let opening = ctx.services.daemon(for: pane).cancelCreation(showing: pane) { let shown = ctx.services.paneController(for: pane); opening.forEach { ctx.services.keyRouter.creationInputCoordinator.drop(tab: $0, in: shown?.view.window) }; shown?.workspace?.showCancelledCreation(); return }
             // A person's close in the Home Chief pane keeps the pane and says why; the CLI and MCP
             // still ask and get the daemon's `dock-column-pinned` refusal (home-chief-pane.md).
-            if invocation.origin == .user, ctx.services.paneController(for: pane)?.isPinnedDockPane == true {
+            if invocation.origin == .user, let shown = ctx.services.paneController(for: pane), shown.isPinnedDockPane {
+                // A full-window helper is no Chief: alone, its pane is its workspace; beside panes it stays, as Cmd-W leaves it.
+                if shown.isWindowHelperPane { return shown.isLoneWindowHelper ? CloseUndoToasts.close(in: shown, shown.stripModel.orderedTabs.map(\.id)) : () }
                 return ctx.refuse(MiscHandlerStrings.homeChiefPaneStays)
             }
             let handle = pane.handle
