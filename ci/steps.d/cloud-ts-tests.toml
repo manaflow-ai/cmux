@@ -24,5 +24,6 @@ case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;
 cd cloud-ts
 unset BUN_OPTIONS
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-bun test --parallel=8
+# 30 s, not Bun's 5 s per test: they start real processes, and beside seven others a start takes seconds.
+bun test --parallel=8 --timeout=30000
 '''

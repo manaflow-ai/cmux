@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { textOf, until } from "../../../test/control-suite.ts";
-import { api, count, links, reset, settled, stack, words } from "./two-links.ts";
+import { api, count, links, nextModes, reset, settled, stack, words } from "./two-links.ts";
 
 // Two links of one machine (two-links.ts): each message of the chat, and what a person did in it, arrives once.
 
@@ -61,7 +61,7 @@ test("a lost message that was then stopped does not start on the next link, and 
 test("a message stopped while its machine has no link does not start once it links", async () => {
   reset([]);
   const t = await api.startThread({ prompt: "Reply with exactly: one" });
-  modes = ["dead"]; // the next connection opens and carries nothing: no link until the one after it
+  nextModes(["dead"]); // the next connection opens and carries nothing: no link until the one after it
   links.findLast((l) => l.open)!.socket.destroy();
   await until(() => links.length >= 2, 10_000);
   const sent = api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
@@ -159,7 +159,7 @@ test("a link lost in the middle of a turn, then one that opens and carries nothi
   const said = words(150);
   const t = await api.createThread({ prompt: `Reply with exactly: ${said}` });
   await until(async () => textOf(await api.events(t.id)).length > 40, 30_000);
-  modes = ["dead"];
+  nextModes(["dead"]);
   const before = links.length;
   for (const l of links) l.socket.destroy();
   await until(() => links.length >= before + 2, 20_000); // the dead one, and the one after it

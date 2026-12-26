@@ -28,6 +28,8 @@ export const reset = (next: Mode[], rest: Mode = "pass") => {
   links = [];
 };
 
+/** How the next connections behave, the links still counted from the last `reset`. */
+export const nextModes = (next: Mode[]) => void (modes = next);
 /** How every connection past the list behaves from now on; `reset` counts the links anew, this does not. */
 export const passAs = (rest: Mode) => void (always = rest);
 

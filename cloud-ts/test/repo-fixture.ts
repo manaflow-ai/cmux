@@ -13,7 +13,8 @@ export type App = Awaited<ReturnType<typeof start>>;
 export const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 
 export function git(cwd: string, ...args: string[]): string {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+  // No maintenance: a commit starts it in the background, and its lock file comes and goes while a test looks at `.git`.
+  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false", ...args], {
     cwd,
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
   });
