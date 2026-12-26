@@ -50,6 +50,22 @@ function pane(
   return { port, sets, opened, shown, notices, reports };
 }
 
+test("the chat shown again is the tab's chat too, once it opened", async () => {
+  const kept: string[] = [];
+  const persist = async (sessionId: string) => void kept.push(sessionId);
+  let open: (sessionId: string | undefined) => void = () => undefined;
+  const showing = cloudV2ShowChat({ select: () => new Promise((resolve) => (open = resolve)) }, "local-1", persist);
+  expect(kept).toEqual([]);
+  open("local-1");
+  await showing;
+  expect(kept).toEqual(["local-1"]);
+  // The person went elsewhere meanwhile, or it did not open: the tab stays as it is.
+  await cloudV2ShowChat({ select: async () => undefined }, "local-1", persist);
+  await cloudV2ShowChat({ select: () => Promise.reject(new Error("gone")) }, "local-1", persist);
+  await cloudV2ShowChat(undefined, "local-1", persist);
+  expect(kept).toEqual(["local-1"]);
+});
+
 test("off, or a move that is not Cloud v2's: nothing is asked and the caller runs the app's move", async () => {
   const off = pane({ sessionId: "c1", harness: "claude", cwd: "/w" }, [], { on: () => false });
   expect(await cloudV2Offload("move", off.port)).toBe(false);
@@ -478,20 +494,4 @@ test("an ask the bridge answers as already over is the move's end: nothing is re
   expect(await cloudV2Offload("move", p.port)).toBe(true);
   expect(p.reads()).toBe(0);
   expect(notices).toEqual(["no local chat to move"]);
-});
-
-test("the chat shown again is the tab's chat too, once it opened", async () => {
-  const kept: string[] = [];
-  const persist = async (sessionId: string) => void kept.push(sessionId);
-  let open: (sessionId: string | undefined) => void = () => undefined;
-  const showing = cloudV2ShowChat({ select: () => new Promise((resolve) => (open = resolve)) }, "local-1", persist);
-  expect(kept).toEqual([]);
-  open("local-1");
-  await showing;
-  expect(kept).toEqual(["local-1"]);
-  // The person went elsewhere meanwhile, or it did not open: the tab stays as it is.
-  await cloudV2ShowChat({ select: async () => undefined }, "local-1", persist);
-  await cloudV2ShowChat({ select: () => Promise.reject(new Error("gone")) }, "local-1", persist);
-  await cloudV2ShowChat(undefined, "local-1", persist);
-  expect(kept).toEqual(["local-1"]);
 });
