@@ -76,14 +76,17 @@ enum RemoteGroupHandlers {
             if route(machine, machines) == .none, let joined = context.services.joinedMachines.openable(given) {
                 // task-owner: one Open, ends with its answer; a refusal says why.
                 Task {
-                    if case .failure(let refusal) = await MachineRowActions.openMac(joined.id, services: context.services), let message = refusal.message {
+                    if case .failure(let refusal) = await MachineRowActions.openMac(joined.id, byPerson: invocation.origin == .user, services: context.services), let message = refusal.message {
                         context.services.registry.refuse(message)
                     }
                 }
                 return
             }
             switch route(machine, machines) {
-            case .wakeServer: machines.server(machine)?.reconnectForPerson()
+            case .wakeServer:
+                let server = machines.server(machine)
+                // Only the person's own press asks a Mac that said no again; a program's retries as a timer does.
+                if invocation.origin == .user || server?.joinedRoute == nil { server?.reconnectForPerson() } else { server?.wake() }
             case .retryCloud: throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             case .ssh: _ = registry.perform("remote.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), origin: invocation.origin))
             case .none: throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)

@@ -61,7 +61,7 @@ extension SidebarDocument {
         SidebarDocMachines.followFavicons(store, revision: { [weak services] in services?.favicons.revision },
                                           byOrigin: { openTabs.byOrigin }, faviconKey: BookmarkURL.faviconKey(for:))
         docMachines.follow(store, connected: { local.connection != nil }, serves: serves, connectedRemotes: {
-            Set(machines.remoteDaemons.filter { $0.connection != nil }.compactMap(\.store.registryID))
+            Set(machines.remoteDaemons(for: .show).filter { $0.connection != nil }.compactMap(\.store.registryID))
         }, shown: { [weak self] shown in if layout.docLayout != shown { layout.docLayout = shown }; if let shown { SidebarStrayHome.cleanIfReady(shown, active: self?.isActive == true, machines: machines) { _ = try self?.sendLayout($0, over: shown, title: "", undoable: false) } } })
     }
 
@@ -107,7 +107,7 @@ extension SidebarDocument {
     /// A fold, or a change of another Mac's own arrangement: whether `intent` was one of these; it is then done.
     func handleFold(_ intent: SidebarIntent, bridge: SidebarBridge) -> Bool {
         let services = bridge.services
-        switch SidebarDocMirror.decide(intent, macs: services.machines.servers.compactMap { mac in mac.arrangement.map { (mac.machineID, mac.daemon.store, $0) } }) {
+        switch SidebarDocMirror.decide(intent, macs: services.machines.servers(for: .show).compactMap { mac in mac.arrangement.map { (mac.machineID, mac.daemon.store, $0) } }) {
         case .none: break
         case .fold(let group):
             bridge.rows.edits.foldShown(group, collapsed: bridge.model.group(group)?.isCollapsed != true)

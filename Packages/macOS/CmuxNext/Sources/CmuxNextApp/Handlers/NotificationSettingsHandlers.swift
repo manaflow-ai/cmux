@@ -16,7 +16,7 @@ enum NotificationSettingsHandlers {
             guard let workspace = context.scope(invocation).workspace else {
                 throw ActionFailure.invalidTarget(RefusalStrings.noWorkspaceToActOn)
             }
-            guard let daemon = context.services.machines.daemons.first(where: { $0.store.workspace(id: workspace.id) === workspace }) else {
+            guard let daemon = context.services.machines.daemons(for: .find).first(where: { $0.store.workspace(id: workspace.id) === workspace }) else {
                 throw ActionFailure.invalidTarget(RefusalStrings.noWorkspaceToActOn)
             }
             let key = NotificationWorkspaceKey.settingsKey(machine: daemon.machineID, workspace: workspace.id,

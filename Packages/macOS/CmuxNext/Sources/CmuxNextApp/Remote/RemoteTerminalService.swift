@@ -48,7 +48,7 @@ final class RemoteTerminalService {
         observation = Task { [weak self] in
             let tokens = ObservationStream { () -> [String: String] in
                 var map: [String: String] = [:]
-                for daemon in machines.daemons {
+                for daemon in machines.daemons(for: .connect) {
                     guard let session = daemon.identity?.sessionID else { continue }
                     map[session] = "\(daemon.connection != nil)#\(daemon.store.isLoaded)#\(daemon.store.generation?.rawValue ?? "")"
                 }

@@ -132,7 +132,7 @@ extension MachineJoinService {
                     // task-owner: ends when the card's watch stops (the stream's termination cancels it).
                     let follow = Task { @MainActor in
                         var first = true
-                        for await _ in ObservationStream({ machines.daemons.map(\.machineID) }) {
+                        for await _ in ObservationStream({ machines.daemons(for: .show).map(\.machineID) }) {
                             if first { first = false; continue }
                             continuation.yield()
                         }

@@ -8,7 +8,7 @@ extension AppServices {
     /// Each store's tab index answers (a lookup per tab or row must not walk every tab of every
     /// workspace: space-switch-fast).
     func workspaceID(ofTab id: String) -> String? {
-        for daemon in machines.daemons {
+        for daemon in machines.daemons(for: .find) {
             let store = daemon.store
             if let tab = store.tab(id: id), let pane = store.pane(holding: tab), let workspace = store.workspace(containing: pane.handle) {
                 return workspace.id
@@ -20,7 +20,7 @@ extension AppServices {
 
     /// The workspace that holds tab group `group`.
     func workspaceID(ofTabGroup group: TabGroupID) -> String? {
-        for (workspace, _) in machines.allWorkspaces
+        for (workspace, _) in machines.allWorkspaces(for: .find)
         where workspace.screens.contains(where: { $0.panes.contains { $0.tabGroups.contains { $0.id == group } } }) {
             return workspace.id
         }

@@ -218,7 +218,7 @@ final class TabContentCache {
             return nil
         }
         if let adopted = pageRequests.takeAdoption(for: tab) { return tracked(install(adopted, for: key), tab) }
-        let url = MachineBrowserPages(cache: self).recordURL(tab) ?? recordURL(tab), isStandIn = ProvisionalTab.isProvisional(surface: tab.surface)
+        let url = browserTabs.waitingURL(tab) != nil ? nil : MachineBrowserPages(cache: self).recordURL(tab) ?? recordURL(tab), isStandIn = ProvisionalTab.isProvisional(surface: tab.surface)
         if let url, MacScreenRecord.matches(url) { pageRequests.services?.macScreenTabs.replaceBrowserTab(key, url: url); return nil }
         if let page = appPage(for: tab, url: url) { return page }
         // Ready Chromium stand-in: pure-Swift CEFTab (`createAfterCommit` defers `createWindow`/`tab_add`), atomic chrome bind in Turn 0.

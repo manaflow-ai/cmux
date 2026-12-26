@@ -25,6 +25,19 @@ enum EphemeralWorkspaces {
         Set(daemon.store.workspaces.lazy.filter(\.ephemeral).map(\.id))
     }
 
+    /// Another machine's private workspaces: that machine's app shows and closes them, so no window here lists one.
+    static func othersPrivateIDs(_ daemon: DaemonService) -> Set<String> { daemon.isLocal ? [] : ephemeralIDs(daemon) }
+
+    static func listed(_ ids: [String], of daemon: DaemonService) -> [String] {
+        let hidden = othersPrivateIDs(daemon)
+        return hidden.isEmpty ? ids : ids.filter { !hidden.contains($0) }
+    }
+
+    /// The workspace `id` of this Mac: only this Mac's private ones are closed with their window.
+    static func own(_ id: String, _ machines: MachineRegistry) -> (WorkspaceModel, DaemonService)? {
+        machines.workspace(id: id).flatMap { $0.1.isLocal ? $0 : nil }
+    }
+
     /// The local daemon has said whether it serves state resources.
     static func localDaemonServes(_ manager: WindowManager) -> Bool { manager.services.daemon.store.servesStateResources }
 

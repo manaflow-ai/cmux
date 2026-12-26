@@ -22,10 +22,7 @@ enum TabSearchFactsBuilder {
     /// returning `local.store.workspaces` directly when no remote machine is registered (zero copy).
     static func workspaceModels(in machines: MachineRegistry) -> [WorkspaceModel] {
         guard machines.firstRemote(where: { _ in true }) != nil else { return machines.local.store.workspaces }
-        var models = machines.local.store.workspaces
-        for daemon in machines.ssh.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
-        for daemon in machines.servers.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
-        return models
+        return machines.allWorkspaces.map(\.0)
     }
 
     /// The strip's names (`TabTitleResolver`) of the agent chats in `workspaces`, by tab id: their
@@ -76,7 +73,7 @@ enum TabSearchFactsBuilder {
 
     /// Tabs whose close is in flight: the daemons' pending close intents (`DaemonStore.closingTabIDs`).
     static func closing(_ services: AppServices) -> Set<String> {
-        services.machines.daemons.reduce(into: Set<String>()) { $0.formUnion($1.store.closingTabIDs) }
+        services.machines.daemons(for: .show).reduce(into: Set<String>()) { $0.formUnion($1.store.closingTabIDs) }
     }
 
     /// The closed tabs the daemons record (the only closed history), newest

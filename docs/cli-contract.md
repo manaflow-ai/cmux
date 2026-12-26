@@ -193,11 +193,12 @@ machine:<id>` takes. It reads `cmux machine list` once first unless
 `device <name> open` works with every build: it calls the app's
 `machine.open {machine}` and shows one of your own Macs, signed in to the same
 account, as one group in the sidebar with its live workspaces. `<name>` is an
-id, `joined:<id>`, a name or a host name. It makes nothing on that Mac and
-moves no focus there or here. The reply is `{machine, name}` once it is
-connected; else the error is `consent.required` (allow this Mac on that one,
-then run it again), `unavailable` or `not_found`. It is refused with Cloud
-turned off.
+id, `joined:<id>` or a name. It makes nothing on that Mac and moves no focus
+there. When that Mac is not connected yet, cmux asks you here first, and only
+your click opens it. The reply is `{machine, name}` once it is connected; else
+the error is `consent.required` (allow this Mac on that one, then run it
+again), `selector.ambiguous` (a name two machines have, with their ids),
+`unavailable` or `not_found`. It is refused with remote hosts turned off.
 
 `app join-line [--mint] [--name <name>] [--no-open]` works with every build:
 it calls the app's `device.join_line`, Add Device's "Any machine" way. It

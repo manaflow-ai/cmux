@@ -17,7 +17,7 @@ final class AgentPaneGitLinks {
     /// (removed, signed out) close here.
     func link(for daemon: DaemonService) -> AgentPaneGitLink {
         if daemon.isLocal { return local }
-        let live = Set(machines.remoteDaemons.map(ObjectIdentifier.init))
+        let live = Set(machines.remoteDaemons(for: .find).map(ObjectIdentifier.init))
         for (id, link) in remote where !live.contains(id) { link.close(); remote[id] = nil }
         if let link = remote[ObjectIdentifier(daemon)] { return link }
         let link = AgentPaneGitLink(daemon: daemon); remote[ObjectIdentifier(daemon)] = link; return link

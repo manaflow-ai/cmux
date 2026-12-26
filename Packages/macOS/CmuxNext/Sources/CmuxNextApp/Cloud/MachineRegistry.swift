@@ -40,7 +40,7 @@ final class MachineRegistry {
     /// SSH machines in the order they were added.
     private(set) var ssh = KeyedList<SSHMachineSession>()
     /// Paired servers whose Chief brain session the app shows (`ServerReachService`).
-    private(set) var servers = KeyedList<ServerMachineSession>()
+    private var serverList = KeyedList<ServerMachineSession>()
 
     /// Whether an administrator turned off a feature (`DisabledFeatures`):
     /// a Cloud machine is not reachable with `cloud` off, an SSH machine
@@ -59,18 +59,27 @@ final class MachineRegistry {
         self.updates = updates
     }
 
-    /// Local first, then Cloud machines, then SSH machines, then servers.
-    var daemons: [DaemonService] { [local] + remoteDaemons }
+    /// Local first, then SSH machines, then servers; without another of the person's Macs, as every list here
+    /// that names no ``MachineUse``.
+    var daemons: [DaemonService] { daemons(for: .act) }
+    var remoteDaemons: [DaemonService] { remoteDaemons(for: .act) }
+    var servers: [ServerMachineSession] { servers(for: .act) }
+    var allWorkspaces: [(WorkspaceModel, DaemonService)] { allWorkspaces(for: .act) }
 
-    /// Every daemon that is not the local one.
-    var remoteDaemons: [DaemonService] { ssh.map(\.daemon) + servers.map(\.daemon) }
+    func daemons(for use: MachineUse) -> [DaemonService] { [local] + remoteDaemons(for: use) }
+    func remoteDaemons(for use: MachineUse) -> [DaemonService] { ssh.map(\.daemon) + servers(for: use).map(\.daemon) }
+    func servers(for use: MachineUse) -> [ServerMachineSession] { serverList.filter { use.reaches(machineID: $0.machineID) } }
+    /// Every workspace, local first; another machine's private ones stay that machine's.
+    func allWorkspaces(for use: MachineUse) -> [(WorkspaceModel, DaemonService)] {
+        daemons(for: use).flatMap { daemon in daemon.store.workspaces.filter { daemon.isLocal || !$0.ephemeral }.map { ($0, daemon) } }
+    }
 
     func sshSession(_ machineID: String) -> SSHMachineSession? {
         ssh[key: machineID]
     }
 
     func server(_ machineID: String) -> ServerMachineSession? {
-        servers[key: machineID]
+        serverList[key: machineID]
     }
 
     /// The machine's daemon even while its feature is turned off (its
@@ -166,7 +175,7 @@ final class MachineRegistry {
 
     /// The first remote daemon, in `remoteDaemons` order, that `holds` accepts; it builds no array.
     func firstRemote(where holds: (DaemonService) -> Bool) -> DaemonService? {
-        ssh.lazy.map(\.daemon).first(where: holds) ?? servers.lazy.map(\.daemon).first(where: holds)
+        ssh.lazy.map(\.daemon).first(where: holds) ?? serverList.lazy.map(\.daemon).first(where: holds)
     }
 
     /// The daemon of agent tab `tab`, whose record names a host other than this Mac (its chat
@@ -189,11 +198,6 @@ final class MachineRegistry {
     /// An agent tab record's `host` naming a machine's store (cmux-tui `store_host`).
     nonisolated static let registryHostPrefix = "registry:"
 
-    /// Every workspace on every machine, local first.
-    var allWorkspaces: [(WorkspaceModel, DaemonService)] {
-        daemons.flatMap { daemon in daemon.store.workspaces.map { ($0, daemon) } }
-    }
-
     // MARK: SSH sessions (SSHService only)
 
     func add(_ session: SSHMachineSession) {
@@ -211,11 +215,11 @@ final class MachineRegistry {
 
     func add(_ session: ServerMachineSession) {
         guard server(session.machineID) == nil else { return }
-        servers.append(session, key: session.machineID)
+        serverList.append(session, key: session.machineID)
     }
 
     func removeServer(_ machineID: String) -> ServerMachineSession? {
-        guard let removed = servers.remove(key: machineID) else { return nil }
+        guard let removed = serverList.remove(key: machineID) else { return nil }
         onDaemonRemoved?(removed.daemon)
         return removed
     }

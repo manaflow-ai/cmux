@@ -1,6 +1,9 @@
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
 import CmuxNextDaemon
+import CmuxNextRemote
+import CmuxNextRemoteLocalhostService
+import CmuxNextServer
 import Foundation
 #if DEBUG
 import CmuxNextRemoteBrowser
@@ -21,6 +24,17 @@ struct MachineBrowserPages {
         let daemon = services.machines.daemon(forTab: tab)
         guard !daemon.isLocal else { return nil }
         return MachineBrowserRecord.owned(tab.url, byMachine: daemon.machineID)?.url
+    }
+
+    /// Another Mac's page waits for the person's click: says so on `entry`, with Load Page.
+    func waits(_ entry: BrowserEntry, key: String) -> Bool {
+        let tabs = cache.browserTabs
+        guard let tab = tabs.tabModel(key), let url = tabs.waitingURL(tab) else { return false }
+        entry.state.showNotice(JoinedMachine.pageWaits(tabs.machineName(tabs.daemon(for: tab))), action: (JoinedMachine.loadPage, { [weak page = entry.tab] in
+            tabs.askedFor(tab)
+            page?.load(url)
+        }), untilResolved: true)
+        return true
     }
 
     /// The not-ready page for `record` in tab `key`.
@@ -135,4 +149,16 @@ struct MachineBrowserPages {
         #endif
         entry.state.machineBadge = onMachine ? nil : { [weak cache] url in cache?.machineBadge?(key, url) }
     }
+}
+
+/// Another of the person's Macs' browser tabs: they load here on a click, and nothing goes back into that Mac's tab.
+extension BrowserTabService {
+    func writesBack(_ tab: TabModel) -> Bool { MachineUse.act.reaches(machineID: daemonForTab(tab).machineID) }
+
+    /// The address that waits for the person's click (``askedFor(_:)``); nil for every other tab.
+    func waitingURL(_ tab: TabModel) -> URL? {
+        writesBack(tab) || wasOpenedHere(tab) ? nil : RemoteRelayPolicy.remoteBrowserURL(tab.url)
+    }
+
+    func askedFor(_ tab: TabModel) { openedSurfaces.insert(key(daemonForTab(tab), tab.surface)) }
 }

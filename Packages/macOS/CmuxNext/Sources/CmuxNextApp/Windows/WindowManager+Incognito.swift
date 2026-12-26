@@ -110,12 +110,12 @@ extension WindowManager {
         return incognitoProfile()
     }
 
-    /// Closes the workspaces of closed incognito windows on their daemons
+    /// Closes the workspaces of closed incognito windows on this Mac's daemon
     /// (terminals end with them), then ends the incognito session when no
     /// incognito window is left.
     func discard(_ workspaceIDs: [String]) {
         for id in workspaceIDs {
-            guard let (workspace, daemon) = services.machines.workspace(id: id), let key = workspace.key else { continue }
+            guard let (workspace, daemon) = EphemeralWorkspaces.own(id, services.machines), let key = workspace.key else { continue }
             let terminals = WorkspaceClose.closing(workspace, on: daemon)
             daemon.send("close-workspace") { try await WorkspaceClose.close(key, terminals: terminals, on: $0) }
         }
@@ -176,7 +176,7 @@ extension WindowManager {
         let ids = value.windows.filter { value.isIncognito($0.id) }.flatMap(\.workspaceIDs)
         guard !ids.isEmpty else { return }
         for id in ids {
-            guard let (workspace, daemon) = services.machines.workspace(id: id), let key = workspace.key,
+            guard let (workspace, daemon) = EphemeralWorkspaces.own(id, services.machines), let key = workspace.key,
                   let connection = daemon.connection else { continue }
             let terminals = WorkspaceClose.closing(workspace, on: daemon)
             try? await WorkspaceClose.close(key, terminals: terminals, on: connection)

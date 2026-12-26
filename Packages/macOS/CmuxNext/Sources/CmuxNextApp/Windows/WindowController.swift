@@ -256,7 +256,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private static func readShowInputs(_ state: WindowState, machines: MachineRegistry, windows: WindowManager) {
         _ = (state.workspaceID, state.page, state.machineID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value)
         _ = windows.registry.members(of: state.id)
-        for daemon in machines.daemons { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
+        for daemon in machines.daemons(for: .show) { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
     }
 
     /// Shows the requested workspace on whichever machine holds it. While

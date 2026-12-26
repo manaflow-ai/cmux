@@ -128,14 +128,10 @@ extension JoinedMachine {
     /// whose acpmux predates that answers `service.off` (the row's "Update cmux on …").
     public var opensOverHub: Bool { state == .online }
 
-    /// Its route among acpmux's (`_acpmux/machine_routes`' `machines`): the one whose hub `daemonId` is
-    /// its `meshPeerId`; with no `meshPeerId`, the only one whose host is its host name or name. Nil: none,
-    /// a `meshPeerId` acpmux doesn't list (never another Mac of the same name), or two that name the same host.
+    /// Its route among acpmux's (`_acpmux/machine_routes`' `machines`): the one whose hub `daemonId` is its
+    /// `meshPeerId`. Nil: none is, or it has no `meshPeerId`; a host name, which each machine reports itself, picks none.
     public func route(in routes: [[String: Any]]) -> [String: Any]? {
-        if let peer = meshPeerId { return routes.first { $0["daemonId"] as? String == peer } }
-        let names = Set([hostname, name].compactMap { $0?.lowercased() })
-        let named = routes.filter { ($0["host"] as? String).map { names.contains($0.lowercased()) } ?? false }
-        return named.count == 1 ? named.first : nil
+        meshPeerId.flatMap { peer in routes.first { $0["daemonId"] as? String == peer } }
     }
 }
 

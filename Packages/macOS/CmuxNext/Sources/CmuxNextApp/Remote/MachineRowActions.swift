@@ -17,13 +17,15 @@ extension AcpmuxPersonLine: JoinedDialLine {}
 @MainActor enum MachineRowActions {
     /// New Workspace on a joined Mac reached through the hub alone, over the app's acpmux, servers and registry.
     /// `newWorkspace` replaces its New Workspace (`cmux file open --machine` opens a page there instead).
+    /// Make one for each dial: what it opens belongs to the account signed in now, also when another is by its end.
     static func signedInDial(_ services: AppServices, newWorkspace: (@MainActor (String) -> Bool)? = nil) -> SignedInMachineDial {
-        SignedInMachineDial(
+        let user = services.serverReach.user
+        return SignedInMachineDial(
             line: { [weak services] in
                 guard let services, let environment = QuitAgents.environment(services) else { return nil }
                 return await AcpmuxPersonLine.open(environment, deadline: .seconds(30))
             },
-            openRoute: { [weak services] in services?.serverReach.openSignedIn($0, peer: $1, socket: $2) },
+            openRoute: { [weak services] in services?.serverReach.openSignedIn($0, peer: $1, socket: $2, for: user) },
             isConnected: { [weak services] id in
                 guard let daemon = services?.machines.daemon(machine: id) else { return nil }
                 if case .connected = daemon.store.connectionState { return true }
@@ -34,18 +36,20 @@ extension AcpmuxPersonLine: JoinedDialLine {}
             })
     }
 
-    /// `cmux file open --machine`'s machine and pane: the app's sessions, joined Macs and windows.
-    static func fileOpener(_ services: AppServices) -> MachineFileOpener<PaneController> {
+    /// `cmux file open --machine`'s machine and pane: the app's sessions, joined Macs and windows. `byPerson`: a
+    /// person's own click or key; for any other run the person is asked before a Mac is dialed.
+    static func fileOpener(_ services: AppServices, byPerson: Bool) -> MachineFileOpener<PaneController> {
         let machines = services.machines, windows = services.windows, daemon = { (id: String) in machines.daemon(machine: id) }
         return MachineFileOpener(
-            connected: { (machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) } },
+            connected: { (machines.ssh.map(\.machineID) + machines.servers(for: .find).map(\.machineID)).map { (id: $0, name: machines.machineName($0)) } },
             joined: { (services.joinedMachines.machines, services.serverReach.signedIn.joinedByMachine) }, refreshJoined: { await services.joinedMachines.refresh() },
             dial: { await signedInDial(services, newWorkspace: { _ in true }).open($0) },
             shownPane: { daemon($0)?.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).compactMap { services.paneController(for: $0) }.first },
             newWorkspace: { id in
                 guard let daemon = daemon(id) else { return false }
                 return await windows.createWorkspace(on: daemon, into: windows.targetWindow(preferring: windows.active?.state.id)) != nil
-            }, isLive: { daemon($0)?.connection != nil })
+            }, isLive: { daemon($0)?.connection != nil },
+            mayDial: { if byPerson { true } else { await $0.askToOpen() } })
     }
 
     static func joinLine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
@@ -53,12 +57,12 @@ extension AcpmuxPersonLine: JoinedDialLine {}
         return await services.addDevice.automationJoinLine(params, over: services.windows.active?.window)
     }
 
-    /// `machine.open {machine}` (an id, `joined:<id>`, a name or a host name): `{machine, name}` once it is
+    /// `machine.open {machine}` (an id, `joined:<id>` or a name): `{machine, name}` once it is
     /// connected, or why it is not (`consent.required` when that Mac's person has not allowed this one).
     static func openMachine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
         if let refusal = ControlError.policyRefusal("machine.open", disabled: services.registry.disabledFeatures) { throw refusal }
         guard let name = params["machine"]?.stringValue, !name.isEmpty else { throw ControlError(code: "invalid_params", message: "machine is required") }
-        switch await MachineRowActions.openMac(name, services: services) {
+        switch await MachineRowActions.openMac(name, byPerson: false, services: services) {
         case .success(let id):
             return .object(["machine": .string(id), "name": .string(services.machines.machineName(id) ?? name)])
         case .failure(let refusal):
@@ -73,10 +77,12 @@ extension AcpmuxPersonLine: JoinedDialLine {}
                                                                                          serverState: $0.serverState?.rawValue)?.rawValue) })]
     }
 
-    /// Open on one of the person's Macs (its id, row id, name or host name): its real session, as one group in
+    /// Open on one of the person's Macs (its id, row id or name): its real session, as one group in
     /// this sidebar. Nothing is made there, and this window keeps showing what it shows.
-    static func openMac(_ name: String, services: AppServices) async -> Result<String, MachineFileOpenRefusal> {
-        let answer = await fileOpener(services).open(machine: name)
+    /// `byPerson`: as in ``fileOpener(_:byPerson:)``.
+    static func openMac(_ name: String, byPerson: Bool, services: AppServices) async -> Result<String, MachineFileOpenRefusal> {
+        guard !services.registry.disabledFeatures.contains(.remoteHosts) else { return .failure(.unreachable(name)) }
+        let answer = await fileOpener(services, byPerson: byPerson).open(machine: name, macsOnly: true)
         if case .success(let id) = answer, let server = services.machines.server(id), server.reach.joinedMac != nil {
             RemoteGroupHandlers.markWhenNamed(server.daemon, doc: services.sidebarDoc)
         }

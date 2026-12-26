@@ -10,8 +10,8 @@ extension ActionFeature {
         switch method {
         // A new sandboxed run is Cloud (and Add Device's join line, a hub mint); waiting on or cancelling one that exists is its cleanup.
         case "auth.token", "cloud.machines", "cloud.automation", "cloud.apps", "vm.agent_key.create",
-             "device.join_line", "machine.open", "auth.handoff.mint", "auth.handoff.redeem": self = .cloud
-        case "remote.machines": self = .remoteHosts
+             "device.join_line", "auth.handoff.mint", "auth.handoff.redeem": self = .cloud
+        case "remote.machines", "machine.open": self = .remoteHosts
         default:
             // CodeRouter writes configure the Cloud model plane; its reads stay.
             guard method.hasPrefix("coderouter."), let verb = method.split(separator: ".").last,

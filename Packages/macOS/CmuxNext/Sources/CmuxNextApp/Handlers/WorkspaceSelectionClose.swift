@@ -43,7 +43,7 @@ enum WorkspaceSelectionClose {
                       controller.state.workspaceID == selected.afterPress else { return }
                 windows.registry.closeSelection.repairing { windows.show(workspaceID: shownAtPress, in: controller.state) } // the close's selection, no gesture
             },
-            listed: { services.workspace(id: $0) != nil }, machines: { services.machines.daemons },
+            listed: { services.workspace(id: $0) != nil }, machines: { services.machines.daemons(for: .find) },
             offerUndo: { names, undone in
                 guard names.count > 1, let undoWindow else { return }
                 WorkspaceGroupClose.offerUndo("workspaces-closed", WorkspaceBulkClose.closedToast(names.count), groups: [(nil, names)], after: seen, in: undoWindow, services,

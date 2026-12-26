@@ -85,10 +85,11 @@ import Testing
     private static let studio = JoinedMachine(id: "machine_s1", name: "Studio", state: .online, platform: "macos", hostname: "studio.local")
 
     private func opener(connected: [String] = [], opened: @escaping @MainActor () -> [String: String], dial: @escaping @MainActor () -> JoinedDialAnswer,
-                        isLive: @escaping @MainActor (String) -> Bool = { _ in true }) -> Opener {
+                        isLive: @escaping @MainActor (String) -> Bool = { _ in true }, mayDial: @escaping @MainActor () -> Bool = { true }) -> Opener {
         Opener(connected: { connected.map { (id: $0, name: nil) } }, joined: { ([Self.studio], opened()) }, refreshJoined: {}, dial: { _ in dial() },
                shownPane: { _ in Issue.record("Open looks for no pane"); return nil },
-               newWorkspace: { _ in Issue.record("Open makes no workspace"); return false }, isLive: isLive)
+               newWorkspace: { _ in Issue.record("Open makes no workspace"); return false }, isLive: isLive,
+               mayDial: { _ in mayDial() })
     }
 
     @Test func openConnectsAndMakesNothing() async {
@@ -106,6 +107,27 @@ import Testing
         let live = opener(connected: ["mac-7"], opened: { byMachine }, dial: { dials += 1; return .opened })
         #expect(await live.open(machine: "joined:machine_s1") == .success("mac-7"))
         #expect(dials == 1, "a live session needs no dial")
+    }
+
+    /// A dial can put a question on that Mac's screen: nothing is dialed before the person here agrees.
+    @Test func aProgramsOpenDialsOnlyOnceThePersonAgrees() async {
+        var dials = 0, agreed = false, byMachine: [String: String] = [:]
+        let open = opener(opened: { byMachine }, dial: { dials += 1; byMachine["mac-7"] = "machine_s1"; return .opened }, mayDial: { agreed })
+        #expect(await open.open(machine: "studio") == .failure(.personOnly))
+        #expect(dials == 0, "a program put a question on the other Mac's screen")
+        agreed = true
+        #expect(await open.open(machine: "studio") == .success("mac-7"))
+    }
+
+    @Test func openTakesOnlyAMac() async {
+        let box = JoinedMachine(id: "m_box", name: "Box", state: .online, platform: "linux")
+        let open = Opener(connected: { [(id: "ssh-1", name: "builder"), (id: "server-box", name: "Box")] }, joined: { ([box], ["server-box": "m_box"]) },
+                          refreshJoined: {}, dial: { _ in Issue.record("dialed a machine that is no Mac"); return .opened }, shownPane: { _ in nil },
+                          newWorkspace: { _ in false }, mayDial: { _ in true })
+        for name in ["builder", "ssh-1", "Box", "m_box"] {
+            #expect(await open.open(machine: name, macsOnly: true) == .failure(.noMachine(name)), "\(name)")
+        }
+        #expect(await open.open(machine: "builder") == .success("ssh-1"))
     }
 
     @Test func thePickerListsThePersonsOnlineMacsThatAreNotOpen() {

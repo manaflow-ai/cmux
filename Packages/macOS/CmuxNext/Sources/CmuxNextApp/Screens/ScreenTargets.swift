@@ -29,7 +29,7 @@ extension AppActionContext {
     /// The targeted screen (`screen:<id>`), else the focused window's active screen.
     func screen(_ invocation: ActionInvocation) -> ScreenRef? {
         if let target = invocation.target, target.kind == .screen {
-            for daemon in services.machines.daemons {
+            for daemon in services.machines.daemons(for: .find) {
                 for workspace in daemon.store.workspaces {
                     if let screen = workspace.screens.first(where: { $0.id == target.id }) {
                         return ScreenRef(workspace: workspace, screen: screen, daemon: daemon, content: content(showing: workspace))
