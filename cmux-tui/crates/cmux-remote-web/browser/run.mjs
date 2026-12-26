@@ -78,13 +78,16 @@ try {
   await page.waitForFunction(() => typeof window.remoteWebCheck === "function");
 
   const request = '{"jsonrpc":"2.0","id":7,"method":"initialize"}';
-  const accepted = await page.evaluate(([url, body]) => window.remoteWebCheck(url, body), [granting, request]);
+  const line = JSON.stringify({ id: 8, cmd: "identify", padding: "x".repeat(200_000) });
+  const call = ([url, body, control]) => window.remoteWebCheck(url, body, control);
+  const accepted = await page.evaluate(call, [granting, request, line]);
   check(!accepted.error, "the daemon accepts the browser's handshake", accepted);
   check(accepted.states?.includes("established"), "the client reaches established", accepted);
   const answer = accepted.event ? JSON.parse(accepted.event) : null;
   check(answer?.id === 7 && answer?.result?.echo === request, "acpmux JSON-RPC crosses both ways", accepted);
+  check(accepted.control === line, "a session daemon line of many packets crosses both ways", accepted.error);
 
-  const refused = await page.evaluate(([url, body]) => window.remoteWebCheck(url, body), [refusing, request]);
+  const refused = await page.evaluate(call, [refusing, request, line]);
   check(
     typeof refused.error === "string" && refused.error.includes("device revoked"),
     "a refused browser hears the daemon's reason",
