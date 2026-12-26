@@ -27,6 +27,10 @@
 //! after its newest prompt, found in the replay by the prompts before it ([`first_unshown`]).
 //! Only those two loads hold their replay (`lifecycle_cold_start.rs`): any other start of a chat
 //! replays what the chat shows already, and holds and adds nothing.
+//!
+//! A new conversation can have a past too: a chat that moved to Cloud goes on in a new chat, and
+//! its bridge says so in its answer to `session/new` ([`has_past`]). The daemon loads that
+//! conversation once ([`Hub::load_past`]), so the past shows as turns, the person's words too.
 
 use super::native_history::TurnRecord;
 use super::*;
@@ -262,7 +266,44 @@ pub(super) fn take(session: &Session) -> Replayed {
     held(session).take().unwrap_or_default()
 }
 
+/// Whether an agent's answer to `session/new` says its new conversation holds turns already
+/// (`_meta.acpmux.hasPast`). An agent says it only to a daemon that reads them
+/// (`_meta.acpmux.loadsPast` on the request).
+pub(super) fn has_past(answer: &Value) -> bool {
+    answer.pointer("/_meta/acpmux/hasPast").and_then(Value::as_bool) == Some(true)
+}
+
 impl Hub {
+    /// Shows the past of the conversation `session`'s agent just opened ([`has_past`]): one load,
+    /// with the `params` it was opened with. A load that fails leaves the chat as it is: it goes
+    /// on, and shows nothing of its past.
+    pub(super) async fn load_past(
+        &self,
+        session: &Arc<Session>,
+        child: &Arc<ChildAgent>,
+        mut params: Value,
+    ) {
+        let sid = session.read_meta(|m| m.agent_session_id.clone());
+        let (Some(sid), Some(root)) = (sid, params.as_object_mut()) else { return };
+        root.insert("sessionId".into(), json!(sid));
+        let hold = super::lifecycle::ReplayHold::start(session, child);
+        collect(session);
+        session.loading.store(true, Ordering::SeqCst);
+        let answer = child.request(crate::rpc::method::SESSION_LOAD, params).await;
+        session.loading.store(false, Ordering::SeqCst);
+        hold.end().await;
+        match answer {
+            Ok(answer) => {
+                self.absorb_session_response(session, &answer);
+                self.show_loaded(session);
+            }
+            Err(error) => {
+                drop(take(session));
+                tracing::warn!(session = %session.id, %error, "the new conversation's past did not load");
+            }
+        }
+    }
+
     /// Logs `turns` as past turns of `session`, their ids under `label`.
     fn log_loaded(&self, session: &Session, turns: &[LoadedTurn], agent_sid: &str, label: &str) {
         self.count_past_turns(session, turns.iter().map(|t| t.prompt.as_str()));

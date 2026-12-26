@@ -726,6 +726,7 @@ impl Hub {
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             // The new session keeps cmux's rules, for a harness that takes them with it.
             let rules = crate::context_inventory::sends_session_rules(&params);
+            let past = (family == "cloud-v2").then(|| params.clone());
             let res = match child.request(method::SESSION_NEW, params).await {
                 Ok(v) => v,
                 Err(e) => {
@@ -763,6 +764,9 @@ impl Hub {
                 &meta.harness,
                 "ACP session/new authenticated the harness",
             );
+            if let Some(params) = past.filter(|_| super::load_history::has_past(&res)) {
+                self.load_past(session, &child, params).await;
+            }
             if had_history {
                 session.mark_rehydrate();
                 self.append(
@@ -990,7 +994,7 @@ fn attach_cloud_v2_chat_id(params: &mut Value, chat_id: &str, family: &str) {
     if let Some(meta_obj) = meta_obj {
         let acpmux = meta_obj.entry("acpmux").or_insert_with(|| json!({}));
         if let Some(acpmux) = acpmux.as_object_mut() {
-            acpmux.insert("chatId".into(), json!(chat_id));
+            acpmux.extend([("chatId".into(), json!(chat_id)), ("loadsPast".into(), json!(true))]);
         }
     }
 }

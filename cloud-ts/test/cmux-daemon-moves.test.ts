@@ -220,6 +220,11 @@ test.skipIf(!BIN)(
     const attached = await page.request<{ events: Event[] }>("_acpmux/attach", { sessionId: cloud, eventStream: true });
     const shown = () => [...page.texts("agent_message_chunk", attached.events), ...page.texts("agent_message_chunk")];
     await until(() => shown().includes("turn 1: the word is wren"), 20_000);
+    // The person's own words are drawn from `user_message` alone, and the chat keeps a name from them.
+    const said = attached.events.filter((e) => e.kind === "user_message").map((e) => (e.msg as { text?: string }).text);
+    expect(said).toEqual(["the word is wren"]);
+    const listed = (await page.request<{ sessions: { sessionId: string; title?: string }[] }>("_acpmux/sessions", {})).sessions;
+    expect(listed.find((s) => s.sessionId === cloud)?.title).toBe("the word is wren");
     expect(await page.prompt(cloud, "and now in cloud")).toBe("turn 2: and now in cloud");
     page.close();
   },
