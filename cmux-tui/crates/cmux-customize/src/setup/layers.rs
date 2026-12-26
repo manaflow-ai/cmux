@@ -66,20 +66,27 @@ pub fn app_id(id: &str) -> String {
 /// written over with its own ([`app_id`]).
 pub const REPO_APP: &str = "local/customize";
 
-/// The settings whose value names an app: a whole New Tab page (`cmux.newtab/1`) shows only once
-/// `tabs.newTabApp` picks it.
-const APP_SETTINGS: &[&str] = &["tabs.newTabApp"];
+/// Whether setting `key` names an app: every row the schema validates as an app id
+/// (`domain:app_id`: `tabs.newTabApp` picks a whole New Tab page, `sidebar.workspaceListApp` the
+/// whole workspace list). Read from the schema, not a list here, so a new app-id setting is pointed
+/// at its layer too (a look's `sidebar.workspaceListApp` once kept `local/customize`, which a
+/// setup's views never load as, and cmux drew its own list).
+fn names_app(key: &str) -> bool {
+    use cmux_config::schema::{DomainKind, Validation};
+    cmux_config::Schema::embedded()
+        .row(key)
+        .is_some_and(|row| matches!(row.validation, Validation::Domain(DomainKind::AppId)))
+}
 
 /// Setup `id`'s settings as they install over its own layer: a setting that names the repo's views
-/// app ([`REPO_APP`], what a look's `tabs.newTabApp` says in its repo) names the layer's app
-/// instead, `local/setup-OWNER-NAME`. So a New Tab look picks its own page, never the person's own
-/// `local/customize`; two looks each pick their own, and the higher one's pick shows (`cmux setup
-/// order`, `off`). Called only for a setup that has views; any other value stays as written.
+/// app ([`REPO_APP`], what a look's `tabs.newTabApp` or `sidebar.workspaceListApp` says in its repo)
+/// names the layer's app instead, `local/setup-OWNER-NAME`. So a look picks its own page and list,
+/// never the person's own `local/customize`; two looks each pick their own, and the higher one's pick
+/// shows (`cmux setup order`, `off`). Called only for a setup that has views; any other value stays
+/// as written.
 pub fn point_at_layer(settings: &mut BTreeMap<String, Value>, id: &str) {
-    for key in APP_SETTINGS {
-        if let Some(value) = settings.get_mut(*key)
-            && value.as_str() == Some(REPO_APP)
-        {
+    for (key, value) in settings.iter_mut() {
+        if value.as_str() == Some(REPO_APP) && names_app(key) {
             *value = Value::String(app_id(id));
         }
     }

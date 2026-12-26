@@ -1265,3 +1265,35 @@ fn removing_a_look_after_its_variant_was_applied_leaves_no_missing_theme() {
         customize.apply(Some("by hand"), "cli", 15).unwrap();
     });
 }
+
+/// CMUX-642, Leo: "make customization for codex, t3code, claude code app (everything)". The codex
+/// look draws the whole workspace list from its own views (`cmux.sidebar/1`) and picks it with
+/// `sidebar.workspaceListApp: local/customize`. Installed as a setup, its views load as
+/// `local/setup-OWNER-NAME`, so that setting has to name the layer's app too: it once kept
+/// `local/customize`, named no installed app, and cmux drew its own list. Every app-id setting
+/// (`domain:app_id`) is pointed at the layer, not a list of keys.
+#[test]
+fn a_look_that_draws_the_workspace_list_picks_its_own_layer() {
+    let home = Home::new();
+    let customize = home.customize();
+    home.write("cmux-next.json", MINE);
+    let repo = new_tab_look(home.dir.path(), "leo/threads");
+    fs::write(
+        repo.join(SETUP_FILE),
+        r#"{"cmuxSetup": 1, "id": "leo/threads", "name": "threads", "cmuxProfile": 1,
+           "settings": {"tabs.newTabApp": "local/customize", "sidebar.workspaceListApp": "local/customize",
+                        "sidebar.showTimestamps": true}}"#,
+    )
+    .unwrap();
+    let read = setup::read_dir(&repo).unwrap();
+    let plan = customize.plan_setup(&read, "leo", "0.0.0").unwrap();
+    for key in ["tabs.newTabApp", "sidebar.workspaceListApp"] {
+        let setting = plan.settings.iter().find(|row| row.key == key).unwrap();
+        assert_eq!(setting.value, json!("local/setup-leo-threads"), "{key} on the card");
+    }
+    customize.install_setup(&read, "leo/threads", "cli", 10).unwrap();
+    let settings = home.settings();
+    assert_eq!(settings["sidebar"]["workspaceListApp"], json!("local/setup-leo-threads"));
+    assert_eq!(settings["tabs"]["newTabApp"], json!("local/setup-leo-threads"));
+    assert_eq!(settings["sidebar"]["showTimestamps"], json!(true), "a setting naming no app stays");
+}
