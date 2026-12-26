@@ -1,5 +1,5 @@
 public import Foundation
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextDaemon
 
 /// Where a new browser tab of a pane's machine goes (cx-2cob): the machine's daemon when it serves

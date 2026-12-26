@@ -1,5 +1,3 @@
-public import CmuxNextSidebar
-
 /// A drawn gap captured before an asynchronous create. Neighbors keep their
 /// identity when a newer store snapshot inserts rows before the drop.
 public struct WorkspaceGap: Hashable, Sendable {
@@ -8,7 +6,7 @@ public struct WorkspaceGap: Hashable, Sendable {
     private let before: SidebarNode.ID?
     private let after: SidebarNode.ID?
 
-    public init?(_ position: DropPosition, in sections: [SidebarRowSection], moving: Set<String> = []) {
+    public init?(_ position: DropPosition, in sections: [SidebarSection], moving: Set<String> = []) {
         guard let (_, members) = Self.members(section: position.section, group: position.group, in: sections, moving: moving) else { return nil }
         let index = min(max(position.index, 0), members.count)
         section = position.section
@@ -20,7 +18,7 @@ public struct WorkspaceGap: Hashable, Sendable {
     /// Where the gap is in `sections` now. A gap in a group is where those rows list the group: a group pinned on the
     /// sidebar document lists under its machine in the rows a create's stand-in draws over and in Pinned in the
     /// sidebar model, so the section the gap was captured in is not the one every caller's rows list it in.
-    public func position(moving: Set<String>, in sections: [SidebarRowSection]) -> DropPosition? {
+    public func position(moving: Set<String>, in sections: [SidebarSection]) -> DropPosition? {
         guard let (section, members) = Self.members(section: section, group: group, in: sections, moving: moving) else { return nil }
         let index: Int
         if before == nil, after == nil { index = 0 } // captured in an empty container
@@ -33,12 +31,12 @@ public struct WorkspaceGap: Hashable, Sendable {
     /// The container's rows without `moving`, and the section that lists it: `section`, or for a group the section
     /// that lists the group in `sections` (`section` first, else Pinned or a custom section listing it for that
     /// machine, ``WorkspaceSlot/bands(for:in:)``; never another machine's list).
-    private static func members(section: SectionID, group: GroupID?, in sections: [SidebarRowSection],
+    private static func members(section: SectionID, group: GroupID?, in sections: [SidebarSection],
                                 moving: Set<String>) -> (section: SectionID, ids: [SidebarNode.ID])? {
         let own = sections.first { $0.id == section }
         let home: SectionID, ids: [SidebarNode.ID]
         if let group {
-            func listed(_ section: SidebarRowSection) -> (SectionID, SidebarGroup)? {
+            func listed(_ section: SidebarSection) -> (SectionID, SidebarGroup)? {
                 for case let .group(value) in section.nodes where value.id == group { return (section.id, value) }
                 return nil
             }

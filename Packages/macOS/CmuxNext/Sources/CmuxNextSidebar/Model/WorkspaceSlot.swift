@@ -1,4 +1,3 @@
-public import CmuxNextSidebar
 import Foundation
 
 /// A place in one window's sidebar, named by meaning instead of by index,
@@ -41,7 +40,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
     ///   slot fell back to the list's loose rows, and New Workspace in Group made the workspace outside the group;
     /// - a loose place resolves in `section` only (loose in Pinned, the workspace would be pinned).
     /// Nil when the anchor or group is not listed.
-    public func position(moving: Set<String>, section: SectionID, in sections: [SidebarRowSection]) -> DropPosition? {
+    public func position(moving: Set<String>, section: SectionID, in sections: [SidebarSection]) -> DropPosition? {
         switch self {
         case .first(let slots):
             return slots.lazy.compactMap { $0.position(moving: moving, section: section, in: sections) }.first
@@ -63,7 +62,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
     /// Pinned and the custom sections of `sections`, each with only the groups a workspace of `section`'s machine
     /// may join. A group holds one machine's workspaces (the sidebar document refuses any other, "Workspaces stay
     /// on their machine"), so a group that holds another machine's is no place, and neither is that machine's list.
-    static func bands(for section: SectionID, in sections: [SidebarRowSection]) -> [SidebarRowSection] {
+    static func bands(for section: SectionID, in sections: [SidebarSection]) -> [SidebarSection] {
         guard case let .machine(machine) = section else { return [] }
         return sections.compactMap { listed in
             if case .machine = listed.id { return nil }
@@ -74,7 +73,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
     }
 
     /// This slot's place inside a group that `listed` lists; nil when it names no group there.
-    private func inGroup(of listed: SidebarRowSection, _ moving: Set<String>) -> DropPosition? {
+    private func inGroup(of listed: SidebarSection, _ moving: Set<String>) -> DropPosition? {
         switch self {
         case .top(let anchor?), .bottom(let anchor?):
             return Self.group(containing: anchor, in: listed.nodes).map {
@@ -94,7 +93,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
     }
 
     /// This slot's place among the loose rows of `listed`, the moving workspaces' own list.
-    private func loose(in listed: SidebarRowSection, _ moving: Set<String>) -> DropPosition? {
+    private func loose(in listed: SidebarSection, _ moving: Set<String>) -> DropPosition? {
         let nodes = listed.nodes.filter { node in
             if case let .workspace(workspace) = node { return !moving.contains(workspace.id.rawValue) }
             return true
@@ -116,7 +115,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
     /// Nil when `sections` do not list `anchor`: resolved against another
     /// section, `top`/`bottom` fell back to its loose rows and a grouped
     /// workspace left its group (a notification's move to the top did that).
-    public func position(moving: Set<String>, besides anchor: String, in sections: [SidebarRowSection]) -> DropPosition? {
+    public func position(moving: Set<String>, besides anchor: String, in sections: [SidebarSection]) -> DropPosition? {
         guard let home = Self.section(listing: anchor, in: sections) else { return nil }
         return position(moving: moving, section: home, in: sections)
     }
@@ -134,7 +133,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
     /// Move Workspace Above/Below (cmux#29907): where `moving` drops right before
     /// (`below` false) or after `anchor`, in the anchor's container (its group, else
     /// the loose rows), as a row drag drops it.
-    public static func beside(_ anchor: String, below: Bool, moving: String, in sections: [SidebarRowSection],
+    public static func beside(_ anchor: String, below: Bool, moving: String, in sections: [SidebarSection],
                               onDocument: Bool) -> Result<DropPosition, BesideRefusal> {
         guard moving != anchor,
               let home = section(listing: anchor, in: sections), section(listing: moving, in: sections) == home
@@ -149,25 +148,25 @@ public enum WorkspaceSlot: Hashable, Sendable {
     /// just `anchor` when none of `ids` is there. Nil when `sections` do not list
     /// `anchor` (the move would land it loose, out of its group), or the section is
     /// Pinned or a custom one while the sidebar document is off.
-    public func reorder(_ ids: [String], anchor: String, in sections: [SidebarRowSection], onDocument: Bool)
-        -> (moving: [SidebarWorkspaceID], position: DropPosition)? {
-        guard let home = SidebarEdits.locate(SidebarWorkspaceID(anchor), in: sections)?.section else { return nil }
-        var moving = SidebarEdits.treeOrder(ids.map(SidebarWorkspaceID.init), in: sections).filter {
+    public func reorder(_ ids: [String], anchor: String, in sections: [SidebarSection], onDocument: Bool)
+        -> (moving: [WorkspaceID], position: DropPosition)? {
+        guard let home = SidebarEdits.locate(WorkspaceID(anchor), in: sections)?.section else { return nil }
+        var moving = SidebarEdits.treeOrder(ids.map(WorkspaceID.init), in: sections).filter {
             SidebarEdits.locate($0, in: sections)?.section == home
         }
-        if moving.isEmpty { moving = [SidebarWorkspaceID(anchor)] }
+        if moving.isEmpty { moving = [WorkspaceID(anchor)] }
         guard let position = position(moving: Set(moving.map(\.rawValue)), besides: anchor, in: sections),
               sections[home].machine != nil || onDocument else { return nil }
         return (moving, position)
     }
 
     /// The group that lists workspace `id` in `sections`, if any.
-    public static func group(listing id: String, in sections: [SidebarRowSection]) -> SidebarGroup? {
+    public static func group(listing id: String, in sections: [SidebarSection]) -> SidebarGroup? {
         sections.lazy.compactMap { group(containing: id, in: $0.nodes) }.first
     }
 
     /// The section that lists workspace `id`, loose or in a group.
-    private static func section(listing id: String, in sections: [SidebarRowSection]) -> SectionID? {
+    private static func section(listing id: String, in sections: [SidebarSection]) -> SectionID? {
         sections.first { section in
             section.nodes.contains { node in
                 switch node {
@@ -181,7 +180,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
 
     /// Right below `anchor` when `sections` list it in a group, so a new workspace joins that group (an
     /// agent's spawn joins its own workspace's group); nil when `anchor` is loose or not listed.
-    public static func belowGrouped(_ anchor: String, in sections: [SidebarRowSection]) -> WorkspaceSlot? {
+    public static func belowGrouped(_ anchor: String, in sections: [SidebarSection]) -> WorkspaceSlot? {
         sections.contains { group(containing: anchor, in: $0.nodes) != nil } ? .below(anchor) : nil
     }
 
@@ -240,7 +239,7 @@ public enum WorkspaceSortKey: String, CaseIterable, Sendable {
 
     /// The containers Sort orders in `section`: its loose rows (group nil), then each group's
     /// member rows, in sidebar order. With `only`, just that group (Sort Group).
-    public static func containers(of section: SidebarRowSection, only: GroupID? = nil) -> [(group: GroupID?, ids: [String])] {
+    public static func containers(of section: SidebarSection, only: GroupID? = nil) -> [(group: GroupID?, ids: [String])] {
         var all: [(group: GroupID?, ids: [String])] = [(nil, section.nodes.compactMap(\.workspaceID))]
         for case let .group(group) in section.nodes { all.append((group.id, group.workspaces.map(\.id.rawValue))) }
         return only.map { only in all.filter { $0.group == only } } ?? all

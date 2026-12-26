@@ -385,7 +385,10 @@ PLATFORM_MSGS = frozenset({
     "machines.gate.wait",
     "machines.lease.ended",
     "machines.lease.idle_pause",
+    "machines.lease.machine_deleted",
     "machines.lease.pruned",
+    "machines.lease.rows",
+    "machines.lease.rows_failed",
     "machines.lease.side_state_pruned",
     "machines.lease.store_large",
     "machines.lease.wake",
@@ -639,6 +642,12 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # machines.alarm.failed and machines.lease.store_large: how many leases one object keeps, how they
                  # stand, and the size of the one value that holds them.
                  "leases": INT, "released": INT, "failed": INT, "bound": INT, "kib": INT,
+                 # machines.lease.machine_deleted (cmux-platform#5125): bound leases ended because their machine was
+                 # deleted (`leases`), machines nobody has a record of, and leases still to ask about.
+                 "unknown": INT, "left": INT,
+                 # machines.lease.rows (cmux-platform#5095): bound leases copied to rows of their own, and where the
+                 # list and a row disagree.
+                 "copied": INT, "differs": INT, "row_only": INT, "where": TOKEN,
                  # cloud.prune_probe.long (cmux-platform#2391): ledger rows pruneAt walked on one commit, and how many abandoned.
                  "walked": INT, "abandoned": INT,
                  # cmux-platform#2407's busy-object probe: cloud.commit_probe.size (state and last event's sizes, commits
@@ -688,7 +697,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
                 "rehold", "resumed", "answered",
                 # cloud.v2.resume: the wake was asked again after a draw of credits.
-                "credits")
+                "credits",
+                # machines.lease.rows: the copy of every bound lease is marked as complete.
+                "marked")
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
@@ -2534,6 +2545,8 @@ def count_totals(by_needle, days):
 
 
 WITHOUT_TEAMS_MAX = 20
+# Sets the creates and claims of the days before apart from the run's own events of the same msg.
+WHOSE = "whose:"
 
 
 def without_teams(text):
@@ -2593,14 +2606,25 @@ def count_main(args, service, needles, gaps=False, without=frozenset()):
             reads += n
             cut += c
         by_needle[needle] = (events, reads, cut)
+    whose = {}
+    if gaps:
+        # Whose a machine is was said when it was made or taken: as far back as Workers Logs keep.
+        for needle in GAP_WHOSE:
+            events, reads, cut = [], 0, 0
+            for a, b in count_chunks(max(now - COUNT_DAYS_MAX * 86_400_000, 0), to):
+                got, n, c = fetch_split(read, a, b, needle)
+                events, reads, cut = events + got, reads + n, cut + c
+            whose[f"{WHOSE}{needle}"] = (events, reads, cut)
     left = {}
     if without:
-        by_needle, dropped = leave_out(by_needle, without)
+        kept, dropped = leave_out({**by_needle, **whose}, without)
+        by_needle, whose = {n: kept[n] for n in by_needle}, {n: kept[n] for n in whose}
         left = {"without_teams": len(without), "events_left_out": dropped}
     if gaps:
         per, rows, hours = gap_rows(by_needle, frm)
         head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "by_hour": hours,
-                "unasked": gap_unasked(by_needle),
+                "unasked": gap_unasked(by_needle, gap_whose({n.removeprefix(WHOSE): v for n, v in whose.items()})),
+                "whose_cut": sum(v[2] for v in whose.values()),
                 "kept_any": bool(rows), "rows_cut": False}
     else:
         head, rows = count_totals(by_needle, days)
@@ -2743,15 +2767,38 @@ def gap_awake(evs, frm):
     return lengths, by_hour
 
 
-# The awake time nobody asked for that cmux-platform leaves free, per machine and day (UnusedWake.ts UNUSED_WAKE_FREE_MS).
-UNASKED_FREE_S = 3600
+# The awake time nobody asked for that cmux-platform leaves free, per machine and day from its first such wake
+# (UnusedWake.ts UNUSED_WAKE_FREE_MS, UNUSED_WAKE_WINDOW_MS).
+UNASKED_FREE_MS = HOUR_MS
+UNASKED_WINDOW_MS = 24 * HOUR_MS
+# A person's create or chat took a spare: from here on it is theirs (CloudDO.ts).
+GAP_CLAIMED = "cloud.spare.claimed"
+GAP_WHOSE = (GAP_MADE, GAP_CLAIMED)
 
 
-def gap_unasked(by_needle):
-    """What wakes nobody asked for come to, by UTC day, over all machines and none of them named: how many machines, the
-    minutes they ran until a pause or a person's wake or reply, and beyond the free hour how many machines, of how many
-    teams, and how many minutes. Too high where a person used the machine without a wake or a reply of theirs: no line
-    says so. A machine not paused again in the run counts nowhere."""
+def gap_whose(by_needle):
+    """{machine: (what made it, when a person took it)} from the creates' traces and the claims."""
+    made, claimed = {}, {}
+    for e in by_needle.get(GAP_MADE, ((), 0, 0))[0]:
+        fact = gap_made(e)
+        if fact:
+            made[fact[0]] = min(made.get(fact[0], fact[1:]), fact[1:])
+    for e in by_needle.get(GAP_CLAIMED, ((), 0, 0))[0]:
+        ids, ts, j = identity_values(e, ID_KEYS["vm"]), base.dig(e, "timestamp"), base.console_line(e)
+        if (ids and all(v == ids[0] for v in ids) and isinstance(ids[0], str) and isinstance(ts, (int, float))
+                and isinstance(j, dict) and j.get("msg") == GAP_CLAIMED):
+            claimed[ids[0]] = min(claimed.get(ids[0], ts), ts)
+    return {m: (made[m][1] if m in made else None, claimed.get(m)) for m in made.keys() | claimed.keys()}
+
+
+def gap_unasked(by_needle, whose=None):
+    """What wakes nobody asked for come to, by UTC day and whose machine it was then, none of them named: `person` (made
+    for one, or a spare one had taken), `spare` (nobody's yet: billed to nobody) or `unclear` (no line of the days read
+    says, or a chat's spare, whose taking has no line). How many machines, the minutes they ran until a pause or a
+    person's wake, claim or reply; and beyond the free hour how many machines, of how many teams, and how many minutes.
+    The hour runs as billing counts it: a day from the first wake, and a spare's use of it stays with the machine.
+    Too high where a person used the machine without a line of these. A machine not paused again in the run counts
+    nowhere."""
     timelines, team_of = {}, {}
     for needle, (events, _, _) in by_needle.items():
         for e in events:
@@ -2762,28 +2809,36 @@ def gap_unasked(by_needle):
             for team in identity_values(e, ID_KEYS["team"]) or ():
                 if isinstance(team, str):
                     team_of[g[0]] = team
-    awake = {}
+    days = {}
+
+    def add(what, whom, machine, a, b):
+        while a < b:
+            day = a // 86_400_000
+            end = min(b, (day + 1) * 86_400_000)
+            sums = days.setdefault((day, whom), {"awake": {}, "over": {}})[what]
+            sums[machine] = sums.get(machine, 0) + end - a
+            a = end
     for machine, evs in timelines.items():
-        since, person = None, False
-        for ts, kind in sorted(evs.values()):
+        made, claimed = (whose or {}).get(machine, (None, None))
+        since, person, window, used = None, False, None, 0
+        for ts, kind in sorted([*evs.values(), *([(claimed, "c")] if claimed is not None else [])]):
             if kind == "i":
                 since = ts if since is None and not person else since
-            elif kind in "pleks":
-                while since is not None and since < ts:
-                    day = since // 86_400_000
-                    end = min(ts, (day + 1) * 86_400_000)
-                    days = awake.setdefault(day, {})
-                    days[machine] = days.get(machine, 0) + (end - since) / 1000
-                    since = end
+            elif kind in "pleksc":
+                if since is not None and since < ts:
+                    whom = ("person" if (claimed is not None and claimed <= since) or made not in (None, "spare", "chat_spare", "other")
+                            else "spare" if made == "spare" or claimed is not None else "unclear")
+                    if window is None or since - window >= UNASKED_WINDOW_MS:
+                        window, used = since, 0
+                    paid = min(ts, since + UNASKED_FREE_MS - used)
+                    used += paid - since
+                    add("awake", whom, machine, since, ts)
+                    add("over", whom, machine, paid, ts)
                 since, person = None, kind != "p"
-    out = []
-    for day, machines in sorted(awake.items()):
-        over = {m: n - UNASKED_FREE_S for m, n in machines.items() if n > UNASKED_FREE_S}
-        out.append({"day": datetime.datetime.fromtimestamp(day * 86_400, datetime.timezone.utc).strftime("%Y-%m-%d"),
-                    "machines": len(machines), "awake_min": round(sum(machines.values()) / 60),
-                    "over_machines": len(over), "over_teams": len({team_of.get(m, m) for m in over}),
-                    "over_min": round(sum(over.values()) / 60)})
-    return out
+    return [{"day": datetime.datetime.fromtimestamp(day * 86_400, datetime.timezone.utc).strftime("%Y-%m-%d"),
+             "whose": whom, "machines": len(v["awake"]), "awake_min": round(sum(v["awake"].values()) / 60_000),
+             "over_machines": len(v["over"]), "over_teams": len({team_of.get(m, m) for m in v["over"]}),
+             "over_min": round(sum(v["over"].values()) / 60_000)} for (day, whom), v in sorted(days.items())]
 
 
 def gap_hours(timelines, frm, pause_failed=()):

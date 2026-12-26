@@ -28,3 +28,6 @@ public typealias StripTabItem = CmuxNextTabs.TabItem
 public typealias SidebarRowSection = CmuxNextSidebar.SidebarSection
 public typealias SidebarWorkspaceID = CmuxNextSidebar.WorkspaceID
 public typealias SidebarProfileKey = CmuxNextSidebar.ProfileKey
+public typealias WorkspaceSlot = CmuxNextSidebar.WorkspaceSlot
+public typealias WorkspaceGap = CmuxNextSidebar.WorkspaceGap
+public typealias NewWorkspaceDefaultSlot = CmuxNextSidebar.NewWorkspaceDefaultSlot
