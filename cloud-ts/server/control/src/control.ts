@@ -22,7 +22,7 @@ import { TYPED_MS, newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
-import type { MachineBoot, MachineDriver, MachineOwner, ProviderState } from "./drivers/types.ts";
+import type { MachineBoot, MachineDriver, MachineOwner, ProviderState, ResumeHooks } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
 import { type PoolClock, PoolRetry } from "./pool-retry.ts";
 import { refusalFields, Refused } from "./refusal.ts";
@@ -42,6 +42,8 @@ type Link = {
   takesOnce?: boolean;
   /** Its agent types what a viewer numbered once (`TypedFrom`): what was sent here may be sent again. */
   typesOnce?: boolean;
+  /** Which agent is on it (`hello.build`): the SHA-256 of its file. None from an agent of before it was said. */
+  build?: string;
   /** Close the socket (a link gone silent). */
   close?(): void;
 };
@@ -136,6 +138,9 @@ const SPARE_HOLD_MS = 3 * 60_000;
 /** How long a wake may go without its agent's link or its provider's answer. Five times the
  * slowest wake seen in use, and as long as the link was waited for before. */
 const WAKE_LIMIT_MS = 60_000;
+/** How long an older agent's link is held back for its successor's: from its hello, and from the end of the install. */
+const OLDER_HELD_MS = 15_000;
+const OLDER_AFTER_INSTALL_MS = 5_000;
 /** A wake an earlier life of the plane left this long ago is started again without being asked: someone was waiting for it. */
 const WAKE_WANTED_MS = 2 * 60_000;
 /** How long the provider may take to say where a machine is (`takeUp`). */
@@ -178,6 +183,11 @@ export type ControlOpts = {
   log?: (line: string) => void;
   /** Something for a chat went out again on its machine's next link: what it was, and how often it has been sent now. */
   onSentAgain?: (what: SentAgain) => void;
+  /**
+   * The SHA-256 of the machine agent this host's driver installs with every `resume`. A machine that woke with an
+   * older one gets nothing on that agent's link while the install may still end it (`driverResume`).
+   */
+  agentBuild?: string;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
   routeTag?: () => string;
   /** Live sockets carry a `LiveClient.id` that outlives memory (edge): features may store state under it. */
@@ -545,7 +555,7 @@ export class Control {
       if (now - since < 60_000 || now - (this.nudgedAt.get(m.id) ?? 0) < 120_000) continue;
       this.nudgedAt.set(m.id, now);
       this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch(async (e) => {
+      await this.driverResume(m, await this.boot(m)).catch(async (e) => {
         this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`);
         // The provider no longer has the VM: a spare is replaced now, not after five more minutes, and a chat's
         // machine is gone with its chats, which say so instead of working for ever.
@@ -567,7 +577,7 @@ export class Control {
     this.log(`machine address is now ${u}: telling the running machines`);
     for (const m of [...this.machines.values()]) {
       if (!m.providerId || m.state === "paused" || m.state === "pausing" || m.state === "deleted") continue;
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch((e) => this.log(`machine ${m.id}: new address not written: ${(e as Error).message}`));
+      await this.driverResume(m, await this.boot(m)).catch((e) => this.log(`machine ${m.id}: new address not written: ${(e as Error).message}`));
     }
   }
 
@@ -612,6 +622,61 @@ export class Control {
       this.pausing.delete(id);
     }
     this.setMachine(m, { state: "paused" });
+  }
+
+  /** The driver's resumes under way, by machine, and the links of older agents held back meanwhile (`driverResume`). */
+  private installing = new Map<string, number>();
+  private older = new Map<string, { link: Link; hello?: Extract<FromMachine, { op: "hello" }>; timer: ReturnType<typeof setTimeout> }>();
+
+  /**
+   * The driver's resume. With `agentBuild` it also puts this version's agent on the machine and ends an older one, but
+   * the older one runs on in the machine's memory and dials in first. What it was sent then went with it: the turn began,
+   * its agent was ended, and the chat stayed "working" with no answer. So its link is held back, and the machine
+   * counts as linked at its successor's hello. One that nothing replaces is used after all, a little later.
+   */
+  private async driverResume(m: Machine, boot: MachineBoot, hooks?: ResumeHooks): Promise<void> {
+    if (!this.o.agentBuild) return this.o.driver.resume(m.providerId, boot, this.ownerOf(m), hooks);
+    this.installing.set(m.id, (this.installing.get(m.id) ?? 0) + 1);
+    const l = this.links.get(m.id);
+    if (l && l.build !== this.o.agentBuild) {
+      this.links.delete(m.id);
+      this.holdOlder(m.id, l);
+    }
+    try {
+      await this.o.driver.resume(m.providerId, boot, this.ownerOf(m), hooks);
+    } finally {
+      const left = (this.installing.get(m.id) ?? 1) - 1;
+      if (left > 0) this.installing.set(m.id, left);
+      else this.installing.delete(m.id);
+      const o = this.older.get(m.id);
+      if (o && left <= 0) {
+        clearTimeout(o.timer);
+        o.timer = setTimeout(() => this.useOlder(m.id, o.link), OLDER_AFTER_INSTALL_MS);
+      }
+    }
+  }
+
+  private holdOlder(machineId: string, link: Link, hello?: Extract<FromMachine, { op: "hello" }>) {
+    this.dropOlder(machineId);
+    this.log(`machine ${machineId} linked with an older agent while this version's is installed: waiting for that one`);
+    this.older.set(machineId, { link, hello, timer: setTimeout(() => this.useOlder(machineId, link), OLDER_HELD_MS) });
+  }
+
+  private dropOlder(machineId: string) {
+    clearTimeout(this.older.get(machineId)?.timer);
+    this.older.delete(machineId);
+  }
+
+  /** Its successor did not come (the install failed, or changed nothing): the older agent's link is the machine's. */
+  private useOlder(machineId: string, link: Link) {
+    const o = this.older.get(machineId);
+    if (o?.link !== link) return;
+    this.dropOlder(machineId);
+    if (this.links.has(machineId)) return;
+    if (o.hello) return this.linkUp(machineId, link, o.hello);
+    this.links.set(machineId, link);
+    for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
+    this.linkWaiters.delete(machineId);
   }
 
   /** The pauses and the wakes this life of the plane has under way. */
@@ -726,7 +791,7 @@ export class Control {
     );
     linked.catch(() => {});
     const resuming = (async () => {
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+      await this.driverResume(m, await this.boot(m), {
         started: (ms) => {
           startMs = ms;
           if (w) this.wakeLateMark(m.id, w, "vm_started");
@@ -1175,7 +1240,7 @@ export class Control {
     const w = this.wakeBegin(machineId);
     // This wake is the one: the wait below does not ask for a second (`wakeUnlinked`).
     const wake = (async () => {
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+      await this.driverResume(m, await this.boot(m), {
         started: () => {
           if (w) this.wakeLateMark(machineId, w, "vm_started");
         },
@@ -1219,7 +1284,7 @@ export class Control {
     const w = this.wakeBegin(machineId);
     const wake = (async () => {
       try {
-        await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+        await this.driverResume(m, await this.boot(m), {
           started: () => {
             if (w) this.wakeLateMark(machineId, w, "vm_started");
           },
@@ -1306,6 +1371,37 @@ export class Control {
     return this.links.get(machineId)?.warm ?? {};
   }
 
+  /** The machine is linked: what waited for it goes, and what its agent has not confirmed goes again. */
+  private linkUp(machineId: string, link: Link, msg: Extract<FromMachine, { op: "hello" }>) {
+    const m = this.machines.get(machineId);
+    if (!m) return;
+    if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
+    this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
+    this.links.set(machineId, link);
+    this.wakeLinked(machineId);
+    const terms: Record<string, TermSeq> = {};
+    for (const [termId, o] of this.termOwners) {
+      // Asked for and nothing heard: all of it, whichever shell it is.
+      const has = o.out ?? (o.open ? (["", 0] satisfies TermSeq) : undefined);
+      if (o.machineId === machineId && has) terms[termId] = has;
+    }
+    link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null, terms });
+    if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
+    for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
+    this.linkWaiters.delete(machineId);
+    // A terminal asked for on a link that went before the machine answered: asked for again on this one.
+    for (const o of this.termOwners.values())
+      if (o.machineId === machineId && o.open) {
+        link.send(o.open);
+        o.on = link;
+      }
+    // Sizes that changed while it slept, for which nobody woke it.
+    for (const send of this.whenLinked.get(machineId)?.values() ?? []) send(link);
+    this.whenLinked.delete(machineId);
+    this.resendStarts(machineId, link);
+    this.resendUnheard(machineId, link);
+  }
+
   onMachineMessage(machineId: string, link: Link, msg: FromMachine) {
     link.lastRx = Date.now();
     const m = this.machines.get(machineId);
@@ -1322,31 +1418,10 @@ export class Control {
         link.warm = msg.warm;
         link.takesOnce = msg.takesOnce === true;
         link.typesOnce = msg.typesOnce === true;
-        if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
-        this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
-        this.links.set(machineId, link);
-        this.wakeLinked(machineId);
-        const terms: Record<string, TermSeq> = {};
-        for (const [termId, o] of this.termOwners) {
-          // Asked for and nothing heard: all of it, whichever shell it is.
-          const has = o.out ?? (o.open ? (["", 0] satisfies TermSeq) : undefined);
-          if (o.machineId === machineId && has) terms[termId] = has;
-        }
-        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null, terms });
-        if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
-        for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
-        this.linkWaiters.delete(machineId);
-        // A terminal asked for on a link that went before the machine answered: asked for again on this one.
-        for (const o of this.termOwners.values())
-          if (o.machineId === machineId && o.open) {
-            link.send(o.open);
-            o.on = link;
-          }
-        // Sizes that changed while it slept, for which nobody woke it.
-        for (const send of this.whenLinked.get(machineId)?.values() ?? []) send(link);
-        this.whenLinked.delete(machineId);
-        this.resendStarts(machineId, link);
-        this.resendUnheard(machineId, link);
+        link.build = msg.build;
+        if (this.o.agentBuild && msg.build !== this.o.agentBuild && this.installing.has(machineId)) return this.holdOlder(machineId, link, msg);
+        this.dropOlder(machineId);
+        this.linkUp(machineId, link, msg);
         return;
       }
       case "session.got":
@@ -1492,6 +1567,7 @@ export class Control {
   }
 
   onMachineClose(machineId: string, link: Link) {
+    if (this.older.get(machineId)?.link === link) this.dropOlder(machineId);
     if (this.links.get(machineId) === link) {
       this.links.delete(machineId);
       this.unlinkedSince.set(machineId, Date.now());
@@ -1502,8 +1578,9 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false, build?: string) {
     link.warm = warm;
+    link.build = build;
     link.takesOnce = takesOnce;
     link.typesOnce = typesOnce;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
@@ -1587,7 +1664,7 @@ export class Control {
         this.log(`machine ${m.id} has no link and is asked for: waking it`);
         const w = this.wakeBegin(m.id);
         p = (async () => {
-          await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+          await this.driverResume(m, await this.boot(m), {
             started: () => {
               if (w) this.wakeLateMark(m.id, w, "vm_started");
             },
