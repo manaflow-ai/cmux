@@ -64,6 +64,8 @@ afterAll(() => {
 });
 
 const turnOf = async (c: CloudClient, id: string) => {
+  // A refused turn's error is on the chat a moment before the turn is over; a prompt sent in between would wait behind it.
+  while (app.control.getThread(id)?.status === "working") await Bun.sleep(5);
   calls.length = 0;
   const r = (await new Ops(c).chatSend({ thread: id, text: "model", wait: true, timeout_s: 15 })) as { state?: string; reply?: string };
   return { state: r.state, reply: r.reply, calls: [...calls] };

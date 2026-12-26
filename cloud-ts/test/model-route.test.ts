@@ -294,10 +294,13 @@ test("a slow reader holds the upstream back (backpressure), and what is read is 
   const reader = r.body!.getReader();
   const first = await reader.read();
   expect(first.value!.every((b) => b === 97)).toBe(true);
-  // Not reading: the upstream must stall once the socket buffers fill, far short of the whole stream.
-  await Bun.sleep(400);
-  const stalledAt = upstreamState.produced;
-  await Bun.sleep(300);
+  // Not reading: the upstream must stall once the socket buffers fill, far short of the whole stream. It has stalled
+  // when nothing was asked of it for half a second (a loaded computer fills the buffers slowly).
+  let stalledAt = -1;
+  while (upstreamState.produced !== stalledAt && upstreamState.produced < BIG_TOTAL / 4) {
+    stalledAt = upstreamState.produced;
+    await Bun.sleep(500);
+  }
   expect(upstreamState.produced).toBe(stalledAt);
   expect(stalledAt).toBeLessThan(BIG_TOTAL / 4);
   // Reading again lets it move.
