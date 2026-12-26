@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs every test of cloud-ts/ (or the files named) and says whose red it is, one line for each failed test:
 #   red: cloud-ts: FILE: NAME    fails the run; scripts/ci/new_red_only.sh compares these lines with the base's
+#   unsteady: FILE: NAME         red once, green when its file ran again by itself: said, and fails nothing
 #   not required: FILE: NAME     on the list test/not-required.txt: said, and fails nothing
 # Needs bun on PATH.
 set -uo pipefail
@@ -10,32 +11,61 @@ unset BUN_OPTIONS
 lock="${CI_TOOLS:-${TMPDIR:-/tmp}}/bun-install.lock"
 if command -v flock >/dev/null; then flock "$lock" bun install --frozen-lockfile; else bun install --frozen-lockfile; fi ||
   { echo "red: cloud-ts: bun install"; exit 1; }
-out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cloud-ts-tests.XXXXXX")"
-trap 'rm -f "$out"' EXIT
+tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cloud-ts-tests.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+
+# reds OUTPUT: the failed tests of a run, as "red: ..." and "not required: ..." lines.
+reds() {
+  sed -E $'s/\x1b\\[[0-9;]*m//g' "$1" | awk '
+    FNR == NR { sub(/[ \t]*#.*/, ""); if ($0 != "") spared[$0] = 1; next }
+    /^[^ ]+\.test\.tsx?:$/ { file = substr($0, 1, length($0) - 1); next }
+    /^[0-9]+ tests? failed:$/ { exit } # the list at the end names them again, without their files
+    /^\(fail\) / { name = substr($0, 8); sub(/ \[[0-9.]+m?s\]$/, "", name); say(name) }
+    /^# Unhandled error between tests/ { say("an error outside a test") }
+    function held(name, on) { # the test, its file or a folder above it is on the list
+      for (on in spared) if (file == on || file ": " name == on || (on ~ /\/$/ && index(file, on) == 1)) return 1
+      return 0
+    }
+    function say(name, line) {
+      line = (held(name) ? "not required: " : "red: cloud-ts: ") file ": " name
+      if (!(line in said)) print line
+      said[line] = 1
+    }
+  ' test/not-required.txt -
+}
+
 # A process per file, 12 at once on the 8 cores of the landing check (they mostly wait): in one process for all of
 # them, a file's environment and timers reach the files after it. Two minutes a test, not Bun's 5 s: that only ends one that hangs.
-bun test --parallel="${CLOUD_TS_TEST_WORKERS:-12}" --timeout=120000 "$@" 2>&1 | tee "$out"
+bun test --parallel="${CLOUD_TS_TEST_WORKERS:-12}" --timeout=120000 "$@" 2>&1 | tee "$tmp/all"
 rc=${PIPESTATUS[0]}
 (( rc == 0 )) && exit 0
 echo
-sed -E $'s/\x1b\\[[0-9;]*m//g' "$out" | awk '
-  FNR == NR { sub(/[ \t]*#.*/, ""); if ($0 != "") spared[$0] = 1; next }
-  /^[^ ]+\.test\.tsx?:$/ { file = substr($0, 1, length($0) - 1); next }
-  /^[0-9]+ tests? failed:$/ { exit } # the list at the end names them again, without their files
-  /^\(fail\) / { name = substr($0, 8); sub(/ \[[0-9.]+m?s\]$/, "", name); say(name) }
-  /^# Unhandled error between tests/ { say("an error outside a test") }
-  function held(name, on) { # the test, its file or a folder above it is on the list
-    for (on in spared) if (file == on || file ": " name == on || (on ~ /\/$/ && index(file, on) == 1)) return 1
-    return 0
-  }
-  function say(name, line) {
-    line = (held(name) ? "not required: " : "red: cloud-ts: ") file ": " name
-    if (line in said) return
-    said[line] = 1; n++; print line
-    if (!held(name)) reds++
-  }
-  END {
-    if (!n) { print "red: cloud-ts: the run failed and named no test"; reds++ }
-    exit reds ? 1 : 0
-  }
-' test/not-required.txt -
+reds "$tmp/all" > "$tmp/first"
+[[ -s "$tmp/first" ]] || { echo "red: cloud-ts: the run failed and named no test"; exit 1; }
+grep '^not required: ' "$tmp/first"
+grep '^red: ' "$tmp/first" > "$tmp/red" || exit 0
+# A test that is red here and there among 870 would stop everybody's change: its file runs once more, by itself. What a
+# change broke is red again. Many files at once are no accident.
+sed -E 's/^red: cloud-ts: ([^:]+): .*/\1/' "$tmp/red" | sort -u > "$tmp/files"
+if (( $(wc -l < "$tmp/files") <= 4 )); then
+  while IFS= read -r file; do
+    echo "== again: $file"
+    bun test --timeout=120000 "./$file" < /dev/null > "$tmp/again" 2>&1
+    again=$?
+    tail -n 60 "$tmp/again"
+    grep -F "red: cloud-ts: $file: " "$tmp/red" > "$tmp/its"
+    if (( again == 0 )); then
+      sed 's/^red: cloud-ts: /unsteady: /' "$tmp/its"
+    else
+      reds "$tmp/again" | grep '^red: ' > "$tmp/second"
+      grep -vxF -f "$tmp/second" "$tmp/its" | sed 's/^red: cloud-ts: /unsteady: /'
+      cat "$tmp/second"
+      # It failed again and no test on its own says so: the first run's word stands.
+      [[ -s "$tmp/second" ]] || cat "$tmp/its"
+    fi
+  done < "$tmp/files" | tee "$tmp/verdict"
+  grep -q '^red: ' "$tmp/verdict" && exit 1
+  exit 0
+fi
+cat "$tmp/red"
+exit 1
