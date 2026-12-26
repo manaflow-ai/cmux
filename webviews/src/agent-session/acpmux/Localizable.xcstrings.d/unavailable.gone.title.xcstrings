@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "هذه الجلسة لم تعد موجودة"
+            "state" : "translated",
+            "value" : "أكثر من محادثة واحدة تطابق علامة التبويب هذه"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ova sesija više ne postoji"
+            "state" : "translated",
+            "value" : "Ovoj kartici odgovara više od jednog chata"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Denne session findes ikke længere"
+            "state" : "translated",
+            "value" : "Mere end én chat matcher denne fane"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Diese Sitzung existiert nicht mehr"
+            "state" : "translated",
+            "value" : "Mehr als ein Chat passt zu diesem Tab"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This session no longer exists"
+            "value" : "Several chats match this tab"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Esta sesión ya no existe"
+            "state" : "translated",
+            "value" : "Más de un chat coincide con esta pestaña"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cette session n’existe plus"
+            "state" : "translated",
+            "value" : "Plusieurs discussions correspondent à cet onglet"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Questa sessione non esiste più"
+            "state" : "translated",
+            "value" : "Più di una chat corrisponde a questa scheda"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "このセッションはもう存在しません"
+            "state" : "translated",
+            "value" : "このタブに一致するチャットが複数あります"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "សម័យនេះលែងមានទៀតហើយ"
+            "state" : "translated",
+            "value" : "មានការជជែកច្រើនជាងមួយត្រូវនឹងផ្ទាំងនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "이 세션은 더 이상 존재하지 않습니다"
+            "state" : "translated",
+            "value" : "이 탭과 일치하는 채팅이 여러 개 있습니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Denne økten finnes ikke lenger"
+            "state" : "translated",
+            "value" : "Mer enn én chat samsvarer med denne fanen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ta sesja już nie istnieje"
+            "state" : "translated",
+            "value" : "Tej karcie odpowiada więcej niż jeden czat"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Esta sessão não existe mais"
+            "state" : "translated",
+            "value" : "Mais de um chat corresponde a esta aba"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Этого сеанса больше нет"
+            "state" : "translated",
+            "value" : "Этой вкладке соответствует несколько чатов"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "เซสชันนี้ไม่มีอยู่แล้ว"
+            "state" : "translated",
+            "value" : "มีแชตมากกว่าหนึ่งรายการที่ตรงกับแท็บนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bu oturum artık yok"
+            "state" : "translated",
+            "value" : "Bu sekmeyle birden fazla sohbet eşleşiyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Цього сеансу більше немає"
+            "state" : "translated",
+            "value" : "Цій вкладці відповідає кілька чатів"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Phiên này không còn tồn tại"
+            "state" : "translated",
+            "value" : "Có nhiều cuộc trò chuyện khớp với thẻ này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "此会话已不存在"
+            "state" : "translated",
+            "value" : "有多个聊天与此标签页匹配"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "此工作階段已不存在"
+            "state" : "translated",
+            "value" : "有多個聊天與此分頁相符"
           }
         }
       }
