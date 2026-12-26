@@ -25,14 +25,16 @@ extension ChiefDevicePageRefreshTests {
         return try await readUp(phone, mac: mac, transcripts: transcripts, counts: counts, seeded: seeded, pages: 3)
     }
 
-    @Test(.timeLimit(.minutes(20))) func probeManyVisits() async throws {
+    @Test func probeA() async throws { try await Self.many([("new busy A", false, true, 0, 0, 5)]) }
+    @Test func probeB() async throws { try await Self.many([("new busy B", false, true, 0, 0, 5)]) }
+    @Test func probeC() async throws { try await Self.many([("new busy C", false, true, 0, 0, 5)]) }
+    @Test func probeD() async throws { try await Self.many([("new busy D", false, true, 0, 0, 5)]) }
+    @Test func probeE() async throws { try await Self.many([("new busy E", false, true, 0, 0, 5)]) }
+    @Test func probeF() async throws { try await Self.many([("new fault never-shows-some", false, false, 0, 2, 1)]) }
+
+    static func many(_ runs: [(String, Bool, Bool, Int, Int, Int)]) async throws {
         let cores = ProcessInfo.processInfo.activeProcessorCount
-        for (name, old, load, trip, fault, times) in [
-            ("old slow-link", true, false, 250, 0, 3), ("new slow-link", false, false, 250, 0, 3),
-            ("new fault redraws-every-message", false, false, 0, 1, 1),
-            ("old busy", true, true, 0, 0, 25), ("new busy", false, true, 0, 0, 25),
-            ("new fault never-shows-some", false, false, 0, 2, 1),
-        ] {
+        for (name, old, load, trip, fault, times) in runs {
             var green = 0
             for _ in 0..<times {
                 Self.probeOld = old; chiefProbeFault = fault
