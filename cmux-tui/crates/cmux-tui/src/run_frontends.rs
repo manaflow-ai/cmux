@@ -510,19 +510,6 @@ pub(crate) fn frontend_default_colors(
     configured
 }
 
-pub(crate) fn owner_startup_defaults(
-    mut configured: cmux_tui_core::DefaultColors,
-    host: cmux_tui_core::DefaultColors,
-) -> cmux_tui_core::DefaultColors {
-    if configured.fg.is_none() {
-        configured.fg = host.fg;
-    }
-    if configured.bg.is_none() {
-        configured.bg = host.bg;
-    }
-    configured
-}
-
 pub(crate) struct FrontendSessionPreparation {
     pub(crate) session: Session,
     pub(crate) colors: cmux_tui_core::DefaultColors,

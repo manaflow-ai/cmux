@@ -351,8 +351,8 @@ extension DaemonConnection {
         _ = try await request(SendKeyRequest(surface: surface, keys: keys))
     }
 
-    public func setDefaultColors(fg: String?, bg: String?, cursor: String?) async throws {
-        _ = try await request(SetDefaultColorsRequest(fg: fg, bg: bg, cursor: cursor))
+    public func setDefaultColors(fg: String?, bg: String?, cursor: String?, palette: [String: String]? = nil) async throws {
+        _ = try await request(SetDefaultColorsRequest(fg: fg, bg: bg, cursor: cursor, palette: palette))
     }
 
     // Projections

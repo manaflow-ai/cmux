@@ -1,5 +1,5 @@
 use crate::local_actor::TuiMuxOps;
-use cmux_tui_core::{LayoutUndoError, Mux, SurfaceOptions};
+use cmux_tui_core::{DefaultColors, LayoutUndoError, Mux, Rgb, SurfaceOptions};
 
 use super::{
     Session, SessionPort, is_remote_surface_unavailable, normalize_remote_layout_undo_error,
@@ -106,6 +106,130 @@ fn local_set_split_ratio_rejects_an_unknown_split() {
 
     let error = session.set_split_ratio(999_999, 0.5).unwrap_err();
     assert_eq!(error.to_string(), "unknown split 999999");
+}
+
+#[test]
+fn config_reload_applies_configured_terminal_palette() {
+    let mux = Mux::new("terminal-palette-config-reload-test", SurfaceOptions::default());
+    let mut config = crate::config::Config::default();
+    let mut palette = [None; 256];
+    palette[0] = Some(Rgb { r: 0xc8, g: 0x40, b: 0x53 });
+    palette[15] = Some(Rgb { r: 0x12, g: 0x34, b: 0x56 });
+    config.terminal_defaults = DefaultColors {
+        fg: Some(Rgb { r: 0xf2, g: 0xec, b: 0xbc }),
+        bg: Some(Rgb { r: 0x20, g: 0x20, b: 0x20 }),
+        cursor: None,
+        selection_bg: None,
+        selection_fg: None,
+        cursor_style: None,
+        cursor_blink: None,
+        palette,
+    };
+
+    super::apply_config_to_local_owner(&mux, &config);
+
+    assert_eq!(mux.default_colors(), config.terminal_defaults);
+}
+
+fn rgb(hex: u32) -> Rgb {
+    let [_, r, g, b] = hex.to_be_bytes();
+    Rgb { r, g, b }
+}
+
+/// Sends one protocol command to the mux's socket and returns its reply.
+fn socket_request(socket: &std::path::Path, request: serde_json::Value) -> serde_json::Value {
+    use std::io::{BufRead, BufReader, Write};
+    let stream = cmux_tui_core::platform::transport::connect(socket).unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    let mut writer = stream.try_clone_box().unwrap();
+    writeln!(writer, "{request}").unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+fn config_reload_keeps_the_apps_pushed_terminal_colors() {
+    let mux = Mux::new(
+        format!("terminal-colors-app-push-reload-test-{}", std::process::id()),
+        SurfaceOptions::default(),
+    );
+    let socket = cmux_tui_core::server::serve(mux.clone(), None).unwrap();
+    // What the app sends (TerminalColorSync): its theme's fg, bg, cursor and palette.
+    let reply = socket_request(
+        &socket,
+        serde_json::json!({
+            "id": 1,
+            "cmd": "set-default-colors",
+            "fg": "#f2ecbc",
+            "bg": "#202020",
+            "cursor": "#c0c1b5",
+            "palette": {"0": "#c84053", "15": "#123456"},
+        }),
+    );
+    assert!(reply.get("error").is_none(), "set-default-colors failed: {reply}");
+
+    // The daemon's own Ghostty config read names other colors, and a selection color the app does not send.
+    let mut config = crate::config::Config::default();
+    let mut config_palette = [None; 256];
+    config_palette[0] = Some(rgb(0x010203));
+    config_palette[1] = Some(rgb(0x040506));
+    config.terminal_defaults = DefaultColors {
+        fg: Some(rgb(0xaaaaaa)),
+        bg: Some(rgb(0xffffff)),
+        selection_bg: Some(rgb(0x223344)),
+        palette: config_palette,
+        ..Default::default()
+    };
+    super::apply_config_to_local_owner(&mux, &config);
+
+    let colors = mux.default_colors();
+    assert_eq!(colors.fg, Some(rgb(0xf2ecbc)), "a reload must keep the app's foreground");
+    assert_eq!(colors.bg, Some(rgb(0x202020)), "a reload must keep the app's background");
+    assert_eq!(colors.cursor, Some(rgb(0xc0c1b5)), "a reload must keep the app's cursor");
+    let mut app_palette = [None; 256];
+    app_palette[0] = Some(rgb(0xc84053));
+    app_palette[15] = Some(rgb(0x123456));
+    assert_eq!(
+        colors.palette, app_palette,
+        "the app's palette replaces the configured one, before and after reload"
+    );
+    assert_eq!(
+        colors.selection_bg,
+        Some(rgb(0x223344)),
+        "a field the app never sent follows the config"
+    );
+
+    mux.shutdown();
+    cmux_tui_core::server::cleanup(&socket);
+}
+
+#[test]
+fn config_reload_updates_config_only_terminal_colors() {
+    let mux = Mux::new("terminal-colors-config-only-reload-test", SurfaceOptions::default());
+    mux.set_owner_host_default_colors(DefaultColors {
+        bg: Some(rgb(0x654321)),
+        ..Default::default()
+    });
+    let mut config = crate::config::Config::default();
+    config.terminal_defaults = DefaultColors { fg: Some(rgb(0x111111)), ..Default::default() };
+    super::apply_config_to_local_owner(&mux, &config);
+    assert_eq!(mux.default_colors().fg, Some(rgb(0x111111)));
+
+    let mut palette = [None; 256];
+    palette[4] = Some(rgb(0x334455));
+    config.terminal_defaults =
+        DefaultColors { fg: Some(rgb(0x222222)), palette, ..Default::default() };
+    super::apply_config_to_local_owner(&mux, &config);
+
+    let colors = mux.default_colors();
+    assert_eq!(colors.fg, Some(rgb(0x222222)), "with no app push, a reload applies the new config");
+    assert_eq!(colors.palette, palette);
+    assert_eq!(
+        colors.bg,
+        Some(rgb(0x654321)),
+        "the owner host's background still fills the config's gap"
+    );
 }
 
 #[test]

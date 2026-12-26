@@ -99,6 +99,9 @@ pub(crate) fn parse_identity_capabilities(value: &Value) -> Result<HashSet<Strin
 }
 
 pub(crate) fn apply_config_to_local_owner(mux: &Mux, config: &crate::config::Config) {
+    // Ghostty palette entries are part of the configured terminal defaults.
+    // Re-seed them on reload until a durable session override takes ownership.
+    mux.seed_default_colors_if_no_durable_override(config.terminal_defaults);
     mux.update_surface_options(|options| {
         crate::config::apply_browser_to_surface_options(config, options);
     });
