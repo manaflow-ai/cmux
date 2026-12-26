@@ -1,7 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextBrowser
-import CmuxNextFavicons
+@testable import CmuxNextFavicons
 import CmuxNextTabs
 import Foundation
 import Testing
@@ -67,8 +67,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let before = OriginFaviconKeeper(directory: directory, persistWindow: 0.01)
         _ = Self.face(Self.icon(), Self.github, before)
-        let file = directory.appendingPathComponent(BrowserProfileID.default.rawValue.uuidString, isDirectory: true)
-        await Self.until { (try? FileManager.default.contentsOfDirectory(atPath: file.path))?.isEmpty == false }
+        await before.settled() // written: while the write runs, the directory already lists its temporary file
 
         let after = OriginFaviconKeeper(directory: directory)
         #expect(Self.face(nil, Self.github, after) == nil, "the first frame reads the disk off the main thread")
@@ -87,8 +86,7 @@ import Testing
         let chatgpt = "https://chatgpt.com", address = "https://chatgpt.com/favicon.ico"
         let before = OriginFaviconKeeper(directory: directory, persistWindow: 0.01)
         _ = Self.face(Self.icon(), chatgpt, before)
-        let file = directory.appendingPathComponent(BrowserProfileID.default.rawValue.uuidString, isDirectory: true)
-        await Self.until { (try? FileManager.default.contentsOfDirectory(atPath: file.path))?.isEmpty == false }
+        await before.settled() // written: while the write runs, the directory already lists its temporary file
 
         let store = TabFaviconStore(loader: FailingLoader(), originDirectory: directory)
         // One row's first read starts the fetch and the disk read; the typed-address row asks while both are out.
@@ -109,8 +107,7 @@ import Testing
         let chatgpt = "https://chatgpt.com", address = "https://chatgpt.com/favicon.ico"
         let before = OriginFaviconKeeper(directory: directory, persistWindow: 0.01)
         _ = Self.face(Self.icon(90), chatgpt, before)
-        let file = directory.appendingPathComponent(BrowserProfileID.default.rawValue.uuidString, isDirectory: true)
-        await Self.until { (try? FileManager.default.contentsOfDirectory(atPath: file.path))?.isEmpty == false }
+        await before.settled() // written: while the write runs, the directory already lists its temporary file
 
         let loader = GatedLoader()
         let store = TabFaviconStore(loader: loader, originDirectory: directory)

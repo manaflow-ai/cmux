@@ -2,7 +2,7 @@ import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachi
 import { newId, parse } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
-import { Control, type SentAgain, type Subscriber } from "../../control/src/control.ts";
+import { Control, type SentAgain, type Subscriber, type TermAsk } from "../../control/src/control.ts";
 import { Store } from "../../control/src/db.ts";
 import { NoDriver, RemoteDriver } from "../../control/src/drivers/remote.ts";
 import type { MachineDriver } from "../../control/src/drivers/types.ts";
@@ -41,7 +41,8 @@ type LiveAtt = {
   p: Principal | null;
   all?: boolean;
   subs?: string[];
-  terms?: { termId: string; machineId: string; out?: TermSeq }[];
+  /** `ask`: opened without waking its machine (`term.open` with `wake: false`), which may not have heard of it yet. */
+  terms?: { termId: string; machineId: string; out?: TermSeq; ask?: TermAsk }[];
   over?: boolean; // too much to remember: on a wake-up the socket is closed and the client re-subscribes by seq
 };
 /**
@@ -144,6 +145,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         // Read when a token is made, by which time the first request has named the team.
         routeTag: () => (this.team ? `${ROUTE_TAG}${this.team}` : ""),
         socketNames: true,
+        ...(env.CLOUD_TS_TERM_HOLD_MS ? { termHoldMs: Number(env.CLOUD_TS_TERM_HOLD_MS) } : {}),
         // A feature's call to this API (the MCP tools) is answered here: the front is never called back through.
         localFetch: (req) => this.fetch(req),
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
@@ -404,7 +406,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         if (m.threadId === "*") next = att.all ? null : { ...att, all: true };
         else if (!att.subs?.includes(m.threadId)) next = { ...att, subs: [...(att.subs ?? []), m.threadId] };
       } else if (m.op === "unsub") next = { ...att, subs: att.subs?.filter((id) => id !== m.threadId) };
-      else if (m.op === "term.open") next = { ...att, terms: [...(att.terms ?? []).filter((t) => t.termId !== m.termId), { termId: m.termId, machineId: m.machineId }] };
+      else if (m.op === "term.open") next = { ...att, terms: [...(att.terms ?? []).filter((t) => t.termId !== m.termId), { termId: m.termId, machineId: m.machineId, ...(m.wake === false ? { ask: { cols: m.cols, rows: m.rows, threadId: m.threadId } } : {}) }] };
       else if (m.op === "term.close") next = { ...att, terms: att.terms?.filter((t) => t.termId !== m.termId) };
       if (!next) return;
       next = fitting(next);
