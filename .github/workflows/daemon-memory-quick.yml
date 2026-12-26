@@ -4,6 +4,7 @@ on:
     branches: ["lane/daemon-memory-quick-look"]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: daemon-memory-quick
   cancel-in-progress: true
@@ -14,4 +15,6 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with: { pattern: "one-*", path: "${{ runner.temp }}/arms", run-id: 51908442806, github-token: "${{ github.token }}" }
       - run: bash scripts/measure/dm_run.sh
