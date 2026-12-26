@@ -5,8 +5,8 @@
 //! nothing, and neither does a lock that is `false` or of the wrong type. The integers 1 and 0 are
 //! `true` and `false`, as classic read them: some MDM servers write a switch that way.
 //!
-//! The one place of this rule: the Rust reader calls [`read_into`], the Mac
-//! app's reader the `managed.classic` op.
+//! The Rust reader calls [`read_into`]. The Mac app's reader has the same rule in
+//! `ManagedPreferences+Classic.swift`; both are tested against `classic_cases.json`.
 
 use std::collections::BTreeMap;
 
@@ -72,7 +72,7 @@ fn switch(value: &Value) -> Option<bool> {
 }
 
 /// Every classic key with an effect.
-pub fn keys() -> impl Iterator<Item = &'static str> {
+fn keys() -> impl Iterator<Item = &'static str> {
     KEPT.into_iter()
         .chain(LOCKS)
         .chain(FEATURES.iter().map(|(key, _)| *key))
@@ -99,7 +99,7 @@ pub fn read_into(
 /// Adds the forced classic values `classic` to `forced`. A value cmux's own
 /// domain forces for the same key wins; `DisabledFeatures` gets the features
 /// of both.
-pub fn apply(forced: &mut BTreeMap<String, Value>, classic: &BTreeMap<String, Value>) {
+fn apply(forced: &mut BTreeMap<String, Value>, classic: &BTreeMap<String, Value>) {
     let on = |key: &str| classic.get(key).and_then(switch) == Some(true);
     for key in KEPT {
         if let Some(value) = classic.get(key) {

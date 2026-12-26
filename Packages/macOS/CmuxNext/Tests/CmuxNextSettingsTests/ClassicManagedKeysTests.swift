@@ -66,53 +66,25 @@ struct ClassicManagedKeysTests {
         #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.apps, .cloud])
     }
 
-    @Test func theKeysReadAreTheOnesWithARule() throws {
-        let answer = SettingsRust.answer("managed.classic", ["forced": [:], "classic": [:]])
-        guard case .array(let keys)? = answer["keys"] else {
-            Issue.record("no keys: \(answer)")
+    /// The cases cmux-config's `managed::classic` is tested against, so the app and the daemon read a profile alike.
+    @Test func theSharedCasesHold() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let file = root.appending(path: "cmux-tui/crates/cmux-config/src/managed/classic_cases.json")
+        guard case .array(let cases) = try JSONValue.parse(Data(contentsOf: file)) else {
+            Issue.record("classic_cases.json holds no list")
             return
         }
-        #expect(Set(keys.compactMap(\.stringValue)) == Set(ManagedPreferences.classicKeys.keys))
-    }
-
-    /// The locks when Rust gives no answer (an error, or a reply without `forced`).
-    private func readWithoutRust(own: [String: JSONValue], classic: [String: JSONValue],
-                                 reply: JSONValue? = nil) -> [String: JSONValue] {
-        ManagedPreferences(forced: own).addingClassic({ key in classic[key].map { ($0, true) } }, rust: { _, _ in
-            guard let reply else { throw SettingsRust.Failure(status: 1) }
-            return reply
-        }).forced
-    }
-
-    @Test func noLockGoesAwayWhenRustGivesNoAnswer() {
-        let all = Dictionary(uniqueKeysWithValues: ManagedPreferences.classicKeys.keys.map { ($0, JSONValue.bool(true)) })
-        for reply in [nil, [:]] as [JSONValue?] {
-            let policy = readWithoutRust(own: [:], classic: all, reply: reply)
-            #expect(policy["DisableAutoUpdate"] == .bool(true))
-            #expect(policy["DisableTelemetry"] == .bool(true))
-            #expect(policy["mobile.allowIPhoneConnections"] == .bool(false))
-            #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.apps, .cloud, .computerUse, .remoteHosts])
-            #expect(policy["browser.enabled"] == .bool(false))
-            for key in ["DisableTLSTrustBypass", "DisableFileTransfer", "DisableDeviceDiscovery", "DisableAICredentialUpload"] {
-                #expect(policy[key] == .bool(true), "\(key)")
+        var seen: Set<String> = []
+        for item in cases {
+            guard case .object(let own)? = item["own"], case .object(let classic)? = item["classic"],
+                  case .object(let forced)? = item["forced"] else {
+                Issue.record("not a case: \(item)")
+                continue
             }
+            seen.formUnion(classic.keys)
+            #expect(read(own: own, classic: classic).forced == forced, "\(item)")
         }
-    }
-
-    @Test func theLocksAreTheSameWithAndWithoutRust() {
-        let owns: [[String: JSONValue]] = [
-            [:],
-            ["DisabledFeatures": ["apps", "cloud"], "DisableAutoUpdate": false, "mobile.allowIPhoneConnections": false],
-            ["DisabledFeatures": "cloud"],
-        ]
-        for key in ManagedPreferences.classicKeys.keys {
-            for value in [true, false, "yes", 1, 0, 2, .null] as [JSONValue] {
-                for own in owns {
-                    let classic = [key: value]
-                    #expect(readWithoutRust(own: own, classic: classic) == read(own: own, classic: classic).forced,
-                            "\(key) = \(value), own \(own)")
-                }
-            }
-        }
+        #expect(seen.isSuperset(of: ManagedPreferences.classicKeys.keys))
     }
 }

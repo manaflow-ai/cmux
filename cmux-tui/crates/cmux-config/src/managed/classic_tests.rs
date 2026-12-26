@@ -142,3 +142,19 @@ fn cmuxs_own_domain_wins_and_disabled_features_add_up() {
     let broken = json!({"DisabledFeatures": "cloud"});
     assert_eq!(read(broken.clone(), json!({"DisableComputerUse": true})), map(broken));
 }
+
+/// The Mac app reads the same cases (`ClassicManagedKeysTests.swift`), so the two rules stay equal.
+#[test]
+fn the_shared_cases_hold() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("classic_cases.json")).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for case in &cases {
+        let classic = map(case["classic"].clone());
+        seen.extend(classic.keys().cloned());
+        let forced = read(case["own"].clone(), case["classic"].clone());
+        assert_eq!(forced, map(case["forced"].clone()), "{case}");
+    }
+    for key in keys() {
+        assert!(seen.contains(key), "no case for {key}");
+    }
+}

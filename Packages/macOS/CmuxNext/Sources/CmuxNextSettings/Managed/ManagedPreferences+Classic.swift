@@ -1,10 +1,8 @@
-import OSLog
-
 /// The locks of a profile written for classic cmux (cmux#86216).
 nonisolated extension ManagedPreferences {
-    /// What each key in ``legacyDomain`` turns off when it is `true`. The rule is cmux-config's
-    /// `managed::classic`; this copy only names the keys to read and stands in when Rust gives no
-    /// answer (``withoutRust(_:)``). A test holds the two equal, key by key.
+    /// What each key in ``legacyDomain`` turns off when it is `true`. cmux-config's
+    /// `managed::classic` has the same rule for the daemon and the CLI; both are tested against
+    /// its `classic_cases.json`.
     static let classicKeys: [String: ClassicEffect] = [
         "DisableAutoUpdate": .kept, "DisableTelemetry": .kept, "SocketControlMode": .kept,
         "BrowserURLAllowlist": .kept, "BrowserAllowLocalhost": .kept, "BrowserAllowLocalFiles": .kept,
@@ -47,25 +45,11 @@ nonisolated extension ManagedPreferences {
     /// These values with the forced classic ones added. `lookup` answers a key's value in
     /// ``legacyDomain`` and whether it is forced: that is the app's own domain, so any other value
     /// could be the person's.
-    func addingClassic(
-        _ lookup: (String) -> (value: JSONValue, forced: Bool)?,
-        rust: (String, JSONValue) throws -> JSONValue = SettingsRust.call
-    ) -> ManagedPreferences {
+    func addingClassic(_ lookup: (String) -> (value: JSONValue, forced: Bool)?) -> ManagedPreferences {
         var classic: [String: JSONValue] = [:]
         for key in Self.classicKeys.keys {
             if let found = lookup(key), found.forced { classic[key] = found.value }
         }
-        guard !classic.isEmpty else { return self }
-        let request: JSONValue = ["forced": .object(forced), "classic": .object(classic)]
-        guard case .object(let merged)? = (try? rust("managed.classic", request))?["forced"] else {
-            _ = Self.logWithoutRust
-            return withoutRust(classic)
-        }
-        return ManagedPreferences(forced: merged, recommended: recommended)
-    }
-
-    /// An administrator's lock never goes away because an answer failed: the same locks, set here.
-    private func withoutRust(_ classic: [String: JSONValue]) -> ManagedPreferences {
         var result = self
         for (key, value) in classic.sorted(by: { $0.key < $1.key }) {
             let isOn = Self.classicSwitch(value) == true
@@ -91,8 +75,4 @@ nonisolated extension ManagedPreferences {
         }
         return result
     }
-
-    /// One line per launch: the values are read again at every settings load.
-    private static let logWithoutRust: Void = Logger(subsystem: "com.cmuxterm.app.next", category: "settings")
-        .error("managed.classic gave no answer; the classic profile's locks are applied without it")
 }
