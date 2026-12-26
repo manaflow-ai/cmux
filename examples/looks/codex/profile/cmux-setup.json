@@ -77,10 +77,12 @@
     "sidebar.showSpaces": false,
     "sidebar.cards.tips": false,
     "appearance.statusIndicator.style": "arc",
-    "sidebar.controlsOnHover": true,
-    // Account switching (parity table, account_switching): the reference app has one Personal row at the foot.
-    // cmux drew that row mid-sidebar and a second avatar button at the foot, so the avatar goes.
-    "sidebar.showProfileControl": false,
+    // Account switching (parity table, account_switching): the reference app keeps its account at the sidebar's
+    // foot, always in view, and it opens the account menu. r31 (nightly 4796743800701) drew no account control at
+    // all with the avatar off, so the foot avatar comes back (the mid-sidebar row it once doubled was cmux's top
+    // section, hidden below) and stays in view instead of fading in on hover.
+    "sidebar.controlsOnHover": false,
+    "sidebar.showProfileControl": true,
     "sidebar.groupHeader.memberCount": false,
     "sidebar.groupHeader.unreadCount": false,
     "sidebar.workspaceRow.icon": false,
@@ -102,6 +104,17 @@
     // chat with no folder sits at the end of the list with no "No Folder" header. The priority view is not
     // turned on: the Chats section's Active work lists the chats that are working or waiting on you.
     "sidebar.sections.hidden": ["sec_top"],
+    // The reference app heads its sidebar with New thread and Automations rows (r31 parity, sidebar); its Skills
+    // row has no cmux action yet, so it is left out.
+    "sidebar.nav": [
+      "palette.newAgentChat | New thread | square.and.pencil",
+      "automations.show | Automations | clock"
+    ],
+    // One thread list, as the reference app draws it: the Chats app in customize/ draws the whole workspace list
+    // (cmux.sidebar/1) in place of the built-in one, so the same chats no longer show twice (r31: three chats
+    // over a "Chats" header, then the same chats again under Projects). The built-in list comes back whenever
+    // the app is not running.
+    "sidebar.workspaceListApp": "local/customize",
     "sidebar.sectionLook": "lines",
     "sidebar.folderlessUngrouped": true,
     // The Personal row at the sidebar's foot opens the account menu, as the Codex app's: who is signed in, the
