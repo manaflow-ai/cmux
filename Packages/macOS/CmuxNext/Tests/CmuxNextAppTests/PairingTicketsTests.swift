@@ -122,6 +122,23 @@ import Testing
         #expect(fake.cleared == 1, "once")
     }
 
+    /// Only the copied line goes, never what the person copied after it.
+    @Test func clearingTakesOnlyTheCopiedLine() {
+        var count = 0, text: String?, marks: [String] = []
+        let line = CopiedPairingLine(write: { count += 1; text = $0; marks = $1; return count }, changeCount: { count },
+                                     empty: { count += 1; text = nil })
+        line.copy("ticket line")
+        #expect(text == "ticket line")
+        #expect(marks.contains("org.nspasteboard.ConcealedType"), "screen sharing and clipboard managers skip it")
+        line.clear()
+        #expect(text == nil)
+        line.copy("ticket line")
+        count += 1
+        text = "something else"
+        line.clear()
+        #expect(text == "something else")
+    }
+
     @Test func aFailureIsShownAndCopiesNothing() async throws {
         let fake = Fake()
         fake.makes = false

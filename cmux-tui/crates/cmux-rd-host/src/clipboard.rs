@@ -76,6 +76,9 @@ pub trait Pasteboard {
     }
 }
 
+/// nspasteboard.org's mark of a copy that is a secret: password managers and cmux's own tickets set it.
+pub const CONCEALED: &str = "org.nspasteboard.ConcealedType";
+
 /// Whether this host offers `clipboard.text`: only when the app that approved the session
 /// asked for it (`serve`'s setup `"clipboard": true`, which the app and `linux-host` send for
 /// every session that holds control: Leo, 2026-11-29, "the clipboard was not shared to the
@@ -260,7 +263,12 @@ impl ClipboardChannel {
         }
     }
 
+    /// Offers the clipboard's copy, but never one its app marked concealed: a password or a pairing
+    /// ticket stays on this machine. Such a copy is not read, now or later.
     fn offer_current(&mut self) {
+        if self.board.concealed() {
+            return;
+        }
         if self.sync.media() {
             match self.board.read_media(MAX_CLIPBOARD_MEDIA) {
                 MediaRead::Item(item) => {

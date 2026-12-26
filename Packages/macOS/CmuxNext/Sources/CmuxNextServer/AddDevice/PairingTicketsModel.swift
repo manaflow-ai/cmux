@@ -1,6 +1,7 @@
 public import Foundation
 public import Observation
 import CmuxNextCompat
+import CmuxNextWakeups
 
 /// What ``PairingTicketsModel`` asks of the app: this Mac's acpmux over a line proven as the person, and
 /// the pasteboard.
@@ -33,7 +34,7 @@ public struct PairingTicketsServices {
     /// did not answer). acpmux itself takes a new ticket only from the person where the app runs. `revoked`
     /// runs after a revoke acpmux took: the device list shows paired computers too.
     public init(call: @escaping @MainActor (_ method: String, _ params: [String: Any]) async -> [String: Any]?,
-                copyConcealed: @escaping @MainActor (String) -> Void, revoked: @escaping @MainActor () async -> Void) {
+                copyConcealed: @escaping @MainActor (String) -> Void, clearCopied: @escaping @MainActor () -> Void, revoked: @escaping @MainActor () async -> Void) {
         self.init(
             list: { await call("_acpmux/pair_list", [:]).flatMap(PairingRecords.init) },
             make: { await call("_acpmux/pair_ticket_new", ["role": "client", "ttlSeconds": $0]).flatMap(PairingTicketMade.init) },
@@ -42,7 +43,7 @@ public struct PairingTicketsServices {
                 await revoked()
                 return true
             },
-            copyConcealed: copyConcealed)
+            copyConcealed: copyConcealed, clearCopied: clearCopied)
     }
 }
 
@@ -56,21 +57,47 @@ public struct PairingTicketsServices {
 public final class PairingTicketsModel {
     /// How long a ticket made here works.
     public nonisolated static let lifetime = 15 * 60
+    /// How often the list is read while a copied ticket works, to see its use (acpmux sends no event for it).
+    nonisolated static let checkEvery = 15
 
     @ObservationIgnored private let services: PairingTicketsServices
     private var records: PairingRecords?
     /// The last ticket made here: its id, its end and the port to forward, never its secret.
     private var made: (id: String, expires: Date, port: Int?)?
+    /// The ticket whose line this model copied and has not cleared yet, and its end.
+    private var copied: (id: String, expires: Date)?
+    /// The next look at the copied ticket; it runs only while there is one.
+    @ObservationIgnored private let check: DemandTimer
     private var lastError: String?
     /// A ticket is being made: a second click makes no second one.
     private var making = false
 
-    public init(services: PairingTicketsServices) {
+    public init(services: PairingTicketsServices, clock: any Clock<Duration> = ContinuousClock()) {
         self.services = services
+        check = DemandTimer(owner: "devices.pairing-ticket-copied", clock: clock)
     }
 
     public func refresh() async {
-        if let read = await services.list() { records = read }
+        let before = copied?.id
+        let read = await services.list()
+        if let read { records = read }
+        // A list asked for before the ticket was made does not have it yet: it says nothing.
+        clearEndedCopy(copied?.id == before ? read : nil)
+    }
+
+    /// The copied line is a secret only while its ticket works: when the ticket is over, or `read` (nil: the
+    /// list was not read) no longer has it open, the line leaves the pasteboard. Else it looks again soon.
+    private func clearEndedCopy(_ read: PairingRecords?) {
+        guard let copied else { return }
+        let left = copied.expires.timeIntervalSince(services.now())
+        guard left > 0, read.map({ $0.tickets.contains { $0.id == copied.id } }) ?? true else { return clearCopy() }
+        check.schedule(after: .seconds(min(left, Double(Self.checkEvery)))) { @MainActor [weak self] in await self?.refresh() }
+    }
+
+    private func clearCopy() {
+        copied = nil
+        check.cancel()
+        services.clearCopied()
     }
 
     /// Makes one ticket and copies its join line. The caller proved the person's own click. Returns the
@@ -86,6 +113,7 @@ public final class PairingTicketsModel {
         }
         services.copyConcealed(ticket.joinLine)
         made = (ticket.id, ticket.expires, ticket.forwardedPort)
+        copied = (ticket.id, ticket.expires)
         lastError = nil
         // Listed at once, so a failed read after it neither hides the ticket nor its notice.
         records = PairingRecords(tickets: (records?.tickets ?? []) + [.init(id: ticket.id, role: "client", label: nil, expires: ticket.expires)],
@@ -96,7 +124,9 @@ public final class PairingTicketsModel {
 
     /// Ends a ticket, or a computer's credential with its open connections. It only narrows, so any click may.
     public func revoke(_ id: String) async -> String? {
-        lastError = await services.revoke(id) ? nil : PairingTicketsStrings.revokeFailed
+        let revoked = await services.revoke(id)
+        lastError = revoked ? nil : PairingTicketsStrings.revokeFailed
+        if revoked, copied?.id == id { clearCopy() }
         await refresh()
         return lastError
     }

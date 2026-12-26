@@ -79,11 +79,11 @@ extension DeviceDirectory {
 
 extension PairingTicketsModel {
     static func app(_ services: AppServices) -> PairingTicketsModel {
-        let session = AcpmuxPersonSession()
+        let session = AcpmuxPersonSession(), line = CopiedPairingLine()
         return PairingTicketsModel(services: PairingTicketsServices(call: { [weak services] method, params in
             guard let environment = services.flatMap(QuitAgents.environment) else { return nil }
             return await session.call(environment, method: method, params: params, enrolling: true)
-        }, copyConcealed: { [weak services] line in if let services { AddDeviceServices.app(services).copyConcealed(line) } }, revoked: { [weak services] in await services?.devices.refresh() }))
+        }, copyConcealed: { line.copy($0) }, clearCopied: { line.clear() }, revoked: { [weak services] in await services?.devices.refresh() }))
     }
 }
 
