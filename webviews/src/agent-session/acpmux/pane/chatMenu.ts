@@ -4,6 +4,8 @@ import type { HarnessTarget } from "../cmuxCommands";
 import type { SaveDocument } from "../conversation/ArtifactPanel";
 import { copyText } from "../conversation/clipboard";
 import { switchForks } from "../conversation/messageMenu";
+import { cloudMachineMenu, cloudMachineRows, type StopWaiter, type chatCloudMachine } from "../cloudMachineMenu";
+import { cloudMachinesHost, readUntilMoved } from "../cloudMachines";
 import type { TurnActions } from "../conversation/turnActions";
 import type { AcpmuxDirectClient } from "../direct";
 import type { HandoffStrings } from "../handoff/strings";
@@ -44,7 +46,7 @@ export type ChatMenuDeps = {
   paneView?: string | null;
   accessGrants?: unknown;
   avatar?: unknown;
-  chatMachine?: unknown;
+  chatMachine?: ReturnType<typeof chatCloudMachine>;
   checkpointLabels?: unknown;
   checkpoints?: unknown;
   inspectorOpener?: unknown;
@@ -54,7 +56,7 @@ export type ChatMenuDeps = {
   moves?: unknown;
   newBrowser?: unknown;
   newTerminal?: unknown;
-  notices?: unknown;
+  notices?: { transient(text: string): void };
   offloadChat?: unknown;
   onOtherMachine?: unknown;
   openBackgroundPanel?: unknown;
@@ -64,7 +66,7 @@ export type ChatMenuDeps = {
   setReplaying?: unknown;
   setSteering?: unknown;
   sideChat?: unknown;
-  stopWaiter?: unknown;
+  stopWaiter?: StopWaiter;
   summary?: AcpmuxSnapshot["summary"];
   toggleInspector?: unknown;
 };
@@ -77,12 +79,14 @@ export function chatMenuHasRows(quick: boolean, sessionId: string | undefined): 
 }
 
 /// The header's "..." menu for the pane's chat (AcpmuxPane's `chatMenu`): conversation-level
-/// actions only (at most 8 rows in 3 groups). Tab chrome, machine lifecycle, header buttons, and
-/// developer/debug tools live in their own surfaces and ⌘K.
+/// actions only (at most 10 rows in 3 groups). Tab chrome, header buttons, and developer/debug tools
+/// live in their own surfaces and ⌘K. The chat's Cloud machine is one row, only on a Cloud chat: no other
+/// surface pauses or deletes a new machine, and until it is deleted its disk costs money.
 export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
   const {
     archive,
     canContinue,
+    chatMachine,
     directClient,
     forkable,
     handoffLabels,
@@ -90,12 +94,14 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
     ignoreFailure,
     lastForkSeq,
     markUnread,
+    notices,
     quick,
     requestDelete,
     saveDocumentNatively,
     setDisplayAnchor,
     setShareOpen,
     snapshot,
+    stopWaiter,
     t,
     turnActions,
   } = deps;
@@ -169,12 +175,53 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
     row ? guardedChatMenu([row], sameChat).filter((item) => item !== "separator") : [];
   const remove = sessionId ? guarded(deleteChatRow(requestDelete, t)) : [];
 
+  // The chat's Cloud machine (cloudMachineMenu.ts): the same calls as the composer's machine list. A menu kept
+  // open across a chat switch runs none of them.
+  const machine =
+    chatMachine && stopWaiter
+      ? cloudMachineMenu(
+          cloudMachineRows(
+            chatMachine,
+            snapshot.isWorking,
+            t,
+            (method, params) =>
+              method.startsWith("cloudMachine.") ? cloudMachinesHost(method, params) : callNative(method, params),
+            (picked) => void readUntilMoved(picked),
+            () => {
+              const now = directClient.current;
+              return { session: now?.shownSession()?.sessionId, running: now?.turnRunning() ?? false };
+            },
+            (session) =>
+              stopWaiter.wait(() => {
+                const now = directClient.current;
+                return now !== undefined && now.shownSession()?.sessionId === session && now.turnRunning();
+              }),
+            snapshot.sessionId,
+            undefined,
+            sameChat,
+            (method, { name }) =>
+              notices?.transient(
+                t(
+                  method === "cloudMachine.delete"
+                    ? "chatMenu.machineDeleteFailed"
+                    : method === "cloudMachine.pause"
+                      ? "chatMenu.machinePauseFailed"
+                      : "chatMenu.machineResumeFailed",
+                  { name },
+                ),
+              ),
+          ),
+          t,
+        )
+      : [];
+
   // Quick Chat's panel is not a tab: only the chat's own actions (no Share, Mark as Unread, or Archive).
   if (quick) return menuGroups([...fork, ...continueIn], [...(copy ? [copy] : []), transcriptView], remove);
 
   return menuGroups(
     [...fork, ...continueIn],
     [...(share ? [share] : []), ...(copy ? [copy] : []), transcriptView],
+    machine,
     [...(markUnread ? [markUnread] : []), ...(archive ? [archive] : []), ...remove],
   );
 }

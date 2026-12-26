@@ -14,7 +14,7 @@
 // own confirmation and deletes it only on the person's answer. A paused machine's rows start with
 // what pausing means: opening the chat resumes it, and, when the server says so (`evictAt`), the
 // date it is deleted unless it resumes, drawn as a warning within its last EVICT_WARN_MS.
-import type { ChatMenuItem } from "./header/chatHeaderToolsModel";
+import type { ChatMenuChild, ChatMenuItem } from "./header/chatHeaderToolsModel";
 import type { CloudMachine } from "./cloudMachines";
 import { currentLanguage, type Translate } from "./i18n";
 import { intl } from "../../ui/intl";
@@ -104,6 +104,9 @@ export function cloudMachineRows(
   /// Whether the pane still shows the chat the menu was drawn for: a row picked from a menu kept
   /// open across a chat switch runs nothing, so Delete never lands on another chat's machine.
   current: () => boolean = () => true,
+  /// Pause, Resume or Delete was refused, or never answered: the person must hear it, since a machine they
+  /// believe paused or deleted goes on costing money.
+  failed: (method: string, machine: CloudMachine) => void = () => {},
 ): ChatMenuItem[] {
   if (!machine) return [];
   const run = (method: string) => () =>
@@ -115,7 +118,10 @@ export function cloudMachineRows(
         if (method === "cloudMachine.pause" && running) {
           await call("chat.cancel");
           // A paused machine would freeze a turn that has not stopped yet: no pause then.
-          if (!(await stopped(session))) return;
+          if (!(await stopped(session))) {
+            failed(method, machine);
+            return;
+          }
         }
         // The pane moved to another chat meanwhile (this pick was for the one it left), or a
         // turn started again in it: no pause freezes it.
@@ -127,7 +133,8 @@ export function cloudMachineRows(
         if (!current()) return;
         await call(method, { id: machine.id });
       } catch {
-        // The app refused (no gesture, the machine moved on): the list read shows its stage.
+        // The app or Cloud refused; the list read below shows the machine's stage.
+        failed(method, machine);
       } finally {
         after(machine);
       }
@@ -164,6 +171,24 @@ export function cloudMachineRows(
     ];
   }
   return [];
+}
+
+/// The rows above as one row of the chat menu, which holds at most ten: a submenu, its info rows disabled.
+export function cloudMachineMenu(rows: ChatMenuItem[], t: Translate): ChatMenuItem[] {
+  const children = rows.flatMap((row): ChatMenuChild[] =>
+    row === "separator"
+      ? []
+      : [
+          {
+            key: row.key,
+            label: row.label,
+            disabled: row.disabled,
+            separatorBefore: row.key === "deleteMachine",
+            onSelect: () => row.onSelect?.(),
+          },
+        ],
+  );
+  return children.length > 0 ? [{ key: "cloudMachine", label: t("machineCard.label"), icon: "cloud", children }] : [];
 }
 
 /// What a paused machine's pause means, as rows no click runs: opening the chat resumes it, and the

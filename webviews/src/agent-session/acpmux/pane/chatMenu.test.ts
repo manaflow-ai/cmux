@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { setLinkScheme } from "../links";
+import { createStopWaiter } from "../cloudMachineMenu";
+import { routeCloudMachines } from "../cloudMachines";
 import type { AcpmuxSnapshot } from "../model";
 import { chatMenuItems, type ChatMenuDeps } from "./chatMenu";
 
@@ -123,5 +125,37 @@ describe("chatMenuItems bloat guardrail", () => {
     ]) {
       expect(keys).not.toContain(forbidden);
     }
+  });
+
+  test("a Cloud chat gets one Cloud machine row; Pause and Delete are in it, and a refusal is said", async () => {
+    const said: string[] = [];
+    const asked: string[] = [];
+    routeCloudMachines(async (method) => {
+      asked.push(method);
+      if (method === "cloudMachine.pause") throw new Error("refused");
+      return { machines: [] };
+    });
+    const client = {
+      selectedSession: "sess-1",
+      shownSession: () => ({ sessionId: "sess-1" }),
+      turnRunning: () => false,
+    };
+    const items = chatMenuItems(
+      buildDeps({
+        chatMachine: { id: "m_1", name: "dev", stage: "ready" } as ChatMenuDeps["chatMachine"],
+        directClient: { current: client as unknown as ChatMenuDeps["directClient"]["current"] },
+        notices: { transient: (text) => said.push(text) },
+        stopWaiter: createStopWaiter(),
+      }),
+    );
+    const rows = items.filter((item) => item !== "separator");
+    expect(rows.length).toBeLessThanOrEqual(10);
+    const children = rows.find((row) => row.key === "cloudMachine")?.children ?? [];
+    expect(children.map((child) => child.key)).toEqual(["pauseMachine", "deleteMachine"]);
+    children[0]!.onSelect();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked[0]).toBe("cloudMachine.pause");
+    expect(said).toEqual(["chatMenu.machinePauseFailed"]);
+    routeCloudMachines(undefined);
   });
 });
