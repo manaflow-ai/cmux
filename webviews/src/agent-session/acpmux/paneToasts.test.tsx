@@ -128,7 +128,7 @@ test("a sender that named itself is looked up without acpmux's unauthenticated l
 // the pane, so the style picked in the Toast Playground covers them too; the page's own stack draws
 // them only without a host (the browser dev page) or when the host refuses.
 test("with a native host, feedback and failures are native toasts and the page draws none", async () => {
-  const posted: Array<{ message: string; tone: string; group: string }> = [];
+  const posted: Array<{ message: string; tone: string; group: string; always?: true }> = [];
   const toasts = createNoticeQueue();
   const notices = paneNotices({
     transcript: () => undefined,
@@ -140,10 +140,12 @@ test("with a native host, feedback and failures are native toasts and the page d
   });
   notices.transient("Copied the link", "copy");
   notices.failed("Could not open the chat");
+  notices.always("Could not move this chat");
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(posted).toEqual([
     { message: "Copied the link", tone: "neutral", group: "copy" },
     { message: "Could not open the chat", tone: "error", group: "feedback" },
+    { message: "Could not move this chat", tone: "neutral", group: "feedback", always: true },
   ]);
   expect(toasts.snapshot()).toEqual([]);
 });
