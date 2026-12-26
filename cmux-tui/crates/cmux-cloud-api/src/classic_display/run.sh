@@ -33,4 +33,4 @@ for attempt in $(seq 1 100); do
   sleep 0.1
 done
 [ "$service_ready" = 1 ] || exit 1
-"$path" create --request-id @REQUEST@
+"$path" @ACTION@

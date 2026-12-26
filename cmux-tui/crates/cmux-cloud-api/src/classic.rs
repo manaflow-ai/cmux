@@ -29,6 +29,8 @@
 //!   (`args.setting`: `latest` or `image`). Answers `{}`.
 //! - `open_port`: `POST /api/vm/{id}/open-port` (150 s) with `{port}`. Answers `{url, openUrl}`; the
 //!   answer's token is never passed on.
+//! - `displays`: `POST /api/vm/{id}/exec` (75 s) with classic's own display helper. Answers
+//!   `{displays}`, their numbers.
 //! - `new_display`: `POST /api/vm/{id}/exec` (75 s) with classic's own display helper
 //!   ([`super::classic_display`]), keyed by `args.request_id` (a UUID): a repeat of one press answers
 //!   the display the first made. Answers `{created, displays}`, their numbers.
@@ -176,11 +178,17 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
             let field = |name: &str| answer.get(name).cloned().unwrap_or(Value::Null);
             Ok(json!({ "url": field("url"), "openUrl": field("openUrl") }))
         }
-        "new_display" => {
-            let command = classic_display::command(text(args, "request_id")?)?;
+        verb @ ("displays" | "new_display") => {
+            let creates = verb == "new_display";
+            let command = if creates {
+                classic_display::create(text(args, "request_id")?)?
+            } else {
+                classic_display::list()
+            };
             let body = json!({ "command": command, "timeoutMs": 65_000 });
             let segments = ["api", "vm", vm_id(args)?, "exec"];
-            classic_display::made(&send(http, Method::POST, &segments, Some(body), 75).await?)
+            let answer = send(http, Method::POST, &segments, Some(body), 75).await?;
+            if creates { classic_display::made(&answer) } else { classic_display::listed(&answer) }
         }
         other => Err(Failure::Transport(format!("classic.vm has no verb {other:?}"))),
     }

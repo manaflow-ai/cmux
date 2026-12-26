@@ -380,3 +380,21 @@ fn a_display_that_did_not_start_is_a_refusal_and_only_a_uuid_names_a_press() {
     assert!(classic_call(&origin, Auth::Stack, args).is_err());
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// The list is the helper's own: its spare desktop is running but is nobody's display yet.
+#[test]
+fn a_machines_displays_are_the_ones_its_helper_lists() {
+    let (origin, seen) = fake(|_| {
+        ok(
+            r#"{"exitCode":0,"stderr":"","stdout":"{\"version\":1,\"canCreate\":true,\"displays\":[{\"id\":\"display:1\"},{\"id\":\"display:2\"}]}\n"}"#,
+        )
+    });
+    let args = json!({ "verb": "displays", "id": VM });
+    let answer = classic_call(&origin, Auth::Stack, args.clone()).unwrap();
+    assert_eq!(answer, json!({ "displays": [1, 2] }));
+    let command = seen.lock().unwrap()[0].json()["command"].as_str().unwrap().to_owned();
+    assert!(command.trim_end_matches('\'').trim_end().ends_with("\"$path\" list"), "{command}");
+    // An image without a desktop has no helper to answer.
+    let (origin, _) = fake(|_| ok(r#"{"exitCode":1,"stderr":"","stdout":""}"#));
+    assert!(classic_call(&origin, Auth::Stack, args).is_err());
+}
