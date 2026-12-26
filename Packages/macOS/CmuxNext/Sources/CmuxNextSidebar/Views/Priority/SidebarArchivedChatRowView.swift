@@ -106,7 +106,7 @@ final class SidebarArchivedChatRowView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = superview.map { convert(point, from: $0) } ?? point
         guard bounds.contains(local) else { return nil }
-        if !restore.isHidden, restore.frame.contains(local) { return restore.hitTest(convert(local, to: restore)) ?? restore }
+        if !restore.isHidden, restore.frame.contains(local) { return restore.hitTest(local) ?? restore }
         return self
     }
 

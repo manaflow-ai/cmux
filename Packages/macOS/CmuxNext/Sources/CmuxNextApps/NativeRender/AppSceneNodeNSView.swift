@@ -86,6 +86,7 @@ class AppSceneNodeNSView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
     nonisolated override var wantsUpdateLayer: Bool { true }
+    override func makeBackingLayer() -> CALayer { AppSceneNodeLayer() }
 
     /// Applies a new value of the node; subclasses call super first, then draw their own props.
     func configure(_ node: AppSceneNode) {
@@ -237,29 +238,50 @@ class AppSceneNodeNSView: NSView {
         reassertTransform()
     }
 
-    /// A node on its way out (its exit transition) takes no clicks: the scene removed it.
+    /// A node on its way out (its exit transition) takes no clicks: the scene removed it. `point` is in the parent's
+    /// coordinates, as AppKit gives it and as each child is asked below.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard exitHost == nil else { return nil }
-
-        // AppKit's default hit testing follows NSView frames. Scene motion is a transform on the
-        // backing layer, so a moved or scaled child can be drawn outside that frame. Walk children
-        // ourselves and convert through their layers; CALayer conversion applies the node's current
-        // model/presentation transform before the child's local bounds are tested.
-        let host = childHost
-        let hostPoint = host === self ? point : host.convert(point, from: self)
-        for child in host.subviews.reversed().compactMap({ $0 as? AppSceneNodeNSView }) {
-            let childPoint: NSPoint
-            if let childLayer = child.layer, let hostLayer = host.layer {
-                childPoint = childLayer.convert(hostPoint, from: hostLayer)
-            } else {
-                childPoint = child.convert(hostPoint, from: host)
+        guard exitHost == nil, !isHidden else { return nil }
+        let local = superview.map { convert(point, from: $0) } ?? point
+        // AppKit follows frames, and scene motion is a transform on the layer: a moved or scaled child is drawn
+        // outside its frame. So the children are asked here first, each where its own transform puts the point.
+        if clipView == nil || bounds.contains(local) {
+            let host = childHost, inHost = host.convert(local, from: self)
+            for child in host.subviews.reversed().compactMap({ $0 as? AppSceneNodeNSView }) {
+                if let hit = child.hitDrawn(inHost, in: host) { return hit }
             }
-            if let hit = child.hitTest(childPoint) { return hit }
         }
+        // AppKit asks the children again, by frame: one that is drawn elsewhere has no click there.
+        guard let hit = super.hitTest(point) else { return nil }
+        return sequence(first: hit, next: \.superview).first { $0 is AppSceneNodeNSView } === self ? hit : self
+    }
 
-        // Keep the existing behavior for this node (including context menus), but only after
-        // transformed descendants had a chance to receive the event.
-        return super.hitTest(point)
+    /// What a click at `point` of the parent `host` hits, this node taken where it is drawn.
+    func hitDrawn(_ point: NSPoint, in host: NSView) -> NSView? { framePoint(point, in: host).flatMap { hitTest($0) } }
+
+    /// Whether the pointer of `event` is over this node as it is drawn, itself or a node around it moved.
+    private func isUnder(_ event: NSEvent) -> Bool { drawnPoint(event.locationInWindow).map(bounds.contains) ?? false }
+
+    /// The window's `point` in this node's coordinates, by what is drawn there.
+    private func drawnPoint(_ point: NSPoint) -> NSPoint? {
+        guard let host = superview else { return nil }
+        var inHost = host.convert(point, from: nil)
+        if let outer = sequence(first: host, next: \.superview).lazy.compactMap({ $0 as? AppSceneNodeNSView }).first {
+            guard let inOuter = outer.drawnPoint(point) else { return nil }
+            inHost = host.convert(inOuter, from: outer)
+        }
+        return framePoint(inHost, in: host).map { convert($0, from: host) }
+    }
+
+    /// `point` of the parent `host` with this node's scale, rotation and offset taken out: where its frame has it, nil at
+    /// scale 0. From the values laid out last, not from the layer, whose geometry AppKit sets in its own time.
+    private func framePoint(_ point: NSPoint, in host: NSView) -> NSPoint? {
+        guard let parts = appliedTransform, parts != SceneTransformParts(scale: 1, degrees: 0, offset: .zero) else { return point }
+        guard parts.scale > 0 else { return nil }
+        let down: CGFloat = host.isFlipped ? 1 : -1, turn = parts.degrees * .pi / 180
+        let x = (point.x - frame.midX - parts.offset.x) / parts.scale
+        let y = ((point.y - frame.midY) * down - parts.offset.y) / parts.scale
+        return NSPoint(x: frame.midX + x * cos(turn) + y * sin(turn), y: frame.midY + (y * cos(turn) - x * sin(turn)) * down)
     }
 
     override func layout() {
@@ -307,7 +329,7 @@ class AppSceneNodeNSView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard isTappable else { return super.mouseDragged(with: event) }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        let inside = isUnder(event)
         if inside != isPressed {
             isPressed = inside
             pressChanged(inside)
@@ -316,7 +338,7 @@ class AppSceneNodeNSView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard isTappable else { return super.mouseUp(with: event) }
-        let fire = isPressed && bounds.contains(convert(event.locationInWindow, from: nil))
+        let fire = isPressed && isUnder(event)
         isPressed = false
         pressChanged(false)
         if fire { send("tap") }
