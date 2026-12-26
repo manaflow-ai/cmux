@@ -131,6 +131,8 @@ type TermOpen = Extract<ToMachine, { op: "term.open" }>;
 // `closing`: hung up, not gone yet. `again`: asked for once more meanwhile, so a new shell follows the old one.
 type TermEntry = {
   proc?: ReturnType<typeof Bun.spawn>;
+  /** The name of the last ask for it (`term.open`). */
+  as?: string;
   closing?: boolean;
   again?: TermOpen;
   pendingInput?: Uint8Array[];
@@ -161,7 +163,7 @@ function meetTyper(t: TermEntry, m: TermOpen) {
   if (m.typed) send({ op: "term.typed", termId: m.termId, w: m.typed.w, at: t.typed.open(m.typed) });
 }
 function openTerm(m: TermOpen) {
-  const t: TermEntry = { pendingInput: [], typed: new TypedOnce(), out: new Ring(TERM_KEEP), shell: crypto.randomUUID().slice(0, 8) };
+  const t: TermEntry = { as: m.as, pendingInput: [], typed: new TypedOnce(), out: new Ring(TERM_KEEP), shell: crypto.randomUUID().slice(0, 8) };
   endedTerms.delete(m.termId);
   terms.set(m.termId, t);
   meetTyper(t, m);
@@ -171,7 +173,7 @@ function openTerm(m: TermOpen) {
     if (t.closing) {
       terms.delete(m.termId);
       if (t.again) return openTerm(t.again);
-      return send({ op: "term.exit", termId: m.termId, code: 0 });
+      return send({ op: "term.exit", termId: m.termId, code: 0, as: t.as });
     }
     const shell = process.env.SHELL ?? "/bin/sh";
     const size = t.pendingResize ?? { cols: m.cols, rows: m.rows };
@@ -197,7 +199,7 @@ function openTerm(m: TermOpen) {
       terms.delete(m.termId);
       // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
       if (t.again) return openTerm(t.again);
-      t.ended = { code, sent: send({ op: "term.exit", termId: m.termId, code }) };
+      t.ended = { code, sent: send({ op: "term.exit", termId: m.termId, code, as: t.as }) };
       endedTerms.set(m.termId, t);
       if (endedTerms.size > ENDED_MAX) endedTerms.delete(endedTerms.keys().next().value!);
     });
@@ -228,7 +230,7 @@ function sendTermAgain(termId: string, [shell, has]: TermSeq, again?: true) {
     ws.send(JSON.stringify({ op: "term.data", termId, data: Buffer.from(d).toString("base64"), seq: [t.shell, at], ...(again ? { again } : {}) } satisfies FromMachine));
     at = to;
   }
-  if (t.ended?.sent) ws.send(JSON.stringify({ op: "term.exit", termId, code: t.ended.code } satisfies FromMachine));
+  if (t.ended?.sent) ws.send(JSON.stringify({ op: "term.exit", termId, code: t.ended.code, as: t.as } satisfies FromMachine));
 }
 
 let ws: WebSocket | null = null;
@@ -794,7 +796,10 @@ async function handle(m: ToMachine) {
       // whose socket closed asks for its terminal again): one shell.
       const had = terms.get(m.termId);
       if (had?.closing) had.again = m;
-      else if (had) meetTyper(had, m);
+      else if (had) {
+        had.as = m.as ?? had.as;
+        meetTyper(had, m);
+      }
       if (!had) openTerm(m);
       return;
     }

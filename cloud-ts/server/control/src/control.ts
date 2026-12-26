@@ -85,6 +85,9 @@ type TermOwner = {
   waits?: TermWait;
 };
 
+/** Closed terminals whose exit may still come: a shell asked for again meanwhile sends none, and its name stays. */
+const TERMS_CLOSED_MAX = 200;
+
 const unmet = () => {
   let said!: () => void;
   const first = new Promise<void>((res) => (said = res));
@@ -347,6 +350,8 @@ export class Control {
   /** Machines a new thread's start is waiting for: their wake is that start's (`marks.path`), not a resume sample. */
   private placing = new Set<string>();
   private termOwners = new Map<string, TermOwner>();
+  /** The asks (`term.open`'s `as`) whose terminal was closed since: their exit is news to nobody, whoever has the id by then. */
+  private termsClosed = new Set<string>();
   private holdSweep: (() => void) | null = null;
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
@@ -1525,6 +1530,7 @@ export class Control {
       }
       case "term.data":
       case "term.exit": {
+        if (msg.op === "term.exit" && msg.as && this.termsClosed.delete(msg.as)) return;
         const owner = this.termOwners.get(msg.termId);
         const nothingHeard = !!owner?.open;
         if (owner?.open) owner.open = undefined;
@@ -2602,7 +2608,7 @@ export class Control {
   private termAsk(machineId: string, a: TermAsk & { termId: string; typed?: TypedFrom }): ToMachine {
     const t = a.threadId ? this.threads.get(a.threadId) : undefined;
     const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-    return { op: "term.open", termId: a.termId, cols: a.cols, rows: a.rows, ...place, ...(a.typed ? { typed: { ...a.typed } } : {}) };
+    return { op: "term.open", termId: a.termId, as: newId("ask"), cols: a.cols, rows: a.rows, ...place, ...(a.typed ? { typed: { ...a.typed } } : {}) };
   }
   /**
    * Keys for a terminal. A machine its provider paused under an open terminal (`pausesIdle`) holds a link that
@@ -2650,6 +2656,10 @@ export class Control {
     if (!o) return;
     this.termForget(termId, o);
     if (o.waits?.exited) return;
+    if (o.reopen?.op === "term.open" && o.reopen.as) {
+      this.termsClosed.add(o.reopen.as);
+      if (this.termsClosed.size > TERMS_CLOSED_MAX) this.termsClosed.delete(this.termsClosed.keys().next().value!);
+    }
     // While its machine is asked for, the link in hand may be a paused machine's: the close goes when it answers.
     if (o.queue) o.closed = true;
     else this.links.get(o.machineId)?.send({ op: "term.close", termId });
