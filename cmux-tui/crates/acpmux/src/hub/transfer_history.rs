@@ -374,6 +374,8 @@ impl Hub {
         &self,
         session: &Session,
     ) -> Result<(), RpcError> {
+        // Nor does the copy here of a chat that runs in Cloud move (`in_cloud.rs`).
+        self.refuse_in_cloud(session)?;
         match self.history_awaited(&session.id) {
             Some((after, _)) => Err(transfer_error(
                 "history_pending",

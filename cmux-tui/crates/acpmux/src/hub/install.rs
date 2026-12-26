@@ -282,7 +282,12 @@ impl Hub {
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_deref());
         // A chat that moved away stays frozen after a restart: prompts, queue, drafts and
         // policy changes refuse as while it moved (`queue::moving_error`).
-        let moving = meta.moved_to.as_ref().map(|_| transfer_out::MOVED_AWAY.to_owned());
+        let moving = match (&meta.moved_to, &meta.in_cloud) {
+            (Some(_), _) => Some(transfer_out::MOVED_AWAY.to_owned()),
+            // Nor does one that runs in Cloud (`in_cloud.rs`).
+            (None, Some(_)) => Some(in_cloud::IN_CLOUD.to_owned()),
+            (None, None) => None,
+        };
         // Its creator may have its starts wait on its harness (`SessionMeta::wait_start`).
         let wait_start = meta.wait_start;
         let parent_print = views::parent_print_of(&meta);
@@ -349,6 +354,7 @@ impl Hub {
             team_information: Default::default(),
             queue_moved: Notify::new(),
             moving: FastMutex::new(moving),
+            given_up_move: Default::default(),
             ownership_epoch: AtomicU64::new(0),
             ownership_epoch_valid: AtomicBool::new(true),
             transfer_authority: FastMutex::new(Some((0, false))),

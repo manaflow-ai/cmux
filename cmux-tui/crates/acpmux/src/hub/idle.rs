@@ -852,7 +852,7 @@ impl Hub {
         for session in self.sessions() {
             // A move to another machine not yet committed or aborted: its watch still settles
             // it, and the chat stays frozen here until it does (`transfer_watch.rs`).
-            if session.moving().is_some() && session.read_meta(|m| m.moved_to.clone()).is_none() {
+            if session.move_under_way() {
                 return Some("a move under way");
             }
             // A child being published or ended holds the lock: counted as running.
@@ -936,8 +936,8 @@ impl Hub {
         // A move off this machine not yet committed or aborted: the chat stays frozen here until
         // its watch settles it, so a pause now would strand it mid-move.
         // Auto's own freeze is no move: a chat another holder runs has no work here.
-        let moving = session.moving().is_some_and(|mark| mark != super::AUTO_AWAY)
-            && session.read_meta(|m| m.moved_to.clone()).is_none();
+        let moving = session.move_under_way()
+            && session.moving().is_some_and(|mark| mark != super::AUTO_AWAY);
         // A timer its agent set that has not fired: the machine must be up when it is due.
         let timer = self.pending_timer(session, now_ms);
         if !(turn || subagents > 0 || below || processes > 0 || moving || timer.is_some()) {
