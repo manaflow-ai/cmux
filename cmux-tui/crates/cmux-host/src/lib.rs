@@ -50,6 +50,7 @@ pub mod carrier_entry;
 #[cfg(feature = "daemon")]
 pub mod cli;
 pub mod cloud;
+pub mod commit_stamp;
 #[cfg(feature = "daemon")]
 pub mod config;
 #[cfg(feature = "daemon")]

@@ -20,7 +20,42 @@ const KEYWORD_ALONE = /^(?:fi|done|esac|then|else|do|\{|\}|\(|\))$/;
 const HEADER = /^(?:for|select|case)\s/;
 
 /// A heredoc's start in a step: `<<EOF`, `<<-'EOF'`, `<< "EOF"`, never a here-string (`<<<`).
-const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z_][\w.-]*))/;
+const HEREDOC_STICKY = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z_][\w.-]*))/y;
+
+const WS_CHAR_RE = /\s/;
+const PLAIN_LOOP_WORD_UNSAFE_RE = /[$`*?[]/;
+const DONE_PREFIX_RE = /^done(?:\s|$)/;
+const GROUP_BRACE_START_RE = /^\{\s/;
+const GROUP_BRACE_END_RE = /(?:^|[\s;])$/;
+
+function isWsCode(code: number, text: string, at: number): boolean {
+  if (code <= 32) return code === 32 || (code >= 9 && code <= 13);
+  if (code < 128) return false;
+  return WS_CHAR_RE.test(text[at]!);
+}
+
+/// Whether `code` can start any shell compound keyword, loop header, `done`, or group (`(`, `{`).
+function mayStartCompound(code: number): boolean {
+  switch (code) {
+    case 33: // !
+    case 40: // (
+    case 41: // )
+    case 99: // c (case)
+    case 100: // d (do, done)
+    case 101: // e (else, elif, esac)
+    case 102: // f (for, fi)
+    case 105: // i (if)
+    case 115: // s (select)
+    case 116: // t (then)
+    case 117: // u (until)
+    case 119: // w (while)
+    case 123: // {
+    case 125: // }
+      return true;
+    default:
+      return false;
+  }
+}
 
 /// The command's steps, in order, with heredoc bodies and comments left out (a heredoc's marker
 /// stays on its step). A subshell or `{ …; }` group is its own steps; `if`/`while`/`do` before a
@@ -40,31 +75,47 @@ const OTHER_LOOP = /^(?:while|until|select|for)\s/;
 /// `splitSteps`, with the loops each step runs inside (outermost first): `for f in a b; do cat
 /// "$f"; done` is the step `cat "$f"` inside the loop `f` over `a`, `b` (Leo, 2026-11-21, on a
 /// row that read "Read $f": "this is not a good enough tool call heading that we have derived").
-export function loopSteps(command: string, open: Loop[] = []): { steps: string[]; loops: Loop[][] } {
+export function loopSteps(command: string, open: Loop[] = [], bodies?: string[]): { steps: string[]; loops: Loop[][] } {
   const steps: string[] = [];
   const loops: Loop[][] = [];
-  const stack = [...open];
+  const stack = open.length > 0 ? [...open] : [];
   // Where each loop this call opened began in `steps`, innermost last.
   const starts: number[] = [];
-  for (const step of rawSteps(command)) {
-    let text = step.trim();
-    const header = FOR_HEADER.exec(text);
+  const raw = rawSteps(command, bodies);
+  for (let r = 0; r < raw.length; r += 1) {
+    let text = raw[r]!.trim();
+    if (!text) continue;
+    if (!mayStartCompound(text.charCodeAt(0))) {
+      steps.push(text);
+      loops.push(stack.length > 0 ? [...stack] : []);
+      continue;
+    }
+    const header = text.charCodeAt(0) === 102 /* f */ ? FOR_HEADER.exec(text) : null;
     if (!header && OTHER_LOOP.test(text)) {
       stack.push({});
       starts.push(steps.length);
     }
-    while (KEYWORD_PREFIX.test(text)) text = text.replace(KEYWORD_PREFIX, "").trim();
+    while (text.length > 0 && mayStartCompound(text.charCodeAt(0)) && KEYWORD_PREFIX.test(text)) {
+      text = text.replace(KEYWORD_PREFIX, "").trim();
+    }
     if (header) {
-      const words = shellWords(header[2]!).filter((word): word is Word => word !== "|");
-      const plain = words.every((word) => !/[$`*?[]/.test(word.raw));
-      stack.push({ name: header[1]!, values: plain ? words.map((word) => word.text) : undefined });
+      const rawWords = shellWords(header[2]!);
+      const values: string[] = [];
+      let plain = true;
+      for (let i = 0; i < rawWords.length; i += 1) {
+        const word = rawWords[i]!;
+        if (word === "|") continue;
+        if (plain && PLAIN_LOOP_WORD_UNSAFE_RE.test(word.raw)) plain = false;
+        if (plain) values.push(word.text);
+      }
+      stack.push({ name: header[1]!, values: plain ? values : undefined });
       starts.push(steps.length);
       continue;
     }
     // The loop ends at `done`. What follows it applies to every step inside: `done | sh` runs what
     // they printed and `done > out` writes it, so each step carries it on to the same checks a
     // pipeline or a write gets (`cat "$f" | sh` is no read); `done | head` only trims it.
-    if (/^done(?:\s|$)/.test(text)) {
+    if (text.charCodeAt(0) === 100 /* d */ && DONE_PREFIX_RE.test(text)) {
       if (stack.length > open.length) {
         stack.pop();
         const from = starts.pop() ?? steps.length;
@@ -77,11 +128,13 @@ export function loopSteps(command: string, open: Loop[] = []): { steps: string[]
     const group = groupBody(text);
     if (group !== undefined) {
       const inner = loopSteps(group, stack);
-      steps.push(...inner.steps);
-      loops.push(...inner.loops);
+      for (let i = 0; i < inner.steps.length; i += 1) {
+        steps.push(inner.steps[i]!);
+        loops.push(inner.loops[i]!);
+      }
     } else {
       steps.push(text);
-      loops.push([...stack]);
+      loops.push(stack.length > 0 ? [...stack] : []);
     }
   }
   return { steps, loops };
@@ -89,118 +142,212 @@ export function loopSteps(command: string, open: Loop[] = []): { steps: string[]
 
 /// `( … )` or `{ …; }` around a whole step: its inside.
 function groupBody(step: string): string | undefined {
-  if (step.startsWith("(") && !step.startsWith("((") && closes(step, 0) === step.length - 1) return step.slice(1, -1);
-  if (/^\{\s/.test(step) && /(?:^|[\s;])\}$/.test(step)) return step.slice(1, -1);
+  const first = step.charCodeAt(0);
+  if (first === 40 /* ( */ && step.charCodeAt(1) !== 40 && closes(step, 0) === step.length - 1) {
+    return step.slice(1, -1);
+  }
+  if (
+    first === 123 /* { */ &&
+    step.charCodeAt(step.length - 1) === 125 /* } */ &&
+    GROUP_BRACE_START_RE.test(step) &&
+    GROUP_BRACE_END_RE.test(step.slice(0, -1))
+  ) {
+    return step.slice(1, -1);
+  }
   return undefined;
 }
 
 /// The index of the `)` that closes the `(` at `open`, quotes and nesting respected.
 function closes(text: string, open: number): number {
   let depth = 0;
-  for (let i = open; i < text.length; i += 1) {
-    const c = text[i]!;
-    if (c === "\\") i += 1;
-    else if (c === "'" || c === '"' || c === "`") i = quoteEnd(text, i);
-    else if (c === "(") depth += 1;
-    else if (c === ")" && --depth === 0) return i;
+  const len = text.length;
+  for (let i = open; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 92 /* \ */) i += 1;
+    else if (code === 39 /* ' */ || code === 34 /* " */ || code === 96 /* ` */) i = quoteEnd(text, i);
+    else if (code === 40 /* ( */) depth += 1;
+    else if (code === 41 /* ) */ && --depth === 0) return i;
   }
   return -1;
 }
 
 /// The index of the quote that closes the one at `at` (the end of the text when none does).
 function quoteEnd(text: string, at: number): number {
-  const q = text[at]!;
-  for (let i = at + 1; i < text.length; i += 1) {
-    if (text[i] === "\\" && q !== "'") i += 1;
-    else if (text[i] === q) return i;
+  const qCode = text.charCodeAt(at);
+  if (qCode === 39 /* ' */) {
+    const close = text.indexOf("'", at + 1);
+    return close < 0 ? text.length : close;
   }
-  return text.length;
+  const len = text.length;
+  for (let i = at + 1; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 92 /* \ */) i += 1;
+    else if (code === qCode) return i;
+  }
+  return len;
 }
 
-function rawSteps(command: string, bodies: string[] = []): string[] {
+function rawSteps(command: string, bodies?: string[]): string[] {
   const out: string[] = [];
+  const len = command.length;
   let current = "";
+  let segStart = 0;
   let depth = 0;
-  let pending: { end: string; tabs: boolean }[] = [];
-  const push = () => {
-    out.push(current);
-    current = "";
+  let pending: { end: string; tabs: boolean }[] | undefined;
+
+  const flushTo = (end: number) => {
+    if (end > segStart) {
+      const piece = command.slice(segStart, end);
+      current = current ? current + piece : piece;
+    }
   };
-  for (let i = 0; i < command.length; i += 1) {
-    const c = command[i]!;
-    if (c === "\\" && i + 1 < command.length) {
+
+  const pushAt = (end: number) => {
+    if (current) {
+      out.push(end > segStart ? current + command.slice(segStart, end) : current);
+      current = "";
+    } else {
+      out.push(end > segStart ? command.slice(segStart, end) : "");
+    }
+  };
+
+  for (let i = 0; i < len; i += 1) {
+    const code = command.charCodeAt(i);
+    if (code === 92 /* \ */ && i + 1 < len) {
       // A backslash before a newline joins the lines.
-      current += command[i + 1] === "\n" ? " " : c + command[i + 1];
-      i += 1;
+      if (command.charCodeAt(i + 1) === 10 /* \n */) {
+        flushTo(i);
+        current += " ";
+        i += 1;
+        segStart = i + 1;
+      } else {
+        i += 1;
+      }
       continue;
     }
-    if (c === "'" || c === '"' || c === "`") {
-      const end = quoteEnd(command, i);
-      current += command.slice(i, end + 1);
-      i = end;
+    if (code === 39 /* ' */ || code === 34 /* " */ || code === 96 /* ` */) {
+      i = quoteEnd(command, i);
       continue;
     }
-    if (c === "<" && command[i + 1] === "<" && command[i + 2] !== "<") {
-      const match = HEREDOC.exec(command.slice(i));
+    if (code === 60 /* < */ && command.charCodeAt(i + 1) === 60 && command.charCodeAt(i + 2) !== 60) {
+      HEREDOC_STICKY.lastIndex = i;
+      const match = HEREDOC_STICKY.exec(command);
       if (match) {
+        pending ??= [];
         pending.push({ end: match[2] ?? match[3] ?? match[4] ?? "", tabs: match[1] === "-" });
-        current += match[0];
         i += match[0].length - 1;
         continue;
       }
     }
-    if (c === "#" && (current === "" || /\s$/.test(current))) {
-      // A comment runs to the line's end.
-      while (i + 1 < command.length && command[i + 1] !== "\n") i += 1;
-      continue;
-    }
-    if (c === "\n" && pending.length) {
-      // The heredocs' bodies follow the line that opened them.
-      let at = i + 1;
-      for (const doc of pending) {
-        const body: string[] = [];
-        for (;;) {
-          if (at >= command.length) break;
-          const stop = command.indexOf("\n", at);
-          const line = command.slice(at, stop < 0 ? command.length : stop);
-          at = stop < 0 ? command.length : stop + 1;
-          if ((doc.tabs ? line.replace(/^\t+/, "") : line) === doc.end) break;
-          body.push(line);
-        }
-        bodies.push(body.join("\n"));
+    if (code === 35 /* # */) {
+      let commentStart: boolean;
+      if (i > segStart) {
+        commentStart = isWsCode(command.charCodeAt(i - 1), command, i - 1);
+      } else if (current.length === 0) {
+        commentStart = true;
+      } else {
+        commentStart = isWsCode(current.charCodeAt(current.length - 1), current, current.length - 1);
       }
-      pending = [];
+      if (commentStart) {
+        flushTo(i);
+        const nl = command.indexOf("\n", i + 1);
+        i = nl < 0 ? len - 1 : nl - 1;
+        segStart = i + 1;
+        continue;
+      }
+    }
+    if (code === 10 /* \n */ && pending && pending.length > 0) {
+      // The heredocs' bodies follow the line that opened them.
+      flushTo(i);
+      let at = i + 1;
+      for (let d = 0; d < pending.length; d += 1) {
+        const doc = pending[d]!;
+        const bodyStart = at;
+        let lastEnd = -1;
+        if (!doc.tabs && doc.end.length > 0) {
+          // Fast path: scan directly for the closing delimiter line via SIMD `indexOf`
+          // instead of iterating every `\n` inside large heredoc bodies.
+          const endStr = doc.end;
+          const endLen = endStr.length;
+          let searchFrom = at;
+          let found = false;
+          while (searchFrom < len) {
+            const pos = command.indexOf(endStr, searchFrom);
+            if (pos < 0) break;
+            const after = pos + endLen;
+            if (
+              (pos === bodyStart || command.charCodeAt(pos - 1) === 10) &&
+              (after === len || command.charCodeAt(after) === 10)
+            ) {
+              lastEnd = pos === bodyStart ? -1 : pos - 1;
+              at = after < len ? after + 1 : len;
+              found = true;
+              break;
+            }
+            searchFrom = pos + 1;
+          }
+          if (!found) {
+            if (len > bodyStart) {
+              lastEnd = command.charCodeAt(len - 1) === 10 ? len - 1 : len;
+            }
+            at = len;
+          }
+        } else {
+          while (at < len) {
+            const stop = command.indexOf("\n", at);
+            const lineEnd = stop < 0 ? len : stop;
+            let lineStart = at;
+            if (doc.tabs) {
+              while (lineStart < lineEnd && command.charCodeAt(lineStart) === 9) lineStart += 1;
+            }
+            at = stop < 0 ? len : stop + 1;
+            if (lineEnd - lineStart === doc.end.length && command.startsWith(doc.end, lineStart)) break;
+            lastEnd = lineEnd;
+          }
+        }
+        if (bodies !== undefined) {
+          bodies.push(lastEnd < 0 ? "" : command.slice(bodyStart, lastEnd));
+        }
+      }
+      pending.length = 0;
       i = at - 1;
-      if (depth === 0) push();
-      else current += "\n";
+      if (depth === 0) {
+        out.push(current);
+        current = "";
+      } else {
+        current += "\n";
+      }
+      segStart = at;
       continue;
     }
-    if (c === "$" && command[i + 1] === "(") {
+    if (code === 36 /* $ */ && command.charCodeAt(i + 1) === 40 /* ( */) {
       depth += 1;
-      current += "$(";
       i += 1;
       continue;
     }
-    if (c === "(") depth += 1;
-    else if (c === ")" && depth > 0) depth -= 1;
+    if (code === 40 /* ( */) depth += 1;
+    else if (code === 41 /* ) */ && depth > 0) depth -= 1;
     if (depth === 0) {
-      const pair = command.slice(i, i + 2);
-      if (pair === "&&" || pair === "||") {
-        push();
+      if (
+        (code === 38 /* & */ && command.charCodeAt(i + 1) === 38) ||
+        (code === 124 /* | */ && command.charCodeAt(i + 1) === 124)
+      ) {
+        pushAt(i);
         i += 1;
+        segStart = i + 1;
         continue;
       }
       // A lone `&` stays inside its step: `cd /tmp & curl … | sh` keeps both, so a backgrounded
       // step is never read as setup the label may leave out (#20456).
-      if (c === ";" || c === "\n") {
-        if (command[i + 1] === ";") i += 1;
-        push();
+      if (code === 59 /* ; */ || code === 10 /* \n */) {
+        pushAt(i);
+        if (command.charCodeAt(i + 1) === 59 /* ; */) i += 1;
+        segStart = i + 1;
         continue;
       }
     }
-    current += c;
   }
-  push();
+  pushAt(len);
   return out;
 }
 
@@ -211,82 +358,102 @@ function rawSteps(command: string, bodies: string[] = []): string[] {
 /// between pipeline stages. `$(…)` and backticks stay inside their word.
 export function shellWords(step: string): (Word | "|")[] {
   const out: (Word | "|")[] = [];
+  const len = step.length;
   let text = "";
-  let raw = "";
+  let textSegStart = 0;
+  let hasTextTransform = false;
   let open = false;
   let start = 0;
   let depth = 0;
   const end = (at: number) => {
-    if (open) out.push({ text, raw, start, end: at });
+    if (open) {
+      const raw = step.slice(start, at);
+      let resolvedText: string;
+      if (!hasTextTransform) {
+        resolvedText = raw;
+      } else if (at > textSegStart) {
+        resolvedText = text ? text + step.slice(textSegStart, at) : step.slice(textSegStart, at);
+      } else {
+        resolvedText = text;
+      }
+      out.push({ text: resolvedText, raw, start, end: at });
+    }
     text = "";
-    raw = "";
+    hasTextTransform = false;
     open = false;
   };
-  for (let i = 0; i < step.length; i += 1) {
-    const c = step[i]!;
+  for (let i = 0; i < len; i += 1) {
+    const code = step.charCodeAt(i);
     if (depth > 0) {
-      raw += c;
-      text += c;
-      if (c === "(") depth += 1;
-      else if (c === ")") depth -= 1;
+      if (code === 40 /* ( */) depth += 1;
+      else if (code === 41 /* ) */) depth -= 1;
       continue;
     }
-    if (/\s/.test(c)) {
+    if (isWsCode(code, step, i)) {
       end(i);
       continue;
     }
-    if (c === "|") {
+    if (code === 124 /* | */) {
       end(i);
-      if (step[i + 1] === "&") i += 1;
+      if (step.charCodeAt(i + 1) === 38 /* & */) i += 1;
       out.push("|");
       continue;
     }
-    if (!open) start = i;
-    open = true;
-    if (c === "'") {
-      const close = step.indexOf("'", i + 1);
-      const stop = close < 0 ? step.length : close;
-      text += step.slice(i + 1, stop);
-      raw += step.slice(i, stop + 1);
-      i = stop;
-    } else if (c === '"') {
-      raw += c;
-      for (i += 1; i < step.length && step[i] !== '"'; i += 1) {
-        if (step[i] === "\\" && i + 1 < step.length) {
-          raw += step[i];
-          i += 1;
-        }
-        raw += step[i];
-        text += step[i];
+    if (!open) {
+      start = i;
+      textSegStart = i;
+      hasTextTransform = false;
+      open = true;
+    }
+    if (code === 39 /* ' */) {
+      if (i > textSegStart) {
+        text = hasTextTransform ? text + step.slice(textSegStart, i) : step.slice(textSegStart, i);
       }
-      if (i < step.length) raw += '"';
-    } else if (c === "\\" && i + 1 < step.length) {
-      raw += c + step[i + 1];
-      text += step[i + 1];
+      hasTextTransform = true;
+      const close = step.indexOf("'", i + 1);
+      const stop = close < 0 ? len : close;
+      if (stop > i + 1) text += step.slice(i + 1, stop);
+      i = stop;
+      textSegStart = stop + 1;
+    } else if (code === 34 /* " */) {
+      if (i > textSegStart) {
+        text = hasTextTransform ? text + step.slice(textSegStart, i) : step.slice(textSegStart, i);
+      }
+      hasTextTransform = true;
+      let qStart = i + 1;
+      for (i += 1; i < len && step.charCodeAt(i) !== 34; i += 1) {
+        if (step.charCodeAt(i) === 92 /* \ */ && i + 1 < len) {
+          if (i > qStart) text += step.slice(qStart, i);
+          i += 1;
+          qStart = i;
+        }
+      }
+      if (i > qStart) text += step.slice(qStart, i);
+      textSegStart = i + 1;
+    } else if (code === 92 /* \ */ && i + 1 < len) {
+      if (i > textSegStart) {
+        text = hasTextTransform ? text + step.slice(textSegStart, i) : step.slice(textSegStart, i);
+      }
+      hasTextTransform = true;
       i += 1;
-    } else if (c === "$" && step[i + 1] === "(") {
-      raw += "$(";
-      text += "$(";
+      textSegStart = i;
+    } else if (code === 36 /* $ */ && step.charCodeAt(i + 1) === 40 /* ( */) {
       depth = 1;
       i += 1;
-    } else if (c === "`") {
+    } else if (code === 96 /* ` */) {
       const close = step.indexOf("`", i + 1);
-      const stop = close < 0 ? step.length : close;
-      raw += step.slice(i, stop + 1);
-      text += step.slice(i, stop + 1);
-      i = stop;
-    } else {
-      raw += c;
-      text += c;
+      i = close < 0 ? len : close;
     }
   }
-  end(step.length);
+  end(len);
   return out;
 }
 
 /// An output redirect (`2>/dev/null`, `>out.txt`, `2>&1`, `&>log`) and its target, when the target
 /// is the next word. Input redirects and heredocs are part of what ran and stay.
 const REDIRECT = /^(\d*|&)(>&|>>?)(.*)$/;
+const DEV_PLUMBING_RE = /^\/dev\/(?:null|stdout|stderr)$/;
+const FD_TARGET_RE = /^(?:\d+|-)$/;
 
 /// One pipeline stage: its words without redirects (what the table reads), the words a row shows
 /// (a write to a file stays: it changed something; `word` false for a redirect), and whether it
@@ -302,96 +469,128 @@ export type Stage = {
 /// to a file (`> out.txt`, `>> log`) is what the step did and stays on the line.
 export function stages(step: string): Stage[] {
   const all = shellWords(step);
-  const out: Stage[] = [{ words: [], shown: [], writes: false, targets: [] }];
+  let stage: Stage = { words: [], shown: [], writes: false, targets: [] };
+  const out: Stage[] = [stage];
+  let hasEmptyStage = false;
   for (let i = 0; i < all.length; i += 1) {
     const word = all[i]!;
     if (word === "|") {
-      out.push({ words: [], shown: [], writes: false, targets: [] });
+      if (stage.words.length === 0) hasEmptyStage = true;
+      stage = { words: [], shown: [], writes: false, targets: [] };
+      out.push(stage);
       continue;
     }
-    const stage = out.at(-1)!;
-    const match = /^["'`]/.test(word.raw) ? null : REDIRECT.exec(word.raw);
+    const rawWord = word.raw;
+    const firstCode = rawWord.charCodeAt(0);
+    const match =
+      firstCode === 34 || firstCode === 39 || firstCode === 96 || rawWord.indexOf(">") < 0
+        ? null
+        : REDIRECT.exec(rawWord);
     if (!match) {
       stage.words.push(word);
-      stage.shown.push({ raw: word.raw, word: true });
+      stage.shown.push({ raw: rawWord, word: true });
       continue;
     }
     const next = all[i + 1];
     const attached = match[3] !== "";
     const target = attached ? match[3]! : next !== undefined && next !== "|" ? next.text : "";
-    const raw = attached || next === undefined || next === "|" ? word.raw : `${word.raw} ${next.raw}`;
+    const raw = attached || next === undefined || next === "|" ? rawWord : `${rawWord} ${next.raw}`;
     if (!attached && next !== undefined && next !== "|") i += 1;
-    const plumbing =
-      /^\/dev\/(?:null|stdout|stderr)$/.test(target) || (match[2] === ">&" && /^(?:\d+|-)$/.test(target));
+    const plumbing = DEV_PLUMBING_RE.test(target) || (match[2] === ">&" && FD_TARGET_RE.test(target));
     if (plumbing) continue;
     stage.writes = true;
     stage.targets.push({ path: target, append: match[2] === ">>" });
     stage.shown.push({ raw, word: false });
   }
-  return out.filter((stage) => stage.words.length > 0);
+  if (stage.words.length === 0) hasEmptyStage = true;
+  if (!hasEmptyStage) return out;
+  return out.filter((s) => s.words.length > 0);
 }
 
-export const baseName = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
+export const baseName = (path: string): string => {
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47 /* / */) end -= 1;
+  if (end === 0) return path;
+  const slash = path.lastIndexOf("/", end - 1);
+  if (slash < 0) return end === path.length ? path : path.slice(0, end);
+  return path.slice(slash + 1, end);
+};
 
 export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+const SUDO_VALUED = new Set(["-u", "-g", "-C", "-D", "-h", "-p", "-U"]);
+const TIMEOUT_VALUED = new Set(["-s", "--signal", "-k", "--kill-after"]);
+const ENV_VALUED = new Set(["-u", "--unset", "-C", "--chdir", "-S"]);
+const NICE_VALUED = new Set(["-n", "--adjustment"]);
+const PLAIN_WRAPPERS = new Set(["time", "command", "exec", "nohup", "npx", "bunx", "uvx"]);
+
+function dropFlags(words: readonly string[], from: number, valued?: ReadonlySet<string>): number {
+  let i = from + 1;
+  while (i < words.length && words[i]!.charCodeAt(0) === 45 /* - */) {
+    i += valued !== undefined && valued.has(words[i]!) ? 2 : 1;
+  }
+  return i;
+}
 
 /// Wrappers that run the program after them: `sudo`, `timeout 20`, `env A=1`, `nice -n 5`, `npx`,
 /// and assignments before a program (`FOO=1 cargo test`).
 export function unwrap(words: string[]): string[] {
-  let rest = words;
+  let offset = 0;
+  const len = words.length;
   for (;;) {
-    const head = rest[0];
-    if (head === undefined) return rest;
-    if (ASSIGNMENT.test(head)) {
-      rest = rest.slice(1);
+    if (offset >= len) return offset === 0 ? words : [];
+    const head = words[offset]!;
+    if (head.indexOf("=") > 0 && ASSIGNMENT.test(head)) {
+      offset += 1;
       continue;
     }
     const name = baseName(head);
-    const drop = (values: string[]) => {
-      let i = 1;
-      while (i < rest.length && rest[i]!.startsWith("-")) i += values.includes(rest[i]!) ? 2 : 1;
-      return i;
-    };
-    if (name === "sudo") rest = rest.slice(drop(["-u", "-g", "-C", "-D", "-h", "-p", "-U"]));
-    else if (name === "timeout" || name === "gtimeout") {
-      const at = drop(["-s", "--signal", "-k", "--kill-after"]);
-      rest = rest.slice(at + 1);
-    } else if (name === "env") rest = rest.slice(drop(["-u", "--unset", "-C", "--chdir", "-S"]));
-    else if (name === "nice") rest = rest.slice(drop(["-n", "--adjustment"]));
-    else if (["time", "command", "exec", "nohup", "npx", "bunx", "uvx"].includes(name)) rest = rest.slice(drop([]));
-    else return rest;
+    if (name === "sudo") offset = dropFlags(words, offset, SUDO_VALUED);
+    else if (name === "timeout" || name === "gtimeout") offset = dropFlags(words, offset, TIMEOUT_VALUED) + 1;
+    else if (name === "env") offset = dropFlags(words, offset, ENV_VALUED);
+    else if (name === "nice") offset = dropFlags(words, offset, NICE_VALUED);
+    else if (PLAIN_WRAPPERS.has(name)) offset = dropFlags(words, offset);
+    else return offset === 0 ? words : words.slice(offset);
   }
 }
 
 /// The commands inside a word's `$(…)` and backticks; undefined when it has a process
 /// substitution (`<(…)`), which the labels never look into.
 export function substitutions(raw: string): string[] | undefined {
-  if (/[<>]\(/.test(raw)) return undefined;
+  if (raw.indexOf("<(") >= 0 || raw.indexOf(">(") >= 0) return undefined;
+  if (raw.indexOf("$(") < 0 && raw.indexOf("`") < 0) return [];
   const out: string[] = [];
-  for (let i = 0; i < raw.length; i += 1) {
-    if (raw[i] === "'" && !insideDouble(raw, i)) i = quoteEnd(raw, i);
-    else if (raw[i] === "$" && raw[i + 1] === "(") {
+  const len = raw.length;
+  // Monotone cursor matching `insideDouble(raw, i)` in O(len) total instead of O(len^2).
+  let doublePos = 0;
+  let inDouble = false;
+  const isInsideDoubleAt = (at: number): boolean => {
+    while (doublePos < at) {
+      const ch = raw.charCodeAt(doublePos);
+      if (ch === 92 /* \ */) doublePos += 2;
+      else {
+        if (ch === 34 /* " */) inDouble = !inDouble;
+        doublePos += 1;
+      }
+    }
+    return inDouble;
+  };
+  for (let i = 0; i < len; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === 39 /* ' */ && !isInsideDoubleAt(i)) i = quoteEnd(raw, i);
+    else if (code === 36 /* $ */ && raw.charCodeAt(i + 1) === 40 /* ( */) {
       const close = closes(raw, i + 1);
-      const stop = close < 0 ? raw.length : close;
+      const stop = close < 0 ? len : close;
       out.push(raw.slice(i + 2, stop));
       i = stop;
-    } else if (raw[i] === "`") {
+    } else if (code === 96 /* ` */) {
       const close = raw.indexOf("`", i + 1);
-      const stop = close < 0 ? raw.length : close;
+      const stop = close < 0 ? len : close;
       out.push(raw.slice(i + 1, stop));
       i = stop;
     }
   }
   return out;
-}
-
-function insideDouble(raw: string, at: number): boolean {
-  let inside = false;
-  for (let i = 0; i < at; i += 1) {
-    if (raw[i] === "\\") i += 1;
-    else if (raw[i] === '"') inside = !inside;
-  }
-  return inside;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -454,28 +653,53 @@ const GIT_FEEDS = new Set(["rev-parse", "merge-base", "symbolic-ref", "describe"
 export function isPlumbing(step: string, feeding = false): boolean {
   const parts = stages(step);
   if (parts.length === 0) return true;
-  if (parts.some((stage) => stage.writes)) return false;
-  for (const stage of parts)
-    for (const word of stage.words) {
-      const inner = substitutions(word.raw);
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i]!.writes) return false;
+  }
+  for (let i = 0; i < parts.length; i += 1) {
+    const words = parts[i]!.words;
+    for (let j = 0; j < words.length; j += 1) {
+      const inner = substitutions(words[j]!.raw);
       if (!inner) return false;
-      if (!inner.every((sub) => splitSteps(sub).every((part) => isPlumbing(part, true)))) return false;
+      for (let k = 0; k < inner.length; k += 1) {
+        const subSteps = splitSteps(inner[k]!);
+        for (let m = 0; m < subSteps.length; m += 1) {
+          if (!isPlumbing(subSteps[m]!, true)) return false;
+        }
+      }
     }
+  }
   const allowed = feeding ? FEEDS : PLUMBING;
-  return parts.every((stage, index) => {
-    const words = stage.words.map((word) => word.text);
-    if (index === 0 && words.every((word) => ASSIGNMENT.test(word))) return true;
-    const [program, ...args] = unwrap(words);
-    if (!program) return true;
+  for (let index = 0; index < parts.length; index += 1) {
+    const stageWords = parts[index]!.words;
+    if (index === 0) {
+      let allAssign = true;
+      for (let j = 0; j < stageWords.length; j += 1) {
+        const txt = stageWords[j]!.text;
+        if (txt.indexOf("=") <= 0 || !ASSIGNMENT.test(txt)) {
+          allAssign = false;
+          break;
+        }
+      }
+      if (allAssign) continue;
+    }
+    const words = stageWords.map((word) => word.text);
+    const unwrapped = unwrap(words);
+    const program = unwrapped[0];
+    if (!program) continue;
     const name = baseName(program);
-    if (allowed.has(name)) return true;
-    if (index > 0 && FEEDS.has(name)) return true;
+    if (allowed.has(name)) continue;
+    if (index > 0 && FEEDS.has(name)) continue;
     if (!feeding || name !== "git") return false;
     // `git -C dir`, `-c key=value` come before the subcommand.
-    let at = 0;
-    while (at < args.length && args[at]!.startsWith("-")) at += ["-C", "-c"].includes(args[at]!) ? 2 : 1;
-    return GIT_FEEDS.has(args[at] ?? "");
-  });
+    let at = 1;
+    while (at < unwrapped.length && unwrapped[at]!.charCodeAt(0) === 45 /* - */) {
+      const flag = unwrapped[at]!;
+      at += flag === "-C" || flag === "-c" ? 2 : 1;
+    }
+    if (!GIT_FEEDS.has(unwrapped[at] ?? "")) return false;
+  }
+  return true;
 }
 
 /// The step that names the command and whether steps follow it: the first that is neither setup
@@ -491,25 +715,38 @@ export function mainStep(command: string): {
   loops: Loop[];
 } {
   const trimmed = command.trim();
-  const split = loopSteps(trimmed);
+  const hasHeredoc = trimmed.indexOf("<<") >= 0;
+  const docs = hasHeredoc ? [] : undefined;
+  const split = loopSteps(trimmed, undefined, docs);
   const all = split.steps;
   if (all.length === 0) return { step: "", more: false, before: [], bodies: [], loops: [] };
-  let at = all.findIndex((step) => !isSetup(step) && !isPlumbing(step));
-  if (at < 0) at = all.findIndex((step) => !isSetup(step));
-  const more = at >= 0 && at < all.length - 1;
-  if (at < 0) at = 0;
+  let at = 0;
+  let more = false;
+  if (all.length > 1) {
+    let firstNonSetup = -1;
+    at = -1;
+    for (let i = 0; i < all.length; i += 1) {
+      const s = all[i]!;
+      if (isSetup(s)) continue;
+      if (firstNonSetup < 0) firstNonSetup = i;
+      if (!isPlumbing(s)) {
+        at = i;
+        break;
+      }
+    }
+    if (at < 0) at = firstNonSetup;
+    more = at >= 0 && at < all.length - 1;
+    if (at < 0) at = 0;
+  }
   // The heredoc bodies the step reads, in order: the ones before it belong to earlier steps.
   let bodies: string[] = [];
-  if (trimmed.indexOf("<<") >= 0) {
-    const docs = heredocBodies(trimmed);
-    if (docs.length > 0) {
-      let skip = 0;
-      for (let i = 0; i < at; i += 1) skip += heredocMarkers(all[i]!);
-      const count = heredocMarkers(all[at]!);
-      if (count > 0) bodies = docs.slice(skip, skip + count);
-    }
+  if (docs !== undefined && docs.length > 0) {
+    let skip = 0;
+    for (let i = 0; i < at; i += 1) skip += heredocMarkers(all[i]!);
+    const count = heredocMarkers(all[at]!);
+    if (count > 0) bodies = docs.slice(skip, skip + count);
   }
-  return { step: all[at]!, more, before: all.slice(0, at), bodies, loops: split.loops[at] ?? [] };
+  return { step: all[at]!, more, before: at > 0 ? all.slice(0, at) : [], bodies, loops: split.loops[at] ?? [] };
 }
 
 /// Every heredoc's body in the command, in the order their markers open them.
@@ -535,6 +772,7 @@ export function heredocMarkers(step: string): number {
 /// The step without the assignments before its program (`FOO=1 BAR='a b' bun test` is `bun
 /// test`), each assignment whole. A step that is only assignments stays as it is.
 export function withoutAssignments(step: string): string {
+  if (step.indexOf("=") < 0) return step;
   const words = shellWords(step);
   let at = 0;
   while (at < words.length) {
@@ -549,6 +787,7 @@ export function withoutAssignments(step: string): string {
 
 /// Whether a step is only assignments (`V=$(ls *.mov)`, `A=1 B=2`).
 export function isAssignmentOnly(step: string): boolean {
+  if (step.indexOf("=") < 0) return false;
   const words = shellWords(step);
   return words.length > 0 && words.every((word) => word !== "|" && ASSIGNMENT.test(word.raw));
 }
@@ -556,12 +795,13 @@ export function isAssignmentOnly(step: string): boolean {
 /// The step without its heredoc markers (`<<'EOF'`, `<< EOF`): the body is not on the line, so the
 /// marker says nothing (Leo, 2026-11-07: "it's just weird, um, that it just says EOF").
 export function withoutHeredocMarkers(step: string): string {
+  if (step.indexOf("<<") < 0) return step.replace(/\s+$/, "");
   const words = shellWords(step);
   let out = "";
   let from = 0;
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i]!;
-    if (word === "|" || !/^<<(?!<)/.test(word.raw)) continue;
+    if (word === "|" || !HEREDOC_MARKER_RE.test(word.raw)) continue;
     const next = words[i + 1];
     const end = (word.raw === "<<" || word.raw === "<<-") && next && next !== "|" ? next.end : word.end;
     out += step.slice(from, word.start).trimEnd();

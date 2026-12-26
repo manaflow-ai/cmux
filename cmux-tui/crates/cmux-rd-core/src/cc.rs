@@ -11,7 +11,9 @@
 //! The target drives the encoder per frame; nothing is ever queued to
 //! "catch up".
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+
+use crate::seq_map::SeqMap;
 
 use crate::pacer::PACING_FACTOR;
 use crate::profile::EncodeProfile;
@@ -380,7 +382,7 @@ fn slope(points: &VecDeque<(f64, f64)>) -> Option<f64> {
     (den > 0.0).then(|| num / den)
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Sent {
     at_us: u64,
     bytes: u32,
@@ -395,7 +397,8 @@ pub struct CongestionController {
     path_generation: u64,
     target_bps: u64,
     path: PathKind,
-    sent: HashMap<u16, Sent>,
+    sent: SeqMap<Sent>,
+    samples_buf: Vec<(u64, u32, u32, u16)>,
     /// Send order, for evicting the oldest entries (sequence numbers wrap).
     sent_order: VecDeque<u16>,
     groups: InterArrival,
@@ -431,7 +434,8 @@ impl CongestionController {
             path_generation: 0,
             target_bps: config.start_bps,
             path,
-            sent: HashMap::new(),
+            sent: SeqMap::new(),
+            samples_buf: Vec::new(),
             sent_order: VecDeque::new(),
             groups: InterArrival::default(),
             trend: Trendline::default(),
@@ -568,7 +572,7 @@ impl CongestionController {
     /// A datagram recorded by `on_sent_bytes` really left now (a pacer held it): its
     /// delay counts from here. Unknown sequences are ignored.
     pub fn on_departed(&mut self, transport_seq: u16, now_us: u64) {
-        if let Some(sent) = self.sent.get_mut(&transport_seq) {
+        if let Some(sent) = self.sent.get_mut(transport_seq) {
             sent.at_us = now_us;
         }
     }
@@ -576,12 +580,12 @@ impl CongestionController {
     /// Records the send time and size of a datagram.
     pub fn on_sent_bytes(&mut self, transport_seq: u16, now_us: u64, bytes: usize) {
         let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
-        if let Some(sent) = self.sent.get_mut(&transport_seq) {
-            sent.at_us = now_us;
+        if !self.sent.insert_or_update(transport_seq, Sent { at_us: now_us, bytes }, |s| {
+            s.at_us = now_us;
+        }) {
             return;
         }
         self.outage.unanswered_since_us.get_or_insert(now_us);
-        self.sent.insert(transport_seq, Sent { at_us: now_us, bytes });
         if bytes > 0 {
             self.sent_window.push_back((now_us, bytes));
             self.sent_window_bytes += u64::from(bytes);
@@ -590,7 +594,7 @@ impl CongestionController {
         self.sent_order.push_back(transport_seq);
         while self.sent_order.len() > 4096 {
             if let Some(old) = self.sent_order.pop_front() {
-                self.sent.remove(&old);
+                self.sent.remove(old);
             }
         }
     }
@@ -600,14 +604,14 @@ impl CongestionController {
     /// Exclude that ambiguous sample rather than counting the repair wait
     /// as new queueing delay on the path.
     pub fn on_retransmitted(&mut self, transport_seq: u16) {
-        self.sent.remove(&transport_seq);
+        self.sent.remove(transport_seq);
     }
 
     /// A datagram recorded by `on_sent_bytes` was dropped before it left (the
     /// host's pacer queue after an outage, D12): it is never timed. (The outage
     /// end already emptied the send-rate window it was counted in.)
     pub fn on_dropped(&mut self, transport_seq: u16) {
-        self.sent.remove(&transport_seq);
+        self.sent.remove(transport_seq);
     }
 
     /// A path change resets the delay baseline and the measured capacity (RTT and
@@ -723,29 +727,24 @@ impl CongestionController {
     /// [`MAX_STEP_US`] of growth at once.
     pub fn on_feedback(&mut self, arrivals: &[Arrival], loss: f64, now_us: u64) {
         let before_bps = self.target_bps;
-        let (screened, loss) = self.screen_outage(arrivals, loss, now_us);
-        let arrivals = &screened[..];
-        let mut samples: Vec<(u64, i64, u32)> = arrivals
-            .iter()
-            .filter_map(|a| {
-                let sent = self.sent.remove(&a.transport_seq)?;
-                Some((sent.at_us, i64::from(a.arrival_us), sent.bytes))
-            })
-            .collect();
-        samples.sort_unstable_by_key(|s| s.0);
-        // A carrier without a round trip of its own (the plain UDP socket) left the start
-        // at `start_bps`, and the frame-ack round trip the engine falls back to counts the
-        // pacing of a frame sent at that start rate, so it never read as a LAN: a motion
-        // share sat at 8 to 14 Mbit/s for its first second and the encoder at 30 fps for
-        // seconds after. A datagram's departure to the feedback that reports it is at most
-        // the round trip plus the viewer's wait, never less, so a short one is a LAN.
-        if let Some(rtt_us) = samples.iter().map(|s| now_us.saturating_sub(s.0)).min() {
-            self.lan_start(rtt_us);
+        let loss = self.screen_outage_into_buf(arrivals, loss, now_us);
+        let mut samples = std::mem::take(&mut self.samples_buf);
+        let mut min_rtt = u64::MAX;
+        samples.retain(|entry| {
+            let keep = self.sent.remove(entry.3).is_some();
+            if keep {
+                min_rtt = min_rtt.min(now_us.saturating_sub(entry.0));
+            }
+            keep
+        });
+        // Departure-to-feedback delay bounds RTT from above, so a short one identifies a LAN.
+        if !samples.is_empty() {
+            self.lan_start(min_rtt);
         }
         let mut evidence = false;
         let has_samples = !samples.is_empty();
-        for (sent_us, raw_arrival, bytes) in samples {
-            let arrival = self.unwrap_arrival(raw_arrival as u32);
+        for &(sent_us, raw_arrival, bytes, _) in &samples {
+            let arrival = self.unwrap_arrival(raw_arrival);
             if self.profile == EncodeProfile::Ultra {
                 self.ultra.observe_delay(sent_us, arrival);
             }
@@ -782,6 +781,7 @@ impl CongestionController {
                     self.update_ultra(now_us);
                 }
                 self.clamp();
+                self.samples_buf = samples;
                 return;
             }
             // No train has measured this path yet (a lossy or jittery path's trains yield
@@ -804,6 +804,7 @@ impl CongestionController {
         }
         self.clamp();
         self.after_feedback(before_bps, now_us);
+        self.samples_buf = samples;
     }
 
     fn decrease(&mut self, now_us: u64, overuse: bool, loss: f64) {
@@ -939,35 +940,32 @@ impl CongestionController {
         matches!(self.outage.link, LinkState::Away { .. })
     }
 
-    /// Detects an outage and returns the arrivals and loss the controller may act
-    /// on. An outage is feedback going silent while something we sent is
-    /// unanswered, or a datagram's one-way delay jumping, by more than max(100 ms, 4 round trips): no queue grows that
-    /// fast between two datagrams, a radio that went away does. Its burst (every
-    /// datagram sent before the outage was seen) is never timed or counted as
-    /// throughput, and until a datagram sent after it arrives nothing cuts or grows.
-    fn screen_outage(
-        &mut self,
-        arrivals: &[Arrival],
-        loss: f64,
-        now_us: u64,
-    ) -> (Vec<Arrival>, f64) {
+    /// D12: screens `arrivals` and `loss` for an outage into `self.samples_buf`,
+    /// freezing the rate on silence/delay jumps and dropping pre-outage burst samples.
+    fn screen_outage_into_buf(&mut self, arrivals: &[Arrival], loss: f64, now_us: u64) -> f64 {
         let threshold = self.outage.threshold_us();
-        // Silence needs a feedback to be silent after: a path's first feedback (at
-        // start or after a path change) may be slow to set up, and is not an outage.
         let last_feedback = self.outage.last_feedback_us.replace(now_us);
         let unanswered = self.outage.unanswered_since_us.take();
         let silent = match (last_feedback, unanswered) {
             (Some(feedback), Some(sent)) => now_us.saturating_sub(sent.max(feedback)),
             _ => 0,
         };
-        let mut timed: Vec<(u64, u32)> = arrivals
-            .iter()
-            .filter_map(|a| self.sent.get(&a.transport_seq).map(|s| (s.at_us, a.arrival_us)))
-            .filter(|&(sent, _)| sent >= self.outage.burst_sent_before_us)
-            .collect();
-        timed.sort_unstable_by_key(|t| t.0);
+        self.samples_buf.clear();
+        let pre_cutoff = self.outage.burst_sent_before_us;
+        let mut has_below_cutoff = false;
+        for a in arrivals {
+            let Some(&s) = self.sent.get(a.transport_seq) else { continue };
+            if s.at_us < pre_cutoff {
+                has_below_cutoff = true;
+            } else {
+                self.samples_buf.push((s.at_us, a.arrival_us, s.bytes, a.transport_seq));
+            }
+        }
+        if !self.samples_buf.is_sorted_by_key(|t| t.0) {
+            self.samples_buf.sort_unstable_by_key(|t| t.0);
+        }
         let mut jump = 0u64;
-        for (sent, arrived) in timed {
+        for &(sent, arrived, _, _) in &self.samples_buf {
             if let Some((last_sent, last_arrived)) = self.outage.last_sample {
                 if sent < last_sent {
                     continue;
@@ -978,7 +976,8 @@ impl CongestionController {
             }
             self.outage.last_sample = Some((sent, arrived));
         }
-        if silent > threshold || jump > threshold {
+        let outage_triggered = silent > threshold || jump > threshold;
+        if outage_triggered {
             let resume_bps = match self.outage.link {
                 LinkState::Away { resume_bps, .. } => resume_bps,
                 LinkState::Up => self.target_bps,
@@ -988,8 +987,6 @@ impl CongestionController {
             self.outage.last_sample = None;
             self.outage.ended =
                 Some(OutageEnd { silent_us: silent.max(jump), target_bps: resume_bps });
-            // The burst's accumulated delay never reaches the trend, and the
-            // throughput measured across the hold never becomes the capacity.
             self.groups = InterArrival::default();
             self.trend.rebase();
             self.acked.clear();
@@ -999,29 +996,30 @@ impl CongestionController {
             self.usage = Usage::Normal;
         }
         let cutoff = self.outage.burst_sent_before_us;
-        let mut kept = Vec::with_capacity(arrivals.len());
-        for a in arrivals {
-            match self.sent.get(&a.transport_seq) {
-                Some(s) if s.at_us < cutoff => {
-                    self.sent.remove(&a.transport_seq);
+        if has_below_cutoff || outage_triggered {
+            for a in arrivals {
+                if self.sent.get(a.transport_seq).is_some_and(|s| s.at_us < cutoff) {
+                    self.sent.remove(a.transport_seq);
                 }
-                _ => kept.push(*a),
+            }
+            if outage_triggered {
+                self.samples_buf.retain(|t| t.0 >= cutoff);
             }
         }
         let LinkState::Away { since_us, resume_bps } = self.outage.link else {
-            return (kept, loss);
+            return loss;
         };
-        let fresh = kept.iter().any(|a| self.sent.contains_key(&a.transport_seq));
-        if fresh || now_us.saturating_sub(since_us) > OUTAGE_FREEZE_MAX_US.max(threshold) {
-            // Resume at the rate held before the outage at once, with no climb back,
-            // and no growth credited for the frozen time.
+        if !self.samples_buf.is_empty()
+            || now_us.saturating_sub(since_us) > OUTAGE_FREEZE_MAX_US.max(threshold)
+        {
             self.outage.link = LinkState::Up;
             self.target_bps = self.target_bps.max(resume_bps);
             self.last_increase_us = Some(now_us);
             self.clamp();
-            return (kept, loss);
+            return loss;
         }
-        (Vec::new(), 0.0)
+        self.samples_buf.clear();
+        0.0
     }
 
     /// One response window never cuts the target under [`CUT_FLOOR`] of where it
