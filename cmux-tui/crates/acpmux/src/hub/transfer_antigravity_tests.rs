@@ -155,7 +155,8 @@ async fn page_all(
 /// default store (`antigravity`) and back preserves the WAL-mode SQLite conversation DB,
 /// allowlisted brain artifacts, and `agent_session_id` without ever copying OAuth tokens.
 #[tokio::test]
-async fn antigravity_move_and_round_trip_preserves_native_db_and_brain_without_oauth() {
+async fn antigravity_move_and_round_trip_preserves_native_db_and_brain_without_oauth()
+-> serde_json::Result<()> {
     let dir_mac = private_tempdir();
     let dir_vm = private_tempdir();
     let work_mac = dir_mac.path().join("work");
@@ -251,6 +252,11 @@ async fn antigravity_move_and_round_trip_preserves_native_db_and_brain_without_o
     let begin_2 = xfer(&vm, "begin", &json!({"sessionId": id, "interrupt": true})).await.unwrap();
     let epoch_2 = begin_2["epoch"].as_u64().unwrap();
     assert!(epoch_2 > epoch_1);
+    // The return uses the separately signed-in profile on the original computer.
+    mac.health.set_rows_for_test(vec![serde_json::from_value(json!({
+        "id": "antigravity-6", "auth": "signedIn", "program": "agy", "channel": "native",
+        "outdated": false, "checkedAt": 1,
+    }))?]);
     let recv_2 = page_all(&vm, &mac, &begin_2, Some("antigravity-6"), None, sentinel).await;
     xfer(&mac, "finish", &json!({"receiveId": recv_2, "cwd": work_mac, "epoch": epoch_2}))
         .await
@@ -279,6 +285,7 @@ async fn antigravity_move_and_round_trip_preserves_native_db_and_brain_without_o
         std::fs::read_to_string(mac_store.join("brain").join(AGY_SID).join("plan.md")).unwrap(),
         "plan updated on vm"
     );
+    Ok(())
 }
 
 /// On a guarded move, bundled Antigravity native files keep `agent_session_id` alive instead of

@@ -106,7 +106,7 @@ fn as_the_base_profile_takes_a_custom_family() {
 }
 
 #[test]
-fn numbered_antigravity_profiles_map_one_to_one_onto_antigravity() {
+fn numbered_antigravity_profiles_move_to_the_default_only_when_requested() {
     let target: Config = serde_json::from_value(json!({"harnesses": {
         "antigravity": {"argv": ["/usr/local/bin/agy", "acp"]},
         "claude": {"argv": ["claude-agent-acp"]},
@@ -119,12 +119,14 @@ fn numbered_antigravity_profiles_map_one_to_one_onto_antigravity() {
     }}))
     .unwrap();
 
+    assert!(received_harness(&source, "antigravity", None, None, None).is_err());
     for name in ["antigravity-6", "antigravity-7"] {
         let family = source.family(name).unwrap();
         let agent = base_agent(name, &source.harnesses[name]);
         assert_eq!(agent, "antigravity", "{name} base_agent");
-        let auto = received_harness(&target, name, None, Some(&family), Some(&agent)).unwrap();
-        assert_eq!(auto.as_deref(), Some("antigravity"), "{name} auto mapping");
+        let error = received_harness(&target, name, None, Some(&family), Some(&agent)).unwrap_err();
+        assert!(error.message.contains(name));
+        assert!(received_harness(&target, name, None, None, None).is_err());
         let explicit =
             received_harness(&target, name, Some("antigravity"), Some(&family), Some(&agent))
                 .unwrap();

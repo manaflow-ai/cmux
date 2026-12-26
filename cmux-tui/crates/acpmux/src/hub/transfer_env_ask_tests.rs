@@ -116,3 +116,65 @@ async fn preflight_auth_check_refuses_signed_out_or_expired_and_allows_signed_in
     assert_eq!(signed["takes"], true);
     assert_eq!(signed["auth"], "signedIn");
 }
+
+#[tokio::test]
+async fn a_numbered_antigravity_move_needs_its_own_sign_in_on_the_target()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::harness_health::{Auth, HarnessHealth};
+    const MINE: &str = "antigravity-6";
+    const OTHER: &str = "antigravity-2";
+    let dir = tempfile::tempdir()?;
+    let hub = hub(dir.path());
+    let row = |id: &str, auth: Auth| -> serde_json::Result<HarnessHealth> {
+        serde_json::from_value(json!({
+            "id": id, "auth": auth, "program": "agy", "channel": "native",
+            "outdated": false, "checkedAt": 1,
+        }))
+    };
+    // The preview only has the chat info. The real manifest also names the agent.
+    let preview =
+        crate::transfer_preflight::manifest("s-agy", &json!({"harness": MINE, "family": MINE}));
+    let params = json!({"manifest": preview});
+    let manifest = json!({
+        "schema": crate::transfer_preflight::TRANSFER_SCHEMA, "sessionId": "s-agy",
+        "session": {"harness": MINE}, "harnessFamily": MINE, "harnessAgent": "antigravity", "files": [],
+    });
+    for id in [MINE, OTHER] {
+        let profile = serde_json::from_value(json!({"argv": ["true"], "family": id}))?;
+        hub.config.write().await.harnesses.insert(id.into(), profile);
+    }
+    let other = row(OTHER, Auth::SignedIn)?;
+    hub.health.set_rows_for_test(vec![other.clone(), row(MINE, Auth::SignedIn)?]);
+    let ok = hub.transfer_preflight(&params).await.map_err(|err| err.message)?;
+    assert_eq!(ok["auth"], "signedIn");
+    assert!(ok.get("landsOn").is_none());
+    assert_eq!(
+        hub.receive_admission(&manifest, None, None, false).await.map_err(|err| err.message)?,
+        None
+    );
+
+    // A positive check on a sibling cannot stand in for a missing or stale observation.
+    for state in [None, Some(Auth::Unknown), Some(Auth::Expired), Some(Auth::SignedOut)] {
+        let mut rows = vec![other.clone()];
+        if let Some(auth) = state {
+            rows.push(row(MINE, auth)?);
+        }
+        hub.health.set_rows_for_test(rows);
+        let err = hub.transfer_preflight(&params).await.unwrap_err();
+        assert!(err.message.starts_with("transfer.auth:"), "{}", err.message);
+        assert!(err.message.contains(MINE), "{}", err.message);
+        // The state may have changed since the preview.
+        assert!(hub.receive_admission(&manifest, None, None, false).await.is_err());
+    }
+
+    hub.health.set_rows_for_test(vec![other, row(MINE, Auth::SignedIn)?]);
+    hub.config.write().await.unavailable.insert(MINE.into(), "unavailable".into());
+    assert!(hub.transfer_preflight(&params).await.is_err());
+    hub.config.write().await.unavailable.remove(MINE);
+    hub.config.write().await.harnesses.remove(MINE);
+    let err = hub.transfer_preflight(&params).await.unwrap_err();
+    assert!(err.message.starts_with("transfer.harness:"), "{}", err.message);
+    assert!(err.message.contains(MINE));
+    assert!(hub.receive_admission(&manifest, None, None, false).await.is_err());
+    Ok(())
+}

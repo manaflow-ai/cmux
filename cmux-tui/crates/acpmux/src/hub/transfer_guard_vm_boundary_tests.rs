@@ -141,7 +141,9 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         owner: false,
         vm_boundary: true,
     };
-    let admitted = hub.receive_admission(&manifest, Some(&vm_guard), None, false).await;
+    // The destination has only the default profile. A numbered source must name it.
+    let destination = Some("antigravity");
+    let admitted = hub.receive_admission(&manifest, Some(&vm_guard), destination, false).await;
     if cfg!(target_os = "linux") {
         assert_eq!(admitted.unwrap().as_deref(), Some("antigravity"));
     } else {
@@ -154,7 +156,8 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         owner: false,
         vm_boundary: false,
     };
-    let err = hub.receive_admission(&manifest, Some(&plain_peer), None, false).await.unwrap_err();
+    let err =
+        hub.receive_admission(&manifest, Some(&plain_peer), destination, false).await.unwrap_err();
     assert_eq!(
         err.data.as_ref().and_then(|d| d.get("reason")),
         Some(&json!("remote.mode_not_asking"))
@@ -166,22 +169,26 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         owner: false,
         vm_boundary: false,
     };
-    let err = hub.receive_admission(&manifest, Some(&web_guard), None, false).await.unwrap_err();
+    let err =
+        hub.receive_admission(&manifest, Some(&web_guard), destination, false).await.unwrap_err();
     assert_eq!(
         err.data.as_ref().and_then(|d| d.get("reason")),
         Some(&json!("remote.mode_not_asking"))
     );
 
     let disabled_hub = hub_with_harnesses(&dir, Some(false));
-    let err =
-        disabled_hub.receive_admission(&manifest, Some(&vm_guard), None, false).await.unwrap_err();
+    let err = disabled_hub
+        .receive_admission(&manifest, Some(&vm_guard), destination, false)
+        .await
+        .unwrap_err();
     assert_eq!(
         err.data.as_ref().and_then(|d| d.get("reason")),
         Some(&json!("remote.mode_not_asking"))
     );
 
     hub.apply_full_access_push(Some(false)).await;
-    let err = hub.receive_admission(&manifest, Some(&vm_guard), None, false).await.unwrap_err();
+    let err =
+        hub.receive_admission(&manifest, Some(&vm_guard), destination, false).await.unwrap_err();
     assert_eq!(
         err.data.as_ref().and_then(|d| d.get("reason")),
         Some(&json!("remote.mode_not_asking"))
