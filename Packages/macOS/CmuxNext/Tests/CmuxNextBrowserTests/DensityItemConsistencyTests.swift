@@ -7,20 +7,20 @@ import Testing
 /// Each built-in density draws one row height for its tabs, its sidebar rows and its address bar: 24, 28, 30, 32 and
 /// 36 pt. The address bar is a tab (Lucas 2026-12-04, 2026-12-05): a tab's height in both address bar layouts, and a
 /// tab's corner at rest and on its open card. Every density keeps Default's roundness on its own heights (Lucas
-/// 2026-11-14). The density's own omnibar corner (`omnibarCornerRadius`) stays a value no bar of the app draws.
+/// 2026-11-14).
 @MainActor @Suite(.serialized) struct DensityItemConsistencyTests {
     struct Expected {
         var omnibar: CGFloat, tab: CGFloat, row: CGFloat
-        var omnibarRadius: CGFloat, cardRadius: CGFloat, tabRadius: CGFloat, rowRadius: CGFloat
+        var cardRadius: CGFloat, tabRadius: CGFloat, rowRadius: CGFloat
     }
 
     nonisolated static let expected: [DensityPreset: Expected] = Dictionary(uniqueKeysWithValues:
         zip(DensityPreset.allCases, [24.0, 28, 30, 32, 36]).map { preset, row in
-            let t = preset.scaleFactor, o = preset.omnibarScaleFactor // Default's omnibar is Compact's
+            let t = preset.scaleFactor
             func half(_ value: Double) -> Double { (value * 2).rounded() / 2 }
-            // The bar is a tab tall, and its card takes the tab's corner. Default's own omnibar corner is 9.5 on Chrome's 34 pt.
+            // The bar is a tab tall, and its card takes the tab's corner.
             return (preset, Expected(omnibar: row, tab: row, row: row,
-                                     omnibarRadius: preset == .cozy ? 9.5 : half(8 / 0.9 * o), cardRadius: half(9 * t), tabRadius: half(9 * t), rowRadius: half(9 * t)))
+                                     cardRadius: half(9 * t), tabRadius: half(9 * t), rowRadius: half(9 * t)))
         })
 
     private func inDensity(_ preset: DensityPreset, _ body: () throws -> Void) rethrows {
@@ -44,9 +44,6 @@ import Testing
     func omnibarTabAndRowTakeTheBrowsersCorners(preset: DensityPreset) throws {
         let want = try #require(Self.expected[preset])
         inDensity(preset) {
-            // The look's own corner: a value only, since the bar at rest draws the tab's corner.
-            let omnibar = OmnibarGlassLook.current.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight)
-            #expect(omnibar == want.omnibarRadius, "\(preset): omnibar radius \(omnibar)")
             let rest = OmnibarStyle.tabCornerRadius(height: OmnibarStyle.barHeight)
             #expect(rest == want.tabRadius, "\(preset): the bar at rest draws \(rest), a tab \(want.tabRadius)")
             #expect(OmnibarStyle.cardCornerRadius == want.cardRadius, "\(preset): dropdown radius \(OmnibarStyle.cardCornerRadius)")
