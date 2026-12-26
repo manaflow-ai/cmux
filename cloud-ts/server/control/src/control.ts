@@ -18,13 +18,13 @@ import type {
   TermSeq,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
-import { TYPED_MS, newId } from "@cloud-ts/protocol";
+import { TYPED_MS, newId, PROTOCOL_VERSION } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
-import type { MachineBoot, MachineDriver, MachineOwner, ProviderState } from "./drivers/types.ts";
+import type { MachineBoot, MachineDriver, MachineOwner, ProviderState, ResumeHooks } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
-import { type PoolClock, PoolRetry } from "./pool-retry.ts";
+import { type PoolClock, PoolRetry, processClock } from "./pool-retry.ts";
 import { refusalFields, Refused } from "./refusal.ts";
 import { type NamedMessage, Unheard } from "./unheard.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
@@ -42,6 +42,10 @@ type Link = {
   takesOnce?: boolean;
   /** Its agent types what a viewer numbered once (`TypedFrom`): what was sent here may be sent again. */
   typesOnce?: boolean;
+  /** Which agent is on it (`hello.build`): the SHA-256 of its file. None from an agent of before it was said. */
+  build?: string;
+  /** It makes room for a next agent by itself (`hello.makesRoom`) and speaks this plane's protocol. */
+  makesRoom?: boolean;
   /** Close the socket (a link gone silent). */
   close?(): void;
 };
@@ -60,6 +64,19 @@ type TermOwner = {
   open?: ToMachine;
   reopen?: ToMachine;
   on?: Link;
+  /** Asked for while its machine slept, and nothing heard of its shell yet: `said` is called with its first word. */
+  unmet?: { first: Promise<void>; said(): void };
+  /** Its client counts what it has (`term.open` with `has`) and hears where each piece begins. */
+  counts?: boolean;
+  /** Its client is back and may lack output: the machine is asked for that before anything else (`termResume`). */
+  behind?: boolean;
+  resuming?: Promise<Link | "over" | "no link">;
+  /** Its client is back: how far it had the output, and how much beyond that had gone into its dead connection as shown. */
+  back?: { from: TermSeq; unseen: number };
+  /** While the machine is asked. `met`: what follows the client's last byte has come. `past`: the end of what came beyond it. */
+  asked?: { met?: boolean; past?: TermSeq };
+  /** Its program ended while its client was away, and the client lacks some of the output before that. */
+  exit?: FromControl;
   /** How far this side has what its shell printed. */
   out?: TermSeq;
   queue?: Waiting[];
@@ -69,6 +86,15 @@ type TermOwner = {
   /** Its client's connection was lost and may come back: until when it waits, and what the client is told then. */
   waits?: TermWait;
 };
+
+const unmet = () => {
+  let said!: () => void;
+  const first = new Promise<void>((res) => (said = res));
+  return { first, said };
+};
+
+/** What a client asked for its terminal, as a runtime keeps it over a loss of memory. */
+export type TermAsk = { cols: number; rows: number; threadId?: string };
 
 /**
  * A terminal whose client's connection is gone. A client that ends its terminal says so (`term.close`). Its socket's end
@@ -95,6 +121,22 @@ function unheardOf(o: TermOwner, data: string, [shell, at]: TermSeq): string {
   return have > at ? Buffer.from(data, "base64").subarray(have - at).toString("base64") : data;
 }
 
+/** A piece of a terminal's output, to its client: once, and with no hole in it while the machine is asked for what lacks. */
+function pass(o: TermOwner, termId: string, data: string, seq: TermSeq) {
+  if (o.asked && !o.asked.met) {
+    if (o.out?.[0] === seq[0] && seq[1] > o.out[1]) {
+      o.asked.past = [seq[0], seq[1] + Buffer.byteLength(data, "base64")];
+      return;
+    }
+    o.asked.met = true;
+  }
+  const rest = unheardOf(o, data, seq);
+  if (!rest) return;
+  // While its client is away the place is kept too: whether that client counts is known when it is back.
+  const at = o.out![1] - Buffer.byteLength(rest, "base64");
+  o.sub.send({ op: "term.data", termId, data: rest, ...(o.counts || o.waits ? { seq: [seq[0], at] satisfies TermSeq } : {}) });
+}
+
 /** Kept for a client that is away, at most `TERM_HOLD_BYTES` of output: the oldest goes first. */
 function keep(w: TermWait, m: FromControl) {
   // An error of the time it was away says nothing to a client that opens the terminal again.
@@ -112,13 +154,17 @@ function keep(w: TermWait, m: FromControl) {
     const rest = old === m ? Buffer.from(old.data, "base64").subarray(-((TERM_HOLD_BYTES / 4) * 3)).toString("base64") : "";
     w.left += old.data.length - rest.length;
     w.bytes -= old.data.length - rest.length;
-    if (rest) w.kept[i++] = { ...old, data: rest };
+    const cut = Buffer.byteLength(old.data, "base64") - Buffer.byteLength(rest, "base64");
+    if (rest) w.kept[i++] = { ...old, data: rest, ...(old.seq ? { seq: [old.seq[0], old.seq[1] + cut] satisfies TermSeq } : {}) };
     else w.kept.splice(i, 1);
   }
 }
 
 /** `typed`: when a person typed it, by this side's clock; only for input its viewer numbered. */
 type Waiting = { msg: ToMachine; typed?: number };
+
+/** How long a machine that was asked for the output a client lacks may take to have sent it. */
+const TERM_ASK_MS = 5_000;
 
 /** What waits for one sleeping machine's next link, at most (`sendAwake`). */
 const AWAKE_MAX = 64;
@@ -136,6 +182,12 @@ const SPARE_HOLD_MS = 3 * 60_000;
 /** How long a wake may go without its agent's link or its provider's answer. Five times the
  * slowest wake seen in use, and as long as the link was waited for before. */
 const WAKE_LIMIT_MS = 60_000;
+/**
+ * How long an older agent's link is held back for its successor's: until this long after the install ended, and while
+ * the install runs, this long from its start (below WAKE_LIMIT_MS, so what waits for the machine still gets a link).
+ */
+const OLDER_AFTER_INSTALL_MS = 5_000;
+const OLDER_HELD_MS = 45_000;
 /** A wake an earlier life of the plane left this long ago is started again without being asked: someone was waiting for it. */
 const WAKE_WANTED_MS = 2 * 60_000;
 /** How long the provider may take to say where a machine is (`takeUp`). */
@@ -170,6 +222,8 @@ export type ControlOpts = {
    */
   linkQuietMs?: number;
   linkProbeMs?: number;
+  /** How long keys wait for the first word of a terminal that was asked for while its machine slept (default 1 s). */
+  termMeetMs?: number;
   /** What one terminal may hold of typed input while its machine wakes (default 256 KiB); the rest is dropped. */
   termQueueBytes?: number;
   /** How long a terminal waits for a client whose connection is gone (default 30 s; 0: not at all). */
@@ -178,6 +232,20 @@ export type ControlOpts = {
   log?: (line: string) => void;
   /** Something for a chat went out again on its machine's next link: what it was, and how often it has been sent now. */
   onSentAgain?: (what: SentAgain) => void;
+  /**
+   * The SHA-256 of the machine agent this host's driver installs with every `resume`. A machine that woke with an
+   * older one gets nothing on that agent's link while the install may still end it (`driverResume`).
+   */
+  agentBuild?: string;
+  /**
+   * The driver lays that agent beside a running one that makes room by itself (`hello.makesRoom`) and does not end it,
+   * unless it speaks another protocol. Such an agent is used like the current one.
+   */
+  agentBeside?: boolean;
+  /** Which agent a machine linked with, against the one the driver installs. No id: for a count. */
+  onAgent?: (what: { is: "current" | "older" | "refused"; makesRoom: boolean; waitedMs?: number }) => void;
+  /** The clock an older agent's link is held back by (the tests'). */
+  olderClock?: Pick<PoolClock, "after" | "now">;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
   routeTag?: () => string;
   /** Live sockets carry a `LiveClient.id` that outlives memory (edge): features may store state under it. */
@@ -301,6 +369,7 @@ export class Control {
     this.features = o.features ?? [];
     for (const f of this.features) if (f.binNs) this.binFeatures.set(f.binNs, f);
     this.rt = o.runtime ?? processRuntime;
+    this.olderClock = o.olderClock ?? processClock;
     this.poolRetry = new PoolRetry(() => this.refillPool(), o.signIn, o.poolClock);
     for (const m of o.store.machines()) if (m.state !== "deleted") this.machines.set(m.id, m as Machine);
     for (const t of o.store.threads(1000)) {
@@ -545,7 +614,7 @@ export class Control {
       if (now - since < 60_000 || now - (this.nudgedAt.get(m.id) ?? 0) < 120_000) continue;
       this.nudgedAt.set(m.id, now);
       this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch(async (e) => {
+      await this.driverResume(m, await this.boot(m)).catch(async (e) => {
         this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`);
         // The provider no longer has the VM: a spare is replaced now, not after five more minutes, and a chat's
         // machine is gone with its chats, which say so instead of working for ever.
@@ -567,7 +636,7 @@ export class Control {
     this.log(`machine address is now ${u}: telling the running machines`);
     for (const m of [...this.machines.values()]) {
       if (!m.providerId || m.state === "paused" || m.state === "pausing" || m.state === "deleted") continue;
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch((e) => this.log(`machine ${m.id}: new address not written: ${(e as Error).message}`));
+      await this.driverResume(m, await this.boot(m)).catch((e) => this.log(`machine ${m.id}: new address not written: ${(e as Error).message}`));
     }
   }
 
@@ -612,6 +681,79 @@ export class Control {
       this.pausing.delete(id);
     }
     this.setMachine(m, { state: "paused" });
+  }
+
+  private readonly olderClock: Pick<PoolClock, "after" | "now">;
+  /** The driver's resumes under way, by machine: how many, and when the last began. */
+  private installing = new Map<string, { n: number; since: number }>();
+  /** The links of older agents held back meanwhile (`driverResume`); `drop` ends the wait for a successor. */
+  private older = new Map<string, { link: Link; hello?: Extract<FromMachine, { op: "hello" }>; drop: () => void }>();
+
+  /**
+   * The driver's resume. With `agentBuild` it also puts this version's agent on the machine and ends an older one, but
+   * the older one runs on in the machine's memory and dials in first. What it was sent then went with it: the turn began,
+   * its agent was ended, and the chat stayed "working" with no answer. So its link is held back, and the machine
+   * counts as linked at its successor's hello. One that nothing replaces is used after all, a little later.
+   */
+  private async driverResume(m: Machine, boot: MachineBoot, hooks?: ResumeHooks): Promise<void> {
+    if (!this.o.agentBuild) return this.o.driver.resume(m.providerId, boot, this.ownerOf(m), hooks);
+    this.installing.set(m.id, { n: (this.installing.get(m.id)?.n ?? 0) + 1, since: this.olderClock.now() });
+    const l = this.links.get(m.id);
+    if (l && this.endsWithInstall(l)) {
+      this.links.delete(m.id);
+      this.holdOlder(m.id, l);
+    }
+    try {
+      await this.o.driver.resume(m.providerId, boot, this.ownerOf(m), hooks);
+    } finally {
+      const i = this.installing.get(m.id);
+      if (i && --i.n <= 0) this.installing.delete(m.id);
+      const o = this.older.get(m.id);
+      if (o && !this.installing.has(m.id)) {
+        o.drop();
+        o.drop = this.olderClock.after(OLDER_AFTER_INSTALL_MS, () => this.useOlder(m.id, o.link));
+      }
+    }
+  }
+
+  private agentSeen(msg: Extract<FromMachine, { op: "hello" }>) {
+    if (!this.o.agentBuild || !this.o.onAgent) return;
+    const is = msg.build === this.o.agentBuild ? "current" : msg.refused && this.o.agentBuild.startsWith(msg.refused) ? "refused" : "older";
+    try {
+      this.o.onAgent({ is, makesRoom: msg.makesRoom === true, ...(typeof msg.nextWaitsMs === "number" ? { waitedMs: Math.round(msg.nextWaitsMs) } : {}) });
+    } catch (e) {
+      this.log(`onAgent threw: ${(e as Error)?.message ?? e}`);
+    }
+  }
+
+  /** Whether an install ends the agent on this link. */
+  private endsWithInstall(l: Link): boolean {
+    return this.o.agentBuild !== undefined && l.build !== this.o.agentBuild && !(this.o.agentBeside && l.makesRoom);
+  }
+
+  private holdOlder(machineId: string, link: Link, hello?: Extract<FromMachine, { op: "hello" }>) {
+    this.dropOlder(machineId);
+    this.log(`machine ${machineId} linked with an older agent while this version's is installed: waiting for that one`);
+    const ran = this.olderClock.now() - (this.installing.get(machineId)?.since ?? 0);
+    const drop = this.olderClock.after(Math.max(OLDER_HELD_MS - ran, OLDER_AFTER_INSTALL_MS), () => this.useOlder(machineId, link));
+    this.older.set(machineId, { link, hello, drop });
+  }
+
+  private dropOlder(machineId: string) {
+    this.older.get(machineId)?.drop();
+    this.older.delete(machineId);
+  }
+
+  /** Its successor did not come (the install failed, changed nothing, or hangs): the older agent's link is the machine's. */
+  private useOlder(machineId: string, link: Link) {
+    const o = this.older.get(machineId);
+    if (o?.link !== link) return;
+    this.dropOlder(machineId);
+    if (this.links.has(machineId)) return;
+    if (o.hello) return this.linkUp(machineId, link, o.hello);
+    this.links.set(machineId, link);
+    for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
+    this.linkWaiters.delete(machineId);
   }
 
   /** The pauses and the wakes this life of the plane has under way. */
@@ -726,7 +868,7 @@ export class Control {
     );
     linked.catch(() => {});
     const resuming = (async () => {
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+      await this.driverResume(m, await this.boot(m), {
         started: (ms) => {
           startMs = ms;
           if (w) this.wakeLateMark(m.id, w, "vm_started");
@@ -1175,7 +1317,7 @@ export class Control {
     const w = this.wakeBegin(machineId);
     // This wake is the one: the wait below does not ask for a second (`wakeUnlinked`).
     const wake = (async () => {
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+      await this.driverResume(m, await this.boot(m), {
         started: () => {
           if (w) this.wakeLateMark(machineId, w, "vm_started");
         },
@@ -1219,7 +1361,7 @@ export class Control {
     const w = this.wakeBegin(machineId);
     const wake = (async () => {
       try {
-        await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+        await this.driverResume(m, await this.boot(m), {
           started: () => {
             if (w) this.wakeLateMark(machineId, w, "vm_started");
           },
@@ -1306,6 +1448,39 @@ export class Control {
     return this.links.get(machineId)?.warm ?? {};
   }
 
+  /** The machine is linked: what waited for it goes, and what its agent has not confirmed goes again. */
+  private linkUp(machineId: string, link: Link, msg: Extract<FromMachine, { op: "hello" }>) {
+    const m = this.machines.get(machineId);
+    if (!m) return;
+    if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
+    this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
+    this.links.set(machineId, link);
+    this.wakeLinked(machineId);
+    this.askedInVain(machineId);
+    const terms: Record<string, TermSeq> = {};
+    for (const [termId, o] of this.termOwners) {
+      // Asked for and nothing heard: all of it, whichever shell it is.
+      const has = o.out ?? (o.open ? (["", 0] satisfies TermSeq) : undefined);
+      if (o.machineId === machineId && has && !o.behind) terms[termId] = has;
+    }
+    link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null, terms });
+    if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
+    for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
+    this.linkWaiters.delete(machineId);
+    // A terminal asked for on a link that went before the machine answered: asked for again on this one.
+    for (const [termId, o] of this.termOwners)
+      if (o.machineId === machineId && o.behind) void this.termResume(termId, o, link);
+      else if (o.machineId === machineId && o.open) {
+        link.send(o.open);
+        o.on = link;
+      }
+    // Sizes that changed while it slept, for which nobody woke it.
+    for (const send of this.whenLinked.get(machineId)?.values() ?? []) send(link);
+    this.whenLinked.delete(machineId);
+    this.resendStarts(machineId, link);
+    this.resendUnheard(machineId, link);
+  }
+
   onMachineMessage(machineId: string, link: Link, msg: FromMachine) {
     link.lastRx = Date.now();
     const m = this.machines.get(machineId);
@@ -1322,31 +1497,12 @@ export class Control {
         link.warm = msg.warm;
         link.takesOnce = msg.takesOnce === true;
         link.typesOnce = msg.typesOnce === true;
-        if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
-        this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
-        this.links.set(machineId, link);
-        this.wakeLinked(machineId);
-        const terms: Record<string, TermSeq> = {};
-        for (const [termId, o] of this.termOwners) {
-          // Asked for and nothing heard: all of it, whichever shell it is.
-          const has = o.out ?? (o.open ? (["", 0] satisfies TermSeq) : undefined);
-          if (o.machineId === machineId && has) terms[termId] = has;
-        }
-        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null, terms });
-        if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
-        for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
-        this.linkWaiters.delete(machineId);
-        // A terminal asked for on a link that went before the machine answered: asked for again on this one.
-        for (const o of this.termOwners.values())
-          if (o.machineId === machineId && o.open) {
-            link.send(o.open);
-            o.on = link;
-          }
-        // Sizes that changed while it slept, for which nobody woke it.
-        for (const send of this.whenLinked.get(machineId)?.values() ?? []) send(link);
-        this.whenLinked.delete(machineId);
-        this.resendStarts(machineId, link);
-        this.resendUnheard(machineId, link);
+        link.build = msg.build;
+        link.makesRoom = msg.makesRoom === true && msg.version === PROTOCOL_VERSION;
+        this.agentSeen(msg);
+        if (this.endsWithInstall(link) && this.installing.has(machineId)) return this.holdOlder(machineId, link, msg);
+        this.dropOlder(machineId);
+        this.linkUp(machineId, link, msg);
         return;
       }
       case "session.got":
@@ -1398,11 +1554,12 @@ export class Control {
         const owner = this.termOwners.get(msg.termId);
         const nothingHeard = !!owner?.open;
         if (owner?.open) owner.open = undefined;
+        owner?.unmet?.said();
+        if (owner) owner.unmet = undefined;
         if (msg.op === "term.data" && msg.seq && owner) {
           // Which of it its client has is not known here any more: better a gap than all of it twice.
           if (msg.again && !owner.out && !nothingHeard) return;
-          const data = unheardOf(owner, msg.data, msg.seq);
-          if (data) owner.sub.send({ op: "term.data", termId: msg.termId, data });
+          pass(owner, msg.termId, msg.data, msg.seq);
           return;
         }
         owner?.sub.send(msg);
@@ -1432,6 +1589,7 @@ export class Control {
         const waiting = this.pongWaiters.get(machineId);
         this.pongWaiters.delete(machineId);
         for (const w of waiting ?? []) w();
+        if (this.caughtUp.get(msg.at)?.link === link) this.caughtUp.get(msg.at)!.done(true);
         return;
       }
       case "ext":
@@ -1492,9 +1650,11 @@ export class Control {
   }
 
   onMachineClose(machineId: string, link: Link) {
+    if (this.older.get(machineId)?.link === link) this.dropOlder(machineId);
     if (this.links.get(machineId) === link) {
       this.links.delete(machineId);
       this.unlinkedSince.set(machineId, Date.now());
+      this.askedInVain(machineId);
       this.log(`machine ${machineId} link down after ${Math.round((Date.now() - link.connectedAt) / 1000)} s`);
     }
   }
@@ -1502,22 +1662,41 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false, build?: string, makesRoom = false) {
     link.warm = warm;
+    link.build = build;
+    link.makesRoom = makesRoom;
     link.takesOnce = takesOnce;
     link.typesOnce = typesOnce;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
   }
 
   /** A client socket's subscriptions, without sending a snapshot again. */
-  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string; out?: TermSeq }[] }) {
+  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string; out?: TermSeq; ask?: TermAsk; counts?: true }[] }) {
     if (a.all) this.globalSubs.add(sub);
     for (const id of a.threads ?? []) {
       let set = this.subs.get(id);
       if (!set) this.subs.set(id, (set = new Set()));
       set.add(sub);
     }
-    for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub, out: t.out });
+    for (const t of a.terms ?? []) {
+      const o: TermOwner = { machineId: t.machineId, sub, out: t.out, counts: t.counts };
+      if (t.ask) {
+        // Asked for while the machine slept. It may not know the terminal, so the question goes before anything else; one
+        // it has stays as it is.
+        const chat = typeof t.ask.threadId === "string" ? this.threads.get(t.ask.threadId) : undefined;
+        o.reopen = this.termAsk(t.machineId, { ...t.ask, termId: t.termId, threadId: chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined });
+        if (t.counts && t.out) {
+          o.behind = true;
+          o.asked = {};
+        }
+        if (!t.out || o.behind) {
+          o.open = o.reopen;
+          o.unmet = unmet();
+        }
+      }
+      this.termOwners.set(t.termId, o);
+    }
   }
 
   /** Threads whose first turn was cancelled before their session start went out. */
@@ -1587,7 +1766,7 @@ export class Control {
         this.log(`machine ${m.id} has no link and is asked for: waking it`);
         const w = this.wakeBegin(m.id);
         p = (async () => {
-          await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+          await this.driverResume(m, await this.boot(m), {
             started: () => {
               if (w) this.wakeLateMark(m.id, w, "vm_started");
             },
@@ -2302,7 +2481,7 @@ export class Control {
    * Opens a terminal on a machine. With `threadId`, a chat on that machine, it opens where the chat's agent works:
    * the folder brought for it, its clone, or its own folder. Without, or for a chat of another machine, at home.
    */
-  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string, typed?: TypedFrom) {
+  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string, typed?: TypedFrom, wake = true, given?: TermSeq) {
     // Known from now on: what is typed before the machine is there (it may be waking) waits for the open.
     let was = this.termOwners.get(termId);
     // The same id on another machine is another terminal: the one that had it ends.
@@ -2310,9 +2489,25 @@ export class Control {
       this.termClose(termId);
       was = undefined;
     }
-    if (was?.waits) {
+    const has = given?.[0] ? given : undefined;
+    let asked: TermOwner["asked"];
+    let out = was?.out;
+    let exit: FromControl | undefined;
+    if (has) {
+      // The client says itself how far it has it: what went into a dead connection counted as heard here. What was kept and
+      // follows on that goes at once, also from a machine that sleeps. The machine has the rest.
+      const o: TermOwner = { machineId, sub, out: has, counts: true, asked: {} };
+      for (const m of was?.waits?.kept ?? [])
+        if (m.op === "term.data" && m.seq) pass(o, termId, m.data, m.seq);
+        else if (m.op === "term.exit") exit = m;
+        else sub.send(m);
+      asked = o.asked;
+      out = o.out;
+    }
+    if (was?.waits && has) this.termForget(termId, was);
+    else if (was?.waits) {
       if (was.waits.left) this.log(`terminal ${termId}: ${was.waits.left} bytes of its output were not kept while its client was away`);
-      for (const m of was.waits.kept) sub.send(m);
+      for (const m of was.waits.kept) sub.send(m.op === "term.data" ? { op: m.op, termId, data: m.data } : m);
       this.termForget(termId, was);
       // Its shell ended meanwhile, and the client has heard so.
       if (was.waits.exited) return;
@@ -2321,35 +2516,129 @@ export class Control {
       was.sub.send({ op: "term.exit", termId, code: null });
     }
     // What was typed and still waits for the machine goes with it, once.
-    const o: TermOwner = { machineId, sub, queue: was?.queue ?? [], queued: was?.queued ?? 0, dropped: was?.dropped, out: was?.out };
+    const o: TermOwner = { machineId, sub, queue: was?.queue ?? [], queued: was?.queued ?? 0, dropped: was?.dropped, out, counts: !!given, behind: !!has, asked, exit };
     if (was) was.queue = [];
     this.termOwners.set(termId, o);
+    const state = this.machines.get(machineId)?.state;
+    const awake = state !== "paused" && state !== "pausing" ? this.links.get(machineId) : undefined;
+    if (has) o.back = { from: has, unseen: was?.out?.[0] === has[0] ? Math.max(0, was.out[1] - has[1]) : 0 };
+    if (exit) {
+      const lacks = !!was?.out && was.out[0] === out?.[0] && was.out[1] > out[1];
+      if (lacks && awake) return void this.termResume(termId, o, awake);
+      this.termOwners.delete(termId);
+      this.termCaughtUp(o, true);
+      return sub.send(exit);
+    }
+    // Nobody is waiting for it: this is no use of the machine. Typed input that waits is somebody.
+    if (!wake && !o.queue?.length) {
+      o.queue = undefined;
+      o.open = o.reopen = this.termAsk(machineId, { termId, cols, rows, threadId, typed });
+      o.unmet = unmet();
+      // Without a link that is awake it goes with the next `hello`, or before the first key.
+      if (awake && o.behind) void this.termResume(termId, o, awake);
+      else if (awake) this.termDeliver(o, awake, []);
+      return;
+    }
     this.termTouch(machineId);
     const opening = (async () => {
-      let link: Link;
+      let link: Link | undefined;
       try {
-        link = await this.termLink(machineId);
+        link = await this.termReady(termId, o);
       } catch (e) {
         if (this.termOwners.get(termId) === o) this.termOwners.delete(termId);
         throw e;
       }
-      // Closed, or asked for again, while its machine woke.
-      if (this.termOwners.get(termId) !== o) return;
-      const t = threadId ? this.threads.get(threadId) : undefined;
-      const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place, ...(typed ? { typed: { ...typed } } : {}) };
+      // Closed, or asked for again, while its machine woke; or its program has ended.
+      if (!link || this.termOwners.get(termId) !== o) return this.termEnded(termId, o);
+      o.open = o.reopen = this.termAsk(machineId, { termId, cols, rows, threadId, typed });
       this.termDrain(termId, o, link);
     })();
     // The answer comes on the machine's socket (it may be waking): stay in memory for it (a no-op on a long-lived process).
     this.rt.waitUntil(opening.catch(() => {}));
     return opening;
   }
+  /** Below zero no ping is numbered elsewhere. From the clock: a plane that started again does not use a number twice. */
+  private askNo = Date.now() * 1000;
+  /**
+   * By the number of the ping that went after the question: a machine answers in order, so its pong ends the answer, on the
+   * link it was asked on.
+   */
+  private caughtUp = new Map<number, { machineId: string; link: Link; done(all: boolean): void }>();
+  /**
+   * One line for each client that lacked output when it came back: how much, and whether it has all of it now. Never what.
+   * To the console: the edge has no `log`. scripts/cmux-next/cmux-platform-prod-logs.py counts it and takes only these words.
+   */
+  private termCaughtUp(o: TermOwner, whole: boolean) {
+    const b = o.back;
+    o.back = undefined;
+    if (!b || !o.out) return;
+    const behind = o.out[0] === b.from[0] ? o.out[1] - b.from[1] : 0;
+    if (behind || b.unseen || !whole) console.log(`terminal client back: ${behind} bytes behind, ${b.unseen} lost in its dead connection, ${whole ? "all" : "not all"} sent again`);
+  }
+  /** The machine has another link, or none: what was asked on the one before is not answered any more. */
+  private askedInVain(machineId: string) {
+    for (const a of this.caughtUp.values()) if (a.machineId === machineId && a.link !== this.links.get(machineId)) a.done(false);
+  }
+  /**
+   * What the client of a terminal lacks of its output (its connection was dead before anyone knew) comes from the machine,
+   * which keeps the last 2 MiB, and then the word that this was all. Only then is the terminal asked for: a program that
+   * ended meanwhile is heard to have ended, instead of a new shell in its place.
+   * Answers with the link this ended on: only that one takes what comes next.
+   * "over": it has ended, or is no longer this one's. "no link": still to be asked, on the machine's next link.
+   */
+  private termResume(termId: string, o: TermOwner, link: Link): Promise<Link | "over" | "no link"> {
+    if (o.resuming) return o.resuming;
+    const p = (async (): Promise<Link | "over" | "no link"> => {
+      const no = -++this.askNo;
+      o.asked ??= {};
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const all = await new Promise<boolean>((res) => {
+        this.caughtUp.set(no, { machineId: o.machineId, link, done: res });
+        timer = setTimeout(() => res(false), TERM_ASK_MS);
+        link.send({ op: "link.seq", seq: null, terms: { [termId]: o.out! } });
+        link.send({ op: "ping", at: no });
+      });
+      clearTimeout(timer);
+      this.caughtUp.delete(no);
+      o.resuming = undefined;
+      // Its exit came with the rest, or its client is gone again.
+      if (this.termOwners.get(termId) !== o) return "over";
+      // The link died meanwhile: its next one asks again.
+      const now = this.links.get(o.machineId);
+      if (now !== link) return now ? this.termResume(termId, o, now) : "no link";
+      const past = o.asked?.met ? undefined : o.asked?.past;
+      o.asked = undefined;
+      o.behind = false;
+      if (past) o.out = past;
+      this.termCaughtUp(o, all && !past);
+      // Not all of it, and more has been passed over meanwhile: it hears of the hole.
+      if (all || past) o.sub.send({ op: "term.data", termId, data: "", seq: o.out! });
+      if (o.exit) {
+        this.termOwners.delete(termId);
+        o.sub.send(o.exit);
+        return "over";
+      }
+      if (o.open && !o.queue) this.termDeliver(o, link, []);
+      return link;
+    })();
+    o.resuming = p;
+    this.rt.waitUntil(p);
+    return p;
+  }
+  /** What the machine is asked for a terminal, with the place its chat works in. */
+  private termAsk(machineId: string, a: TermAsk & { termId: string; typed?: TypedFrom }): ToMachine {
+    const t = a.threadId ? this.threads.get(a.threadId) : undefined;
+    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+    return { op: "term.open", termId: a.termId, cols: a.cols, rows: a.rows, ...place, ...(a.typed ? { typed: { ...a.typed } } : {}) };
+  }
   /**
    * Keys for a terminal. A machine its provider paused under an open terminal (`pausesIdle`) holds a link that
    * answers nothing: keys sent on it were lost, and the terminal looked frozen for good. So a quiet link is asked
    * first and the machine woken (`waitLink`), and the keys of one terminal go out in the order they came.
    */
-  termInput(termId: string, data: string, typed?: TypedAt) {
+  termInput(termId: string, data: string, typed?: TypedAt, wake = true) {
+    const o = wake ? undefined : this.termOwners.get(termId);
+    if (o && !o.queue) return this.sendAwake(o.machineId, `keys ${termId}`, (link) => this.termOwners.get(termId) === o && this.termDeliver(o, link, [{ op: "term.input", termId, data }]));
     if (!typed) return this.termSend(termId, { op: "term.input", termId, data }, data.length);
     this.termSend(termId, { op: "term.input", termId, data, typed }, data.length, Date.now() - typed.age);
   }
@@ -2406,6 +2695,42 @@ export class Control {
   }
 
   /**
+   * `termLink`, for keys. A terminal asked for while its machine slept may have ended there meanwhile, and the machine
+   * hears of that end, of the question and of the keys in one breath: the keys went to the shell that was ending. They
+   * wait for the shell's first word, or a moment under a program that says nothing.
+   */
+  private async termMet(termId: string, o: TermOwner): Promise<Link | undefined> {
+    for (;;) {
+      const link = await this.termReady(termId, o);
+      if (!link || !o.unmet) return link;
+      if (o.on !== link) this.termDeliver(o, link, []);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([o.unmet?.first, new Promise<void>((res) => (timer = setTimeout(res, this.o.termMeetMs ?? 1_000)))]);
+      clearTimeout(timer);
+      // Gone while the keys waited: they go on the next one, not into this.
+      if (this.links.get(o.machineId) !== link) continue;
+      o.unmet = undefined;
+      return link;
+    }
+  }
+
+  /** Closed while its machine was asked: nothing else tells the machine. */
+  private termEnded(termId: string, o: TermOwner) {
+    if (o.closed && !this.termOwners.has(termId)) this.links.get(o.machineId)?.send({ op: "term.close", termId });
+  }
+
+  /** `termLink`, with the output its client lacks sent again first. The link is the machine's now. None: it is over. */
+  private async termReady(termId: string, o: TermOwner): Promise<Link | undefined> {
+    for (;;) {
+      const link = await this.termLink(o.machineId);
+      if (!o.behind) return link;
+      const on = await this.termResume(termId, o, link);
+      if (on === "over") return undefined;
+      if (on !== "no link" && this.links.get(o.machineId) === on) return on;
+    }
+  }
+
+  /**
    * What a person types, to the terminal's machine. A link that spoke a moment ago takes it at once. A quiet one of
    * a provider that pauses machines unasked is asked first, as for a prompt (`waitLink`): a paused machine keeps its
    * socket open and answers nothing, so keystrokes sent on it were lost with no echo and no error. Until the link
@@ -2417,11 +2742,11 @@ export class Control {
     this.termTouch(o.machineId);
     if (!o.queue) {
       const l = this.links.get(o.machineId);
-      if (l && this.machines.get(o.machineId)?.state !== "paused" && !this.linkQuiet(o.machineId, l)) return this.termDeliver(o, l, [msg]);
+      if (l && !o.behind && this.machines.get(o.machineId)?.state !== "paused" && !this.linkQuiet(o.machineId, l)) return this.termDeliver(o, l, [msg]);
       o.queue = [];
       o.queued = 0;
-      const sent = this.termLink(o.machineId).then(
-        (link) => this.termDrain(termId, o, link),
+      const sent = this.termMet(termId, o).then(
+        (link) => (link ? this.termDrain(termId, o, link) : this.termEnded(termId, o)),
         (e) => {
           const lost = o.queue?.length ?? 0;
           o.queue = undefined;
