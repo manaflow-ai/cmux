@@ -194,8 +194,12 @@ fn main() {
             "cargo:warning=zig's cache {} names an output that is not there; building once more without it",
             cache.display()
         );
-        if std::fs::rename(&cache, &aside).is_ok() {
-            let _ = std::fs::remove_dir_all(&aside);
+        let _ = std::fs::rename(&cache, &aside);
+        // this one, and any a build killed during the delete left behind
+        for entry in std::fs::read_dir(&ghostty_dir).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(".zig-cache-broken-") {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
         }
         out = run(&mut command);
     }
