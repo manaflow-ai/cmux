@@ -98,6 +98,7 @@ pub mod chief_machine;
 pub mod chief_resize;
 pub mod chief_turn;
 mod classic;
+mod classic_display;
 mod flags;
 mod fork_runs;
 mod http;

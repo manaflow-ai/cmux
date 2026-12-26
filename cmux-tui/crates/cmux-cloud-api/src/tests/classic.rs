@@ -343,3 +343,40 @@ fn an_opened_port_answers_its_url_without_the_token() {
     }
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
+
+const PRESS: &str = "7d9f0c5e-7a55-4b0e-9d2f-1c2b3a4d5e6f";
+
+/// New Display runs classic's own helper on the VM, named by the press that asked, and answers numbers only.
+#[test]
+fn a_new_display_runs_classics_helper_and_answers_its_number() {
+    let (origin, seen) = fake(|_| {
+        ok(
+            r#"{"exitCode":0,"stderr":"","stdout":"{\"version\":1,\"canCreate\":true,\"created\":\"display:2\",\"displays\":[{\"id\":\"display:1\",\"number\":1,\"port\":6901,\"state\":\"running\"},{\"id\":\"display:2\",\"number\":2,\"port\":6902,\"state\":\"running\"}]}\n"}"#,
+        )
+    });
+    let args = json!({ "verb": "new_display", "id": VM, "request_id": PRESS });
+    let answer = classic_call(&origin, Auth::Stack, args).unwrap();
+    assert_eq!(answer, json!({ "created": 2, "displays": [1, 2] }));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].target(), format!("POST /api/vm/{VM}/exec"));
+    let command = seen[0].json()["command"].as_str().unwrap().to_owned();
+    assert!(command.contains(&format!("create --request-id {PRESS}")), "{command}");
+    assert!(!command.contains('@'), "every placeholder is filled");
+    // The whole script is one single-quoted word, and classic refuses a command over 64 KiB.
+    assert_eq!(command.matches('\'').count(), 2);
+    assert!(command.len() < 64 * 1024, "{}", command.len());
+}
+
+#[test]
+fn a_display_that_did_not_start_is_a_refusal_and_only_a_uuid_names_a_press() {
+    for stdout in [r#"{\"error\":\"display_start_failed\",\"created\":\"display:2\"}"#, "", "{}"] {
+        let (origin, _) =
+            fake(move |_| ok(&format!(r#"{{"exitCode":0,"stderr":"","stdout":"{stdout}"}}"#)));
+        let args = json!({ "verb": "new_display", "id": VM, "request_id": PRESS });
+        assert!(classic_call(&origin, Auth::Stack, args).is_err(), "{stdout}");
+    }
+    let (origin, seen) = fake(|_| ok("{}"));
+    let args = json!({ "verb": "new_display", "id": VM, "request_id": "1'; rm -rf ~; '" });
+    assert!(classic_call(&origin, Auth::Stack, args).is_err());
+    assert!(seen.lock().unwrap().is_empty());
+}
