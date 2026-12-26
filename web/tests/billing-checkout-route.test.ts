@@ -230,6 +230,77 @@ describe("billing checkout route", () => {
     expect(getUser).toHaveBeenCalledWith(SIGNED_IN_USER_ID);
     expect(createdStripeSessions[0]).toMatchObject({ client_reference_id: SIGNED_IN_USER_ID, metadata: expect.objectContaining({ cmuxSource: "cli_billing_checkout", cmuxClient: "cli", plan: "max" }) });
   });
+
+  describe("native NEXT checkout", () => {
+    function checkout(plan: string, scheme = "cmux-next", origin = "https://cmux.test") {
+      return POST(new NextRequest(`${origin}/api/billing/checkout`, {
+        method: "POST",
+        headers: { authorization: "Bearer app-access", "x-stack-refresh-token": "app-refresh", "content-type": "application/json" },
+        body: JSON.stringify({ plan, cmux_scheme: scheme }),
+      }));
+    }
+
+    test.each([
+      ["next_plus", "next_plus"],
+      ["next_pro", "next_pro"],
+      ["next_max", "next_max"],
+      [" NEXT_PRO ", "next_pro"],
+    ])("binds %s to the native account and callback", async (requestedPlan, plan) => {
+      stripeConfigured = true;
+      process.env[`STRIPE_PRICE_${plan.toUpperCase()}_MONTHLY`] = "price_configured";
+      userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
+
+      const response = await checkout(requestedPlan);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ url: "https://checkout.stripe.com/c/session", plan, flow: "checkout" });
+      expect(getUser).toHaveBeenCalledTimes(1);
+      expect(getUser).toHaveBeenCalledWith(SIGNED_IN_USER_ID);
+      expect(createdStripeSessions[0]).toMatchObject({
+        client_reference_id: SIGNED_IN_USER_ID,
+        metadata: { plan, billingInterval: "month", nativeCallbackScheme: "cmux-next" },
+        success_url: "https://cmux.test/api/billing/complete?session_id={CHECKOUT_SESSION_ID}&cmux_scheme=cmux-next",
+      });
+    });
+
+    test("returns an authenticated portal session to an upgrading subscriber", async () => {
+      stripeConfigured = true;
+      process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
+      stripeActiveSubscriptionRows = [{ plan: "next_plus", id: "sub_plus", customerId: "cus_plus" }];
+      userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
+      nextPlanSwitchPortalSession.mockImplementation(async () => ({ url: "https://billing.stripe.com/p/session/next_switch" }));
+
+      const response = await checkout("next_pro");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ url: "https://billing.stripe.com/p/session/next_switch", plan: "next_pro", flow: "portal" });
+      expect(nextPlanSwitchPortalSession).toHaveBeenCalledWith({ customerId: "cus_plus", subscriptionId: "sub_plus", origin: "https://cmux.test" });
+      expect(createStripeSession).not.toHaveBeenCalled();
+    });
+
+    test("returns the billing dashboard when the NEXT plan is already active", async () => {
+      stripeConfigured = true;
+      process.env.STRIPE_PRICE_NEXT_PLUS_MONTHLY = "price_configured_plus";
+      stripeActiveSubscriptionRows = [{ plan: "next_pro" }];
+      userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
+
+      const response = await checkout("next_plus");
+      expect(await response.json()).toEqual({
+        url: "https://cmux.test/dashboard/billing?welcome=active",
+        plan: "next_plus",
+        flow: "already_active",
+      });
+      expect(createStripeSession).not.toHaveBeenCalled();
+    });
+
+    test("reports an unconfigured NEXT plan without creating a checkout session", async () => {
+      stripeConfigured = true;
+
+      const response = await checkout("next_max");
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: "plan_unavailable" });
+      expect(createStripeSession).not.toHaveBeenCalled();
+    });
+  });
+
   beforeEach(() => {
     getUser.mockClear();
     signedInUser.update.mockClear();
