@@ -56,7 +56,7 @@ public struct HalfMadeWorkspace {
         guard windows.contains(where: { $0.contains(id) && $0.count > 1 }) else { return "alone in its window, or in none" }
         guard let (workspace, key, connection) = await idle() else { return "in use, gone, or the store is behind" }
         guard let maker, maker == daemon.identity.map({ String($0.pid) }) else { return "another daemon process made it" }
-        guard workspace.kind == nil, workspace.nameSource == .auto, workspace.color == nil, workspace.icon == nil,
+        guard (workspace.kind ?? "normal") == "normal", workspace.nameSource == .auto, workspace.color == nil, workspace.icon == nil,
               !workspace.pinned, !workspace.keepAwake, workspace.workspaceDescription == nil, workspace.taskStatus == nil,
               workspace.checklist.isEmpty else { return "named or marked" }
         let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
