@@ -1,5 +1,5 @@
 /// Offline machines can have no children until the first successful handshake.
-/// Only intercept Classic headers and their add button. Live lists still fold normally.
+/// A populated section folds locally even while the transport reconnects.
 @MainActor
 extension SidebarMachine {
     public func classicHeader(status: String) -> SidebarMachine {
@@ -37,7 +37,7 @@ public struct ClassicCloudSidebarActions {
             guard let section = model.sections.first(where: { $0.id == .machine(machine) }),
                   let header = section.machine, header.isClassicCloud else { return fallback(intent) }
             guard !model.isOnboardingLocked else { return }
-            if !create, header.status == .connected, !section.nodes.isEmpty { return fallback(intent) }
+            if !create, section.isCollapsed || !section.nodes.isEmpty { return fallback(intent) }
             guard opening.insert(machine).inserted else { return }
             // task-owner: one open per machine in this window, through the session's bounded attach.
             Task {
