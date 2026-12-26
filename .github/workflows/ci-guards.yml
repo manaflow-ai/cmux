@@ -2716,6 +2716,7 @@ jobs:
           python3 tests/test_report_debug_labs_keys.py || status=1
           python3 tests/test_scroll_measurement_metrics.py || status=1
           python3 tests/test_side_instance_protected_root.py || status=1
+          python3 tests/test_side_instance_spare_leftovers.py || status=1
           python3 tests/test_static_analysis_daily_findings.py || status=1
           python3 tests/test_swap_classify.py || status=1
           python3 tests/test_unittest_shard.py || status=1

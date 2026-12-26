@@ -137,9 +137,11 @@ class SpareLeftovers(unittest.TestCase):
         self.assertEqual([x.split(".gone-")[0] for x in left], ["warm-x-f1"])
         (self.bin / "rm").unlink()
         self.assertEqual(self.leftovers(), left)
+        shutil.rmtree(self.side / "warm-x-f2")  # the spare that sweep followed; with it current, `spare` does nothing
         again = self.run_script("spare", "warm-x")
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertEqual(sorted(p.name for p in self.side.iterdir() if ".gone-" in p.name), [])
+        self.assertIn("removed 1 half-made copies", again.stdout)
+        self.assertEqual(sorted(p.name for p in self.side.iterdir()), ["warm-x", "warm-x-f1"])
 
     def test_no_answer_about_open_files_keeps_them_all(self) -> None:
         self.half("warm-x-f1")
