@@ -101,13 +101,15 @@ pub fn answer(
     team: &str,
     mut send: impl FnMut(&str, &str, &Value) -> super::sender::Answer,
 ) -> Value {
+    use cmux_cloud_routes::{self as routes, Route};
+
     use super::github::refusal;
     use super::sender::Answer;
     if let Err(why) = ask.validate() {
         return refusal("request.invalid", &why);
     }
-    let path = format!("/v1/cloud/machines/{machine}/previews/refresh");
-    let inventory = match sent_patiently(&mut send, "POST", &path, &json!({})) {
+    let refresh = routes::cloud_previews_refresh(machine);
+    let inventory = match sent_patiently(&mut send, refresh.method, &refresh.path, &json!({})) {
         Answer::Http { status: 200, body } => body,
         Answer::Http { body, .. } => {
             return refusal(
@@ -153,14 +155,13 @@ pub fn answer(
     let (Some(port), Some(audience)) = (ask.port, ask.audience.as_ref()) else {
         return refusal("request.invalid", "A port and audience are required.");
     };
-    let base = format!("/v1/cloud/machines/{machine}/previews/{port}");
-    let (method, path, body) = match audience {
+    let port = port.to_string();
+    let grant = || routes::cloud_previews_grant(machine, &port);
+    let (Route { method, path }, body) = match audience {
         // Leave expiry/use limits to the platform's link policy.
-        ShareAudience::Link => ("POST", format!("{base}/links"), json!({})),
-        ShareAudience::Team => ("PUT", format!("{base}/grants"), json!({"kind":"team", "id":team})),
-        ShareAudience::User(id) => {
-            ("PUT", format!("{base}/grants"), json!({"kind":"user", "id":id}))
-        }
+        ShareAudience::Link => (routes::cloud_previews_create_link(machine, &port), json!({})),
+        ShareAudience::Team => (grant(), json!({"kind":"team", "id":team})),
+        ShareAudience::User(id) => (grant(), json!({"kind":"user", "id":id})),
     };
     let sent = if method == "PUT" {
         sent_patiently(&mut send, method, &path, &body)

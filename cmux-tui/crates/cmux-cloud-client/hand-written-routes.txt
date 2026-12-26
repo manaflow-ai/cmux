@@ -22,10 +22,6 @@ cmux-tui/src/link/start_chat_cli/reservations.rs /v1/machines/reservations/{}
 acpmux/src/mesh_http.rs /v1/machines/credentials/self
 cmux-cloud-config/src/install_auth.rs /v1/auth/challenge
 cmux-cloud-config/src/install_auth.rs /v1/auth/token
-cmux-host/src/cloud/machine_preview.rs /v1/cloud/machines/{machine}/previews/refresh
-cmux-host/src/cloud/machine_preview.rs /v1/cloud/machines/{machine}/previews/{port}/links
-cmux-host/src/cloud/preview.rs /v1/cloud/machines/{machine}/previews/refresh
-cmux-host/src/cloud/preview.rs /v1/cloud/machines/{machine}/previews/{port}
 cmux-server/src/pairing/unpair.rs /v1/auth/challenge
 cmux-tui/src/cli/runnable_link.rs /v1/machines/{machine}
 # Not in openapi.json yet; they match another route only by placeholders, and move once the spec has them.
