@@ -20,6 +20,7 @@ import { type Identity, ownsIdentity, watchBootFile, watchPausingMark, watchResu
 import { setControlIdentity } from "./identity.ts";
 import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
+import { commandsLeft, markProcesses } from "./procs.ts";
 import { judge, nextWaits, offerRoom, overdue, refusedBuild, watchRoom } from "./room.ts";
 import { Ring } from "./ext/term.ts";
 import { resolveTermCwd } from "./term-cwd.ts";
@@ -36,6 +37,7 @@ const BUILD = (() => {
 /** It makes room for a next agent by itself (room.ts), where the launcher says that it would start that one. */
 const roomDir = process.env.CLOUD_TS_ROOM === "1" && process.env.CLOUD_TS_BOOT_FILE ? dirname(process.env.CLOUD_TS_BOOT_FILE) : undefined;
 const makesRoom = roomDir !== undefined && offerRoom(roomDir);
+if (makesRoom) markProcesses(); // before the first harness starts
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
 // from a boot file that arrives later when the agent starts from an image (see boot.ts).
@@ -400,7 +402,11 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
   const wasParked = parked;
   // Awake after a pause, with no link yet, so nobody has sent anything: the time for a next agent that waited too long.
   // A turn the pause interrupted goes on first.
-  if (wasParked && makesRoom && overdue(roomDir!) && requests === 0 && opening.size === 0 && working.size === 0) return end();
+  if (wasParked && makesRoom && overdue(roomDir!) && requests === 0 && opening.size === 0 && working.size === 0) {
+    // What it did not wait for any longer: names of programs, nothing they were given.
+    const left = [...(terms.size ? [`${terms.size} terminal(s)`] : []), ...new Set(commandsLeft())];
+    return end(left.length ? `, after a day with these still running: ${left.slice(0, 12).join(", ")}` : "");
+  }
   parked = false;
   if (wasParked) wokeMono = performance.now();
   if (wasParked) for (const e of MACHINE_EXTS) e.unpark?.();
@@ -590,8 +596,8 @@ async function leave() {
   if (!ended || lastUse !== used) return dial();
   end();
 }
-function end() {
-  linkLog("over", "a next agent takes its place");
+function end(more = "") {
+  linkLog("over", `a next agent takes its place${more}`);
   process.kill(process.pid, "SIGTERM");
 }
 

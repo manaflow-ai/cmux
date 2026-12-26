@@ -14,9 +14,10 @@
 //   .strikes     how often that was the build's own fault (`judge`)
 //   .refused     a build that is not tried again: it ended by itself (the launcher's word), or it had STRIKES
 
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@cloud-ts/protocol";
+import { commandsLeft } from "./procs.ts";
 
 /** How long nothing must have happened here. */
 const QUIET_MS = Number(process.env.CLOUD_TS_ROOM_QUIET_MS ?? 10_000);
@@ -102,39 +103,13 @@ export function judge(dir: string, upMs: number) {
 /** Calls `leave` once a next agent lies in `dir` and nothing has been under way for QUIET_MS; again later if it stays. */
 export function watchRoom(dir: string, o: { busy(): boolean; lastUse(): number; leave(): Promise<void> }) {
   // Went back a moment ago: this start is that, and the next try waits.
-  const from = performance.now() + (existsSync(join(dir, ".went-back")) ? AGAIN_MS : 0);
+  let from = performance.now() + (existsSync(join(dir, ".went-back")) ? AGAIN_MS : 0);
   let leaving = false;
   setInterval(() => {
-    if (leaving || performance.now() < from || performance.now() - o.lastUse() < QUIET_MS || nextWaits(dir) === undefined || o.busy() || commandUnder(process.pid)) return;
+    if (leaving || performance.now() < from || performance.now() - o.lastUse() < QUIET_MS || nextWaits(dir) === undefined || o.busy()) return;
+    // A server may run for hours: looked for again after a while, not every second.
+    if (commandsLeft().length) return void (from = performance.now() + QUIET_MS);
     leaving = true;
     void o.leave().finally(() => (leaving = false));
   }, Math.min(1_000, QUIET_MS)).unref?.();
-}
-
-const SHELLS = new Set(["sh", "bash", "dash", "zsh", "fish"]);
-/**
- * Whether a command runs under process `root`: one an agent left in the background after its turn (a server, a long
- * build) ends with this process. The harnesses start each in a shell. A shell of npm's holds a program that npm runs,
- * such as a tool server of the harness, which starts again with it.
- */
-export function commandUnder(root: number, proc = "/proc"): boolean {
-  const all = new Map<number, { name: string; parent: number }>();
-  let pids: string[];
-  try {
-    pids = readdirSync(proc).filter((p) => /^\d+$/.test(p));
-  } catch {
-    return false; // no /proc: not a Cloud machine
-  }
-  for (const p of pids)
-    try {
-      const s = readFileSync(join(proc, p, "stat"), "utf8");
-      const end = s.lastIndexOf(")"); // a name may hold spaces and brackets
-      all.set(Number(p), { name: s.slice(s.indexOf("(") + 1, end), parent: Number(s.slice(end + 2).split(" ")[1]) });
-    } catch {} // gone meanwhile
-  const under = (pid: number) => {
-    for (let at = all.get(pid)?.parent, n = 0; at && n < 64; at = all.get(at)?.parent, n++) if (at === root) return true;
-    return false;
-  };
-  for (const [pid, p] of all) if (SHELLS.has(p.name) && !all.get(p.parent)?.name.startsWith("npm") && under(pid)) return true;
-  return false;
 }

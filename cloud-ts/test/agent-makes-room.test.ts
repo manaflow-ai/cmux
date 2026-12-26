@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { commandUnder, judge } from "../apps/machine/src/room.ts";
+import { judge } from "../apps/machine/src/room.ts";
 import { start } from "../server/control/src/main.ts";
 import type { MachineDriver } from "../server/control/src/drivers/types.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -23,7 +23,7 @@ async function until<T>(f: () => T | undefined | false | null, ms = 20_000): Pro
 }
 
 /** A chat on one machine whose agent starts again when it ends, as the machine's service manager has it. */
-async function machine() {
+async function machine(tool = "") {
   const dir = tempDir("makes-room");
   const boot = join(dir, "boot");
   mkdirSync(boot, { recursive: true });
@@ -42,6 +42,7 @@ async function machine() {
           CLOUD_TS_PAUSING_MARK: join(dir, "pausing"),
           CLOUD_TS_WARM: "",
           CLOUD_TS_ROOM: "1",
+          FAKE_ACP_TOOL: tool,
           CLOUD_TS_CLAUDE_ACP: `bun ${resolve(import.meta.dir, "fake-acp.ts")}`,
           FAKE_ACP_STATE: join(dir, "acp"),
           CLOUD_TS_ROOM_QUIET_MS: String(QUIET),
@@ -76,6 +77,7 @@ async function machine() {
   const ends = () => c.events(t.id).filter((e) => e.ev.t === "turn_end").length;
   await until(() => ends() === 1);
   return {
+    dir,
     c,
     t,
     pids,
@@ -300,17 +302,50 @@ test("a build is refused after three tries that went unanswered where the agent 
   removeDir(dir);
 });
 
-test("a command left running under the agent is seen, a tool server started by npm is not", () => {
-  const proc = tempDir("proc");
-  const p = (pid: number, name: string, parent: number) => (mkdirSync(join(proc, String(pid))), writeFileSync(join(proc, String(pid), "stat"), `${pid} (${name}) S ${parent} 1 1`));
-  p(1, "systemd", 0);
-  p(10, "bun", 1);
-  p(11, "claude", 10);
-  p(12, "npm exec tools", 11);
-  p(13, "sh", 12);
-  p(20, "bash", 1);
-  expect(commandUnder(10, proc)).toBe(false);
-  p(14, "zsh", 11);
-  expect(commandUnder(10, proc)).toBe(true);
-  removeDir(proc);
-});
+// A server that says who it is, as a person has an agent start one. Each shell form leaves another process behind.
+const JS = Bun.which("node") ?? process.execPath;
+const server = (dir: string) => {
+  writeFileSync(join(dir, "server.js"), `require("fs").writeFileSync(${JSON.stringify(join(dir, "pid"))}, String(process.pid)); setInterval(() => {}, 1000);`);
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "x", version: "1.0.0", scripts: { dev: `${JS} server.js`, tool: "sleep 1; sleep 1000; true" } }));
+  return `${JS} ${join(dir, "server.js")}`;
+};
+const NPM = `${Bun.which("npm") ?? "npm"} --prefix`;
+const FORMS: [string, (dir: string) => string][] = [
+  ["put in its shell's place", (dir) => server(dir)],
+  ["under npm run", (dir) => (server(dir), `${NPM} ${dir} run dev`)],
+  ["with nohup, its shell gone", (dir) => `nohup ${server(dir)} >/dev/null 2>&1 & exit 0`],
+  ["with setsid, its shell gone", (dir) => `setsid ${server(dir)} >/dev/null 2>&1 & exit 0`],
+];
+for (const [how, command] of FORMS)
+  test.skipIf(!existsSync("/proc/self/stat"))(`a server the chat left running, ${how}, keeps the next agent waiting until it ends`, async () => {
+    const m = await machine();
+    let pid = 0;
+    try {
+      await m.c.prompt(m.t.id, `!run ${command(m.dir)}`);
+      await until(() => m.ends() === 2 && existsSync(join(m.dir, "pid")));
+      pid = Number(readFileSync(join(m.dir, "pid"), "utf8"));
+      m.next();
+      await Bun.sleep(6 * QUIET + 1_000);
+      expect(m.pids.length).toBe(1);
+      process.kill(pid);
+      pid = 0;
+      await until(() => m.pids.length === 2);
+    } finally {
+      if (pid) process.kill(pid);
+      await m.stop();
+    }
+  }, 60_000);
+
+test.skipIf(!existsSync("/proc/self/stat"))("a chat's own tool servers, also one that npm starts late, do not", async () => {
+  const dir = tempDir("tools");
+  server(dir);
+  const m = await machine(`(sleep 1001; true) & ${NPM} ${dir} run tool & wait`);
+  try {
+    await Bun.sleep(2_500);
+    m.next();
+    await until(() => m.pids.length === 2);
+  } finally {
+    await m.stop();
+    removeDir(dir);
+  }
+}, 60_000);
