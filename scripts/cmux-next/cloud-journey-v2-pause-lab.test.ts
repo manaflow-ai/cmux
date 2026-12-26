@@ -46,7 +46,7 @@ describe("the pause lab", () => {
     const r = labRound("today", 1, `${out}\nnot a line\n`, 98_200);
     expect(r.gaps.map((g) => g.slept_ms)).toEqual([1_314]);
     expect(r.asleep).toBe(true);
-    expect(labText([r])).toBe("today: 1 of 1 pauses ended by themselves, 1 wakes (first wake after 1314 ms: in tcp/443 FA 0 B cloudflare cmux-host); open at the freeze: {"cmux-host ESTAB":1}");
+    expect(labText([r])).toBe('today: 1 of 1 pauses ended by themselves, 1 wakes (first wake after 1314 ms: in tcp/443 FA 0 B cloudflare cmux-host); open at the freeze: {"cmux-host ESTAB":1}');
   });
   test("a machine that never slept is no pause that held", () => {
     expect(labText([labRound("cut", 1, "", 98_200)])).toBe("cut: 0 of 0 pauses ended by themselves, 0 wakes, 1 rounds without a pause; open at the freeze: {}");
