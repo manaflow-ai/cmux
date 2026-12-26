@@ -114,6 +114,40 @@ extension ClassicMigrationTests {
         #expect(ledger.state == "completed" && ledger.runs == 2, "\(ledger)")
     }
 
+    /// Resumed agents notify while the restore still makes workspaces (one before it was in its group ended loose at the
+    /// top): nothing moves until the restore ends, and a notification after it moves its workspace as ever.
+    @Test func agentsThatNotifyDuringTheRestoreMoveNothing() async throws {
+        let mac = try mixedMac()
+        _ = try await launch(mac, answer: .unanswered) { services in
+            let onboarding = services.onboarding, store = services.daemon.store
+            let defaults = try #require(UserDefaults(testSuiteName: "cn-migrate-notify-\(UUID().uuidString)"))
+            onboarding.firstLaunchDefaults = defaults
+            FirstLaunchOnboarding(defaults: defaults).recordClassicUpgrade()
+            onboarding.classicMigrationConfirmation = nil
+            services.notifications.services = services
+            let window = try #require(services.windows.active?.state.id)
+            var notified = 0
+            let agents = Task { @MainActor in
+                for await _ in ObservationStream({ store.workspaces.map(\.name) }) where onboarding.restoresClassic {
+                    for workspace in store.workspaces where Self.order.contains(workspace.name) {
+                        notified += 1
+                        services.notifications.moveToTop(workspace, finishedTurn: true)
+                    }
+                }
+            }
+            _ = await AppOnboardingServices(owner: onboarding).migrateClassicAtLaunch(firstWorkspace: nil)
+            agents.cancel()
+            #expect(notified > 0, "fixture: nothing notified during the restore")
+            let names = await rows(services, window).filter(Self.order.contains)
+            #expect(names == Self.order, "\(names)")
+
+            let delta = try #require(store.workspaces.first { $0.name == "delta" })
+            services.notifications.moveToTop(delta, finishedTurn: true)
+            let after = await rows(services, window).filter(Self.order.contains)
+            #expect(after != Self.order, "a notification after the restore moved nothing")
+        }
+    }
+
     enum JustMade: String, CaseIterable, Sendable {
         case first = "alpha", grouped = "in one b", loose = "beta", dock = "Dock", group = "Second"
     }
