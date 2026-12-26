@@ -72,8 +72,6 @@ public final class HomeChiefSettingsView: NSView {
     let harnessHint = ThemedLabel(wrappingLabelWithString: "")
     /// Why the engine could not be read or set, or a picture could not be used.
     let failure = ThemedLabel(wrappingLabelWithString: "")
-    /// Kept unmounted (cut from the V3 popover; full Reactions / Classifier live in Settings > Chief).
-    let reactionRows = HomeChiefReactionRows(width: HomeChiefSettingsView.groupWidth)
     /// The Chief's automations (issue 25573): hidden for a brain that keeps none (a hosted cloud Chief).
     let automationsHeader = HomeChiefMicroHeader(HomeEngineStrings.automationsSection)
     let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
