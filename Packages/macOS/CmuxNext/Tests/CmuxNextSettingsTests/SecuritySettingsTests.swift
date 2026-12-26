@@ -17,6 +17,13 @@ struct SecuritySettingsTests {
         #expect(SettingsSchema.needsPersonHere(["agents", "trust"]))
     }
 
+    /// Another spelling of one is that setting.
+    @Test(arguments: [["agents.trust.autoTrust"], ["agents.trust", "autoTrust"], ["Agents", "trust"],
+                      ["agents[\"trust\"]", "", "autotrust"], ["mobile."]])
+    func anotherSpellingNeedsThePersonHere(path: [String]) {
+        #expect(SettingsSchema.needsPersonHere(path))
+    }
+
     @Test(arguments: [["appearance", "density"], ["palette", "pins"], ["history", "terminalCommands"], ["appearance"]])
     func anotherSettingDoesNot(path: [String]) {
         #expect(!SettingsSchema.needsPersonHere(path))

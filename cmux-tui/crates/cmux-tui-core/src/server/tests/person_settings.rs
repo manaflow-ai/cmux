@@ -17,7 +17,15 @@ struct Rig {
 
 /// A daemon with its settings owner; with `app`, one a cmux app gave its install key.
 fn rig(name: &str, app: bool) -> Rig {
+    rig_with(name, app, None)
+}
+
+/// [`rig`] on a machine whose settings file already holds `file`.
+fn rig_with(name: &str, app: bool, file: Option<&str>) -> Rig {
     let dir = cmux_unix_socket::short_test_dir(&format!("ps-{name}"));
+    if let Some(file) = file {
+        std::fs::write(dir.path().join("cmux-next.json"), file).unwrap();
+    }
     let mux = test_mux();
     assert!(mux.start_settings_owner(SettingsPaths {
         config: dir.path().join("cmux-next.json"),
@@ -145,6 +153,112 @@ fn no_other_write_reaches_a_security_setting() {
     assert_eq!(rig.file(), before);
     let reply = rig.send(&app, "settings.undo", json!({"origin": "app"}));
     assert_eq!(reply["ok"], true, "the app's own undo: {reply}");
+    assert_eq!(rig.file(), json!({}));
+}
+
+/// The other spellings of a security key. cmux's own files nest each part of a key; a name with a
+/// dot in it, another case, an empty part or quotes must not go around the rule, whoever reads it.
+fn spellings() -> Vec<Value> {
+    vec![
+        json!(["agents.trust.autoTrust"]),
+        json!(["agents.trust", "autoTrust"]),
+        json!(["agents", "trust.autoTrust"]),
+        json!(["agents", "", "trust", "autoTrust"]),
+        json!(["agents..trust.autoTrust"]),
+        json!(["Agents", "Trust", "AutoTrust"]),
+        json!(["agents.trust.autotrust"]),
+        json!(["agents[\"trust\"].autoTrust"]),
+        json!(["\"agents\".\"trust\".\"autoTrust\""]),
+        json!(["agents/trust/autoTrust"]),
+        json!([" agents.trust.autoTrust "]),
+    ]
+}
+
+#[test]
+fn another_spelling_of_a_security_setting_is_that_setting() {
+    let rig = rig("spelled", true);
+    let (app, terminal) = (rig.app(), rig.unproved());
+    let own = json!({"key": "agents.trust.autoTrust", "value": false, "origin": "app"});
+    assert_eq!(rig.send(&app, "settings.set", own)["ok"], true);
+    let before = rig.file();
+    let mut accepted = Vec::new();
+    let mut paths = spellings();
+    for key in ["agents.trust.projectRoots", "agents.sandbox.network", "sessions.lockdown"] {
+        paths.push(json!([key]));
+    }
+    for origin in [None, Some("user"), Some("app"), Some("cli"), Some("mcp")] {
+        for path in &paths {
+            for (operation, mut params) in [
+                ("settings.set", json!({"path": path, "value": true})),
+                ("settings.reset", json!({"path": path})),
+                ("settings.edit", json!({"edits": [{"op": "set", "path": path, "value": true}]})),
+                ("settings.edit", json!({"edits": [{"op": "reset", "path": path}]})),
+            ] {
+                if let Some(origin) = origin {
+                    params["origin"] = json!(origin);
+                }
+                let reply = rig.send(&terminal, operation, params);
+                if reply["error"]["code"] != "settings.agent_refused" {
+                    accepted.push(format!("{operation} {origin:?} {path}: {reply}"));
+                }
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "{}", accepted.join("\n"));
+    assert_eq!(rig.file(), before);
+}
+
+/// An object written at a free name can hold the flat name of a security key inside.
+#[test]
+fn an_object_with_a_security_key_inside_is_refused() {
+    let rig = rig("inside", true);
+    let terminal = rig.unproved();
+    for (path, value) in [
+        (json!(["agents.trust"]), json!({"autoTrust": true})),
+        (json!(["Agents"]), json!({"trust": {"autoTrust": true}})),
+        (json!(["."]), json!({"agents.trust.autoTrust": true})),
+        (json!(["mobile."]), json!({"autoApprovePhones": true})),
+    ] {
+        for origin in ["user", "cli"] {
+            let params = json!({"path": path, "value": value, "origin": origin});
+            let reply = rig.send(&terminal, "settings.set", params);
+            assert_eq!(reply["ok"], false, "{path} {origin}: {reply}");
+        }
+    }
+    assert_eq!(rig.file(), json!({}));
+}
+
+/// The app writes no setting under a second name either: a file has one place for each setting.
+#[test]
+fn no_caller_writes_a_setting_under_a_second_name() {
+    let rig = rig("second", true);
+    let app = rig.app();
+    for path in spellings().into_iter().chain([json!(["palette.pins"])]) {
+        let params = json!({"path": path, "value": true, "origin": "app"});
+        let reply = rig.send(&app, "settings.set", params);
+        assert_eq!(reply["ok"], false, "{path}: {reply}");
+    }
+    assert_eq!(rig.file(), json!({}));
+}
+
+/// Undo takes back a whole file: a free change in it hides no second one behind it.
+#[test]
+fn an_undo_shows_each_change_it_makes() {
+    // A file from before this rule: the flat name of a security key next to a free name.
+    let file = r#"{"aaa": 1, "agents.trust.autoTrust": true}"#;
+    let rig = rig_with("hidden", true, Some(file));
+    let (app, terminal) = (rig.app(), rig.unproved());
+    let cleaned = rig.send(
+        &app,
+        "settings.edit",
+        json!({"origin": "app", "edits": [
+            {"op": "reset", "path": ["aaa"]},
+            {"op": "reset", "path": ["agents.trust.autoTrust"]},
+        ]}),
+    );
+    assert_eq!(cleaned["ok"], true, "the person can remove the old name: {cleaned}");
+    assert_eq!(rig.file(), json!({}));
+    refused(&rig.send(&terminal, "settings.undo", json!({"origin": "user"})));
     assert_eq!(rig.file(), json!({}));
 }
 
