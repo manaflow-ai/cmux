@@ -385,7 +385,10 @@ PLATFORM_MSGS = frozenset({
     "machines.gate.wait",
     "machines.lease.ended",
     "machines.lease.idle_pause",
+    "machines.lease.machine_deleted",
     "machines.lease.pruned",
+    "machines.lease.rows",
+    "machines.lease.rows_failed",
     "machines.lease.side_state_pruned",
     "machines.lease.store_large",
     "machines.lease.wake",
@@ -639,6 +642,12 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # machines.alarm.failed and machines.lease.store_large: how many leases one object keeps, how they
                  # stand, and the size of the one value that holds them.
                  "leases": INT, "released": INT, "failed": INT, "bound": INT, "kib": INT,
+                 # machines.lease.machine_deleted (cmux-platform#5125): bound leases ended because their machine was
+                 # deleted (`leases`), machines nobody has a record of, and leases still to ask about.
+                 "unknown": INT, "left": INT,
+                 # machines.lease.rows (cmux-platform#5095): bound leases copied to rows of their own, and where the
+                 # list and a row disagree.
+                 "copied": INT, "differs": INT, "row_only": INT, "where": TOKEN,
                  # cloud.prune_probe.long (cmux-platform#2391): ledger rows pruneAt walked on one commit, and how many abandoned.
                  "walked": INT, "abandoned": INT,
                  # cmux-platform#2407's busy-object probe: cloud.commit_probe.size (state and last event's sizes, commits
@@ -688,7 +697,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
                 "rehold", "resumed", "answered",
                 # cloud.v2.resume: the wake was asked again after a draw of credits.
-                "credits")
+                "credits",
+                # machines.lease.rows: the copy of every bound lease is marked as complete.
+                "marked")
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
@@ -2178,6 +2189,31 @@ def bind_done(e):
     return None
 
 
+# cmux-platform workers/cmux-cloud-v2 turnCensus.ts: the count of how a person's turns end broke in one object (it stops
+# there until the object starts anew), or the census did not take one day's put (sent again with the next event). The
+# error behind it is free text, so only one fixed word for it leaves.
+TURNS_OFF = "turns are not counted any more"
+TURNS_NOT_TAKEN = "the census did not take"
+TURNS_LINES = ((TURNS_OFF, re.compile(r"cloud v2: this object's turns are not counted any more: (.*)", re.S)),
+               (TURNS_NOT_TAKEN, re.compile(r"cloud v2: the census did not take this object's turns: (.*)", re.S)))
+TURNS_WHY = (("too big", "too_big"), ("no such", "no_table"), ("constraint", "constraint"), ("SQLITE", "sql"),
+             ("JSON", "json"), ("Cannot read properties", "type"), ("is not a function", "type"),
+             ("is not iterable", "type"), ("overloaded", "overloaded"), ("code was updated", "code_updated"),
+             ("connection lost", "connection_lost"))
+
+
+def turns_off(e):
+    """The turn count's fault as its line and one word for the cause, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        for msg, pattern in TURNS_LINES:
+            m = pattern.fullmatch(cand) if isinstance(cand, str) else None
+            if m:
+                words = m.group(1).lower()
+                return {"msg": msg, "why": next((word for text, word in TURNS_WHY if text.lower() in words), "other")}
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -2222,7 +2258,7 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
-    paid = (included_paid(e) or term_back(e) or bind_exit(e) or bind_done(e)) if j is None else None
+    paid = (included_paid(e) or term_back(e) or turns_off(e) or bind_exit(e) or bind_done(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
         return rec
@@ -2412,7 +2448,7 @@ def window_needle(needles):
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS
-            or needle in (TERM_BACK, BIND_EXIT, BIND_DONE)):
+            or needle in (TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE)):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2451,7 +2487,7 @@ def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
-            or needle in (INCLUDED_PAID, TERM_BACK, BIND_EXIT, BIND_DONE))
+            or needle in (INCLUDED_PAID, TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):

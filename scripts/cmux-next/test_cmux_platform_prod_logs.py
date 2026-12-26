@@ -913,6 +913,16 @@ class ProjectionTests(unittest.TestCase):
             ({"msg": "machines.lease.store_large", **counts}, counts),
             ({"msg": "machines.lease.pruned", "leases": 2600}, {"leases": 2600}),
             ({"msg": "machines.lease.store_large", "leases": "many", "kib": "x"}, {}),
+            ({"msg": "machines.lease.machine_deleted", "leases": 48, "unknown": 2, "left": 2508},
+             {"leases": 48, "unknown": 2, "left": 2508}),
+            ({"msg": "machines.lease.machine_deleted", "outcome": "failed", "error": "Error: secret text"},
+             {"outcome": "failed", "error": True}),
+            ({"msg": "machines.lease.rows", "outcome": "copying", "bound": 2558, "copied": 200, "left": 2358,
+              "differs": 1, "row_only": 0, "where": "alarm", "marked": True},
+             {"outcome": "copying", "bound": 2558, "copied": 200, "left": 2358, "differs": 1, "row_only": 0,
+              "where": "alarm", "marked": True}),
+            ({"msg": "machines.lease.rows_failed", "error": "Error: secret text"}, {"error": True}),
+            ({"msg": "machines.lease.machine_deleted", "unknown": "secret", "left": "secret"}, {}),
         ):
             with self.subTest(line=line):
                 row = logs.line(event({**line, "team": TEAM}))
@@ -1861,7 +1871,8 @@ class CountTests(unittest.TestCase):
         # "cloud v2 bind: wait=" was listed, but the needle rule refuses "=", so every read of it stopped at once.
         words = [*logs.COUNT_ROUTES, *logs.PLATFORM_MSGS, *logs.VM_EVENTS, *logs.SNAPSHOT_EVENTS, *logs.MACHINE_EVENTS,
                  *logs.CENSUS_EVENTS, *logs.CV2_EVENTS, *logs.VM_MSGS, *logs.FORUM_ROWS,
-                 logs.INCLUDED_PAID, logs.TERM_BACK, logs.BIND_EXIT, logs.BIND_DONE]
+                 logs.INCLUDED_PAID, logs.TERM_BACK, logs.TURNS_OFF, logs.TURNS_NOT_TAKEN, logs.BIND_EXIT,
+                 logs.BIND_DONE]
         self.assertTrue(all(logs.count_needle_ok(w) for w in words))
         # Two older sentences hold a comma or a semicolon, which the input cannot carry; no new one may join them.
         self.assertEqual({w for w in words if not logs.base.NEEDLE_OK.match(w)},
@@ -1927,6 +1938,30 @@ class CountTests(unittest.TestCase):
                          [(False, True, 1, 3, 0), (True, False, 1, 2_097_153, 2_097_153), (True, True, 2, 16, 10)])
         self.assertEqual(head["per_needle"][back], {"events": 4, "other_text": 3, "reads": 1, "chunks_cut": 0})
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
+            self.assertNotIn(leak, json.dumps([head, rows]))
+
+    def test_count_says_when_an_object_stops_counting_its_turns_and_never_the_error(self):
+        # cmux-platform workers/cmux-cloud-v2 turnCensus.ts writes both lines; what follows the colon is free text.
+        off, late = "turns are not counted any more", "the census did not take"
+        for needle in (off, late):
+            self.assertEqual(logs.window_needle([needle]), needle)
+            self.assertTrue(logs.count_needle_ok(needle))
+
+        def said(text, eid):
+            return {"timestamp": self.T0 + 5, "$metadata": {"id": eid, "message": text}}
+        stopped = "cloud v2: this object's turns are not counted any more: "
+        evs = [said(f"{stopped}string or blob too big: SQLITE_TOOBIG", "a"),
+               said(f"{stopped}Cannot read properties of undefined (reading '{VM}')", "b"),
+               said(f"{stopped}{TEAM} said something new", "c"),
+               # A sentence that only holds the words is not our line: nothing of it leaves.
+               said(f"{TEAM}: turns are not counted any more", "d")]
+        head, rows = logs.count_totals({off: (evs, 1, 0)}, 1)
+        self.assertEqual(sorted((r["why"], r["n"]) for r in rows), [("other", 1), ("too_big", 1), ("type", 1)])
+        self.assertEqual(head["per_needle"][off], {"events": 3, "other_text": 1, "reads": 1, "chunks_cut": 0})
+        self.assertEqual(logs.line(said("cloud v2: the census did not take this object's turns: Durable Object reset "
+                                        "because its code was updated.", "e"))["log"],
+                         {"msg": late, "why": "code_updated"})
+        for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "something new"):
             self.assertNotIn(leak, json.dumps([head, rows]))
 
     def test_vm_log_keeps_a_resent_start_with_its_state(self):

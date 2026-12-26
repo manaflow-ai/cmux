@@ -77,6 +77,8 @@ name: cmux-next base autofix
 # repair per vars.NEXT_BASE_AUTOFIX_WINDOW_MINUTES (default 120, the post-merge batch tier's window; '0'
 # repairs on every push as before): a push within the window of an older run that repaired, or that is
 # still in flight, is held, and its window job cancels the run (scripts/cmux-next/base-autofix-window.sh).
+# "Repaired" is the autofix job's "The main push finished" step: a run that landed only the CI target graph, or left
+# files to the next run, holds nothing.
 # Nothing is lost: base-autofix-since.sh passes over the cancelled run, so the next run that repairs diffs
 # from the last successful one and covers every held push. A dispatch, a re-run and a GitHub read that
 # fails run as before.
@@ -2116,6 +2118,12 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           if [[ -s "$CMUX_BASE_AUTOFIX_LEFT" ]]; then echo "left=true" >> "$GITHUB_OUTPUT"; fi
           exit "$status"
+
+      # base-autofix-window.sh reads this step by name: only a run where it is green holds the next ones. Skipped when
+      # there was nothing to push, the push failed, or it left files to the next run.
+      - name: The main push finished
+        if: steps.push.outcome == 'success' && steps.push.outputs.left != 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1'
+        run: echo "The main push landed all it had; the batch window counts from this run."
 
       # A GITHUB_TOKEN push (no App token) started no workflow: start the bot head's cmux-tui
       # artifacts run (scripts/cmux-next/publish-bot-head-tree.sh: nothing when the head has a run;
