@@ -10,7 +10,10 @@
 CI and Testbox only: it runs zig. For each target it builds libghostty-vt as
 ghostty-vt-sys's build.rs does (the source and gitlink that
 check_ghostty_vt_notices.py resolves, build.rs's -D flags) plus
--Dstrip=false, in a fresh copy with an empty Zig cache. It reads every source
+-Dstrip=false, in a fresh copy with a Zig cache that holds only the packages of
+our mirror (scripts/ci/zig-packages.lock, tag vt), as build.rs seeds it: with an
+empty one Zig fetched aro from codeberg.org, which CI runners cannot reach, and
+died of SIGSEGV instead of naming it. It reads every source
 path of the archive's DWARF (`llvm-dwarfdump --show-sources`; for the
 Windows COFF archive, whose objects carry CodeView, the file checksum names of
 `llvm-readobj --codeview`) and attributes each path:
@@ -58,6 +61,13 @@ ARCHIVE_NAMES = ("libghostty-vt.a", "ghostty-vt-static.lib")
 CODEVIEW_FILE = re.compile(r"^\s*Filename: (.+?) \(0x[0-9a-fA-F]+\)\s*$")
 FLAG = re.compile(r'\.arg\("(-D[^"]*)"\)')
 PACKAGE_DIR = re.compile(r"^([^/]+)/")
+SEED = ROOT / "scripts/ci/seed-zig-package-archives.sh"
+LOCK = ROOT / "scripts/ci/zig-packages.lock"
+# The packages ghostty-vt-sys's build.rs fetches (zig_package_mirror.py's docstring).
+LOCK_TAG = "vt"
+# Nothing listens on port 9: Zig's own fetches fail at once (build_support.rs NO_ROUTE_PROXY).
+NO_ROUTE = "http://127.0.0.1:9"
+PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 
 
 def attribute(paths: list[str], src: str, cache: str, zig_lib: str) -> dict:
@@ -129,6 +139,38 @@ def run(*args: str, cwd: Path | None = None, env: dict | None = None) -> str:
     return result.stdout
 
 
+def mirror_only(env: dict) -> bool:
+    """Whether Zig may fetch only from our mirror: build.rs's rule (default on in CI)."""
+    value = env.get("CMUX_ZIG_MIRROR_ONLY", "")
+    return value == "1" if value else env.get("CI") == "true"
+
+
+def lock_hashes(text: str, tag: str) -> list[str]:
+    """The packages the lock tags with `tag` (`HASH SHA256 TAGS UPSTREAM DEPS` lines)."""
+    rows = (line.split() for line in text.splitlines() if not line.startswith("#"))
+    return [row[0] for row in rows if len(row) == 5 and tag in row[2].split(",")]
+
+
+def seed_packages(cache: Path, src: Path, seed: Path = SEED, lock: Path = LOCK) -> None:
+    """Put the mirror's packages into cache/p/. One that is missing is named here, in CI:
+    Zig 0.17 crashes on a package it cannot fetch when it was first named as lazy."""
+    env = {**os.environ, "CMUX_ZIG_LOCK": str(lock), "CMUX_ZIG_LOCK_TAG": LOCK_TAG}
+    print(run("bash", str(seed), str(cache), str(src), env=env), end="", file=sys.stderr)
+    missing = [h for h in lock_hashes(lock.read_text(encoding="utf-8"), LOCK_TAG)
+               if not (cache / "p" / f"{h}.tar.gz").is_file()]
+    if missing and mirror_only(dict(os.environ)):
+        raise SystemExit(f"vt_link_graph: the Zig package mirror did not give {', '.join(missing)}")
+
+
+def zig_build_env(cache: Path) -> dict:
+    env = {**os.environ, "ZIG_GLOBAL_CACHE_DIR": str(cache)}
+    if mirror_only(env):
+        env.update(dict.fromkeys(PROXY_VARS, NO_ROUTE))
+        env.pop("NO_PROXY", None)
+        env.pop("no_proxy", None)
+    return env
+
+
 def generate(args: argparse.Namespace) -> dict:
     repo = args.repo.resolve()
     path, commit = vt.resolve_vt_source(repo, "HEAD")
@@ -151,10 +193,13 @@ def generate(args: argparse.Namespace) -> dict:
         "targets": {},
     }
     names = {p.package_hash: p.name for p in vt.declared_packages(base, commit)}
+    seeded = work / "seeded"
+    seed_packages(seeded, repo / path)
     for target in args.target or DEFAULT_TARGETS:
         src = work / f"src-{target}"
         cache = work / f"cache-{target}"
         (cache / "tmp").mkdir(parents=True)
+        shutil.copytree(seeded / "p", cache / "p")
         # A fresh worktree per target (no zig-pkg/); the depth-1 fetch has no
         # tags, so Ghostty's `git describe` sees none.
         run("git", "-C", str(base), "worktree", "add", "-q", "--detach", str(src), commit)
@@ -162,7 +207,7 @@ def generate(args: argparse.Namespace) -> dict:
         command = ["zig", "build", *flags, f"-Dtarget={target}", "--prefix", str(work / f"out-{target}")]
         if version:
             command.insert(2, f"-Dversion-string={version.group(1)}")
-        run(*command, cwd=src, env={**os.environ, "ZIG_GLOBAL_CACHE_DIR": str(cache)})
+        run(*command, cwd=src, env=zig_build_env(cache))
         [archive] = sorted(p for name in ARCHIVE_NAMES for p in (work / f"out-{target}").rglob(name))
         sources = source_paths(archive, args.dwarfdump, args.readobj)
         if not sources:

@@ -210,7 +210,7 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     }
 
     /// Every Chief home's agent tab host starts with it: `chief:<home id>`.
-    public static let tabHostPrefix = "chief:"
+    public static let tabHostPrefix: String = chiefHomeTabHostPrefix
 
     private struct PathRequest: Encodable { let path: String }
 

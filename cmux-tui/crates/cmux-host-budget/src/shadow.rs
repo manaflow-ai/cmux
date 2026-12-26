@@ -448,12 +448,9 @@ fn session_cost(sessions: &[SessionLoad]) -> Cost {
 /// callers that judged the same sample with the same previous state log the
 /// same digest, whatever language they are written in.
 pub fn inputs_digest(inputs: &ShadowInputs) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in canonical_inputs(inputs).bytes() {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("fnv1a64:{hash:016x}")
+    let mut h = crate::pressure_digest::Fnv1a::new();
+    write_canonical_inputs(inputs, &mut h);
+    h.finish_digest()
 }
 
 /// The inputs as the digest reads them: compact JSON without `now_ms`, object
@@ -462,61 +459,140 @@ pub fn inputs_digest(inputs: &ShadowInputs) -> String {
 /// `205`, `205.0` and `205.0000001` all read `205` (`-0` reads `0`). Strings
 /// are JSON strings with non-ASCII kept as is.
 pub fn canonical_inputs(inputs: &ShadowInputs) -> String {
-    let keyed = ShadowInputs { now_ms: None, ..inputs.clone() };
-    let value = serde_json::to_value(&keyed).unwrap_or_default();
-    let mut out = String::new();
-    write_canonical(&value, &mut out);
+    let mut out = String::with_capacity(256 + inputs.sessions.len().saturating_mul(64));
+    write_canonical_inputs(inputs, &mut out);
     out
 }
 
-fn write_canonical(value: &serde_json::Value, out: &mut String) {
-    use serde_json::Value;
-    match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&canonical_number(n)),
-        Value::String(s) => out.push_str(&serde_json::to_string(s).unwrap_or_default()),
-        Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_canonical(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map
-                .iter()
-                .filter(|(_, v)| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()))
-                .map(|(k, _)| k)
-                .collect();
-            keys.sort();
-            out.push('{');
-            for (i, k) in keys.into_iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(k).unwrap_or_default());
-                out.push(':');
-                write_canonical(&map[k], out);
-            }
-            out.push('}');
-        }
+fn all_floats_finite(inputs: &ShadowInputs) -> bool {
+    inputs.available_fraction.is_none_or(f64::is_finite)
+        && inputs.load1.is_none_or(f64::is_finite)
+        && inputs.psi_cpu_some_avg10.is_none_or(f64::is_finite)
+        && inputs.swap_growth_mb_per_min.is_none_or(f64::is_finite)
+        && inputs.new_session.is_none_or(|n| n.cpu_cores.is_finite())
+        && inputs.sessions.iter().all(|s| s.cpu_cores.is_finite())
+}
+
+fn signal_state_str(s: SignalState) -> &'static str {
+    match s {
+        SignalState::Ok => "\"ok\"",
+        SignalState::Pressured => "\"pressured\"",
+        SignalState::Saturated => "\"saturated\"",
+        SignalState::Unknown => "\"unknown\"",
     }
 }
 
-fn canonical_number(n: &serde_json::Number) -> String {
-    if let Some(i) = n.as_u64() {
-        return i.to_string();
+fn write_canonical_track(t: Track, out: &mut impl crate::pressure_digest::CanonicalSink) {
+    use crate::pressure_digest::write_u64;
+    out.push_str("{\"calm\":");
+    write_u64(u64::from(t.calm), out);
+    out.push_str(",\"hot\":");
+    write_u64(u64::from(t.hot), out);
+    out.push_str(",\"state\":");
+    out.push_str(signal_state_str(t.state));
+    out.push_byte(b'}');
+}
+
+fn write_canonical_inputs<S: crate::pressure_digest::CanonicalSink>(
+    inputs: &ShadowInputs,
+    out: &mut S,
+) {
+    use crate::pressure_digest::{write_fixed_decimals, write_json_str, write_u64};
+    // Match `serde_json::to_value(&keyed).unwrap_or_default()`: non-finite floats fail
+    // `serde_json::to_value`, yielding `Value::Null` -> `"null"`.
+    if !all_floats_finite(inputs) {
+        out.push_str("null");
+        return;
     }
-    if let Some(i) = n.as_i64() {
-        return i.to_string();
+    out.push_byte(b'{');
+    let mut first = true;
+    let mut sep = |out: &mut S, key: &str| {
+        if !first {
+            out.push_byte(b',');
+        }
+        first = false;
+        out.push_str(key);
+    };
+    // Exact alphabetical key order of ShadowInputs (excluding `now_ms`, null fields, and empty `sessions`).
+    if let Some(v) = inputs.available_fraction {
+        sep(out, "\"available_fraction\":");
+        write_fixed_decimals(v, 6, out);
     }
-    let text = format!("{:.6}", n.as_f64().unwrap_or(0.0));
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text == "-0" { "0".to_owned() } else { text.to_owned() }
+    if let Some(v) = inputs.cores {
+        sep(out, "\"cores\":");
+        write_u64(u64::from(v), out);
+    }
+    if let Some(v) = inputs.health_at_ms {
+        sep(out, "\"health_at_ms\":");
+        write_u64(v, out);
+    }
+    sep(out, "\"host\":");
+    write_json_str(&inputs.host, out);
+    if let Some(v) = inputs.load1 {
+        sep(out, "\"load1\":");
+        write_fixed_decimals(v, 6, out);
+    }
+    if let Some(ref p) = inputs.mem_pressure {
+        sep(out, "\"mem_pressure\":");
+        write_json_str(p, out);
+    }
+    if let Some(ns) = inputs.new_session {
+        sep(out, "\"new_session\":{\"cpu_cores\":");
+        write_fixed_decimals(ns.cpu_cores, 6, out);
+        out.push_str(",\"rss_bytes\":");
+        write_u64(ns.rss_bytes, out);
+        out.push_byte(b'}');
+    }
+    if let Some(prev) = inputs.previous {
+        sep(out, "\"previous\":{\"cpu\":");
+        write_canonical_track(prev.cpu, out);
+        out.push_str(",\"mem\":");
+        write_canonical_track(prev.mem, out);
+        if let Some(at) = prev.sample_at_ms {
+            out.push_str(",\"sample_at_ms\":");
+            write_u64(at, out);
+        }
+        out.push_byte(b'}');
+    }
+    if let Some(v) = inputs.psi_cpu_some_avg10 {
+        sep(out, "\"psi_cpu_some_avg10\":");
+        write_fixed_decimals(v, 6, out);
+    }
+    if let Some(v) = inputs.ram_total_bytes {
+        sep(out, "\"ram_total_bytes\":");
+        write_u64(v, out);
+    }
+    if !inputs.sessions.is_empty() {
+        sep(out, "\"sessions\":[");
+        for (i, sess) in inputs.sessions.iter().enumerate() {
+            if i > 0 {
+                out.push_byte(b',');
+            }
+            out.push_str(if sess.active {
+                "{\"active\":true,\"cpu_cores\":"
+            } else {
+                "{\"active\":false,\"cpu_cores\":"
+            });
+            write_fixed_decimals(sess.cpu_cores, 6, out);
+            out.push_str(",\"rss_bytes\":");
+            write_u64(sess.rss_bytes, out);
+            out.push_byte(b'}');
+        }
+        out.push_byte(b']');
+    }
+    if let Some(v) = inputs.swap_growth_mb_per_min {
+        sep(out, "\"swap_growth_mb_per_min\":");
+        write_fixed_decimals(v, 6, out);
+    }
+    if let Some(v) = inputs.swap_total_bytes {
+        sep(out, "\"swap_total_bytes\":");
+        write_u64(v, out);
+    }
+    if let Some(v) = inputs.swap_used_bytes {
+        sep(out, "\"swap_used_bytes\":");
+        write_u64(v, out);
+    }
+    out.push_byte(b'}');
 }
 
 fn round(n: f64, scale: f64) -> f64 {

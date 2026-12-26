@@ -33,8 +33,11 @@ import Testing
             defer { harness.window.closeAfterTest() }
             #expect(harness.model.dimsInactivePanesOverride == nil)
             try #require(harness.model.dimsInactivePanes, "layout.fadeInactivePanes on does not turn the model's dim on")
+            // As in the app, the panes are on screen before the focus moves: Core Animation fades no layer it has not drawn yet.
+            harness.window.orderFrontRegardless()
             harness.root.syncWithModel()
             Commit.rest(harness)
+            CATransaction.flush()
             let p1 = try Self.overlay(harness, "p1"), p2 = try Self.overlay(harness, "p2")
             #expect(p1.dimOpacity == 0, "the focused pane is dimmed: \(p1.dimOpacity)")
             #expect(p2.dimOpacity > 0, "the pane without the focus does not fade")

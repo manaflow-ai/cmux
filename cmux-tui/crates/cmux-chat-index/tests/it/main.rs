@@ -9,6 +9,10 @@ mod codex_store_reads;
 mod incremental_merge;
 #[path = "../incremental_oracle.rs"]
 mod incremental_oracle;
+#[path = "../perf_bench.rs"]
+mod perf_bench;
+#[path = "../perf_oracle.rs"]
+mod perf_oracle;
 #[path = "../session_folders.rs"]
 mod session_folders;
 
@@ -19,6 +23,8 @@ fn every_test_file_in_tests_is_registered() {
         "degenerate_transcripts.rs",
         "incremental_merge.rs",
         "incremental_oracle.rs",
+        "perf_bench.rs",
+        "perf_oracle.rs",
         "scale_stress.rs",
         "session_folders.rs",
     ]

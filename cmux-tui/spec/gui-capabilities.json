@@ -678,6 +678,10 @@
       ".cmux-scratch/sidebar-rewrite/CONTRACT.md). Without it the sidebar",
       "keeps the personal order and `sidebar-layout-v1` path."
     ]},
+    {"case": "sidebarMixedMachines", "wire": "sidebar-doc-mixed-machines-v1", "tier": "optional", "doc": [
+      "A machine section's list may hold other machines' loose workspaces, so `cmux ssh` puts its",
+      "workspace where Cmd-N would. Without it a remote workspace stays in its own machine's section."
+    ]},
     {"case": "placementShift", "wire": "placement-shift-v1", "tier": "optional", "doc": [
       "The client orders rows from the sidebar document only, so the daemon",
       "sends no `workspace_placement` restatement (cmux-tui",

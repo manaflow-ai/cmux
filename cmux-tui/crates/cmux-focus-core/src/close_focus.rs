@@ -43,9 +43,36 @@ pub fn neighbor<'a, T: PartialEq>(
     survives: impl Fn(&T) -> bool,
 ) -> Option<&'a T> {
     let (mut after, mut before) = around(closed, old)?;
-    let next = after.find(|id| survives(id));
-    let previous = before.find(|id| survives(id));
-    if prefer_next { next.or(previous) } else { previous.or(next) }
+    if prefer_next {
+        after.find(|id| survives(id)).or_else(|| before.find(|id| survives(id)))
+    } else {
+        before.find(|id| survives(id)).or_else(|| after.find(|id| survives(id)))
+    }
+}
+
+fn neighbor_refs<'a, T: PartialEq>(
+    closed: &T,
+    old: &[&'a T],
+    prefer_next: bool,
+    survives: impl Fn(&T) -> bool,
+) -> Option<&'a T> {
+    let index = old.iter().position(|id| *id == closed)?;
+    let (before, rest) = old.split_at_checked(index)?;
+    let after = rest.get(1..).unwrap_or_default();
+    if prefer_next {
+        after
+            .iter()
+            .copied()
+            .find(|id| survives(id))
+            .or_else(|| before.iter().rev().copied().find(|id| survives(id)))
+    } else {
+        before
+            .iter()
+            .rev()
+            .copied()
+            .find(|id| survives(id))
+            .or_else(|| after.iter().copied().find(|id| survives(id)))
+    }
 }
 
 /// The newest pane of `history` in `panes`, else the first of `panes`.
@@ -53,9 +80,11 @@ fn entry<'a, T: PartialEq>(panes: &'a [T], history: &'a [T]) -> Option<&'a T> {
     history.iter().find(|id| panes.contains(id)).or_else(|| panes.first())
 }
 
-fn first_pane<T: PartialEq + Clone>(columns: &[Vec<T>], history: &[T]) -> Option<T> {
-    let all: Vec<&T> = columns.iter().flatten().collect();
-    history.iter().find(|id| all.contains(id)).or_else(|| all.first().copied()).cloned()
+fn first_pane<'a, T: PartialEq>(columns: &'a [Vec<T>], history: &'a [T]) -> Option<&'a T> {
+    history
+        .iter()
+        .find(|id| columns.iter().any(|col| col.contains(id)))
+        .or_else(|| columns.iter().flatten().next())
 }
 
 /// The pane to focus after `focused` closed. `before` holds the columns of
@@ -101,10 +130,20 @@ pub fn pane_or_sibling<T: Eq + Hash + Clone>(
     sibling: Option<&T>,
     policy: CloseFocusPolicy,
 ) -> Option<T> {
-    let surviving: HashSet<&T> = after.iter().flatten().collect();
+    pane_or_sibling_ref(focused, before, after, history, sibling, policy).cloned()
+}
+
+pub(crate) fn pane_or_sibling_ref<'a, T: Eq + Hash>(
+    focused: Option<&'a T>,
+    before: &'a [Vec<T>],
+    after: &'a [Vec<T>],
+    history: &'a [T],
+    sibling: Option<&'a T>,
+    policy: CloseFocusPolicy,
+) -> Option<&'a T> {
     let Some(focused) = focused else { return first_pane(after, history) };
-    if surviving.contains(focused) {
-        return Some(focused.clone());
+    if after.iter().any(|col| col.contains(focused)) {
+        return Some(focused);
     }
     let Some(column) = before.iter().position(|col| col.contains(focused)) else {
         return first_pane(after, history);
@@ -112,29 +151,30 @@ pub fn pane_or_sibling<T: Eq + Hash + Clone>(
     let (Some(old_column), Some(new_column)) = (before.get(column), after.get(column)) else {
         return first_pane(after, history);
     };
-    let stayed: HashSet<&T> = new_column.iter().collect();
-    if !stayed.is_empty() {
+    if !new_column.is_empty() {
+        let stayed_contains = |id: &T| new_column.contains(id);
         if policy == CloseFocusPolicy::MostRecent
-            && let Some(recent) = history.iter().find(|id| *id != focused && stayed.contains(id))
+            && let Some(recent) = history.iter().find(|id| *id != focused && stayed_contains(id))
         {
-            return Some(recent.clone());
+            return Some(recent);
         }
-        if let Some(sibling) = sibling.filter(|id| *id != focused && stayed.contains(id)) {
-            return Some(sibling.clone());
+        if let Some(sibling) = sibling.filter(|id| *id != focused && stayed_contains(id)) {
+            return Some(sibling);
         }
-        if let Some(in_column) = neighbor(focused, old_column, false, |id| stayed.contains(id)) {
-            return Some(in_column.clone());
+        if let Some(in_column) = neighbor(focused, old_column, false, stayed_contains) {
+            return Some(in_column);
         }
         if let Some(added) =
-            history.iter().find(|id| stayed.contains(id)).or_else(|| new_column.first())
+            history.iter().find(|id| stayed_contains(id)).or_else(|| new_column.first())
         {
-            return Some(added.clone());
+            return Some(added);
         }
     }
     if policy == CloseFocusPolicy::MostRecent
-        && let Some(recent) = history.iter().find(|id| *id != focused && surviving.contains(id))
+        && let Some(recent) =
+            history.iter().find(|id| *id != focused && after.iter().any(|col| col.contains(id)))
     {
-        return Some(recent.clone());
+        return Some(recent);
     }
     // The column is empty or gone: the nearest non-empty column to the
     // left, else to the right.
@@ -144,7 +184,7 @@ pub fn pane_or_sibling<T: Eq + Hash + Clone>(
         right.iter().skip(1).take(before.len().saturating_sub(column).saturating_sub(1)).find(alive)
     });
     let Some(next) = next else { return first_pane(after, history) };
-    entry(next, history).cloned()
+    entry(next, history)
 }
 
 /// What Chrome's close rule reads besides the strip order: each link tab's
@@ -199,7 +239,26 @@ pub fn tab<T: Eq + Hash + Clone, G: Eq>(
     shown: &HashSet<T>,
     relations: &TabRelations<T, G>,
 ) -> Option<T> {
-    let live: HashSet<&T> = surviving.iter().collect();
+    tab_with_opener(
+        selected,
+        old,
+        surviving,
+        shown,
+        !relations.opener.is_empty(),
+        |id| relations.opener.get(id),
+        &relations.group,
+    )
+}
+
+pub(crate) fn tab_with_opener<'a, T: Eq + Hash + Clone + 'a, G: Eq>(
+    selected: Option<&T>,
+    old: &[T],
+    surviving: &[T],
+    shown: &HashSet<T>,
+    has_openers: bool,
+    opener_of: impl Fn(&T) -> Option<&'a T>,
+    group: &HashMap<T, G>,
+) -> Option<T> {
     let Some(selected) = selected else {
         return surviving
             .iter()
@@ -207,11 +266,14 @@ pub fn tab<T: Eq + Hash + Clone, G: Eq>(
             .or_else(|| surviving.first())
             .cloned();
     };
-    if live.contains(selected) {
+    if surviving.contains(selected) {
         return Some(selected.clone());
     }
+    let live: HashSet<&T> = surviving.iter().collect();
     let eligible = |id: &T| live.contains(id) && shown.contains(id);
-    if let Some(family) = chrome_relations(selected, old, &live, relations, eligible) {
+    if let Some(family) =
+        chrome_relations_with(selected, old, &live, has_openers, &opener_of, group, eligible)
+    {
         return Some(family);
     }
     neighbor(selected, old, true, eligible)
@@ -221,35 +283,122 @@ pub fn tab<T: Eq + Hash + Clone, G: Eq>(
         .cloned()
 }
 
+pub(crate) fn tab_in_refs<'a, T: Eq + Hash + Clone + 'a, G: Eq>(
+    closed: &T,
+    old: &[&T],
+    live: &HashSet<&T>,
+    has_openers: bool,
+    opener_of: &impl Fn(&T) -> Option<&'a T>,
+    group: &HashMap<T, G>,
+) -> Option<T> {
+    let eligible = |id: &T| live.contains(id);
+    if let Some(index) = old.iter().position(|id| *id == closed)
+        && let Some((before, rest)) = old.split_at_checked(index)
+    {
+        let after = rest.get(1..).unwrap_or_default();
+        if has_openers {
+            let is_present = |id: &T| (id == closed || live.contains(id)) && old.contains(&id);
+            let opened_by = |parent: &T| -> Option<T> {
+                let child = |id: &&T| {
+                    eligible(id) && resolve_live_opener(*id, opener_of, &is_present) == Some(parent)
+                };
+                after
+                    .iter()
+                    .copied()
+                    .find(child)
+                    .or_else(|| before.iter().rev().copied().find(child))
+                    .cloned()
+            };
+            if let Some(child) = opened_by(closed) {
+                return Some(child);
+            }
+            if let Some(parent) = resolve_live_opener(closed, opener_of, &is_present) {
+                if let Some(sibling) = opened_by(parent) {
+                    return Some(sibling);
+                }
+                if eligible(parent) {
+                    return Some(parent.clone());
+                }
+            }
+        }
+        if let Some(g) = group.get(closed) {
+            let in_group = |id: &T| group.get(id) == Some(g);
+            if let Some(pick) = after
+                .iter()
+                .copied()
+                .find(|id| live.contains(id))
+                .filter(|id| in_group(id))
+                .or_else(|| {
+                    before
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|id| live.contains(id))
+                        .filter(|id| in_group(id))
+                })
+            {
+                return Some(pick.clone());
+            }
+        }
+    }
+    neighbor_refs(closed, old, true, eligible)
+        .or_else(|| old.iter().copied().find(|id| live.contains(id)))
+        .cloned()
+}
+
+fn resolve_live_opener<'a, T: Eq + Hash + 'a>(
+    tab: &T,
+    opener_of: &impl Fn(&T) -> Option<&'a T>,
+    is_present: &impl Fn(&T) -> bool,
+) -> Option<&'a T> {
+    let first = opener_of(tab)?;
+    if is_present(first) {
+        return (first != tab).then_some(first);
+    }
+    let mut seen: HashSet<&T> = HashSet::with_capacity(4);
+    seen.insert(tab);
+    let mut parent = Some(first);
+    while let Some(current) = parent
+        && !is_present(current)
+        && seen.insert(current)
+    {
+        parent = opener_of(current);
+    }
+    parent.filter(|p| is_present(p) && *p != tab)
+}
+
 /// Steps 1 to 4 of [`tab`]: a child of `closed`, a sibling, its opener,
 /// then its group's neighbor. None when no step picks (or `closed` is not in
 /// `old`).
-fn chrome_relations<T: Eq + Hash + Clone, G: Eq>(
+fn chrome_relations_with<'a, T: Eq + Hash + Clone + 'a, G: Eq>(
     closed: &T,
     old: &[T],
     live: &HashSet<&T>,
-    relations: &TabRelations<T, G>,
+    has_openers: bool,
+    opener_of: &impl Fn(&T) -> Option<&'a T>,
+    group: &HashMap<T, G>,
     eligible: impl Fn(&T) -> bool,
 ) -> Option<T> {
-    if !old.contains(closed) {
-        return None;
-    }
-    if !relations.opener.is_empty() {
+    let index = old.iter().position(|id| id == closed)?;
+    let (before, rest) = old.split_at_checked(index)?;
+    let after = rest.get(1..).unwrap_or_default();
+    if has_openers {
         // The relations among the tabs left and the closed one, through tabs
         // that left with it (`FixOpeners`).
-        let present: Vec<T> =
-            old.iter().filter(|id| *id == closed || live.contains(id)).cloned().collect();
-        let opener = live_openers(&relations.opener, &present);
+        let present: HashSet<&T> =
+            old.iter().filter(|id| *id == closed || live.contains(id)).collect();
+        let is_present = |id: &T| present.contains(id);
         // `GetIndexOfNextWebContentsOpenedBy`: the nearest after, else before.
         let opened_by = |parent: &T| -> Option<T> {
-            let (mut after, mut before) = around(closed, old)?;
-            let child = |id: &&T| opener.get(*id) == Some(parent) && eligible(id);
-            after.find(child).or_else(|| before.find(child)).cloned()
+            let child = |id: &&T| {
+                eligible(id) && resolve_live_opener(*id, opener_of, &is_present) == Some(parent)
+            };
+            after.iter().find(child).or_else(|| before.iter().rev().find(child)).cloned()
         };
         if let Some(child) = opened_by(closed) {
             return Some(child);
         }
-        if let Some(parent) = opener.get(closed) {
+        if let Some(parent) = resolve_live_opener(closed, opener_of, &is_present) {
             if let Some(sibling) = opened_by(parent) {
                 return Some(sibling);
             }
@@ -259,13 +408,13 @@ fn chrome_relations<T: Eq + Hash + Clone, G: Eq>(
         }
     }
     // In its group: the surviving tab right after it, else right before it.
-    let group = relations.group.get(closed)?;
-    let (mut after, mut before) = around(closed, old)?;
-    let in_group = |id: &T| relations.group.get(id) == Some(group);
+    let group_id = group.get(closed)?;
+    let in_group = |id: &T| group.get(id) == Some(group_id);
     after
+        .iter()
         .find(|id| live.contains(id))
         .filter(|id| in_group(id))
-        .or_else(|| before.find(|id| live.contains(id)).filter(|id| in_group(id)))
+        .or_else(|| before.iter().rev().find(|id| live.contains(id)).filter(|id| in_group(id)))
         .cloned()
 }
 
@@ -280,7 +429,6 @@ pub fn tab_before<T: Eq + Hash + Clone>(
     surviving: &[T],
     shown: &HashSet<T>,
 ) -> Option<T> {
-    let live: HashSet<&T> = surviving.iter().collect();
     let Some(selected) = selected else {
         return surviving
             .iter()
@@ -288,9 +436,10 @@ pub fn tab_before<T: Eq + Hash + Clone>(
             .or_else(|| surviving.first())
             .cloned();
     };
-    if live.contains(selected) {
+    if surviving.contains(selected) {
         return Some(selected.clone());
     }
+    let live: HashSet<&T> = surviving.iter().collect();
     let visible = |id: &T| live.contains(id) && shown.contains(id);
     neighbor(selected, old, false, visible)
         .or_else(|| surviving.iter().find(|id| shown.contains(*id)))
@@ -305,11 +454,24 @@ pub fn tab_before<T: Eq + Hash + Clone>(
 /// when a tab leaves the strip; a relation back to the tab itself is
 /// dropped. Only tabs in `order` are keys.
 pub fn live_openers<T: Eq + Hash + Clone>(opener: &HashMap<T, T>, order: &[T]) -> HashMap<T, T> {
-    let present: HashSet<&T> = order.iter().collect();
+    if opener.is_empty() || order.is_empty() {
+        return HashMap::new();
+    }
+    let mut present: HashSet<&T> = HashSet::with_capacity(order.len());
+    present.extend(order.iter());
     let mut result = HashMap::new();
+    let mut seen: HashSet<&T> = HashSet::new();
     for tab in order {
-        let mut seen: HashSet<&T> = HashSet::from([tab]);
-        let mut parent = opener.get(tab);
+        let Some(first) = opener.get(tab) else { continue };
+        if present.contains(first) {
+            if first != tab {
+                result.insert(tab.clone(), first.clone());
+            }
+            continue;
+        }
+        seen.clear();
+        seen.insert(tab);
+        let mut parent = Some(first);
         while let Some(current) = parent
             && !present.contains(current)
             && seen.insert(current)
@@ -343,16 +505,17 @@ pub fn workspace<T: Eq + Hash + Clone>(
     surviving: &[T],
     orders: &[Vec<T>],
 ) -> Option<T> {
-    let live: HashSet<&T> = surviving.iter().collect();
     let Some(shown) = shown else { return surviving.first().cloned() };
-    if live.contains(shown) {
+    if surviving.contains(shown) {
         return Some(shown.clone());
     }
+    let live: HashSet<&T> = surviving.iter().collect();
     let members: HashSet<&T> = old.iter().collect();
+    let mut rows: Vec<&T> = Vec::new();
     for order in orders.iter().filter(|order| order.contains(shown)) {
-        let rows: Vec<T> =
-            order.iter().filter(|id| *id == shown || members.contains(id)).cloned().collect();
-        if let Some(next) = neighbor(shown, &rows, true, |id| live.contains(id)) {
+        rows.clear();
+        rows.extend(order.iter().filter(|id| *id == shown || members.contains(id)));
+        if let Some(next) = neighbor_refs(shown, &rows, true, |id| live.contains(id)) {
             return Some(next.clone());
         }
     }

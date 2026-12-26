@@ -106,7 +106,7 @@ impl Hub {
             self.release_protected_hold(session);
         }
         // The person's own prompt, proven by its connection, lifts a hold (`session_hold.rs`).
-        if opts.human_authenticated && opts.after_turn.is_none() {
+        if crate::hub::session_hold::lifts(session, &opts) {
             self.release_session_hold_for_person(session);
         }
         let Some(prompt_id) = opts.prompt_id.clone() else {

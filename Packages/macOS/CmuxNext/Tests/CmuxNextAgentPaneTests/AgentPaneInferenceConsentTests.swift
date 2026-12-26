@@ -22,7 +22,7 @@ struct AgentPaneInferenceConsentTests {
 
     /// An event as if posted by process `source` (0: the HID system, the person's own input).
     static func event(source: Int64) throws -> NSEvent {
-        let cgEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+        let cgEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)?.withoutHeldKeys())
         cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: source)
         return try #require(NSEvent(cgEvent: cgEvent))
     }

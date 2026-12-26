@@ -19,7 +19,7 @@ import { deleteJourneyMachines, journeyMachineEligible, leakProof, machineLine, 
 import { desktopLinkDial, desktopLinkVerdict, maskAddresses, rdFrame, teamIdsIn, RD_FEEDBACK } from "./cloud-journey";
 import { carrierScrollProbe, parseScrollReport, scrollDetail, scrollNotes } from "./cloud-journey";
 import { sessionModelVerdict } from "./cloud-journey";
-import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, classifyLeaseHit, cloudSpareReadyFrame, dialDetail, dialPhases, guestTimeline, JOURNAL_FIELD, hopSpans, hopTimes, machineIds, newMachineIds, opaquePreclaimLeaseId, opRetryable, deleteRetryable, deleteAnswerRetryable, deleteAnswerGone, requestTimedOut, IDLE_JOURNEY_MS, listAllMachines, listPageRetryable, listedMachine, preclaimClaimRecord, preclaimFailureRecord, preclaimHealthSnapshot, preclaimLoginMode, preclaimRunComplete, preclaimSummary, preclaimSummaryMarkdown, waitForReadySpare, waitForSpareReady, spareRecordReady, claimTookSpare, anyCloudSpareReady, installTokenTeam, staleJourneyInstalls, staleJourneyMachines, machinesByState, FAILED_JOURNEY_MS, STALE_JOURNEY_MS, SHORT_JOURNEY_MS, LONG_JOURNEY_MS, KEPT_JOURNEY_MS, DAY_JOURNEY_MS, autoMachineName } from "./cloud-journey";
+import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, classifyLeaseHit, cloudSpareReadyFrame, deleteFailedAt, dialDetail, dialPhases, guestTimeline, JOURNAL_FIELD, hopSpans, hopTimes, machineIds, newMachineIds, opaquePreclaimLeaseId, opRetryable, deleteRetryable, deleteAnswerRetryable, deleteAnswerGone, requestTimedOut, IDLE_JOURNEY_MS, listAllMachines, listPageRetryable, listedMachine, preclaimClaimRecord, preclaimFailureRecord, preclaimHealthSnapshot, preclaimLoginMode, preclaimRunComplete, preclaimSummary, preclaimSummaryMarkdown, waitForReadySpare, waitForSpareReady, spareRecordReady, claimTookSpare, anyCloudSpareReady, installTokenTeam, staleJourneyInstalls, staleJourneyMachines, sweepDeleteBudgetMs, machinesByState, FAILED_JOURNEY_MS, STALE_JOURNEY_MS, SHORT_JOURNEY_MS, LONG_JOURNEY_MS, KEPT_JOURNEY_MS, DAY_JOURNEY_MS, autoMachineName } from "./cloud-journey";
 import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
@@ -1398,6 +1398,18 @@ describe("deleteMachine on a Cloud machine delete that fails transiently", () =>
       expect(await api().deleteMachine("vm_1", "k", 60_000, noWait)).toBeNull();
       expect(sent.length).toBe(2);
     });
+  });
+
+  test("the sweep asks once for a machine whose delete failed before, and keeps its wait for any other", async () => {
+    const made = Date.UTC(2026, 10, 27, 10, 44), min = 60_000;
+    const row = (over: object) => ({ id: "vm_1", status: "failed", created_at: made, error: { code: "cloud.provider.unavailable", message: "VM API: HTTP 503", at: made + 28 * 24 * 60 * min }, ...over });
+    expect(deleteFailedAt(row({}))).toBe(made + 28 * 24 * 60 * min);
+    expect(sweepDeleteBudgetMs(row({}))).toBe(0);
+    // A create that failed minutes in, a machine that never failed, one with no error time, an unread row: the normal wait.
+    for (const other of [row({ error: { code: "x", message: "x", at: made + 5 * min } }), row({ status: "paused" }), row({ error: null }), undefined]) {
+      expect(deleteFailedAt(other)).toBeNull();
+      expect(sweepDeleteBudgetMs(other)).toBeGreaterThanOrEqual(3 * min);
+    }
   });
 
   test("a refusal fails at once; a delete still failing past its budget logs the machine id and throws", async () => {

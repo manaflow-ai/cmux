@@ -272,6 +272,13 @@ fn provider_keys_reach_multi_provider_harnesses_only() {
     assert!(storable("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1"));
     assert!(!storable("GITHUB_TOKEN", "dummy"));
     assert!(!storable("STRIPE_API_KEY", "dummy"));
+    // Ollama's key and server address, exported in the login shell, reach only its harness.
+    for key in ["OLLAMA_API_KEY", "OLLAMA_HOST"] {
+        assert!(storable(key, "dummy"), "{key} is kept");
+        assert!(allowed(key, "dummy", Some("ollama")));
+        assert!(!allowed(key, "dummy", Some("claude")));
+    }
+    assert!(is_secret("OLLAMA_API_KEY", "dummy"));
 }
 
 /// Only the names of a delivered file, in the receiver's format; a link

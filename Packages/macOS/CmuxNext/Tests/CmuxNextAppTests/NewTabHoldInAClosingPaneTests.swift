@@ -137,7 +137,7 @@ struct NewTabHoldInAClosingPaneTests {
 
     /// The letter `a` as the keyboard sends it (the events of the HID system have the source process 0).
     private static func letter() throws -> NSEvent {
-        let cgEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        let cgEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)?.withoutHeldKeys())
         cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
         return try #require(NSEvent(cgEvent: cgEvent))
     }

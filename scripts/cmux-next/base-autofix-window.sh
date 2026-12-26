@@ -12,6 +12,9 @@
 # 2026-12-04: run 47336402173 ended success having pushed no repair (the base did not compile, so there was nothing
 # it could repair), and the window held 7 push runs on it for 2 h; base autofix repaired nothing on feat-cmux-next
 # for 3 h. The workflow's concurrency group and the in-flight hold still keep one repair at a time.
+# Nor does a completed run whose main push did not finish: its autofix job has no green "The main push finished" step.
+# 2026-12-26: the CI target graph job lands its own small commit within minutes, so run 51885991602, whose main push
+# landed nothing in 48 min, counted as one that repaired.
 # Nor does a completed run that took under NEXT_BASE_AUTOFIX_HELD_MAX_SECONDS (default 300): only its window job
 # ran, so it was held and its cancel was refused. 2026-11-27: that cancel 403s whenever the job token's hour is
 # spent, so held runs ended success, each held the next as "ended success", and base autofix repaired nothing
@@ -40,7 +43,17 @@ held_max="${NEXT_BASE_AUTOFIX_HELD_MAX_SECONDS:-}"
 stuck_max="${NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES:-}"
 [[ "$stuck_max" =~ ^[0-9]+$ ]] || stuck_max=90
 
+# The step of the workflow's autofix job that runs only when the push landed all it had (tests hold the two together).
+finished_step="The main push finished"
+
 say() { printf 'run=%s\nwhy=%s\n' "$1" "$2"; }
+
+main_push_finished() { # <run id>: false too when the run's jobs can't be read (fail open)
+  local got
+  got="$(GH_TOKEN="$read_ok" gh api "repos/$repo/actions/runs/$1/jobs?per_page=100" \
+    --jq ".jobs[].steps[]? | select(.name == \"$finished_step\") | .conclusion" 2>/dev/null)" || return 1
+  [[ "$got" == success ]]
+}
 
 if ! [[ "$window" =~ ^[0-9]+$ ]] || [[ "$window" == 0 ]]; then
   say true "window off (NEXT_BASE_AUTOFIX_WINDOW_MINUTES=${window})"
@@ -75,12 +88,13 @@ url="repos/$repo/actions/workflows/cmux-next-base-autofix.yml/runs?branch=$branc
 took_jq='if .status == "completed" and .run_started_at and .updated_at then (.updated_at | fromdate) - (.run_started_at | fromdate) else "" end'
 created_jq='if .created_at then (.created_at | fromdate) else "" end'
 jq_rows=".workflow_runs[] | [.id, .status, (.conclusion // \"\"), .display_title, ($took_jq), ($created_jq)] | map(tostring) | join(\"\\u001f\")"
+# read_ok is the token that read, for main_push_finished.
 read_ok="" read_err="" errf="$(mktemp)"
 # shellcheck disable=SC2086 # BASE_AUTOFIX_POOL_TOKENS is a space-separated list
 for token in "${GH_TOKEN:-}" ${BASE_AUTOFIX_POOL_TOKENS:-}; do
   [[ -n "$token" ]] || continue
   if rows="$(GH_TOKEN="$token" gh api "$url" --jq "$jq_rows" 2>"$errf")"; then
-    read_ok=1
+    read_ok="$token"
     break
   fi
   read_err="$(head -n1 "$errf" | tr -d '\r' | cut -c1-120)"
@@ -123,6 +137,8 @@ while IFS=$'\x1f' read -r id status conclusion title took created; do
   [[ "$took" =~ ^[0-9]+$ ]] && (( took < held_max )) && continue
   # A run that pushed no repair commit after it started repaired nothing, green or red: it never holds the next one.
   (( newest_repair < id )) && continue
+  # That commit may be the CI target graph alone, or a part of the repair: only a main push that finished holds.
+  main_push_finished "$id" || continue
   say false "run $id ended $conclusion within the last ${window} min"
   exit 0
 done < <(printf '%s\n' "$rows")

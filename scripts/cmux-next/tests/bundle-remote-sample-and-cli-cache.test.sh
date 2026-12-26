@@ -98,6 +98,11 @@ sign_line="$(grep -n "^codesign " "$log" | head -1 | cut -d: -f1)"
 # The executable carries the package's Info.plist (CMUXHelperBackground), bound by its signature.
 grep -q -- "-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker $pkg/RemoteLayerSample-Info.plist" "$log" ||
   { echo "FAIL: swift build did not embed RemoteLayerSample-Info.plist" >&2; cat "$log" >&2; exit 1; }
+if grep -q -- "-Osize" "$log"; then
+  echo "FAIL [sample debug]: Debug build should not pass -Osize" >&2
+  cat "$log" >&2
+  exit 1
+fi
 grep -q -- "--identifier cmux-remote-layer-sample" "$log" ||
   { echo "FAIL: codesign did not keep the identifier" >&2; exit 1; }
 grep -q "<key>CMUXHelperBackground</key>" "$repo_root/Packages/Shared/CmuxRemoteLayerKit/RemoteLayerSample-Info.plist" ||
@@ -133,6 +138,8 @@ SAMPLE_CFG="Release" SAMPLE_ID="DeveloperID" SAMPLE_BUNDLE_ID="com.cmuxterm.app.
 assert_count xcrun 1 "sample release"
 assert_count codesign 1 "sample release"
 grep -q -- "-c release" "$log" || { echo "FAIL [sample release]: not built with -c release" >&2; cat "$log" >&2; exit 1; }
+grep -q -- "-Xswiftc -Osize" "$log" || { echo "FAIL [sample release]: missing -Xswiftc -Osize" >&2; cat "$log" >&2; exit 1; }
+grep -q -- "-Xlinker -dead_strip" "$log" || { echo "FAIL [sample release]: missing -Xlinker -dead_strip" >&2; cat "$log" >&2; exit 1; }
 [[ -x "$tmp/build/cmux.app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample" ]]
 
 # A universal release must replace a warm arm64 helper before the Intel bundle is thinned.

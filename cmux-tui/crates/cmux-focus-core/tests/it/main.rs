@@ -16,6 +16,8 @@ mod restored_pane;
 mod stand_in_address_bar;
 #[path = "../state_rules.rs"]
 mod state_rules;
+#[path = "../successor_columns.rs"]
+mod successor_columns;
 #[path = "../window_close_selection.rs"]
 mod window_close_selection;
 #[path = "../window_close_selection_press.rs"]
@@ -31,6 +33,7 @@ fn every_test_file_in_tests_is_registered() {
         "restored_pane.rs",
         "stand_in_address_bar.rs",
         "state_rules.rs",
+        "successor_columns.rs",
         "window_close_selection.rs",
         "window_close_selection_press.rs",
         "window_close_selection_root.rs",

@@ -17,7 +17,6 @@ production use, including self-hosting:
   workers/presence/
   workers/device-hub/
   services/iroh-relay-minter/
-  cmux-tui/relays/cloudflare-do/
   backend/
 
 The SDK for helper apps, Packages/Shared/CmuxRemoteLayerKit/, is licensed under

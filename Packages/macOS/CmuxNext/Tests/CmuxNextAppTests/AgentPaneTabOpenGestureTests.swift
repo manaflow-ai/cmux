@@ -124,7 +124,7 @@ struct AgentPaneTabOpenGestureTests {
 
     /// A Return key as process `source` sent it (the HID system's events carry source pid 0).
     private static func returnKey(source: Int64) throws -> NSEvent {
-        let cgEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+        let cgEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)?.withoutHeldKeys())
         cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: source)
         return try #require(NSEvent(cgEvent: cgEvent))
     }

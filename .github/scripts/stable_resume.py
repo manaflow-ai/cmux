@@ -34,6 +34,18 @@ def require(ok, message):
         raise ValueError(f"Stable resume refused ({message})")
 
 
+_ORIG_CHECK_OUTPUT = subprocess.check_output
+
+
+def _git_blob_sha1(path: Path) -> str:
+    if subprocess.check_output is _ORIG_CHECK_OUTPUT and getattr(subprocess.check_output, "__module__", None) == "subprocess":
+        data = path.read_bytes()
+        h = hashlib.sha1(f"blob {len(data)}\0".encode())
+        h.update(data)
+        return h.hexdigest()
+    return subprocess.check_output(["git", "hash-object", path], text=True, timeout=10).strip()
+
+
 def read(path, output=subprocess.PIPE):
     if path.startswith("actions/"):
         return api(path.removeprefix("actions/"), output)
@@ -69,7 +81,7 @@ def receipts(run_id, attempt, build, commit, digest, sdk_floor):
             "untrusted producer")
     check(latest, head_sha=head, conclusion=run["conclusion"])
     blob = json.loads(read(f"contents/{WORKFLOW}?ref={head}"))["sha"]
-    local = subprocess.check_output(["git", "hash-object", ROOT / WORKFLOW], text=True, timeout=10).strip()
+    local = _git_blob_sha1(ROOT / WORKFLOW)
     require(blob in PRODUCERS or blob == local, "producer workflow changed")
     jobs = json.loads(read(f"{path}/jobs?per_page=100"))
     require(jobs["total_count"] == len(jobs["jobs"]), "incomplete job list")

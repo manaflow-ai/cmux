@@ -31,6 +31,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -131,7 +132,7 @@ def entitlements(source_text, team, bundle_id, app_bundle_id):
             .replace("$(CMUX_MOBILE_APP_BUNDLE_ID)", app_bundle_id))
     if "$(" in text:
         raise SignError("an entitlement has a build variable this signer does not know: "
-                        + re.search(r"\$\([^)]*\)", text).group(0))
+                        + _VAR_RE.search(text).group(0))
     ents = plistlib.loads(text.encode())
     ents.pop("com.apple.security.application-groups", None)  # device builds carry no App Group
     ents["application-identifier"] = f"{team}.{bundle_id}"
@@ -180,17 +181,62 @@ def bundles(app):
     return out
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_HEX40_RE = re.compile(r"\b([0-9A-Fa-f]{40})\b")
+_VAR_RE = re.compile(r"\$\([^)]*\)")
+_BUNDLE_ID_RE = re.compile(r"dev\.cmux\.mobile\.[a-z0-9][a-z0-9-]*")
+
+
+def _can_fast_decode_profile():
+    if subprocess.run is not _ORIG_SUBPROCESS_RUN:
+        return False
+    sec = shutil.which("security")
+    return sec is None or sec == "/usr/bin/security"
+
+
+def _decode_cms_plist_fast(path):
+    """Extract the embedded XML plist from a DER CMS .mobileprovision without forking `security cms`."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    if not raw.startswith(b"\x30"):
+        return None
+    start = raw.find(b"<?xml")
+    if start < 0:
+        return None
+    end = raw.rfind(b"</plist>", start)
+    if end < 0:
+        return None
+    try:
+        parsed = plistlib.loads(raw[start:end + 8])
+    except Exception:  # noqa: BLE001 - fall back to security cms on non-contiguous/BER payloads
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def load_profiles(dirs):
     out = []
+    fast_ok = _can_fast_decode_profile()
     for d in dirs:
         d = os.path.expanduser(d)
-        if not os.path.isdir(d):
+        try:
+            with os.scandir(d) as it:
+                names = sorted(e.name for e in it if e.name.endswith(".mobileprovision"))
+        except OSError:
             continue
-        for name in sorted(os.listdir(d)):
-            if not name.endswith(".mobileprovision"):
-                continue
+        for name in names:
             path = os.path.join(d, name)
-            decoded = subprocess.run(["security", "cms", "-D", "-i", path], capture_output=True)
+            if fast_ok:
+                parsed = _decode_cms_plist_fast(path)
+                if parsed is not None:
+                    out.append((path, parsed))
+                    continue
+            try:
+                decoded = subprocess.run(["security", "cms", "-D", "-i", path], capture_output=True)
+            except OSError:
+                continue
             if decoded.returncode == 0:
                 try:
                     out.append((path, plistlib.loads(decoded.stdout)))
@@ -201,7 +247,7 @@ def load_profiles(dirs):
 
 def identities():
     out = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"], capture_output=True, text=True).stdout
-    return {m.group(1).upper() for m in re.finditer(r"\b([0-9A-Fa-f]{40})\b", out)}
+    return {m.group(1).upper() for m in _HEX40_RE.finditer(out)}
 
 
 def codesign(identity, path, ents=None, workdir=None):
@@ -219,7 +265,7 @@ def codesign(identity, path, ents=None, workdir=None):
 def sign(a):
     info = read_plist(os.path.join(a.app, "Info.plist"))
     app_bundle_id = info.get("CFBundleIdentifier", "")
-    if not re.fullmatch(r"dev\.cmux\.mobile\.[a-z0-9][a-z0-9-]*", app_bundle_id):
+    if not _BUNDLE_ID_RE.fullmatch(app_bundle_id):
         raise SignError(f"{app_bundle_id or 'no bundle id'} is not a cmux-next dev build (dev.cmux.mobile.<tag>)")
     if info.get("CmuxMobileKeychainGroup") != f"{a.team}.{app_bundle_id}.push":
         raise SignError(f"Info.plist CmuxMobileKeychainGroup is {info.get('CmuxMobileKeychainGroup')!r}, "

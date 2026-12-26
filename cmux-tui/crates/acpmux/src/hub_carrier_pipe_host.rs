@@ -52,7 +52,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::exe_handover::EXE_CHECK;
@@ -87,12 +87,6 @@ const DRAIN_CHECK: Duration = Duration::from_millis(200);
 const DRAINING: &str = ".draining-";
 /// The most client bytes a dial header may say follow it.
 const PENDING_BYTES: usize = 64 << 20;
-/// How long a daemon may take to answer `_acpmux/remote.circuit` (its dial included).
-const CIRCUIT_WAIT: Duration = Duration::from_secs(30);
-/// The bound on that answer's line.
-const CIRCUIT_REPLY_BYTES: u64 = 64 * 1024;
-/// The bound on that hello's reply.
-const HELLO_REPLY_BYTES: u64 = 1024 * 1024;
 
 /// The one line a daemon sends before a held-pipe stream's bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,6 +381,7 @@ pub async fn serve_watching(
     watch: Option<ExeWatch>,
 ) -> Option<PathBuf> {
     let brokers: Arc<Parking<DuplexStream>> = Parking::new(RESUME_GRACE);
+    let circuit_cache = Arc::new(CircuitSupportCache::default());
     let streams = Arc::new(AtomicUsize::new(0));
     let mut listening: Option<PathBuf> =
         listener.local_addr().ok().and_then(|addr| addr.as_pathname().map(Path::to_path_buf));
@@ -414,6 +409,7 @@ pub async fn serve_watching(
                     continue;
                 }
                 let (parking, brokers) = (parking.clone(), brokers.clone());
+                let circuit_cache = circuit_cache.clone();
                 let streams = streams.clone();
                 let log = log.clone();
                 // Only a host that is not draining hands resumes on, so one never loops.
@@ -428,6 +424,7 @@ pub async fn serve_watching(
                                 cli,
                                 &parking,
                                 &brokers,
+                                &circuit_cache,
                                 forward_from.as_deref(),
                             )
                             .await
@@ -537,6 +534,7 @@ async fn carry(
     cli: Option<std::os::fd::OwnedFd>,
     parking: &Arc<Parking<TcpStream>>,
     brokers: &Arc<Parking<DuplexStream>>,
+    circuit_cache: &Arc<CircuitSupportCache>,
     forward_from: Option<&Path>,
 ) -> Result<(), String> {
     if header.v != VERSION {
@@ -545,7 +543,7 @@ async fn carry(
     if let Some(dial) = header.dial {
         // A dialed pipe is held here, never handed to a draining host: no handshake is read first.
         let cli = cli.ok_or("a dial header came with no client connection")?;
-        return carry_dial(conn, dial, cli).await;
+        return carry_dial(conn, dial, cli, circuit_cache.clone()).await;
     }
     // The resume handshake, read here so a resume of a pipe a draining host holds goes there.
     let mut hello = [0u8; resume_hold::HANDSHAKE_LEN];
@@ -746,6 +744,7 @@ async fn carry_dial(
     mut conn: BufReader<UnixStream>,
     dial: Dial,
     cli: std::os::fd::OwnedFd,
+    cache: Arc<CircuitSupportCache>,
 ) -> Result<(), String> {
     if dial.pending > PENDING_BYTES {
         return Err(format!("{} pending bytes is past the bound", dial.pending));
@@ -761,7 +760,7 @@ async fn carry_dial(
     let (read, write) = cli.into_split();
     let local = tokio::io::join(std::io::Cursor::new(pending).chain(read), write);
     let mut first = Some(conn);
-    let circuits = Arc::new(Circuits::new(dial));
+    let circuits = Arc::new(Circuits::with_cache(dial, cache));
     let connect = || {
         let ready = first.take();
         let circuits = circuits.clone();
@@ -773,10 +772,15 @@ async fn carry_dial(
         }
     };
     let mut held = std::pin::pin!(cmux_remote::resume_hold::hold(local, connect, RESUME_GRACE));
-    // Asked now, while the first circuit carries the pipe, so a break waits for no answer.
-    let held = tokio::select! {
-        held = &mut held => held,
-        _ = circuits.learn() => held.await,
+    // Asked once per daemon socket instance (shared across pipes), so breaks wait for no probe
+    // and steady-state dialed pipes emit zero `initialize` handshakes.
+    let held = if circuits.is_known_yes() {
+        held.await
+    } else {
+        tokio::select! {
+            held = &mut held => held,
+            _ = circuits.learn() => held.await,
+        }
     };
     match held {
         cmux_remote::resume_hold::Held::Finished => Err("Finished".into()),
@@ -784,103 +788,10 @@ async fn carry_dial(
     }
 }
 
-/// The circuits of one held pipe, and whether its daemon said that it serves them.
-struct Circuits {
-    dial: Dial,
-    /// Only a yes is kept. A daemon that says no may be a newer one after the next break.
-    serves: AtomicBool,
-}
-
-impl Circuits {
-    fn new(dial: Dial) -> Self {
-        Self { dial, serves: AtomicBool::new(false) }
-    }
-
-    /// Asks the daemon what it serves, and keeps a yes.
-    async fn learn(&self) -> Option<bool> {
-        let said = lists_circuits(&self.dial.daemon).await;
-        if said == Some(true) {
-            self.serves.store(true, Ordering::Relaxed);
-        }
-        said
-    }
-
-    /// The next circuit after a break. A daemon that lists none is not asked for one; a daemon
-    /// that gives no list is, as before the capability.
-    async fn next(&self) -> Result<BufReader<UnixStream>, String> {
-        if !self.serves.load(Ordering::Relaxed) && self.learn().await == Some(false) {
-            return Err("the daemon does not serve circuits".into());
-        }
-        circuit(&self.dial).await
-    }
-}
-
-/// Whether the capabilities of the daemon at `socket` name `remote-circuit-v1` or, for a daemon
-/// from before that id, `remote-pipe-v1` (every build that has the method lists it). None: it
-/// gives no list.
-async fn lists_circuits(socket: &Path) -> Option<bool> {
-    use crate::capabilities::{REMOTE_CIRCUIT, REMOTE_PIPE};
-    let conn = tokio::time::timeout(CIRCUIT_WAIT, UnixStream::connect(socket)).await.ok()?.ok()?;
-    let hello = async {
-        let mut conn = BufReader::new(conn);
-        let request = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": crate::rpc::method::INITIALIZE,
-            "params": {"protocolVersion": 1, "clientInfo": {"name": "acpmux-pipe-host"}},
-        });
-        conn.get_mut().write_all(format!("{request}\n").as_bytes()).await.ok()?;
-        let mut limited = conn.take(HELLO_REPLY_BYTES);
-        let mut line = Vec::new();
-        while limited.read_until(b'\n', &mut line).await.ok()? > 0 {
-            let said: serde_json::Value = serde_json::from_slice(&line).ok()?;
-            if said.get("id").and_then(serde_json::Value::as_u64) == Some(1) {
-                let ids = said.pointer("/result/_meta/acpmux/capabilities")?.as_array()?;
-                return Some(ids.iter().any(|id| id == REMOTE_CIRCUIT || id == REMOTE_PIPE));
-            }
-            line.clear();
-        }
-        None
-    };
-    tokio::time::timeout(CIRCUIT_WAIT, hello).await.ok()?
-}
-
-/// A new circuit stream for `dial`, from whichever daemon serves its socket now: the
-/// `_acpmux/remote.circuit` request, its one-line answer, then the stream's bytes.
-pub async fn circuit(dial: &Dial) -> Result<BufReader<UnixStream>, String> {
-    let conn = tokio::time::timeout(CIRCUIT_WAIT, UnixStream::connect(&dial.daemon))
-        .await
-        .map_err(|_| "the daemon socket: no answer".to_string())?
-        .map_err(|e| format!("the daemon socket: {e}"))?;
-    let mut conn = BufReader::new(conn);
-    let request = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": crate::remote_circuit::METHOD,
-        "params": dial.params,
-    });
-    let mut line = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
-    line.push(b'\n');
-    conn.get_mut().write_all(&line).await.map_err(|e| format!("the circuit request: {e}"))?;
-    let mut reply = Vec::new();
-    tokio::time::timeout(CIRCUIT_WAIT, async {
-        let mut limited = (&mut conn).take(CIRCUIT_REPLY_BYTES);
-        limited.read_until(b'\n', &mut reply).await
-    })
-    .await
-    .map_err(|_| format!("the daemon did not answer the circuit within {CIRCUIT_WAIT:?}"))?
-    .map_err(|e| format!("the circuit answer: {e}"))?;
-    if reply.last() != Some(&b'\n') {
-        return Err("the daemon ended before it answered the circuit".into());
-    }
-    let reply: serde_json::Value =
-        serde_json::from_slice(&reply).map_err(|e| format!("the circuit answer: {e}"))?;
-    if let Some(error) = reply.get("error") {
-        let message = error.get("message").and_then(serde_json::Value::as_str).unwrap_or("refused");
-        return Err(format!("the daemon refused the circuit: {message}"));
-    }
-    Ok(conn)
-}
+#[path = "hub_carrier_pipe_host_circuits.rs"]
+mod circuits;
+pub use circuits::circuit;
+use circuits::{CircuitSupportCache, Circuits};
 
 /// The daemon's half of one held-pipe stream: carry `stream` to the host until either way ends.
 /// The pipe frames its own end, so a way that ends is a break: the other way stops too, and the

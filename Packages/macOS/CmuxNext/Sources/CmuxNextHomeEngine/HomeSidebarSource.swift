@@ -76,7 +76,7 @@ public final class HomePinStore {
 /// unread, pins, marks, mute and order from the owners' rows; conversations no
 /// owner lists keep this Mac's pins and marks.
 @Observable @MainActor
-public final class HomeSidebarSource {
+public final class HomeSidebarSource: HomeUnreadConversationsProviding {
     @ObservationIgnored private let store: HomePinStore
     @ObservationIgnored private let inboxes: [HomeInboxSource]
     @ObservationIgnored private let account: @MainActor () -> String
@@ -247,6 +247,8 @@ public final class HomeSidebarSource {
 
     /// The conversations the list dots, unfiltered by the search (``HomeSidebarModel/unreadConversations``), from the
     /// same rows, pins and marks as ``model(now:)`` but with none of its display work (the Dock badge reads it at launch).
+    public var unreadConversationRawIDs: [String] { unreadConversations.map(\.rawValue) }
+
     public var unreadConversations: [ConversationID] {
         let listed = listed().filter(shows)
         let replies = inboxes.compactMap(\.reply)
