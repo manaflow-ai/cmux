@@ -60,6 +60,21 @@ pub const MAX_WAIT: Duration = Duration::from_secs(3600);
 pub const MAX_ENTRIES: usize = 256;
 /// The longest a [`Poller::get`] caller may let its kept answer be; more is held to this.
 pub const READ_MAX_FRESH: Duration = Duration::from_secs(3600);
+/// Whether `body`, the answer for `path`, is a finished run or the finished jobs of one.
+fn is_final(path: &str, body: &Value) -> bool {
+    let done = |v: &Value| v.get("status").and_then(Value::as_str) == Some("completed");
+    let rest = path.split('?').next().unwrap_or(path);
+    if !rest.contains("/actions/runs/") {
+        return false;
+    }
+    if rest.ends_with("/jobs") {
+        return body
+            .get("jobs")
+            .and_then(Value::as_array)
+            .is_some_and(|jobs| !jobs.is_empty() && jobs.iter().all(done));
+    }
+    done(body)
+}
 /// The longest path a [`Poller::get`] takes.
 const READ_PATH_MAX: usize = 1024;
 /// The longest the `GET pulls/N` of a refresh may take.
@@ -463,6 +478,15 @@ impl<F: Fetch> Poller<F> {
         let fresh = fresh.min(READ_MAX_FRESH);
         let entry = slot_in(&self.reads, &path);
         let mut e = entry.lock().await;
+        // A finished run or job list never changes: it is kept as long as the entry lives (the
+        // slot goes when no waiter holds it). A read that cannot be conditional (no ETag kept: the
+        // lane broker's answers carry none, and each costs a `lane-gh` process and a full GitHub
+        // call) is shared for the poller's own interval, which already follows the budget.
+        let fresh = match (&e.pr, e.pages.contains_key(&path)) {
+            (Some(body), _) if is_final(&path, body) => Duration::MAX,
+            (Some(_), false) => fresh.max(self.interval()),
+            _ => fresh,
+        };
         if let (Some(body), Some(at)) = (&e.pr, e.at)
             && at.elapsed() < fresh
         {
@@ -1033,24 +1057,18 @@ fn broker_path(path: &str) -> Option<(String, String, std::collections::BTreeMap
 
 /// One GET through the broker: `program call get OWNER/REPO {"path","query"}`, whose answer is
 /// `{"status", "data"}` (no headers: a list's last page is read from its `total_count`).
+///
+/// Through one long-lived `program serve` child when this release of `lane-gh` has that mode (a
+/// poll was a Python start of the whole client, about 58 a minute on a busy desk Mac); else, or
+/// when the child cannot be kept, the process-per-call as before.
 async fn broker_get(program: &std::path::Path, path: &str) -> Result<Reply, String> {
     let (repo, rest, query) =
         broker_path(path).ok_or_else(|| format!("{path} is not a repos/OWNER/REPO/ path"))?;
-    let ask = json!({"path": rest, "query": query}).to_string();
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.args(["call", "get", &repo, &ask])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    let out = match tokio::time::timeout(GH_TIMEOUT, cmd.output()).await {
-        Err(_) => return Err(format!("{BROKER} did not answer in {}s", GH_TIMEOUT.as_secs())),
-        Ok(Err(e)) => return Err(format!("{BROKER} could not run: {e}")),
-        Ok(Ok(out)) => out,
+    let args = json!({"path": rest, "query": query});
+    let (answer, stderr) = match serve::serve_call(program, &repo, &args).await {
+        Some(answer) => (answer?, String::new()),
+        None => spawn_get(program, &repo, &args).await?,
     };
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let answer: Value = serde_json::from_slice(&out.stdout)
-        .map_err(|_| format!("{BROKER} call get gave no JSON: {}", stderr.trim()))?;
     let status = answer.get("status").and_then(Value::as_u64).and_then(|s| u16::try_from(s).ok());
     let Some(status) = status else {
         let why = answer.get("error").and_then(Value::as_str).unwrap_or(stderr.trim());
@@ -1064,6 +1082,32 @@ async fn broker_get(program: &std::path::Path, path: &str) -> Result<Reply, Stri
         .map(|total| u32::try_from(total.div_ceil(per_page).max(1)).unwrap_or(u32::MAX));
     let body = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
     Ok(Reply { status, body, last_page, ..Reply::default() })
+}
+
+#[path = "pr_poller_serve.rs"]
+mod serve;
+
+/// `program call get REPO ARGS` as one process: its JSON answer and its stderr.
+async fn spawn_get(
+    program: &std::path::Path,
+    repo: &str,
+    args: &Value,
+) -> Result<(Value, String), String> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(["call", "get", repo, &args.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let out = match tokio::time::timeout(GH_TIMEOUT, cmd.output()).await {
+        Err(_) => return Err(format!("{BROKER} did not answer in {}s", GH_TIMEOUT.as_secs())),
+        Ok(Err(e)) => return Err(format!("{BROKER} could not run: {e}")),
+        Ok(Ok(out)) => out,
+    };
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let answer: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|_| format!("{BROKER} call get gave no JSON: {}", stderr.trim()))?;
+    Ok((answer, stderr))
 }
 
 /// How long one `gh` may run.
