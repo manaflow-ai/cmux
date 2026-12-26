@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { setExperimentSwitches } from "../../experiments/switches";
 import { localInferenceEndpoint, normalizeCatalog, normalizeFolderProfiles } from "./direct/catalog";
 import { mergeModelCatalog } from "./modelCatalog";
-import { withLocalCmuxEntry, type IncludedOffer } from "./cloudV2Inference";
+import { localInferenceOffer, withLocalCmuxEntry, type IncludedOffer } from "./cloudV2Inference";
 
 afterEach(() => setExperimentSwitches({}));
 
@@ -82,6 +82,39 @@ test("explicit-true cmux endpoint receives hosted Particle metadata", () => {
       },
     ],
   });
+});
+
+test("legacy hosted status cannot expose a local row without an explicit mode", () => {
+  const entries = [
+    {
+      id: "cmux",
+      name: "cmux",
+      endpoint: true as const,
+      requiresInferenceMode: true,
+      models: [] as { id: string }[],
+    },
+  ];
+  const legacy = { ...offer, inferenceMode: undefined };
+  expect(withLocalCmuxEntry(entries, "Included with your plan", [legacy])).toEqual([]);
+  expect(
+    withLocalCmuxEntry(entries, "Included with your plan", [{ ...offer, inferenceMode: "free" }, legacy])[0]?.models,
+  ).toMatchObject([{ id: offer.model, inferenceMode: "free" }]);
+  const declared = [{ ...entries[0]!, id: "cmux-models", models: [{ id: legacy.model }] }];
+  const current = { ...offer, model: "moonshotai/kimi-k3.1-pro" };
+  expect(withLocalCmuxEntry(declared, "Free", [legacy, current])).toEqual([]);
+  declared[0]!.models.push({ id: current.model });
+  expect(withLocalCmuxEntry(declared, "Free", [legacy, current])[0]?.models).toMatchObject([
+    { id: current.model, inferenceMode: current.inferenceMode },
+  ]);
+});
+
+test("local offer selection skips stale and credit-only defaults but honors explicit prepaid rows", () => {
+  const stale = { ...offer, inferenceMode: undefined };
+  const fresh = { ...offer, model: "particle-ai/particle-2", inferenceMode: "free" as const };
+  const prepaid = { ...offer, model: "particle-ai/particle-3", inferenceMode: "zdr" as const, creditsRequired: true };
+  expect(localInferenceOffer([stale, prepaid, fresh])).toBe(fresh);
+  expect(localInferenceOffer([stale, prepaid], "particle-ai/particle-3")).toBe(prepaid);
+  expect(localInferenceOffer([stale, prepaid], "particle-ai/particle-1")).toBeUndefined();
 });
 
 test("legacy cmux endpoint without marker retains hosted behavior", () => {

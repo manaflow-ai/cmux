@@ -133,6 +133,33 @@ await requireBrowserLane("particle-inference-browser.test.ts", async () => {
     }
   });
 
+  test("a catalog refresh removes a local model that no longer names a route", async () => {
+    const page = await picker("local-free");
+    const names = page.locator('.acpmux-cols-list[role="listbox"] .acpmux-cols-row[role="option"] .acpmux-cols-name');
+    const stale = names.filter({ hasText: /^DeepSeek V4\.1 Flash$/ });
+    const original = await names.allTextContents();
+    expect(original).toContain("DeepSeek V4.1 Flash");
+    // Reproduce a rolling deployment while the picker is open. The provider and tier stay the same.
+    await page.evaluate(async () => {
+      const url = "/src/agent-session/acpmux/cloudV2Inference.ts";
+      const { cloudInference }: typeof import("../src/agent-session/acpmux/cloudV2Inference") = await import(
+        /* @vite-ignore */ url
+      );
+      const status = cloudInference.get();
+      if (!status?.offer) throw new Error("No gallery offers");
+      const offer = status.offer.map((row) => {
+        if (row.model !== "deepseek-ai/deepseek-v41-flash-1017") return row;
+        const legacy = { ...row };
+        delete legacy.inference_mode;
+        return legacy;
+      });
+      cloudInference.hear({ "cmux.cloud": { inference: { ...status, offer } } });
+    });
+    await stale.waitFor({ state: "detached" });
+    expect(await names.allTextContents()).toEqual(original.filter((name) => name !== "DeepSeek V4.1 Flash"));
+    await page.close();
+  });
+
   test("prepaid ZDR remains an explicit action instead of silently downgrading", async () => {
     const page = await picker("cloud-prepaid");
     const action = page.locator(".acpmux-cols-credits");

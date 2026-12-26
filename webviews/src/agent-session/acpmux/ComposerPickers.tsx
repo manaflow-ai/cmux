@@ -90,6 +90,7 @@ import {
   resolveInferencePick,
   includedRowName,
   isLocalCmuxId,
+  localInferenceOffer,
   useCloudInference,
   useCloudInferenceKnown,
   INCLUDED_MARK,
@@ -466,7 +467,7 @@ export function ComposerPickers({
     onThisMac &&
     !onCloud &&
     !v2Chat &&
-    includedAll.length > 0 &&
+    includedAll.some((offer) => offer.inferenceMode) &&
     !snapshot.catalog.some((entry) => isLocalCmuxId(entry.id) || entry.id === "claude") &&
     !allEntries.some((entry) => isLocalCmuxId(entry.id) || (entry.id === "claude" && !entry.notInstalled));
   const localCmuxEntries = (entries: typeof allEntries) => {
@@ -1203,7 +1204,7 @@ export function ComposerPickers({
     : isCloudV2Chat(summary)
       ? includedOfferFor(includedAll, cloudV2Agent(shown), cloudV2ModelId(shown))
       : isLocalCmuxId(harness) && pickerEntries.some((row) => row.id === harness && row.requiresInferenceMode !== false)
-        ? includedAll.find((offer) => offer.model === shown)
+        ? localInferenceOffer(includedAll, shown)
         : includedOfferFor(included, harness, shown);
   const reportedName = shown
     ? includedShown
@@ -1985,13 +1986,17 @@ export function ComposerPickers({
     inferenceMode?: IncludedOffer["inferenceMode"],
     useCredits?: true,
   ) => {
+    // Setup can finish after a refresh has removed the last usable hosted row from the picker.
+    // Check the underlying endpoint, too, so that stale picks cannot become ordinary harness picks.
     const local =
+      onThisMac &&
+      !onCloud &&
+      !v2Chat &&
       isLocalCmuxId(entry) &&
-      pickerEntries.some((row) => row.id === entry && row.endpoint && row.requiresInferenceMode !== false);
+      ((installCmux && entry === "cmux") ||
+        allEntries.some((row) => row.id === entry && row.endpoint && row.requiresInferenceMode !== false));
     const offer = local
-      ? model
-        ? includedAll.find((row) => row.model === model)
-        : includedAll.find((row) => !row.creditsRequired)
+      ? localInferenceOffer(includedAll, model)
       : v2Chat && entry === summary?.harness && model
         ? includedOfferFor(includedAll, cloudV2Agent(model), cloudV2ModelId(model))
         : entry && (onCloud || v2Chat)

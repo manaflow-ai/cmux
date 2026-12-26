@@ -135,6 +135,13 @@ export function includedOfferFor(
   return agent && model ? offers.find((offer) => offer.agent === agent && offer.model === model) : undefined;
 }
 
+/** Resolve a local hosted pick only when the backend supplied an explicit route mode.
+ * An unspecified model takes the first usable non-credit offer. An explicit model may
+ * select a prepaid ZDR row, while a stale row is never allowed to fall through. */
+export function localInferenceOffer(offers: readonly IncludedOffer[], model?: string): IncludedOffer | undefined {
+  return offers.find((offer) => offer.inferenceMode && (model ? offer.model === model : !offer.creditsRequired));
+}
+
 /// The picker entry that shows `model` on `agent` as running: the included entry when the plan's offer names it,
 /// else the agent's own.
 export function includedEntryOf(
@@ -449,7 +456,7 @@ export function withLocalCmuxEntry<
       byModel = new Map<string, IncludedOffer>();
       for (let i = 0; i < offers.length; i += 1) {
         const offer = offers[i]!;
-        byModel.set(offer.model, offer);
+        if (offer.inferenceMode && !byModel.has(offer.model)) byModel.set(offer.model, offer);
       }
     }
     return byModel.get(model);
@@ -488,6 +495,10 @@ export function withLocalCmuxEntry<
       ...(account ? { accountName: account } : {}),
     };
     if (!offers) return [base];
+    // Local launch needs a pinned route. A legacy offer's tier cannot establish
+    // what to bill or retain. Custom endpoints have already opted out above.
+    const usableOffers = offers.filter((offer) => offer.inferenceMode !== undefined);
+    if (usableOffers.length === 0) return [];
     const existing = entry.models ?? [];
     // Discovery can only seed a static model. The built-in endpoint runs exactly the account's live list,
     // in rank order, including models added since this version shipped. Keep manual endpoints' own rows.
@@ -496,21 +507,21 @@ export function withLocalCmuxEntry<
       for (const row of existing) {
         if (!existingById.has(row.id)) existingById.set(row.id, row);
       }
-      const models = offers.map((offer) => ({
+      const models = usableOffers.map((offer) => ({
         ...existingById.get(offer.model),
         ...offerRow(offer),
       }));
       return [{ ...base, models }];
     }
     if (existing.length === 0) {
-      if (offers.length === 0) return [];
-      return [{ ...base, models: offers.map(offerRow) }];
+      return [{ ...base, models: usableOffers.map(offerRow) }];
     }
-    const models = existing.map((row) => {
+    const models: PickerModel[] = [];
+    for (const row of existing) {
       const offer = offerByModel(row.id);
-      if (!offer) return row;
+      if (!offer) continue;
       const enriched = offerRow(offer);
-      return {
+      models.push({
         ...row,
         name: enriched.name,
         shortName: enriched.shortName,
@@ -520,9 +531,9 @@ export function withLocalCmuxEntry<
         ...(enriched.creditsRequired ? { creditsRequired: true } : {}),
         ...(enriched.prepaidZdr ? { prepaidZdr: true } : {}),
         ...(offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {}),
-      };
-    });
-    return [{ ...base, models }];
+      });
+    }
+    return models.length ? [{ ...base, models }] : [];
   });
 }
 
@@ -771,11 +782,7 @@ export class CloudInferenceStore {
         const generation = this.accountGeneration;
         if (!bridge) return undefined;
         const ticket = await bridge.ticket(value);
-        if (
-          typeof ticket !== "string" ||
-          generation !== this.accountGeneration ||
-          bridge !== this.bridge
-        )
+        if (typeof ticket !== "string" || generation !== this.accountGeneration || bridge !== this.bridge)
           return undefined;
         this.invalidatedTickets.delete(ticket);
         this.tickets.set(ticket, generation);

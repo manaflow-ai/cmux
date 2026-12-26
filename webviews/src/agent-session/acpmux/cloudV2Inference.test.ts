@@ -694,6 +694,7 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
       provider: "Particle",
       tier: "zdr" as const,
       preselect: true,
+      inferenceMode: "zdr" as const,
       efforts: ["none", "low", "medium", "high"],
       defaultEffort: "medium",
     },
@@ -708,10 +709,15 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
   expect(withLocalCmuxEntry(builtIn, "Free with your cmux account")).toEqual([]);
   expect(withLocalCmuxEntry(builtIn, "Free with your cmux account", [])).toEqual([]);
   expect<unknown>(
-    withLocalCmuxEntry(builtIn, "Free with your cmux account", [{ ...offers[0]!, tier: "retained" as const }], () => ({
-      text: "Free · Non-ZDR",
-      title: "Free while signed in · shared-data mode",
-    })),
+    withLocalCmuxEntry(
+      builtIn,
+      "Free with your cmux account",
+      [{ ...offers[0]!, tier: "retained" as const, inferenceMode: "free" }],
+      () => ({
+        text: "Free · Non-ZDR",
+        title: "Free while signed in · shared-data mode",
+      }),
+    ),
   ).toEqual([
     {
       id: "cmux",
@@ -726,6 +732,7 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
           shortName: "Particle-1 (Lil Cmux)",
           included: "Free · Non-ZDR",
           includedTitle: "Free while signed in · shared-data mode",
+          inferenceMode: "free",
           efforts: ["none", "low", "medium", "high"],
           defaultEffort: "medium",
         },
@@ -753,6 +760,7 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
           shortName: "Particle-1 (Lil Cmux)",
           included: "Included · ZDR",
           includedTitle: "Included with your plan · zero data retention",
+          inferenceMode: "zdr",
           efforts: ["none", "low", "medium", "high"],
           defaultEffort: "medium",
         },
@@ -961,7 +969,9 @@ test("an account or team change clears paid drafts, consent and stale reads befo
     expect(store.get()).toBeUndefined();
     expect(store.consent()).toBeUndefined();
     expect(store.modeFor("cloud", `${oldOffer.agent}/${oldOffer.model}`)).toBeUndefined();
-    await expect(store.port().set("cloud_inference", "agree", { ticket: staleTicket! })).rejects.toThrow("stale account");
+    await expect(store.port().set("cloud_inference", "agree", { ticket: staleTicket! })).rejects.toThrow(
+      "stale account",
+    );
 
     // The new account's offer explicitly names the route. This proves the fresh status read wins
     // without relying on the old account's pinned inference mode.
