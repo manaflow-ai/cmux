@@ -37,6 +37,14 @@ class CompileTsRunnerFits(unittest.TestCase):
         m = next(c for c in vocab["sizes"] if c["key"] == "m")
         self.assertGreaterEqual(m["mem_gib"], TSGOLINT_PEAK_GIB * vocab["headroom"]["mem"])
 
+    def test_the_compile_preflight_web_build_reads_the_m_pool(self) -> None:
+        # The same 8 GiB shape killed the preflight web bundle build (exit 137, run 48825063892 on cmux#46379, the run
+        # where compile-ts lost tsgolint): measured 7.29 GiB p95 with 11 OOM kills in 135 runs.
+        preflight = ROOT / ".github" / "workflows" / "cmux-next-compile-preflight.yml"
+        runs_on = str(yaml.safe_load(preflight.read_text())["jobs"]["web"]["runs-on"])
+        self.assertIn("vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m", runs_on)
+        self.assertNotIn("|| vars.CI_OVERFLOW_LINUX ||", runs_on)
+
 
 if __name__ == "__main__":
     unittest.main()
