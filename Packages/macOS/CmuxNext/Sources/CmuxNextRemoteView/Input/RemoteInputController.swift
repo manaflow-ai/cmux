@@ -119,12 +119,17 @@ final class RemoteInputController {
     }
 
     func scroll(_ event: NSEvent) {
+        scroll(deltaX: Double(event.scrollingDeltaX), deltaY: Double(event.scrollingDeltaY),
+               precise: event.hasPreciseScrollingDeltas, phase: event.phase, momentumPhase: event.momentumPhase)
+    }
+
+    func scroll(deltaX: Double, deltaY: Double, precise: Bool,
+                phase: NSEvent.Phase, momentumPhase: NSEvent.Phase) {
         guard isActive else { return }
-        let precise = event.hasPreciseScrollingDeltas
         // Phased: the transport sends a plain `.scroll` to a host without `input.scroll_phase`.
         if let scrollEvent = scroll.addPhased(
-            deltaX: Double(event.scrollingDeltaX), deltaY: Double(event.scrollingDeltaY), precise: precise,
-            phase: event.phase, momentumPhase: event.momentumPhase) {
+            deltaX: deltaX, deltaY: deltaY, precise: precise,
+            phase: phase, momentumPhase: momentumPhase) {
             emit([scrollEvent])
         }
     }
@@ -143,6 +148,7 @@ final class RemoteInputController {
 
     /// Ups for everything held; called on focus loss, mode change, release chord.
     func releaseAll() {
+        scroll = RemoteScrollAccumulator()
         textRoutedKeys.removeAll()
         systemShortcuts.reset()
         emit(keyboard.releaseAll())
