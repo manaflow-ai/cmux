@@ -1253,6 +1253,8 @@ jobs:
       # "true" when the product create got the provider's 503 before any VM existed: settle smokes the roll again.
       create_unavailable: ${{ steps.product.outputs.create_unavailable }}
       done_at: ${{ steps.product.outputs.done_at }}
+      # What the service smoke tested: passed, failed or not-run (scripts/smoke-outcome.ts). Its step never blocks.
+      service: ${{ steps.service-state.outputs.service }}
       # The gate's output, "" only when no step ran (a runner lost before its first step): settle deploys again then.
       ran: ${{ steps.gate.outputs.enabled }}
     defaults:
@@ -1332,6 +1334,7 @@ jobs:
       # Production has no tenant smoke key: the service leg alone, on a synthetic dev/test team
       # (DEV_TEST_TENANT_IDS), create, exec, pause and delete by exact id.
       - name: Smoke the production Worker (service key, dev/test team)
+        id: service
         if: steps.gate.outputs.enabled == 'true' && steps.gate.outputs.service_key == 'true'
         continue-on-error: true
         env:
@@ -1355,6 +1358,27 @@ jobs:
           CMUX_VM_SMOKE_IMAGE: "${{ !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == '' && vars.CMUX_VM_SMOKE_IMAGE || '' }}"
           CMUX_VM_SMOKE_IMAGE_REVISION: "${{ !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == '' && vars.CMUX_VM_SMOKE_IMAGE_REVISION || '' }}"
         run: bun scripts/smoke-product.ts
+      # A step that may fail is green on the job, so a service smoke that tests nothing stayed unseen for weeks.
+      - name: Say what the service smoke tested
+        id: service-state
+        if: ${{ !cancelled() && steps.gate.outputs.enabled == 'true' }}
+        working-directory: .
+        env:
+          HAS_KEY: ${{ steps.gate.outputs.service_key }}
+          STATE: ${{ steps.service.outputs.service }}
+          REASON: ${{ steps.service.outputs.reason }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then STATE=not-run REASON="no service key in this environment"; fi
+          # The step ended without a word: a timeout or a crash.
+          if [ -z "$STATE" ]; then STATE=failed REASON="the smoke ended without a result"; fi
+          echo "service=$STATE" >> "$GITHUB_OUTPUT"
+          case "$STATE" in
+            passed) echo "Service smoke: passed." >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+            not-run) title="Production service smoke did not run" ;;
+            *) title="Production service smoke failed" ;;
+          esac
+          echo "::warning title=${title}::${REASON}"
+          printf '**%s:** %s\n' "$title" "$REASON" >> "$GITHUB_STEP_SUMMARY"
 
   # After an image roll commit's production deploy and smoke (cloud-vm-image-roll.yml, subject "cmux-vm: image
   # roll "), and after each production deploy of a rollback (subject "cmux-vm: image rollback ", or the

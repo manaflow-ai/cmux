@@ -313,6 +313,11 @@ const api: MachineApi = {
   home,
   chatsDir,
   send,
+  sendNow: (m) => {
+    if (parked || !ws || ws.readyState !== WebSocket.OPEN || helloAt !== null) return false;
+    ws.send(JSON.stringify(m));
+    return true;
+  },
   sendBin: (ns, payload) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     ws.send(binFrame(ns, payload));

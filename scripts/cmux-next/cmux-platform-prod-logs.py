@@ -213,6 +213,9 @@ PLATFORM_MSGS = frozenset({
     "cloud.machine.turn_sleep_guard",
     "cloud.machine.turn_wake_gave_up",
     "cloud.machine.verify_failed",
+    # A read of a machine in an unsettled state that answered and settled nothing (cmux-platform CloudCore.ts
+    # noteUnsettled), about one line an hour: the record's status and the VM's own (`vm`, one of VM_STATES or none).
+    "cloud.machine.verify_unsettled",
     "cloud.machine.woken_behind_ledger",
     "cloud.machine.woken_watch_failed",
     "cloud.machine_request",
@@ -710,6 +713,23 @@ PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_ru
                 "marked")
 # How a pause's signal to the machine's agent went (cmux-platform PauseWatchdogHold.ts agentSignalCommand), on every
 # cloud.pause.watchdog_hold line whose guest said it. Any other word reads `unknown`.
+# cloud.transitional.overdue (cmux-platform Transitional.ts TRANSITIONAL_STATES): the line names how many of the team's
+# machines are past their deadline per state. The reader kept only `total`, so a day of such lines could not say whether
+# a person's machine would not start or one they had deleted was not gone yet. Kept as fixed words: the states, joined
+# in this order, and how long the oldest is past its deadline, as a step.
+OVERDUE_STATES = ("provisioning", "starting", "pausing", "deleting", "failed_counted", "paused_counted")
+OVERDUE_STEPS = ((3600_000, "under_1h"), (6 * 3600_000, "1h_to_6h"), (24 * 3600_000, "6h_to_24h"))
+
+
+def overdue_words(j):
+    """{"states": "a+b", "oldest": step} of one cloud.transitional.overdue line; a part it does not say is left out."""
+    states = [s for s in OVERDUE_STATES if isinstance(j.get(s), int) and not isinstance(j.get(s), bool) and j[s] > 0]
+    ms = j.get("oldest_ms")
+    known = isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms >= 0
+    return {**({"states": "+".join(states)} if states else {}),
+            **({"oldest": next((w for bound, w in OVERDUE_STEPS if ms < bound), "over_24h")} if known else {})}
+
+
 AGENT_SIGNALS = frozenset({"ok", "no_unit", "not_running", "denied", "no_bus", "other", "none"})
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
@@ -734,6 +754,11 @@ TRACE_STEPS = frozenset({
 # not an int, is dropped; an id-like key is hashed (base.typed TOKEN).
 SPARE_COUNT_MSGS = frozenset({"machines.spare.claim", "machines.spare.finish"})
 SPARE_COUNTS_MAX = 24
+# workspace_machine.ensure (cmux-platform WorkspaceMachines.ts): `ms`, the cumulative ms per step after a machine is
+# asked for, and `boot`, what it came from. Without these, the row doesn't say which step took the time. Fixed names
+# only; a step a newer platform adds is dropped until it is listed here.
+ENSURE_STEPS = ("spare_bound", "created", "workspace_bound", "provision", "mark", "read", "scope", "inject", "setup")
+ENSURE_BOOTS = frozenset({"spare", "reserved", "snapshot", "environment", "base"})
 
 
 def token_counts(counts):
@@ -746,6 +771,18 @@ def token_counts(counts):
         if key is not None and n is not None and len(out) < SPARE_COUNTS_MAX:
             out[key] = n
     return dict(sorted(out.items())) or None
+
+
+def ensure_split(j):
+    """{ms, boot} from a workspace_machine.ensure line: listed steps with int ms and a listed boot, else nothing."""
+    out, ms = {}, j.get("ms")
+    if isinstance(ms, dict):
+        kept = {k: ms[k] for k in ENSURE_STEPS if base.typed(INT, ms.get(k)) is not None}
+        if kept:
+            out["ms"] = kept
+    if isinstance(j.get("boot"), str) and j["boot"] in ENSURE_BOOTS:
+        out["boot"] = j["boot"]
+    return out
 
 
 def trace_steps(steps):
@@ -1094,6 +1131,10 @@ KNOWN_WORKLOAD_NAMES = frozenset({
     "systemd-hostnam", "systemd-machine", "systemd-timedat", "systemd-tmpfile", "cloud-init", "qemu-ga",
     "fwupd", "fwupdmgr", "update-notifier", "ubuntu-advantag", "landscape-sysi", "motd-news", "man-db",
 })
+# On a machine nobody has taken yet (IdleKept.ts keptOwner) a busy program the list above lacks is named too, if it reads
+# as a program's name; everywhere else it is still only counted.
+IDLE_KEPT_NOBODYS = ("unclaimed_spare", "standby")
+PROGRAM_NAME = re.compile(r"^[A-Za-z(][A-Za-z0-9_.:()+-]{0,14}$")
 # cloud.idle.kept `recent`'s `active_at` (IdleKept.ts: the newest idle-clock time) and its age, in coarse bands.
 IDLE_ACTIVE_AT = frozenset({"input", "agent", "busy", "power", "update"})
 ACTIVE_BANDS = ((60, "lt1m"), (300, "1m-5m"), (900, "5m-15m"), (3600, "15m-1h"))
@@ -1214,7 +1255,8 @@ def idle_kept(j):
     """cloud.idle.kept's typed projection: why, a timer_only flag for `workload`, the daemon version and a running
     band. The line's team and machine are ids and its process, port and timer names are the guest's own words: only
     whether the names were exactly cmux-chief-update.timer leaves the line, with `workload`'s busy and listening
-    counts and the process names that are a published program's (KNOWN_WORKLOAD_NAMES; any other is only counted),
+    counts and the process names that are a published program's (KNOWN_WORKLOAD_NAMES; any other is only counted,
+    except on a machine nobody has taken yet: IDLE_KEPT_NOBODYS),
     and `recent`'s active_at and its age band."""
     why = j.get("why")
     out = {"msg": "cloud.idle.kept", "why": why if why in IDLE_KEPT_WHY else "other"}
@@ -1237,6 +1279,9 @@ def idle_kept(j):
             known = sorted({n for n in procs if isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES})[:8]
             out["names"] = known
             out["names_other"] = sum(1 for n in procs if not (isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES))
+            if j.get("made") in IDLE_KEPT_NOBODYS:
+                out["names_nobodys"] = sorted({n for n in procs if isinstance(n, str) and n not in KNOWN_WORKLOAD_NAMES
+                                               and PROGRAM_NAME.match(n) and not base.ID_LIKE.search(n)})[:8]
     if why == "owner_clock" and isinstance(j.get("clock"), list):
         out["clock"] = [c if isinstance(c, str) and c in IDLE_KEPT_CLOCK else "other" for c in j["clock"][:4]]
     if why == "recent":
@@ -1980,6 +2025,8 @@ def public_log(j):
         out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
+    if msg == "workspace_machine.ensure":
+        out.update(ensure_split(j))
     if msg in SPARE_COUNT_MSGS:
         for k in ("skipped", "ms"):
             counts = token_counts(j.get(k))
@@ -1989,6 +2036,12 @@ def public_log(j):
         probe = bind_probe(j["bind_probe"])
         if probe is not None:
             out["bind_probe"] = probe
+    if msg == "cloud.transitional.overdue":
+        out.update(overdue_words(j))
+    if msg == "cloud.machine.verify_unsettled":
+        vm = j.get("vm")
+        out["vm_state"] = vm if isinstance(vm, str) and vm in (*VM_STATES, "none") else "other"
+        out["status"] = j["status"] if j.get("status") in ("running", "paused", "starting", "pausing") else "other"
     if msg == "cloud.pause.watchdog_hold" and isinstance(j.get("guest"), dict) and "agent_signal" in j["guest"]:
         said = j["guest"]["agent_signal"]
         out["agent_signal"] = said if isinstance(said, str) and said in AGENT_SIGNALS else "unknown"
@@ -2878,6 +2931,15 @@ CAUSE_WORDS = (
     ("ledger names another owner or project", "ledger_other_owner"),
     ("no Stack server key", "no_server_key"),
     ("no intent and not asked to create", "not_asked"),
+    # Said once the account exists (team-do.ts vmApiTenant), about cmux's own team record and the sign-in provider's.
+    ("no personal team record", "no_team_record"),
+    ("team is deleted", "team_deleted"),
+    ("team has no member", "record_no_member"),
+    ("team has more than one member", "record_more_members"),
+    ("team's one member is not its owner", "record_not_owner"),
+    ("Stack team is this team", "stack_team_is_this"),
+    ("Stack team is deleted", "stack_team_deleted"),
+    ("Stack team's mirror is invalid", "stack_mirror_invalid"),
     ("Stack team's marker does not match", "marker_mismatch"),
     ("owner changed", "owner_changed"),
     ("sent create not found yet", "create_not_found_yet"),
@@ -3269,6 +3331,10 @@ class TooSlow(Exception):
     """Cloudflare gave up on one query (HTTP 502, 503 or 504): too much for one read, or a bad moment."""
 
 
+# How many minutes one query waits for the rate limit before the read gives up. The job itself ends after 45.
+RATE_LIMIT_MINUTES = 15
+
+
 def query(token, service, frm, to, offset=None, needle=None):
     body = {"queryId": f"cmux-platform-prod-logs-{int(time.time())}", "timeframe": {"from": frm, "to": to},
             "view": "events", "limit": 1000,
@@ -3285,8 +3351,9 @@ def query(token, service, frm, to, offset=None, needle=None):
         headers={"authorization": f"Bearer {token}", "content-type": "application/json",
                  "user-agent": "cmux-platform-prod-logs/1"})
     # A 7-day count is dozens of queries in a row and ran into the API's rate limit after 18 s (cmux run 51826429397):
-    # wait as long as the answer says, else 15 s, then 30 s, then a minute at a time.
-    for wait in (15, 30, 60, 60, 60, None):
+    # wait as long as the answer says, else 15 s, then 30 s, then a minute at a time. Every read shares the limit, so
+    # another run can hold it for minutes: three 7-day counts in a row gave up after four and lost all they had read.
+    for wait in (15, 30, *[60] * RATE_LIMIT_MINUTES, None):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.load(r)

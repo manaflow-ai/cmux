@@ -217,6 +217,32 @@ class GuardTests(unittest.TestCase):
                          [{"log": {"key_refused": True, "msg": msg, "why": "expired"}, "machines": 2}])
         self.assertNotRegex(json.dumps([head, rows]), r"vm_|aaaa|\"machine\"")
 
+    def test_an_overdue_machine_says_which_state_it_is_in_and_for_how_long(self):
+        msg, hour = "cloud.transitional.overdue", 3600_000
+        lines = [{"paused_counted": 1, "oldest_ms": 5 * hour}, {"paused_counted": 1, "oldest_ms": 6 * hour - 1},
+                 {"failed_counted": 2, "starting": 1, "oldest_ms": 30 * hour}, {"deleting": 1, "oldest_ms": 0},
+                 {"paused_counted": "Jane", "oldest_ms": "x"}, {"Jane's machine": 1, "oldest_ms": True}]
+        events = [event({"msg": msg, "team": TEAM, "total": 1, **row}) for row in lines]
+        for i, e in enumerate(events):
+            e["$metadata"]["id"] = f"o{i}"
+        _, rows = logs.count_totals({msg: (events, 1, 0)}, 1)
+        self.assertEqual({(r.get("states"), r.get("oldest")): r["n"] for r in rows}, {
+            ("paused_counted", "1h_to_6h"): 2, ("starting+failed_counted", "over_24h"): 1, ("deleting", "under_1h"): 1,
+            (None, None): 2})
+        self.assertNotRegex(json.dumps(rows), r"team_|Jane|oldest_ms")
+
+    def test_a_read_that_settled_nothing_says_what_the_vm_read(self):
+        msg = "cloud.machine.verify_unsettled"
+        events = [event({"msg": msg, "team": TEAM, "machine": VM, "status": "paused", "vm": vm, "attempts": 1})
+                  for vm in ("pausing", "pausing", "none", "Jane's", None)]
+        for i, e in enumerate(events):
+            e["$metadata"]["id"] = f"u{i}"
+        self.assertTrue(logs.count_needle_ok(msg))
+        _, rows = logs.count_totals({msg: (events, 1, 0)}, 1)
+        self.assertEqual({(r["status"], r["vm_state"]): r["n"] for r in rows},
+                         {("paused", "pausing"): 2, ("paused", "none"): 1, ("paused", "other"): 2})
+        self.assertNotRegex(json.dumps(rows), r"vm_0|team_|Jane")
+
     def test_a_pause_counts_how_its_signal_to_the_agent_went(self):
         hold, failed = "cloud.pause.watchdog_hold", "cloud.pause.agent_signal"
         said = ["ok", "ok", "no_unit", "denied", "Jane's words", ["ok"]]
@@ -1110,6 +1136,20 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn(TEAM, json.dumps(row))
         self.assertNotIn("vm_0123456789abcdef", json.dumps(row))
 
+    def test_an_ensure_keeps_where_its_time_went(self):
+        # Without these, the row doesn't say which step took the time.
+        row = logs.line(event({"msg": "workspace_machine.ensure", "team": TEAM, "machine": VM, "boot": "spare",
+                               "ms": {"spare_bound": 310, "workspace_bound": 420, "provision": 5000, "scope": 9100,
+                                      "inject": 14100, "setup": "x", "private-name": 7, "read": True}}))
+        self.assertEqual(row["log"]["ms"], {"spare_bound": 310, "workspace_bound": 420, "provision": 5000,
+                                            "scope": 9100, "inject": 14100})
+        self.assertEqual(row["log"]["boot"], "spare")
+        for leak in ("private-name", TEAM, VM):
+            self.assertNotIn(leak, json.dumps(row))
+        odd = logs.line(event({"msg": "workspace_machine.ensure", "machine": VM, "boot": "someone's", "ms": "9"}))
+        self.assertNotIn("boot", odd["log"])
+        self.assertNotIn("ms", odd["log"])
+
     def test_a_cut_off_submit_answer_keeps_its_op_and_wait(self):
         # cmux-platform retro r2b92b756: a start that ran out its 25 s answer wait was retried silently, so only this
         # line counts how often an op outlives its request.
@@ -1493,6 +1533,17 @@ class IdleKeptTests(unittest.TestCase):
         self.assertNotIn("hunter2", json.dumps(log))
         self.assertNotIn("my-secret", json.dumps(log))
 
+    def test_only_a_machine_nobody_has_taken_prints_a_name_the_list_lacks(self):
+        w = {"busy": 6, "listening": 0, "timers": 0, "timer_names": [],
+             "process_names": ["sh", "warp-svc", "a b", "/opt/x", "vm_0123456789ab", 7]}
+        for made in ("unclaimed_spare", "standby"):
+            log = logs.line(event(self.kept(why="workload", workload=w, made=made)))["log"]
+            self.assertEqual((log["names"], log["names_other"], log["names_nobodys"]), (["sh"], 5, ["warp-svc"]))
+        for more in ({}, {"made": "claimed_spare"}, {"made": "cloud_v2"}, {"made": "person"}, {"made": ["standby"]}):
+            log = logs.line(event(self.kept(why="workload", workload=w, **more)))["log"]
+            self.assertNotIn("names_nobodys", log)
+            self.assertNotIn("warp-svc", json.dumps(log))
+
     def test_a_recent_line_names_which_clock_and_its_age_band(self):
         log = logs.line(event(self.kept(why="recent", active_at="busy", active_s=95)))["log"]
         self.assertEqual((log["active_at"], log["active"]), ("busy", "1m-5m"))
@@ -1595,11 +1646,12 @@ class QueryTests(unittest.TestCase):
             self.assertEqual(logs.query("fixture-token", PROD, 1, 2), {"result": {}})
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [7, 30, 300])
         # Not forever.
-        with patch.object(logs.urllib.request, "urlopen", side_effect=[limited()] * 9), patch.object(logs.time, "sleep") as sleep:
+        with patch.object(logs.urllib.request, "urlopen", side_effect=[limited()] * 30), patch.object(logs.time, "sleep") as sleep:
             with self.assertRaises(SystemExit) as raised:
                 logs.query("fixture-token", PROD, 1, 2)
         self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 429")
-        self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 225)
+        self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 45 + 60 * logs.RATE_LIMIT_MINUTES)
+        self.assertLess(logs.RATE_LIMIT_MINUTES, 45)
 
     def test_a_count_reads_a_period_cloudflare_gave_up_on_in_halves(self):
         # Four reads of one day in a row ended at the first HTTP 504 (2026-12-26).
@@ -2235,6 +2287,12 @@ class CountTests(unittest.TestCase):
             text = f.read()
         written = re.findall(r'no\("(?:pending|unavailable)", (?:deps\.allowCreate \? )?["`]([^"`]+)["`]', text)
         self.assertGreater(len(written), 10)
+        # What the API says once the account exists: team-do.ts vmApiTenant and personalTenantOwnerOrWhy, and the solo read.
+        for name, least in (("team-do.ts", 10), ("team-vm-api-personal-solo.ts", 2)):
+            with open(os.path.join(os.path.dirname(source), name)) as f:
+                later = re.findall(r'(?:\bwhy: |\bno\(|" : )(?:"([^" ]+ [^"]+)"|`([^`]+)`)', f.read())
+            self.assertGreaterEqual(len(later), least, name)
+            written += [a or b for a, b in later]
         for reason in written:
             self.assertNotEqual(word(re.sub(r"\$\{[^}]*\}", "2", reason)), "unlisted", reason)
 
