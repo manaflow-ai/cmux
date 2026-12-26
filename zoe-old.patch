@@ -1,0 +1,76 @@
+diff --git a/cmux-tui/crates/acpmux/src/agent/command.rs b/cmux-tui/crates/acpmux/src/agent/command.rs
+index 933fd045d879..4eff52cc906f 100644
+--- a/cmux-tui/crates/acpmux/src/agent/command.rs
++++ b/cmux-tui/crates/acpmux/src/agent/command.rs
+@@ -392,6 +392,14 @@ fn build_harness_command(
+     for k in crate::config::inherited_caller_scoped_keys() {
+         cmd.env_remove(k);
+     }
++    // Nor cmux's own credentials (`config/own_credentials.rs`), which a daemon may have from the
++    // shell or the older build that started it. The Cloud bridge is cmux's own program, not an
++    // agent, and signs in with them.
++    if family_name != crate::config::CLOUD_V2_PROFILE {
++        for name in crate::config::OWN_CREDENTIAL_ENV {
++            cmd.env_remove(name);
++        }
++    }
+     // The owner is a per-Chief permission marker, never the shared daemon's.
+     cmd.env_remove("CMUX_CHIEF_OWNER_SOCKET").env_remove("CMUX_CHIEF_HOME");
+     // Startup files changed since the last read: refresh in the background.
+diff --git a/cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs b/cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs
+index 6c3e7cbe9eee..3072d869dba4 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs
+@@ -192,6 +192,10 @@ pub(super) fn spawn_detached(
+     for k in STARTER_SESSION_MARKS {
+         cmd.env_remove(k);
+     }
++    // Nor a cmux credential its starter's shell exported: it would serve every later chat.
++    for name in crate::config::not_the_daemons() {
++        cmd.env_remove(name);
++    }
+     // Nor its starter's lane: a lane's HOME and LANE_* env would pin the lane's volume for as long as the daemon lives.
+     let (lane_keys, real_home) = crate::config::lane_env_reset(|k| std::env::var(k).ok());
+     if let Some(home) = real_home {
+diff --git a/cmux-tui/crates/acpmux/src/daemon/exe_swap.rs b/cmux-tui/crates/acpmux/src/daemon/exe_swap.rs
+index 10c9b3b66156..548676f032b4 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/exe_swap.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/exe_swap.rs
+@@ -639,6 +639,10 @@ impl Swap for ExeSwap {
+         for k in crate::config::inherited_caller_scoped_keys() {
+             successor.env_remove(k);
+         }
++        // Nor a cmux credential an older build kept from its starter's shell.
++        for name in crate::config::not_the_daemons() {
++            successor.env_remove(name);
++        }
+         // It follows the owner this daemon follows now (a relaunched app adopted after an update,
+         // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
+         // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
+diff --git a/cmux-tui/crates/acpmux/src/daemon/notify.rs b/cmux-tui/crates/acpmux/src/daemon/notify.rs
+index d35507a481bc..77084c52d04f 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/notify.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/notify.rs
+@@ -60,6 +60,10 @@ pub(super) async fn notify_loop(hub: Arc<Hub>) {
+         for k in crate::config::inherited_caller_scoped_keys() {
+             c.env_remove(k);
+         }
++        // Nor are cmux's own credentials.
++        for name in crate::config::OWN_CREDENTIAL_ENV {
++            c.env_remove(name);
++        }
+         crate::login_env::apply_tokio(&mut c);
+         c.arg("-c")
+             .arg(&cmd)
+diff --git a/cmux-tui/crates/acpmux/src/daemon/windows.rs b/cmux-tui/crates/acpmux/src/daemon/windows.rs
+index 5044ea7a8a86..3d81ee410625 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/windows.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/windows.rs
+@@ -172,6 +172,7 @@ fn environment_block(home: &Path, extra: &[(&str, &OsStr)]) -> Vec<u16> {
+             let upper = k.to_string_lossy().to_uppercase();
+             upper != "ACPMUX_HOME"
+                 && !drop.contains(&upper)
++                && !crate::config::not_the_daemons().any(|name| name == upper)
+                 && !extra.iter().any(|(name, _)| name.eq_ignore_ascii_case(&upper))
+         })
+         .collect();
