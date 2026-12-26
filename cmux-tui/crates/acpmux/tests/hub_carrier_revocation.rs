@@ -1,0 +1,280 @@
+//! A machine that may no longer reach this one (`src/hub_carrier_live.rs`): its live circuits end
+//! and it gets no new one, once the person turns its consent off here or removes it from the
+//! account, also around a time the platform does not answer. Two carriers over cmux's native
+//! relay (`cmux-relay`) in process: A dials, B serves and is the machine under test.
+#![cfg(unix)]
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use acpmux::hub_carrier::{
+    CarrierAnswer, CircuitService, HubCarrier, HubServe, HubStream, ServiceRefusal, SessionGate,
+    Tickets, Timings,
+};
+use base64::Engine;
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+
+fn random_key() -> [u8; 32] {
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).unwrap();
+    key
+}
+
+fn public(key: &[u8; 32]) -> String {
+    let secret = x25519_dalek::StaticSecret::from(*key);
+    base64::engine::general_purpose::STANDARD
+        .encode(x25519_dalek::PublicKey::from(&secret).as_bytes())
+}
+
+/// The platform: which machines the account has, and whether it answers a Register at all.
+/// Connect tickets always come: a removed machine may hold one it was given before.
+struct Platform {
+    relay: String,
+    machines: Mutex<Vec<String>>,
+    down: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl Tickets for Platform {
+    async fn register(&self) -> Result<CarrierAnswer, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("503 mesh.authority_unavailable".into());
+        }
+        Ok(serde_json::from_value(json!({
+            "relay": self.relay, "slot": "revocation-slot-b", "ticket": "open-register",
+            "expires_at": 0, "peers": self.machines.lock().unwrap().clone(),
+        }))
+        .unwrap())
+    }
+
+    async fn connect(&self, peer: &str) -> Result<CarrierAnswer, String> {
+        Ok(serde_json::from_value(json!({
+            "relay": self.relay, "slot": "revocation-slot-b", "ticket": "open-connect",
+            "expires_at": 0, "peer_key": peer,
+        }))
+        .unwrap())
+    }
+}
+
+/// B's consent, and whether the person turns it off just as an admission has read it.
+struct Consent {
+    on: AtomicBool,
+    off_after_admit: AtomicBool,
+    socket: PathBuf,
+}
+
+#[async_trait::async_trait]
+impl SessionGate for Consent {
+    async fn admit(&self, _from: &str) -> Result<PathBuf, ServiceRefusal> {
+        if !self.on.load(Ordering::SeqCst) {
+            return Err(ServiceRefusal::new("consent_declined", "off"));
+        }
+        if self.off_after_admit.load(Ordering::SeqCst) {
+            self.on.store(false, Ordering::SeqCst);
+        }
+        Ok(self.socket.clone())
+    }
+
+    async fn still_admits(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
+    }
+}
+
+struct World {
+    platform: Arc<Platform>,
+    consent: Arc<Consent>,
+    b: Arc<HubCarrier>,
+    b_id: String,
+    key_a: [u8; 32],
+    timings: Timings,
+    _serving: HubServe,
+    _dir: tempfile::TempDir,
+}
+
+fn fast(lapse: Duration) -> Timings {
+    Timings {
+        control: Duration::from_secs(5),
+        handshake: Duration::from_secs(5),
+        lapse,
+        ..Timings::default()
+    }
+}
+
+/// Echoes each connection's bytes: B's session daemon and its acpmux listener.
+async fn echo<R, W>(mut read: R, mut write: W)
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let _ = tokio::io::copy(&mut read, &mut write).await;
+}
+
+async fn world(lapse: Duration) -> World {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let relay = cmux_relay::Relay::new(cmux_relay::RelayConfig {
+        allow_open: true,
+        ..cmux_relay::RelayConfig::default()
+    })
+    .unwrap();
+    let (listener, router) = relay.server_parts(listener);
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("tui.sock");
+    let session = tokio::net::UnixListener::bind(&socket).unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = session.accept().await {
+            let (read, write) = stream.into_split();
+            tokio::spawn(echo(read, write));
+        }
+    });
+    let acpmux = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let websocket: SocketAddr = acpmux.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = acpmux.accept().await {
+            let (read, write) = stream.into_split();
+            tokio::spawn(echo(read, write));
+        }
+    });
+
+    let (key_a, key_b) = (random_key(), random_key());
+    let platform = Arc::new(Platform {
+        relay: format!("relay+ws://{address}"),
+        machines: Mutex::new(vec![public(&key_a)]),
+        down: AtomicBool::new(false),
+    });
+    let consent = Arc::new(Consent {
+        on: AtomicBool::new(true),
+        off_after_admit: AtomicBool::new(false),
+        socket,
+    });
+    let timings = fast(lapse);
+    let b = HubCarrier::new(platform.clone(), key_b, timings);
+    b.set_session_gate(consent.clone());
+    let serving = b.serve(websocket);
+    World {
+        platform,
+        consent,
+        b,
+        b_id: public(&key_b),
+        key_a,
+        timings,
+        _serving: serving,
+        _dir: dir,
+    }
+}
+
+impl World {
+    /// The machine with `key`, as its daemon starts: no circuit to B yet.
+    fn machine(&self, key: [u8; 32]) -> Arc<HubCarrier> {
+        HubCarrier::new(self.platform.clone(), key, self.timings)
+    }
+
+    /// A circuit from `from`, again until B's registration is up.
+    async fn first(&self, from: &HubCarrier, service: CircuitService) -> HubStream {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match from.dial_service(&self.b_id, service).await {
+                Ok(circuit) => return circuit,
+                Err(e) => assert!(Instant::now() < deadline, "B never admitted A: {e}"),
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    fn remove_a(&self) {
+        self.platform.machines.lock().unwrap().clear();
+    }
+}
+
+async fn carries(circuit: &mut HubStream) -> bool {
+    let said = async {
+        circuit.write_all(b"ping\n").await.ok()?;
+        let mut line = String::new();
+        tokio::io::BufReader::new(circuit).read_line(&mut line).await.ok()?;
+        (line == "ping\n").then_some(())
+    };
+    tokio::time::timeout(Duration::from_secs(5), said).await.is_ok_and(|said| said.is_some())
+}
+
+/// How long until the circuit ends, or None when it is still open after `within`.
+async fn ends(circuit: &mut HubStream, within: Duration) -> Option<Duration> {
+    let started = Instant::now();
+    let mut byte = [0u8; 1];
+    match tokio::time::timeout(within, circuit.read(&mut byte)).await {
+        Ok(Ok(0) | Err(_)) => Some(started.elapsed()),
+        Ok(Ok(_)) => panic!("the circuit carried a byte nobody sent"),
+        Err(_) => None,
+    }
+}
+
+const LONG: Duration = Duration::from_secs(300);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consent_off_ends_the_open_session_circuits_and_admits_no_new_one() {
+    for kept in [true, false] {
+        let world = world(LONG).await;
+        world.b.serve_kept_circuits(kept);
+        let a = world.machine(world.key_a);
+        let mut session = world.first(&a, CircuitService::CmuxTuiSession).await;
+        let mut echo = world.first(&a, CircuitService::Echo).await;
+        assert!(carries(&mut session).await);
+
+        world.consent.on.store(false, Ordering::SeqCst);
+        let took = ends(&mut session, Duration::from_secs(4)).await;
+        assert!(took.is_some(), "kept={kept}: the session circuit outlived its consent");
+        let again = a.dial_service(&world.b_id, CircuitService::CmuxTuiSession).await;
+        assert!(again.unwrap_err().contains("consent_declined"));
+        // What this consent does not govern stays as it was.
+        assert!(carries(&mut echo).await, "kept={kept}: another service's circuit ended");
+
+        world.consent.on.store(true, Ordering::SeqCst);
+        let mut session = world.first(&a, CircuitService::CmuxTuiSession).await;
+        assert!(carries(&mut session).await);
+        assert_eq!(ends(&mut session, Duration::from_secs(3)).await, None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consent_off_during_an_admission_refuses_the_circuit() {
+    let world = world(LONG).await;
+    let a = world.machine(world.key_a);
+    drop(world.first(&a, CircuitService::Echo).await);
+    world.consent.off_after_admit.store(true, Ordering::SeqCst);
+    let refused = a.dial_service(&world.b_id, CircuitService::CmuxTuiSession).await;
+    assert!(refused.is_err(), "admitted on a consent already off");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_removed_while_connected_loses_every_circuit_and_gets_no_new_one() {
+    for kept in [true, false] {
+        let world = world(Duration::from_secs(5)).await;
+        world.b.serve_kept_circuits(kept);
+        let a = world.machine(world.key_a);
+        let mut circuits = Vec::new();
+        for service in
+            [CircuitService::CmuxTuiSession, CircuitService::Echo, CircuitService::Acpmux]
+        {
+            let mut circuit = world.first(&a, service).await;
+            assert!(carries(&mut circuit).await);
+            circuits.push(circuit);
+        }
+        // Still the account's: nothing ends, past the lapse too, while the platform answers.
+        assert_eq!(ends(&mut circuits[0], Duration::from_secs(7)).await, None);
+
+        world.remove_a();
+        for circuit in &mut circuits {
+            let took = ends(circuit, Duration::from_secs(8)).await;
+            assert!(took.is_some(), "kept={kept}: a removed machine's circuit stayed open");
+        }
+        let again = world.machine(world.key_a);
+        assert!(again.dial_service(&world.b_id, CircuitService::Echo).await.is_err());
+    }
+}
