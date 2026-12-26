@@ -391,7 +391,11 @@ PY
     sleep "$((attempt * 5))"
   done
   rm -f "$work/part.$n"
-  printf '%s %s\n' "$status" "$(header etag "$work/part.$n.headers")" > "$work/part.$n.result"
+  local etag=""
+  if [[ "$status" == 200 && -s "$work/part.$n.headers" ]]; then
+    etag="$(header etag "$work/part.$n.headers")"
+  fi
+  printf '%s %s\n' "$status" "$etag" > "$work/part.$n.result"
 }
 
 # Prints the HTTP status: 200 once the object exists, anything else when it does not. No If-None-Match
