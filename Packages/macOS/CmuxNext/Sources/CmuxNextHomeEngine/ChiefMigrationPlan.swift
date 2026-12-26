@@ -1,4 +1,5 @@
 import CmuxNextDaemon
+import CmuxNextHomeModel
 import Foundation
 
 /// One old per-tag Chief as its build left it: the Chief conversation of the
@@ -6,22 +7,10 @@ import Foundation
 nonisolated struct ChiefMigrationSource: Sendable, Equatable {
     /// Which messages are human, replies or already logged is cmux-home-rules
     /// `chief_home::migration` (`Message::is_human`, `is_reply`, `Source::is_logged`).
-    struct Message: Sendable, Equatable, Codable {
-        var id: String
-        var seq: UInt64
-        var author: String
-        var clientMsgID: String
-        var createdAt: String
-        var parts: [JSONValue]
-    }
+    typealias Message = HomeRules.MigrationMessage
 
     /// One OptChat log line.
-    struct LogEntry: Sendable, Equatable, Codable {
-        var i: Int
-        var kind: String
-        var text: String
-        var date: String
-    }
+    typealias LogEntry = HomeRules.MigrationLogEntry
 
     var name: String
     var muxHome: URL
@@ -35,17 +24,8 @@ nonisolated struct ChiefMigrationSource: Sendable, Equatable {
     var hostConversation: String?
 
     /// The rules' `migration::Source`.
-    struct Wire: Encodable {
-        var name: String
-        var conversationID: String?
-        var messages: [Message]
-        var log: [LogEntry]
-        var loggedSeq: UInt64
-        var hostConversation: String?
-    }
-
-    var wire: Wire {
-        Wire(name: name, conversationID: conversationID, messages: messages, log: log, loggedSeq: loggedSeq, hostConversation: hostConversation)
+    var wire: HomeRules.MigrationSource {
+        HomeRules.MigrationSource(name: name, conversationId: conversationID, messages: messages, log: log, loggedSeq: loggedSeq, hostConversation: hostConversation)
     }
 }
 
@@ -56,19 +36,10 @@ nonisolated struct ChiefMigrationSource: Sendable, Equatable {
 /// human messages in the same order. The merge is cmux-home-rules
 /// `chief_home.migration_plan`.
 nonisolated struct ChiefMigrationPlan: Sendable, Equatable {
-    enum Memory: Sendable, Equatable {
-        /// No source has a memory: the host starts an empty one.
-        case none
-        /// Copy this source's memory, then append `unlogged`.
-        case copy(source: Int)
-        /// Several memories: interleave every entry by time (summaries are rebuilt).
-        case interleave
-    }
-
-    struct Item: Sendable, Equatable {
-        var source: Int
-        var message: ChiefMigrationSource.Message
-    }
+    /// `none` (the host starts an empty memory), `copy(source:)` (that source's memory, then
+    /// `unlogged`) or `interleave` (every entry by time; summaries are rebuilt).
+    typealias Memory = HomeRules.MigrationMemory
+    typealias Item = HomeRules.MigrationItem
 
     var items: [Item]
     var duplicates: Int
@@ -78,44 +49,23 @@ nonisolated struct ChiefMigrationPlan: Sendable, Equatable {
     /// How many unlogged messages moved after the memory's last message.
     var moved: Int
 
-    private struct Request: Encodable { let sources: [ChiefMigrationSource.Wire] }
-    private struct Reply: Decodable {
-        struct WireItem: Decodable {
-            let source: Int
-            let message: ChiefMigrationSource.Message
-        }
-        struct WireMemory: Decodable {
-            let kind: String
-            let source: Int?
-        }
-        let items: [WireItem]
-        let duplicates: Int
-        let memory: WireMemory
-        let unlogged: [WireItem]
-        let moved: Int
-    }
-
     static func make(_ sources: [ChiefMigrationSource]) throws -> ChiefMigrationPlan {
-        let reply: Reply = try ChiefHomeRules().call("migration_plan", Request(sources: sources.map(\.wire)))
+        let reply: HomeRules.MigrationPlanReply = try ChiefHomeRules().call("migration_plan",
+                                                                           HomeRules.MigrationSourcesRequest(sources: sources.map(\.wire)))
         // The sources' own messages, so their parts stay exactly as read.
         let byID = sources.map { source in Dictionary(source.messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
-        func item(_ wire: Reply.WireItem) -> Item {
+        func item(_ wire: Item) -> Item {
             let own = byID.indices.contains(wire.source) ? byID[wire.source][wire.message.id] : nil
             return Item(source: wire.source, message: own ?? wire.message)
         }
-        let memory: Memory = switch (reply.memory.kind, reply.memory.source) {
-        case ("copy", let source?): .copy(source: source)
-        case ("interleave", _): .interleave
-        default: .none
-        }
-        return ChiefMigrationPlan(items: reply.items.map(item), duplicates: reply.duplicates, memory: memory,
+        return ChiefMigrationPlan(items: reply.items.map(item), duplicates: reply.duplicates, memory: reply.memory,
                                   unlogged: reply.unlogged.map(item), moved: reply.moved)
     }
 
     /// What the owner imports, in order.
     var imports: [ConversationImportedMessage] {
         items.map { item in
-            ConversationImportedMessage(id: item.message.id, clientMsgID: item.message.clientMsgID, author: item.message.author,
+            ConversationImportedMessage(id: item.message.id, clientMsgID: item.message.clientMsgId, author: item.message.author,
                                         parts: item.message.parts, createdAt: item.message.createdAt)
         }
     }
