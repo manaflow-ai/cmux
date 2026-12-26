@@ -889,6 +889,7 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
             "CMUX_PR_HISTORY_STORE": str(self.tmp / "no-store"),
             "CMUX_PR_HISTORY_DEPTHS": "2 4",
             "CMUX_PR_HISTORY_RETRY_S": "0",
+            "CMUX_PREFLIGHT_DEEPENS": "1 1",
             "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": f"url.file://{self.remote}.insteadOf",
             "GIT_CONFIG_VALUE_0": "https://github.com/o/r.git",
@@ -916,6 +917,39 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
 
     def test_compare_api_failure_deepens_to_the_merge_base(self) -> None:
         self._assert_reaches_merge_base(None, self.head)
+
+    def test_a_merge_brings_in_old_base_commits_and_only_the_prs_own_are_judged(self) -> None:
+        """cmux#44872: a branch that started 39 days back merged the base in. The fetch met the merge base at once,
+        and its first-parent walk ran past the branch's start into base commits the base side was too shallow to
+        hold, so their messages read as the pull request's."""
+        work = self.tmp / "work"
+
+        def commit(day: int, message: str, *merge: str) -> str:
+            with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"@{1_760_000_000 + day * 86400} +0000"}):
+                if merge:
+                    _git(work, "merge", "-q", "--no-ff", "-m", message, *merge)
+                else:
+                    _git(work, "commit", "-q", "--allow-empty", "-m", message)
+            return _git(work, "rev-parse", "HEAD")
+
+        _git(work, "checkout", "-q", "feat-cmux-next")
+        for day in range(40):
+            started = commit(day, f"old base {day}")
+        for day in range(40, 110):
+            merged = commit(day, f"new base {day}")
+        self.base = commit(110, "base tip")
+        _git(work, "checkout", "-q", "-b", "old-branch", started)
+        (work / "mine.txt").write_text("mine\n", encoding="utf-8")
+        _git(work, "add", "-A")
+        commit(40, "the old change")
+        self.head = commit(111, "merge the base in", merged)
+        _git(work, "push", "-q", str(self.remote), "feat-cmux-next", "old-branch")
+
+        proc, checkout, judged_base = self._run_step(None, self.head)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(judged_base, merged)
+        judged = _git(checkout, "log", "--first-parent", "--format=%s", f"{judged_base}..{self.head}").splitlines()
+        self.assertEqual(judged, ["merge the base in", "the old change"], proc.stdout + proc.stderr)
 
     def test_unrelated_history_fails_loudly_as_infra(self) -> None:
         other = self.tmp / "other"
