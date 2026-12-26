@@ -156,25 +156,17 @@ fn bench_a_send_to_a_chat_here() {
         times.sort();
         times[times.len() / 2].as_secs_f64() * 1000.0
     };
-    for round in 1..=3 {
-        let (mut sends, mut starts) = (Vec::new(), Vec::new());
-        for run in 0..50 {
-            // Each its own words: the daemon refuses the same message twice.
-            let start = Instant::now();
-            let sent = at.send(&[&format!("go on {round}.{run}")]);
-            sends.push(start.elapsed());
-            assert_eq!(sent.0, Some(0), "{sent:?}");
-            let start = Instant::now();
-            assert!(Command::new(bin()).arg("--version").output().unwrap().status.success());
-            starts.push(start.elapsed());
-            // The chat is idle again before the next one.
-            let sent = at.send(&["-w", &format!("and then {round}.{run}")]);
-            assert_eq!(sent.0, Some(0), "{sent:?}");
-        }
-        eprintln!(
-            "BENCH round {round}: send {:.1} ms, --version {:.1} ms",
-            median(sends),
-            median(starts)
-        );
+    let (mut sends, mut starts) = (Vec::new(), Vec::new());
+    for run in 0..50 {
+        // Each its own words, and under the daemon's 20 messages a minute to one chat.
+        std::thread::sleep(Duration::from_millis(3_100));
+        let start = Instant::now();
+        let sent = at.send(&[&format!("go on {run}")]);
+        sends.push(start.elapsed());
+        assert_eq!(sent.0, Some(0), "{sent:?}");
+        let start = Instant::now();
+        assert!(Command::new(bin()).arg("--version").output().unwrap().status.success());
+        starts.push(start.elapsed());
     }
+    eprintln!("BENCH 50 runs: send {:.1} ms, --version {:.1} ms", median(sends), median(starts));
 }
