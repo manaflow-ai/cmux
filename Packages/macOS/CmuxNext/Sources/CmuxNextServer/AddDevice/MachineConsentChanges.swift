@@ -123,8 +123,7 @@ extension MachineConsentChanges {
     static func folder(of build: BuildIdentity) -> URL? {
         guard let home = getpwuid(geteuid())?.pointee.pw_dir else { return nil }
         let account = URL(fileURLWithPath: String(cString: home), isDirectory: true)
-        let own = false
-        let acpmux = own ? build.acpmuxHome(userHome: account) : account.appending(path: ".acpmux", directoryHint: .isDirectory)
+        let acpmux = build.keepsOwnConsent ? build.acpmuxHome(userHome: account) : account.appending(path: ".acpmux", directoryHint: .isDirectory)
         return acpmux.appending(path: "machine-consent", directoryHint: .isDirectory)
     }
 }

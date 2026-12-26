@@ -1,7 +1,7 @@
 //! One consent authority per OS account, independent of daemon tags and env: NIGHTLY, release, RC,
 //! staging and a standalone acpmux share `~/.acpmux/machine-consent`, so a person's Off holds for
-//! all of them. A development build (`com.cmuxterm.app.debug[.<tag>]`, a tagged staging build) is
-//! under test beside the person's own app: it keeps an authority of its own, in its build's acpmux home, that starts as
+//! all of them. A development build (`com.cmuxterm.app.debug[.<tag>]`, a tagged staging build)
+//! and a side copy of any app (`.side-`) run beside the person's own app: each keeps an authority of its own, in its build's acpmux home, that starts as
 //! off and never reads or writes the account's ([`own_root`]).
 //!
 //! No released build could create pre-marker cloud enrollments. Every supported
@@ -20,10 +20,37 @@ pub(crate) struct Authority {
     own: bool,
 }
 
-/// The consent folder of the development build whose daemon keeps its state in `home`: none has
-/// one yet, every build uses the account's.
-pub(crate) fn own_root(_account: &Path, _home: &Path) -> Option<PathBuf> {
-    None
+/// The consent folder of the development build whose daemon keeps its state in `home` (its acpmux
+/// home `~/.acpmux/builds/<key>`, or its Chief's `~/.cmux/chief/<key>[@<account>]/acpmux`); None for
+/// every other home, whose consent is the account's. The home decides, never the environment, so a
+/// process cannot name itself a development build to leave the account's consent.
+pub(crate) fn own_root(account: &Path, home: &Path) -> Option<PathBuf> {
+    use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind, chief_homes_root};
+    let acpmux = crate::config::resolve_supervised_home(account);
+    let below = |base: &Path| match home.strip_prefix(base).ok()?.components().collect::<Vec<_>>()[..]
+    {
+        [std::path::Component::Normal(name)] => name.to_str().map(str::to_owned),
+        _ => None,
+    };
+    let key = below(&acpmux.join("builds"))
+        .or_else(|| below(&crate::config::default_home_in(account).join("builds")))
+        .or_else(|| {
+            let chief = home.parent().filter(|_| home.file_name() == Some("acpmux".as_ref()))?;
+            let name = chief.strip_prefix(chief_homes_root(account)).ok()?.to_str()?;
+            Some(name.split('@').next().unwrap_or(name).to_owned()).filter(|key| !key.contains('/'))
+        })?;
+    // The key is the bundle id, with `--<hash>` or `--<tag>` when that is not enough.
+    let bundle = key.split("--").next().unwrap_or(&key);
+    // A side copy (`scripts/cmux-next/side-instance.sh`: `<app's id>.side-<name>-<hash>`) is under test
+    // beside the app it was copied from, whatever that app is.
+    let side = bundle.starts_with("com.cmuxterm.app.") && bundle.contains(".side-");
+    let own = side
+        || match BuildIdentity::new(Some(bundle), None).kind() {
+            BuildKind::Dev => bundle.starts_with("com.cmuxterm.app."),
+            BuildKind::Staging => bundle != "com.cmuxterm.app.staging",
+            _ => false,
+        };
+    own.then(|| acpmux.join("builds").join(&key).join("machine-consent"))
 }
 
 impl Authority {
