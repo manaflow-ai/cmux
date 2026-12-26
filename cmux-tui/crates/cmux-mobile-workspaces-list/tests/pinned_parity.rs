@@ -133,3 +133,18 @@ fn group_pins_stay_in_their_groups_and_a_pinned_groups_members_list_under_it() {
         ]
     );
 }
+
+/// Another machine's list may hold a workspace of this Mac: the phone still lists it.
+#[test]
+fn a_workspace_another_machines_list_holds_still_lists() {
+    let box_section = Section::machine("box");
+    let items = vec![ws("loose", &machine_section_id("box"), "L", None, false)];
+    let doc = Doc::from_parts(1, vec![Section::machine(SESSION), box_section], items);
+    let order = mac_order(SESSION, Some(&doc), &live(), &HashMap::new());
+    assert!(
+        order
+            .rows
+            .iter()
+            .any(|row| matches!(row, Entry::Workspace { id, .. } if &**id == "k-loose"))
+    );
+}
