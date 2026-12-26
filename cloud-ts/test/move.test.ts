@@ -440,11 +440,39 @@ test("a machine whose agent is older than the readiness question takes the move 
   control.requestMachine = (id, ns, type, ...rest) => (type === "ready" ? Promise.reject(new Error("unknown move request ready")) : asked.call(app.control, id, ns, type, ...rest));
   try {
     const ready = await readyForMove(client, chat);
-    const moved = await moveToCloud(client, chat, { machineId: ready.machineId });
+    const moved = await moveToCloud(client, chat, { machineId: ready.machineId, prompt: "two" });
     expect(moved.chat.place).toBe("cloud");
     expect(app.control.getThread(moved.thread!.id)!.machineId).toBe(ready.machineId);
-    expect(await cloudTurn(moved.thread!.id, "two")).toBe("turn 2: two");
+    await until(() => texts(moved.thread!.id, "text").at(-1) === "turn 2: two" && app.control.getThread(moved.thread!.id)!.status === "idle");
+    expect(await cloudTurn(moved.thread!.id, "three")).toBe("turn 3: three");
   } finally {
     control.requestMachine = asked;
   }
+}, 60_000);
+
+test("a machine that could not say it is ready, and where the chat's agent does not start: the chat stays here and goes on", async () => {
+  const at = makeRepo("older-agent-broken");
+  const local = await localSession(at);
+  await local.say("one");
+  local.stop();
+  const chat = { cwd: at, agent: "claude" as const, agentSessionId: local.id, title: "older agent, broken", home: localHome };
+  const control = app.control as unknown as { requestMachine: (id: string, ns: string, type: string, ...rest: unknown[]) => Promise<unknown> };
+  const asked = control.requestMachine;
+  control.requestMachine = (id, ns, type, ...rest) => (type === "ready" ? Promise.reject(new Error("unknown move request ready")) : asked.call(app.control, id, ns, type, ...rest));
+  const harness = process.env.CLOUD_TS_CLAUDE_ACP;
+  process.env.CLOUD_TS_CLAUDE_ACP = `bun ${join(tmp, "no-such-harness.ts")}`; // the machine made for this move gets it
+  try {
+    const ready = await readyForMove(client, chat);
+    // With a message, as from the composer: that start is not waited for on a machine that said it is ready.
+    const refused = await moveToCloud(client, chat, { machineId: ready.machineId, prompt: "two" }).then(() => null, (e) => e); // prettier-ignore
+    expect(refused?.message).toContain("stays on your computer");
+    expect(refused.refusal.details.cause).toBeTruthy();
+    expect((await registerChat(client, chat)).chat.place).toBe("local");
+  } finally {
+    process.env.CLOUD_TS_CLAUDE_ACP = harness;
+    control.requestMachine = asked;
+  }
+  const again = await localSession(at, local.id);
+  expect(await again.say("two")).toBe("turn 2: two");
+  again.stop();
 }, 60_000);
