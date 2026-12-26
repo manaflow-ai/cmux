@@ -1,8 +1,9 @@
 import Foundation
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// A write to a key an MDM profile or the team policy manages.
-public nonisolated struct SettingManaged: Error, Sendable, CustomStringConvertible, Equatable {
+public nonisolated struct SettingManaged: SettingsEditRefusal, CustomStringConvertible, Equatable {
+    public var refusesEdit: Bool { true }
     public let key: String
     public let source: ManagedSource
 

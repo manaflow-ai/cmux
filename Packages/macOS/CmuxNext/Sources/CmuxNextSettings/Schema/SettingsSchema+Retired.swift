@@ -1,3 +1,5 @@
+public import CmuxNextCompat
+
 extension SettingsSchema {
     // `retiredKeys` is generated from schemas/settings/retired-keys.json
     // (SettingsSchema+RetiredKeys.generated.swift, cx-d5b5d); the daemon
@@ -10,7 +12,8 @@ extension SettingsSchema {
 }
 
 /// A write to a key in `SettingsSchema.retiredKeys`.
-public nonisolated struct SettingRetired: Error, Sendable, CustomStringConvertible {
+public nonisolated struct SettingRetired: SettingsEditRefusal, CustomStringConvertible {
+    public var refusesEdit: Bool { true }
     public let key: String
     public init(key: String) { self.key = key }
     public var description: String {

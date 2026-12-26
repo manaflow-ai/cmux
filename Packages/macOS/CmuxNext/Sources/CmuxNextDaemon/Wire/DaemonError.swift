@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 public enum DaemonError: Error, Sendable, Equatable, CustomStringConvertible {
@@ -96,6 +97,14 @@ extension DaemonError {
     public var isWorkspaceNotFound: Bool {
         guard case .command(_, _, let code?, let details, _) = self, code == "selector.not_found" else { return false }
         return details?["scope"]?.stringValue == "workspace"
+    }
+}
+
+extension DaemonError: SettingsEditRefusal {
+    /// `settings.edit` refused an edit itself; nothing of its batch was written.
+    public var refusesEdit: Bool {
+        guard case .command(_, _, let code?, _, _) = self else { return false }
+        return ["settings.managed", "settings.invalid", "settings.removed", "settings.agent_refused", "validation.invalid"].contains(code)
     }
 }
 
