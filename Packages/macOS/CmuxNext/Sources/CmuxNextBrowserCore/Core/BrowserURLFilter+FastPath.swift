@@ -6,13 +6,13 @@ import Foundation
 /// sorted descending by `BrowserURLFilterRule.Specificity` so matching parses
 /// each candidate `URL` at most once and probes O(host labels) dictionary
 /// buckets instead of running O(rules) repeated URL parses.
-package nonisolated struct BrowserURLFilterIndex: Sendable {
-    package nonisolated struct QueryCriterion: Sendable {
+nonisolated struct BrowserURLFilterIndex: Sendable {
+    nonisolated struct QueryCriterion: Sendable {
         let name: String
         let value: String?
     }
 
-    package nonisolated struct CompiledRule: Sendable {
+    nonisolated struct CompiledRule: Sendable {
         let scheme: String?
         let port: Int?
         let path: String
@@ -60,7 +60,7 @@ package nonisolated struct BrowserURLFilterIndex: Sendable {
         }
     }
 
-    package nonisolated struct ParsedURL {
+    nonisolated struct ParsedURL {
         let url: URL
         let scheme: String
         private var cachedHost: String?

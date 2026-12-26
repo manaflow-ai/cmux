@@ -47,7 +47,7 @@ public nonisolated struct GmailInboxFeed: Sendable, Hashable {
     private static let emailAddressRegex = try? NSRegularExpression(pattern: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
 
     /// The first email address in `text`, lowercased.
-    static func address(in text: String) -> String? {
+    package static func address(in text: String) -> String? {
         GmailInboxFeedFastPath.address(in: text)
     }
 
