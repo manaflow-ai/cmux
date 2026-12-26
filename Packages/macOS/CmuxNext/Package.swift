@@ -3373,6 +3373,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextFilesUITests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
+                "CmuxNextDaemon",
+                "CmuxNextDaemonService",
                 "CmuxNextDesign",
                 "CmuxNextFiles",
                 "CmuxNextFilesUI",
