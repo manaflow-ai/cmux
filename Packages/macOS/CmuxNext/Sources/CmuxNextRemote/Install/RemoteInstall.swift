@@ -164,7 +164,9 @@ public struct RemoteInstallPlan: Hashable, Sendable {
         stage="$dir/.cmux-tui-\(commit.prefix(12)).partial"
         want='\(sha256)'
         \(RemoteAppMac.function)
-        if [ -e "$dest" ] && cmux_app_here; then echo "cmux-install-app the cmux app runs on this Mac" >&2; exit \(RemoteInstallError.Code.appRunsThere); fi
+        # Asked again right before each replace: the app may start during the download.
+        leave_app() { if [ -e "$dest" ] && cmux_app_here; then rm -f "$@"; echo "cmux-install-app the cmux app runs on this Mac" >&2; exit \(RemoteInstallError.Code.appRunsThere); fi; }
+        leave_app
         mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] || { echo "cmux-install-notwritable cannot write $dir" >&2; exit \(RemoteInstallError.Code.notWritable); }
         lock="\(Self.lockPath(remoteBinary: remoteBinary))"
         token='\(lockToken)'
@@ -201,6 +203,7 @@ public struct RemoteInstallPlan: Hashable, Sendable {
           echo "cmux-install-unrunnable $out" >&2
           exit \(RemoteInstallError.Code.unrunnable)
         fi
+        leave_app "$stage"
         \(stageOnly ? Self.stageAndSwapWhenIdle : "mv -f \"$stage\" \"$dest\"\n")echo "cmux-install-ok \(commit)"
 
         """
@@ -228,6 +231,7 @@ public struct RemoteInstallPlan: Hashable, Sendable {
             busy=1
           fi
         fi
+        leave_app "$dest.staged"
         if [ -z "$busy" ]; then
           [ -e "$dest" ] && { rm -f "$dest.prev"; ln -f "$dest" "$dest.prev" 2>/dev/null || cp -p "$dest" "$dest.prev"; }
           mv -f "$dest.staged" "$dest"
@@ -308,6 +312,7 @@ public struct RemoteInstallPlan: Hashable, Sendable {
         """
         if let daemonPID, daemonPID > 1 {
             script += """
+            if cmux_app_here; then echo \(RemoteAppMac.skipped); exit 0; fi # it started since
             args=$(ps -o args= -p \(daemonPID) 2>/dev/null || true)
             # A daemon that re-executed itself shows `/proc/self/exe` as its argv[0]: its
             # executable (Linux /proc, else lsof's text file) names cmux-tui, also once replaced

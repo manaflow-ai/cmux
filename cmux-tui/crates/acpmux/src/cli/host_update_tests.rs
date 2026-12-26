@@ -582,7 +582,7 @@ fn an_identical_push_leaves_the_installed_binary_and_previous_build_untouched() 
     let binary = peer.home.join(format!("binaries/acpmux-{TARGET}"));
     peer.exe(&format!("binaries/acpmux-{TARGET}"), &fake_acpmux(OLD, Some(OLD)));
 
-    let version = push_update(&peer, &binary, Some(OLD), false, false).unwrap();
+    let version = push_update(&peer, &binary, Some(OLD), false, false, false).unwrap();
 
     assert_eq!(version, format!("acpmux 1.0.0 ({OLD})"));
     assert_eq!(peer.read(".local/bin/acpmux"), fake_acpmux(OLD, Some(OLD)));
@@ -603,7 +603,7 @@ fn an_identical_push_repairs_a_nonexecutable_install() {
     let rel = format!("binaries/acpmux-{TARGET}");
     peer.exe(&rel, &fake_acpmux(OLD, Some(OLD)));
 
-    push_update(&peer, &peer.home.join(rel), Some(OLD), false, false).unwrap();
+    push_update(&peer, &peer.home.join(rel), Some(OLD), false, false, false).unwrap();
 
     let out = peer.exec(".local/bin/acpmux --version", None).unwrap();
     assert!(out.ok, "{}", out.stderr);
@@ -1000,13 +1000,13 @@ fn a_push_of_an_older_build_onto_a_newer_host_is_refused_on_the_host() {
     peer.exe(".local/bin/acpmux", &installed);
     peer.exe(&format!("binaries/acpmux-{TARGET}"), &stamped_acpmux(NEW, Some(NEW), 1_794_744_982));
     let binary = peer.home.join(format!("binaries/acpmux-{TARGET}"));
-    let e = push_update(&peer, &binary, None, false, false).expect_err("a refused push");
+    let e = push_update(&peer, &binary, None, false, false, false).expect_err("a refused push");
     assert!(e.is::<NewerInstalled>(), "{e:#}");
     assert!(e.to_string().contains("newer commit"), "{e:#}");
     assert_eq!(peer.read(".local/bin/acpmux"), installed);
     assert!(!peer.exists(".local/bin/acpmux.prev"));
     assert!(!peer.exists(".local/bin/.acpmux-new"));
-    assert!(push_update(&peer, &binary, None, true, false).is_ok());
+    assert!(push_update(&peer, &binary, None, true, false, false).is_ok());
     assert_eq!(peer.read(".local/bin/acpmux.prev"), installed);
 
     // A newer push onto a stamped host goes in as before.
@@ -1041,7 +1041,8 @@ fn the_hosts_install_step_refuses_a_push_inside_the_restart_window() {
     peer.offer(NEW, Some(NEW));
     let installed = peer.read(".local/bin/acpmux");
     let binary = peer.home.join(format!("binaries/acpmux-{TARGET}"));
-    let e = push_update(&peer, &binary, None, false, false).expect_err("refused inside the window");
+    let e = push_update(&peer, &binary, None, false, false, false)
+        .expect_err("refused inside the window");
     let why = e.to_string();
     assert!(why.contains("restart window: last update restart 5 min ago"), "{why}");
     assert!(why.contains("--now"), "{why}");
@@ -1051,7 +1052,7 @@ fn the_hosts_install_step_refuses_a_push_inside_the_restart_window() {
     assert_eq!(peer.daemon(), OLD);
     assert!(e.is::<RestartWindow>(), "{e:#}");
     // `--now` passes the host's check.
-    assert!(push_update(&peer, &binary, None, false, true).is_ok());
+    assert!(push_update(&peer, &binary, None, false, true, false).is_ok());
     assert_eq!(peer.read(".local/bin/acpmux"), fake_acpmux(NEW, Some(NEW)));
 
     // The host's exemptions, each decided on the host.
@@ -1061,7 +1062,7 @@ fn the_hosts_install_step_refuses_a_push_inside_the_restart_window() {
         set(&peer);
         peer.offer(NEW, Some(NEW));
         let binary = peer.home.join(format!("binaries/acpmux-{TARGET}"));
-        let pushed = push_update(&peer, &binary, None, false, false);
+        let pushed = push_update(&peer, &binary, None, false, false, false);
         assert!(pushed.is_ok(), "{tag}: {pushed:?}");
         assert_eq!(peer.read(".local/bin/acpmux"), fake_acpmux(NEW, Some(NEW)), "{tag}");
     };
@@ -1108,7 +1109,8 @@ fn the_restart_window_holds_a_daemon_that_is_still_starting() {
     assert_eq!(peer.read(".local/bin/acpmux"), installed);
     // The host's install step refuses it too, for a pusher that never asks.
     let binary = peer.home.join(format!("binaries/acpmux-{TARGET}"));
-    let e = push_update(&peer, &binary, None, false, false).expect_err("refused while starting");
+    let e =
+        push_update(&peer, &binary, None, false, false, false).expect_err("refused while starting");
     assert!(e.is::<RestartWindow>(), "{e:#}");
     assert_eq!(peer.read(".local/bin/acpmux"), installed);
 
@@ -1373,6 +1375,7 @@ fn the_host_scripts_keep_case_out_of_command_substitutions() {
         ("downgrade", downgrade_check()),
         ("probe", probe_script(false, false)),
         ("probe if idle", probe_script(true, false)),
+        ("leave the app", leave_app_check(true)),
         ("install pushed", INSTALL_PUSHED.to_owned()),
     ] {
         assert_eq!(case_in_substitution(&script), None, "{name}");

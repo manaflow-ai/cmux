@@ -384,7 +384,7 @@ final class SSHService {
         defer { installing.remove(session.machineID) }
         var lockedPlan: RemoteInstallPlan?
         if automatic == nil {
-            if case .installed? = report?.binary, await RemoteAppMac.answers(host, environment: environment) == true { throw ActionFailure(message: RemoteStrings.installFailure(RemoteInstallError.appRunsThere)) } // before the link shows an install
+            if case .installed? = report?.binary, await RemoteAppMac.answers(host, environment: environment) == true { throw ActionFailure(message: RemoteStrings.installFailure(RemoteInstallError.appRunsThere, at: host.remoteBinary)) } // before the link shows an install
             await link.handle(.installStarted)
             session.lastError = nil
         }
@@ -431,7 +431,7 @@ final class SSHService {
                 throw error
             }
             if toConnect, await link.status != .installing { throw error } // never began: the link goes on redialing
-            let message = RemoteStrings.installFailure(error)
+            let message = RemoteStrings.installFailure(error, at: host.remoteBinary)
             session.lastError = message
             await link.handle(.installFinished(.failure(message)))
             throw ActionFailure(message: message)

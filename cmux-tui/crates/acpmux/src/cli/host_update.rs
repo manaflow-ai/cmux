@@ -23,7 +23,8 @@ use std::sync::Arc;
 
 #[path = "host_probe.rs"]
 mod host_probe;
-use host_probe::{APP_RUNS_CHECK, Probe};
+use host_probe::{APP_RUNS_CHECK, Probe, unless_app};
+pub(crate) use host_probe::{LeftToApp, leave_app_check};
 #[path = "host_self_update.rs"]
 mod host_self_update;
 pub(crate) use host_self_update::watch::run as watch_channel;
@@ -235,7 +236,7 @@ if [ -z "$acpmux_app" ] && [ ! -e "$HOME/Library/LaunchAgents/com.acpmux.daemon.
 /// Starts [`APP_HELD_CHECK`]'s line, then the cmux app's acpmux the LaunchAgent runs.
 const APP_HELD: &str = "ACPMUX_APP_HELD=";
 /// The `reason` of a `current` update on such a Mac.
-const APP_HELD_REASON: &str = "appHeld";
+pub(crate) const APP_HELD_REASON: &str = "appHeld";
 
 /// Shell that prints [`APP_HELD`] on a Mac whose own `com.acpmux.daemon` LaunchAgent runs a cmux
 /// app's bundled acpmux that is there (`daemon service install` from the app, or the app's
@@ -916,7 +917,14 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     let asker = crate::update_caller::of(remote.host(), (&probe.build, &binary_build));
     let _ = run(remote, &asker.stamp_script());
     let running = probe.build.as_deref().and_then(build_commit);
-    let version = match push_update(remote, &binary, running, opts.allow_downgrade, opts.now) {
+    let version = match push_update(
+        remote,
+        &binary,
+        running,
+        opts.allow_downgrade,
+        opts.now,
+        opts.keep_newer,
+    ) {
         Ok(version) => version,
         // The host's install step kept its restart window: nothing changed.
         Err(e) if e.is::<RestartWindow>() => {
@@ -926,6 +934,10 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         // nothing changed, as `--keep-newer` leaves one.
         Err(e) if e.is::<NewerInstalled>() => {
             return up.end(Outcome::Current, NEWER_INSTALLED, e.to_string());
+        }
+        // The app started there during the copy: nothing changed.
+        Err(e) if e.is::<LeftToApp>() => {
+            return up.end(Outcome::Current, APP_HELD_REASON, e.to_string());
         }
         // The install checks the pushed binary runs before it replaces
         // anything, so the installed one is still the old one.
@@ -989,6 +1001,7 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     }
     let linux = probe.uname.starts_with("Linux");
     let restart = if linux { linux_restart(false, true) } else { launchd_restart() };
+    let restart = unless_app(restart, opts.keep_newer);
     let restarted = restart_checked(remote, &restart, pushed.as_deref());
     // The daemon was stopped (a refusal stops nothing): the window starts now, whether it came
     // back on the new build, needs a rollback, or the link dropped; the host's ledger names who
@@ -1049,6 +1062,9 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         let mut why = why;
         if let Err(e) = run(remote, RESTORE_PREV) {
             why.push_str(&format!("; putting the previous binary back failed: {e}"));
+        } else if reason == APP_HELD_REASON {
+            up.version = None;
+            return up.end(Outcome::Current, &reason, why);
         }
         return up.end(Outcome::Failed, &reason, why);
     }

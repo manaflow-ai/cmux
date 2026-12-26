@@ -32,7 +32,9 @@ mod host_update;
 pub(crate) use host_auto_update::{
     NO_AUTO_UPDATE, UPDATE_SERVICE, UPDATE_TIMER, install_script, take_auto_update_off,
 };
-pub(crate) use host_downgrade::{NEWER_INSTALLED, NewerInstalled, RestartWindow, downgrade_check};
+pub(crate) use host_downgrade::{
+    NEWER_INSTALLED, NewerInstalled, RestartWindow, downgrade_check, push_refused,
+};
 pub(crate) use host_hold::hold;
 #[cfg(test)]
 pub(crate) use host_lock::unfence;
@@ -42,8 +44,9 @@ use host_migrate::{MIGRATING, REFUSED, UNIT_SHOW, migrate, migrate_back, unit_ba
 /// (cmux-tui `link/machine_update/apply.rs`, cmux#57192).
 pub use host_update::busy_sessions;
 pub(crate) use host_update::{
-    CLOUD_VM_MARK, Caller, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url, cloud_vm_check,
-    restart_window_check, self_update, signed_channel, stamp_restart, update, watch_channel,
+    APP_HELD_REASON, CLOUD_VM_MARK, Caller, LeftToApp, RESTART_WINDOW, ServiceEnv, UpdateOptions,
+    channel_url, cloud_vm_check, leave_app_check, restart_window_check, self_update,
+    signed_channel, stamp_restart, update, watch_channel,
 };
 
 /// Where `host setup` installs acpmux and what its daemon runs.
@@ -430,13 +433,15 @@ pub(crate) fn push_binary(
 /// changed. Without `now` (`--now`) it refuses any install while its running
 /// daemon is inside its restart window ([`restart_window_check`]): a
 /// [`RestartWindow`] error, nothing changed. Both are the host's checks, so
-/// a pusher that never asks first still meets them.
+/// a pusher that never asks first still meets them. With `leave_app` (an automatic push) it
+/// refuses while the cmux app runs there ([`leave_app_check`]): a [`LeftToApp`] error.
 fn push_update(
     r: &dyn Remote,
     local: &Path,
     running: Option<&str>,
     allow_downgrade: bool,
     now: bool,
+    leave_app: bool,
 ) -> Result<String> {
     run(
         r,
@@ -448,25 +453,16 @@ fn push_update(
     r.push(local, "~/.local/bin/.acpmux-new/acpmux")?;
     let running = running.filter(|c| c.bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or("");
     let script = format!(
-        "c={running}; d={}; acpmux_nw={}\n{}{}{INSTALL_PUSHED}",
+        "c={running}; d={}; acpmux_nw={}\n{}{}{}{INSTALL_PUSHED}",
         u8::from(allow_downgrade),
         u8::from(now),
         downgrade_check(),
-        restart_window_check()
+        restart_window_check(),
+        leave_app_check(leave_app)
     );
     let out = r.exec(&script, None)?;
     if !out.ok {
-        let held = format!("{REFUSED}{RESTART_WINDOW}");
-        if out.stdout.lines().any(|l| l.trim() == held) {
-            let why = out.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
-            return Err(RestartWindow(why.trim().to_owned()).into());
-        }
-        let refused = format!("{REFUSED}{NEWER_INSTALLED}");
-        if out.stdout.lines().any(|l| l.trim() == refused) {
-            let why = out.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
-            return Err(NewerInstalled(format!("{}: {}", r.host(), why.trim())).into());
-        }
-        return Err(anyhow!("ssh {} failed: {}", r.host(), out.stderr.trim()));
+        return Err(push_refused(r.host(), &out));
     }
     Ok(out.stdout.trim().to_owned())
 }
@@ -485,7 +481,7 @@ fn push_update(
 /// Prints the new binary's version. Once it is in place nothing fails the
 /// install: a staging folder that will not go is left for the next push
 /// to clear.
-const INSTALL_PUSHED: &str = "cd ~/.local/bin && chmod +x .acpmux-new/acpmux && { v=$(.acpmux-new/acpmux --version) || { rm -rf .acpmux-new; echo 'the pushed acpmux does not run on this host' >&2; exit 1; }; } && { ! acpmux_window_refuses || { rm -rf .acpmux-new; exit 1; }; } && { ! acpmux_downgrade acpmux .acpmux-new/acpmux || { rm -rf .acpmux-new; exit 1; }; } && if [ -x acpmux ] && cmp -s acpmux .acpmux-new/acpmux; then rm -rf .acpmux-new; printf '%s\n' \"$v\"; else { if [ ! -e acpmux ]; then rm -f acpmux.prev; elif [ -f acpmux.prev ] && ! { [ -n \"$c\" ] && grep -qaF \"($c\" acpmux; }; then :; else ln -f acpmux acpmux.prev 2>/dev/null || { cp -p acpmux .acpmux.prev.new && mv -f .acpmux.prev.new acpmux.prev; } || { rm -f .acpmux.prev.new; false; }; fi; } && mv -f .acpmux-new/acpmux acpmux && { rmdir .acpmux-new 2>/dev/null; printf '%s\n' \"$v\"; }; fi";
+const INSTALL_PUSHED: &str = "cd ~/.local/bin && chmod +x .acpmux-new/acpmux && { v=$(.acpmux-new/acpmux --version) || { rm -rf .acpmux-new; echo 'the pushed acpmux does not run on this host' >&2; exit 1; }; } && { ! acpmux_window_refuses || { rm -rf .acpmux-new; exit 1; }; } && { ! acpmux_downgrade acpmux .acpmux-new/acpmux || { rm -rf .acpmux-new; exit 1; }; } && { ! acpmux_app_refuses || { rm -rf .acpmux-new; exit 1; }; } && if [ -x acpmux ] && cmp -s acpmux .acpmux-new/acpmux; then rm -rf .acpmux-new; printf '%s\n' \"$v\"; else { if [ ! -e acpmux ]; then rm -f acpmux.prev; elif [ -f acpmux.prev ] && ! { [ -n \"$c\" ] && grep -qaF \"($c\" acpmux; }; then :; else ln -f acpmux acpmux.prev 2>/dev/null || { cp -p acpmux .acpmux.prev.new && mv -f .acpmux.prev.new acpmux.prev; } || { rm -f .acpmux.prev.new; false; }; fi; } && mv -f .acpmux-new/acpmux acpmux && { rmdir .acpmux-new 2>/dev/null; printf '%s\n' \"$v\"; }; fi";
 
 /// Put `acpmux.prev` back as `~/.local/bin/acpmux`; fails without one.
 const RESTORE_PREV: &str = "(cd ~/.local/bin && [ -f acpmux.prev ] && rm -f acpmux && { ln acpmux.prev acpmux 2>/dev/null || cp -p acpmux.prev acpmux; })";

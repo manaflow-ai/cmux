@@ -68,7 +68,7 @@ enum RemoteStrings {
 
     // MARK: Failures
 
-    static func installFailure(_ error: any Error) -> String {
+    static func installFailure(_ error: any Error, at binary: String = SSHHost.defaultRemoteBinary) -> String {
         if let failure = error as? SSHFailure { return sshFailed(failure.message) }
         guard let install = error as? RemoteInstallError else {
             return String(format: String(localized: "remote.install.failed", defaultValue: "The install failed: %@", table: "Remote", bundle: .module.inAppLanguage), String(describing: error))
@@ -79,7 +79,7 @@ enum RemoteStrings {
         case .noChecksumTool:
             return String(localized: "remote.install.noChecksumTool", defaultValue: "The machine has no sha256sum or shasum, so the download cannot be checked.", table: "Remote", bundle: .module.inAppLanguage)
         case .appRunsThere:
-            return String(localized: "remote.install.appRunsThere", defaultValue: "cmux runs on that Mac, so nothing there is replaced or restarted from here. Update cmux on that Mac.", table: "Remote", bundle: .module.inAppLanguage)
+            return String(format: String(localized: "remote.install.appRunsThere", defaultValue: "cmux runs on that Mac, so nothing there is replaced or restarted from here. To install a newer cmux-tui there, rename %@ on that Mac, then reconnect and choose Install.", table: "Remote", bundle: .module.inAppLanguage), binary)
         case .downloadFailed(let detail):
             return String(format: String(localized: "remote.install.download", defaultValue: "The download failed: %@", table: "Remote", bundle: .module.inAppLanguage), detail)
         case .treeNotPublished(let key):

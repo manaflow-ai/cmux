@@ -7,16 +7,15 @@ public import Foundation
 public enum RemoteAppMac {
     /// The shell function `cmux_app_here`: true when a process of the app runs (the app, its cmux-tui
     /// or its acpmux; they stay when it is closed), or a daemon of an app's session. A Mac whose
-    /// processes cannot be read counts as one; another system, where the app does not run, does not.
+    /// processes cannot be read counts as one; another system never does, whatever its sessions are
+    /// called (`host_probe.rs`'s `APP_RUNS_CHECK` asks the same).
     static let function = """
         cmux_app_here() {
-          if ! seen=$(ps -U "$(id -u)" -o comm= 2>/dev/null) || ! ran=$(ps -U "$(id -u)" -o args= 2>/dev/null) || [ -z "$seen" ]; then
-            [ "$(uname -s 2>/dev/null)" = Darwin ]
-            return
-          fi
+          [ "$(uname -s 2>/dev/null)" = Darwin ] || return 1
+          if ! seen=$(ps -U "$(id -u)" -o comm= 2>/dev/null) || ! ran=$(ps -U "$(id -u)" -o args= 2>/dev/null) || [ -z "$seen" ]; then return 0; fi
           case "$seen
         " in *"/Contents/MacOS/cmux
-        "*|*".app/Contents/Resources/bin/cmux"*|*".app/Contents/Resources/bin/acpmux"*) return 0 ;; esac
+        "*|*"/Contents/MacOS/cmux DEV"*|*".app/Contents/Resources/bin/cmux"*|*".app/Contents/Resources/bin/acpmux"*) return 0 ;; esac
           printf '%s\\n' "$ran" | grep -Eq -e '--headless .*--session cmux-app([ -]|$)'
         }
 

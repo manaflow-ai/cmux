@@ -12,10 +12,48 @@ const APP_RUNS: &str = "ACPMUX_APP_RUNS=1";
 /// a daemon of an app's session, or whose processes cannot be read.
 pub(super) const APP_RUNS_CHECK: &str = r#"if [ "$(uname -s 2>/dev/null | cut -d' ' -f1)" = Darwin ]; then
 if acpmux_c=$(ps -U "$(id -u)" -o comm= 2>/dev/null) && acpmux_a=$(ps -U "$(id -u)" -o args= 2>/dev/null) && [ -n "$acpmux_c" ]; then
-printf '%s\n' "$acpmux_c" | grep -Eq '/Contents/MacOS/cmux$|\.app/Contents/Resources/bin/(cmux|acpmux)' && echo ACPMUX_APP_RUNS=1
+printf '%s\n' "$acpmux_c" | grep -Eq '/Contents/MacOS/cmux( DEV[^/]*)?$|\.app/Contents/Resources/bin/(cmux|acpmux)' && echo ACPMUX_APP_RUNS=1
 printf '%s\n' "$acpmux_a" | grep -Eq -e '--headless .*--session cmux-app([ -]|$)' && echo ACPMUX_APP_RUNS=1
 else echo ACPMUX_APP_RUNS=1; fi; fi
 "#;
+
+/// Shell defining `acpmux_app_refuses`: with `leave` (an automatic push) it asks [`APP_RUNS_CHECK`]
+/// again, right before a binary is replaced or the daemon restarted, since the app may have started
+/// after the [`Probe`]. True on such a Mac (it prints [`REFUSED`] [`APP_HELD_REASON`] and why on stderr).
+pub(crate) fn leave_app_check(leave: bool) -> String {
+    if !leave {
+        return "acpmux_app_refuses() { return 1; }\n".to_owned();
+    }
+    format!(
+        r#"acpmux_app_refuses() {{
+[ -n "$({APP_RUNS_CHECK})" ] || return 1
+echo "{REFUSED}{APP_HELD_REASON}"
+echo "the cmux app runs there; its acpmux is updated on that Mac" >&2
+}}
+"#
+    )
+}
+
+/// `restart` as [`update_peer`] runs it: an automatic push (`leave`) asks once more in the script
+/// that restarts, since the app may have started there after the install.
+pub(super) fn unless_app(restart: String, leave: bool) -> String {
+    if !leave {
+        return restart;
+    }
+    format!("{}if acpmux_app_refuses; then exit 3; fi\n{restart}", leave_app_check(true))
+}
+
+/// The host kept its acpmux because the cmux app runs there ([`leave_app_check`]): why.
+#[derive(Debug)]
+pub(crate) struct LeftToApp(pub String);
+
+impl std::fmt::Display for LeftToApp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LeftToApp {}
 
 /// A peer as [`probe_script`] found it.
 #[derive(Debug)]
