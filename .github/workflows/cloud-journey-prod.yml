@@ -84,6 +84,10 @@ on:
         description: "Times the Mac side is cut mid-turn and the reconnect timed to the client catching up with the turn the VM finished (0-100; 0 skips it). p50/p95 land in summary.md under Time until useful work without your computer"
         type: string
         default: "0"
+      v2_wakes:
+        description: "Claude only: after the chat's reply its machine is woken by a Cloud v2 message, 8 times after a short pause and 5 after a long one (--v2-wakes 8,5). About 17 minutes more"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -92,7 +96,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size, inputs.restart_watch) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}-{8}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size, inputs.restart_watch, inputs.v2_wakes) }}
   cancel-in-progress: false
 
 env:
@@ -401,7 +405,7 @@ jobs:
         id: journey
         if: env.SELECTED == 'true' && steps.tui.outputs.path != ''
         # Leaves the job time to upload the artifact and open the issue.
-        timeout-minutes: 25
+        timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.v2_wakes && 40 || 25 }}
         env:
           AGENT: ${{ matrix.agent }}
           MODEL: ${{ matrix.model }}
@@ -412,6 +416,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
           IDLE_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.idle_pause && '1' || '' }}
+          V2_WAKES: ${{ github.event_name == 'workflow_dispatch' && inputs.v2_wakes && '1' || '' }}
           STANDBY_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.standby_size || 'default' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells. Unset (the repository variable is not set): skipped.
@@ -444,6 +449,10 @@ jobs:
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
+          if [ "${V2_WAKES:-}" = 1 ]; then
+            if [ "$AGENT" != claude ]; then echo "::error::v2_wakes requires the production Claude stub"; exit 2; fi
+            home_chat_args+=(--v2-wakes "8,5")
+          fi
           case "$STANDBY_SIZE" in
             default) ;;
             sm|md|lg|xl|2xl)
