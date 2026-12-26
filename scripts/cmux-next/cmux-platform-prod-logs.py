@@ -275,6 +275,7 @@ PLATFORM_MSGS = frozenset({
     "cloud.create.conflict",
     # A Cloud machine's refused edge sign-in: why, and whether its install key is refused too (MachineEdgeSigninRoute.ts).
     "cloud.edge_signin.refused",
+    "machines.alarm.failed",
     "machines.sweep.intent_refused",
     "machines.sweep.intent_ended",
     # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
@@ -382,7 +383,9 @@ PLATFORM_MSGS = frozenset({
     "machines.gate.wait",
     "machines.lease.ended",
     "machines.lease.idle_pause",
+    "machines.lease.pruned",
     "machines.lease.side_state_pruned",
+    "machines.lease.store_large",
     "machines.lease.wake",
     "machines.outbox.unknown_op",
     "machines.parked_prune_failed",
@@ -631,6 +634,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # machines.spare.fill's refill timing (cmux-platform lane/spare-fill-log-timing, hq#31487): the create
                  # call, claim to fill start, the fill's age; and how many spares a claim could take.
                  "reserve_ms": INT, "claim_to_fill_ms": INT, "fill_age_ms": INT, "claimable": INT,
+                 # machines.alarm.failed and machines.lease.store_large: how many leases one object keeps, how they
+                 # stand, and the size of the one value that holds them.
+                 "leases": INT, "released": INT, "failed": INT, "bound": INT, "bytes": INT,
                  # cloud.prune_probe.long (cmux-platform#2391): ledger rows pruneAt walked on one commit, and how many abandoned.
                  "walked": INT, "abandoned": INT,
                  # cmux-platform#2407's busy-object probe: cloud.commit_probe.size (state and last event's sizes, commits
