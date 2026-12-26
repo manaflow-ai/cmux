@@ -3,17 +3,10 @@ use super::*;
 /// Runs the test `name` of this program on its own, with `marker` set, and requires that it
 /// ran and passed: a name that matches no test ends without an error too.
 pub(crate) fn passes_in_its_own_process(name: &str, marker: &str) {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture"])
-        .env(marker, "1")
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && said.contains("test result: ok. 1 passed;"),
-        "{name} did not run and pass: {}\n{said}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
+    cmux_unix_socket::runs_one_test(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(marker, "1"),
     );
 }
 

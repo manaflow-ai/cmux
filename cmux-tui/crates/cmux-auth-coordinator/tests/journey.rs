@@ -2,7 +2,7 @@
 //! reducer: sign in, teams, relaunch, a team joined on cmux.com showing up when the app comes back to the front,
 //! a team switch, sign out, and a second account signing in with nothing left from the first.
 
-mod common;
+use crate::common;
 
 use cmux_auth_coordinator::{Effect, Event, LaunchOptions, Persisted, RestoreTrigger};
 use common::{Driver, probe_ticket, refresh_ticket, teams, user};

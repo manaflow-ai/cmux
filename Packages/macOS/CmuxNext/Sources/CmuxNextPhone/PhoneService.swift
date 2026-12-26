@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CoreGraphics
 public import Foundation
 import Observation
@@ -158,7 +159,7 @@ public final class PhoneService {
     /// Saves a PNG of `id`'s screen to `file` (a new scratch file when nil) and returns its path.
     public func screenshot(_ id: PhoneDeviceID, to file: URL? = nil) async throws -> URL {
         let target = file ?? scratch.appendingPathComponent("screenshot-\(UUID().uuidString.prefix(8)).png")
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let dir = target.deletingLastPathComponent(); try await Task.detached(priority: .userInitiated) { try FileManager.checked.createDirectory(at: dir, withIntermediateDirectories: true) }.value
         try await backend.screenshot(id, to: target)
         return target
     }

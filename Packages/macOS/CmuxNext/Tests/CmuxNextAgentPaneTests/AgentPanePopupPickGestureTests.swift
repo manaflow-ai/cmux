@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane
@@ -11,7 +12,7 @@ import Testing
 struct AgentPanePopupPickGestureTests {
     private func event(sourcePID: Int64) throws -> NSEvent {
         let click = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                                          mouseCursorPosition: .zero, mouseButton: .left))
+                                          mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
         click.setIntegerValueField(.eventSourceUnixProcessID, value: sourcePID)
         return try #require(NSEvent(cgEvent: click))
     }

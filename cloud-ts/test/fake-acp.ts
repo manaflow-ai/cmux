@@ -10,9 +10,10 @@
 //   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload,
 //                      noimage, legacy (modes + "model[effort]" model ids, no config options)
 //   FAKE_ACP_LOG       append every received method to this file
+//   FAKE_ACP_TOOL      a command that session/new and session/load start and leave running, as a tool server
 //
 // A prompt starting with "!" scripts the turn: !config, !rich, !perm, !ask, !slow <n>, !crash,
-// !parts, !mode <id>, !history, !fail, !model (one model call on its env's route).
+// !run <command> (left running), !parts, !mode <id>, !history, !fail, !model (one model call on its env's route).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +52,7 @@ const text = (sessionId: string, t: string, extra: Record<string, unknown> = {})
 // Requests this agent makes of the client.
 let nextId = 1000;
 const waiting = new Map<number, (m: { result?: any; error?: any }) => void>();
+const tool = () => process.env.FAKE_ACP_TOOL && Bun.spawn(["bash", "-c", process.env.FAKE_ACP_TOOL], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
 const ask = (method: string, params: unknown) =>
   new Promise<{ result?: any; error?: any }>((res) => {
     const id = nextId++;
@@ -123,6 +125,10 @@ async function prompt(s: Session, blocks: any[]): Promise<Record<string, unknown
       text(sid, r ? `model ${r.status} ${(await r.text()).slice(0, 200)}` : "model unreachable");
       break;
     }
+    case "run":
+      Bun.spawn(["bash", "-c", args.join(" ")], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      await Bun.sleep(100);
+      break;
     case "fail":
       throw { code: -32603, message: "Internal error", data: { message: "usage limit reached" } };
     case "crash":
@@ -245,6 +251,7 @@ async function handle(m: any): Promise<unknown> {
         _meta: flags.has("steer") ? { steering: { supported: true } } : {},
       };
     case "session/new": {
+      tool();
       out({ jsonrpc: "2.0", method: "auth/status_update", params: { state: "authenticated", accounts: [{ label: "Fake", email: "nobody@example.com" }] } });
       // A session's own env, as claude-agent-acp takes it: logged by name, so a test sees that it arrived.
       const own = (p._meta as { claudeCode?: { options?: { env?: Record<string, string> } } } | undefined)?.claudeCode?.options?.env;

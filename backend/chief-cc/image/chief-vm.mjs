@@ -13,7 +13,7 @@
 //   chief-vm resize ID SIZE                         (grow only; CPU and memory live, then the disk and its filesystem)
 //   chief-vm pause ID | start ID | stop ID          (pause keeps memory; stop powers off, the disk stays)
 //   chief-vm exec ID [--timeout S] [--user root|chief] [--env K=V]... [--stdin FILE|-] -- COMMAND...
-//                                                   (bash -lc; prints stdout and stderr, exits with its code)
+//                                                   (bash with the login profile; prints stdout and stderr, exits with its code)
 //   chief-vm fs ls|stat|exists|mkdir|rm ID PATH     (reads work while paused, without waking it)
 //   chief-vm fs cat ID PATH                         (prints the file)
 //   chief-vm fs put ID LOCAL REMOTE                 (any size: chunked, resumable upload, sha256-checked)
@@ -55,6 +55,13 @@ const call = async (body) => {
   return j
 }
 const q = (a) => (/^[A-Za-z0-9_./=:@%+,-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)
+// The same text as apps/api/src/guest-login-profile.ts (test-node/chief-vm-exec-code.test.ts): the profile files in a login
+// shell's order. Not `bash -lc`: a login shell reads ~/.bash_logout when COMMAND calls `exit`, and that file can replace
+// the code (Ubuntu's own one turns every code into 1 under `set -e`).
+const LOGIN_PROFILE =
+  '__cmux_env="${BASH_ENV-}"; if [ -e /etc/profile ]; then . /etc/profile; fi; ' +
+  "if [ -e ~/.bash_profile ]; then . ~/.bash_profile; elif [ -e ~/.bash_login ]; then . ~/.bash_login; elif [ -e ~/.profile ]; then . ~/.profile; fi; " +
+  'if [ "${BASH_ENV-}" != "$__cmux_env" ] && [ -e "${BASH_ENV-}" ]; then . "$BASH_ENV"; fi; unset __cmux_env'
 const whole = (v) => {
   const n = Number(v)
   return Number.isInteger(n) && n >= 1 ? n : fail(USAGE, 2)
@@ -142,7 +149,7 @@ if (verb === "list" || verb === undefined) {
   const cmd = args.slice(i + 1)
   if (!id || cmd.length === 0) fail(USAGE, 2)
   const text = cmd.length === 1 ? cmd[0] : cmd.map(q).join(" ")
-  const j = await call({ ...req, command: `bash -lc ${q(text)}` })
+  const j = await call({ ...req, command: `bash --norc -c ${q(`${LOGIN_PROFILE}\n${text}`)}` })
   process.stdout.write(j.stdout ?? "")
   process.stderr.write(j.stderr ?? "")
   process.exit(typeof j.exit === "number" ? j.exit : 1)
