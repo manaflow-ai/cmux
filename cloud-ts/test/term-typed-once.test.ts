@@ -50,6 +50,14 @@ test("a viewer under a new name: what still arrives under the old one is not typ
   expect(take(t, "new", 10, "now\n")).toEqual(["now\n", 14]);
 });
 
+test("a viewer renamed more than once: nothing arrives under any of the names before", () => {
+  const t = new TypedOnce();
+  t.open({ w: "a", from: 0 });
+  t.open({ w: "b", from: 0 });
+  expect(t.open({ w: "d", from: 5, instead: "c", also: ["b", "a"] })).toBe(5);
+  expect([take(t, "a", 0, "x"), take(t, "b", 0, "x"), take(t, "d", 5, "y")]).toEqual([["", null], ["", null], ["y", 6]]);
+});
+
 test("a viewer this terminal does not know, or knows no more, types nothing", () => {
   const t = new TypedOnce();
   expect(take(t, "never-opened", 0, "x")).toEqual(["", null]);

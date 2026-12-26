@@ -1638,7 +1638,7 @@ export class Control {
         if (!owner) return;
         // The machine has met this viewer now. One that has not, when the terminal is asked for again, has a new shell.
         if (owner.reopen?.op === "term.open" && owner.reopen.typed?.w === msg.w && msg.at !== null) owner.reopen.typed.known = true;
-        owner.sub.send(msg);
+        owner.sub.send({ ...msg, repeats: true });
         return;
       }
       case "term.have":
@@ -2729,6 +2729,13 @@ export class Control {
    */
   termInput(termId: string, data: string, typed?: TypedAt, wake = true) {
     const o = wake ? undefined : this.termOwners.get(termId);
+    if (o && !o.queue && typed) {
+      // Sent again, and nobody typed it now: only a machine that is awake gets it. Nothing is kept for later: its viewer
+      // sends it once more, as long as it may still be typed.
+      const l = this.links.get(o.machineId);
+      if (l && !o.behind && this.machines.get(o.machineId)?.state !== "paused" && !this.linkQuiet(o.machineId, l)) this.termDeliver(o, l, [{ op: "term.input", termId, data, typed }]);
+      return;
+    }
     if (o && !o.queue) return this.sendAwake(o.machineId, `keys ${termId}`, (link) => this.termOwners.get(termId) === o && this.termDeliver(o, link, [{ op: "term.input", termId, data }]));
     if (!typed) return this.termSend(termId, { op: "term.input", termId, data }, data.length);
     this.termSend(termId, { op: "term.input", termId, data, typed }, data.length, Date.now() - typed.age);
