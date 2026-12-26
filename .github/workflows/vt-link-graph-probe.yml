@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [blacksmith-4vcpu-ubuntu-2404, blacksmith-8vcpu-ubuntu-2404]
-        n: [1, 2, 3]
+        n: [4]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -42,6 +42,25 @@ jobs:
           ( while :; do awk -v t="$(date +%s)" '/^(MemTotal|MemAvailable|SwapFree)/{printf "%s=%d ",$1,$2/1024} END{print "t=" t}' /proc/meminfo
               ps -eo rss=,args= --sort=-rss | head -4 | cut -c1-150 | sed 's/^/   /'; sleep 1; done ) > "$out/memory.txt" &
           sampler=$!
+          real="$(command -v zig)"; mkdir -p /tmp/shim; echo "PROBE zig $real"
+          cat > /tmp/gdb.cmds <<'G'
+          set pagination off
+          set confirm off
+          set follow-fork-mode parent
+          set detach-on-fork on
+          handle SIGSEGV stop print nopass
+          handle SIGPIPE SIGCHLD nostop noprint pass
+          run
+          info inferiors
+          bt 40
+          info registers
+          x/8i $pc
+          info sharedlibrary
+          thread apply all bt 12
+          G
+          sed -i 's/^          //' /tmp/gdb.cmds
+          printf '#!/usr/bin/env bash\nif [ "$1" = build ]; then gdb -q -batch -x /tmp/gdb.cmds --args "%s" "$@" > "%s/gdb-$$.txt" 2>&1; grep -q "received signal" "%s/gdb-$$.txt" && exit 134; exit 0; fi\nexec "%s" "$@"\n' "$real" "$out" "$out" "$real" > /tmp/shim/zig
+          chmod +x /tmp/shim/zig; export PATH="/tmp/shim:$PATH"
           ulimit -c unlimited
           start=$(date +%s); status=0
           python3 scripts/cmux-next/notices/vt_link_graph.py generate --out "$out/graph.json" --keep || status=$?
@@ -49,6 +68,7 @@ jobs:
           echo "PROBE exit=$status seconds=$(( $(date +%s) - start ))"
           awk -F'[= ]+' '/MemAvailable/{for(i=1;i<NF;i++) if($i=="MemAvailable:") v=$(i+1); if(min==""||v<min) min=v} END{print "PROBE lowest MemAvailable MiB: " min}' "$out/memory.txt"
           sudo dmesg 2>/dev/null | grep -iE "traps|general protection|out of memory|oom|segfault" | tail -20 | sed 's/^/PROBE dmesg /'
+          for g in "$out"/gdb-*.txt; do [ -e "$g" ] || continue; echo "PROBE gdb $g"; grep -nE "received signal|^#[0-9]+ |exited|=> |^(rip|rsp|rax|rdi|rsi|rcx|rdx) " "$g" | head -80; done
           for core in /tmp/cores/*; do
             [ -e "$core" ] || continue
             sudo chmod a+r "$core"; ls -la "$core"
