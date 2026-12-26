@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51877881602",
+  "recorded_at": "2026-12-26T01:43:42Z",
+  "reason": "cmux-tui e6ff65be2409 changes the image's cmux-tui (pinned 680a4742e995)",
+  "dry_run": false,
+  "cmux_tui": "e6ff65be2409aec1d1f288e1202c5f47baa61b11",
+  "fixes": [
+    {
+      "sha": "ab70aa25d004ea3d9e682d3214b9a59e8f3b9f01",
+      "mergedAt": "2026-12-26T00:57:48Z",
+      "subject": "Cloud guide: only commands that work today (#89384)"
+    },
+    {
+      "sha": "7a4f39b84301d8a32726da981835dc87c83d087a",
+      "mergedAt": "2026-12-26T00:49:20Z",
+      "subject": "fix(updater): a new machine from a newer image is not moved back to an older build (#89346)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T01:43:42Z",
+    "snapshot_id": "sh-3d20d21d53364e81b025ef05cfd4b31e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51877881602): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5e99ef80f55cac406308f3792b3d4ba8e4a4f3d9",
+    "image": "cloud-native-auto-e6ff65be-51877881602-1",
+    "revision": "ci-51877881602-1",
+    "at": "2026-12-26T01:43:42Z"
+  },
+  "rolled_back": false
+}
