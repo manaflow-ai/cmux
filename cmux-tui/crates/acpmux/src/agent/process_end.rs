@@ -34,6 +34,42 @@ pub(super) async fn under_unreaped(child: Option<&Child>) -> Vec<crate::agent_ho
         .unwrap_or_default()
 }
 
+/// Ends what a direct agent put in the background and [`under_unreaped`] no longer finds under it:
+/// a program whose parent exited (a shell's `server &`). Each still carries the random mark its
+/// agent started with (`AGENT_MARK`), so no other agent's program and no background task of the
+/// daemon's is taken; only this user's, and each only as the process it was when found. Only for
+/// an agent that ended, as an agent host does it (`agent_host/host/orphan.rs`, `end_marked`).
+#[cfg(unix)]
+pub(super) async fn end_marked(agent: &str, mark: Option<&str>) {
+    let Some(mark) = mark.map(str::to_owned) else { return };
+    match tokio::task::spawn_blocking(move || end_marked_now(&mark)).await {
+        Ok(Ok(left)) if left.is_empty() => {}
+        Ok(Ok(pids)) => {
+            tracing::warn!(agent, ?pids, "programs the agent left in the background did not end");
+        }
+        Ok(Err(e)) => tracing::warn!(agent, "the agent's background programs may still run: {e}"),
+        Err(e) => tracing::warn!(agent, "the agent's background programs may still run: {e}"),
+    }
+}
+
+/// [`end_marked`]'s work: looks again until none is left, since one can start another while it is
+/// ended. The pids of those that did not go within the bound.
+#[cfg(unix)]
+fn end_marked_now(mark: &str) -> Result<Vec<u32>> {
+    use crate::agent_host::tree;
+    const GONE_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+    let began = std::time::Instant::now();
+    loop {
+        let found = tree::marked_of_this_user(crate::starter_session_marks::AGENT_MARK, mark)
+            .context("the process list could not be read")?;
+        if found.is_empty() || began.elapsed() >= GONE_WITHIN {
+            return Ok(found.iter().map(|p| p.pid).collect());
+        }
+        tree::kill_still_running(&found);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// SIGKILL each of `procs` that still runs as the same process: what the
 /// group signal of a direct agent did not reach.
 #[cfg(unix)]
