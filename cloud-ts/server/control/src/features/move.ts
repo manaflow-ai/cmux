@@ -21,7 +21,7 @@ import type {
   ToCloudRequest,
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
-import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS, MOVE_UNNAMED } from "@cloud-ts/protocol/ext/move";
 import { visibleTo } from "../control.ts";
 import { Refused, refusalFields } from "../refusal.ts";
 import { perControl } from "./per-control.ts";
@@ -400,7 +400,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       ); // prettier-ignore
       if (!r) {
         r = {
-          id: newId("mv"), thread_id: null, agent: b.agent, agent_session_id: b.agentSessionId, title: b.title ?? "Chat",
+          id: newId("mv"), thread_id: null, agent: b.agent, agent_session_id: b.agentSessionId, title: b.title ?? MOVE_UNNAMED,
           policy: b.policy ?? "here", place: "local", epoch: 0, owner_id: owner, team_id: rc.principal?.teamId ?? null,
           local_cwd: b.localCwd ?? null, host_id: b.hostId ?? null, checkpoint: null, working: 0, updated_at: 0,
         }; // prettier-ignore

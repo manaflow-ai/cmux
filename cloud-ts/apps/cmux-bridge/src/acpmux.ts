@@ -109,6 +109,17 @@ export function laneWorking(s: Pick<Summary, "lane" | "queued">): boolean {
   return state === "working" || state === "input" || (s.queued ?? 0) > 0;
 }
 
+/**
+ * The name a person knows the chat by: the one somebody gave it, else its title. The rule of `acpmux ls`
+ * (ls_table.rs `named`): a chat from before the daemon kept `nameGiven` counts as named when its name is not the
+ * `HARNESS` or `HARNESS-N` the daemon makes up.
+ */
+export function shownName(s: Pick<Summary, "harness" | "name" | "nameGiven" | "lane">): string | undefined {
+  const name = s.name?.trim();
+  const made = Boolean(s.harness) && name !== undefined && (name === s.harness || (name.startsWith(`${s.harness}-`) && /^\d+$/.test(name.slice(s.harness!.length + 1))));
+  return name && (s.nameGiven || !made) ? name : s.lane?.title?.trim() || undefined;
+}
+
 /** Every row of `_acpmux/sessions`: a list too large for one acpmux message comes in pages, each with the
  * `nextCursor` of the rest, read from that cursor (optchat-chief acpmux.rs `whole_list`, acpmux
  * `Client::whole_list`). Only the first page was read, so a chat past it was "no chat ... on this
@@ -210,7 +221,7 @@ export class AcpmuxSocket implements LocalChats {
       agent,
       agentSessionId: s.agentSessionId,
       cwd: s.cwd,
-      title: s.nameGiven ? s.name : s.lane?.title,
+      title: shownName(s),
       ...(s.model ? { model: s.model } : {}),
       working: laneWorking(s),
     };

@@ -6,6 +6,8 @@ import type { ModelCredentials } from "./model-route.ts";
 // place runs it at a time; `epoch` goes up on every change of place.
 
 export const MOVE_NS = "move";
+/** What Cloud calls a moved chat that came with no name. Nobody gave it, so it names no chat on a computer. */
+export const MOVE_UNNAMED = "Chat";
 
 /** Where a chat should run: on this computer, wherever the computer is awake, or in Cloud. */
 export type MovePolicy = "here" | "auto" | "cloud";
