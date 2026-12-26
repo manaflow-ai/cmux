@@ -129,8 +129,9 @@ final class MobileHostApproverSync {
         connection = line
         proven = false
         let batch = MainActorLineBatch<Data> { [weak self] drain in
-            for data in drain.values { self?.handle(data, on: line) }
-            if drain.overflowed || drain.closed { line.cancel(); self?.lost(line) }
+            guard let self, self.connection === line else { return }
+            for data in drain.values { handle(data, on: line); if connection !== line { return } }
+            if drain.overflowed || drain.closed { line.cancel(); lost(line) }
         }
         line.start(send: Self.frame(id: 1, method: "initialize", params: [
             "protocolVersion": 1, "clientInfo": ["name": "cmux-next-iphone-approvers", "version": "1"],

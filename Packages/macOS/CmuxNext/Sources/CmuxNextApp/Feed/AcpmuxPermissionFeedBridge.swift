@@ -121,8 +121,9 @@ final class AcpmuxPermissionFeedBridge {
         let line = AcpmuxCheckedLine(environment: environment)
         connection = line
         let batch = MainActorLineBatch<Data> { [weak self] drain in
-            for data in drain.values { self?.handle(data) }
-            if drain.overflowed || drain.closed { line.cancel(); self?.lost(line) }
+            guard let self, self.connection === line else { return }
+            for data in drain.values { handle(data); if connection !== line { return } }
+            if drain.overflowed || drain.closed { line.cancel(); lost(line) }
         }
         line.start(send: Data(acpmuxRequest: 1, method: "initialize", params: [
             "protocolVersion": 1, "clientInfo": ["name": "cmux-next-feed-bridge", "version": "1"],

@@ -28,7 +28,7 @@ final class HandsEngine {
     private var waiting: [UInt64: CheckedContinuation<Result<Data, Refusal>, Never>] = [:]
     private var nextID: UInt64 = 0
     /// The most stdout lines that wait for the main actor.
-    private static let lineBuffer = 4096
+    private nonisolated static let lineBuffer = 4096
     private var reader: Task<Void, Never>?
     /// Writes off the main thread: a child that stalls never blocks it.
     private let writes = DispatchQueue(label: "cmux.cloud.hands.stdin", qos: .userInitiated)
@@ -70,7 +70,7 @@ final class HandsEngine {
         }
     }
 
-    private nonisolated struct Started {
+    private nonisolated struct Started: Sendable {
         let process: Process
         let writer: FileHandle
         let lines: AsyncStream<String>
@@ -80,13 +80,9 @@ final class HandsEngine {
         guard !launching, process == nil else { return }
         launching = true
         // task-owner: HandsEngine.launch: one start of the child; it ends when the child runs or cannot.
-        Task { [weak self, cli] in
-            guard let binary = await cli.resolve() else {
-                self?.launching = false
-                self?.ended()
-                return
-            }
-            let started = try? await Self.spawn(binary)
+        Task { [weak self] in
+            let binary = await self?.cli.resolve()
+            let started = if let binary { try? await Self.spawn(binary) } else { nil as Started? }
             guard let self else {
                 if let started {
                     if started.process.isRunning { started.process.terminate() }
@@ -112,7 +108,7 @@ final class HandsEngine {
     }
 
     /// Spawns the child process off the main actor so posix_spawn and pipe setup never stall UI frames.
-    @concurrent private nonisolated static func spawn(_ binary: URL) async throws -> sending Started {
+    @concurrent private nonisolated static func spawn(_ binary: URL) async throws -> Started {
         let process = Process()
         process.executableURL = binary
         process.arguments = ["cloud", "hands"]
