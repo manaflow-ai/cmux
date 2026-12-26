@@ -4,8 +4,7 @@
 //! change improves the numbers, and paste the report (`cargo run -p cmux-palette-eval
 //! --example eval`) into the landing.
 
-#[path = "support/eval.rs"]
-mod eval;
+use crate::support_eval as eval;
 
 use eval::{Case, evaluate, fixture_ids, format_report, load};
 
