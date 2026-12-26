@@ -154,6 +154,30 @@ import Testing
         #expect(button.layer?.transform.m41 == 40, "the drawing is still there once the layers are committed")
     }
 
+    @Test func aMovedAndScaledNodeIsStillDrawnThereOnceCommitted() throws {
+        let model = Self.scene([
+            .create(id: "stack", type: "ZStack", props: ["frame": ["width": 100, "height": 40]]),
+            .create(id: "box", type: "Rectangle", props: ["frame": ["width": 20, "height": 20], "background": "primary",
+                                                          "offset": ["x": 10], "scale": 1.5]),
+            .children(id: "stack", children: ["box"]),
+            .root(id: "stack"),
+        ])
+        let (window, root) = Self.host(model)
+        defer { window.contentView = nil; window.close() }
+        let box = try #require(Self.node("box", in: root))
+        let layer = try #require(box.layer)
+        for pass in ["committed", "committed again"] {
+            root.layoutSubtreeIfNeeded()
+            CATransaction.flush()
+            #expect(layer.frame == CGRect(x: 45, y: 5, width: 30, height: 30), "moved by 10 and half as big again, \(pass)")
+            box.needsDisplay = true
+        }
+        model.apply([.update(id: "box", props: ["offset": .null, "scale": .null])])
+        root.layoutSubtreeIfNeeded()
+        CATransaction.flush()
+        #expect(layer.frame == CGRect(x: 40, y: 10, width: 20, height: 20), "back in its frame")
+    }
+
     @Test func trimDrawsPartOfAStrokedCircleFromTwelveOClock() throws {
         let model = Self.scene([
             .create(id: "ring", type: "Circle", props: ["size": 40, "stroke": "primary", "strokeWidth": 4, "trim": ["to": 0.25]]),

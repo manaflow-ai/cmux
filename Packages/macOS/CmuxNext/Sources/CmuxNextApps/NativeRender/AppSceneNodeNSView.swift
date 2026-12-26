@@ -86,6 +86,7 @@ class AppSceneNodeNSView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
     nonisolated override var wantsUpdateLayer: Bool { true }
+    override func makeBackingLayer() -> CALayer { AppSceneNodeLayer() }
 
     /// Applies a new value of the node; subclasses call super first, then draw their own props.
     func configure(_ node: AppSceneNode) {
