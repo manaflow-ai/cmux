@@ -243,7 +243,7 @@ impl PrelaunchRequest {
         // An invalid environment is reported by the create itself.
         let mut env =
             env.map(crate::mux::validate_terminal_env).transpose().ok()?.unwrap_or_default();
-        let argv = shell_argv(&env, shell_args.cloned(), frontend_shell);
+        let argv = split_respawn::launch_argv(&mut env, shell_args.cloned(), frontend_shell);
         // The create adopts this host only with the same launch: mark it as
         // `placement_spawn_options` does.
         crate::login_shell::mark(&mut env, argv.as_deref());

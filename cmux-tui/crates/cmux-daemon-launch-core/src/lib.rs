@@ -25,6 +25,8 @@
 //! - [`terminal_env`], [`login_env`], [`shell_integration`]: the allowlisted
 //!   login environment, the per-terminal and daemon environments, `TERM`,
 //!   Ghostty's shell integration and the bundled `cmux` layer;
+//! - [`ghostty_launch`]: the user's Ghostty `command` and `env` for a new
+//!   local terminal;
 //! - [`legacy`]: the one-time adopt of the old shared channel session and the
 //!   launch snapshot lookup in a state directory;
 //! - [`cloud_environment`]: the launch's Cloud environment read, in process;
@@ -43,6 +45,7 @@ pub mod ensure;
 pub mod failure;
 pub mod ffi;
 pub mod fs;
+pub mod ghostty_launch;
 pub mod handoff;
 pub mod install_key;
 pub mod launch_gate;
