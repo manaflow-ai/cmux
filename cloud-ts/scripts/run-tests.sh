@@ -58,10 +58,10 @@ if (( $(wc -l < "$tmp/files") <= 4 )); then
       sed 's/^red: cloud-ts: /unsteady: /' "$tmp/its"
     else
       reds "$tmp/again" | grep '^red: ' > "$tmp/second"
+      # It failed again and names no test: the first run's word stands.
+      [[ -s "$tmp/second" ]] || cp "$tmp/its" "$tmp/second"
       grep -vxF -f "$tmp/second" "$tmp/its" | sed 's/^red: cloud-ts: /unsteady: /'
       cat "$tmp/second"
-      # It failed again and no test on its own says so: the first run's word stands.
-      [[ -s "$tmp/second" ]] || cat "$tmp/its"
     fi
   done < "$tmp/files" | tee "$tmp/verdict"
   grep -q '^red: ' "$tmp/verdict" && exit 1
