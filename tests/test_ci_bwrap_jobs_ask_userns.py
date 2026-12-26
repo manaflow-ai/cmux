@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Reserve the one-job VM for bwrap by asking for `cmux-has-netem` alone.
+"""bwrap jobs ask for a host with user namespaces, and the one-job VMs stay with the jobs that need a VM.
 
 bwrap needs an unprivileged user namespace. Plain `cmux-linux` also starts on container runners that have none, and
 there the job's own probe fails before any test runs: `bwrap: No permissions to create new namespace`
-(cmux-tui-sdks.yml `code-mode MCP cancellation`, job 150870094249 of run 49047622890; the same job passed on a VM in
-run 49058107668). Only one-job VMs carry `cmux-has-netem`. Adding `cmux-linux` also lets a generic Linux job
-take the VM before the bwrap job can start.
+(cmux-tui-sdks.yml `code-mode MCP cancellation`, job 150870094249 of run 49047622890). The `cmux-need-l` hosts allow
+them: cmux-tui-spec.yml's acpmux tests probed bwrap there in 42 of 42 runs (2026-12-25).
+
+Only the few one-job VMs carry `cmux-has-netem`, and the Cloud deploys wait for the same ones. On 2026-12-25 (19:30 to
+23:31Z) `test (linux)`, which needs bwrap and no VM, used 218 of their 234 runner minutes, and a staging deploy waited
+75 minutes for one. VM_JOBS names each job that may ask for them, and why.
 Run: python3 tests/test_ci_bwrap_jobs_ask_userns.py
 """
 from __future__ import annotations
@@ -21,7 +24,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 OWNED = "cmux-linux"
-USERNS = "cmux-has-netem"
+VM = "cmux-has-netem"
+USERNS = ("cmux-need-l", VM)
+# WORKFLOW#JOB: what it needs of a one-job VM. A job that only wants bubblewrap asks for cmux-need-l.
+DOCKER = "wrangler's container build runs Docker Buildx"
+FALLBACK = "the owned route while CI_OVERFLOW_LINUX is off"
+VM_JOBS = {
+    "backend.yml#preview": DOCKER,
+    "backend.yml#deploy-staging": DOCKER,
+    "backend.yml#deploy-development": DOCKER,
+    "backend.yml#promote-production": DOCKER,
+    "backend.yml#chief-off-production": DOCKER,
+    "backend.yml#deploy-production": DOCKER,
+    "billing.yml#billing": "its database runs in Docker",
+    "cloud-journey-pr.yml#journey": "a journey on a clean machine of its own",
+    "cloud-journey-pr.yml#seed": "a journey on a clean machine of its own",
+    "migrate-journey-pr.yml#migrate": "a journey on a clean machine of its own",
+    "screen-share-drop-gate.yml#drop-gate": "tc netem in a network namespace",
+    "backend.yml#test": FALLBACK,
+    "ci-web.yml#web-db-migrations": FALLBACK,
+    "cloud-vm-guest-install.yml#guest-install": FALLBACK,
+    "cloudflare-relay.yml#cloudflare-relay": FALLBACK,
+    "cmux-next-base-autofix.yml#package-dump": FALLBACK,
+    "cmux-projection-publish.yml#build": FALLBACK,
+    "release-rails.yml#rails": FALLBACK,
+    "web-validation.yml#database": FALLBACK,
+}
 BWRAP = re.compile(r"(^|[\s;&|(`$])bwrap\s")
 
 
@@ -51,17 +79,33 @@ def violations(directory: Path) -> list[str]:
     return out
 
 
+def vm_jobs(directory: Path) -> set[str]:
+    """WORKFLOW#JOB of every job whose runs-on, or the matrix it reads, names the one-job VM label."""
+    out = set()
+    for path in sorted(directory.glob("*.y*ml")):
+        for job_id, job in ((workflow_jobs.document(path) or {}).get("jobs") or {}).items():
+            if isinstance(job, dict) and VM in f"{job.get('runs-on')} {(job.get('strategy') or {}).get('matrix')}":
+                out.add(f"{path.name}#{job_id}")
+    return out
+
+
 class BwrapJobsAskUserns(unittest.TestCase):
+    def test_only_the_listed_jobs_ask_for_the_one_job_vms(self):
+        asks = vm_jobs(ROOT / ".github" / "workflows")
+        self.assertEqual(sorted(asks - set(VM_JOBS)), [], f"the Cloud deploys wait for these VMs: ask for {USERNS[0]}, "
+                                                          "or say in VM_JOBS what the job needs of a VM")
+        self.assertEqual(sorted(set(VM_JOBS) - asks), [], "no longer asks for a VM: drop its VM_JOBS line")
+
     def test_bwrap_jobs_leave_the_shared_linux_pool(self):
         workflows = ROOT / ".github" / "workflows"
-        self.assertEqual(violations(workflows), [], f"ask for {USERNS} alone to reserve the VM for bwrap")
+        self.assertEqual(violations(workflows), [], f"ask for {USERNS[0]}: its hosts allow bwrap")
 
-    def test_owned_bwrap_routes_keep_the_vm(self):
+    def test_owned_bwrap_routes_allow_user_namespaces(self):
         for name, job_id in (("cmux-tui.yml", "test"), ("cmux-tui-sdks.yml", "code-mode")):
             with self.subTest(workflow=name, job=job_id):
                 job = workflow_jobs.document(ROOT / ".github" / "workflows" / name)["jobs"][job_id]
                 labels, _ = workflow_jobs.runs_on_values(job)
-                self.assertIn(USERNS, labels)
+                self.assertTrue(set(USERNS) & set(labels), labels)
                 self.assertIn("ubuntu-24.04", labels)
 
     def test_the_detector_tells_the_routes_apart(self):
@@ -81,6 +125,7 @@ class BwrapJobsAskUserns(unittest.TestCase):
                 "  nobwrap:\n    runs-on: cmux-linux\n    steps:\n      - run: sudo apt-get install -y bubblewrap\n",
                 encoding="utf-8")
             self.assertEqual(violations(root), ["a.yml#bare", "a.yml#shared", "a.yml#matrix"])
+            self.assertEqual(vm_jobs(root), {"a.yml#shared", "a.yml#vm"})
 
 
 if __name__ == "__main__":

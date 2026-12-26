@@ -1422,9 +1422,10 @@ jobs:
       matrix:
         include:
           - os: linux
-            # bwrap needs a VM with user namespaces. Request only cmux-has-netem so a generic Linux job
-            # cannot claim the VM first (tests/test_ci_bwrap_jobs_ask_userns.py).
-            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-has-netem' }}
+            # bwrap needs user namespaces: the cmux-need-l hosts allow them (cmux-tui-spec.yml's acpmux tests run
+            # bwrap there). Not cmux-has-netem: this 17-42 min job held the few VMs the Cloud deploys wait for
+            # (2026-12-25: a staging deploy waited 75 min; tests/test_ci_bwrap_jobs_ask_userns.py).
+            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-l' }}
     permissions:
       contents: read
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
@@ -1455,15 +1456,20 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          # neovim: the OSC 7577 Neovim test (terminal_host_recovery program_resume).
-          if dpkg -s clang libclang-dev pkg-config bubblewrap neovim >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config bubblewrap neovim: already installed"
-          else
-            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap neovim
+          # neovim: the OSC 7577 Neovim test (terminal_host_recovery program_resume). apt-ensure.sh installs only what
+          # is missing, and names the host when it cannot.
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config bubblewrap neovim
+          # As cmux-tui-spec.yml's acpmux tests: probe first, sudo only where the probe fails and sudo asks nothing.
+          if ! bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
+            userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+            if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ] && sudo -n true 2>/dev/null; then
+              sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
+            if ! bwrap --unshare-all --ro-bind / / true; then
+              echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap: it allows no unprivileged user namespaces"
+              exit 1
+            fi
           fi
-          # The runner image grants bwrap userns via its scoped AppArmor profile.
-          bwrap --unshare-all --ro-bind / / true
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
 
       - name: Install zig
