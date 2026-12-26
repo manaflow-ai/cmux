@@ -217,7 +217,7 @@ export function makeFakeUpstream(apiKey: string) {
         return new Response(null, { status: 204 });
       }
       case "list":
-        return Response.json({ vms: [...vms.values()].map(vmBody) });
+        return Response.json({ vms: [...vms.values()].filter((v) => !url.searchParams.has("slug") || v.slug === url.searchParams.get("slug")).map(vmBody) });
       case "create": {
         const gated = hooks.beforeCreate === null ? null : await hooks.beforeCreate();
         if (gated !== null) return gated;

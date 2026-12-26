@@ -15,7 +15,7 @@ import { makeSetIdleTimeout } from "./live-idle-timeout.ts";
 import { makeClientSessions } from "./live-client-sessions.ts";
 import { makeStatFile } from "./live-file-stat.ts";
 import { vmInstanceIdentity } from "./live-identity.ts";
-import { admitSend, DEFAULT_START_POLL_MS, GROW_START_POLLS, makeDurableCreate, makeRecoverCreation, makeInspectCancellation, makeDeleteCancellation } from "./live-create.ts";
+import { admitSend, DEFAULT_START_POLL_MS, GROW_START_POLLS, makeDurableCreate, makeRecoverCreation, makeCreationAbsent, makeInspectCancellation, makeDeleteCancellation } from "./live-create.ts";
 import { UpstreamId } from "../lib/ids.ts";
 import type { Environment } from "../policy.ts";
 import type { CreateAdmissionClient } from "../limits/create-admission.ts";
@@ -352,6 +352,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     getVmForWrite: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => getVmById("getVm", id)),
 
     recoverCreation: makeRecoverCreation(config),
+    creationAbsent: makeCreationAbsent(config),
     inspectCancellingCreation: makeInspectCancellation(config),
     deleteCancellingCreation: makeDeleteCancellation(config),
     createVm: makeDurableCreate(config, baseImageFor),

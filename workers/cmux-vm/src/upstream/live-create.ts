@@ -555,6 +555,19 @@ const inspectCreation = (config: UpstreamConfig, tenantId: string, vmId: string,
 });
 export const makeRecoverCreation = (config: UpstreamConfig): UpstreamClientService["recoverCreation"] =>
   (caller, vm, { pending }) => inspectCreation(config, caller.value.tenantId, vm.value, pendingVmCreationEvidenceOf(pending), true);
+export const makeCreationAbsent = (config: UpstreamConfig): UpstreamClientService["creationAbsent"] =>
+  (caller, vm, { pending }) => Effect.gen(function* () {
+    // Refuses a changed provider key or address first (checkProvider): another account knows none of our VMs.
+    if ((yield* inspectCreation(config, caller.value.tenantId, vm.value, pendingVmCreationEvidenceOf(pending), false)) !== null) return false;
+    // A 404 alone does not say what is missing: the account and the route answer it too. The account's own list with
+    // this exact slug does: it answers 200 only when the account is there, and is empty only without the VM.
+    const query = new URLSearchParams({ slug: `cmux-vm-${config.environment}-${vm.value.replace("_", "-")}`, limit: "1" });
+    const listed = yield* makeUpstreamHttp(config).json("confirmCreateAbsent", "GET", `/v5/vms?${query.toString()}`).pipe(
+      Effect.flatMap(Schema.decodeUnknown(Schema.Struct({ vms: Schema.Array(Schema.Unknown) }))),
+      Effect.mapError((error) => error instanceof UpstreamError ? error : new UpstreamError({ operation: "confirmCreateAbsent", status: null })),
+    );
+    return listed.vms.length === 0;
+  });
 export const makeInspectCancellation = (config: UpstreamConfig): UpstreamClientService["inspectCancellingCreation"] =>
   (caller, vm, { cancelling }) => inspectCreation(config, caller.value.tenantId, vm.value, cancellingVmCreationEvidenceOf(cancelling), false);
 export const makeDeleteCancellation = (config: UpstreamConfig): UpstreamClientService["deleteCancellingCreation"] =>
