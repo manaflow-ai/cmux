@@ -5,7 +5,7 @@
 // stacking context; the stage's blocks are only what is under the glass. The surfaces themselves are
 // skipped by seeThroughBlur.
 import type { CoveredCandidates, SeeThroughOptions } from "../../ui/glass/seeThroughBlur";
-import { CHAT_DOCK } from "../../ui/glass/hoverCardGlass";
+import { CHAT_DOCK, COMPOSERS } from "../../ui/glass/hoverCardGlass";
 
 export const chatUnderGlass: CoveredCandidates = (surface) =>
   surface.closest(".acpmux-shell")?.querySelectorAll(".acpmux-stage > *") ?? [];
@@ -37,7 +37,8 @@ export const summaryGlass: SeeThroughOptions = { owner: "summary", keepUnderlayO
 export { hoverCardUnder as chatUnderHoverCard, hoverCardGlass } from "../../ui/glass/hoverCardGlass";
 
 /** A menu or popover on the App's glass (ui/glass/hostGlass.ts): like a hover card it is portaled out
- * of the shell, covers the stage's blocks, and keeps its underlay over the composer. */
+ * of the shell, covers the stage's blocks, and keeps its underlay over a composer, the chat's or New
+ * Tab's (COMPOSERS). */
 export const hostGlassCover: SeeThroughOptions = {
-  keepUnderlayOver: (surface) => surface.ownerDocument.querySelectorAll(CHAT_DOCK),
+  keepUnderlayOver: (surface) => surface.ownerDocument.querySelectorAll(COMPOSERS),
 };
