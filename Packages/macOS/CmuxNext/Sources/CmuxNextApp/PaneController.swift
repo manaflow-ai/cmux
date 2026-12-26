@@ -265,9 +265,10 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // 2026-10-23: "home chief should have no tabbar"); a tab dragged in brings it back while it
         // is there (plans/cmux-next/home-chief-pane.md H1).
         // A window dock in the same no-tab-bar mode (Show/Hide Dock Tab Bar, user 2026-11-05). An app workspace's one pane shows its app without a strip
-        // (`app-screens-v1`); what Home's pinned dock opens goes beside it (ChatColumnPlacement, LinkOpener), so its strip has no + (`pane_intents_strip_chrome`).
+        // (`app-screens-v1`); `tabs.stripVisibility` hides the strip only (`strip`); what Home's pinned dock opens goes beside it (ChatColumnPlacement, LinkOpener), so its strip has no + (`pane_intents_strip_chrome`).
         let dockHides = dock.map { LayoutMapping.dock($0).hidesTabBar(shownTabs: tabs.count + local.count) } ?? false, docked = LayoutTunables.dockedWorkspaces.value
-        let chrome = PaneIntentRules.stripChrome(hidesTabBar: hidesTabBar, appWorkspace: ownWorkspace?.app != nil, pinnedDock: pinned, dockHidesTabBar: dockHides, dockedWorkspaces: docked,
+        let shown = strip(shownTabs: tabs.count + local.count).shown, ownHide = services.paneTabBars.choice(for: paneKey) == false
+        let chrome = PaneIntentRules.stripChrome(hidesTabBar: ownHide, settingHidesStrip: !shown && !ownHide, appWorkspace: ownWorkspace?.app != nil, pinnedDock: pinned, dockHidesTabBar: dockHides, dockedWorkspaces: docked,
                                                  windowDockHidesTabBar: !dockHides && docked && (ownWorkspace.map { state?.docks.hidesTabBar(of: $0.id, shownTabs: tabs.count + local.count) ?? false } ?? false),
                                                  firstShownTab: tabs.first?.id, firstRecordTab: pane.tabs.first?.id)
         return Snapshot(tabs: tabs, items: local, groups: groups, defaultIndex: pane.defaultTabIndex, generation: store.generation?.rawValue, hidesStrip: chrome.hidesStrip,
