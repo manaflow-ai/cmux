@@ -121,11 +121,23 @@ async fn a_file_for_another_machines_chat_is_refused_while_file_transfer_is_off(
     let sent = app.put(&far).await;
     assert_eq!(sent["result"]["peer"], "b", "{sent}");
 
+    // Neither does anything stop a file of that chat from being shown here.
+    let shot = std::env::temp_dir().join(format!("managed-transfer-{}.png", std::process::id()));
+    std::fs::write(&shot, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR and the rest of it").unwrap();
+    let open = |chat: &str| json!({"sessionId": chat, "path": shot});
+    let opened = app.call(method::MUX_MEDIA_OPEN, open(&far)).await;
+    assert!(opened["result"]["handle"].is_string(), "{opened}");
+
     // The profile holds from the next file, with no restart.
     force(&managed, true);
+    let refused = app.call(method::MUX_MEDIA_OPEN, open(&far)).await;
+    assert_eq!(refused["error"]["data"]["reason"], "policy.fileTransfer", "{refused}");
+    let near = app.call(method::MUX_MEDIA_OPEN, open(&here)).await;
+    assert!(near["result"]["handle"].is_string(), "a file of this machine is shown: {near}");
     let refused = app.put(&far).await;
     assert_eq!(refused["error"]["data"]["reason"], "policy.fileTransfer", "{refused}");
     let near = app.put(&here).await;
     assert!(near["result"]["path"].is_string(), "a chat on this machine takes it: {near}");
+    let _ = std::fs::remove_file(&shot);
     let _ = std::fs::remove_dir_all(&dir);
 }

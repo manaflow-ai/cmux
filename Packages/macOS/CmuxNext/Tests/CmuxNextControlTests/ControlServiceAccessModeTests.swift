@@ -89,6 +89,40 @@ import Testing
         #expect(service.server.configuration.accessMode == .automation)
     }
 
+    /// A Mac that starts with the socket forced off opens it once the profile goes, with no restart of cmux.
+    @MainActor @Test func aSocketForcedOffAtLaunchOpensWhenTheProfileLetsIt() async throws {
+        let socketPath = temporarySocketPath()
+        let configURL = URL(fileURLWithPath: socketPath + ".json")
+        let profileURL = URL(fileURLWithPath: socketPath + ".plist")
+        defer { for url in [configURL, profileURL] { try? FileManager.default.removeItem(at: url) } }
+        // A value with no JSON form still means off.
+        for value in ["off", Data([1])] as [Any] {
+            func force(_ values: [String: Any]) throws {
+                try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0).write(to: profileURL, options: .atomic)
+            }
+            try force(["SocketControlMode": value])
+            let registry = ActionRegistry(catalog: [])
+            let settings = SettingsController(
+                registry: registry, design: DesignSettings(), fileURL: configURL,
+                managedReader: PlistManagedPreferenceReader(url: profileURL), managedWatchFiles: []
+            )
+            defer { settings.stop() }
+            await settings.reload()
+            let service = try ControlService.start(
+                registry: registry, settings: settings,
+                launch: LaunchIdentity(bundleID: nil, tag: nil, socketPath: socketPath), environment: [:], classicMode: nil
+            )
+            defer { service.stop() }
+            #expect(!service.server.isRunning)
+            #expect(!FileManager.default.fileExists(atPath: socketPath))
+
+            try force([:])
+            await settings.reload()
+            await until { service.server.isRunning }
+            #expect(service.server.isRunning)
+        }
+    }
+
     @MainActor private func until(_ done: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(20)
         while !done(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }

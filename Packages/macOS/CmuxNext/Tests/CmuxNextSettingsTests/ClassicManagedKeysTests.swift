@@ -1,4 +1,5 @@
 import CmuxNextActions
+import Foundation
 import Testing
 @testable import CmuxNextSettings
 
@@ -17,6 +18,27 @@ struct ClassicManagedKeysTests {
         #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.cloud, .remoteHosts])
         #expect(policy["mobile.allowIPhoneConnections"] == .bool(false))
         #expect(policy["DisableTelemetry"] == .bool(true))
+        #expect(policy["DisableDeviceDiscovery"] == .bool(true))
+    }
+
+    /// Classic read `<integer>1</integer>` as on.
+    @Test func aSwitchWrittenAsANumberStillHolds() {
+        let policy = read(classic: ["DisableCloud": 1, "DisableFileTransfer": 1, "BrowserAllowLocalhost": 0, "DisableTelemetry": 2]).forced
+        #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.cloud])
+        #expect(policy["DisableFileTransfer"] == .bool(true))
+        #expect(policy["BrowserAllowLocalhost"] == .bool(false))
+        #expect(policy["DisableTelemetry"] == 2)
+    }
+
+    /// `<data>` where a policy belongs still reaches the policy, which closes on it; a setting is dropped.
+    @Test func aForcedPolicyWithNoJSONFormIsKeptAsABrokenValue() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cn-managed-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let values: [String: Any] = ["DisabledFeatures": Data([1]), "BrowserURLAllowlist": Date(), "appearance.borders": Data([1])]
+        try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0).write(to: url)
+        let forced = PlistManagedPreferenceReader(url: url).read().forced
+        #expect(forced == ["DisabledFeatures": .null, "BrowserURLAllowlist": .null])
+        #expect(!ManagedPreferences.disabledFeatures(in: forced).features.isEmpty)
     }
 
     /// cmux#89361: the browser and socket locks of classic, under their own names.
@@ -84,7 +106,7 @@ struct ClassicManagedKeysTests {
             ["DisabledFeatures": "cloud"],
         ]
         for key in ManagedPreferences.classicKeys.keys {
-            for value in [true, false, "yes", 1] as [JSONValue] {
+            for value in [true, false, "yes", 1, 0, 2, .null] as [JSONValue] {
                 for own in owns {
                     let classic = [key: value]
                     #expect(readWithoutRust(own: own, classic: classic) == read(own: own, classic: classic).forced,

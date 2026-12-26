@@ -110,3 +110,108 @@ fn the_daemon_refuses_the_cloud_calls_that_copy_files_or_save_a_provider_key() {
     let said = [false, true].map(|m| call("cloud.owner.op", json!({"body": status}), m));
     assert!(!said.iter().any(|s| s.contains("policy.")), "{said:?}");
 }
+
+/// Every way a folder goes to another machine or comes back from it runs through `cmux link`.
+#[test]
+fn copying_a_folder_to_or_from_a_machine_is_refused_by_policy() {
+    let dir = unique_temp_dir("managed-link");
+    fs::create_dir_all(dir.join("folder")).unwrap();
+    let managed = forced(&dir, &["DisableFileTransfer"]);
+    let folder = dir.join("folder").display().to_string();
+    let socket = dir.join("no-link.sock").display().to_string();
+    let run = |managed: Option<&std::path::Path>, args: &[&str]| {
+        let mut command = command(&dir, managed);
+        command.arg("link").args(args);
+        said(&command.output().unwrap())
+    };
+    let code = "policy.file_transfer_disabled";
+    for args in [
+        &["seed", "push", "--socket", &socket, &folder, "/work"][..],
+        &["seed", "pull", "--socket", &socket, &folder, "/work", "--or-copy"],
+        &["sync", "push", "--socket", &socket, &folder, "/work"],
+        &["live", "start", "--socket", &socket, "--at", "/work", &folder],
+        &["project", "back", "--socket", &socket, "--at", "/work", &folder],
+        &["access", "upload", "--socket", &socket, "--remote-root", "/work", &folder],
+    ] {
+        let refused = run(Some(&managed), args);
+        assert!(refused.contains(code), "{args:?}: {refused}");
+        let free = run(None, args);
+        assert!(!free.contains(code), "{args:?}: {free}");
+    }
+    // Looking at what runs and stopping it stay possible.
+    let status = run(Some(&managed), &["live", "status"]);
+    assert!(!status.contains(code), "{status}");
+}
+
+#[test]
+fn computers_on_the_network_are_not_offered_while_discovery_is_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = unique_temp_dir("managed-devices");
+    fs::create_dir_all(&dir).unwrap();
+    let managed = forced(&dir, &["DisableDeviceDiscovery"]);
+    let status = json!({"BackendState": "Running",
+        "Self": {"HostName": "box", "DNSName": "box.example.ts.net.", "OS": "linux", "UserID": 7,
+                 "TailscaleIPs": ["100.64.0.9"], "Online": true},
+        "User": {"7": {"ID": 7, "LoginName": "person@example.com"}},
+        "Peer": {"k": {"HostName": "studio", "DNSName": "studio.example.ts.net.", "OS": "macOS",
+                 "UserID": 7, "TailscaleIPs": ["100.64.0.10"], "Online": true}}});
+    fs::write(dir.join("status.json"), status.to_string()).unwrap();
+    let tailscale = dir.join("tailscale");
+    fs::write(&tailscale, format!("#!/bin/sh\ncat '{}/status.json'\n", dir.display())).unwrap();
+    fs::set_permissions(&tailscale, fs::Permissions::from_mode(0o755)).unwrap();
+    let list = |managed: Option<&std::path::Path>| {
+        let mut command = command(&dir, managed);
+        command.env("CMUX_TAILSCALE_BIN", &tailscale).args(["device", "list", "--json"]);
+        said(&command.output().unwrap())
+    };
+    let free = list(None);
+    assert!(free.contains("studio"), "{free}");
+    let hidden = list(Some(&managed));
+    assert!(!hidden.contains("studio"), "{hidden}");
+    assert!(hidden.contains("\"available\":[]"), "{hidden}");
+}
+
+#[test]
+fn a_provider_key_is_not_kept_as_a_secret_and_other_secrets_are() {
+    let dir = unique_temp_dir("managed-secrets");
+    fs::create_dir_all(&dir).unwrap();
+    let managed = forced(&dir, &["DisableAICredentialUpload"]);
+    let code = "policy.credential_upload_disabled";
+    let vault = |name: &str| {
+        let mut command = command(&dir, Some(&managed));
+        command.env("CMUX_CLOUD_ACCESS_TOKEN", "test-token");
+        command.args(["--json", "vault", "set", name, "--api", "http://127.0.0.1:1"]);
+        said(&command.output().unwrap())
+    };
+    let key = vault("ANTHROPIC_API_KEY");
+    assert!(key.contains(code), "{key}");
+    let other = vault("DATABASE_URL");
+    assert!(!other.contains(code), "{other}");
+
+    // Settings saves through the daemon.
+    let env = [("CMUX_NEXT_MANAGED_PREFS_FILE", managed.to_str().unwrap())];
+    let server = HeadlessServer::start_with_options("managed-secrets", None, None, &env);
+    let send = |cmd: &str, action: &str, params: serde_json::Value| {
+        let request = json!({"id": 1, "cmd": cmd, "action": action, "params": params,
+            "platform_origin": "http://127.0.0.1:1", "access_token": "test-token"});
+        let stream = transport::connect(&server.socket).unwrap();
+        writeln!(stream.try_clone_box().unwrap(), "{request}").unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    let secret = |name: &str| json!([{"name": name, "value": "s"}]);
+    for name in ["OPENAI_API_KEY", "DATABASE_URL"] {
+        let refused = name == "OPENAI_API_KEY";
+        let kept = send("vault-env", "set", json!({"name": name, "value": "s"}));
+        assert_eq!(kept["reason"] == code, refused, "{kept}");
+        for list in ["set_secrets", "env_vars"] {
+            let patch = json!({"id": "env_1", "patch": {list: secret(name)}});
+            let saved = send("cloud-environment", "update", patch);
+            assert_eq!(saved["reason"] == code, refused, "{list}: {saved}");
+        }
+        let environment = json!({"environment": {"name": "x", "secrets": secret(name)}});
+        let made = send("cloud-environment", "create", environment);
+        assert_eq!(made["reason"] == code, refused, "{made}");
+    }
+}

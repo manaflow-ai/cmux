@@ -33,6 +33,7 @@ fn a_classic_profile_keeps_its_locks() {
         forced,
         map(json!({
             "BrowserURLAllowlist": ["example.com"],
+            "DisableDeviceDiscovery": true,
             "DisableFileTransfer": true,
             "DisabledFeatures": ["cloud", "remoteHosts"],
             "browser.enabled": false,
@@ -44,6 +45,7 @@ fn a_classic_profile_keeps_its_locks() {
 #[test]
 fn each_classic_key_has_its_own_effect() {
     let phone_off = json!({"mobile.allowIPhoneConnections": false});
+    let unseen = json!({"mobile.allowIPhoneConnections": false, "DisableDeviceDiscovery": true});
     for (key, effect) in [
         ("DisableAutoUpdate", json!({"DisableAutoUpdate": true})),
         ("DisableTelemetry", json!({"DisableTelemetry": true})),
@@ -55,10 +57,13 @@ fn each_classic_key_has_its_own_effect() {
         ("DisableCustomSidebars", json!({"DisabledFeatures": ["apps"]})),
         ("DisableCloud", json!({"DisabledFeatures": ["cloud"]})),
         ("DisableComputerUse", json!({"DisabledFeatures": ["computerUse"]})),
-        ("DisableRemoteConnections", json!({"DisabledFeatures": ["remoteHosts", "cloud"]})),
-        ("DisableRemoteControl", phone_off.clone()),
-        ("DisableIncomingDeviceAccess", phone_off.clone()),
-        ("DisableIrohNetworking", phone_off),
+        (
+            "DisableRemoteConnections",
+            json!({"DisabledFeatures": ["remoteHosts", "cloud"], "DisableDeviceDiscovery": true}),
+        ),
+        ("DisableRemoteControl", unseen.clone()),
+        ("DisableIncomingDeviceAccess", phone_off),
+        ("DisableIrohNetworking", unseen),
     ] {
         assert!(keys().any(|k| k == key), "{key} is not read");
         assert_eq!(read(json!({}), json!({key: true})), map(effect), "{key}");
@@ -95,9 +100,22 @@ fn a_value_that_is_not_forced_or_not_true_changes_nothing() {
     let mut forced = BTreeMap::new();
     read_into(&mut forced, |_| Some((json!(true), false)));
     assert_eq!(forced, BTreeMap::new());
-    for value in [json!(false), json!("yes"), json!(1.0)] {
+    for value in [json!(false), json!("yes"), json!(0), json!(2), json!(null)] {
         let classic = json!({"DisableCloud": value, "DisableRemoteControl": value});
         assert_eq!(read(json!({}), classic), BTreeMap::new());
+    }
+}
+
+/// Classic read `<integer>1</integer>` as on and 0 as off, and so do its keys here.
+#[test]
+fn a_switch_written_as_a_number_still_holds() {
+    for one in [json!(1), json!(1.0)] {
+        assert_eq!(
+            read(json!({}), json!({"DisableCloud": one, "DisableFileTransfer": one})),
+            map(json!({"DisabledFeatures": ["cloud"], "DisableFileTransfer": true}))
+        );
+        let kept = read(json!({}), json!({"DisableTelemetry": one, "BrowserAllowLocalhost": 0}));
+        assert_eq!(kept, map(json!({"DisableTelemetry": true, "BrowserAllowLocalhost": false})));
     }
 }
 
@@ -116,6 +134,7 @@ fn cmuxs_own_domain_wins_and_disabled_features_add_up() {
         map(json!({
             "DisabledFeatures": ["apps", "cloud", "remoteHosts"],
             "DisableAutoUpdate": false,
+            "DisableDeviceDiscovery": true,
             "mobile.allowIPhoneConnections": true,
         }))
     );
