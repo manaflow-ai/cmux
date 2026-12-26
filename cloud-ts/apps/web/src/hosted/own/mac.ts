@@ -7,7 +7,7 @@ import type { Circuit, End } from "./circuit.ts";
 import { base64, enrolledKey, unbase64 } from "./key.ts";
 import type { OwnMachine } from "./machines.ts";
 
-// The cmux session of one own Mac: its workspaces and terminals, in the session's own protocol
+// The cmux session of one own Mac: its workspaces, terminals and chats (chats.ts), in the session's own protocol
 // (cmux-tui/spec/commands.md) over a circuit. Nothing of it is saved in this browser.
 
 export type MacState =
@@ -34,11 +34,11 @@ const CAPABILITIES = ["view-attachment-lease-v1", "view-attachment-detach-v1"];
 const PASTE_BYTES = 48 * 1024;
 
 type Rec = Record<string, unknown>;
-const rec = (v: unknown): Rec => (v && typeof v === "object" ? (v as Rec) : {});
-const list = (v: unknown): Rec[] => (Array.isArray(v) ? v.map(rec) : []);
-const words = (...vs: unknown[]) => vs.find((v): v is string => typeof v === "string" && !!v.trim()) ?? "";
+export const rec = (v: unknown): Rec => (v && typeof v === "object" ? (v as Rec) : {});
+export const list = (v: unknown): Rec[] => (Array.isArray(v) ? v.map(rec) : []);
+export const words = (...vs: unknown[]) => vs.find((v): v is string => typeof v === "string" && !!v.trim()) ?? "";
 /** An id is a u64 on the Mac. One that JavaScript cannot hold is left out, never rounded to another. */
-const idOf = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) ? v : null);
+export const idOf = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) ? v : null);
 
 /** What the page shows of the session's tree: each workspace and its live terminals. */
 export function readTree(tree: unknown): MacWorkspace[] {
@@ -54,6 +54,15 @@ export function readTree(tree: unknown): MacWorkspace[] {
   });
 }
 
+/** The Mac answered, and the answer is no. Every other failure is a lost connection. */
+export class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+  }
+}
 type Waiting = { done(data: unknown): void; failed(error: Error): void };
 
 export class MacLink {
@@ -164,7 +173,7 @@ export class MacLink {
     if (typeof m.event !== "string") {
       const w = this.waiting.get(Number(m.id));
       if (m.ok === true) w?.done(m.data);
-      else w?.failed(new Error(words(m.error) || "The Mac refused."));
+      else w?.failed(new Refusal(words(m.error) || "The Mac refused.", words(m.error_code)));
       return;
     }
     const surface = idOf(m.surface);
@@ -185,16 +194,19 @@ export class MacLink {
     }, 250);
   }
 
-  /** One command of the session. A Mac that does not answer in time is dialed again. */
-  ask(cmd: string, params: Rec = {}): Promise<unknown> {
+  /**
+   * One command of the session. A Mac that does not answer in time is dialed again, unless the
+   * command says how long it can take (`patience`): then only the command fails.
+   */
+  ask(cmd: string, params: Rec = {}, patience?: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const circuit = this.circuit;
       const timer = setTimeout(() => {
         this.waiting.delete(id);
         reject(new Error("The Mac did not answer."));
-        if (this.circuit === circuit && circuit) this.fail(`no answer to ${cmd}`);
-      }, ANSWER_MS);
+        if (!patience && this.circuit === circuit && circuit) this.fail(`no answer to ${cmd}`);
+      }, patience ?? ANSWER_MS);
       const settle = <T>(f: (v: T) => void) => (v: T) => {
         clearTimeout(timer);
         this.waiting.delete(id);

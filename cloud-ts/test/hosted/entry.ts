@@ -5,6 +5,8 @@ export * as account from "../../apps/web/src/hosted/account.ts";
 export * as session from "../../apps/web/src/hosted/session.ts";
 export * as ownKey from "../../apps/web/src/hosted/own/key.ts";
 export * as ownMac from "../../apps/web/src/hosted/own/mac.ts";
+export * as ownChats from "../../apps/web/src/hosted/own/chats.ts";
+export { ChatRows } from "../../apps/web/src/hosted/own/chat.tsx";
 export * as own from "../../apps/web/src/hosted/own/machines.ts";
 export { Lines } from "../../apps/web/src/hosted/own/circuit.ts";
 export { Browsers, macWords } from "../../apps/web/src/hosted/own/page.tsx";

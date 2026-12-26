@@ -64,6 +64,7 @@ const ROUTES: [string, PageName, Record<string, string>?][] = [
   ["/app/own", "own"],
   ["/app/own/:id", "own"],
   ["/app/own/:id/:workspace", "own"],
+  ["/app/own/:id/chats/:chat", "own"],
   ["/app/settings", "settings"],
 ];
 const MORE: { to: string; label: string; page: PageName }[] = [

@@ -302,6 +302,115 @@ test("a dropped connection comes back with its terminal", async () => {
   expect(states).toEqual(["connecting", "attached", "disconnected", "attached"]);
 });
 
+/** A chat on the Mac: its records by number, and what the session answers for it. */
+function chatting() {
+  const records: { id: string; role: string; text: string; created_at: number }[] = [];
+  const add = (role: string, text: string, created_at = records.length) => void records.push({ id: String(records.length + 1), role, text, created_at });
+  const answers: { send: Record<string, unknown> } = { send: { ok: true, data: { accepted: true } } };
+  dialed = (s) =>
+    s.serve({
+      admits: (browser) => known.includes(browser),
+      command: (m, mac) => {
+        if (m.cmd === "identify") return mac.say({ id: m.id, ok: true, data: { capabilities: ["cloud_chat_relay.v1"] } });
+        if (m.cmd === "mobile-chat-send") {
+          commands.push(m);
+          return mac.say({ id: m.id, ...answers.send });
+        }
+        if (m.cmd !== "mobile-chat-history") return command(m, mac);
+        commands.push(m);
+        if (m.session_id !== "s1") return mac.say({ id: m.id, ok: false, error: "unknown session", error_code: "acpmux_refused" });
+        const after = Number(m.after_seq ?? 0);
+        const before = Number(m.before_seq ?? Number.POSITIVE_INFINITY);
+        const some = records.filter((r) => Number(r.id) > after && Number(r.id) < before);
+        const messages = m.after_seq === undefined ? some.slice(-Number(m.limit)) : some.slice(0, Number(m.limit));
+        mac.say({ id: m.id, ok: true, data: { session_id: "s1", messages, next_cursor: null } });
+      },
+    });
+  return { add, answers };
+}
+const texts = (items: { k: string; text?: string; pending?: boolean }[]) => items.map((i) => [i.pending ? "pending" : i.k, i.text]);
+
+test("a chat opens at its newest messages, shows older ones, and follows what is new", async () => {
+  const { add } = chatting();
+  add("user", "first");
+  add("assistant", "one");
+  add("user", "second");
+  for (let i = 0; i < 1_300; i++) add("assistant", "x");
+  const { link } = await opened(one);
+  expect(one.ownChats.hasChats(link)).toBe(true);
+  const view = new one.ownChats.ChatView(link, "s1", () => {});
+  await until("the chat is read", () => view.loaded);
+  // Five pages of a long answer hold no prompt, and the rest is one click away.
+  expect([view.items.length, view.items[0]!.k, view.more]).toEqual([1, "text", true]);
+  await view.older();
+  await view.older();
+  expect(texts(view.items.slice(0, 3))).toEqual([["user", "first"], ["text", "one"], ["user", "second"]]);
+  expect([(view.items[3] as { text: string }).text.length, view.more]).toEqual([1_300, false]);
+  add("user", "third");
+  add("assistant", "new");
+  await view.poll();
+  expect(texts(view.items.slice(-2))).toEqual([["user", "third"], ["text", "new"]]);
+  view.close();
+  expect(commands.find((c) => c.cmd === "mobile-chat-history")).toMatchObject({ session_id: "s1", limit: 200, kinds: ["user_message", "agent_message_chunk"] });
+  expect(faults).toEqual([]);
+});
+
+test("a prompt shows at once, and becomes the chat's own message; one that is refused or lost is told and not sent again", async () => {
+  const { add, answers } = chatting();
+  add("user", "hello");
+  const { link } = await opened(one);
+  const view = new one.ownChats.ChatView(link, "s1", () => {});
+  await until("the chat is read", () => view.loaded);
+  const sends = () => commands.filter((c) => c.cmd === "mobile-chat-send");
+  // The same words as an older message are still a new one.
+  const sending = view.send("hello");
+  expect(texts(view.items)).toEqual([["user", "hello"], ["pending", "hello"]]);
+  await sending;
+  expect(sends()).toMatchObject([{ session_id: "s1", text: "hello", prompt_id: expect.stringMatching(/^[A-Za-z0-9_-]{1,128}$/) }]);
+  add("user", "hello");
+  add("assistant", "hi");
+  await until("the chat has it", () => view.items.length === 3 && !texts(view.items).some(([k]) => k === "pending"));
+  answers.send = { ok: false, error: "text exceeds 64 KiB", error_code: "bad_request" };
+  await view.send("long");
+  expect(texts(view.items).slice(-2)).toEqual([["pending", "long"], ["note", "Not sent: text exceeds 64 KiB"]]);
+  answers.send = { ok: false, error: "acpmux did not acknowledge the prompt", error_code: "timeout" };
+  await view.send("maybe");
+  expect(texts(view.items).at(-1)![1]).toContain("It can still appear");
+  add("user", "maybe");
+  await until("it did appear", () => !texts(view.items).some(([k, t]) => k === "pending" && t === "maybe"));
+  Socket.circuits[0]!.drop(1006);
+  await view.send("lost");
+  expect(texts(view.items).at(-1)![1]).toContain("did not confirm");
+  await until("the Mac is back", () => link.state.k === "open" && Socket.circuits.length === 2);
+  expect(sends()).toHaveLength(3);
+  view.close();
+});
+
+test("a chat that the Mac does not have is told in words, and the connection stays", async () => {
+  chatting();
+  const { link } = await opened(one);
+  const view = new one.ownChats.ChatView(link, "gone", () => {});
+  await until("it is told", () => view.error !== "");
+  expect([view.error, link.state.k, Socket.circuits.length]).toEqual(["This chat is not on this Mac now.", "open", 1]);
+  view.close();
+});
+
+test("the pieces of an answer are joined, and two sentences around a tool are kept apart", () => {
+  const say = (seq: number, text: string, at: number) => ({ seq, role: "assistant" as const, text, at });
+  const joined = (...m: ReturnType<typeof say>[]) => one.ownChats.toItems(m).map((i) => (i as { text: string }).text);
+  expect(joined(say(1, "Let me ", 0), say(2, "look.", 10), say(9, "Found it.", 5_000))).toEqual(["Let me look.\n\nFound it."]);
+  expect(joined(say(1, "v1.", 0), say(2, "2 is", 5_000), say(3, " Out", 9_000))).toEqual(["v1.2 is Out"]);
+});
+
+test("the chats of a Mac are listed with their state, each with its address", () => {
+  const chats = one.ownChats.readChats({ sessions: [{ id: "a/b", title: "Fix it", state: "waiting", updated_at: 1 }, { title: "no id" }, { id: "c", title: "", state: "running", updated_at: null }] });
+  expect(chats).toEqual([{ id: "a/b", title: "Fix it", state: "waiting", at: 1 }, { id: "c", title: "Chat", state: "running", at: null }]);
+  const html = one.renderToStaticMarkup(one.createElement(one.ChatRows, { machine: MACHINE, chats }));
+  expect(html).toContain(`/app/own/${MACHINE}/chats/a%2Fb`);
+  expect(html).toContain("waiting for you");
+  expect(html).toContain("working");
+});
+
 test("an old sign-in adds nothing: the session ends, the person signs in, and the page goes on by itself once", async () => {
   const actions = one.session.begin(ANN, "t1", () => {});
   stub("location", { origin: ORIGIN, pathname: "/app/own", search: "", replace: (to: string) => void went.push(to) });
