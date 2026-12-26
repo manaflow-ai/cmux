@@ -82,8 +82,12 @@ impl Slot {
     fn set_scan(&mut self, mut scan: RootScan) {
         self.by_path.clear();
         self.by_key.clear();
-        self.files = std::mem::take(&mut scan.files).into_iter().collect();
+        let raw_files = std::mem::take(&mut scan.files);
+        let mut files = HashMap::with_capacity(raw_files.len());
+        files.extend(raw_files);
+        self.files = files;
         let entries = std::mem::take(&mut scan.entries);
+        self.by_key.reserve(entries.len());
         self.scan = scan;
         for entry in entries {
             self.add_entry(entry);
@@ -452,8 +456,12 @@ impl ChatIndex {
 
     /// Replaces every chat, and the order with them.
     fn set_merged(&mut self, merged: BTreeMap<ChatKey, IndexedChat>) {
-        self.order =
-            merged.iter().map(|(key, chat)| (order_key(&chat.entry), key.clone())).collect();
+        let mut pairs: Vec<(OrderKey, ChatKey)> = Vec::with_capacity(merged.len());
+        for (key, chat) in &merged {
+            pairs.push((order_key(&chat.entry), key.clone()));
+        }
+        pairs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        self.order = pairs.into_iter().collect();
         self.merged = merged;
     }
 
@@ -590,11 +598,22 @@ fn update_file(slot: &mut Slot, path: &Path) -> Vec<ChatKey> {
 }
 
 /// A chat's place in [`ChatIndex::newest_first`]: newest first, then the key text
-/// (`<harness id>:<session id>`) ascending, byte by byte as `str` compares.
-type OrderKey = (Reverse<i64>, String);
+/// (`<harness id>:<session id>`) ascending, byte by byte as `str` compares, without
+/// allocating a formatted `"{}:{}"` string per chat.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct OrderKey {
+    updated: Reverse<i64>,
+    harness_order: u8,
+    session_id: String,
+}
 
+#[inline]
 fn order_key(entry: &ChatEntry) -> OrderKey {
-    (Reverse(entry.updated_ms), format!("{}:{}", entry.harness.id(), entry.session_id))
+    OrderKey {
+        updated: Reverse(entry.updated_ms),
+        harness_order: entry.harness.colon_order(),
+        session_id: entry.session_id.clone(),
+    }
 }
 
 /// The spelling of `root` that `path` is under (its path, real path or an alias).

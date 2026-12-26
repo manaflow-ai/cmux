@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import type { MachineSize } from "@cloud-ts/protocol";
 import { parsePool } from "./config.ts";
-import { Control } from "./control.ts";
+import { Control, type ControlOpts } from "./control.ts";
 import { Store } from "./db.ts";
 import { driverFromEnv } from "./drivers/index.ts";
 import type { MachineDriver } from "./drivers/types.ts";
@@ -24,8 +24,16 @@ export type StartOptions = {
   linkWaitMs?: number;
   /** How long a wake may go without an answer (Control `wakeLimitMs`). */
   wakeLimitMs?: number;
+  /** The agent the driver installs at every wake (Control `agentBuild`). */
+  agentBuild?: string;
+  agentBeside?: boolean;
+  onAgent?: ControlOpts["onAgent"];
+  /** ControlOpts `olderClock` (the tests'). */
+  olderClock?: ControlOpts["olderClock"];
   /** How long a spare is held for a chat about to move here (Control `spareHoldMs`). */
   spareHoldMs?: number;
+  /** The clock a spare's silence is measured on (Control `spareClock`). */
+  spareClock?: ControlOpts["spareClock"];
   development?: boolean;
   apiToken?: string;
   /** Default: the driver the environment asks for (drivers/index.ts); with nothing set, the local driver under dataDir/machines. */
@@ -79,7 +87,12 @@ export async function start(o: StartOptions = {}) {
     env,
     linkWaitMs: o.linkWaitMs,
     wakeLimitMs: o.wakeLimitMs,
+    agentBuild: o.agentBuild,
+    agentBeside: o.agentBeside,
+    onAgent: o.onAgent,
+    olderClock: o.olderClock,
     spareHoldMs: o.spareHoldMs,
+    spareClock: o.spareClock,
     linkPingMs: Number(env.CLOUD_TS_LINK_PING_MS ?? 15_000),
     ...(env.CLOUD_TS_LINK_QUIET_MS ? { linkQuietMs: Number(env.CLOUD_TS_LINK_QUIET_MS) } : {}),
     ...(env.CLOUD_TS_LINK_PROBE_MS ? { linkProbeMs: Number(env.CLOUD_TS_LINK_PROBE_MS) } : {}),

@@ -73,7 +73,7 @@ struct PaneHorizontalScrollClaimTests {
         @discardableResult
         func scroll(at point: CGPoint, dx: Int32, dy: Int32 = 0, phase: CGScrollPhase? = nil,
                     units: CGScrollEventUnit = .pixel) -> Bool {
-            let cg = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!.withoutHeldKeys()
             if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
             return root.handleScroll(NSEvent(cgEvent: cg)!, locationInWindow: point)
         }

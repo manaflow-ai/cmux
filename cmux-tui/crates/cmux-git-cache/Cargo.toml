@@ -1,5 +1,6 @@
 [package]
 name = "cmux-git-cache"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -62,21 +63,6 @@ name = "git-cache"
 required-features = ["server"]
 
 [[test]]
-name = "archive"
-required-features = ["server"]
-
-[[test]]
-name = "crates"
-required-features = ["server"]
-
-[[test]]
-name = "seeded_secret"
-required-features = ["server"]
-
-[[test]]
-name = "tenant"
-required-features = ["server"]
-
-[[test]]
-name = "upstream_failing"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["server"]

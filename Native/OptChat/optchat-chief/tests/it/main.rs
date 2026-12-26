@@ -95,6 +95,9 @@ mod ci_landing_skills;
 mod claude_shim;
 #[path = "../cloud_app_tools.rs"]
 mod cloud_app_tools;
+#[allow(clippy::result_large_err)]
+#[path = "../cloud_pair.rs"]
+mod cloud_pair;
 #[path = "../cloud_subagents.rs"]
 mod cloud_subagents;
 #[path = "../cloud_tick_idle.rs"]
@@ -165,6 +168,9 @@ mod loop_guard_hold;
 mod machine_limits;
 #[path = "../mcp.rs"]
 mod mcp;
+#[cfg(unix)]
+#[path = "../mcp_code_runtime.rs"]
+mod mcp_code_runtime;
 #[path = "../memory_edit.rs"]
 mod memory_edit;
 #[path = "../memory_rebuild_dedupe.rs"]
@@ -199,6 +205,9 @@ mod owner_stop;
 mod peer_chiefs;
 #[path = "../persistent_ids.rs"]
 mod persistent_ids;
+#[cfg(unix)]
+#[path = "../person_profile.rs"]
+mod person_profile;
 #[path = "../preset_switch.rs"]
 mod preset_switch;
 #[path = "../reaction_wake.rs"]

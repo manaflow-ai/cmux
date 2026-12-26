@@ -8,7 +8,7 @@ struct FileTransferJob: Sendable {
     let namer: FileNamer
     let resolve: @Sendable (FileConflict) async -> ConflictAnswer
 
-    func run(_ emit: (TransferEvent) -> Void) async throws {
+    @concurrent func run(_ emit: @Sendable (TransferEvent) -> Void) async throws {
         let fm = FileManager.default
         var progress = TransferProgress(itemsDone: 0, itemsTotal: sources.count, bytesDone: 0,
                                         bytesTotal: sources.reduce(0) { $0 + Self.bytes(at: $1) }, current: nil)

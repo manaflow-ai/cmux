@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// The chat menu's Add Files to Project (cx-ncc.67, Claude desktop's project knowledge):
@@ -47,7 +48,7 @@ enum AgentPaneProjectFiles {
         guard !sources.isEmpty else { return AgentPaneReply.failure(code: "copy_failed", message: copyFailedMessage) }
         // The file to name them in first, so a refusal leaves no copies behind. Exclusive create: a
         // file (or link) already there is kept, then checked as it resolves.
-        _ = try? Data().write(to: instructions, options: .withoutOverwriting)
+        _ = await Task.detached(priority: .userInitiated) { try? Data().blockingWrite(to: instructions, options: .withoutOverwriting) }.value
         let url: URL
         switch check(instructions, folder) {
         case .success(let resolved): url = resolved
