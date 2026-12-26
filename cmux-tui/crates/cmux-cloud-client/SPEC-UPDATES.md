@@ -24,6 +24,12 @@ The next full `scripts/update-spec.sh` refresh supersedes these entries.
   merged 2026-11-27; RFD 0144 piece 8). The copy starts at that size, never
   smaller than the source. An older hub refuses the field with 400; the
   run VM then runs here, as any refused fork does.
+- `GET` and `PUT /v1/cloud-environments/project-defaults` and
+  `POST /v1/machines/{id}/chat-secrets`, with the five schemas they add: from
+  `manaflow-ai/cmux-platform` `openapi.json` at
+  `a1c659e7dadadd688f20c200c5aeb0a671d3a6a9`. `cmux-cloud-api` keeps sending
+  the secrets itself: their body is wiped from memory after the send, which a
+  generated request's body is not.
 
 `tests/web_redeem.rs` exercises the generated client's actual HTTP request,
 success response, old-hub refusals and redirects. A merged platform schema is

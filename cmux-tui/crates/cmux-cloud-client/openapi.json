@@ -147,6 +147,88 @@
         ],
         "type": "object"
       },
+      "ChatSecretsRequest": {
+        "additionalProperties": false,
+        "description": "A Cloud chat's secret variables, kept off its machine: each value goes into the vault pinned to its hosts, and the machine's network adds it to requests toward them. The agent gets a placeholder (`cmux-secret://NAME`).",
+        "properties": {
+          "secrets": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "header": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "format": {
+                      "maxLength": 256,
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "format"
+                  ],
+                  "type": "object"
+                },
+                "hosts": {
+                  "items": {
+                    "maxLength": 253,
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "maxLength": 16384,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "type": "object"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "type": "object"
+      },
+      "ChatSecretsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "routes": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "env",
+          "routes"
+        ],
+        "type": "object"
+      },
       "ClientConfig": {
         "additionalProperties": false,
         "properties": {
@@ -452,6 +534,45 @@
           "secrets",
           "network",
           "created_at",
+          "updated_at",
+          "updated_by"
+        ],
+        "type": "object"
+      },
+      "CloudEnvironmentProjectDefault": {
+        "additionalProperties": false,
+        "description": "The environment a chat in `repo` starts on when it picks no environment (Auto). The caller's own default wins over their team's.",
+        "properties": {
+          "environment": {
+            "description": "A cloud environment's id: `env_` and 24 hex digits.",
+            "examples": [
+              "env_0123456789abcdef01234567"
+            ],
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "personal",
+              "team"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "updated_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "repo",
+          "environment",
           "updated_at",
           "updated_by"
         ],
@@ -2545,6 +2666,44 @@
         ],
         "type": "object"
       },
+      "MachineRateLimited": {
+        "additionalProperties": false,
+        "properties": {
+          "_tag": {
+            "enum": [
+              "MachineRateLimited"
+            ],
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryAfterSeconds": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "_tag",
+          "code",
+          "message",
+          "retryAfterSeconds"
+        ],
+        "type": "object"
+      },
       "MachineRef": {
         "additionalProperties": false,
         "properties": {
@@ -3485,6 +3644,46 @@
           "_tag",
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "PutCloudEnvironmentProjectDefault": {
+        "additionalProperties": false,
+        "properties": {
+          "environment": {
+            "anyOf": [
+              {
+                "description": "A cloud environment's id: `env_` and 24 hex digits.",
+                "examples": [
+                  "env_0123456789abcdef01234567"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repo": {
+            "description": "The GitHub repository the environment is for, as `owner/name`.",
+            "examples": [
+              "manaflow-ai/cmux"
+            ],
+            "maxLength": 140,
+            "minLength": 2,
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "personal",
+              "team"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "environment"
         ],
         "type": "object"
       },
@@ -4513,6 +4712,254 @@
           }
         ],
         "summary": "Create a cloud environment",
+        "tags": [
+          "Cloud environments"
+        ]
+      }
+    },
+    "/v1/cloud-environments/project-defaults": {
+      "get": {
+        "description": "The caller's own defaults, then their team's. With `repo`, only that repository's (case-insensitive); the first entry is the one a chat on Auto there starts on.",
+        "operationId": "cloudEnvironments.listProjectDefaults",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "repo",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CloudEnvironmentProjectDefault"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineBadRequestEncoded"
+                }
+              }
+            },
+            "description": "MachineBadRequest: the request or current machine state conflicts with this operation; inspect its code before retrying."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineUnauthorizedEncoded"
+                }
+              }
+            },
+            "description": "MachineUnauthorized: a valid machine API bearer is required; authenticate and retry."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineForbiddenEncoded"
+                }
+              }
+            },
+            "description": "MachineForbidden: the current principal cannot perform this operation; check its permissions. cloud.plan.required: the selected team has no Cloud plan; final, a retry gets the same answer until the team has one. cloud.quota.exceeded: the team is at a plan cap (running or total machines); pause or delete one, then retry with a new client key. cloud.quota.vm_limit (the provider's VM limit for the team, paused machines count; details: limit, team_vms, orphans), cloud.size.locked, cloud.spend_cap.reached, token.spend_cap (a cmux API token at its own spend cap: its creates and resumes are refused; its pause, delete and reads are not), cloud.member_budget.reached, cloud.agent_budget.reached: a cap; final until a machine is deleted, the plan changes or the cap is raised. cloud.intro.week_used: the intro pass has used the machine minutes released so far; retry after details.next_release_at. cloud.intro.used: the intro pass or taste has used all its machine minutes; final until the plan changes. cloud.intro.usage_unknown: the pass's usage cannot be read now, so nothing starts."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineNotFoundEncoded"
+                }
+              }
+            },
+            "description": "MachineNotFound: the machine or enabled API surface is absent; check the identifier and deployment."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineConflictEncoded"
+                }
+              }
+            },
+            "description": "MachineConflict: the requested machine operation conflicts with durable team capacity, an existing reservation or the machine's state (cloud.machine.busy, cloud.machine.not_running, ...); inspect its code and `retryable` before retrying. machine.network_access_needs_proxies: the machine as it was made can't take a network access of none without being cut off; its message says what it lacks, nothing was changed."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineRateLimited"
+                }
+              }
+            },
+            "description": "MachineRateLimited: cloud.rate_limited: the team made too many machines in the last hour, or too many machine changes (creates, deletes, starts, pauses, resizes, snapshots, forks) in the last minute; token.rate_limited: a cmux API token made more than its 600 requests in a minute; retry after Retry-After seconds (also retryAfterSeconds).",
+            "headers": {
+              "retry-after": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineUnavailableEncoded"
+                }
+              }
+            },
+            "description": "MachineUnavailable: the provider or machine service cannot complete this operation; retry with the same client key. The code names the cause (a Cloud or provider code such as cloud.snapshot.failed or mutation.indeterminate); machine.unavailable only when it is unknown, and then `cause` names the underlying failure. A Cloud refusal that says `retryable: false` (cloud.no_snapshot_configured, cloud.provider.image_withdrawn, cloud.provider.refused) is final. cloud.rate_limited is a 429 (MachineRateLimited), never this. machine.restore_not_ready: a snapshot fork's or fork's new machine did not finish starting (its snapshot may have been taken with a full disk); retry with the same client key, which waits on it again. machine.restore_deleted: this client key's new machine failed and was deleted; retry with a new client key. machine.restore_cleanup_pending: such a failed machine's delete was refused for now; retry with the same client key, which deletes it."
+          }
+        },
+        "security": [
+          {
+            "cmuxAccessToken": []
+          }
+        ],
+        "summary": "List the caller's per-repository default environments",
+        "tags": [
+          "Cloud environments"
+        ]
+      },
+      "put": {
+        "description": "Sets the scope's default environment for `repo`; `environment: null` removes it (answering `default: null`). The environment must be one of that scope's (404 cloud_environment.not_found). A removed or deleted environment's default is ignored, so the chat starts on the Default.",
+        "operationId": "cloudEnvironments.putProjectDefault",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutCloudEnvironmentProjectDefault"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "default": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/CloudEnvironmentProjectDefault"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "default"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineBadRequestEncoded"
+                }
+              }
+            },
+            "description": "MachineBadRequest: the request or current machine state conflicts with this operation; inspect its code before retrying."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineUnauthorizedEncoded"
+                }
+              }
+            },
+            "description": "MachineUnauthorized: a valid machine API bearer is required; authenticate and retry."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineForbiddenEncoded"
+                }
+              }
+            },
+            "description": "MachineForbidden: the current principal cannot perform this operation; check its permissions. cloud.plan.required: the selected team has no Cloud plan; final, a retry gets the same answer until the team has one. cloud.quota.exceeded: the team is at a plan cap (running or total machines); pause or delete one, then retry with a new client key. cloud.quota.vm_limit (the provider's VM limit for the team, paused machines count; details: limit, team_vms, orphans), cloud.size.locked, cloud.spend_cap.reached, token.spend_cap (a cmux API token at its own spend cap: its creates and resumes are refused; its pause, delete and reads are not), cloud.member_budget.reached, cloud.agent_budget.reached: a cap; final until a machine is deleted, the plan changes or the cap is raised. cloud.intro.week_used: the intro pass has used the machine minutes released so far; retry after details.next_release_at. cloud.intro.used: the intro pass or taste has used all its machine minutes; final until the plan changes. cloud.intro.usage_unknown: the pass's usage cannot be read now, so nothing starts."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineNotFoundEncoded"
+                }
+              }
+            },
+            "description": "MachineNotFound: the machine or enabled API surface is absent; check the identifier and deployment."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineConflictEncoded"
+                }
+              }
+            },
+            "description": "MachineConflict: the requested machine operation conflicts with durable team capacity, an existing reservation or the machine's state (cloud.machine.busy, cloud.machine.not_running, ...); inspect its code and `retryable` before retrying. machine.network_access_needs_proxies: the machine as it was made can't take a network access of none without being cut off; its message says what it lacks, nothing was changed."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineRateLimited"
+                }
+              }
+            },
+            "description": "MachineRateLimited: cloud.rate_limited: the team made too many machines in the last hour, or too many machine changes (creates, deletes, starts, pauses, resizes, snapshots, forks) in the last minute; token.rate_limited: a cmux API token made more than its 600 requests in a minute; retry after Retry-After seconds (also retryAfterSeconds).",
+            "headers": {
+              "retry-after": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineUnavailableEncoded"
+                }
+              }
+            },
+            "description": "MachineUnavailable: the provider or machine service cannot complete this operation; retry with the same client key. The code names the cause (a Cloud or provider code such as cloud.snapshot.failed or mutation.indeterminate); machine.unavailable only when it is unknown, and then `cause` names the underlying failure. A Cloud refusal that says `retryable: false` (cloud.no_snapshot_configured, cloud.provider.image_withdrawn, cloud.provider.refused) is final. cloud.rate_limited is a 429 (MachineRateLimited), never this. machine.restore_not_ready: a snapshot fork's or fork's new machine did not finish starting (its snapshot may have been taken with a full disk); retry with the same client key, which waits on it again. machine.restore_deleted: this client key's new machine failed and was deleted; retry with a new client key. machine.restore_cleanup_pending: such a failed machine's delete was refused for now; retry with the same client key, which deletes it."
+          }
+        },
+        "security": [
+          {
+            "cmuxAccessToken": []
+          }
+        ],
+        "summary": "Set or remove a repository's default environment",
         "tags": [
           "Cloud environments"
         ]
@@ -9514,6 +9961,131 @@
               }
             },
             "description": "MachineUnavailable: the provider or machine service cannot complete this operation; retry with the same client key."
+          }
+        },
+        "security": [
+          {
+            "cmuxAccessToken": []
+          }
+        ],
+        "tags": [
+          "Machines"
+        ]
+      }
+    },
+    "/v1/machines/{id}/chat-secrets": {
+      "post": {
+        "operationId": "machines.chatSecrets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSecretsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSecretsResponse"
+                }
+              }
+            },
+            "description": "ChatSecretsResponse"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineBadRequestEncoded"
+                }
+              }
+            },
+            "description": "MachineBadRequest: the request or current machine state conflicts with this operation; inspect its code before retrying."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineUnauthorizedEncoded"
+                }
+              }
+            },
+            "description": "MachineUnauthorized: a valid machine API bearer is required; authenticate and retry."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineForbiddenEncoded"
+                }
+              }
+            },
+            "description": "MachineForbidden: the current principal cannot perform this operation; check its permissions. cloud.plan.required: the selected team has no Cloud plan; final, a retry gets the same answer until the team has one. cloud.quota.exceeded: the team is at a plan cap (running or total machines); pause or delete one, then retry with a new client key. cloud.quota.vm_limit (the provider's VM limit for the team, paused machines count; details: limit, team_vms, orphans), cloud.size.locked, cloud.spend_cap.reached, token.spend_cap (a cmux API token at its own spend cap: its creates and resumes are refused; its pause, delete and reads are not), cloud.member_budget.reached, cloud.agent_budget.reached: a cap; final until a machine is deleted, the plan changes or the cap is raised. cloud.intro.week_used: the intro pass has used the machine minutes released so far; retry after details.next_release_at. cloud.intro.used: the intro pass or taste has used all its machine minutes; final until the plan changes. cloud.intro.usage_unknown: the pass's usage cannot be read now, so nothing starts."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineNotFoundEncoded"
+                }
+              }
+            },
+            "description": "MachineNotFound: the machine or enabled API surface is absent; check the identifier and deployment."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineConflictEncoded"
+                }
+              }
+            },
+            "description": "MachineConflict: the requested machine operation conflicts with durable team capacity, an existing reservation or the machine's state (cloud.machine.busy, cloud.machine.not_running, ...); inspect its code and `retryable` before retrying. machine.network_access_needs_proxies: the machine as it was made can't take a network access of none without being cut off; its message says what it lacks, nothing was changed."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineRateLimited"
+                }
+              }
+            },
+            "description": "MachineRateLimited: cloud.rate_limited: the team made too many machines in the last hour, or too many machine changes (creates, deletes, starts, pauses, resizes, snapshots, forks) in the last minute; token.rate_limited: a cmux API token made more than its 600 requests in a minute; retry after Retry-After seconds (also retryAfterSeconds).",
+            "headers": {
+              "retry-after": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineUnavailableEncoded"
+                }
+              }
+            },
+            "description": "MachineUnavailable: the provider or machine service cannot complete this operation; retry with the same client key. The code names the cause (a Cloud or provider code such as cloud.snapshot.failed or mutation.indeterminate); machine.unavailable only when it is unknown, and then `cause` names the underlying failure. A Cloud refusal that says `retryable: false` (cloud.no_snapshot_configured, cloud.provider.image_withdrawn, cloud.provider.refused) is final. cloud.rate_limited is a 429 (MachineRateLimited), never this. machine.restore_not_ready: a snapshot fork's or fork's new machine did not finish starting (its snapshot may have been taken with a full disk); retry with the same client key, which waits on it again. machine.restore_deleted: this client key's new machine failed and was deleted; retry with a new client key. machine.restore_cleanup_pending: such a failed machine's delete was refused for now; retry with the same client key, which deletes it."
           }
         },
         "security": [
