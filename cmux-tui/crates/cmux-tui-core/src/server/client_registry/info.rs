@@ -168,6 +168,9 @@ impl ClientRegistry {
                     // A paired phone's daemon lane, as the Mac's mobile host marks it
                     // (`AcpmuxSocket::for_client`): its agent verbs reach acpmux as the phone.
                     || capability == super::PHONE_LANE_CAPABILITY
+                    // A signed-in browser's channel, as the machine's carrier marks it
+                    // (server/web_carrier.rs): held to the hosted page's commands.
+                    || capability == super::WEB_BROWSER_LANE_CAPABILITY
                     // A phone opens a link a program asks for (server/phone_link.rs).
                     || capability == super::super::phone_link::CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY

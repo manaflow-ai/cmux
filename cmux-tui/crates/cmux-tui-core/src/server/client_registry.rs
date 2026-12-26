@@ -18,6 +18,10 @@ pub(super) use record::ClientRecord;
 /// (`AcpmuxSocket::for_client`, unix only). Sticky, as every capability is. Here, not in the
 /// unix-only `agent_session_link.rs`, because this registry reads it on every platform.
 pub const PHONE_LANE_CAPABILITY: &str = "phone-lane-v1";
+/// Declared by the machine's own carrier (acpmux `hub_carrier_web.rs`) for a signed-in browser's
+/// connection, which is then held to the hosted page's commands (web_carrier.rs). Said back
+/// (`web_lane: true`), so the carrier refuses a daemon that would not hold the browser to them.
+pub const WEB_BROWSER_LANE_CAPABILITY: &str = "web-browser-lane-v1";
 
 use super::ClientIdentityWire;
 use super::EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY;

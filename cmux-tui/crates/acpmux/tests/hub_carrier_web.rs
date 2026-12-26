@@ -99,6 +99,8 @@ impl WebSessionGate for Gate {
 /// How the stand-in session daemon answers the remote mark.
 #[derive(Clone, Copy)]
 enum Daemon {
+    /// From before the browser's command list: it does not say `web_lane` back.
+    Older,
     Marks,
     /// It refuses the command.
     Refuses,
@@ -176,10 +178,14 @@ async fn session_daemon(
         heard.lock().unwrap().push(line.clone());
         let id = serde_json::from_str::<Value>(&line).ok().map(|v| v["id"].clone());
         let answer = match (id, daemon) {
-            (Some(id), Daemon::Marks) => json!({"id": id, "ok": true, "data": {}}).to_string(),
+            (Some(id), Daemon::Marks) => {
+                json!({"id": id, "ok": true, "data": {"web_lane": true}}).to_string()
+            }
+            (Some(id), Daemon::Older) => json!({"id": id, "ok": true, "data": {}}).to_string(),
             (Some(id), Daemon::Refuses) => json!({"id": id, "ok": false}).to_string(),
             (Some(id), Daemon::TreatsAsTheApp) => {
-                json!({"id": id, "ok": true, "data": {"acpmux_socket": null}}).to_string()
+                json!({"id": id, "ok": true, "data": {"web_lane": true, "acpmux_socket": null}})
+                    .to_string()
             }
             (None, _) => format!("tui: {line}"),
         };
@@ -292,6 +298,7 @@ async fn an_allowed_browser_reaches_the_session_as_a_remote_device() {
     heard.retain(|line| !line.contains(NOTICE));
     let mark: Value = serde_json::from_str(&heard[0]).unwrap();
     assert_eq!((&mark["cmd"], &mark["remote"]), (&json!("set-client-info"), &json!(true)));
+    assert_eq!(mark["capabilities"], json!(["web-browser-lane-v1"]));
     assert_eq!(heard[1], "ls", "the browser's bytes came first");
     assert_eq!(*mac.listener.lock().unwrap(), 0, "a browser touched the acpmux listener");
 }
@@ -398,8 +405,8 @@ async fn a_circuit_outlives_a_short_platform_outage_and_not_a_long_one() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_session_that_does_not_take_the_remote_mark_is_refused() {
-    for daemon in [Daemon::Refuses, Daemon::TreatsAsTheApp] {
+async fn a_session_that_does_not_take_the_browsers_mark_is_refused() {
+    for daemon in [Daemon::Refuses, Daemon::Older, Daemon::TreatsAsTheApp] {
         let mac = mac(daemon, quick()).await;
         let (answer, _link) = mac.ask(SESSION).await;
         assert_eq!(answer["reason"], "service.unreachable");

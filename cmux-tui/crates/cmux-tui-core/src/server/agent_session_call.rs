@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(unix)]
+use crate::server::web_carrier::MuxWebCarrierExt;
 
 pub(super) fn call(
     attachment: &Attachment,
@@ -94,6 +96,17 @@ pub(super) fn call(
             }
             if !attachment.has_permission(&permission_id) {
                 return Err(Refusal::UnknownPermission.into());
+            }
+            // A signed-in browser says no and never yes: a yes takes the person at this machine.
+            // acpmux asks for their proof too; this refuses it here, whatever acpmux would say.
+            #[cfg(unix)]
+            if attachment.mux.upgrade().is_none_or(|mux| mux.web_carrier_client(attachment.client))
+                && !attachment.rejects(&permission_id, &option_id)
+            {
+                return Err(Refused {
+                    refusal: Refusal::Refused,
+                    reason: Some("permission.person_required".into()),
+                });
             }
             let mut params =
                 json!({"sessionId": session, "permissionId": permission_id, "optionId": option_id});

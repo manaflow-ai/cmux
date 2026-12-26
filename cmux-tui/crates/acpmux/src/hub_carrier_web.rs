@@ -11,9 +11,10 @@
 //!    circuit are the acpmux listener's.
 //! 4. The session daemon took this connection as a remote device's ([`mark_remote`]) before a byte
 //!    of the browser's reached it, so it has a paired phone's rights there and not the app's:
-//!    private (incognito) workspaces are not shown, and it approves no pairing. That mark cannot be
-//!    undone on the connection. It is not a sandbox: a browser that may type in a terminal may do
-//!    what the person's shell may.
+//!    private (incognito) workspaces are not shown, and it approves no pairing. The same line holds
+//!    it to the hosted page's commands ([`WEB_LANE`], the daemon's `server/web_carrier.rs`): every
+//!    other command is refused. Neither mark can be undone on the connection. It is not a sandbox:
+//!    a browser that may type in a terminal may do what the person's shell may.
 //!
 //! The first circuit of each browser posts a notification here ([`notice`]): a browser is added by a
 //! sign-in alone, so the person at this machine is told when one that is new to it opens it.
@@ -64,6 +65,8 @@ const MARK_WAIT: Duration = Duration::from_secs(10);
 /// The longest answer to it.
 const MARK_REPLY_BYTES: usize = 64 * 1024;
 const MARK_ID: &str = "web-device";
+/// The session daemon's word for a connection held to a browser's own commands.
+const WEB_LANE: &str = "web-browser-lane-v1";
 
 impl HubCarrier {
     /// Let the person's browsers reach this machine's session as `gate` decides.
@@ -172,7 +175,7 @@ impl Incoming {
         let unreachable = |why: String| {
             ServiceRefusal::new(
                 "service.unreachable",
-                format!("this machine's cmux session is not running: {why}"),
+                format!("this machine's cmux session cannot be used: {why}"),
             )
         };
         let mut session = connect_session(&socket).await.map_err(|e| unreachable(e.to_string()))?;
@@ -185,13 +188,15 @@ impl Incoming {
 }
 
 /// Have the session daemon take this connection as a remote device's, before any byte of the
-/// browser's: `set-client-info {remote: true}`, which nothing sent later undoes. The answer is
-/// read a byte at a time, so the daemon's next line is left whole for the browser. A daemon that
-/// refuses it, or answers as it answers the app (naming its `acpmux_socket`, which it tells no
-/// remote device), is an error: the browser would have the app's rights.
+/// browser's, and hold it to a browser's commands: `set-client-info {remote: true, capabilities:
+/// [web-browser-lane-v1]}`, which nothing sent later undoes. The answer is read a byte at a time,
+/// so the daemon's next line is left whole for the browser. A daemon that refuses it, does not say
+/// `web_lane` back (one from before the list), or answers as it answers the app (naming its
+/// `acpmux_socket`, which it tells no remote device), is an error: the browser would have more.
 async fn mark_remote<S: AsyncRead + AsyncWrite + Unpin>(session: &mut S) -> Result<(), String> {
     let line = serde_json::json!({
         "id": MARK_ID, "cmd": "set-client-info", "name": "Browser", "remote": true,
+        "capabilities": [WEB_LANE],
     });
     session.write_all(format!("{line}\n").as_bytes()).await.map_err(|e| e.to_string())?;
     session.flush().await.map_err(|e| e.to_string())?;
@@ -207,6 +212,7 @@ async fn mark_remote<S: AsyncRead + AsyncWrite + Unpin>(session: &mut S) -> Resu
     let field = |name: &str| reply.get(name);
     let taken = field("id").and_then(serde_json::Value::as_str) == Some(MARK_ID)
         && field("ok").and_then(serde_json::Value::as_bool) == Some(true)
+        && field("data").and_then(|data| data.get("web_lane")) == Some(&serde_json::json!(true))
         && field("data").and_then(|data| data.get("acpmux_socket")).is_none();
-    if taken { Ok(()) } else { Err("it does not hold a remote device to its own rights".into()) }
+    if taken { Ok(()) } else { Err("it is older than this cmux and must start again".into()) }
 }

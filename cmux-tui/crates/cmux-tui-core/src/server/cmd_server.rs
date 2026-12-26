@@ -40,6 +40,8 @@ use crate::PaneId;
 use crate::mux::DaemonHandoffRequest;
 #[cfg(unix)]
 use crate::server::phone_carrier::MuxPhoneCarrierExt;
+#[cfg(unix)]
+use crate::server::web_carrier::MuxWebCarrierExt;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
@@ -321,6 +323,12 @@ pub(super) fn set_client_info(
     let phone = false;
     if remote || phone {
         mux.control_clients().mark_remote_device(client);
+    }
+    // Said back to the machine's carrier: this daemon holds the connection to the browser's list
+    // (web_carrier.rs). An older one drops the capability, and the carrier refuses the browser.
+    #[cfg(unix)]
+    if mux.web_carrier_client(client) {
+        reply.insert("web_lane", json!(true));
     }
     // The acpmux this daemon runs the agent verbs on (`AcpmuxSocket::of_client`), or `null` without
     // one, for the mobile host's probe before it marks a phone's Chief lane (only when that is the

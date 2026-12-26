@@ -348,7 +348,7 @@ fn normalize_sessions(raw: Value, machine_id: Option<&str>) -> Value {
             .unwrap_or("unknown").to_owned();
         Some(json!({"id": id, "title": title,
             "machine_id": machine_id.or_else(|| row.get("machineId").and_then(Value::as_str)),
-            "state": state,
+            "state": state, "harness": text("harness"),
             "updated_at": row.get("updatedAt").or_else(|| row.get("updated_at")).cloned().unwrap_or(Value::Null)}))
     }).collect::<Vec<_>>();
     json!({"sessions": sessions, "next_cursor": raw.get("nextCursor").cloned().unwrap_or(Value::Null)})

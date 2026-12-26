@@ -247,6 +247,8 @@ mod phone_carrier;
 mod remote_entry;
 pub mod remote_relay;
 mod remote_terminal_tabs_wire;
+#[cfg(unix)]
+mod web_carrier;
 #[cfg(test)]
 use remote_relay::handle_connection_message;
 mod cmd_attach;

@@ -24,6 +24,10 @@ pub(in crate::server) struct ConnectionFacts {
     /// (phone_carrier.rs), held to hostd's adapter commands on every line.
     #[cfg(unix)]
     pub(in crate::server) phone_carrier: bool,
+    /// A unix connection the machine's own carrier declared a signed-in browser's
+    /// (web_carrier.rs), held to the hosted page's commands on every line.
+    #[cfg(unix)]
+    pub(in crate::server) web_carrier: bool,
     /// The connection's base actor (`ConnectionOrigin::actor`).
     pub(in crate::server) actor: crate::workspace_registry::Actor,
     /// The surfaces the connection is attached to, each with whether it can type into it
@@ -56,6 +60,9 @@ impl ClientFacts {
                         && record.capabilities.contains(
                             super::super::agent_session_attach::CLOUD_MOBILE_CHAT_CAPABILITY,
                         ),
+                    #[cfg(unix)]
+                    web_carrier: matches!(record.transport, ClientTransport::Unix)
+                        && record.capabilities.contains(super::WEB_BROWSER_LANE_CAPABILITY),
                     actor: record.origin.actor(),
                     attached,
                     log_labels: (

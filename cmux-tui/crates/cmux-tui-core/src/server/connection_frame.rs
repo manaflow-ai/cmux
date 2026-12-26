@@ -76,6 +76,12 @@ fn handle_frame(
     if matches!(transport, ClientTransport::Remote) || mux.is_remote_client(client) {
         return remote_relay::handle_frame(mux, client, message, writer);
     }
+    // A signed-in browser's channel reaches only what the hosted page sends (web_carrier.rs):
+    // before every hook, so no line of it states a role, an identity or a grant.
+    #[cfg(unix)]
+    if let Some(keep_open) = web_carrier::refuse_line(mux, client, message, writer) {
+        return keep_open;
+    }
     // The hooks below that ask what the line is share its one JSON parse.
     let line = line_value::LineValue::new(message);
     // A carrier stream's signed role, stamped by the session host before the person's first

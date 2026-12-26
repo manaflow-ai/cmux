@@ -121,6 +121,8 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
             agent_session_attach::agent_session_trust::AGENT_SESSION_TRUST_APP_TAB_CAPABILITY,
         );
         capabilities.push(AGENT_SESSION_FOLDERS_CAPABILITY);
+        capabilities.push(agent_session_attach::AGENT_SESSION_CATALOG_CAPABILITY);
+        capabilities.push(client_registry::WEB_BROWSER_LANE_CAPABILITY);
         capabilities.push(AGENT_SESSION_START_KEYED_REASON_CAPABILITY);
         capabilities.push(AGENT_SESSION_START_VM_KIND_CAPABILITY);
         capabilities.push(agent_session_attach::agent_session_start::CLAUDE_TEAM_ROUTE_CAPABILITY);

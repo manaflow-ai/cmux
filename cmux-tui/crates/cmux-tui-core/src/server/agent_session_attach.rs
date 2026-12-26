@@ -20,6 +20,8 @@ use crate::server::remote_relay::MuxRemoteRelayExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[path = "agent_session_catalog.rs"]
+mod agent_session_catalog;
 #[path = "agent_session_children.rs"]
 pub(super) mod agent_session_children;
 #[path = "agent_session_folders.rs"]
@@ -62,6 +64,7 @@ mod test_hooks;
 use super::{MessageWriter, OutboundStream, Response, SurfaceId, send_response};
 use crate::mux::Mux;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
+pub use agent_session_catalog::AGENT_SESSION_CATALOG_CAPABILITY;
 pub use agent_session_folders::AGENT_SESSION_FOLDERS_CAPABILITY;
 use agent_session_link::{AcpmuxLink, AcpmuxSocket, Inbound, LinkError};
 pub(crate) use agent_session_start::chat_folder_prewarm_on;
@@ -370,8 +373,9 @@ struct Attachment {
     /// `lastSeq` or the first live record seeds it.
     next_stream_seq: AtomicU64,
     ended: AtomicBool,
-    /// Permission ids acpmux announced on this attachment, oldest first.
-    permissions: Mutex<VecDeque<String>>,
+    /// Permission ids acpmux announced on this attachment, oldest first, each with the options
+    /// that say no (`reject_*`).
+    permissions: Mutex<VecDeque<(String, Vec<String>)>>,
     /// Prompt ids waiting for `_acpmux/prompt_accepted`, with their reply slot: the acceptance
     /// (`Ok`), or the `session/prompt` reply itself when that comes first (a refusal).
     prompts: Mutex<HashMap<String, std::sync::mpsc::SyncSender<Result<Value, LinkError>>>>,
@@ -454,24 +458,43 @@ impl Attachment {
         Ok(stream::without_drafts(page))
     }
 
-    fn note_permission(&self, id: &str) {
+    /// `asked`: acpmux's `{permissionId, request: {options}}`.
+    fn note_permission(&self, asked: &Value) {
+        let Some(id) = asked.get("permissionId").and_then(Value::as_str) else { return };
         let mut permissions = self.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        if permissions.iter().any(|known| known == id) {
+        if permissions.iter().any(|(known, _)| known == id) {
             return;
         }
+        let text = |option: &Value, key: &str| {
+            option.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+        };
+        let options = asked.pointer("/request/options").and_then(Value::as_array);
+        let rejects = options
+            .into_iter()
+            .flatten()
+            .filter(|option| matches!(&*text(option, "kind"), "reject_once" | "reject_always"))
+            .map(|option| text(option, "optionId"))
+            .collect();
         if permissions.len() >= MAX_PERMISSIONS {
             permissions.pop_front();
         }
-        permissions.push_back(id.to_string());
+        permissions.push_back((id.to_string(), rejects));
     }
 
     fn has_permission(&self, id: &str) -> bool {
-        self.permissions.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|known| known == id)
+        let permissions = self.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        permissions.iter().any(|(known, _)| known == id)
+    }
+
+    /// Whether `option` says no to request `id`. An option of an unknown kind does not.
+    fn rejects(&self, id: &str, option: &str) -> bool {
+        let permissions = self.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        permissions.iter().any(|(known, no)| known == id && no.iter().any(|one| one == option))
     }
 
     /// An answered request: it cannot be answered again.
     fn forget_permission(&self, id: &str) {
-        self.permissions.lock().unwrap_or_else(|e| e.into_inner()).retain(|known| known != id);
+        self.permissions.lock().unwrap_or_else(|e| e.into_inner()).retain(|(known, _)| known != id);
     }
 
     /// Runs `write` for this attachment: at once for the owner's; for a teammate's, only while
@@ -1015,6 +1038,16 @@ pub(super) fn try_handle(
     }
     if cmd == "agent-session-folders" {
         return Some(folders(mux, client, id, object, writer));
+    }
+    // This machine's agents and models: never a teammate's, guest's or member's link.
+    if cmd == "agent-session-catalog" {
+        if author.is_some() || !mux.agent_carrier_allowed(client) {
+            return Some(refuse(writer, id, Refusal::NotTrusted));
+        }
+        let Some(socket) = AcpmuxSocket::of_client(mux, client) else {
+            return Some(refuse(writer, id, Refusal::Unavailable));
+        };
+        return Some(agent_session_catalog::catalog(mux, id, socket, writer));
     }
     if cmd == "agent-session-login-settings" {
         let Ok(params) = serde_json::from_value::<LoginParams>(Value::Object(object)) else {

@@ -199,9 +199,7 @@ pub(super) fn connect_and_attach(
     }
     for pending in page.pointer("/session/pending").and_then(Value::as_array).into_iter().flatten()
     {
-        if let Some(permission) = pending.get("permissionId").and_then(Value::as_str) {
-            attachment.note_permission(permission);
-        }
+        attachment.note_permission(pending);
     }
     // A teammate's page is the shared chat's: from this check to the reply no rebind lands
     // (AgentSessions::shared), and a rebind while acpmux answered ends it unseen.
@@ -401,9 +399,7 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
             }
         }
         "_acpmux/permission_pending" if same_session => {
-            if let Some(permission) = params.get("permissionId").and_then(Value::as_str) {
-                attachment.note_permission(permission);
-            }
+            attachment.note_permission(&params);
             let event = json!({"event": "agent-session-permission", "surface": attachment.surface, "request": params});
             if attachment.writer.send_stream(&event, &attachment.outbound).is_err() {
                 attachment.end_unsent();
