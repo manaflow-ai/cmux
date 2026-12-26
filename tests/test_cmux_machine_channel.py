@@ -1815,7 +1815,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertIn("every machine", err)
 
     def test_the_customer_ring_holds_on_any_ring_failing_or_too_few_machines(self):
-        self.assert_ok(self.point(self.ring_build(0, 100, published_ago=60)))
+        self.assert_ok(self.point(self.ring_build(0, 100)))
         for inventory, flags, message in (
                 (self.rings(internal=(3, 1)), {}, "1 update-failed"),
                 (self.rings(customer=(0, 2)), {}, "2 update-failed"),
@@ -1938,7 +1938,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
     def test_turning_the_ring_off_lets_the_next_build_reach_every_machine(self):
         """Rollback: with the variables unset the next build signs no rollout field; it replaces a ringed file at
         0% customer, and every machine, ours and customers', reads 100%."""
-        self.assert_ok(self.point(self.ring_build(0, 10, published_ago=60)))
+        self.assert_ok(self.point(self.ring_build(0, 10)))
         self.assert_ok(self.point(self.build(commit="d" * 40, committed_at=COMMITTED_AT + 60, key="2" * 64,
                                              pct=None), run_id="70"))
         value = self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
