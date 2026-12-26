@@ -671,7 +671,7 @@ async fn forward_inner(
         if m == method::MUX_KILL && crate::hub::stop_if_idle::StopCondition::asked(params) {
             return Err(crate::hub::stop_if_idle::remote_refusal(&peer.name));
         }
-        crate::hub::file_uploads::check_transfer_allowed(m)?;
+        crate::hub::managed_transfer::check_allowed(m)?;
         // An upload waits for a link that is reconnecting for as long as its client waits
         // (`hold_upload_for_link`); the client that leaves stops the wait.
         if waits_for_link(m) && !peer.ready() {

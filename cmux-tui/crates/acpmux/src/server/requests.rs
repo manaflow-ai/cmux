@@ -1410,7 +1410,7 @@ async fn dispatch_request_with_identity(
         return reply;
     }
     if conn.origin.web_class() {
-        crate::hub::file_uploads::check_transfer_allowed(m)?;
+        crate::hub::managed_transfer::check_allowed(m)?;
     }
     if matches!(
         m,

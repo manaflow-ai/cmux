@@ -87,7 +87,8 @@ fn a_model_is_particles_by_its_provider_and_not_by_a_name_like_it() {
     ] {
         assert!(is_particle_model(model), "{model}");
     }
-    for model in ["acme/particle-physics", "particles", "claude-opus-5-5", "x/not-particle-ai", ""] {
+    for model in ["acme/particle-physics", "particles", "claude-opus-5-5", "x/not-particle-ai", ""]
+    {
         assert!(!is_particle_model(model), "{model}");
     }
 }

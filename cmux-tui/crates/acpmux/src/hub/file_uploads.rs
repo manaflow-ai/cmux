@@ -1170,25 +1170,6 @@ pub(crate) async fn forward_put(
     result
 }
 
-/// Refuses upload or file read `m` between this computer and another one while an administrator
-/// forces `DisableFileTransfer`. Only what starts one is refused: a started upload may still be
-/// cancelled, and a file that is open is read to its end.
-pub(crate) fn check_transfer_allowed(m: &str) -> Result<(), RpcError> {
-    let starts = matches!(
-        m,
-        crate::rpc::method::MUX_FILE_PUT
-            | crate::rpc::method::MUX_FILE_PUT_BEGIN
-            | crate::rpc::method::MUX_FILE_PUT_CHUNK
-            | crate::rpc::method::MUX_FILE_PUT_DATA
-            | crate::rpc::method::MUX_MEDIA_OPEN
-    );
-    if !starts || !cmux_config::managed::locked("DisableFileTransfer") {
-        return Ok(());
-    }
-    Err(RpcError::invalid_params("file transfer is turned off by your organization")
-        .with_data(json!({"reason": "policy.fileTransfer"})))
-}
-
 /// The refusal for a peer that does not take `_acpmux/file_put`: the app answers that the chat
 /// takes no uploads.
 pub fn peer_unsupported(peer: &crate::peer::Peer) -> RpcError {

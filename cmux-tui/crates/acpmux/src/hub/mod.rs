@@ -138,6 +138,7 @@ pub(crate) mod evict;
 mod exit_reason;
 mod fallback_start;
 pub(crate) mod file_uploads;
+pub(crate) mod managed_transfer;
 #[cfg(test)]
 mod first_work_tests;
 mod fork;
