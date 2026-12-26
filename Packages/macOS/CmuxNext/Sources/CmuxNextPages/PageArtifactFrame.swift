@@ -157,6 +157,8 @@ public nonisolated struct PageArtifactFrame {
         }, true);
       }
       var lastHeight = -1;
+      var lastWidth = -1;
+      var lastViewportWidth = -1;
       var sizeRaf = 0;
       function size() {
         try {
@@ -164,24 +166,36 @@ public nonisolated struct PageArtifactFrame {
           if (!docEl) return;
           var body = document.body;
           var height = docEl.scrollHeight;
+          var right = 0;
           if (body) {
             var cs = getComputedStyle(body);
             var mb = parseFloat(cs.marginBottom) || 0;
             var pb = parseFloat(cs.paddingBottom) || 0;
             var sy = window.scrollY || 0;
+            var sx = window.scrollX || 0;
             var bottom = 0;
             for (var i = 0; i < body.children.length; i++) {
               var r = body.children[i].getBoundingClientRect();
               if (r.height > 0 && r.bottom + sy > bottom) bottom = r.bottom + sy;
+              if (r.width > 0 && r.right + sx > right) right = r.right + sx;
             }
             if (bottom > 0) {
               height = Math.max(bottom + pb + mb, body.scrollHeight > docEl.clientHeight ? Math.max(docEl.scrollHeight, body.scrollHeight) : 0);
             }
           }
           var next = Math.ceil(height);
-          if (next !== lastHeight) {
+          var vw = Math.ceil(docEl.clientWidth || 0);
+          var sw = Math.ceil(Math.max(docEl.scrollWidth || 0, body ? body.scrollWidth || 0 : 0, right));
+          if (next !== lastHeight || (sw > 0 && (sw !== lastWidth || vw !== lastViewportWidth))) {
             lastHeight = next;
-            post({type:"cmux-render-size",height:next},"*");
+            var msg = { type: "cmux-render-size", height: next };
+            if (sw > 0) {
+              lastWidth = sw;
+              lastViewportWidth = vw;
+              msg.width = sw;
+              if (vw > 0) msg.viewportWidth = vw;
+            }
+            post(msg, "*");
           }
         } catch (e) {}
       }

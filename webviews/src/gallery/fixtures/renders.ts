@@ -56,3 +56,27 @@ export function pricingCard(plan: string, price: string, accent: string, rows = 
     `<div class="c"><h2>${plan}</h2><div class="p">${price}</div><ul>${features}</ul><button>Choose ${plan}</button></div>`
   );
 }
+
+/** A wide 3-column comparison page (min-width 1020px) that overflows a narrow inline chat column. */
+export function wideComparison(): string {
+  const cols = [
+    ["Variant A", "Crisp Spring", "180 ms settle, zero layout shift, Send morph"],
+    ["Variant B", "Pill-to-Card Morph", "52 px single-line pill expanding into multi-line card"],
+    ["Variant C", "Hero-to-Dock Glide", "Shared-element New Tab to docked chat transition"],
+  ];
+  const cards = cols
+    .map(
+      ([badge, title, desc]) =>
+        `<article class="card"><div class="b">${badge}</div><h3>${title}</h3><p>${desc}</p>` +
+        `<div class="mock">Where should we begin?</div><div class="bar"><span>Opus · Medium</span><button>Try</button></div></article>`,
+    )
+    .join("");
+  return (
+    `<style>body{padding:16px}.grid{display:grid;grid-template-columns:repeat(3,320px);gap:16px;min-width:1008px}` +
+    `.card{border:1px solid var(--cmux-border);border-radius:12px;padding:16px;background:var(--cmux-card)}` +
+    `.b{font-size:11px;font-weight:600;color:var(--cmux-accent);margin-bottom:4px}h3{margin:0 0 6px}` +
+    `.mock{margin:12px 0;padding:12px;border-radius:10px;border:1px solid var(--cmux-border);color:var(--cmux-muted)}` +
+    `.bar{display:flex;justify-content:space-between;align-items:center}</style>` +
+    `<div class="grid">${cards}</div>`
+  );
+}

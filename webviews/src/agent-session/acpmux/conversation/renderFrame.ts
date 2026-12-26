@@ -4,6 +4,7 @@ import { renderFrameCSS } from "./renderBase";
 import { RENDER_FRAME_MIN_HEIGHT } from "./renderCall";
 
 const EXPANDED_MAX_HEIGHT = 4000;
+const EXPANDED_MAX_WIDTH = 4000;
 const RENDER_FRAME_REPORTED_MIN_HEIGHT = 40;
 
 export type RenderActionPayload =
@@ -103,6 +104,8 @@ export function useRenderFrame(
 ) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [reportedHeight, setHeight] = useState<number>();
+  const [reportedWidth, setWidth] = useState<number>();
+  const [reportedViewportWidth, setViewportWidth] = useState<number>();
   const onActionRef = useRef(options?.onAction);
   onActionRef.current = options?.onAction;
   const actionsEnabled = Boolean(options?.onAction);
@@ -146,6 +149,18 @@ export function useRenderFrame(
           Math.max(RENDER_FRAME_REPORTED_MIN_HEIGHT, Math.ceil(message.height)),
         );
         setHeight((prev) => (prev === clamped ? prev : clamped));
+        if (typeof message.width === "number" && Number.isFinite(message.width) && message.width > 0) {
+          const clampedWidth = Math.min(EXPANDED_MAX_WIDTH, Math.ceil(message.width));
+          setWidth((prev) => (prev === clampedWidth ? prev : clampedWidth));
+        }
+        if (
+          typeof message.viewportWidth === "number" &&
+          Number.isFinite(message.viewportWidth) &&
+          message.viewportWidth > 0
+        ) {
+          const clampedViewport = Math.min(EXPANDED_MAX_WIDTH, Math.ceil(message.viewportWidth));
+          setViewportWidth((prev) => (prev === clampedViewport ? prev : clampedViewport));
+        }
       } else if (message.type === "cmux-render-action") {
         const handler = onActionRef.current;
         if (!handler || !actionToken || message.token !== actionToken || actionPending.current) return;
@@ -163,5 +178,11 @@ export function useRenderFrame(
     addEventListener("message", onMessage);
     return () => removeEventListener("message", onMessage);
   }, [html, actionsEnabled, measureHeight]);
-  return { frame, height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT, reported: reportedHeight !== undefined };
+  return {
+    frame,
+    height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT,
+    width: reportedWidth,
+    viewportWidth: reportedViewportWidth,
+    reported: reportedHeight !== undefined,
+  };
 }
