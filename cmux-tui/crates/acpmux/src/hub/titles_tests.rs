@@ -442,6 +442,8 @@ fn claude_chat_with_refused_haiku(dir: &std::path::Path, model: &str) -> (Arc<Hu
     let hub = Hub::new(cfg, store);
     hub.begin_startup(false);
     let session = hub.resolve(&id).unwrap();
+    // Startup is done: a completion waits for it (`wait_startup`).
+    hub.startup_ready.send_replace(true);
     (hub, session)
 }
 
@@ -453,6 +455,14 @@ async fn a_title_model_its_provider_refuses_falls_back_to_the_chats_model() {
     std::fs::create_dir_all(&dir).unwrap();
     let (hub, session) = claude_chat_with_refused_haiku(&dir, "claude-opus-5-5");
     let ask = request("can we check on the pr that i made regarding ollama harness?", "", true);
+    let direct = hub
+        .complete(
+            crate::server::Origin::Local,
+            &json!({"prompt": "probe", "harness": "claude", "model": "claude-opus-5-5"}),
+        )
+        .await;
+    assert!(direct.is_ok(), "the fake Claude Code does not answer a completion: {direct:?}");
+    let _ = std::fs::remove_file(dir.join("asked"));
     let started = std::time::Instant::now();
     let (title, attempt) = hub.generate_title(&session, "claude", &ask).await;
     assert_eq!(title.as_deref(), Some("Ollama Harness PR Check"));
