@@ -99,6 +99,18 @@ import Testing
         #expect(ClassicCloudMachineInspection.ports(in: table) == [3000, 5173, 5432])
     }
 
+    /// The container runtime picks a new port each boot, so its owner hides it and never its number.
+    @Test func theContainerRuntimesPortIsNotAPersonsPort() {
+        let table = """
+        LISTEN 0 4096 127.0.0.1:37071 0.0.0.0:* users:(("containerd",pid=1353,fd=14))
+        tcp 0 0 127.0.0.1:37072 0.0.0.0:* LISTEN 1353/dockerd
+        LISTEN 0 511 *:3000 *:* users:(("node",pid=20,fd=9),("containerd",pid=1353,fd=14))
+        LISTEN 0 511 *:4000 *:* users:(("python3",pid=21,fd=3))
+        LISTEN 0 511 *:5000 *:*
+        """
+        #expect(ClassicCloudMachineInspection.ports(in: table) == [3000, 4000, 5000])
+    }
+
     @Test func pinnedMachinesComeFirstAndMovesStayAmongTheirKind() {
         var order = ClassicCloudMachineOrder()
         #expect(order.sorted(["a", "b", "c"]) == ["a", "b", "c"])

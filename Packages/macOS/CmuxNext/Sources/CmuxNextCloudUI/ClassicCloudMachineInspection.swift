@@ -84,16 +84,29 @@ public final class ClassicCloudMachineInspection {
     nonisolated static let internalPorts: Set<Int> = Set([22, 1337, 7777, 8080] + Array(5901...5916) + Array(6901...6916))
     nonisolated static let desktopPort = 6901
 
-    /// The ports of an `ss -H -ltn` table a forward reaches: those bound to every address or to 127.0.0.1, ascending.
+    /// The ports of an `ss -H -ltnp` table a forward reaches: those bound to every address or to 127.0.0.1, ascending. The
+    /// container runtime's own port, a new number each boot, is known by its owner; a port with no named owner is listed.
     nonisolated static func ports(in table: String) -> [Int] {
         var found = Set<Int>()
         for line in table.split(whereSeparator: \.isNewline) {
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard fields.contains("LISTEN"), let local = fields.first(where: { $0.contains(":") }), let colon = local.lastIndex(of: ":"),
-                  let port = Int(local[local.index(after: colon)...]), !internalPorts.contains(port) else { continue }
+                  let port = Int(local[local.index(after: colon)...]), !internalPorts.contains(port),
+                  !isContainerRuntime(line) else { continue }
             let address = local[..<colon].trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: "%").first.map(String.init) ?? ""
             if ["0.0.0.0", "*", "::", "::ffff:0.0.0.0", "127.0.0.1", "::ffff:127.0.0.1", "::1", "localhost"].contains(address) { found.insert(port) }
         }
         return found.sorted()
+    }
+
+    /// Whether only containerd or dockerd holds `line`'s socket: `users:(("containerd",pid=1,fd=2))`, or netstat's `1/containerd`.
+    private nonisolated static func isContainerRuntime(_ line: Substring) -> Bool {
+        var owners: [Substring] = []
+        if let users = line.range(of: "users:((") {
+            owners = line[users.upperBound...].split(separator: "(").compactMap { $0.split(separator: "\"").first }
+        } else if let last = line.split(whereSeparator: \.isWhitespace).last, let slash = last.firstIndex(of: "/"), Int(last[..<slash]) != nil {
+            owners = [last[last.index(after: slash)...]]
+        }
+        return !owners.isEmpty && owners.allSatisfy { ["containerd", "dockerd"].contains($0) }
     }
 }
