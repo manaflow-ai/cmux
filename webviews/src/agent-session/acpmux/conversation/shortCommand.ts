@@ -2,16 +2,47 @@
 // task's end, BackgroundTaskNote.tsx): the step that does the work, without the setup before it.
 // `export PATH="…"; B=~/x; cd repo && cmux browser open …` reads "cmux browser open …" (Leo
 // 2026-10-20: "a short human label, not the raw command").
-import { isAssignmentOnly, mainStep, withoutAssignments, withoutHeredocMarkers } from "./shellSteps";
+import { baseName, isAssignmentOnly, mainStep, withoutAssignments, withoutHeredocMarkers } from "./shellSteps";
 import { sliceWhole } from "../../../ui/wholeChars";
+
+const WS_COLLAPSE_RE = /\s+/g;
+
+function needsWhitespaceCollapse(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 32) {
+      if (text.charCodeAt(i + 1) === 32) return true;
+    } else if ((code >= 9 && code <= 13) || code >= 128) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// A program named by its path reads as its name: `/opt/x/bin/cmux` is `cmux`.
 function programName(step: string): string {
-  const match = /^(?:"([^"]+)"|'([^']+)'|(\S+))(.*)$/s.exec(step);
-  if (!match) return step;
-  const program = match[1] ?? match[2] ?? match[3] ?? "";
-  const name = program.includes("/") ? (program.split("/").filter(Boolean).pop() ?? program) : program;
-  return `${name}${match[4] ?? ""}`;
+  if (step.length === 0) return step;
+  const first = step.charCodeAt(0);
+  if (first === 34 /* " */ || first === 39 /* ' */) {
+    const close = step.indexOf(step[0]!, 1);
+    if (close > 1) {
+      const program = step.slice(1, close);
+      const name = program.indexOf("/") >= 0 ? baseName(program) : program;
+      return `${name}${step.slice(close + 1)}`;
+    }
+  }
+  if (first <= 32 && (first === 32 || (first >= 9 && first <= 13))) return step;
+  let end = 0;
+  let slash = -1;
+  while (end < step.length) {
+    const code = step.charCodeAt(end);
+    if (code === 32 || (code >= 9 && code <= 13)) break;
+    if (code >= 128 && /\s/.test(step[end]!)) break;
+    if (code === 47 /* / */) slash = end;
+    end += 1;
+  }
+  if (slash < 0) return step;
+  return `${baseName(step.slice(0, end))}${step.slice(end)}`;
 }
 
 /// `command` in at most `max` characters: its first step that is not setup, its program by name,
@@ -24,7 +55,8 @@ export function shortCommand(command: string, max = 60): string {
   if (!step) return "";
   // A step that is only assignments reads whole: its first word is no program to shorten.
   const bare = withoutHeredocMarkers(withoutAssignments(step));
-  let text = (isAssignmentOnly(bare) ? bare : programName(bare)).replace(/\s+/g, " ");
+  const raw = isAssignmentOnly(bare) ? bare : programName(bare);
+  let text = needsWhitespaceCollapse(raw) ? raw.replace(WS_COLLAPSE_RE, " ") : raw;
   if (text.length > max) text = `${sliceWhole(text, max - 1).trimEnd()}…`;
   else if (more) text = `${text} …`;
   return text;
