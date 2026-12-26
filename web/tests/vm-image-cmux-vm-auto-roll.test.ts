@@ -11,6 +11,7 @@ import {
   MAX_BYTES,
   MAX_ROLLS_BEHIND,
   ROLLBACK_DEPLOYS,
+  UNREACHED_DEPLOYS,
   approve,
   bakedCmuxTui,
   binarySkew,
@@ -530,6 +531,32 @@ describe("auto-roll settle", () => {
     expect(settle(roll({ deploy: "cancelled", product: "", bootImage: "", workerDeployRan: false })).outcome).toBe("rollback");
   });
 
+  test("a deploy stopped by the host's address or the serving-commit check never counts towards the image's three", () => {
+    // Run 51887791334, 2026-12-26: GitHub stayed unread for the check, and three of those would have taken a good image out.
+    const stops: Partial<SettleInput>[] = [
+      { deploy: "failure", product: "", bootImage: "", workerDeployRan: false, unreached: true },
+      { deploy: "success", product: "", bootImage: "", smokeRan: false, unreached: true },
+    ];
+    for (const stop of stops)
+      for (const attempt of [1, ROLLBACK_DEPLOYS]) {
+        for (let unreachedBefore = 0; unreachedBefore < UNREACHED_DEPLOYS - 1; unreachedBefore++) {
+          const next = { outcome: "retry", nextAttempt: attempt, nextUnreached: unreachedBefore + 1 };
+          expect(settle(roll({ ...stop, attempt, unreachedBefore }))).toMatchObject(next);
+          expect(settle(back({ ...stop, attempt, unreachedBefore }))).toMatchObject(next);
+        }
+        // Bounded: it ends red, and a roll's image stays in the lists.
+        expect(settle(roll({ ...stop, attempt, unreachedBefore: UNREACHED_DEPLOYS - 1 })).outcome).toBe("unreached");
+        expect(settle(back({ ...stop, attempt, unreachedBefore: UNREACHED_DEPLOYS - 1 })).outcome).toBe("rollback_failed");
+      }
+    // An image already gone needs nothing, and the count survives a retry for another reason.
+    expect(settle(roll({ ...stops[0], tipHas: false })).outcome).toBe("superseded");
+    expect(settle(roll({ deploy: "skipped", product: "", bootImage: "", unreachedBefore: 4 }))).toMatchObject({ outcome: "retry", nextAttempt: 2, nextUnreached: 4 });
+    // What did run is judged as ever, whatever the flag says.
+    expect(settle(roll({ deploy: "failure", product: "", bootImage: "", workerDeployRan: true, unreached: true })).outcome).toBe("rollback");
+    expect(settle(roll({ deploy: "cancelled", product: "", bootImage: "", workerDeployRan: false, unreached: true })).outcome).toBe("rollback");
+    expect(settle(roll({ product: "failure", bootImage: "", unreached: true })).outcome).toBe("rollback");
+  });
+
   test("a deployed roll whose smoke job never ran a step (lost runner) is deployed and smoked again, within the bound", () => {
     // 99de33e5-45840828684-1, 2026-11-26: deploy-production green, smoke-production's runner lost the server in setup.
     for (let attempt = 1; attempt < ROLLBACK_DEPLOYS; attempt++)
@@ -635,7 +662,7 @@ describe("auto-roll workflows", () => {
   test("settle runs after a roll commit, a rollback commit and a rollback's retried deploy", () => {
     expect(settleJob.if).toContain("startsWith(github.event.head_commit.message, 'cmux-vm: image roll')");
     expect(settleJob.if).toContain("inputs.action == 'deploy-production' && inputs.image_rollback != ''");
-    for (const input of ["image_rollback", "image_roll_run", "image_rollback_attempt"]) expect(vm.on.workflow_dispatch.inputs).toHaveProperty(input);
+    for (const input of ["image_rollback", "image_roll_run", "image_rollback_attempt", "image_roll_unreached"]) expect(vm.on.workflow_dispatch.inputs).toHaveProperty(input);
   });
 
   test("settle takes its outcome from auto-roll.ts settle, with no cancelled shortcut", () => {
@@ -650,6 +677,15 @@ describe("auto-roll workflows", () => {
     expect(retry.if).toBe("steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'retry'");
     expect(retry.run).toContain("-f action=deploy-production");
     expect(retry.run).toContain('-f image_rollback_attempt="$NEXT"');
+    expect(retry.run).toContain('-f image_roll_unreached="${UNREACHED:-0}"');
+    // Both jobs say when the address or the serving-commit check stopped them, and the settle reads it.
+    const outputOf = (job: string) => (vm.jobs[job]! as unknown as { outputs: Record<string, string> }).outputs["unreached"];
+    expect(outputOf("deploy-production")).toBe("${{ (steps.pin.outcome == 'failure' || steps.serving.outcome == 'failure') && 'true' || '' }}");
+    expect(outputOf("smoke-production")).toBe("${{ steps.pin.outcome == 'failure' && 'true' || '' }}");
+    const idOf = (job: string, name: string) => (vm.jobs[job]!.steps as { name?: string; id?: string }[]).find((s) => s.name === name)?.id;
+    expect(idOf("deploy-production", "Stop if production serves a newer commit")).toBe("serving");
+    expect(idOf("deploy-production", "Pin the smoke host's address")).toBe("pin");
+    expect(idOf("smoke-production", "Pin the smoke host's address")).toBe("pin");
     expect(retry.run).toContain('-f image_roll_redeploy="$redeploy"');
     expect(read).toContain('if [ "$IN_REDEPLOY" = true ]; then kind=roll; fi');
     expect(settleJob.permissions).toMatchObject({ actions: "write" });
