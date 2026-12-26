@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51875847384",
+  "recorded_at": "2026-12-26T01:24:58Z",
+  "reason": "cmux-tui 680a4742e995 changes the image's cmux-tui (pinned c2b2b8b573b4)",
+  "dry_run": false,
+  "cmux_tui": "680a4742e995186498ae7011cdea2061866d1168",
+  "fixes": [
+    {
+      "sha": "680a4742e995186498ae7011cdea2061866d1168",
+      "mergedAt": "2026-12-26T00:45:56Z",
+      "subject": "perf(cmux-conductor-import): batch per-repo git branch/commit/worktree queries, O(R+W) inspect/plan, single-pass ledger/catalog, and zero-alloc scanners (#89376)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T01:24:58Z",
+    "snapshot_id": "sh-23be5e285be0476e806efbc53a06da2b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51875847384): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5e502ae3550f4c9d5475ae2eaf76b21756a8b5a7",
+    "image": "cloud-native-auto-680a4742-51875847384-1",
+    "revision": "ci-51875847384-1",
+    "at": "2026-12-26T01:24:58Z"
+  },
+  "rolled_back": false
+}
