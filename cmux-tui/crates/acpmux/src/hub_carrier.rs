@@ -831,6 +831,8 @@ pub struct HubCarrier {
     session: RwLock<Option<Arc<dyn SessionGate>>>,
     /// Whether a browser may reach that session daemon; none refuses every browser.
     web_session: RwLock<Option<(Arc<dyn web::WebSessionGate>, web::WebTimings)>>,
+    /// The circuits each of the person's browsers holds now, by its key.
+    browser_circuits: Arc<Mutex<HashMap<[u8; 32], usize>>>,
     /// Whether a circuit may reach this machine's consent service; none refuses it.
     consent: RwLock<Option<Arc<dyn crate::consent_grant_service::ConsentGate>>>,
     /// Who may have this machine run calls for them; None refuses every such circuit.
@@ -903,6 +905,7 @@ impl HubCarrier {
             cmux_tui: RwLock::new(None),
             session: RwLock::new(None),
             web_session: RwLock::new(None),
+            browser_circuits: Arc::default(),
             consent: RwLock::new(None),
             machine_call: RwLock::new(None),
             transfer: RwLock::new(None),

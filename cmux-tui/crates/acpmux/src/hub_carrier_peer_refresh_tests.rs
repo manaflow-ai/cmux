@@ -52,7 +52,7 @@ fn carrier_with(first: &[[u8; 32]], web: &[[u8; 32]]) -> (Arc<HubCarrier>, Arc<P
     let peers = Mutex::new(first.iter().map(b64).collect());
     let source = Arc::new(Peers { peers, web_peers, asks: AtomicU64::new(0) });
     let carrier = HubCarrier::new(source.clone(), [7u8; 32], Timings::default());
-    set_allowed(&carrier.allowed, &source.answer());
+    set_allowed(&carrier.allowed, &source.answer(), Instant::now());
     (carrier, source)
 }
 
@@ -133,4 +133,19 @@ async fn a_browser_is_let_in_by_an_answer_asked_for_it() {
         assert_eq!(proves(&carrier, NetworkPeer::Relay, browser).await, Some(Dialer::Browser));
         assert_eq!(source.asks.load(Ordering::SeqCst), asks, "an old answer let a browser in");
     }
+}
+
+/// An answer that was asked for earlier and comes later does not bring a revoked browser back.
+#[tokio::test]
+async fn a_late_answer_does_not_replace_a_newer_one() {
+    let browser = [2u8; 32];
+    let (carrier, source) = carrier_with(&[], &[browser]);
+    let (early, late) = (source.answer(), Instant::now());
+    let none: CarrierAnswer = serde_json::from_value(serde_json::json!({
+        "relay": "relay+do://relay.example", "slot": "s", "ticket": "t", "peers": [],
+    }))
+    .unwrap();
+    set_allowed(&carrier.allowed, &none, late + Duration::from_millis(5));
+    set_allowed(&carrier.allowed, &early, late);
+    assert_eq!(carrier.listed(&browser), None);
 }

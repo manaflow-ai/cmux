@@ -2,18 +2,18 @@
 //! person enrolled reaches this machine's cmux session, and nothing else here.
 //!
 //! What lets one in, each on its own:
-//! 1. The platform's Register answer names its key in `web_peers`, apart from the machines in
-//!    `peers`; the Noise handshake proves the key. Over the relay only, never a direct path.
+//! 1. The platform's Register answer, asked for after the circuit came, names its key in
+//!    `web_peers`, apart from the machines in `peers`; the Noise handshake proves the key. Over the
+//!    relay only, never a direct path. No answer, no browser. At most [`MAX_CIRCUITS`] at a time.
 //! 2. The person allowed browsers on this machine ([`WebSessionGate`], `web_session_service.rs`),
 //!    off by default.
 //! 3. Its first record names [`CircuitService::CmuxTuiSession`]. Every other first record is
 //!    refused: a kept circuit, any other service, and bytes that name none, which on a machine's
 //!    circuit are the acpmux listener's.
 //! 4. The session daemon took this connection as a remote device's ([`mark_remote`]) before a byte
-//!    of the browser's reached it, so it has a paired phone's rights there and not the app's:
-//!    private (incognito) workspaces are not shown, and it approves no pairing. That mark cannot be
-//!    undone on the connection. It is not a sandbox: a browser that may type in a terminal may do
-//!    what the person's shell may.
+//!    of the browser's reached it: private (incognito) workspaces are not shown, and it approves no
+//!    pairing. That mark cannot be undone on the connection. It takes no other right away: to the
+//!    rest of the daemon the connection is a local one, as the app's and the CLI's are.
 //!
 //! What ends a live circuit ([`HubCarrier::browser_ended`]): the consent turned off or the account
 //! left (within [`WebTimings::gate_check`]); the key gone from `web_peers`, asked again every
@@ -55,6 +55,8 @@ impl Default for WebTimings {
 /// How long the session daemon has to take the remote mark.
 // timeout: the daemon answers a local line at once; one that does not is refused rather than let an unmarked connection through.
 const MARK_WAIT: Duration = Duration::from_secs(10);
+/// The most circuits one browser holds at once: a page keeps one, and a few tabs of it are open.
+const MAX_CIRCUITS: usize = 8;
 /// The longest answer to it.
 const MARK_REPLY_BYTES: usize = 64 * 1024;
 const MARK_ID: &str = "web-device";
@@ -87,8 +89,8 @@ impl HubCarrier {
                 if self.listed(key) != Some(peers::Dialer::Browser) {
                     return "the platform lists this browser no more";
                 }
-                let answered = self.allowed.read().unwrap_or_else(|e| e.into_inner()).answered;
-                let age = answered.map_or(Duration::MAX, |at| at.elapsed());
+                let answer = self.allowed.read().unwrap_or_else(|e| e.into_inner()).asked;
+                let age = answer.map_or(Duration::MAX, |at| at.elapsed());
                 if age >= timings.lapse {
                     return "the platform has not answered for this machine";
                 }
@@ -105,10 +107,44 @@ impl HubCarrier {
     }
 }
 
+/// One circuit of a browser, counted until it drops.
+struct Held {
+    circuits: Arc<Mutex<HashMap<[u8; 32], usize>>>,
+    key: [u8; 32],
+}
+
+impl Held {
+    /// `None` when the browser `key` holds [`MAX_CIRCUITS`] already.
+    fn take(carrier: &HubCarrier, key: [u8; 32]) -> Option<Self> {
+        let circuits = carrier.browser_circuits.clone();
+        let mut held = circuits.lock().unwrap_or_else(|e| e.into_inner());
+        let count = held.entry(key).or_default();
+        if *count >= MAX_CIRCUITS {
+            return None;
+        }
+        *count += 1;
+        drop(held);
+        Some(Self { circuits, key })
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut held = self.circuits.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = held.get_mut(&self.key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                held.remove(&self.key);
+            }
+        }
+    }
+}
+
 impl Incoming {
     /// Serve a circuit whose handshake proved the browser `key`.
     pub(super) async fn serve_browser(&self, link: Box<dyn FrameLink>, key: [u8; 32]) {
         let id = public_key_fingerprint(&key);
+        let held = Held::take(&self.carrier, key);
         // timeout: a browser names its service at once; one that names none holds no circuit.
         let first = tokio::time::timeout(self.carrier.timings.handshake, link.receive()).await;
         let Ok(Ok(Some(first))) = first else {
@@ -116,11 +152,22 @@ impl Incoming {
             return;
         };
         let admitted = match named_service(&first) {
+            _ if held.is_none() => Err(ServiceRefusal::new(
+                "service.busy",
+                "this browser has too many connections to this machine",
+            )),
             Some(Ok(CircuitService::CmuxTuiSession)) => self.admit_browser().await,
             _ => Err(ServiceRefusal::new(
                 "service.unknown",
                 "a browser reaches this machine's cmux session only",
             )),
+        };
+        // The browser may have been revoked while the session daemon answered.
+        let admitted = match admitted {
+            Ok(_) if self.carrier.listed(&key) != Some(peers::Dialer::Browser) => Err(
+                ServiceRefusal::new("service.revoked", "the platform lists this browser no more"),
+            ),
+            admitted => admitted,
         };
         let (session, gate, timings) = match admitted {
             Ok(admitted) => admitted,
