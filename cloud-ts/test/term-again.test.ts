@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import type { FromControl, FromMachine, Principal, TermSeq, ToControl, ToMachine } from "@cloud-ts/protocol";
 import { Ring } from "../apps/machine/src/ext/term.ts";
 import { Control, type Subscriber } from "../server/control/src/control.ts";
@@ -18,10 +18,14 @@ const settled = async () => {
 const KEEP = 2 << 20;
 const ANN: Principal = { kind: "user", userId: "u_ann", teamId: "t_1", role: "member" };
 let control: Control | undefined;
+const said = spyOn(console, "log");
+const backs = () => said.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("terminal client back"));
 afterEach(() => {
+  said.mockClear();
   control?.shutdown();
   control = undefined;
 });
+afterAll(() => said.mockRestore());
 
 async function world(o: { seqs?: boolean } = {}) {
   const woken: string[] = [];
@@ -185,6 +189,29 @@ test("output on its way while the machine is asked is neither lost nor shown twi
   await arrive();
   w.print("e");
   expect(w.screen()).toBe("abcde");
+});
+
+test("the log says how much a client lacked and whether it has it now, and never what", async () => {
+  const { w, a } = await running();
+  a.dies();
+  w.print("secret");
+  await w.connect().open({ wake: false });
+  expect(w.screen()).toBe("asecret");
+  expect(backs()).toEqual(["terminal client back: 6 bytes behind, 6 lost in its dead connection, all sent again"]);
+  // Nothing missing: no line.
+  await w.connect().open({ wake: false });
+  expect(backs()).toHaveLength(1);
+  w.print("x".repeat(KEEP + 1));
+  await w.connect().open({ wake: false });
+  expect(backs()).toHaveLength(1);
+});
+
+test("the log says so when more is missing than the machine keeps", async () => {
+  const { w, a } = await running();
+  a.dies();
+  w.print("x".repeat(KEEP + 1));
+  await w.connect().open({ wake: false });
+  expect(backs()).toEqual([`terminal client back: ${KEEP + 1} bytes behind, ${KEEP + 1} lost in its dead connection, not all sent again`]);
 });
 
 test("nothing missing: nothing is shown", async () => {
