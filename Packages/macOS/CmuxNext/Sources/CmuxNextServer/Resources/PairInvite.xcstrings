@@ -132,6 +132,399 @@
         }
       }
     },
+    "pairInvite.reuse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already paired? Keep using that pairing. To replace it, run cmux unpair on the other machine first."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هل الجهاز مقترن بالفعل؟ يمكنك استخدام الاقتران الحالي. لاستبداله، شغّل cmux unpair على الجهاز الآخر أولًا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Računar je već uparen? Zadržite postojeće uparivanje. Za zamjenu prvo pokrenite cmux unpair na drugom računaru."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allerede parret? Fortsæt med den nuværende parring. Hvis du vil erstatte den, skal du først køre cmux unpair på den anden maskine."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schon gekoppelt? Du kannst die Kopplung weiter nutzen. Um sie zu ersetzen, führe zuerst cmux unpair auf dem anderen Rechner aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Ya está vinculada? Puedes seguir usando la vinculación actual. Para cambiarla, ejecuta primero cmux unpair en la otra máquina."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Machine déjà associée ? Gardez l’association actuelle. Pour la remplacer, exécutez d’abord cmux unpair sur l’autre machine."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macchina già abbinata? Puoi continuare a usare l’abbinamento attuale. Per sostituirlo, esegui prima cmux unpair sull’altra macchina."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すでにペアリング済みの場合は、そのまま使えます。変更するには、先にもう一方のマシンで cmux unpair を実行してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានផ្គូផ្គងរួចហើយមែនទេ? អ្នកអាចបន្តប្រើការផ្គូផ្គងបច្ចុប្បន្ន។ ដើម្បីប្តូរ សូមដំណើរការ cmux unpair លើម៉ាស៊ីនម្ខាងទៀតជាមុន។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이미 페어링했나요? 기존 페어링을 계속 사용하세요. 변경하려면 먼저 다른 컴퓨터에서 cmux unpair를 실행하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allerede sammenkoblet? Fortsett å bruke den gjeldende sammenkoblingen. For å erstatte den må du først kjøre cmux unpair på den andre maskinen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Komputer jest już sparowany? Możesz nadal korzystać z tego parowania. Aby je zmienić, najpierw uruchom cmux unpair na drugim komputerze."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A máquina já está emparelhada? Continue usando o emparelhamento atual. Para substituí-lo, execute primeiro cmux unpair na outra máquina."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Машина уже сопряжена? Используйте текущее сопряжение. Чтобы заменить его, сначала выполните cmux unpair на другой машине."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "จับคู่ไว้แล้วใช่ไหม ใช้การจับคู่เดิมต่อได้เลย หากต้องการเปลี่ยน ให้เรียกใช้ cmux unpair บนอีกเครื่องก่อน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaten eşleştirildi mi? Mevcut eşleştirmeyi kullanmaya devam edin. Değiştirmek için önce diğer makinede cmux unpair komutunu çalıştırın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Машину вже спарено? Використовуйте поточне спарювання. Щоб замінити його, спершу виконайте cmux unpair на іншій машині."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã ghép đôi? Hãy tiếp tục dùng kết nối ghép đôi hiện tại. Để thay thế, trước tiên hãy chạy cmux unpair trên máy kia."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已经配对？可继续使用现有配对。如需更换，请先在另一台计算机上运行 cmux unpair。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已配對？可繼續使用現有配對。如要更換，請先在另一台電腦上執行 cmux unpair。"
+          }
+        }
+      }
+    },
+    "pairInvite.network": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link needs a direct connection on the same network. It has no relay."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتطلب cmux link اتصالًا مباشرًا على الشبكة نفسها. لا تتوفر خدمة ترحيل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Za cmux link potrebna je direktna veza na istoj mreži. Nema posredničkog servera."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link kræver en direkte forbindelse på samme netværk. Der er ingen relæserver."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link erfordert eine direkte Verbindung im selben Netzwerk. Es gibt keinen Relay-Server."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link necesita una conexión directa en la misma red. No hay servidor de retransmisión."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link nécessite une connexion directe sur le même réseau. Il n’y a pas de relais."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link richiede una connessione diretta sulla stessa rete. Non ci sono server di inoltro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link には同じネットワーク上での直接接続が必要です。中継機能はありません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link ត្រូវការការតភ្ជាប់ដោយផ្ទាល់លើបណ្តាញតែមួយ។ មិនមានម៉ាស៊ីនបញ្ជូនបន្តទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link는 같은 네트워크에서 직접 연결해야 합니다. 릴레이는 지원하지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link krever direkte tilkobling på samme nettverk. Det finnes ingen reléserver."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link wymaga bezpośredniego połączenia w tej samej sieci. Nie ma serwera pośredniczącego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux link exige uma conexão direta na mesma rede. Não há servidor de retransmissão."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для cmux link нужно прямое подключение в одной сети. Ретранслятора нет."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link ต้องเชื่อมต่อโดยตรงบนเครือข่ายเดียวกัน ไม่มีเซิร์ฟเวอร์ส่งต่อ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link aynı ağda doğrudan bağlantı gerektirir. Aktarma sunucusu yoktur."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для cmux link потрібне пряме з’єднання в одній мережі. Ретранслятора немає."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link cần kết nối trực tiếp trên cùng một mạng. Không có máy chủ chuyển tiếp."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link 要求两台计算机在同一网络上直接连接，不支持中继。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux link 需要兩台電腦在同一網路上直接連線，不支援中繼。"
+          }
+        }
+      }
+    },
+    "pairInvite.createCode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Code"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إنشاء رمز"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kreiraj kod"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opret kode"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code erstellen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crear código"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créer un code"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crea codice"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コードを作成"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បង្កើតកូដ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "코드 생성"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opprett kode"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utwórz kod"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criar código"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создать код"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สร้างรหัส"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kod oluştur"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Створити код"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tạo mã"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建代码"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立代碼"
+          }
+        }
+      }
+    },
     "pairInvite.help": {
       "extractionState": "manual",
       "localizations": {

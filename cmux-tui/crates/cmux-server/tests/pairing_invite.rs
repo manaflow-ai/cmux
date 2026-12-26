@@ -119,6 +119,28 @@ fn server_pairing_invite_begins_with_the_normalized_code_names_the_inviter_and_p
 }
 
 #[test]
+fn server_pairing_invite_does_not_claim_an_existing_pairing_used_a_new_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pairing/identity.json");
+    let api = Api::new(vec![Begin::Invited(None)], vec![Ok(Waited::Paired(paired()))]);
+    let first = run(&path, &api, "ABCDE12345", &mut vec![]).unwrap();
+    let saved = std::fs::read(&path).unwrap();
+
+    let mut progress = vec![];
+    let err = run(&path, &api, "FGHJK67890", &mut progress).unwrap_err();
+    assert_eq!(err.kind, ExitKind::Rejected);
+    assert_eq!(err.message, "server.pair.already_paired");
+    assert!(progress.is_empty());
+    assert_eq!(api.bodies.lock().unwrap().len(), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    assert_eq!(pairing::status(&path).unwrap(), first);
+
+    // Plain server pair still resumes the saved enrollment.
+    let resumed = pairing::enroll(&path, API, info(), None, &api, NOW, |_| Ok(())).unwrap();
+    assert_eq!(resumed, first);
+}
+
+#[test]
 fn server_pairing_invite_reports_unknown_used_and_voided_invites_and_allows_a_new_attempt() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pairing/identity.json");

@@ -99,9 +99,8 @@ final class ServerMenuBarController: NSObject {
         addServer?.open(over: Self.frontWindow(), takeKeys: code == nil)
     }
 
-    /// Shows the native Pair Another Machine card top center over the front cmux window, with the keys, and mints a
-    /// new invite (a card still showing a live one keeps it). Opened by a person only: the palette's person-only
-    /// action and Add Device's hand-off.
+    /// Shows Pair Another Machine over the front cmux window, keeping any live invite.
+    /// Opened by a person only: the palette's person-only action and Add Device's hand-off.
     func openInvite() { invite?.open(over: Self.frontWindow()) }
 
     /// The cmux window the card belongs over: the main window, else the
