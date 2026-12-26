@@ -8,6 +8,7 @@ minimumUpdateVersion nor hardwareRequirements) over the composed feed.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import subprocess
 import sys
@@ -109,6 +110,37 @@ class ComposeStableAppcastTest(unittest.TestCase):
             compose_module.compose(appcast("cmux-macos.dmg"), unsigned, appcast("cmux-macos-x86_64.dmg"))
         with self.assertRaisesRegex(compose_module.AppcastError, "must enclose cmux-macos-x86_64.dmg"):
             compose_module.compose(appcast("cmux-macos.dmg"), appcast("cmux-macos-arm64.dmg"), appcast("cmux-macos.dmg"))
+
+    def test_prepared_and_legacy_paths_emit_the_same_feed_bytes(self):
+        names = ("cmux-macos.dmg", "cmux-macos-arm64.dmg", "cmux-macos-x86_64.dmg")
+        universal, arm64, intel = [appcast(name, signature=sig)
+                                    for name, sig in zip(names, ("VQ==", "QQ==", "SQ=="))]
+        marker = "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>"
+        plain = ("ad0bc2566ea1f9e2b49e5f6a0f0fabc1a9568c381397bc8ee3eb34f9ad7eb272",
+                 "858342bfa70955f235f9789ee1c97475960ecd299012dc7c800711a8af6acf74")
+        line = ("14dec06b4893c2da2b40119b2533f15c42cfb78abb9a1d4442f47e75dccd3db5",
+                "3aeb1bf18983c92c49fc921f4423bfe623fb0713226b2c823a82ea1144c55d8b")
+        intel_hash = "b136ebef878d50142c9d01b23ac5b810f7023427b194f1e72dbaf3c9d51aacdf"
+        for label, value, expected in (
+            ("unmarked", arm64, plain),
+            ("already marked inline", arm64.replace("<item>", "<item>" + marker), plain),
+            ("already marked on its own line", arm64.replace("<item>", "<item>\n            " + marker), line),
+        ):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                u, a, i, out = [path / name for name in ("u.xml", "a.xml", "i.xml", "appcast.xml")]
+                for file, data in ((u, universal), (a, value), (i, intel)):
+                    file.write_bytes(data.encode())
+                subprocess.run(
+                    [sys.executable, str(SCRIPT), "--universal", str(u), "--arm64", str(a),
+                     "--x86_64", str(i), "--out", str(out)],
+                    check=True,
+                )
+                actual = [file.read_bytes() for file in (out, a, i)]
+                self.assertEqual(tuple(hashlib.sha256(data).hexdigest() for data in actual),
+                                 (*expected, intel_hash))
+                self.assertEqual(actual[0].count(marker.encode()), 1)
+                self.assertEqual(actual[1].count(marker.encode()), 1)
 
     def test_cli_writes_legacy_and_arm64_feeds(self):
         with tempfile.TemporaryDirectory() as directory:
