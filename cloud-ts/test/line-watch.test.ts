@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ToControl } from "@cloud-ts/protocol";
 import { type TermIo, type TermRun, runTerm } from "../apps/cmux-bridge/src/term.ts";
-import { CloudClient, LINE_LOST_MS, LINE_SILENT_MS } from "../packages/client/src/index.ts";
+import { CloudClient, LINE_IDLE_MS, LINE_LOST_MS, LINE_SILENT_MS } from "../packages/client/src/index.ts";
 
 // A terminal's connection that dies without a word (another Wi-Fi, a lid closed) took every key typed until the
 // system gave it up, minutes later. The first key without an answer notices it now. Time here is virtual: nothing sleeps.
@@ -110,7 +110,7 @@ function world(o: { oneWay?: () => number; pongs?: boolean; echo?: boolean } = {
   t.after(500, tick);
   t.run(20_000);
   const type = (s: string) => run!.input(Buffer.from(s));
-  return { t, sockets, lines, silences, type, shell: () => shell, screen: () => screen, outage: (is: boolean) => ((refuse = is), is && lines.forEach((l) => (l.dead = true))), pings: () => sockets.reduce((n, s) => n + s.pings, 0) };
+  return { t, sockets, lines, silences, type, shows: () => holder, shell: () => shell, screen: () => screen, outage: (is: boolean) => ((refuse = is), is && lines.forEach((l) => (l.dead = true))), pings: () => sockets.reduce((n, s) => n + s.pings, 0) };
 }
 
 /** Whatever is sent to the far end next is held up by `ms`. */
@@ -127,7 +127,7 @@ test("a dead connection is noticed two seconds after the first key, and what is 
   expect(w.shell()).toBe("a");
   // The line dies and nobody is told.
   w.lines[0]!.dead = true;
-  w.t.run(60_000);
+  w.t.run(5_000);
   expect(w.sockets).toHaveLength(1);
   const before = w.screen();
   w.type("b");
@@ -168,20 +168,37 @@ test("the second connection dies as soon as it took over: noticed as well", () =
   expect(w.shell().endsWith("d")).toBe(true);
 });
 
-test("nothing is asked while nothing is typed, and never by the machine's own output", () => {
+test("nobody types, and the connection dies under a program they read along: replaced within 40 s, without a key", () => {
+  for (const phase of [0, 1_000, 15_000, LINE_IDLE_MS - 100]) {
+    const w = world();
+    w.t.run(300_000 + phase);
+    expect(w.sockets).toHaveLength(1);
+    w.lines[0]!.dead = true;
+    let ms = 0;
+    for (; w.shows() === w.sockets[0] && ms < 600_000; ms += 100) w.t.run(100);
+    expect(ms).toBeLessThanOrEqual(LINE_IDLE_MS + LINE_LOST_MS + 500);
+    w.sockets[1]!.say({ op: "term.data", termId: "t_1", data: btoa("more") });
+    w.t.run(1_000);
+    expect(w.screen()).toEndWith("more");
+    expect(w.shell()).toBe("");
+  }
+});
+
+test("an idle terminal asks 120 times an hour, a busy one no more than one question at a time", () => {
   const w = world();
   const asked = w.pings();
   w.t.run(3_600_000);
-  w.sockets[0]!.say({ op: "term.data", termId: "t_1", data: btoa("out") });
-  w.t.run(3_600_000);
-  expect(w.pings()).toBe(asked);
+  expect(w.pings() - asked).toBe(3_600_000 / LINE_IDLE_MS);
+  w.t.run(100);
+  const now = w.pings();
   w.type("a");
-  expect(w.pings()).toBe(asked + 1);
+  expect(w.pings()).toBe(now + 1);
   // More keys before the answer ask nothing more.
   w.type("b");
-  expect(w.pings()).toBe(asked + 1);
+  expect(w.pings()).toBe(now + 1);
   w.t.run(3_600_000);
   expect(w.sockets).toHaveLength(1);
+  expect(w.silences).toEqual([]);
 });
 
 test("a program that prints nothing, or a machine that takes long to wake, is no dead connection", () => {

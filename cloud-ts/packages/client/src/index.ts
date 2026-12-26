@@ -171,6 +171,11 @@ export const LINE_SILENT_MS = 2_000;
  * wait costs no text.
  */
 export const LINE_LOST_MS = 10_000;
+/**
+ * How often the socket is asked while nothing else is expected of it. Somebody who only reads along sends nothing, and
+ * a dead connection then looks like a quiet program, for as long as they look at it.
+ */
+export const LINE_IDLE_MS = 30_000;
 /** How long a second socket may take to open before another is tried; twice as long each time, up to eight times as long. */
 const SPARE_OPEN_MS = 5_000;
 /** The silent socket is let go this long after the second one took over: by then what moved over has its new place. */
@@ -180,8 +185,9 @@ const SILENT_LINGER_MS = 10_000;
 type PingSocket = WebSocket & { ping?: () => void; terminate?: () => void };
 
 /**
- * Watches the socket while something is expected of it (`LiveSocket.expect`: a terminal's keys). A connection that
- * dies without a word (another Wi-Fi, a lid closed) takes what is sent on it and says nothing for minutes.
+ * Watches the socket: at once when something is expected of it (`LiveSocket.expect`: a terminal's keys), and every
+ * `LINE_IDLE_MS`. A connection that dies without a word (another Wi-Fi, a lid closed) takes what is sent on it and says
+ * nothing for minutes, or for ever if nothing is sent.
  */
 export type LineWatch = {
   /** True once the socket is silent, until it answers after all or another one took its place (told as closed, open). */
@@ -206,6 +212,7 @@ export class LiveSocket {
   private lost = false;
   private take: (() => void) | undefined;
   private stopGrace: (() => void) | undefined;
+  private stopIdle: (() => void) | undefined;
   private spare: { ws: WebSocket; stop: () => void } | undefined;
   private readonly after: (ms: number, fn: () => void) => () => void;
 
@@ -239,6 +246,7 @@ export class LiveSocket {
       for (const q of this.queue.splice(0)) ws.send(q);
       this.onState?.("open");
       this.expect();
+      this.askWhileIdle();
     };
     ws.onopen = opened;
     ws.onmessage = (e) => {
@@ -260,6 +268,7 @@ export class LiveSocket {
     ws.onclose = () => {
       if (this.closed) return;
       this.settle();
+      this.stopIdle?.();
       this.onState?.("closed");
       this.after(300, () => this.open());
     };
@@ -269,8 +278,7 @@ export class LiveSocket {
 
   /**
    * An answer is expected now. The socket is asked with the protocol's own ping, which the far end's WebSocket layer
-   * answers by itself: no code of the control plane runs for it, and no machine hears of it. One question at a time,
-   * and none while nothing is expected.
+   * answers by itself: no code of the control plane runs for it, and no machine hears of it. One question at a time.
    */
   expect() {
     const ws = this.ws as PingSocket | null;
@@ -287,6 +295,15 @@ export class LiveSocket {
         this.take?.();
       });
       this.openSpare(SPARE_OPEN_MS);
+    });
+  }
+
+  private askWhileIdle() {
+    this.stopIdle?.();
+    if (!this.watch) return;
+    this.stopIdle = this.after(LINE_IDLE_MS, () => {
+      this.expect();
+      this.askWhileIdle();
     });
   }
 
@@ -385,6 +402,7 @@ export class LiveSocket {
   close() {
     this.closed = true;
     this.settle();
+    this.stopIdle?.();
     this.ws?.close();
   }
 }
