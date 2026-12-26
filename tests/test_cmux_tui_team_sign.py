@@ -277,6 +277,14 @@ class TeamSignedWorkflow(unittest.TestCase):
             self.assertNotIn("env", self.jobs[name])
             self.assertEqual(self.jobs[name]["environment"], "release-next")
 
+    def test_the_helper_key_is_compared_before_the_live_ci_scripts_are_laid(self):
+        # The key counts uncommitted changes, and one of its inputs is under scripts/ci. The lay replaced that file
+        # with a newer copy, so from 2026-12-25 05:06Z on no build matched the plan's key and no helper was signed.
+        steps = self.jobs["build-helper"]["steps"]
+        compared = next(i for i, step in enumerate(steps) if "is not the plan's" in step.get("run", ""))
+        laid = next(i for i, step in enumerate(steps) if "ci-infra-lay" in step.get("uses", ""))
+        self.assertLess(compared, laid)
+
     def test_the_helper_is_built_without_secrets_and_signed_as_data(self):
         build = self.jobs["build-helper"]
         self.assertNotIn("environment", build)
