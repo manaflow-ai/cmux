@@ -198,6 +198,8 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agents.chats.coldArchive` | boolean | `false` |  | Compress Old Chats. Unused chats are compressed into one small file each and open as before. |
 | `agents.chats.coldArchiveAfterDays` | real | `30` | 1 to 3650 | Compress Chats Idle For. Days unused before a chat is compressed. Busy chats never are. |
 | `agents.chats.deleteHistoryAfterDays` | real | `0` | 0 to 3650 | Delete Chat History After. Permanently deletes closed chats unused for this many days. 0 never deletes. |
+| `agents.chats.cloudOffload` | boolean | `false` |  | Keep Chat History in the Cloud. Old chats move to cmux Cloud and download again when you open them. |
+| `agents.chats.cloudOffloadAfterDays` | real | `14` | 1 to 3650 | Keep Chats on This Mac For. Days unused before a chat moves to the cloud. Open chats never move. |
 | `agents.chats.archiveInactive` | string | `"never"` | `never`, `1d`, `3d`, `7d`, `30d` | Archive Inactive Chats. Archives chats after a period of no activity. Chats that are running or have background work never are. |
 | `agents.chats.coldSegments` | boolean | `false` |  | Compress Long Chats. Compresses the older parts of long chats. Run cmux chats warm to undo. |
 | `agents.chats.coldSegmentsLevel` | real | `3` | 1 to 19 | Long Chat Compression Level. Higher levels use less disk and take longer to compress. |
