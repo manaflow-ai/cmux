@@ -25,10 +25,12 @@ pub fn cache_path(state_dir: &Path) -> PathBuf {
 /// panics: a bad cache only costs the launch its head start.
 pub fn read(path: &Path) -> Option<LayoutCache> {
     let file = File::open(path).ok()?;
-    if file.metadata().ok()?.len() > MAX_BYTES {
+    let len = file.metadata().ok()?.len();
+    if len > MAX_BYTES {
         return None;
     }
-    let mut bytes = Vec::new();
+    let cap = usize::try_from(len).unwrap_or(0).saturating_add(1);
+    let mut bytes = Vec::with_capacity(cap);
     // `take` bounds the read even if the file grows between the size check and the read.
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > MAX_BYTES {
@@ -40,7 +42,7 @@ pub fn read(path: &Path) -> Option<LayoutCache> {
 /// Writes `cache` (capped) to `path` atomically: a temporary file in the same folder, fsynced,
 /// renamed over the old one. On any failure the old file is left as it was.
 pub fn write(path: &Path, cache: &LayoutCache) -> io::Result<()> {
-    let bytes = serde_json::to_vec(&cache.clone().capped()).map_err(io::Error::other)?;
+    let bytes = serde_json::to_vec(&cache.capped_ref(false)).map_err(io::Error::other)?;
     write_bytes(path, &bytes, |_| Ok(()))
 }
 
@@ -155,23 +157,56 @@ impl WriteCoalescer {
     /// `needs_write`, then the atomic write, then `wrote`: Ok(true) written, Ok(false) unchanged.
     /// A failed write stays pending, so the next due write retries it.
     pub fn write(&mut self, path: &Path, cache: &LayoutCache) -> io::Result<bool> {
-        if !self.needs_write(cache) {
+        let key = cache.content_key();
+        if self.last_written == Some(key) {
+            self.first_unwritten_ms = None;
             return Ok(false);
         }
         write(path, cache)?;
-        self.wrote(cache);
+        self.wrote_key(key);
         Ok(true)
     }
 }
 
-impl LayoutCache {
-    fn capped_content(&self) -> Vec<u8> {
-        self.clone().capped().content_bytes()
+/// Streaming FNV-1a writer so `content_key` hashes JSON directly without allocating a `Vec<u8>`.
+struct Fnv1aWriter(u64);
+
+impl Write for Fnv1aWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut h = self.0;
+        for &b in buf {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 = h;
+        Ok(buf.len())
     }
 
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl LayoutCache {
     /// What the coalescer compares (`written_at_ms` aside): equal keys skip a write.
     pub fn content_key(&self) -> u64 {
-        content_hash(&self.capped_content())
+        let mut hasher = Fnv1aWriter(0xcbf2_9ce4_8422_2325);
+        if serde_json::to_writer(&mut hasher, &self.capped_ref(true)).is_ok() {
+            hasher.0
+        } else {
+            0xcbf2_9ce4_8422_2325
+        }
+    }
+
+    /// Fast path when `self` is already owned and capped (e.g. from `LayoutCache::from_json`):
+    /// clears `written_at_ms` in place and streams directly into FNV-1a with zero re-validation.
+    pub(crate) fn content_key_already_capped(&mut self) -> u64 {
+        self.written_at_ms = 0;
+        let mut hasher = Fnv1aWriter(0xcbf2_9ce4_8422_2325);
+        if serde_json::to_writer(&mut hasher, self).is_ok() {
+            hasher.0
+        } else {
+            0xcbf2_9ce4_8422_2325
+        }
     }
 }
 
