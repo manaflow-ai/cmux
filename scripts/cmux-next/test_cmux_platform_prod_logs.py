@@ -283,6 +283,15 @@ class GuardTests(unittest.TestCase):
                          {"for": "other", "code": "other"})
         self.assertEqual(logs.window_needle(["cloud.v2.create_refused"]), "cloud.v2.create_refused")
 
+    def test_a_silent_spare_leaves_as_who_waited_and_whole_seconds(self):
+        def silent(**row):
+            rows = logs.window_totals([event({"msg": "cloud.v2.spare_silent", **row})], ["cloud.v2.spare_silent"])[1]
+            return {k: v for k, v in rows[0]["log"].items() if k != "msg"}
+
+        self.assertEqual(silent(**{"for": "chat", "waited_ms": 10_004}), {"for": "chat", "waited_s": 10})
+        self.assertEqual(silent(**{"for": "move", "waited_ms": 20_000}), {"for": "move", "waited_s": 20})
+        self.assertEqual(silent(**{"for": VM, "waited_ms": "Jane", "machine": VM}), {"for": "other"})
+
     def test_window_counts_requests_by_route_and_status_with_no_id(self):
         def req(status, route="/v1/cloud/machines/:/exec", ms=12, **more):
             return event({"msg": "http.request", "method": "POST", "route": route, "status": status, "ms": ms, **more})
@@ -1571,6 +1580,32 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 429")
         self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 225)
 
+    def test_a_count_reads_a_period_cloudflare_gave_up_on_in_halves(self):
+        # Four reads of one day in a row ended at the first HTTP 504 (2026-12-26).
+        asked = []
+
+        def urlopen(req, timeout):
+            when = json.loads(req.data)["timeframe"]
+            asked.append((when["from"], when["to"]))
+            if when["to"] - when["from"] > 30 * 60_000:
+                raise urllib.error.HTTPError("https://x", 504, "Gateway Timeout", {}, io.BytesIO(b"secret detail"))
+            return io.BytesIO(json.dumps({"result": {"events": {"events": [{"$metadata": {"id": str(when["from"])}}]}}}).encode())
+
+        def read(a, b, needle, splits=True):
+            return logs.fetch("fixture-token", PROD, a, b, needle, splits=splits)
+        with patch.object(logs.urllib.request, "urlopen", side_effect=urlopen), patch.object(logs.time, "sleep"):
+            events, reads, cut = logs.fetch_split(read, 0, 60 * 60_000, "x")
+            self.assertEqual(asked, [(0, 3_600_000), (0, 1_800_000), (1_800_000, 3_600_000)])
+            self.assertEqual((len(events), reads, cut), (2, 3, 0))
+            # A read that cannot be split says so, and is not taken for an empty one.
+            with self.assertRaises(SystemExit) as raised:
+                read(0, 60 * 60_000, "x", splits=False)
+        self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 504")
+        # The shortest period failed too: counted as cut, not as nothing there.
+        slow = urllib.error.HTTPError("https://x", 504, "Gateway Timeout", {}, io.BytesIO(b""))
+        with patch.object(logs.urllib.request, "urlopen", side_effect=slow), patch.object(logs.time, "sleep"):
+            self.assertEqual(logs.fetch_split(read, 0, logs.COUNT_SPLIT_MIN_MINUTES * 60_000, "x"), ([], 1, 1))
+
 
 class IdNeedleTests(unittest.TestCase):
     """An id-scoped read asks the telemetry query for the id's own events (its `needle`). Production logs more events in
@@ -1872,7 +1907,7 @@ class CountTests(unittest.TestCase):
         words = [*logs.COUNT_ROUTES, *logs.PLATFORM_MSGS, *logs.VM_EVENTS, *logs.SNAPSHOT_EVENTS, *logs.MACHINE_EVENTS,
                  *logs.CENSUS_EVENTS, *logs.CV2_EVENTS, *logs.VM_MSGS, *logs.FORUM_ROWS,
                  logs.INCLUDED_PAID, logs.TERM_BACK, logs.TURNS_OFF, logs.TURNS_NOT_TAKEN, logs.BIND_EXIT,
-                 logs.BIND_DONE]
+                 logs.BIND_DONE, logs.MEMORY_OUT]
         self.assertTrue(all(logs.count_needle_ok(w) for w in words))
         # Two older sentences hold a comma or a semicolon, which the input cannot carry; no new one may join them.
         self.assertEqual({w for w in words if not logs.base.NEEDLE_OK.match(w)},
@@ -1962,6 +1997,33 @@ class CountTests(unittest.TestCase):
                                         "because its code was updated.", "e"))["log"],
                          {"msg": late, "why": "code_updated"})
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "something new"):
+            self.assertNotIn(leak, json.dumps([head, rows]))
+
+    def test_count_says_which_class_was_reset_for_memory_and_no_more(self):
+        word = "isolate exceeded its memory limit"
+        said = f"Durable Object's {word} and was reset."
+        self.assertTrue(logs.count_needle_ok(word))
+        self.assertEqual(logs.window_needle([word]), word)
+
+        def ev(eid, entry="CloudDO", error=None, message=None):
+            e = event("x", status=500)
+            e["timestamp"], e["$metadata"] = self.T0 + 5, {"id": eid}
+            if error:
+                e["$metadata"]["error"] = error
+            if message:
+                e["$metadata"]["message"] = message
+            e["$workers"]["entrypoint"] = entry
+            return e
+        evs = [ev("a", error=said), ev("b", message=f"Error: {said} {TEAM}"), ev("c", entry="CloudV2Team", error=said),
+               # In a console line of ours that quotes it, with ids beside it.
+               ev("d", message=json.dumps({"msg": "cloud provider call failed", "team": TEAM, "error": said})),
+               ev("e", entry=VM, error=said),
+               # The words are only in the address: no reset.
+               ev("f", message="something else")]
+        head, rows = logs.count_totals({word: (evs, 1, 0)}, 1)
+        self.assertEqual(sorted((r["in"], r["n"]) for r in rows), [("CloudDO", 3), ("CloudV2Team", 1), ("other", 1)])
+        self.assertEqual(head["per_needle"][word], {"events": 5, "other_text": 1, "reads": 1, "chunks_cut": 0})
+        for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
             self.assertNotIn(leak, json.dumps([head, rows]))
 
     def test_vm_log_keeps_a_resent_start_with_its_state(self):

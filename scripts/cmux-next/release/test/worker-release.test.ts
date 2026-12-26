@@ -311,16 +311,19 @@ describe("guard", () => {
       live.reads++
       if (url.pathname === "/healthz") return Response.json({ ok: live.health === 200 }, { status: live.health, headers: live.serving ? { "x-cmux-commit": live.serving } : {} })
       const m = /^\/repos\/acme\/app\/compare\/(.+)\.\.\.(.+)$/.exec(url.pathname)
-      return m && live.api === 200 ? Response.json({ status: relation(m[1]!, m[2]!) }) : new Response("", { status: m ? live.api : 404 })
+      return m && live.api === 200 ? Response.json({ status: relation(m[1]!, m[2]!) }) : new Response(live.api === 403 ? "API rate limit exceeded for installation" : "", { status: m ? live.api : 404 })
     },
   })
   afterAll(() => fake.stop(true))
   const at = `http://127.0.0.1:${fake.port}`
-  const guard = async (candidate: string, now: Partial<typeof live> = {}, extra: Array<string> = []) => {
+  const guard = async (candidate: string, now: Partial<typeof live> = {}, extra: Array<string> = [], env: Record<string, string> = {}) => {
     Object.assign(live, { serving: mid, health: 200, api: 200, reads: 0 }, now)
     const r = await run(["guard", "--worker", "cmux-vm-production", "--serving-url", `${at}/healthz`, "--candidate", candidate, "--branch", "feat-cmux-next", "--interval-ms", "1", ...extra], {
       GITHUB_API_URL: at,
+      // Not the fake server: git runs synchronously, so a server in this process could not answer it.
+      GITHUB_SERVER_URL: `file://${join(dir, "no-such-origin")}`,
       GITHUB_REPOSITORY: "acme/app",
+      ...env,
     })
     return { code: r.code, said: [...r.logs, ...r.errors].join("\n") }
   }
@@ -349,6 +352,55 @@ describe("guard", () => {
       const r = await guard(tip, now)
       expect({ code: r.code, words: r.said.includes(words) }).toEqual({ code: 1, words: true })
     }
+  })
+  it("the API quota is spent: the same answers from git, and what git cannot read still stops", async () => {
+    // The same line in a real repository: old - mid - tip on the branch, `side` left it at old.
+    const origin = join(dir, "guard-origin", "acme", "app")
+    mkdirSync(origin, { recursive: true })
+    const git = (...args: Array<string>) => execFileSync("git", ["-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+    git("init", "--quiet", "--initial-branch=feat-cmux-next")
+    git("config", "uploadpack.allowFilter", "true")
+    git("config", "uploadpack.allowAnySHA1InWant", "true")
+    const commit = (name: string) => (git("commit", "--quiet", "--allow-empty", "-m", name), git("rev-parse", "HEAD"))
+    const [o, m, t] = [commit("old"), commit("mid"), commit("tip")]
+    git("checkout", "--quiet", "-b", "side", o)
+    const side = commit("side")
+    git("checkout", "--quiet", "feat-cmux-next")
+    const spent = (candidate: string, serving: string, extra: Array<string> = []) => guard(candidate, { api: 403, serving }, extra, { GITHUB_SERVER_URL: `file://${join(dir, "guard-origin")}` })
+    const newer = await spent(t, m)
+    // One line says what was decided, why the API did not answer and where the history came from.
+    expect(newer.said).toBe(`deploy guard: ${t} is newer than the serving ${m} (GitHub's compare did not answer: HTTP 403, API quota spent; history read from git)`)
+    expect(newer.code).toBe(0)
+    expect((await spent(m, m)).code).toBe(0)
+    for (const [candidate, serving, extra, words] of [
+      [o, m, [], `${m} serves now and is newer than ${o}`],
+      [t, side, [], "is not an ancestor of"],
+      [side, m, ["--older-reason", "please"], "is not on feat-cmux-next"],
+      [t, "e".repeat(40), [], "could not read whether"],
+    ] as Array<[string, string, Array<string>, string]>) {
+      const r = await spent(candidate, serving, extra)
+      expect({ code: r.code, words: r.said.includes(words) }).toEqual({ code: 1, words: true })
+    }
+  })
+  it("history that is cut off stops a deploy, it is never read as an ancestor", async () => {
+    const origin = join(dir, "guard-aged", "acme", "app")
+    mkdirSync(origin, { recursive: true })
+    const day = 86_400_000
+    const git = (...args: Array<string>) => execFileSync("git", ["-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+    const commit = (daysAgo: number) => {
+      const at = new Date(Date.now() - daysAgo * day).toISOString()
+      execFileSync("git", ["-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", `${daysAgo}`], { env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } })
+      return git("rev-parse", "HEAD")
+    }
+    git("init", "--quiet", "--initial-branch=feat-cmux-next")
+    git("config", "uploadpack.allowFilter", "true")
+    git("config", "uploadpack.allowAnySHA1InWant", "true")
+    const [aged, , recent, tipNow] = [commit(100), commit(90), commit(2), commit(1)]
+    const spent = (candidate: string, serving: string) => guard(candidate, { api: 403, serving }, [], { GITHUB_SERVER_URL: `file://${join(dir, "guard-aged")}` })
+    expect((await spent(tipNow, recent)).code).toBe(0)
+    // Both are true ancestors, only not provably so in what was fetched.
+    expect((await spent(tipNow, aged)).code).toBe(1)
+    expect((await spent(aged, recent)).code).toBe(1)
   })
   it("stops a commit from another branch, with or without a reason, and one that serves from another branch", async () => {
     expect((await guard(other)).said).toContain("is not on feat-cmux-next")
@@ -386,6 +438,19 @@ describe("guard", () => {
       // No always() or failure(): the upload does not run after a stop.
       expect(steps[upload].if).toBe("steps.gate.outputs.enabled == 'true'")
     }
+  })
+})
+
+describe("cmux-vm's production deploy without a journey account", () => {
+  it("skips the journey steps and says that nothing was tested, instead of a green step", () => {
+    const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/cmux-vm.yml", import.meta.url), "utf8")) as any
+    const steps = workflow.jobs["deploy-production"].steps
+    const journeys = steps.filter((s: any) => String(s.run ?? "").includes("cloud-journey-ci.sh"))
+    expect(journeys.length).toBe(2)
+    for (const step of journeys) expect(step.if).toContain("steps.gate.outputs.journey == 'true'")
+    const told = steps.find((s: any) => String(s.name ?? "").startsWith("NOT TESTED"))
+    expect(told.if).toContain("steps.gate.outputs.journey != 'true'")
+    expect(told.run).toContain("::warning")
   })
 })
 

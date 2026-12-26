@@ -18,8 +18,8 @@ struct AttachmentTransfer<Upload: AttachmentUploadStep, Read: AttachmentReadStep
     /// conversation already holds returns the kept record without sending
     /// bytes. `progress` gets the fraction sent, 0...1. A failure after
     /// `begin` cancels the upload on the daemon (best effort).
-    func upload(conversation: String, attachment: ConversationAttachment, file: URL, posterFile: URL?, previewFile: URL?,
-                progress: (Double) -> Void) async throws -> StoredConversationAttachment {
+    @concurrent func upload(conversation: String, attachment: ConversationAttachment, file: URL, posterFile: URL?, previewFile: URL?,
+                            progress: @Sendable (Double) -> Void) async throws -> StoredConversationAttachment {
         let beginStep = Upload(step: .begin(conversation: conversation, attachment: attachment))
         let begun = if let beginTimeout {
             try await connection.request(beginStep, timeout: beginTimeout)

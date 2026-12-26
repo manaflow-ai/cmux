@@ -73,6 +73,8 @@ export type MoveOptions = {
   sweepMs?: number;
   /** How long to wait for a machine to restore and load a session. */
   startTimeoutMs?: number;
+  /** How long a machine has to say whether the chat's agent starts there (default 15 s). */
+  readyMs?: number;
 };
 
 const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
@@ -242,6 +244,13 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
 
   /** The machine a chat's readiness step found last, until its thread starts. `own`: made for it (else a spare it holds). */
   const found = (chatId: string) => ctx.sql.get<{ machine_id: string; own: number }>("SELECT machine_id, own FROM move_ready WHERE chat_id = ?", chatId);
+  /** A machine made for a move whose agent never dialed in has nothing on it and never will: the next try gets another. */
+  async function dropUnlinked(chatId: string, machineId: string) {
+    const had = found(chatId);
+    if (!had?.own || had.machine_id !== machineId || ctx.control.getMachine(machineId)?.state !== "booting") return;
+    ctx.sql.run("DELETE FROM move_ready WHERE chat_id = ?", chatId);
+    await ctx.control.deleteMachine(machineId).catch(() => {}); // refused: it stays in the person's list, and no chat's
+  }
   /** One question at a time per chat: a second one asked meanwhile gets the first one's machine. */
   const readying = new Map<string, Promise<string>>();
 
@@ -261,6 +270,8 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       return got.machine.id;
     })().finally(() => readying.delete(chat.id));
     readying.set(chat.id, p);
+    // Whoever asked may be gone before a new machine is made: it is still written down as this chat's, for the next try.
+    ctx.waitUntil(p.catch(() => {}));
     return p;
   }
 
@@ -471,7 +482,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         }
         let probe: MachineReadyResponse;
         try {
-          probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000);
+          probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, o.readyMs ?? 15_000);
         } catch (e) {
           const cause = (e as Error).message;
           // An awake machine keeps its agent until it wakes the next time, and one from before `ready` does not know the
@@ -481,6 +492,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
             return json({ machineId, agent: r.agent } satisfies ReadyResponse);
           }
           ctx.control.releaseSpare(machineId, r.id); // no move follows a no: the spare is anybody's again
+          await dropUnlinked(r.id, machineId);
           // The person reads this sentence: what the machine said goes in the details.
           return fail(502, "ready_failed", NO_ANSWER, { cause });
         }
