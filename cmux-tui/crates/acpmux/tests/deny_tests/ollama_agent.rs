@@ -389,6 +389,34 @@ fn a_chat_resumes_in_a_new_process() {
     }
 }
 
+/// A tool server that takes no more input but keeps its output open fails the call; the chat goes
+/// on. It ended the whole agent (SIGPIPE).
+#[cfg(unix)]
+#[test]
+fn a_tool_server_that_stops_listening_fails_the_call() {
+    let ollama = fake(allow());
+    let home = tempfile::tempdir().unwrap();
+    let mut agent = Agent::start(&ollama, home.path());
+    // Its input is closed before the list is answered, so before any call is written.
+    let script = r#"read a
+        echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+        read b; read c
+        exec 0<&-
+        echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"poke","inputSchema":{"type":"object"}}]}}'
+        exec sleep 90"#;
+    let servers =
+        json!([{"name": "deaf", "command": "/bin/sh", "args": ["-c", script], "env": []}]);
+    let made = agent.call("session/new", json!({"cwd": agent.cwd, "mcpServers": servers}));
+    let chat = made["sessionId"].as_str().unwrap().to_owned();
+    let poke = json!({"tool": "deaf_poke", "arguments": {}}).to_string();
+    for _ in 0..2 {
+        let (stop, updates) = agent.prompt(&chat, &poke, "allow");
+        assert_eq!(stop, "end_turn");
+        assert!(updates.iter().any(|u| u["status"] == "failed"), "{updates:?}");
+    }
+    assert_eq!(agent.asked, ["deaf_poke", "deaf_poke"]);
+}
+
 /// An empty answer is asked for again unasked, a bounded number of times.
 #[test]
 fn an_empty_answer_is_asked_for_again() {
