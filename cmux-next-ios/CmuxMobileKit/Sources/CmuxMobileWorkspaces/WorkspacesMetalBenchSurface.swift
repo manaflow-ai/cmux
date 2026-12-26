@@ -38,9 +38,48 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
     /// The Metal list's controller, for tests that read its engine and its snapshot builder.
     var mountedController: WorkspacesMetalController? { controller }
 
-    /// The engine moves rows, a fold, a lift or a fade this frame (a spinner's turn alone is not an animation of the
-    /// list's).
-    func benchIsAnimating() -> Bool { controller?.list?.engine.hasMotion ?? false }
+    /// Where each row on screen was drawn at the last tick (`benchIsAnimating`).
+    private var onScreen: [String: OnScreenRow] = [:]
+
+    /// A row on screen as the last frame drew it: what motion changes.
+    struct OnScreenRow: Equatable {
+        var frame: CGRect
+        var opacity: CGFloat
+        var scale: CGFloat
+        var clip: CGRect?
+        var parts: [Double]
+    }
+
+    /// The list animates on screen this tick: the engine has motion (a spinner's turn alone is not an animation of the
+    /// list's) and a row on screen was drawn moved, faded, scaled or clipped since the last tick, or came or went. The
+    /// old list's measure (`OldWorkspacesBenchSurface`) is a Core Animation animation on a visible cell, so motion the
+    /// engine keeps for rows below the screen is not counted: at n500 the bench's insert-remove adds its rows below
+    /// Needs You and Pinned, both lists' screens held still (2 changed frames of 330 in each recording at 68255119), and
+    /// `engine.hasMotion` read 302 animating ticks for Metal against old's 0, which the animation check refused.
+    func benchIsAnimating() -> Bool {
+        guard let list = controller?.list else { return false }
+        let now = Self.onScreen(list.engine.lastFrame)
+        defer { onScreen = now }
+        return list.engine.hasMotion && now != onScreen
+    }
+
+    /// The rows of `frame` that show on screen (inside the viewport, not transparent), by id.
+    static func onScreen(_ frame: ListFrame) -> [String: OnScreenRow] {
+        let viewport = CGRect(origin: .zero, size: frame.viewportSize)
+        var out: [String: OnScreenRow] = [:]
+        for row in frame.rows where row.opacity > 0.01 && row.frame.intersects(viewport) {
+            let visible = row.clip.map { $0.intersects(viewport) } ?? true
+            guard visible else { continue }
+            var parts: [Double] = []
+            for tag in row.overrides.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+                let o = row.overrides[tag]!
+                parts += [Double(tag.rawValue)] + [o.dx, o.dy, o.rotation, o.opacity, o.scale].map(Double.init)
+            }
+            parts += row.fadingOut.map { Double($0.opacity) }
+            out[row.id] = OnScreenRow(frame: row.frame, opacity: row.opacity, scale: row.scale, clip: row.clip, parts: parts)
+        }
+        return out
+    }
 
     func benchScrollToRow(_ workspaceID: String) -> Bool {
         let id = WorkspacesListModel.rowID(workspaceID)

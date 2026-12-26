@@ -146,11 +146,12 @@ import UIKit
         list.onSelect?("group.g")
         #expect(list.drawWithCommit())
         #expect(list.engine.pressedID == "group.g")
-        // The fill's deadline is its own main-actor task: on a loaded host it wakes after a fixed sleep of the same
-        // length plus a margin (run 20261226T000814Z-12439 read "group.g" at 1.15 s), so this waits for it with a bound.
+        // The fill's deadline is its own main-actor task. Other suites run beside this one and hold the main actor, so
+        // both sleeps wake seconds late and in either order (the test took 15 s in runs 20261226T000755Z-87083 and
+        // 20261226T010311Z-95838 and read "group.g" after its own sleep). The bound starts after the sleep.
         let clock = ContinuousClock()
-        let bound = clock.now + WorkspacesMetalController.tapPressWait + .seconds(4)
         try await Task.sleep(for: WorkspacesMetalController.tapPressWait)
+        let bound = clock.now + .seconds(10)
         while list.engine.pressedID != nil, clock.now < bound {
             try await Task.sleep(for: .milliseconds(20))
         }
