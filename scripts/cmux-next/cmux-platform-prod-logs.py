@@ -1574,7 +1574,14 @@ def scan_callers(at):
 # snapshot's line keeps only its event name and whether it had a machine, never its id, slug, time or error text.
 SNAPSHOT_EVENTS = frozenset({"cloud.snapshot.census", "cloud.snapshot.reaped", "cloud.snapshot.would_reap",
                              "cloud.snapshot.reap_failed", "cloud.snapshot.reap_list_failed",
-                             "cloud.orphan.sweep_failed"})
+                             "cloud.orphan.sweep_failed", "cloud.orphan.sweep_unfinished", "cloud.orphan.suspect",
+                             "cloud.orphan.would_reap"})
+# The hourly orphan search (Sweep.ts OrphanSweep). A failed one said only its code, and one code covers a missing
+# provider connection, an unanswered tenant read and every provider refusal, so nobody could tell which. Its line now
+# keeps the error's fixed class and the team as a tag; a suspect or would-be delete keeps its reason (SuspectReason).
+SUSPECT_REASONS = frozenset({"unknown", "deleted", "create_failed", "delete_failed", "create_cancelled",
+                             "abandoned_create", "metadata_mismatch", "deleting", "paused_provider_running",
+                             "paused_provider_unverified"})
 SNAPSHOT_COUNTS = ("listed", "foreign", "named", "unnamed", "unnamed_due", "oldest_unnamed_h", "age_h")
 REAP_MODES = ("off", "warn", "on")
 SWEEP_CODE = re.compile(r"^[a-z][a-z_]{0,31}(?:\.[a-z][a-z_]{0,31}){0,4}$")
@@ -1687,6 +1694,13 @@ def snapshot_event(j):
     code = j.get("code")
     if isinstance(code, str) and SWEEP_CODE.match(code):
         out["code"] = code
+    if j["event"].startswith("cloud.orphan."):
+        if isinstance(j.get("team"), str):
+            out["team"] = base.tag(j["team"])
+        if j["event"] == "cloud.orphan.sweep_failed":
+            out["why"] = provider_error_class(j.get("error"))
+        elif j.get("reason") in SUSPECT_REASONS:
+            out["reason"] = j["reason"]
     return out
 
 
