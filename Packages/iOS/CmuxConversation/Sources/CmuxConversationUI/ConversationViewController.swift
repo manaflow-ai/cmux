@@ -2534,6 +2534,8 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     func jumpToNewest() {
         store.showNewest()
         collectionView.layoutIfNeeded()
+        // A jump must win over an upward fling that is still decelerating.
+        ScrollMomentum.halt(collectionView)
         collectionView.setContentOffset(bottomOffset, animated: false)
         isPinnedToBottom = true
         trimHistoryIfResting()
