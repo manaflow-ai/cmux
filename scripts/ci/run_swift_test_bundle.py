@@ -40,11 +40,13 @@ failed or crashed ("Exited with unexpected signal code N", as SwiftPM prints),
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -65,10 +67,10 @@ def main_thread_checker(platform: str) -> Path | None:
     return dylib if dylib.is_file() else None
 
 
-def phase_environment(args: argparse.Namespace, xctest: bool) -> dict[str, str]:
+def phase_environment(args: argparse.Namespace, xctest: bool, include_checker: bool = True) -> dict[str, str]:
     env = os.environ.copy()
     mode = env.get("CMUX_MAIN_THREAD_CHECKER") or "crash"
-    checker = main_thread_checker(args.platform) if mode != "off" else None
+    checker = main_thread_checker(args.platform) if (include_checker and mode != "off") else None
     if checker:
         env["DYLD_INSERT_LIBRARIES"] = prepend(str(checker), env.get("DYLD_INSERT_LIBRARIES"))
         # MainThreadCheckerLoadedTests checks the checker is in the test process when this is set.
@@ -90,6 +92,90 @@ def phase_environment(args: argparse.Namespace, xctest: bool) -> dict[str, str]:
     return env
 
 
+def _collect_xctest_cases(node: dict, out: list[str]) -> None:
+    children = node.get("tests")
+    if not isinstance(children, list):
+        return
+    suite_name = node.get("name", "")
+    for child in children:
+        if not isinstance(child, dict):
+            continue
+        if isinstance(child.get("tests"), list):
+            _collect_xctest_cases(child, out)
+        elif suite_name and child.get("name"):
+            out.append(f"{suite_name}/{child['name']}")
+
+
+def list_bundles(args: argparse.Namespace) -> int:
+    """Discover XCTest and Swift Testing cases in the built --bundle(s) without loading unbuilt targets."""
+    bundles = [Path(path) for path in args.bundle]
+    for bundle in bundles:
+        if not bundle.is_dir():
+            print(f"error: built .xctest bundle not found: {bundle}", file=sys.stderr, flush=True)
+            return 1
+    env = phase_environment(args, xctest=False, include_checker=False)
+    xctest_cases: list[str] = []
+    swift_cases: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="swift-bundle-list-") as tmp:
+        for idx, bundle in enumerate(bundles):
+            binary = bundle / "Contents" / "MacOS" / bundle.stem
+            if not binary.is_file():
+                print(f"error: test bundle binary not found: {binary}", file=sys.stderr, flush=True)
+                return 1
+            if args.xctest_helper:
+                json_out = Path(tmp) / f"xctest-{idx}.json"
+                xc = subprocess.run(
+                    [args.xctest_helper, str(bundle), str(json_out)],
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if xc.returncode != 0:
+                    if xc.stdout:
+                        sys.stderr.write(xc.stdout)
+                    if xc.stderr:
+                        sys.stderr.write(xc.stderr)
+                    return xc.returncode
+                if json_out.is_file():
+                    _collect_xctest_cases(json.loads(json_out.read_text(encoding="utf-8")), xctest_cases)
+            st = subprocess.run(
+                [
+                    args.helper,
+                    "--test-bundle-path",
+                    str(binary),
+                    "--list-tests",
+                    str(binary),
+                    "--testing-library",
+                    "swift-testing",
+                ],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            # Swift Testing exits 69 (EX_UNAVAILABLE) when a bundle holds only XCTest cases.
+            if st.returncode == 0:
+                swift_cases.extend(line.strip() for line in st.stdout.splitlines() if line.strip())
+            elif st.returncode != 69:
+                if st.stdout:
+                    sys.stderr.write(st.stdout)
+                if st.stderr:
+                    sys.stderr.write(st.stderr)
+                return st.returncode
+    all_cases = xctest_cases + swift_cases
+    if args.xctest_out:
+        args.xctest_out.write_text(("\n".join(xctest_cases) + "\n") if xctest_cases else "", encoding="utf-8")
+    if args.out:
+        args.out.write_text(("\n".join(all_cases) + "\n") if all_cases else "", encoding="utf-8")
+    else:
+        for line in all_cases:
+            print(line)
+    return 0
+
+
 def run_phase(command: list[str], env: dict[str, str], cwd: str) -> int:
     sys.stdout.flush()
     status = subprocess.run(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, check=False).returncode
@@ -107,17 +193,27 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="a built .xctest bundle (repeat for one bundle per test target)",
     )
-    parser.add_argument("--xctest", required=True, help="path of xctest (xcrun --find xctest)")
+    parser.add_argument("--list", action="store_true", help="discover tests in --bundle(s) instead of running them")
+    parser.add_argument("--xctest-helper", default="", help="path of swiftpm-xctest-helper (with --list)")
+    parser.add_argument("--out", type=Path, default=None, help="write all discovered tests here (with --list)")
+    parser.add_argument("--xctest-out", type=Path, default=None, help="write discovered XCTest tests here (with --list)")
+    parser.add_argument("--xctest", default="", help="path of xctest (xcrun --find xctest)")
     parser.add_argument("--helper", required=True, help="path of swiftpm-testing-helper")
     parser.add_argument("--platform", required=True, help="xcrun --sdk macosx --show-sdk-platform-path")
     parser.add_argument("--sdk", default="", help="xcrun --sdk macosx --show-sdk-path (SDKROOT default)")
-    parser.add_argument("--tests", required=True, type=Path, help="`swift test list` output")
+    parser.add_argument("--tests", type=Path, default=None, help="`swift test list` output")
     parser.add_argument(
-        "--xctest-tests", required=True, type=Path, help="`swift test list --disable-swift-testing` output"
+        "--xctest-tests", type=Path, default=None, help="`swift test list --disable-swift-testing` output"
     )
-    parser.add_argument("--cwd", required=True, help="the package directory")
-    parser.add_argument("--filter", required=True)
+    parser.add_argument("--cwd", default="", help="the package directory")
+    parser.add_argument("--filter", default="")
     args = parser.parse_args(argv)
+    if args.list:
+        return list_bundles(args)
+    for flag, val in (("--xctest", args.xctest), ("--tests", args.tests), ("--xctest-tests", args.xctest_tests),
+                      ("--cwd", args.cwd), ("--filter", args.filter)):
+        if not val:
+            parser.error(f"{flag} is required unless --list is set")
     mode = os.environ.get("CMUX_MAIN_THREAD_CHECKER") or "crash"
     if mode not in MAIN_THREAD_CHECKER_MODES:
         print(f"error: CMUX_MAIN_THREAD_CHECKER must be one of {', '.join(MAIN_THREAD_CHECKER_MODES)} (got {mode!r})",

@@ -36,6 +36,13 @@ echo "swift $*" >> "$FAKE_SEEN"
 case "$1" in
   build)
     mkdir -p Packages/macOS/Fake/.build
+    if [ "${FAKE_MISSING_DEP:-0}" = 1 ]; then
+      echo "warning: 'FakeTests-product' is missing a dependency on 'MissingMod' because dependency scan of Swift module 'FakeTests' discovered a dependency on 'MissingMod'"
+      echo "Undefined symbols for architecture arm64:"
+      echo '  "type metadata accessor for MissingMod.Thing", referenced from:'
+      echo "error: Ld /tmp/Fake/.build/out/Products/Debug/FakeTests.xctest/Contents/MacOS/FakeTests normal failed with a nonzero exit code."
+      exit 1
+    fi
     if [ -e Packages/macOS/Fake/.build/poison ] || [ "${FAKE_BROKEN:-0}" = 1 ]; then
       echo "error: undefined symbols"; exit 1
     fi
@@ -98,6 +105,14 @@ LANE_ENV=FAKE_BROKEN=1 lane
 reset_build poison
 lane
 [ "$LANE_STATUS" -ne 0 ] && [ "$BUILDS" -eq 1 ] || fail "a failed build with no unverified mark: exit $LANE_STATUS after $BUILDS builds, want red after 1"
+
+# 5. A SwiftBuild missing-dependency linker error on an unverified .build fails fast after 1 build
+# (purging .build and rebuilding from scratch cannot fix Package.swift).
+reset_build .cmux-ci-unverified
+LANE_ENV="FAKE_MISSING_DEP=1" lane
+LANE_ENV=""
+[ "$LANE_STATUS" -ne 0 ] && [ "$BUILDS" -eq 1 ] || fail "missing-dep linker error on unverified .build: exit $LANE_STATUS after $BUILDS builds, want red after 1"
+[[ "$LANE_OUT" == *"::error title=Missing Package.swift dependency::"* ]] || fail "missing-dep fast fail did not emit error annotation"
 
 if [ "$fails" -ne 0 ]; then exit 1; fi
 echo "package-test-lane unverified .build: ok"

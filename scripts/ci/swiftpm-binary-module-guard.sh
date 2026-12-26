@@ -421,3 +421,34 @@ swiftpm_unverified_build() {
 swiftpm_stale_module_failure() {
   bash "$(dirname "${BASH_SOURCE[0]}")/../cmux-next/stale-pcm-retry-needed.sh" "$1"
 }
+
+# swiftpm_manifest_missing_dep_failure LOG: SwiftBuild's dependency scan warned
+# that a target is missing a Package.swift dependency on module M, AND linking
+# that exact target failed with Undefined symbols referencing M. Purging .build
+# and rebuilding from clean outputs cannot fix Package.swift, so an unverified
+# warm build fails fast instead of looping a 30-59m full cold rebuild
+# (2026-12-26: CmuxNextFilesUITests missing CmuxNextDaemonService).
+swiftpm_manifest_missing_dep_failure() {
+  local log="$1"
+  grep -q "is missing a dependency on '" "$log" 2>/dev/null || return 1
+  grep -q "Undefined symbols for architecture" "$log" 2>/dev/null || return 1
+  python3 - "$log" <<'DEP_PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+missing = {}
+for m in re.finditer(
+    r"warning: '([^']+)-product' is missing a dependency on '([^']+)' because dependency scan of Swift module '([^']+)'",
+    text,
+):
+    missing.setdefault(m.group(3), set()).add(m.group(2))
+if not missing:
+    sys.exit(1)
+failed_targets = set(re.findall(r"error: Ld .*/([^/\s]+)\.xctest/Contents/MacOS/\1\b", text))
+undef_start = text.rfind("Undefined symbols for architecture")
+undef_tail = text[undef_start:] if undef_start >= 0 else ""
+for target, mods in missing.items():
+    if target in failed_targets and any(f"{mod}." in undef_tail for mod in mods):
+        sys.exit(0)
+sys.exit(1)
+DEP_PY
+}

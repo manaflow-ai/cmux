@@ -221,6 +221,24 @@ cargo_mem_cap() {
 # anchored ::error title=cmux-tui ...::the compiler was killed line so ordinary lint text cannot masquerade as a
 # kill. At -j1, cmux-tui-clippy-changed.py shards a lone SIGKILLed acpmux (lib test) by ACPMUX_TEST_SHARD.
 # Killed even at -j1 is no verdict (exit 3): a setup fault the controller retries instead of caching as red.
+# Keep the workspace-hack seed marker present whenever cmux-workspace-hack exists in the workspace
+# and either the target dir already holds a build (a reused warm slot, where clippy-base-seed.sh
+# skips restoring) or kache is active (RUSTC_WRAPPER=*kache*). Without .cmux-clippy-workspace-seed,
+# cmux-tui-clippy-changed.py drops `-p cmux-workspace-hack` and disables split_targets: Cargo
+# resolves a narrower per-PR dependency feature set, invalidating reused warm-slot deps, missing
+# fill-kache.py's `--workspace` remote clippy keys (0 hits / 233 misses in 31068b0e, 737s), and
+# checking `--all-targets` on every untouched dependent crate. When cmux-workspace-hack exists,
+# seeded_scope never expands to `--workspace` — it only appends `-p cmux-workspace-hack`.
+ensure_clippy_workspace_hack_marker() {
+  [[ -n "${CARGO_TARGET_DIR:-}" && -f "$root/cmux-tui/crates/cmux-workspace-hack/Cargo.toml" ]] || return 0
+  if [[ -f "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" ]]; then
+    return 0
+  fi
+  if [[ "${RUSTC_WRAPPER:-}" == *kache* ]] || [[ -d "$CARGO_TARGET_DIR" && -n "$(ls -A "$CARGO_TARGET_DIR" 2>/dev/null)" ]]; then
+    mkdir -p "$CARGO_TARGET_DIR"
+    printf 'workspace-hack\n' > "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed"
+  fi
+}
 _clippy_run_log=""
 _clippy_run_marker=""
 clippy_changed_run() {
@@ -612,6 +630,7 @@ if [[ "$mode" == clippy-changed ]]; then
   # A cold target (a just-created slot or a per-job checkout) starts from the base's build, written only by
   # cmux-tui-clippy-seed.yml on feat-cmux-next; a reused slot is left alone, a miss builds cold as before.
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
+  ensure_clippy_workspace_hack_marker
   # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml): a member the base already fails to compile and this
   # change does not touch is not linted (or ratchet-judged) again, so a base red no longer costs the whole run first.
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
@@ -897,6 +916,7 @@ if [[ "$mode" == compile-rust ]]; then
   echo "cargo target: $CARGO_TARGET_DIR"
   step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
+  ensure_clippy_workspace_hack_marker
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
   cap_clippy_jobs

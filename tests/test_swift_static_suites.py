@@ -445,6 +445,59 @@ def _run_parallel_main(priority_classes=(), serial_methods=()):
     return 0 if ok else 1
 
 
+class TargetResolution(unittest.TestCase):
+    def make_pkg(self, tmp: Path) -> Path:
+        pkg = tmp / "Pkg"
+        (pkg / "Tests" / "TargetATests").mkdir(parents=True)
+        (pkg / "Tests" / "TargetBTests").mkdir(parents=True)
+        (pkg / "Tests" / "TargetCTests").mkdir(parents=True)
+        (pkg / "Package.swift").write_text(
+            '// swift-tools-version: 6.0\n'
+            'import PackageDescription\n'
+            'let package = Package(name: "Pkg", targets: [\n'
+            '    .testTarget(name: "TargetATests"),\n'
+            '    .testTarget(name: "TargetBTests"),\n'
+            '    .testTarget(name: "TargetCTests"),\n'
+            '])\n',
+            encoding="utf-8",
+        )
+        (pkg / "Tests" / "TargetATests" / "A.swift").write_text(
+            "struct AlphaSuite { @Test func specialNeedle() {} }\n", encoding="utf-8"
+        )
+        (pkg / "Tests" / "TargetBTests" / "B.swift").write_text(
+            "struct BetaSuite { @Test func other() {} }\n", encoding="utf-8"
+        )
+        (pkg / "Tests" / "TargetCTests" / "C.swift").write_text(
+            "struct GammaSuite { @Test func third() {} }\n", encoding="utf-8"
+        )
+        return pkg
+
+    def test_strict_subset_targets_resolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = self.make_pkg(Path(tmp))
+            self.assertEqual(sss.targets_for_filters(pkg, ["AlphaSuite"]), ["TargetATests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["AlphaSuite", "BetaSuite"]), ["TargetATests", "TargetBTests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["TargetATests.AlphaSuite/specialNeedle"]), ["TargetATests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["each:Beta"]), ["TargetBTests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["specialNeedle"]), ["TargetATests"])
+            self.assertIsNone(sss.targets_for_filters(pkg, ["AlphaSuite", "BetaSuite", "GammaSuite"]))
+            self.assertIsNone(sss.targets_for_filters(pkg, ["Alpha|Beta"]))
+            self.assertIsNone(sss.targets_for_filters(pkg, ["NoSuchSuite"]))
+            done = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/swift_static_suites.py"), "targets", str(pkg), "AlphaSuite,BetaSuite"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(done.stdout.splitlines(), ["TargetATests", "TargetBTests"])
+
+    def test_single_test_target_package_returns_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            (pkg / "Tests" / "OnlyTests").mkdir(parents=True)
+            (pkg / "Package.swift").write_text('.testTarget(name: "OnlyTests")\n', encoding="utf-8")
+            (pkg / "Tests" / "OnlyTests" / "O.swift").write_text("struct OnlySuite { @Test func a() {} }\n", encoding="utf-8")
+            self.assertIsNone(sss.targets_for_filters(pkg, ["OnlySuite"]))
+
+
 if __name__ == "__main__":
     if (
         unittest.main is unittest.TestProgram

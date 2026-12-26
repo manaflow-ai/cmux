@@ -830,9 +830,19 @@ expand_each_filters() {
   local discovery_status=0 discovery_log
   list="$(mktemp -t swift-suite-list.XXXXXX)" filters="$(mktemp -t swift-suite-filters.XXXXXX)"
   discovery_log="$(mktemp -t swift-suite-discovery.XXXXXX)"
-  SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
-    -- swift test list ${configuration[@]+"${configuration[@]}"} --package-path "$package" --skip-build \
-    < /dev/null > "$list" 2> "$discovery_log" || discovery_status=$?
+  if [ "${targeted_build:-0}" = 1 ]; then
+    SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
+      -- python3 scripts/ci/run_swift_test_bundle.py --list "${targeted_bundle_args[@]}" \
+        --xctest-helper "$targeted_xctest_helper" --helper "$targeted_testing_helper" \
+        --platform "$targeted_platform_path" --sdk "$targeted_sdk_path" \
+        --out "$targeted_all_tests" --xctest-out "$targeted_xctest_tests" \
+      < /dev/null > /dev/null 2> "$discovery_log" || discovery_status=$?
+    [ ! -f "$targeted_all_tests" ] || cp "$targeted_all_tests" "$list"
+  else
+    SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
+      -- swift test list ${configuration[@]+"${configuration[@]}"} --package-path "$package" --skip-build \
+      < /dev/null > "$list" 2> "$discovery_log" || discovery_status=$?
+  fi
   # A toolchain/SDK mismatch first shows in discovery, whatever its exit: name it, as the test step does, before
   # its lines read as "unrecognized Swift test discovery record" (base run 46008833629).
   if cat "$list" >> "$discovery_log" && toolchain_mismatch "$discovery_log" "$package (swift test list)"; then
@@ -1084,10 +1094,100 @@ run_suite() {
     fi
     echo "::endgroup::"
   fi
+  local targeted_build=0 targeted_targets=() targeted_bin_path="" targeted_bundle_args=()
+  local targeted_xctest_tool="" targeted_xctest_helper="" targeted_testing_helper=""
+  local targeted_platform_path="" targeted_sdk_path="" targeted_all_tests="" targeted_xctest_tests=""
   if [ "$fleet_products" != 1 ]; then
   swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+  local build_log build_status=0 target_name
+  # On Xcode 27+ (SwiftBuild), each test target links its own `<Target>.xctest` bundle under
+  # `.build/out/Products/<Config>`. Build only the test target(s) our filters can reach instead
+  # of `--build-tests` (all 96 test targets / ~15k tasks in CmuxNext), then discover and run
+  # directly against those built bundles via run_swift_test_bundle.py. Falls back to
+  # `--build-tests` on Linux, sanitizers, native/Xcode 26 build layouts, or ambiguous filters.
+  if [ "$lane_os" != Linux ] && [ -z "${CMUX_SWIFT_SANITIZE:-}" ] && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ]; then
+    local static_target_configuration=debug
+    [ "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" != release ] || static_target_configuration=release
+    while IFS= read -r target_name; do
+      [ -n "$target_name" ] && targeted_targets+=("$target_name")
+    done < <(python3 scripts/ci/swift_static_suites.py targets "$suite_package" "${suite_filters[@]}" \
+      --configuration "$static_target_configuration" 2>/dev/null || true)
+    if [ "${#targeted_targets[@]}" -gt 0 ]; then
+      targeted_bin_path="$(swift build "${configuration[@]}" --package-path "$suite_package" --show-bin-path 2>/dev/null || true)"
+      if [[ "$targeted_bin_path" == */out/Products/* ]]; then
+        local swift_test_bin=""
+        swift_test_bin="$(xcrun --find swift-test 2>/dev/null || true)"
+        targeted_xctest_tool="$(xcrun --find xctest 2>/dev/null || true)"
+        targeted_platform_path="$(xcrun --sdk macosx --show-sdk-platform-path 2>/dev/null || true)"
+        targeted_sdk_path="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+        if [ -n "$swift_test_bin" ]; then
+          targeted_xctest_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-xctest-helper"
+          targeted_testing_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-testing-helper"
+        fi
+        if [ -x "$targeted_xctest_tool" ] && [ -x "$targeted_xctest_helper" ] && [ -x "$targeted_testing_helper" ] \
+          && [ -d "$targeted_platform_path" ]; then
+          targeted_build=1
+        fi
+      fi
+    fi
+  fi
+  if [ "$targeted_build" = 1 ]; then
+    build_suite_targets() {
+      local t s=0
+      : > "$build_log"
+      for t in "${targeted_targets[@]}"; do
+        echo "Building target $t ($suite_package)"
+        swift build --target "$t" "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 \
+          | tee -a "$build_log" || { s=$?; return "$s"; }
+      done
+      return 0
+    }
+    echo "::group::swift build --target (${targeted_targets[*]}) ${configuration[*]} $suite_package"
+    build_status=0
+    build_log="$(mktemp -t swift-suite-build.XXXXXX)"
+    build_suite_targets || build_status=$?
+    if [ "$build_status" -ne 0 ] && swiftpm_unverified_build "$scratch"; then
+      if swiftpm_manifest_missing_dep_failure "$build_log" && ! swiftpm_stale_module_failure "$build_log"; then
+        echo "::error title=Missing Package.swift dependency::$suite_package: SwiftBuild reported an undeclared target dependency; skipping clean rebuild because purging .build cannot fix Package.swift"
+      else
+        echo "::warning title=Unfinished warm build::$suite_package: the build failed on the .build an unfinished step left; building again from clean outputs"
+        swiftpm_purge_build_outputs "$scratch"
+        swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+        build_status=0
+        build_suite_targets || build_status=$?
+      fi
+    elif [ "$build_status" -ne 0 ] && swiftpm_stale_module_failure "$build_log"; then
+      echo "::warning title=Stale precompiled module::$suite_package: the warm build read a stale explicit module; building again from clean outputs"
+      swiftpm_purge_build_outputs "$scratch"
+      swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+      build_status=0
+      build_suite_targets || build_status=$?
+    fi
+    if [ "$build_status" -ne 0 ]; then
+      record_suite_outcome compile "$build_status" "$build_log"
+      exit "$build_status"
+    fi
+    rm -f "$build_log"
+    for target_name in "${targeted_targets[@]}"; do
+      if [ -d "$targeted_bin_path/$target_name.xctest" ]; then
+        targeted_bundle_args+=(--bundle "$targeted_bin_path/$target_name.xctest")
+      else
+        targeted_build=0
+        targeted_bundle_args=()
+        echo "::warning title=Targeted build fallback::$suite_package: $target_name.xctest not found in $targeted_bin_path; falling back to --build-tests"
+        break
+      fi
+    done
+    if [ "$targeted_build" = 1 ]; then
+      targeted_all_tests="$(mktemp -t swift-suite-all-tests.XXXXXX)"
+      targeted_xctest_tests="$(mktemp -t swift-suite-xctest-tests.XXXXXX)"
+      record_built_ref "$suite_package"
+    fi
+    echo "::endgroup::"
+  fi
+  if [ "$targeted_build" != 1 ]; then
   echo "::group::swift build --build-tests ${configuration[*]} $suite_package"
-  local build_log build_status=0
+  build_status=0
   build_log="$(mktemp -t swift-suite-build.XXXXXX)"
   swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 \
     | tee "$build_log" || build_status=$?
@@ -1095,11 +1195,15 @@ run_suite() {
   # binary target), or for a failed build on a .build an unfinished step left
   # (swiftpm_unverified_build): one build from clean outputs, as a cold slot would do.
   if [ "$build_status" -ne 0 ] && swiftpm_unverified_build "$scratch"; then
-    echo "::warning title=Unfinished warm build::$suite_package: the build failed on the .build an unfinished step left; building again from clean outputs"
-    swiftpm_purge_build_outputs "$scratch"
-    swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
-    build_status=0
-    swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 | tee "$build_log" || build_status=$?
+    if swiftpm_manifest_missing_dep_failure "$build_log" && ! swiftpm_stale_module_failure "$build_log"; then
+      echo "::error title=Missing Package.swift dependency::$suite_package: SwiftBuild reported an undeclared target dependency; skipping clean rebuild because purging .build cannot fix Package.swift"
+    else
+      echo "::warning title=Unfinished warm build::$suite_package: the build failed on the .build an unfinished step left; building again from clean outputs"
+      swiftpm_purge_build_outputs "$scratch"
+      swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+      build_status=0
+      swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 | tee "$build_log" || build_status=$?
+    fi
   elif [ "$build_status" -ne 0 ] && swiftpm_stale_module_failure "$build_log"; then
     echo "::warning title=Stale precompiled module::$suite_package: the warm build read a stale explicit module; building again from clean outputs"
     swiftpm_purge_build_outputs "$scratch"
@@ -1115,11 +1219,12 @@ run_suite() {
   record_built_ref "$suite_package"
   echo "::endgroup::"
   fi
+  fi
   # swift build copies String Catalogs into the resource bundles uncompiled; without the
   # compiled <lang>.lproj tables, localization suites fail (cmux-next.yml runs the same step).
   # (xcstringstool is Xcode's: on Linux the listed packages have no catalogs, and their CI job proves it.)
   if [ "$lane_os" != Linux ] && [ -x scripts/cmux-next/compile-string-catalogs.sh ]; then
-    (cd "$suite_package" && "$OLDPWD/scripts/cmux-next/compile-string-catalogs.sh")
+    (cd "$suite_package" && CMUX_SWIFT_BIN_PATH="$targeted_bin_path" "$OLDPWD/scripts/cmux-next/compile-string-catalogs.sh")
   fi
   # One build serves every suite. Each suite runs in its own `swift test` so the
   # summary has a result per suite and one failure does not hide the others.
@@ -1146,20 +1251,36 @@ run_suite() {
   expand_each_filters "$suite_package"
   local log filter status started result failed=0 first_failure_status=0 display_only=0 ran_suites=0 not_run_why="" rows=()
   local ran skipped reason reasons daemon_skips display_skips hint display_step_skips product_name product=()
+  local suite_package_abs=""
+  [ "$targeted_build" != 1 ] || suite_package_abs="$(cd "$suite_package" && pwd -P)"
   for filter in "${suite_filters[@]}"; do
     echo "::group::swift test --filter $filter"
-    # Only the suite's own test bundle starts; without this every bundle of the package does (swift_test_product.py).
-    product=()
-    product_name="$(python3 scripts/ci/swift_test_product.py "$suite_package" "$filter")" || product_name=""
-    [ -z "$product_name" ] || product=(--test-product "$product_name")
     log="$(mktemp -t swift-suite-test.XXXXXX)"
     started=$SECONDS
     status=0
-    python3 scripts/ci/hung_test_watchdog.py \
-      --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
-      --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
-      --sample-seconds 5 --label "$filter" --log "$log" \
-      -- swift test "${configuration[@]}" --package-path "$suite_package" --skip-build ${product[@]+"${product[@]}"} --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+    if [ "$targeted_build" = 1 ]; then
+      CMUX_MAIN_THREAD_CHECKER="${CMUX_MAIN_THREAD_CHECKER:-off}" \
+      python3 scripts/ci/hung_test_watchdog.py \
+        --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
+        --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
+        --sample-seconds 5 --label "$filter" --log "$log" \
+        -- python3 scripts/ci/run_swift_test_bundle.py "${targeted_bundle_args[@]}" \
+          --xctest "$targeted_xctest_tool" --helper "$targeted_testing_helper" \
+          --platform "$targeted_platform_path" --sdk "$targeted_sdk_path" \
+          --cwd "$suite_package_abs" \
+          --tests "$targeted_all_tests" --xctest-tests "$targeted_xctest_tests" \
+          --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+    else
+      # Only the suite's own test bundle starts; without this every bundle of the package does (swift_test_product.py).
+      product=()
+      product_name="$(python3 scripts/ci/swift_test_product.py "$suite_package" "$filter")" || product_name=""
+      [ -z "$product_name" ] || product=(--test-product "$product_name")
+      python3 scripts/ci/hung_test_watchdog.py \
+        --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
+        --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
+        --sample-seconds 5 --label "$filter" --log "$log" \
+        -- swift test "${configuration[@]}" --package-path "$suite_package" --skip-build ${product[@]+"${product[@]}"} --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+    fi
     if toolchain_mismatch "$log" "$filter in $suite_package"; then
       [ "$status" -ne 0 ] || status=1
     elif [ "$status" -eq 0 ]; then
@@ -1283,7 +1404,7 @@ compile_one() {
   local log="$1" status=0
   shift
   swift build "$@" < /dev/null 2>&1 | tee "$log" || status=$?
-  if [ "$status" -ne 0 ] && { swiftpm_unverified_build "$compile_scratch" || swiftpm_stale_module_failure "$log"; }; then
+  if [ "$status" -ne 0 ] && { swiftpm_stale_module_failure "$log" || { swiftpm_unverified_build "$compile_scratch" && ! swiftpm_manifest_missing_dep_failure "$log"; }; }; then
     echo "::warning title=Stale precompiled module::the warm build read a stale explicit module or an unfinished step's .build; building again from clean outputs"
     swiftpm_purge_build_outputs "$compile_scratch"
     swiftpm_binary_module_guard "$compile_pkgdir" "$compile_scratch" || exit $? # 75: fetch failed, nothing compiled

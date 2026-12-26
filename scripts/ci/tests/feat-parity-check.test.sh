@@ -377,7 +377,7 @@ if [[ "\$1" == cargo-home-prepare ]]; then
   echo "\$want"
   exit 0
 fi
-[[ "\$1" != restore ]] || { mkdir -p "\$2"; echo inputs > "\$2/.cmux-clippy-workspace-seed"; }
+[[ "\$1" != restore || "\${CLIPPY_SEED_SKIP:-0}" == 1 ]] || { mkdir -p "\$2"; echo inputs > "\$2/.cmux-clippy-workspace-seed"; }
 SEEDSTUB
 chmod +x "$C/scripts/ci/clippy-base-seed.sh"
 : >"$C/ghostty-next/build.zig"
@@ -486,6 +486,36 @@ if [[ "$(id -u)" != 0 ]]; then
   grep -q "is not readable; keeping $TMP/have-cargo" < <(printf '%s\n' "$out") || fail "did not log fallback for unreadable seed config.toml: $out"
   grep -q "^clippy-base-seed restore .* cargo_home=$TMP/have-cargo$" "$TMP/calls" || fail "did not keep have CARGO_HOME when seed config.toml was unreadable: $(calls)"
 fi
+# Reused warm slot (clippy-base-seed restore skipped, non-empty target) and kache-backed cold slot
+# both keep .cmux-clippy-workspace-seed active when cmux-workspace-hack exists so clippy-changed.py
+# preserves `-p cmux-workspace-hack` + split_targets and hits fill-kache.py remote clippy keys.
+mkdir -p "$C/cmux-tui/crates/cmux-workspace-hack"
+printf '[package]\nname = "cmux-workspace-hack"\n' >"$C/cmux-tui/crates/cmux-workspace-hack/Cargo.toml"
+mkdir -p "$C/.build/cmux-tui-clippy-target/debug"
+: >"$C/.build/cmux-tui-clippy-target/debug/existing"
+rm -f "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-seed" "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-scope"
+: >"$TMP/calls"
+out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k   CLIPPY_SEED_SKIP=1   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo"   /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust reused warm slot failed: $out"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=1 scope=1 --repo --base --lints-on-changed-lines$' "$TMP/calls"   || fail "compile-rust reused warm slot did not restore workspace-hack seed marker: $(calls)"
+# clippy-changed on a reused warm slot also restores the marker and passes scope=1 to the panic ratchet.
+rm -f "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-seed" "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-scope"
+: >"$TMP/calls"
+out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k   CLIPPY_SEED_SKIP=1   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo"   /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || fail "clippy-changed reused warm slot failed: $out"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=1 scope=1 --repo --base$' "$TMP/calls"   || fail "clippy-changed reused warm slot did not restore workspace-hack seed marker: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls"   || fail "clippy-changed reused warm slot panic ratchet did not see scope=1: $(calls)"
+# Cold slot with kache wrapper also writes the workspace-hack marker.
+rm -rf "$C/.build/cmux-tui-clippy-target"
+: >"$TMP/calls"
+out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k   CLIPPY_SEED_SKIP=1 RUSTC_WRAPPER=/opt/kache/kache   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo"   /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust cold kache slot failed: $out"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=/opt/kache/kache stamps=clippy-seed/clippy-seed/0 seed=1 scope=1 --repo --base --lints-on-changed-lines$' "$TMP/calls"   || fail "compile-rust cold kache slot did not set workspace-hack seed marker: $(calls)"
+# Without cmux-workspace-hack in the checkout, never synthesize the marker (avoid widening to --workspace).
+rm -rf "$C/cmux-tui/crates/cmux-workspace-hack"
+mkdir -p "$C/.build/cmux-tui-clippy-target/debug"
+: >"$C/.build/cmux-tui-clippy-target/debug/existing"
+rm -f "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-seed" "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-scope"
+: >"$TMP/calls"
+out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k   CLIPPY_SEED_SKIP=1 RUSTC_WRAPPER=/opt/kache/kache   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo"   /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust without workspace-hack failed: $out"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=/opt/kache/kache stamps=clippy-seed/clippy-seed/0 seed=0 scope=0 --repo --base --lints-on-changed-lines$' "$TMP/calls"   || fail "compile-rust synthesized seed marker without cmux-workspace-hack: $(calls)"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 ARGS=(deploy)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"

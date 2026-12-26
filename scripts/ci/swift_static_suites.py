@@ -25,6 +25,10 @@ CLI:
   swift_static_suites.py check PACKAGE_DIR FILTER[,FILTER...]... [--configuration debug|release]
       exit 0 when every filter can match a compiled test (or the package has no test source to read);
       exit 1 naming each one that cannot; an OldTarget.Suite whose suite moved names the target that holds it now
+  swift_static_suites.py targets PACKAGE_DIR FILTER[,FILTER...]... [--configuration debug|release]
+      print the sorted test targets that FILTERs can match, one per line, when they are a strict
+      non-empty subset of the package's `.testTarget`s; print nothing when every test target may be
+      needed or any filter is ambiguous (caller falls back to `--build-tests`)
 """
 from __future__ import annotations
 
@@ -456,9 +460,126 @@ def moved_to(flt: str, ids: list[str]) -> list[str]:
     return [i for i in ids if i.split(".", 1)[-1] == flt.split(".")[-1]]
 
 
+FUNC_NAME = re.compile(r"\bfunc\s+([A-Za-z_]\w*)")
+TEST_TARGET_CALL = re.compile(r"\.testTarget\(")
+NAME_ARG = re.compile(r'name:\s*"([^"]+)"')
+PATH_ARG = re.compile(r'path:\s*"([^"]+)"')
+
+
+def _closing_paren(text: str, open_at: int) -> int:
+    depth = 0
+    in_str = False
+    i = open_at
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def manifest_test_targets(package_dir: Path) -> dict[str, str]:
+    """{testTarget name: relative source directory} from Package.swift."""
+    try:
+        manifest = blank_comments_and_strings_keep_literals(
+            (package_dir / "Package.swift").read_text(encoding="utf-8", errors="replace")
+        )
+    except OSError:
+        return {}
+    targets: dict[str, str] = {}
+    inside = -1
+    for match in TEST_TARGET_CALL.finditer(manifest):
+        open_at = match.end() - 1
+        if open_at < inside:
+            continue
+        close_at = _closing_paren(manifest, open_at)
+        if close_at < 0:
+            continue
+        block = manifest[open_at:close_at]
+        name_m = NAME_ARG.search(block)
+        if not name_m:
+            continue
+        name = name_m.group(1)
+        path_m = PATH_ARG.search(block)
+        targets[name] = path_m.group(1) if path_m else f"Tests/{name}"
+        inside = close_at
+    return targets
+
+
+def targets_for_filters(package_dir: Path, wanted: list[str], configuration: str = "debug") -> list[str] | None:
+    """Sorted test targets that `wanted` filters can match when they are a strict non-empty subset of the
+    package's test targets; None when `--build-tests` should be used instead."""
+    test_targets = manifest_test_targets(package_dir)
+    if len(test_targets) <= 1 or not wanted:
+        return None
+    defines = package_defines(package_dir, configuration)
+    holding_by_target: dict[str, set[str]] = {}
+    funcs_by_target: dict[str, set[str]] = {}
+    for target, rel_dir in test_targets.items():
+        root = package_dir / rel_dir
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.swift")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if not TEST_MARK.search(text):
+                continue
+            _, holding = scan(text, defines)
+            holding_by_target.setdefault(target, set()).update(holding)
+            compiled = "\n".join(compiled_lines(blank_comments_and_strings(text), defines))
+            funcs_by_target.setdefault(target, set()).update(FUNC_NAME.findall(compiled))
+    ids = sorted(f"{target}.{name}" for target, names in holding_by_target.items() for name in names)
+    if not ids:
+        return None
+    selected: set[str] = set()
+    for flt in wanted:
+        if flt.startswith("each:"):
+            word = flt[5:]
+            matched = {i.split(".", 1)[0] for i in ids if word in i.split(".", 1)[-1]}
+            if not matched:
+                return None
+            selected |= matched
+            continue
+        if not re.fullmatch(r"[A-Za-z_][\w.]*(?:/[\w()]+)?", flt):
+            return None
+        head = flt.split("/", 1)[0]
+        matched: set[str] = set()
+        if head in test_targets:
+            matched.add(head)
+        for i in ids:
+            t = i.split(".", 1)[0]
+            if head in (i + "/") or ("." in head and ("." + head.split(".")[-1] + "/") in (i + "/")):
+                matched.add(t)
+        if "/" not in flt and "." not in flt:
+            for t, funcs in funcs_by_target.items():
+                if any(head in fn for fn in funcs):
+                    matched.add(t)
+        if not matched:
+            return None
+        selected |= matched
+    if 0 < len(selected) < len(test_targets):
+        return sorted(selected)
+    return None
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("mode", choices=("list", "check"))
+    parser.add_argument("mode", choices=("list", "check", "targets"))
     parser.add_argument("package")
     parser.add_argument("filters", nargs="*")
     parser.add_argument("--configuration", default="debug", choices=("debug", "release"))
@@ -470,6 +591,12 @@ def main(argv: list[str]) -> int:
     if not (package_dir / "Package.swift").is_file():
         print(f"swift_static_suites: {package_dir} has no Package.swift", file=sys.stderr)
         return 2
+    if args.mode == "targets":
+        wanted = [f for arg in args.filters for f in arg.split(",") if f]
+        picked = targets_for_filters(package_dir, wanted, args.configuration)
+        if picked:
+            print("\n".join(picked))
+        return 0
     found = suites(package_dir, args.configuration)
     ids = sorted(f"{target}.{name}" for name, targets in found.items() for target in targets)
     if args.mode == "list":

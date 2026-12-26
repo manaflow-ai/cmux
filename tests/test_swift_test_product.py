@@ -108,6 +108,154 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
         text = (ROOT / "scripts/ci/package-test-lane.sh").read_text(encoding="utf-8")
         self.assertIn('--skip-build ${product[@]+"${product[@]}"} --filter "$(swift_filter "$filter")"', text)
 
+    def test_targeted_swiftbuild_builds_only_needed_target_and_lists_bundles(self):
+        import shutil
+        with tempfile.TemporaryDirectory(prefix="lane-targeted-") as tmp_s:
+            scratch = Path(tmp_s)
+            repo = scratch / "cmux"
+            (repo / "scripts").mkdir(parents=True)
+            shutil.copytree(ROOT / "scripts/ci", repo / "scripts/ci")
+            pkg = repo / "Packages/macOS/Multi"
+            (pkg / "Tests/TargetATests").mkdir(parents=True)
+            (pkg / "Tests/TargetBTests").mkdir(parents=True)
+            (pkg / "Package.swift").write_text(
+                '// swift-tools-version: 6.0\n'
+                'import PackageDescription\n'
+                'let package = Package(name: "Multi", targets: [\n'
+                '    .testTarget(name: "TargetATests"),\n'
+                '    .testTarget(name: "TargetBTests"),\n'
+                '])\n',
+                encoding="utf-8",
+            )
+            (pkg / "Tests/TargetATests/ATests.swift").write_text(
+                "struct ASuite { @Test func ok() {} }\nfinal class AXCTests: XCTestCase { func testXC() {} }\n",
+                encoding="utf-8",
+            )
+            (pkg / "Tests/TargetBTests/BTests.swift").write_text(
+                "struct BSuite { @Test func broken() {} }\n", encoding="utf-8"
+            )
+            for cmd in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "init")):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *cmd], check=True)
+
+            dev = scratch / "Xcode.app/Contents/Developer"
+            tc_bin = dev / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
+            tc_libexec = dev / "Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm"
+            platform = dev / "Platforms/MacOSX.platform"
+            sdk = platform / "Developer/SDKs/MacOSX.sdk"
+            for d in (tc_bin, tc_libexec, sdk):
+                d.mkdir(parents=True)
+
+            bin_products = pkg / ".build/out/Products/Debug"
+            log = scratch / "calls.log"
+            bin_dir = scratch / "bin"
+            bin_dir.mkdir()
+            (tc_bin / "swift-test").write_text("#!/bin/bash\nexit 0\n")
+            (tc_bin / "xctest").write_text(
+                "#!/bin/bash\n"
+                'echo "xctest $*" >> "$FAKE_LOG"\n'
+                "echo \"Test Suite 'Selected tests' started at 2026-12-26 00:00:00.000.\"\n"
+                "echo \"Test Suite 'Selected tests' passed at 2026-12-26 00:00:00.001.\"\n"
+                'echo "	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds"\n'
+            )
+            (tc_libexec / "swiftpm-xctest-helper").write_text(
+                "#!/bin/bash\n"
+                'bundle="$1"; out="$2"\n'
+                'if [[ "$bundle" == *TargetATests.xctest ]]; then\n'
+                '  cat > "$out" <<JSON\n{"name":"All Tests","tests":[{"name":"TargetATests.xctest","tests":[{"name":"TargetATests.AXCTests","tests":[{"name":"testXC"}]}]}]}\nJSON\n'
+                'else\n'
+                '  cat > "$out" <<JSON\n{"name":"All Tests","tests":[]}\nJSON\n'
+                "fi\n"
+            )
+            (tc_libexec / "swiftpm-testing-helper").write_text(
+                "#!/bin/bash\n"
+                'echo "helper $*" >> "$FAKE_LOG"\n'
+                'for a in "$@"; do\n'
+                '  if [ "$a" = --list-tests ]; then\n'
+                '    if [[ "$*" == *OnlyXCTests* ]]; then exit 69; fi\n'
+                '    echo "TargetATests.ASuite/ok()"\n'
+                '    exit 0\n'
+                '  fi\n'
+                'done\n'
+                'echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."\n'
+            )
+            (bin_dir / "xcrun").write_text(
+                "#!/bin/bash\n"
+                'case "$*" in\n'
+                f'  *"--find swift-test"*) echo "{tc_bin / "swift-test"}" ;;\n'
+                f'  *"--find xctest"*) echo "{tc_bin / "xctest"}" ;;\n'
+                f'  *"--show-sdk-platform-path"*) echo "{platform}" ;;\n'
+                f'  *"--show-sdk-path"*) echo "{sdk}" ;;\n'
+                '  *) exit 1 ;;\n'
+                "esac\n"
+            )
+            (bin_dir / "swift").write_text(
+                "#!/bin/bash\n"
+                'case "$1 ${2:-}" in "package resolve"|"--version "*) exit 0 ;; esac\n'
+                'for a in "$@"; do\n'
+                f'  if [ "$a" = --show-bin-path ]; then echo "{bin_products}"; exit 0; fi\n'
+                'done\n'
+                'echo "swift $*" >> "$FAKE_LOG"\n'
+                'if [ "$1" = build ]; then\n'
+                '  target=""\n'
+                '  prev=""\n'
+                '  for a in "$@"; do\n'
+                '    if [ "$prev" = --target ]; then target="$a"; fi\n'
+                '    prev="$a"\n'
+                '  done\n'
+                '  if [ -n "$target" ]; then\n'
+                f'    mkdir -p "{bin_products}/$target.xctest/Contents/MacOS"\n'
+                f'    : > "{bin_products}/$target.xctest/Contents/MacOS/$target"\n'
+                '  fi\n'
+                '  echo "Build complete!"\n'
+                'elif [ "$1" = test ]; then\n'
+                '  if [ "${2:-}" = list ]; then echo "TargetATests.ASuite/ok()"; echo "TargetATests.AXCTests/testXC"; exit 0; fi\n'
+                '  echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."\n'
+                'fi\n'
+            )
+            for tool in (tc_bin / "swift-test", tc_bin / "xctest", tc_libexec / "swiftpm-xctest-helper",
+                         tc_libexec / "swiftpm-testing-helper", bin_dir / "xcrun", bin_dir / "swift"):
+                tool.chmod(0o755)
+
+            (scratch / "tmp").mkdir()
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(log),
+                   "DEVELOPER_DIR": str(dev), "RUNNER_TEMP": str(scratch / "tmp"),
+                   "CMUX_PACKAGE_LANE_TEST_OS": "Darwin"}
+            for name in ("GITHUB_OUTPUT", "GITHUB_ACTIONS", "EVENT_NAME", "FULL_SUITE", "CMUX_SWIFT_TEST_DEBUG_INFO",
+                         "CMUX_SWIFT_SANITIZE", "CMUX_SWIFT_SUITE_CONFIGURATION", "CMUX_CI_CPU_BUDGET",
+                         "CMUX_SWIFT_SUITE_TARGETED_BUILD"):
+                env.pop(name, None)
+
+            r = subprocess.run(["bash", "scripts/ci/package-test-lane.sh", "suite", "Packages/macOS/Multi", "ASuite,AXCTests"],
+                               cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+            calls = log.read_text() if log.exists() else ""
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("swift build --target TargetATests ", calls)
+            self.assertNotIn("--build-tests", calls)
+            self.assertNotIn("TargetBTests", calls)
+            self.assertIn("xctest -XCTest TargetATests.AXCTests/testXC", calls)
+            self.assertIn("--filter ASuite", calls)
+
+            log.write_text("")
+            r2 = subprocess.run(["bash", "scripts/ci/package-test-lane.sh", "suite", "Packages/macOS/Multi", "ASuite"],
+                                cwd=repo, env={**env, "CMUX_SWIFT_SUITE_TARGETED_BUILD": "0"},
+                                capture_output=True, text=True, timeout=120)
+            calls2 = log.read_text() if log.exists() else ""
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertIn("swift build --build-tests ", calls2)
+
+            only_xc = bin_products / "OnlyXCTests.xctest"
+            (only_xc / "Contents/MacOS").mkdir(parents=True)
+            (only_xc / "Contents/MacOS/OnlyXCTests").write_text("")
+            r3 = subprocess.run(
+                [sys.executable, str(repo / "scripts/ci/run_swift_test_bundle.py"), "--list",
+                 "--bundle", str(only_xc), "--xctest-helper", str(tc_libexec / "swiftpm-xctest-helper"),
+                 "--helper", str(tc_libexec / "swiftpm-testing-helper"),
+                 "--platform", str(platform), "--sdk", str(sdk),
+                 "--out", str(scratch / "only_xc_all.txt"), "--xctest-out", str(scratch / "only_xc_xc.txt")],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r3.returncode, 0, r3.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
