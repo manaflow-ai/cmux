@@ -3,6 +3,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_compile_result as f  # noqa: E402
@@ -45,6 +46,22 @@ def run(answers, wait=1500, no_record=600, per_read=5, queued_max=0, phase=""):
 
 
 class ReadTest(unittest.TestCase):
+    def test_cli_passes_down_after_override_to_read(self):
+        original = f.read
+        captured = {}
+
+        def fake_read(*args, **kwargs):
+            captured.update(kwargs)
+            return "none", "test"
+
+        try:
+            f.read = fake_read
+            with mock.patch("sys.stdout"):
+                f.main(["--sha", SHA, "--repo", REPO, "--down-after", "17"])
+        finally:
+            f.read = original
+        self.assertEqual(captured["down_after"], 17)
+
     def test_pass_and_fail_are_verdicts(self):
         self.assertEqual(run([(200, rec("pass"))])[0], "pass")
         self.assertEqual(run([(200, rec("fail"))])[0], "fail")
