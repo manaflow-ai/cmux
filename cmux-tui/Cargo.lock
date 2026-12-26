@@ -77,6 +77,7 @@ dependencies = [
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",
+ "cmux-remote-web",
  "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
