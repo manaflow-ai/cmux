@@ -1626,6 +1626,18 @@ class QueryTests(unittest.TestCase):
                 logs.query("fixture-token", PROD, 1, 2)
         self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 403")
 
+    def test_a_query_told_to_wait_seconds_still_waits_the_whole_time(self):
+        def limited(*_, **__):
+            raise urllib.error.HTTPError("https://x", 429, "Too Many Requests", {"retry-after": "0"}, io.BytesIO(b""))
+
+        with patch.object(logs.urllib.request, "urlopen", side_effect=limited), patch.object(logs.time, "sleep") as sleep:
+            with self.assertRaises(SystemExit) as raised:
+                logs.query("fixture-token", PROD, 1, 2)
+        self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 429")
+        waits = [c.args[0] for c in sleep.call_args_list]
+        self.assertGreaterEqual(sum(waits), logs.RATE_LIMIT_MINUTES * 60)
+        self.assertLess(len(waits), 25)
+
     def test_a_rate_limited_query_waits_as_told_and_goes_on(self):
         def limited(after=None):
             return urllib.error.HTTPError("https://x", 429, "Too Many Requests", {"retry-after": after} if after else {}, io.BytesIO(b""))
