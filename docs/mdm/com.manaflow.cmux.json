@@ -179,7 +179,7 @@
     },
     "agentPane.display.font.size" : {
       "default" : 14,
-      "description" : "Chat Font Size",
+      "description" : "Sets the text size for messages and drafts in Chief, agent and subagent chats before zoom.",
       "maximum" : 28,
       "minimum" : 10,
       "title" : "Chat Font Size",

@@ -991,6 +991,10 @@
             "key": "settings.agentPane.display.fontSize",
             "text": "Chat Font Size"
           },
+          "help": {
+            "key": "settings.agentPane.display.fontSize.help",
+            "text": "Sets the text size for messages and drafts in Chief, agent and subagent chats before zoom."
+          },
           "kind": "number",
           "range": {
             "min": 10,
@@ -1001,6 +1005,9 @@
           },
           "default": 14,
           "keywords": [
+            "chief",
+            "subagent",
+            "composer",
             "agent",
             "chat",
             "acp",

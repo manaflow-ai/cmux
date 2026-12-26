@@ -24,6 +24,17 @@ public final class SettingsApplier {
     public static var validDensities: Set<String> { Set(DensityPreset.allCases.map(\.rawValue)) }
     public static var validMetrics: Set<String> { Set(MetricKey.allCases.map(\.rawValue)) }
 
+    /// Read the same effective root as the agent page, including live previews and managed values.
+    func applyChatSizing(_ snapshot: CmuxConfigSnapshot) {
+        let fontSize = SettingsSchema.descriptor(for: AgentPaneDisplaySettingsSchema.fontSizePath)
+        let points = CGFloat(fontSize?.effectiveValue(in: snapshot.root)?.doubleValue ?? AgentPaneDisplaySettingsSchema.fontSizeDefault)
+        if design.chatFontSize != points { design.chatFontSize = points }
+        let agentPaneZoom = CGFloat(min(max(snapshot.agentPaneZoom, AgentPaneZoomSetting.range.lowerBound), AgentPaneZoomSetting.range.upperBound))
+        if design.agentPaneZoom != agentPaneZoom { design.agentPaneZoom = agentPaneZoom }
+        let chiefZoom = CGFloat(min(max(snapshot.chiefZoom, ChiefZoomSetting.range.lowerBound), ChiefZoomSetting.range.upperBound))
+        if design.chiefZoom != chiefZoom { design.chiefZoom = chiefZoom }
+    }
+
     /// Applies `snapshot` and returns every diagnostic: the parse
     /// diagnostics, unknown action IDs, chords, and shortcut conflicts.
     @discardableResult
@@ -51,10 +62,7 @@ public final class SettingsApplier {
         if design.uiScale != uiScale { design.uiScale = uiScale }
         let interfaceScale = DesignSettings.clampedInterfaceScale(CGFloat(snapshot.interfaceScale))
         if design.interfaceScale != interfaceScale { design.interfaceScale = interfaceScale }
-        let agentPaneZoom = CGFloat(min(max(snapshot.agentPaneZoom, AgentPaneZoomSetting.range.lowerBound), AgentPaneZoomSetting.range.upperBound))
-        if design.agentPaneZoom != agentPaneZoom { design.agentPaneZoom = agentPaneZoom }
-        let chiefZoom = CGFloat(min(max(snapshot.chiefZoom, ChiefZoomSetting.range.lowerBound), ChiefZoomSetting.range.upperBound))
-        if design.chiefZoom != chiefZoom { design.chiefZoom = chiefZoom }
+        applyChatSizing(snapshot)
         if design.animationSpeed != snapshot.animationSpeed { design.animationSpeed = snapshot.animationSpeed }
         if design.enabledAnimations != snapshot.animationKinds.enabled { design.enabledAnimations = snapshot.animationKinds.enabled }
         if design.paneAnimations != snapshot.paneAnimations { design.paneAnimations = snapshot.paneAnimations }

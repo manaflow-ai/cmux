@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agentPane.display.fontSize.help" : {
+      "comment" : "Chat Font Size help. Chief is the name of the built-in assistant.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sets the text size for messages and drafts in Chief, agent and subagent chats before zoom."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحدد حجم نص الرسائل والمسودات في محادثات Chief والوكلاء والوكلاء الفرعيين قبل التكبير أو التصغير."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postavlja veličinu teksta poruka i nacrta u razgovorima s Chiefom, agentima i podagentima prije zumiranja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indstiller tekststørrelsen for beskeder og kladder i chats med Chief, agenter og underagenter før zoom."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legt die Textgröße für Nachrichten und Entwürfe in Chats mit Chief, Agenten und Unteragenten vor dem Zoomen fest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Define el tamaño del texto de los mensajes y borradores en los chats con Chief, agentes y subagentes antes de aplicar el zoom."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Définit la taille du texte des messages et des brouillons dans les discussions avec Chief, les agents et les sous-agents avant le zoom."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imposta la dimensione del testo dei messaggi e delle bozze nelle chat con Chief, agenti e sottoagenti prima dello zoom."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ズームを適用する前の、Chief、エージェント、サブエージェントとのチャットのメッセージと下書きの文字サイズを設定します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំណត់ទំហំអក្សរនៃសារ និងសេចក្ដីព្រាងក្នុងការជជែកជាមួយ Chief ភ្នាក់ងារ និងភ្នាក់ងាររង មុនពេលពង្រីក ឬបង្រួម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확대/축소를 적용하기 전 Chief, 에이전트 및 하위 에이전트 채팅의 메시지와 초안 텍스트 크기를 설정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Angir tekststørrelsen for meldinger og utkast i samtaler med Chief, agenter og underagenter før zoom."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ustawia rozmiar tekstu wiadomości i szkiców w czatach z Chief, agentami i podagentami przed zastosowaniem powiększenia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Define o tamanho do texto das mensagens e dos rascunhos nas conversas com Chief, agentes e subagentes antes do zoom."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Задаёт размер текста сообщений и черновиков в чатах с Chief, агентами и субагентами до изменения масштаба."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตั้งค่าขนาดข้อความและฉบับร่างในแชทกับ Chief เอเจนต์ และเอเจนต์ย่อยก่อนปรับซูม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yakınlaştırma öncesinde Chief, ajan ve alt ajan sohbetlerindeki mesajların ve taslakların metin boyutunu ayarlar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Задає розмір тексту повідомлень і чернеток у чатах із Chief, агентами й субагентами до зміни масштабу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt cỡ chữ cho tin nhắn và bản nháp trong cuộc trò chuyện với Chief, tác nhân và tác nhân phụ trước khi thu phóng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置与 Chief、智能体及子智能体聊天时，消息和草稿在缩放前的文字大小。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定與 Chief、代理程式和子代理程式聊天時，訊息與草稿在縮放前的文字大小。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
