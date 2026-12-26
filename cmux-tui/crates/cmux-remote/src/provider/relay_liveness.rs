@@ -243,6 +243,7 @@ impl Liveness {
     }
 
     /// Whether heartbeats are currently held for a VM pause ([`Self::hold`]).
+    #[cfg(test)]
     pub(crate) fn is_held(&self) -> bool {
         self.held_until.is_some()
     }
