@@ -14,7 +14,6 @@ import { FakeMac, type MacOptions, type Pair, pair } from "./hosted/mac.ts";
 const ORIGIN = "https://cloud.example.test";
 const MACHINE = "machine_00000000-0000-4000-8000-000000000001";
 const ANN = { user: { id: "user.a", email: "ann@example.test", name: "Ann" }, teams: [{ id: "t1", name: "One", personal: false }], defaultTeam: "t1" };
-const CODE = `cmj_${"a".repeat(32)}`;
 
 class Kept {
   m = new Map<string, string>();
@@ -80,6 +79,8 @@ let commands: Record<string, unknown>[] = [];
 let faults: unknown[] = [];
 let went: string[] = [];
 let known: string[] = [];
+/** The host's answer to a browser that asks to be added, when it is no. */
+let refusal: { status: number; code: string } | null = null;
 let dialed: (s: Socket) => void;
 
 const TREE = {
@@ -144,6 +145,7 @@ afterEach(() => {
 beforeEach(() => {
   [asked, commands, faults, went, known, Socket.circuits] = [[], [], [], [], [], []];
   dialed = serve;
+  refusal = null;
   keys = new Keys();
   for (const tab of [one, two]) tab.ownKey.useKeyStore(keys);
   stub("localStorage", (local = new Kept()));
@@ -156,6 +158,7 @@ beforeEach(() => {
     asked.push({ url: at, method: init.method ?? "GET", headers: { ...init.headers }, ...(typeof init.body === "string" ? { body: init.body } : {}) });
     if (at === "/auth/me") return Response.json(ANN);
     if (at === "/v1/own/device") {
+      if (refusal) return Response.json({ error: "no", code: refusal.code }, { status: refusal.status });
       const { public_key } = JSON.parse(String(init.body)) as { public_key: string };
       known.push(public_key);
       return Response.json({ machine: "machine_browser" });
@@ -168,7 +171,7 @@ const machine = () => ({ machine: MACHINE, name: "Ann's Mac", host: "mac", platf
 /** A tab of Ann's with this browser added, and its link to the Mac. */
 async function opened(tab: typeof Hosted) {
   const actions = tab.session.begin(ANN, "t1", () => tab.session.end());
-  if (!keys.m.size) expect(await tab.own.addBrowser("user.a", CODE, "Browser on Test")).toBeNull();
+  if (!keys.m.size) expect(await tab.own.addBrowser("user.a", "Browser on Test")).toEqual({ k: "added" });
   const link = tab.ownMac.macLink(machine());
   await until("the Mac opens", () => link.state.k === "open");
   return { actions, link };
@@ -212,7 +215,7 @@ test("the device key cannot be read by a script, and only its public half is sen
   expect(key.privateKey.extractable).toBe(false);
   for (const format of ["pkcs8", "jwk", "raw"] as const) await expect(crypto.subtle.exportKey(format as "pkcs8", key.privateKey)).rejects.toThrow();
   expect(asked.filter((a) => a.url.startsWith("/v1/own/")).map((a) => [a.method, a.url, a.body])).toEqual([
-    ["POST", "/v1/own/device", JSON.stringify({ public_key: known[0], name: "Browser on Test", code: CODE })],
+    ["POST", "/v1/own/device", JSON.stringify({ public_key: known[0], name: "Browser on Test" })],
   ]);
 });
 
@@ -264,7 +267,7 @@ test("right after it was added, the browser waits for the Mac to learn of it, an
   // First the host has no route to the Mac for this browser, then the Mac does not know it yet.
   dialed = (s) => (++dials === 1 ? s.drop(1006) : s.serve({ admits: () => dials > 2, command }));
   one.session.begin(ANN, "t1", () => {});
-  await one.own.addBrowser("user.a", CODE, "Browser");
+  await one.own.addBrowser("user.a", "Browser");
   const link = one.ownMac.macLink(machine());
   const seen = new Set<string>();
   link.subscribe(() => void seen.add(link.state.k));
@@ -275,7 +278,7 @@ test("right after it was added, the browser waits for the Mac to learn of it, an
 
 test("a Mac with browsers off, and something else in place of the Mac, are told in words", async () => {
   one.session.begin(ANN, "t1", () => {});
-  await one.own.addBrowser("user.a", CODE, "Browser");
+  await one.own.addBrowser("user.a", "Browser");
   dialed = (s) => s.serve({ admits: () => true, command, service: '{"ok":false,"reason":"consent_required","error":"signed-in browsers are off"}' });
   const off = one.ownMac.macLink(machine());
   await until("a refusal", () => off.state.k === "refused");
@@ -299,11 +302,54 @@ test("a dropped connection comes back with its terminal", async () => {
   expect(states).toEqual(["connecting", "attached", "disconnected", "attached"]);
 });
 
-test("the join code is found in the pasted line, and nothing else is taken for one", () => {
-  const line = `curl -fsSL https://api.example.test/v1/machines/join.sh | CMUX_JOIN=${CODE} sh`;
-  expect(one.own.joinCode(line)).toBe(CODE);
-  expect(one.own.joinCode(` ${CODE}\n`)).toBe(CODE);
-  for (const bad of ["", "cmj_short", `x${CODE}`]) expect(one.own.joinCode(bad)).toBeNull();
+test("an old sign-in adds nothing: the session ends, the person signs in, and the page goes on by itself once", async () => {
+  const actions = one.session.begin(ANN, "t1", () => {});
+  stub("location", { origin: ORIGIN, pathname: "/app/own", search: "", replace: (to: string) => void went.push(to) });
+  refusal = { status: 403, code: "own.sign_in_again" };
+  expect(await one.own.addBrowser("user.a", "Browser")).toEqual({ k: "sign-in" });
+  expect(keys.m.size).toBe(0); // the refused key is not kept
+  one.own.resumeAfterSignIn("user.a");
+  expect(await actions.signInAgain()).toBe(true);
+  // The session ends before the person leaves: with it alive, the sign-in would send them straight back.
+  expect(asked.at(-1)).toMatchObject({ method: "POST", url: "/auth/sign-out" });
+  expect(went).toEqual(["/auth/sign-in?return_to=%2Fapp%2Fown"]);
+  // Back, as a new page of the same person. Somebody else who signed in instead goes on with nothing.
+  expect(two.own.takeResume("user.b")).toBe(false);
+  expect(two.own.takeResume("user.a")).toBe(true);
+  expect(two.own.takeResume("user.a")).toBe(false);
+});
+
+test("a sign-out that fails leaves the page where it is", async () => {
+  const actions = one.session.begin(ANN, "t1", () => {});
+  stub("fetch", async () => new Response(null, { status: 503 }));
+  expect(await actions.signInAgain()).toBe(false);
+  expect(went).toEqual([]);
+});
+
+test("a refusal is told, and a browser that was removed elsewhere is offered to be added again", async () => {
+  one.session.begin(ANN, "t1", () => {});
+  refusal = { status: 409, code: "own.too_many" };
+  expect(await one.own.addBrowser("user.a", "Browser")).toEqual({ k: "no", error: "no" });
+  refusal = null;
+  await one.own.addBrowser("user.a", "Browser");
+  const key = keys.m.get("user.a")!;
+  const old = { ...key, enrolledAt: Date.now() - 120_000 };
+  const row = { public_key: known[0]!, name: "Browser", added_at: 1, last_used_at: null };
+  expect(one.own.removedHere(undefined, old)).toBe(false);
+  expect(one.own.removedHere([row], old)).toBe(false);
+  expect(one.own.removedHere([], old)).toBe(true);
+  expect(one.own.removedHere([], key)).toBe(false); // the list may be from before it was added
+});
+
+test("the browsers are listed with name and last use, and each can be removed", () => {
+  const row = (public_key: string, name: string, last_used_at: number | null) => ({ public_key, name, added_at: Date.now(), last_used_at });
+  const html = one.renderToStaticMarkup(
+    one.createElement(one.Browsers, { user: "user.a", mine: "k1", browsers: [row("k1", "Browser on Mac", Date.now()), row("k2", "Browser on Linux", null)] }),
+  );
+  expect(html).toContain("Browser on Mac (this browser)");
+  expect(html).toContain("last used ");
+  expect(html).toContain("added ");
+  expect(html.match(/aria-label="Remove /g)).toHaveLength(2);
 });
 
 test("while the platform has the feature off, the page says nothing of it", () => {

@@ -1,13 +1,15 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { apiFetch, get, invalidate, post, type Resource, useResource } from "../../api/http.ts";
+import { userPrefix } from "../../scope.ts";
 import { base64, clearKeys, type DeviceKey, enrolledKey, makeKey, markEnrolled } from "./key.ts";
 import { closeMacs } from "./mac.ts";
 
 // The person's own machines behind the page's cookie, and this browser as one of them:
 //
 //   GET  /v1/own/machines                     their Macs that can be reached; 404 while the feature is off
-//   POST /v1/own/device {public_key,name,code}  adds this browser, by a join code of a computer already in cmux
-//   POST /v1/own/device/revoke {public_key}     takes it off again
+//   GET  /v1/own/device                       the browsers they added
+//   POST /v1/own/device {public_key,name}     adds this browser, on a sign-in of the last ten minutes
+//   POST /v1/own/device/revoke {public_key}   takes one off again
 //   GET  /v1/own/machines/:id/connect           a circuit (circuit.ts)
 
 export type OwnMachine = { machine: string; name: string; host: string | null; platform: string; peer_key: string; last_heartbeat: number | string | null };
@@ -16,8 +18,23 @@ export const useOwnMachines = (): Resource<{ machines: OwnMachine[] }> => useRes
 /** The platform has the feature on for this person. Off, the page shows no word of it. */
 export const ownOn = (r: Resource<unknown>): boolean => !!r.data || r.code === "own.unavailable";
 
-/** The join code in what a person pasted: the whole line of `cmux machine add`, or only the code. */
-export const joinCode = (pasted: string): string | null => /(?<![\w-])cmj_[A-Za-z0-9_-]{16,128}(?![\w-])/.exec(pasted)?.[0] ?? null;
+export type Browser = { public_key: string; name: string; added_at: number; last_used_at: number | null };
+export const useBrowsers = (): Resource<{ browsers: Browser[] }> => useResource("own.browsers", () => get<{ browsers: Browser[] }>("/v1/own/device"), 15_000);
+const FRESH_MS = 60_000;
+/** The person took this browser off from another one, or its time ran out. A list read before it was added says nothing. */
+export const removedHere = (browsers: Browser[] | undefined, key: DeviceKey): boolean =>
+  !!browsers && Date.now() - (key.enrolledAt ?? 0) > FRESH_MS && !browsers.some((b) => b.public_key === base64(key.publicKey));
+
+// The server adds a browser only just after a real sign-in. The person goes there and comes back to
+// this page as a new one, which then goes on by itself, once: this is how it knows.
+const RESUME_MS = 10 * 60_000;
+const resumeKey = (user: string) => `${userPrefix(user)}own.adding`;
+export const resumeAfterSignIn = (user: string): void => sessionStorage.setItem(resumeKey(user), String(Date.now()));
+export function takeResume(user: string): boolean {
+  const at = Number(sessionStorage.getItem(resumeKey(user)));
+  sessionStorage.removeItem(resumeKey(user));
+  return Date.now() - at < RESUME_MS;
+}
 
 // This browser's key: undefined while it is read, null when there is none.
 let device: { user: string; key: DeviceKey | null } | null = null;
@@ -40,24 +57,32 @@ export function useDevice(user: string): DeviceKey | null | undefined {
   return key;
 }
 
-/** Adds this browser to the person's machines. Returns why not, in words, or null. */
-export async function addBrowser(user: string, code: string, name: string): Promise<string | null> {
+export type Added = { k: "added" } | { k: "sign-in" } | { k: "no"; error: string };
+/** Adds this browser to the person's machines. `sign-in`: the server wants a new sign-in first. */
+export async function addBrowser(user: string, name: string): Promise<Added> {
   let key: DeviceKey;
   try {
     key = await makeKey(user);
   } catch {
-    return "This browser cannot keep a device key. Use a newer browser, and not a private window.";
+    return { k: "no", error: "This browser cannot keep a device key. Use a newer browser, and not a private window." };
   }
-  const r = await post<{ machine: string }>("/v1/own/device", { public_key: base64(key.publicKey), name, code });
+  const r = await post<{ machine: string }>("/v1/own/device", { public_key: base64(key.publicKey), name });
   if (!r.ok) {
     await clearKeys();
-    return r.error;
+    return r.code === "own.sign_in_again" ? { k: "sign-in" } : { k: "no", error: r.error };
   }
   setDevice({ user, key: await markEnrolled(key) });
   closeMacs(); // one that was waiting for a key starts again
-  invalidate("own.machines");
-  return null;
+  invalidate("own.");
+  return { k: "added" };
 }
+
+/** Takes another browser of the person off. */
+export const removeBrowser = async (public_key: string) => {
+  const r = await post<{ ok: true }>("/v1/own/device/revoke", { public_key });
+  invalidate("own.browsers");
+  return r;
+};
 
 const REVOKE_MS = 3_000;
 /**

@@ -7,7 +7,7 @@ export * as ownKey from "../../apps/web/src/hosted/own/key.ts";
 export * as ownMac from "../../apps/web/src/hosted/own/mac.ts";
 export * as own from "../../apps/web/src/hosted/own/machines.ts";
 export { Lines } from "../../apps/web/src/hosted/own/circuit.ts";
-export { macWords, SetUp } from "../../apps/web/src/hosted/own/page.tsx";
+export { Browsers, macWords } from "../../apps/web/src/hosted/own/page.tsx";
 export * as shares from "../../apps/web/src/hosted/shares.ts";
 export { SessionContext } from "../../apps/web/src/hosted/state.ts";
 export { Shell } from "../../apps/web/src/hosted/shell.tsx";

@@ -5,7 +5,7 @@ import { retryMs } from "../retry.ts";
 import { dropSaved, enterScope, localKv, scopePrefix } from "../scope.ts";
 import { setStore, stopSaving, Store } from "../store.ts";
 import { closeStreams } from "../terminals.tsx";
-import { type Account, ACCOUNT_KEY, askAccount, chooseTeam, signedOut, signOut, takeOver } from "./account.ts";
+import { type Account, ACCOUNT_KEY, askAccount, chooseTeam, signedOut, signInUrl, signOut, takeOver } from "./account.ts";
 import { clearKeys } from "./own/key.ts";
 import { closeMacs } from "./own/mac.ts";
 import { forgetBrowser } from "./own/machines.ts";
@@ -110,6 +110,18 @@ export function begin(account: Account, team: string, out: () => void): Actions 
       const done = await signOut(localStorage, sessionStorage);
       if (done) location.replace("/");
       return done;
+    },
+    /** The same person proves who they are again, and comes back here. The session ends first: with it, the sign-in would ask nothing. */
+    async signInAgain() {
+      const done = await fetch("/auth/sign-out", { method: "POST" }).then(
+        (r) => r.ok,
+        () => false,
+      );
+      if (!done) return false;
+      const back = signInUrl(location);
+      halt();
+      location.replace(back);
+      return true;
     },
     clearSaved() {
       const mine = scopePrefix({ user, team });

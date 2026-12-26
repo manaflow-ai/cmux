@@ -18,6 +18,6 @@ const subscribe = (l: () => void) => {
 const now = () => link;
 export const useLink = (): Link => useSyncExternalStore(subscribe, now, now);
 
-export type Actions = { account: Account; team: string; switchTeam(id: string): void; signOut(): Promise<boolean>; clearSaved(): void };
+export type Actions = { account: Account; team: string; switchTeam(id: string): void; signOut(): Promise<boolean>; signInAgain(): Promise<boolean>; clearSaved(): void };
 export const SessionContext = createContext<Actions | null>(null);
 export const useSession = (): Actions => useContext(SessionContext)!;

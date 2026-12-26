@@ -1,42 +1,44 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "../../router.tsx";
-import { Dot, Empty, ErrorNote, Page, Section, useAction } from "../../ui.tsx";
+import { ago, Dot, Empty, ErrorNote, Page, Section, useAction } from "../../ui.tsx";
 import { useSession } from "../state.ts";
 import { View } from "../terminal-view.tsx";
+import { base64, type DeviceKey } from "./key.ts";
 import { type MacState, type MacWorkspace, useMac } from "./mac.ts";
-import { addBrowser, forgetBrowser, joinCode, type OwnMachine, ownOn, useDevice, useOwnMachines } from "./machines.ts";
+import { addBrowser, type Browser, forgetBrowser, type OwnMachine, ownOn, removeBrowser, removedHere, resumeAfterSignIn, takeResume, useBrowsers, useDevice, useOwnMachines } from "./machines.ts";
 
 // The person's own Macs: adding this browser, the list, and one Mac's workspaces and terminals.
 
 /** Printable ASCII, because it is shown on every machine of the person. */
 const browserName = () => `Browser on ${navigator.platform || "a computer"}`.replace(/[^ -~]/g, "").slice(0, 64);
 
-export function SetUp({ user }: { user: string }) {
-  const [pasted, setPasted] = useState("");
+export function SetUp({ user, removed }: { user: string; removed?: boolean }) {
+  const { signInAgain } = useSession();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const add = async (back: boolean) => {
+    setPending(true);
+    setError(null);
+    const r = await addBrowser(user, browserName());
+    if (r.k === "sign-in" && !back) {
+      resumeAfterSignIn(user);
+      if (await signInAgain()) return; // the page goes to the sign-in
+      setError("You could not be signed out for a new sign-in. Try again.");
+    } else if (r.k === "sign-in") setError("The sign-in did not ask who you are. Try again, and sign in when it asks.");
+    else if (r.k === "no") setError(r.error);
+    setPending(false);
+  };
+  useEffect(() => {
+    if (takeResume(user)) void add(true);
+  }, [user]);
   return (
-    <Section title="Add this browser" description="Your Macs accept only devices that you added yourself.">
-      <p>
-        On a Mac that is signed in to cmux, run <code>cmux machine add</code> in a terminal. Paste the line that it prints here.
-      </p>
-      <form
-        className="toolbar"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const code = joinCode(pasted);
-          if (!code) return setError("There is no join code in this text. It starts with cmj_.");
-          setPending(true);
-          setError(await addBrowser(user, code, browserName()));
-          setPending(false);
-          setPasted("");
-        }}
-      >
-        <input className="input grow" value={pasted} onChange={(e) => setPasted(e.target.value)} aria-label="Join code" placeholder="cmj_…" autoComplete="off" spellCheck={false} />
-        <button type="submit" className="btn primary" disabled={pending || !pasted.trim()}>
-          {pending ? "Adding…" : "Add"}
-        </button>
-      </form>
+    <Section title="Add this browser" description="A browser that you add can open the terminals of your Macs.">
+      {removed && <p>This browser was removed, or it was added more than 30 days ago.</p>}
+      <p>Add it only on a computer that is yours. If your last sign-in is older than ten minutes, you sign in again first.</p>
+      <p>Each Mac also needs signed-in browsers turned on in cmux on that Mac.</p>
+      <button type="button" className="btn primary" disabled={pending} onClick={() => void add(false)}>
+        {pending ? "Adding…" : "Add this browser"}
+      </button>
       <ErrorNote>{error}</ErrorNote>
     </Section>
   );
@@ -124,8 +126,36 @@ function Mac({ machine, workspace }: { machine: OwnMachine; workspace?: string }
   );
 }
 
-function Macs({ machines, user }: { machines: OwnMachine[]; user: string }) {
+export function Browsers({ browsers, mine, user }: { browsers: Browser[]; mine: string; user: string }) {
   const remove = useAction();
+  return (
+    <Section title="Your browsers" description="Each can open the terminals of your Macs. Signing out removes the browser that you sign out of.">
+      <div className="table">
+        {browsers.map((b) => (
+          <div key={b.public_key} className="table-row">
+            <span className="grow ellipsis">
+              {b.name}
+              {b.public_key === mine && " (this browser)"}
+            </span>
+            <span className="muted small">{b.last_used_at === null ? `added ${ago(b.added_at)}` : `last used ${ago(b.last_used_at)}`}</span>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={remove.pending}
+              aria-label={`Remove ${b.name}`}
+              onClick={() => void (b.public_key === mine ? forgetBrowser(user) : remove.run(() => removeBrowser(b.public_key)))}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+      </div>
+      <ErrorNote>{remove.error}</ErrorNote>
+    </Section>
+  );
+}
+
+function Macs({ machines, browsers, mine, user }: { machines: OwnMachine[]; browsers: Browser[] | undefined; mine: DeviceKey; user: string }) {
   return (
     <Page title="Own Macs" description="The Macs that you signed in to cmux. The connection is encrypted between this browser and the Mac.">
       {machines.length ? (
@@ -140,11 +170,7 @@ function Macs({ machines, user }: { machines: OwnMachine[]; user: string }) {
       ) : (
         <Empty title="No Mac can be reached">A Mac is listed while it is on and cmux is open on it.</Empty>
       )}
-      <Section title="This browser" description="Signing out removes it too.">
-        <button type="button" className="btn" disabled={remove.pending} onClick={() => void forgetBrowser(user)}>
-          Remove this browser
-        </button>
-      </Section>
+      {browsers && <Browsers browsers={browsers} mine={base64(mine.publicKey)} user={user} />}
     </Page>
   );
 }
@@ -152,6 +178,7 @@ function Macs({ machines, user }: { machines: OwnMachine[]; user: string }) {
 export default function OwnPage({ params }: { params: Record<string, string> }) {
   const { account } = useSession();
   const listed = useOwnMachines();
+  const browsers = useBrowsers().data?.browsers;
   const key = useDevice(account.user.id);
   if (!listed.data || key === undefined)
     return (
@@ -159,13 +186,14 @@ export default function OwnPage({ params }: { params: Record<string, string> }) 
         {listed.loading || (listed.data && key === undefined) ? <div aria-busy="true" /> : <Empty title={ownOn(listed) ? "Your Macs could not be read" : "Own Macs are not available here"}>{ownOn(listed) && listed.error}</Empty>}
       </Page>
     );
-  if (key === null)
+  const removed = key !== null && removedHere(browsers, key);
+  if (key === null || removed)
     return (
       <Page title="Own Macs">
-        <SetUp user={account.user.id} />
+        <SetUp user={account.user.id} removed={removed} />
       </Page>
     );
   const machine = params.id && listed.data.machines.find((m) => m.machine === params.id);
   if (machine) return <Mac key={machine.machine} machine={machine} workspace={params.workspace} />;
-  return <Macs machines={listed.data.machines} user={account.user.id} />;
+  return <Macs machines={listed.data.machines} browsers={browsers} mine={key} user={account.user.id} />;
 }
