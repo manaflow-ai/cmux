@@ -329,11 +329,15 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
     let updates = {
         let all_daemons = all_daemons.clone();
         tokio::spawn(async move {
+            // The first update comes as soon as every call has its first hop, some not open yet.
+            while all_daemons.iter().any(|d| d.hops.lock().unwrap().is_empty()) {
+                tokio::task::yield_now().await;
+            }
             for i in 0..UPDATES {
-                tokio::time::sleep(Duration::from_millis(3 + (i % 5) * 4)).await;
                 for daemons in &all_daemons {
                     daemons.restart();
                 }
+                tokio::time::sleep(Duration::from_millis(3 + (i % 5) * 4)).await;
             }
         })
     };
