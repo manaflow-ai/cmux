@@ -158,15 +158,28 @@ def ratchet(found: dict, allowed: dict, name, fix: str) -> list[str]:
     return errors
 
 
+def still_there(allowed: dict, workflows: Path = WORKFLOWS) -> dict:
+    """The entries whose workflow file exists. cmux deletes a workflow in one repository and this list names it in
+    another, so an entry of a deleted file is no error; one of a file still there must match."""
+    return {key: entry for key, entry in allowed.items() if (workflows / key[0]).exists()}
+
+
 class OwnedMacJobsNoSudo(unittest.TestCase):
     def test_no_new_sudo_on_a_job_that_can_reach_an_owned_mac(self) -> None:
         inline, scripts = owned_mac_sudo()
         fix = ("name a literal one-job label with `# ephemeral-required: why`, set DEVELOPER_DIR instead of"
                " `sudo xcode-select`, or fall back when `sudo -n` fails")
-        errors = ratchet(inline, ALLOWED, lambda key: f"{key[0]} {key[1]}", fix)
+        errors = ratchet(inline, still_there(ALLOWED), lambda key: f"{key[0]} {key[1]}", fix)
         errors += ratchet({script: count for script, (count, _) in scripts.items()}, SCRIPTS,
                           lambda script: f"{script} (run by {' '.join(scripts.get(script, (0, ('-', '-')))[1])})", fix)
         self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_only_a_deleted_workflows_entry_may_match_nothing(self) -> None:
+        allowed = {("relay-tls.yml", "no-such-job"): (1, "safe: a test"), ("gone.yml", "a"): (1, "safe: a test")}
+        self.assertEqual(ratchet({}, still_there(allowed), lambda key: " ".join(key), ""),
+                         ["relay-tls.yml no-such-job: entry matches nothing: remove it"])
+        self.assertEqual(len(ratchet({("gone.yml", "a"): 1}, still_there(allowed), lambda key: " ".join(key), "")), 2,
+                         "a sudo call is never allowed by an entry whose file is gone")
 
     def test_relay_tls_system_keychain_is_counted_when_it_reads_a_mac_pool(self) -> None:
         # The job that went red: its runs-on back on the pool must fail this test (the script it runs calls sudo too).
