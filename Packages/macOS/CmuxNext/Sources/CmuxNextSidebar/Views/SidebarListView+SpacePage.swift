@@ -33,10 +33,10 @@ struct SidebarSpacePage {
     func shows(_ now: SidebarLayoutOptions) -> Bool {
         var (kept, shown) = (options, now)
         (kept.activeWorkspaceID, shown.activeWorkspaceID) = (nil, nil)
-        guard kept == shown else { return false }
+        guard kept == shown else { print("SPACE-PROBE options differ: \(spaceProbeDiff(kept, shown))"); return false }
         guard options.activeWorkspaceID != now.activeWorkspaceID else { return true }
         // "Show N more" and Recents choose their rows by the active one.
-        guard now.rowLimit == 0, !SidebarLayout.drawsRecents(now) else { return false }
+        guard now.rowLimit == 0, !SidebarLayout.drawsRecents(now) else { print("SPACE-PROBE active \(String(describing: options.activeWorkspaceID)) -> \(String(describing: now.activeWorkspaceID)) rowLimit \(now.rowLimit) recents \(SidebarLayout.drawsRecents(now))"); return false }
         return keepsRows(selecting: options.activeWorkspaceID, now) && keepsRows(selecting: now.activeWorkspaceID, now)
     }
 
@@ -112,11 +112,33 @@ struct SidebarSpacePages {
     mutating func take(_ space: ProfileKey) -> SidebarSpacePage? { kept.removeValue(forKey: space) }
 }
 
+/// Probe, never merged: the fields two values differ in.
+nonisolated func spaceProbeDiff(_ a: Any, _ b: Any) -> String {
+    zip(Mirror(reflecting: a).children, Mirror(reflecting: b).children).compactMap { x, y in
+        let p = String(describing: x.value), q = String(describing: y.value)
+        return p == q ? nil : "\(x.label ?? "?"): \(p.prefix(220)) -> \(q.prefix(220))"
+    }.joined(separator: " | ")
+}
+
+/// Probe, never merged: how long `body` took.
+@MainActor func spaceProbeTimed<T>(_ name: String, _ body: () -> T) -> T {
+    let began = ContinuousClock.now
+    let value = body()
+    print("SPACE-PROBE \(name) took \(ContinuousClock.now - began)")
+    return value
+}
+
 extension SidebarListViewComponents {
     /// Shows the model's rows after a space switch from `left` to `shown` (`SidebarView.showSpace`), with no motion:
     /// the space the list leaves is kept as a page, and a space shown again takes its page (`takeSpacePage`).
     func showSpace(leaving left: ProfileKey?, entering shown: ProfileKey?) {
-        if let left { spacePages.keep(spacePage(), for: left, live: Set(model.profiles.map(\.id))) }
+        if let left {
+            let page = spacePage()
+            if page == nil {
+                print("SPACE-PROBE no page kept: base \(spliceBase != nil) metrics \(spacePages.shownMetrics != nil) holds \(holdsModelChange) drag \(drag != nil) settling \(settling != nil) landing \(landing != nil) external \(external != nil) leaving \(leaving.count) rows \(displayed.rows.count) applied \(appliedSections.count) sections \(sections.count)")
+            }
+            spacePages.keep(page, for: left, live: Set(model.profiles.map(\.id)))
+        }
         spacePages.entering = shown
         reload(animated: false)
         spacePages.entering = nil
@@ -158,12 +180,19 @@ extension SidebarListViewComponents {
     /// the space was hidden, a filter, other options or metrics, a content change that moves rows) and for any
     /// doubt: the reload then lays the space out in full.
     func takeSpacePage() -> (layout: SidebarLayout, options: SidebarLayoutOptions)? {
-        guard let space = spacePages.entering, let page = spacePages.take(space) else { return nil }
+        guard let space = spacePages.entering else { return nil }
+        guard let page = spacePages.take(space) else { print("SPACE-PROBE no page to take for \(space)"); return nil }
+        print("SPACE-PROBE taking: drag \(drag != nil) settling \(settling != nil) landing \(landing != nil) external \(external != nil) leaving \(leaving.count) filter \(model.filterText.isEmpty) metrics same \(metrics == page.metrics) \(spaceProbeDiff(page.metrics, metrics))")
         guard drag == nil, settling == nil, landing == nil, external == nil, leaving.isEmpty,
               model.filterText.isEmpty, metrics == page.metrics else { return nil }
         let now = options(includeGap: true)
         // One compare per row of the space, no layout (the compare the model's own row patch path makes).
-        guard page.shows(now), let changes = SidebarSection.rowContentChanges(from: page.sections, to: model.sections) else { return nil }
+        guard page.shows(now) else { print("SPACE-PROBE page does not show now"); return nil }
+        guard let changes = SidebarSection.rowContentChanges(from: page.sections, to: model.sections) else {
+            print("SPACE-PROBE sections differ: \(page.sections.count) \(model.sections.count) \(zip(page.sections, model.sections).map { spaceProbeDiff($0, $1) })")
+            return nil
+        }
+        print("SPACE-PROBE changes \(changes.count)")
         if !changes.isEmpty {
             // Group by Status, Recents and the session tree place rows by their content with state of their own.
             guard !model.groupsByStatus, !model.grouping.groupsByRecents, SidebarSessionTree.shared.drawn == nil else { return nil }
