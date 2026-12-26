@@ -289,6 +289,9 @@ final class WorkspacesCollectionView: UICollectionView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         onWindowChange?()
+        #if DEBUG
+        if window == nil { WorkspacesMetalDragHoldProbe.shared.left("old") }
+        #endif
         guard window != nil else { return }
         #if DEBUG
         WorkspacesMetalDragHoldProbe.shared.shown("old")

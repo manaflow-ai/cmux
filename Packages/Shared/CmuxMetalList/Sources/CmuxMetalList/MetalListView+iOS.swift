@@ -279,6 +279,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
             link.add(to: .main, forMode: .common)
             self.link = link
+            ListRenderTracing.event("link-new")
         }
         link?.isPaused = false
         idleTicks = 0
@@ -336,6 +337,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         } else {
             idleTicks += 1
             if idleTicks > 4, onTick == nil {
+                ListRenderTracing.event("link-pause")
                 link.isPaused = true
                 lastTick = 0
             }
@@ -345,9 +347,11 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     override public func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
+            ListRenderTracing.event("window-left link=\(link == nil ? "none" : "invalidated")")
             link?.invalidate()
             link = nil
         } else {
+            ListRenderTracing.event("window-joined")
             updateAppearance()
             setNeedsRedraw()
             if drawsWithLayout { setNeedsLayout() }
@@ -361,7 +365,11 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         // host (a scroll), which can draw, and a draw before the size was a frame of no rows (the first layout's
         // frame at 5965d27a: viewport 0 by 0, nothing drawn, and the layout's own draw skipped as done).
         let scale = metalView.metalLayer.contentsScale
-        metalView.metalLayer.drawableSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
+        let drawableSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
+        if metalView.metalLayer.drawableSize != drawableSize {
+            ListRenderTracing.event("drawable-size \(Int(drawableSize.width))x\(Int(drawableSize.height))")
+        }
+        metalView.metalLayer.drawableSize = drawableSize
         engine.setViewport(width: bounds.width, height: Double(bounds.height), scale: scale)
         settingOffset = true
         scrollView.frame = bounds

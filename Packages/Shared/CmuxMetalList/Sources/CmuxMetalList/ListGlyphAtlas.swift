@@ -93,6 +93,7 @@ final class ListGlyphAtlas {
         #else
         descriptor.storageMode = .shared
         #endif
+        ListRenderTracing.event("atlas-texture \(size)x\(size)")
         return device.makeTexture(descriptor: descriptor)
     }
 
@@ -104,6 +105,7 @@ final class ListGlyphAtlas {
         monoPacker = ListShelfPacker(size: mono.width)
         colorPacker = ListShelfPacker(size: color.width)
         generation += 1
+        ListRenderTracing.event("atlas-reset generation=\(generation)")
     }
 
     /// The key of a glyph: font id, glyph id, quarter pixel, ink polarity. Distinct for every distinct input.

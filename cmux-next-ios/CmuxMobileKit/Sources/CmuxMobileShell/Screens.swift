@@ -182,6 +182,9 @@ struct WorkspacesScreen: View {
                         // Built again when a link or notification shows a workspace over it (`navigate`, `.workspaces`).
                         .id("\(ws.id)#\(page)")
                         .background(StackPageAppearance { shell.workspacesStackShowed(ws.id) })
+                        #if DEBUG
+                        .background(WorkspacesPageProbeMarker())
+                        #endif
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.
