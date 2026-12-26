@@ -1,0 +1,3 @@
+cloud-ts/test/net-egress.test.ts
+cloud-ts/test/projection-worktree.test.ts
+cloud-ts/test/relink.test.ts
