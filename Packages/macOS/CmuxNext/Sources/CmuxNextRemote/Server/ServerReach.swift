@@ -18,6 +18,7 @@ import Foundation
 ///   overlay route (transport.md step 5), which replaces only this route.
 /// - `unix`: the server is this Mac (the user made this Mac a server); the
 ///   app connects to the brain's daemon socket directly.
+/// - `joined`: another of the person's own Macs. The record names the Mac, not a socket.
 ///
 /// Either way the server's daemon sees a trusted local Unix client of its
 /// own user and the app reads its full tree; nothing on the server gets a
@@ -39,6 +40,30 @@ public struct ServerReach: Hashable, Sendable {
         /// This Mac's `cmux link` socket (absolute): each connection runs the
         /// bundled `cmux` with ``dialArguments(linkSocket:)``.
         case overlay(linkSocket: String)
+        /// Another of the person's Macs, joined to their account: who it is, never how it is reached.
+        /// The app asks for a way in at every connection (`JoinedMacRoute`), so the carrier can change.
+        case joined(JoinedMac)
+    }
+
+    /// The Mac of a ``Route/joined(_:)`` route.
+    public struct JoinedMac: Hashable, Sendable {
+        /// Its daemon's id among the account's machines.
+        public let peer: String
+        /// The joined machine's id (`JoinedMachine.id`).
+        public let machine: String
+        /// Whose machine it is (``accountDigest(_:)``): the record is restored for that person only.
+        public let account: String
+
+        public init(peer: String, machine: String, account: String) {
+            (self.peer, self.machine, self.account) = (peer, machine, account)
+        }
+    }
+
+    /// A signed-in user's id as the registry record keeps it: a digest, never the id.
+    public static func accountDigest(_ user: String) -> String { digest("account:" + user) }
+
+    private static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
     /// The fixed argv (after the bundled `cmux`) of an overlay connection's
@@ -67,6 +92,11 @@ public struct ServerReach: Hashable, Sendable {
         guard !trimmed.isEmpty, trimmed.count <= 80 else { throw Invalid(field: "name") }
         if case .unix(let path) = route, !Self.isLocalSocket(path) { throw Invalid(field: "socket") }
         if case .overlay(let path) = route, !Self.isLocalSocket(path) { throw Invalid(field: "link_socket") }
+        if case .joined(let mac) = route {
+            guard !mac.peer.isEmpty, mac.peer.utf8.count <= 512, hostID == Self.signedInPrefix.host + Self.digest(mac.peer) else { throw Invalid(field: "peer") }
+            guard !mac.machine.isEmpty, mac.machine.utf8.count <= 512 else { throw Invalid(field: "machine") }
+            guard !mac.account.isEmpty else { throw Invalid(field: "account") }
+        }
         self.hostID = hostID
         self.installID = installID
         self.name = trimmed
@@ -88,19 +118,25 @@ public struct ServerReach: Hashable, Sendable {
     /// The id prefixes of ``localChief(homeID:socket:name:)``.
     static let localChiefPrefix = (host: "host_chief", install: "inst_chief")
 
-    /// Another of the person's Macs, joined to their account, reached through this Mac's acpmux: the route
-    /// acpmux keeps for the machine whose hub `daemonId` is `daemonID` (`_acpmux/machine_routes`), a socket
-    /// beside acpmux's own that carries each connection to that Mac's own session, which it admits only
-    /// while its person allows this account's other Macs (hq#11046). Its ids are a hash of `daemonID`, so
-    /// the same machine keeps one row across reads and launches.
-    /// - Throws: ``Invalid`` when `socket` or `name` is not valid.
-    public static func signedInMachine(daemonID: String, socket: String, name: String) throws(Invalid) -> ServerReach {
-        let digest = SHA256.hash(data: Data(daemonID.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-        return try ServerReach(hostID: signedInPrefix.host + digest, installID: signedInPrefix.install + digest,
-                               name: name, route: .unix(socket))
+    /// Another of the person's Macs, joined to their account (hq#11046). Its ids are a hash of its daemon's
+    /// id, so the same machine keeps one row across reads and launches.
+    /// - Throws: ``Invalid`` when `mac` or `name` is not valid.
+    public static func signedInMachine(_ mac: JoinedMac, name: String) throws(Invalid) -> ServerReach {
+        let id = digest(mac.peer)
+        return try ServerReach(hostID: signedInPrefix.host + id, installID: signedInPrefix.install + id, name: name, route: .joined(mac))
     }
 
-    /// The id prefixes of ``signedInMachine(daemonID:socket:name:)``.
+    /// Whether `machineID` is another of the person's Macs opened here: its terminals keep that Mac's size
+    /// until the person types in one here (`TerminalAttachMachine`'s viewer).
+    public static func isJoinedMac(machineID: String) -> Bool { machineID.hasPrefix(machineIDPrefix + signedInPrefix.host) }
+
+    /// The Mac this leads to when it is one of the person's own (``Route/joined(_:)``).
+    public var joinedMac: JoinedMac? {
+        if case .joined(let mac) = route { return mac }
+        return nil
+    }
+
+    /// The id prefixes of ``signedInMachine(_:name:)``.
     static let signedInPrefix = (host: "host_mesh", install: "inst_mesh")
 
     /// Whether this is the local Chief owner (``localChief(homeID:socket:name:)``): both ids carry
@@ -160,6 +196,11 @@ public struct ServerReach: Hashable, Sendable {
         case .overlay(let path):
             fields["route"] = "overlay"
             fields["link_socket"] = path
+        case .joined(let mac):
+            fields["route"] = "joined"
+            fields["peer"] = mac.peer
+            fields["machine"] = mac.machine
+            fields["account"] = mac.account
         }
         return fields
     }
@@ -182,6 +223,9 @@ public struct ServerReach: Hashable, Sendable {
         case "overlay":
             guard let socket = fields["link_socket"] else { return nil }
             route = .overlay(linkSocket: socket)
+        case "joined":
+            guard let peer = fields["peer"], let machine = fields["machine"], let account = fields["account"] else { return nil }
+            route = .joined(JoinedMac(peer: peer, machine: machine, account: account))
         default:
             return nil
         }

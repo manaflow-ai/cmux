@@ -150,7 +150,7 @@ extension NotificationCenterService {
     /// machine, and a bare id an earlier build saved still counts (NotificationWorkspaceKey).
     func notificationKeys(of workspace: WorkspaceModel, machine: String? = nil) -> (muted: Bool, soundRule: String) {
         guard let services, let machine = machine
-                ?? services.machines.daemons.first(where: { $0.store.workspace(id: workspace.id) === workspace })?.machineID else {
+                ?? services.machines.daemons(for: .find).first(where: { $0.store.workspace(id: workspace.id) === workspace })?.machineID else {
             return (preferences.mutedWorkspaces.contains(workspace.id), workspace.id)
         }
         let local = services.machines.local
@@ -266,7 +266,7 @@ extension NotificationCenterService {
     }
 
     private func highlightKey(for workspace: WorkspaceModel) -> HighlightKey {
-        let daemon = services?.machines.daemons.first { $0.store.workspace(id: workspace.id) === workspace }
+        let daemon = services?.machines.daemons(for: .find).first { $0.store.workspace(id: workspace.id) === workspace }
         return HighlightKey(machine: daemon?.machineID ?? MachineRegistry.localID,
                             session: daemon?.identity?.session, id: workspace.id)
     }

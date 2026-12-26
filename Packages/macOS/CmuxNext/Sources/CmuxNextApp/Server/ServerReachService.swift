@@ -35,6 +35,7 @@ final class ServerReachService {
     private let call: Call
     /// The signed-in user's id, or nil when signed out (observed).
     private let signedInUser: @MainActor () -> String?
+    var user: String? { signedInUser() }
     private let paths: SSHPaths
     private let binary: URL?
     /// The app's own bundled `cmux` (overlay bridge and link reads).
@@ -60,11 +61,15 @@ final class ServerReachService {
     private(set) var policyDisabled = false
     /// Joined Macs opened on their acpmux route (``openSignedIn(_:joined:)``), kept across reads.
     let signedIn = SignedInMachineRoutes()
+    /// The way in to a joined Mac, by its peer id (``JoinedMacRoute``); nil in a test that dials none.
+    private let joinedRoute: @MainActor (String) -> JoinedMacRoute?
 
     init(machines: MachineRegistry, mainWork: MainWorkScheduler, call: @escaping Call, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
          binary: URL?, local: @escaping @MainActor () -> ServerReachPlan.LocalServer? = { nil },
          linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = ServerReachService.noLinkPeers, cli: URL? = nil,
-         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher) {
+         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher,
+         joinedRoute: @escaping @MainActor (String) -> JoinedMacRoute? = { _ in nil }) {
+        self.joinedRoute = joinedRoute
         (self.linkSetupFile, self.makeWatcher, self.cli) = (linkSetupFile, makeWatcher, cli)
         self.machines = machines
         self.mainWork = mainWork
@@ -98,7 +103,7 @@ final class ServerReachService {
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                 self?.refresh()
                 guard let self, !self.policyDisabled else { continue }
-                for server in self.machines.servers where server.autoConnect { server.wake() }
+                for server in self.machines.servers(for: .connect) where server.autoConnect { server.wake() }
             }
         })
         observers.append(Task { [weak self] in
@@ -114,7 +119,7 @@ final class ServerReachService {
         observers.append(Task { [weak self] in
             for await known in ObservationStream({ machines.local.identity != nil }) where known {
                 guard let self, !self.policyDisabled else { continue }
-                for server in self.machines.servers where server.autoConnect { server.connect() }
+                for server in self.machines.servers(for: .connect) where server.autoConnect { server.connect() }
             }
         })
     }
@@ -124,7 +129,7 @@ final class ServerReachService {
     func applyPolicy(disabled: Bool) {
         guard disabled != policyDisabled else { return }
         policyDisabled = disabled
-        for server in machines.servers {
+        for server in machines.servers(for: .connect) {
             server.daemon.policyBlock.set(disabled)
             if disabled { server.disconnect() } else if server.autoConnect { server.connect() }
         }
@@ -140,7 +145,7 @@ final class ServerReachService {
         for observer in observers { observer.cancel() }
         observers.removeAll()
         reading?.cancel()
-        for server in machines.servers { server.close() }
+        for server in machines.servers(for: .connect) { server.close() }
     }
 
     /// Reads the user's placed chiefs and paired hosts once and applies them;
@@ -201,7 +206,7 @@ final class ServerReachService {
 
     /// Adds the servers that should show and removes (and forgets) the rest.
     func apply(_ desired: [ServerReach]) async {
-        let change = ServerReachPlan.diff(shown: machines.servers.map(\.reach), desired: desired + signedIn.kept(beyond: desired))
+        let change = ServerReachPlan.diff(shown: machines.servers(for: .connect).map(\.reach), desired: desired + signedIn.kept(beyond: desired))
         for reach in change.add {
             removed.remove(reach.hostID)
             add(reach, connect: true)
@@ -238,37 +243,61 @@ final class ServerReachService {
         }
     }
 
-    /// A joined Mac whose person allowed this account's other Macs, on its acpmux route
-    /// (``SignedInMachineDial``): shown and connected now, kept until the account changes; false signed out.
-    func openSignedIn(_ reach: ServerReach, joined: String) -> Bool {
-        guard signedInUser() != nil else { return false }
-        signedIn.record(reach, joined: joined)
+    /// The joined Mac `joined` (its daemon is `peer`), whose person allowed this account's other Macs
+    /// (``SignedInMachineDial``): shown and connected now on `socket`, the way in just probed. It stays, also
+    /// across launches, until the person removes it or the account changes. Its machine id; nil signed out.
+    /// `asker`: ``user`` when the dial began; nil too when another account is signed in by now.
+    func openSignedIn(_ joined: JoinedMachine, peer: String, socket: String, for asker: String?) -> String? {
+        guard let user, user == asker, !policyDisabled, !machines.isFeatureDisabled(.remoteHosts),
+              let reach = try? ServerReach.signedInMachine(.init(peer: peer, machine: joined.id, account: ServerReach.accountDigest(user)),
+                                                           name: String(joined.name.prefix(80))) else { return nil }
+        signedIn.record(reach, joined: joined.id)
         removed.remove(reach.hostID)
-        guard let shown = machines.server(reach.machineID) else {
-            add(reach, connect: true)
-            return true
+        if let shown = machines.server(reach.machineID), shown.reach == reach {
+            shown.joinedRoute?.prime(socket)
+            if !policyDisabled { shown.connect() }
+        } else {
+            _ = machines.removeServer(reach.machineID)?.close()
+            add(reach, connect: true, primed: socket)
         }
-        if shown.reach != reach { reroute(reach) } else if !policyDisabled { shown.connect() }
+        return reach.machineID
+    }
+
+    /// Takes the joined Mac `machineID` out of the sidebar and forgets it here. Nothing on that Mac changes.
+    /// False: it is not a joined Mac's session.
+    func removeSignedIn(_ machineID: String) -> Bool {
+        guard machines.server(machineID)?.reach.joinedMac != nil else { return false }
+        signedIn.forget(machineID)
+        // task-owner: one removal; ends with the registry's answer.
+        Task { await remove(machineID) }
         return true
     }
 
     /// Restores servers the registry holds that this run has not seen.
     func restore(_ records: [SessionRecord]) {
-        guard signedInUser() != nil else { return }
+        guard let user = signedInUser() else { return }
         for record in records {
             guard let fields = record.transport.flatMap(\.stringFields), let reach = ServerReach(transportFields: fields),
                   !removed.contains(reach.hostID), machines.server(reach.machineID) == nil else { continue }
             // A `unix` record restores only this Mac's own brain socket.
             if case .unix(let path) = reach.route, path != local()?.brainSocket { continue }
+            if let mac = reach.joinedMac {
+                // Another account's Mac is none of this person's.
+                guard mac.account == ServerReach.accountDigest(user) else { continue }
+                signedIn.record(reach, joined: mac.machine)
+            }
             add(reach, connect: fields["connect"] != "false")
+            // Its group shows, and says why, before that Mac first answers in this run.
+            if reach.joinedMac != nil, let store = machines.server(reach.machineID)?.daemon.store { RememberedSession(record.id).restore(in: store) }
         }
     }
 
-    private func add(_ reach: ServerReach, connect: Bool) {
+    private func add(_ reach: ServerReach, connect: Bool, primed: String? = nil) {
         guard machines.server(reach.machineID) == nil else { return }
         let session = ServerMachineSession(reach: reach, binary: binary, paths: paths, environment: SSHService.environment,
                                            localIdentity: { [machines] in machines.local.identity }, cli: cli,
-                                           mainWork: mainWork)
+                                           mainWork: mainWork, joinedRoute: reach.joinedMac.flatMap { joinedRoute($0.peer) })
+        if let primed { session.joinedRoute?.prime(primed) }
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText
@@ -310,7 +339,7 @@ final class ServerReachService {
     /// the next sign-in's read to keep or forget.
     private func closeAll() {
         signedIn.clear()
-        for session in machines.servers {
+        for session in machines.servers(for: .connect) {
             session.close()
             _ = machines.removeServer(session.machineID)
         }

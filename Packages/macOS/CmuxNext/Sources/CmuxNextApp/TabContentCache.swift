@@ -186,7 +186,7 @@ final class TabContentCache {
     @discardableResult func attachAhead(_ tab: TabModel, daemon: DaemonService, visible: Bool = true, targetSize: CellSize? = nil) -> Bool { guard terminals[tab.id] == nil, tab.kind == .pty, !tab.dead, !ProvisionalTab.isProvisional(surface: tab.surface) else { return false }; return attachAhead.start(tab.id, validity: daemon.terminalViewValidity(of: tab)) { newIO(for: tab, daemon: daemon, visible: visible, gate: nil, targetSize: visible ? targetSize : nil) } }
     private func newIO(for tab: TabModel, daemon: DaemonService, visible: Bool, gate: TerminalTargetGate?, targetSize: CellSize? = nil) -> DaemonTerminalIO {
         DaemonTerminalIO(target: DaemonTerminalIO.Target(attachment: TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: daemon.store.generation), initialSize: targetSize ?? tab.size ?? CellSize(cols: 80, rows: 24), targetSize: visible ? targetSize : nil, cursorDefault: .user),
-                         resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local",
+                         resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local", viewer: ServerReach.isJoinedMac(machineID: daemon.machineID) && gate == nil,
                          burstTrace: pageRequests.services?.burstTrace, policyBlocked: daemon.policyBlock.check, endpoint: { try await daemon.attachEndpoint() })
     }
     var focusedTerminalTabs: [String] { terminals.filter { $0.value.session.model.isFocused }.map(\.key).sorted() }
@@ -218,7 +218,7 @@ final class TabContentCache {
             return nil
         }
         if let adopted = pageRequests.takeAdoption(for: tab) { return tracked(install(adopted, for: key), tab) }
-        let url = MachineBrowserPages(cache: self).recordURL(tab) ?? recordURL(tab), isStandIn = ProvisionalTab.isProvisional(surface: tab.surface)
+        let url = browserTabs.waitingURL(tab) != nil ? nil : MachineBrowserPages(cache: self).recordURL(tab) ?? recordURL(tab), isStandIn = ProvisionalTab.isProvisional(surface: tab.surface)
         if let url, MacScreenRecord.matches(url) { pageRequests.services?.macScreenTabs.replaceBrowserTab(key, url: url); return nil }
         if let page = appPage(for: tab, url: url) { return page }
         // Ready Chromium stand-in: pure-Swift CEFTab (`createAfterCommit` defers `createWindow`/`tab_add`), atomic chrome bind in Turn 0.

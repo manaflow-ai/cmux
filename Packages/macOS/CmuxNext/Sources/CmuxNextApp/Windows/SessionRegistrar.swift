@@ -43,9 +43,9 @@ final class SessionRegistrar {
                 let link: String = Self.homeKey(store.connectionState, epoch: store.connectionEpoch)
                 // The session records `sync` reads, not `personal.revision` (it moves on every reorder and pin).
                 let home: [String] = [String(store.personal.isLoaded), String(store.isProvisional), link] + store.personal.sessions.map { "\($0.id):\($0.migrated)" }
-                let daemons: [String] = machines.daemons.map { "\($0.machineID):\($0.store.isLoaded):\($0.store.registryID ?? "")" }
+                let daemons: [String] = machines.daemons(for: .connect).map { "\($0.machineID):\($0.store.isLoaded):\($0.store.registryID ?? "")" }
                 let ssh: [String] = machines.ssh.map { "\($0.machineID):\($0.autoConnect)" }
-                let servers: [String] = machines.servers.map { "\($0.machineID):\($0.autoConnect)" }
+                let servers: [String] = machines.servers(for: .connect).map { "\($0.machineID):\($0.autoConnect)" }
                 return home + daemons + ssh + servers
             }) {
                 self?.sync()
@@ -85,7 +85,7 @@ final class SessionRegistrar {
         guard home.store.personal.isLoaded, !home.store.isProvisional, Self.canRegister(home.store.connectionState),
               let connection = home.connection else { return }
         var present = Set<String>()
-        for daemon in machines.daemons.filter({ $0.store.isLoaded }).onePerRegistryID(\.store.registryID, \.isLocal, \.machineID) {
+        for daemon in machines.daemons(for: .connect).filter({ $0.store.isLoaded }).onePerRegistryID(\.store.registryID, \.isLocal, \.machineID) {
             guard let session = daemon.store.registryID, let identity = daemon.store.identity else { continue }
             present.insert(session)
             let name = machineName(daemon)
@@ -116,7 +116,7 @@ final class SessionRegistrar {
             ImportSessionOrganizationRequest.Group(id: $0.id, name: $0.name, color: $0.color, collapsed: $0.collapsed)
         }
         let ordered = store.sidebarSections.flatMap(\.workspaces)
-        let workspaces = ordered.compactMap { workspace in
+        let workspaces = ordered.filter { !$0.ephemeral }.compactMap { workspace in
             workspace.key.map { ImportSessionOrganizationRequest.Workspace(workspaceKey: $0, group: workspace.group) }
         }
         return ImportSessionOrganizationRequest(sessionID: session, groups: groups, workspaces: workspaces)

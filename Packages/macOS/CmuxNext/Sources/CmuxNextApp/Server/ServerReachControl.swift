@@ -128,6 +128,7 @@ enum ServerReachControl {
             let route: String = switch server.reach.route {
             case .ssh(let host): "ssh \(host.destination.description)"
             case .unix(let path): "unix \(path)"
+            case .joined: "joined"
             case .overlay(let socket): "overlay \(socket)"
             }
             return .object([

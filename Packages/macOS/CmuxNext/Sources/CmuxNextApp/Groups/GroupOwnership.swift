@@ -14,12 +14,12 @@ enum GroupOwnership {
     }
 
     static func daemon(holdingTabGroup group: TabGroupID, machines: MachineRegistry) -> DaemonService? {
-        daemon(holdingTabGroup: group, in: machines.daemons)
+        daemon(holdingTabGroup: group, in: machines.daemons(for: .find))
     }
 
     /// The pane holding tab group `group` and the daemon that owns it.
     static func pane(holdingTabGroup group: TabGroupID, machines: MachineRegistry) -> (pane: PaneModel, daemon: DaemonService)? {
-        for daemon in machines.daemons {
+        for daemon in machines.daemons(for: .find) {
             if let pane = pane(holdingTabGroup: group, in: daemon) { return (pane, daemon) }
         }
         return nil
@@ -31,13 +31,13 @@ enum GroupOwnership {
     }
 
     static func daemon(holdingScreenGroup group: ScreenGroupID, machines: MachineRegistry) -> DaemonService? {
-        daemon(holdingScreenGroup: group, in: machines.daemons)
+        daemon(holdingScreenGroup: group, in: machines.daemons(for: .find))
     }
 
     /// The workspace holding screen group `group`, its record and its daemon.
     static func screenGroup(_ group: ScreenGroupID, machines: MachineRegistry)
         -> (workspace: WorkspaceModel, group: ScreenGroupSnapshot, daemon: DaemonService)? {
-        for daemon in machines.daemons {
+        for daemon in machines.daemons(for: .find) {
             if let workspace = workspace(holdingScreenGroup: group, in: daemon),
                let record = workspace.screenGroups.first(where: { $0.id == group }) {
                 return (workspace, record, daemon)

@@ -32,12 +32,12 @@ struct BrowserRecordCausalFollowTests {
 
     /// A frontend browser tab showing `a`, tracked with no write-back delay.
     /// `settled` applies what the daemon published, one record at a time.
-    static func tracked(_ daemon: Daemon, signInApproval: Bool = false) -> (BrowserTabService, MockBrowserTab, TabModel) {
+    static func tracked(_ daemon: Daemon, signInApproval: Bool = false, on machine: DaemonService = DaemonService()) -> (BrowserTabService, MockBrowserTab, TabModel) {
         let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 7), kind: .browser, url: a.absoluteString,
                                        browserRenderer: "frontend", browserEngine: "cef"))
         let privacy = BrowserTabPrivacy { signInApproval && $0 == tab.id }
         let cef = CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks())
-        let service = BrowserTabService(daemon: DaemonService(), cef: cef, privacy: privacy)
+        let service = BrowserTabService(daemon: machine, cef: cef, privacy: privacy)
         service.tabModel = { $0 == tab.id ? tab : nil }
         service.writeBackDelay = .zero
         service.sleep = { _ in }

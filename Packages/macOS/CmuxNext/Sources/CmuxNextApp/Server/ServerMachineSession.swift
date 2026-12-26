@@ -1,6 +1,8 @@
+import CmuxNextBridge
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextRemote
+import CmuxNextServer
 import CmuxNextSidebar
 import CmuxNextWorkspaceRepair
 import Foundation
@@ -23,6 +25,10 @@ final class ServerMachineSession {
     /// The SSH carrier (route `ssh`), nil for a server on this Mac.
     @ObservationIgnored let link: SSHMachineSession?
     @ObservationIgnored let emptyWorkspaces: EmptyWorkspaceRepair
+    /// The way in to another of the person's Macs (route `joined`), nil for every other server.
+    @ObservationIgnored let joinedRoute: JoinedMacRoute?
+    /// That Mac's own sidebar arrangement (its groups, order and pins), nil for every other server.
+    @ObservationIgnored let arrangement: SidebarDocMirror?
     /// This Mac's own daemon identity: a route that leads back to it is refused.
     @ObservationIgnored private let localIdentity: @MainActor () -> DaemonIdentity?
     /// Connect at launch: true until the user disconnects (kept in the registry).
@@ -40,8 +46,10 @@ final class ServerMachineSession {
 
     /// - Parameter mainWork: The app's main-thread scheduler (the local daemon's), for the server's event batches.
     init(reach: ServerReach, binary: URL?, paths: SSHPaths, environment: @escaping @Sendable () async -> [String: String],
-         localIdentity: @escaping @MainActor () -> DaemonIdentity?, cli: URL? = nil, mainWork: MainWorkScheduler) {
+         localIdentity: @escaping @MainActor () -> DaemonIdentity?, cli: URL? = nil, mainWork: MainWorkScheduler,
+         joinedRoute: JoinedMacRoute? = nil) {
         self.reach = reach
+        self.joinedRoute = joinedRoute
         self.cli = cli
         self.localIdentity = localIdentity
         switch reach.route {
@@ -50,11 +58,18 @@ final class ServerMachineSession {
                                                       mainWork: mainWork) }
             self.link = link
             daemon = link?.daemon ?? DaemonService(machineID: reach.machineID, echoesPlacementShift: true, mainWork: mainWork)
-        case .unix, .overlay:
+        case .unix, .overlay, .joined:
             link = nil
             daemon = DaemonService(machineID: reach.machineID, echoesPlacementShift: true, mainWork: mainWork)
         }
         emptyWorkspaces = link?.emptyWorkspaces ?? EmptyWorkspaceRepair(daemon: daemon)
+        guard reach.joinedMac != nil else {
+            arrangement = nil
+            return
+        }
+        // Another Mac's own app shows these workspaces: it repairs or closes its emptied ones.
+        emptyWorkspaces.keepsEmpty = { _ in true }
+        arrangement = SidebarDocMirror(of: daemon.store, connection: { [weak daemon] in daemon?.connection })
     }
 
     /// Starts connecting; never blocks: an offline server shows its state in
@@ -96,7 +111,37 @@ final class ServerMachineSession {
             daemon.start(remote: { linkSocket }, bridge: bridge, admit: { identity in
                 try identity.checkNotLocal(local: localIdentity())
             }, onEnd: { [weak self] in self?.onOverlayEnded?() })
+        case .joined:
+            guard localIdentity() != nil else { return }
+            guard let joinedRoute else {
+                daemon.store.markFailed(RemoteStrings.noClient)
+                return
+            }
+            guard !started else {
+                daemon.retryWake.fire()
+                return
+            }
+            started = true
+            let localIdentity = localIdentity, name = name
+            daemon.start(remote: {
+                do throws(JoinedRouteRefused) {
+                    return try await joinedRoute.socket()
+                } catch {
+                    let reason = error.answer.reason(name: name) ?? name
+                    // Blocked waits for an event, never a timer; the rest may pass on a retry.
+                    throw error.answer.waitsForPerson ? DaemonError.endpointBlocked(reason) : .connectionClosed(reason: reason)
+                }
+            }, admit: { identity in
+                try identity.checkNotLocal(local: localIdentity())
+            })
         }
+    }
+
+    /// A person's Open or Reconnect: a joined Mac that refused before is asked again.
+    func reconnectForPerson() {
+        guard !retired else { return }
+        joinedRoute?.personAsked()
+        if started || link != nil { wake() } else { connect() }
     }
 
     func wake() {
@@ -114,6 +159,7 @@ final class ServerMachineSession {
     func close() {
         retired = true
         if let link { link.close() } else { daemon.shutdownConnection() }
+        arrangement?.close()
         started = false
     }
 }

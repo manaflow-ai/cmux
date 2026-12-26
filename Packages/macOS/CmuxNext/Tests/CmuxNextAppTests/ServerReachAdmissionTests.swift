@@ -1,7 +1,9 @@
 import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextDaemonService
 @testable import CmuxNextDaemon
 import CmuxNextRemote
+import CmuxNextServer
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -38,7 +40,8 @@ struct ServerReachAdmissionTests {
             default: throw FeedServiceError.badReply
             }
         }, signedInUser: { [unowned self] in user }, paths: .init(root: root.appendingPathComponent("links")),
-            binary: nil, local: { [unowned self] in .init(hostNames: ["fixture-server"], brainSocket: socket) })
+            binary: nil, local: { [unowned self] in .init(hostNames: ["fixture-server"], brainSocket: socket) },
+            joinedRoute: { JoinedMacRoute(peer: $0) { nil } }) // no way in: that Mac is off
 
         init() {
             machines = MachineRegistry(local: home)
@@ -60,7 +63,7 @@ struct ServerReachAdmissionTests {
         }
         func stop() {
             service.stop()
-            for server in machines.servers { _ = machines.removeServer(server.machineID) }
+            for server in machines.servers(for: .connect) { _ = machines.removeServer(server.machineID) }
         }
     }
 
@@ -144,5 +147,73 @@ struct ServerReachAdmissionTests {
         h.fail = true
         await h.service.read()
         #expect(h.machines.servers.first === admitted && admitted.daemon.isStarting)
+    }
+
+    // MARK: Another of the person's Macs (route `joined`)
+
+    private func joined(_ user: String = "fixture-user") throws -> ServerReach {
+        try .signedInMachine(.init(peer: "peer-studio", machine: "m_studio", account: ServerReach.accountDigest(user)), name: "Studio")
+    }
+
+    @Test func anOpenedMacComesBackAfterARelaunchAndSaysWhyItIsNotConnected() async throws {
+        let h = Harness(); defer { h.stop() }
+        h.service.restore([h.record(try joined())])
+        let mac = try #require(h.machines.servers(for: .connect).first, "the opened Mac is gone after a relaunch")
+        #expect(mac.daemon.isStarting && mac.autoConnect)
+        #expect(mac.daemon.store.registryID == "remembered-session", "its group has no session to show under while it is off")
+        #expect(ServerReach.isJoinedMac(machineID: mac.machineID) && mac.arrangement != nil)
+        #expect(mac.daemon.connection == nil && mac.sidebarMachine(machines: h.machines).status != .connected)
+        for await reason in ObservationStream({ mac.notConnectedReason }) where reason?.contains("Studio") == true { break }
+        #expect(mac.sidebarMachine(machines: h.machines).detail?.contains("Studio") == true, "the group does not say why")
+        // The paired servers' read does not know it, and keeps it.
+        h.listed = false
+        await h.service.read()
+        #expect(h.machines.servers(for: .connect).first === mac)
+    }
+
+    @Test func anotherAccountsMacIsNotRestored() throws {
+        let h = Harness(); defer { h.stop() }
+        h.service.restore([h.record(try joined("someone-else"))])
+        #expect(h.machines.servers(for: .connect).isEmpty)
+    }
+
+    @Test func openShowsAMacOnceAndRemoveForgetsIt() async throws {
+        let h = Harness(); defer { h.stop() }
+        let studio = JoinedMachine(id: "m_studio", name: "Studio", state: .online, platform: "macos")
+        let id = try #require(h.service.openSignedIn(studio, peer: "peer-studio", socket: h.socket, for: h.user))
+        let mac = try #require(h.machines.server(id))
+        #expect(h.service.openSignedIn(studio, peer: "peer-studio", socket: h.socket, for: h.user) == id)
+        #expect(h.machines.servers(for: .connect).count == 1 && h.machines.server(id) === mac, "a second Open makes no second group")
+        #expect(h.service.removeSignedIn(id))
+        for await gone in ObservationStream({ h.machines.server(id) == nil }) where gone { break }
+        h.service.restore([h.record(try joined())])
+        await h.service.read()
+        #expect(h.machines.server(id) == nil, "a removed Mac came back")
+        #expect(!h.service.removeSignedIn("anything-else"))
+    }
+
+    @Test func signedOutOpensNothing() {
+        let h = Harness(); defer { h.stop() }
+        h.user = nil
+        #expect(h.service.openSignedIn(JoinedMachine(id: "m", name: "M", state: .online), peer: "p", socket: h.socket, for: h.user) == nil)
+    }
+
+    @Test func aDialAnotherAccountBeganOpensNothing() {
+        let h = Harness(); defer { h.stop() }
+        let studio = JoinedMachine(id: "m_studio", name: "Studio", state: .online, platform: "macos")
+        let asker = h.service.user
+        h.user = "someone-else"
+        #expect(h.service.openSignedIn(studio, peer: "peer-studio", socket: h.socket, for: asker) == nil)
+        #expect(h.machines.servers(for: .connect).isEmpty, "a Mac opened for an account that did not ask")
+    }
+
+    @Test func remoteHostsTurnedOffOpenNothing() {
+        let h = Harness(); defer { h.stop() }
+        let studio = JoinedMachine(id: "m_studio", name: "Studio", state: .online, platform: "macos")
+        h.service.applyPolicy(disabled: true)
+        #expect(h.service.openSignedIn(studio, peer: "peer-studio", socket: h.socket, for: h.user) == nil)
+        h.service.applyPolicy(disabled: false)
+        h.machines.isFeatureDisabled = { $0 == .remoteHosts }
+        #expect(h.service.openSignedIn(studio, peer: "peer-studio", socket: h.socket, for: h.user) == nil)
     }
 }

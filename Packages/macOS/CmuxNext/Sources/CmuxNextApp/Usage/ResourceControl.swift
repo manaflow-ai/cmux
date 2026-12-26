@@ -152,10 +152,10 @@ extension ResourceControl {
             if let (tab, pane) = located {
                 let found: (String, WorkspaceModel)?
                 if let scoped = source.scoped,
-                   let daemon = services.machines.daemons.first(where: { $0.machineID == scoped.machine }) {
+                   let daemon = services.machines.daemons(for: .find).first(where: { $0.machineID == scoped.machine }) {
                     found = daemon.store.workspace(holdingTab: tab.id).map { (daemon.machineID, $0) }
                 } else {
-                    found = services.machines.daemons.lazy.compactMap { daemon in daemon.store.workspace(holdingTab: tab.id).map { (daemon.machineID, $0) } }.first
+                    found = services.machines.daemons(for: .find).lazy.compactMap { daemon in daemon.store.workspace(holdingTab: tab.id).map { (daemon.machineID, $0) } }.first
                 }
                 (owner.tab, owner.tabTitle, owner.pane, owner.session) = (tab.id, tab.displayTitle, pane.id, tab.agentSession?.session)
                 (owner.workspace, owner.workspaceTitle, owner.machine) = (found?.1.id, found?.1.displayName, found?.0)

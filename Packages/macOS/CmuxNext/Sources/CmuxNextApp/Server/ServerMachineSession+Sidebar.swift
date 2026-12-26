@@ -37,6 +37,8 @@ extension ServerMachineSession {
         let detail: String? = switch session.reach.route {
         case .ssh(let host): [host.destination.description, session.link.flatMap(RemoteStrings.detail)].compactMap { $0 }.joined(separator: "\n")
         case .unix, .overlay: nil
+        // Why it is not connected, in words: its state alone does not say what to do.
+        case .joined: session.notConnectedReason
         }
         return SidebarMachine(id: MachineID(session.machineID), name: session.name, kind: .server, status: status, detail: detail)
     }
@@ -46,7 +48,8 @@ extension ServerMachineSession {
     /// Why the server's daemon is not connected: the link dial's refusal
     /// (owner session refused, unknown peer) or the connection's end.
     var notConnectedReason: String? {
-        switch daemon.store.connectionState {
+        if let refused = joinedRoute?.refusal?.reason(name: name) { return refused }
+        return switch daemon.store.connectionState {
         case .failed(let message), .disconnected(let message): message
         case .connecting, .connected: nil
         }

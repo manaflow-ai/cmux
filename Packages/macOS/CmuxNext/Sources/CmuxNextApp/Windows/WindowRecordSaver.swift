@@ -190,7 +190,7 @@ final class WindowRecordSaver {
         let front = records.filter { !$0.isClosed && $0.frame != nil }.min { $0.order < $1.order }
         // Keys on every machine, plus those whose machine has not loaded yet
         // (they must survive until it reconnects).
-        let live = Set(services.machines.allWorkspaces.compactMap(\.0.key))
+        let live = Set(services.machines.allWorkspaces(for: .show).compactMap(\.0.key))
             .union(records.flatMap(\.workspaceKeys).filter { !manager.isDead($0.rawValue) })
         do {
             try await windowState.update { document in
@@ -260,7 +260,7 @@ final class WindowRecordSaver {
     /// after a switch reads no pane.
     private func selectedTabs(window: WindowRegistry.Window, in registry: WindowRegistry) -> [String: String] {
         guard let services, let memory = owner?.states[window.id]?.selection else { return [:] }
-        let stores = services.machines.daemons.map(\.store)
+        let stores = services.machines.daemons(for: .show).map(\.store)
         let workspace: (String) -> WorkspaceModel? = { services.workspace(id: $0) }
         // The registry names the first window that lists a workspace: this one's list only for another's.
         let lists: (String) -> Bool = { registry.owner(of: $0) == window.id || window.workspaceIDs.contains($0) }

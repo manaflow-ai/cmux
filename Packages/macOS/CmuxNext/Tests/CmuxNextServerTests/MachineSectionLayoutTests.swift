@@ -55,9 +55,8 @@ import Testing
         let byPeer = JoinedMachine(id: "m", name: "x", state: .online, meshPeerId: "k2")
         #expect(byPeer.route(in: routes)?["daemonId"] as? String == "k2")
         #expect(JoinedMachine(id: "m", name: "studio-mini", state: .online, meshPeerId: "gone").route(in: routes) == nil)
-        let byName = JoinedMachine(id: "m", name: "Studio-Mini", state: .online)
-        #expect(byName.route(in: routes)?["daemonId"] as? String == "k1")
-        #expect(JoinedMachine(id: "m", name: "twin", state: .online).route(in: routes) == nil)
+        // A host name is what the other machine says of itself: it picks no route.
+        #expect(JoinedMachine(id: "m", name: "Studio-Mini", state: .online, hostname: "studio-mini").route(in: routes) == nil)
         #expect(JoinedMachine(id: "m", name: "x", state: .online, platform: "macOS").isMac)
         #expect(!JoinedMachine(id: "m", name: "x", state: .online, platform: "linux").isMac)
         #expect(JoinedMachine(id: "m", name: "x", state: .online, platform: "linux").opensOverHub)

@@ -73,9 +73,11 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     /// `burstTrace`: where the grids this view sends, their echoes and its first output after each echo
     /// go while the burst bench records (`debug.burst`).
     /// `resizes`: the app's grid sender (``ResizeCoordinator``), from its composition root.
+    /// `viewer`: a terminal of another of the person's Macs, sized from here only by their input
+    /// (``TerminalAttachMachine``).
     init(target: Target, resizes: ResizeCoordinator, visible: Bool = true, gate: TerminalTargetGate? = nil,
          creatingInput: CreatingTerminalInput? = nil, remoteShell: Bool = false,
-         uploadsPasteboardFiles: Bool = false,
+         uploadsPasteboardFiles: Bool = false, viewer: Bool = false,
          burstTrace: BurstTrace? = nil, policyBlocked: @escaping @Sendable () -> Bool = { false },
          endpoint: @escaping @Sendable () async throws -> DaemonEndpoint) {
         self.resizes = resizes
@@ -86,7 +88,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         probeSurface = target.attachment.surface.rawValue
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.terminal")
         let surface = target.attachment.surface.rawValue
-        let claimsOnAttach = target.targetSize != nil && target.attachment.surface != TerminalAttachment.unresolvedSurface
+        let claimsOnAttach = !viewer && target.targetSize != nil && target.attachment.surface != TerminalAttachment.unresolvedSurface
         let driver = TerminalAttachDriver<TerminalAttachment>(
             initialSize: target.targetSize ?? target.initialSize,
             targetSize: target.targetSize,
@@ -96,6 +98,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
             restoring: gate == nil,
             creating: gate != nil,
             claimsOnAttach: claimsOnAttach,
+            viewer: viewer,
             opener: { size in
                 let attachment = try await fileTransfer.target()
                 #if DEBUG

@@ -137,7 +137,7 @@ enum DestructiveConfirmation {
         let explicit = AppActionContext.explicitTarget([invocation.target, invocation["group"]?.targetValue], kinds: [.tabGroup])?.id
         let id = explicit ?? context.scope(invocation).tabGroupID
         guard let id else { return nil }
-        for daemon in context.services.machines.daemons {
+        for daemon in context.services.machines.daemons(for: .find) {
             for pane in daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes) {
                 if let group = pane.tabGroups.first(where: { $0.id.rawValue == id }) {
                     return (pane.tabs.filter { $0.tabGroup == group.id }, daemon)

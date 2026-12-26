@@ -33,7 +33,7 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
         }
         switch link.target {
         case .workspace(let id):
-            guard let workspace = services.machines.daemons.workspace(resourceID: id)?.0 else { return closed(kind, id) }
+            guard let workspace = services.machines.daemons(for: .find).workspace(resourceID: id)?.0 else { return closed(kind, id) }
             return workspacePreview(workspace, services: services)
         case .pane(let id):
             guard let pane = services.pane(id: id), let tab = pane.tabs.first else { return closed(kind, id) }
@@ -49,12 +49,12 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
                   let (tab, pane) = services.locateTabOnAnyMachine(key) else { return closed(.subagent, session) }
             return tabPreview(tab, pane: pane, services: services, kind: .subagent)
         case .agent(let harness, let session): // the tab an agent link reveals (DeepLinkNavigator), never a new one
-            let shown = DeepLink.agentTabs(harness: harness, session: session, adopted: services.agentTabs.tab(resuming: AgentPaneAdopt(harness: harness, agentSessionId: session)), harnessSessions: services.machines.daemons.flatMap(\.store.reachableAgentHarnessSessions))
+            let shown = DeepLink.agentTabs(harness: harness, session: session, adopted: services.agentTabs.tab(resuming: AgentPaneAdopt(harness: harness, agentSessionId: session)), harnessSessions: services.machines.daemons(for: .find).flatMap(\.store.reachableAgentHarnessSessions))
             guard let (tab, pane) = shown.lazy.compactMap({ services.locateTabOnAnyMachine($0) }).first else { return closed(.session, session) }
             return tabPreview(tab, pane: pane, services: services, kind: .session)
         case .group(let id, let workspace):
             // A cloud group's record is in cmux Cloud; the card names the workspace when this Mac shows it.
-            guard let workspace, let open = services.machines.daemons.workspace(resourceID: workspace)?.0 else {
+            guard let workspace, let open = services.machines.daemons(for: .find).workspace(resourceID: workspace)?.0 else {
                 return closed(kind, id)
             }
             return workspacePreview(open, services: services)

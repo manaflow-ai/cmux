@@ -229,7 +229,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             for await _ in ObservationStream({ Self.readShowInputs(state, machines: machines, windows: windows) }) {
                 self?.showWorkspace(requested: state.workspaceID)
                 // A parked terminal (the classic migration's background workspaces) starts on its first show.
-                if let id = state.workspaceID, let (workspace, daemon) = machines.workspace(id: id) { daemon.wakeParkedTabs(in: workspace) }
+                if let id = state.workspaceID, let (workspace, daemon) = machines.workspace(id: id), daemon.takesAutomaticChanges { daemon.wakeParkedTabs(in: workspace) }
             }
         }
     }
@@ -256,7 +256,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private static func readShowInputs(_ state: WindowState, machines: MachineRegistry, windows: WindowManager) {
         _ = (state.workspaceID, state.page, state.machineID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value)
         _ = windows.registry.members(of: state.id)
-        for daemon in machines.daemons { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
+        for daemon in machines.daemons(for: .show) { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
     }
 
     /// Shows the requested workspace on whichever machine holds it. While

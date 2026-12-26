@@ -4,6 +4,7 @@ import CmuxNextBookmarks
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextServer
 import CmuxNextSettings
 import CmuxNextSidebar
 import Foundation
@@ -15,7 +16,10 @@ extension SidebarDocument {
     /// `daemon`'s sections in the document's order, or nil when the document is not shown.
     func sections(of daemon: DaemonService, room: ProfileID, machines: MachineRegistry) -> [CmuxNextDaemon.SidebarSection]? {
         guard let shown = store?.shown, let session = daemon.store.registryID else { return nil }
-        return docSections.sections(shown, session: session, workspaces: WindowProfiles.workspaces(of: daemon, in: room, machines: machines),
+        let listed = WindowProfiles.workspaces(of: daemon, in: room, machines: machines)
+        // Another of the person's Macs lists as it does there.
+        if let own = machines.server(daemon.machineID)?.arrangement?.sections(listed) { return own }
+        return docSections.sections(shown, session: session, workspaces: listed,
                                     room: self.room(room.rawValue), spaces: spaces, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
     }
 
@@ -57,7 +61,7 @@ extension SidebarDocument {
         SidebarDocMachines.followFavicons(store, revision: { [weak services] in services?.favicons.revision },
                                           byOrigin: { openTabs.byOrigin }, faviconKey: BookmarkURL.faviconKey(for:))
         docMachines.follow(store, connected: { local.connection != nil }, serves: serves, connectedRemotes: {
-            Set(machines.remoteDaemons.filter { $0.connection != nil }.compactMap(\.store.registryID))
+            Set(machines.remoteDaemons(for: .show).filter { $0.connection != nil }.compactMap(\.store.registryID))
         }, shown: { [weak self] shown in if layout.docLayout != shown { layout.docLayout = shown }; if let shown { SidebarStrayHome.cleanIfReady(shown, active: self?.isActive == true, machines: machines) { _ = try self?.sendLayout($0, over: shown, title: "", undoable: false) } } })
     }
 
@@ -84,7 +88,10 @@ extension SidebarDocument {
 
     /// Every workspace of `daemon` in the document's order (window membership order), whatever its room; nil off the document path.
     func orderedIDs(of daemon: DaemonService, machines: MachineRegistry) -> [String]? {
-        docSections.orderedIDs(of: daemon.store, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
+        if isActive, let own = machines.server(daemon.machineID)?.arrangement?.sections(daemon.store.workspaces) {
+            return own.flatMap(\.workspaces).map(\.id)
+        }
+        return docSections.orderedIDs(of: daemon.store, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
     }
 
     /// Sends a move intent as one document move. False: not a move, or the
@@ -95,5 +102,29 @@ extension SidebarDocument {
         // A pin is the home daemon's document; the workspace's own daemon (any session) gets the flag too.
         if case let .setPinned(ids, pinned) = intent { WorkspacePinFlags.live(owner: bridge.services.machines.workspace(id:)).mirror(ids.map(\.rawValue), pinned: pinned) }
         return true
+    }
+
+    /// A fold, or a change of another Mac's own arrangement: whether `intent` was one of these; it is then done.
+    func handleFold(_ intent: SidebarIntent, bridge: SidebarBridge) -> Bool {
+        let services = bridge.services
+        switch SidebarDocMirror.decide(intent, macs: services.machines.servers(for: .show).compactMap { mac in mac.arrangement.map { (mac.machineID, mac.daemon.store, $0) } }) {
+        case .none: break
+        case .fold(let group):
+            bridge.rows.edits.foldShown(group, collapsed: bridge.model.group(group)?.isCollapsed != true)
+            return true
+        case .refuse(let machine):
+            services.registry.refuse(JoinedMachine.arrangedThere(services.machines.machineName(machine) ?? machine))
+            bridge.resync()
+            return true
+        }
+        // A group's fold is view state: this window shows it now, on that group's rows only, then tells the
+        // document (its owner of record) the value. No round trip and no rebuild (state-ownership-DESIGN.md).
+        if case let .toggleCollapse(.group(group)) = intent, let doc = activeStore,
+           let shown = bridge.model.group(group)?.isCollapsed {
+            bridge.rows.edits.foldShown(group, collapsed: !shown)
+            doc.setGroupCollapsed(group.rawValue, !shown) { [weak bridge] in bridge?.rows.edits.dropFold(group) }
+            return true
+        }
+        return false
     }
 }

@@ -25,7 +25,7 @@ enum SidebarTopProjection: Equatable {
     @MainActor func apply(to filtered: [SidebarRowSection], machines: MachineRegistry) -> [SidebarRowSection] {
         switch self {
         case .legacy:
-            let pinned = Set(machines.daemons.flatMap { $0.store.workspaces.filter(\.pinned).map(\.id) })
+            let pinned = Set(machines.daemons(for: .show).flatMap { $0.store.workspaces.filter(\.pinned).map(\.id) })
             return SidebarRowSection.pinnedFirst(filtered, pinned: pinned)
         case .layout(let hidden):
             return SidebarRowSection.hiding(filtered, workspaces: hidden)

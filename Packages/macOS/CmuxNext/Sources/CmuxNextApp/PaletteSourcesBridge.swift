@@ -94,7 +94,11 @@ enum PaletteSourcesBridge {
                                                 next: bookmarkTargets, read: { windows.machines(includeDisconnected: true) })
         let remote = RefreshingPaletteTargetSource(kind: .machine, actions: Set(descriptors.filter { $0.paletteTargetSource == "remote" }.map(\.id)),
                                                    next: all, read: { windows.machines(includeDisconnected: true).filter { $0.id != MachineRegistry.localID } })
-        let remoteGroups = RefreshingPaletteTargetSource(kind: .machine, actions: ["remote.removeGroup"], next: remote) { [weak services] in
+        // Reconnect's picker also opens the person's Macs that have no session here yet.
+        let macs = RefreshingPaletteTargetSource(kind: .machine, actions: ["machine.reconnect"], next: remote) { [weak services] in
+            windows.machines(includeDisconnected: true).filter { $0.id != MachineRegistry.localID } + (services.map(MachineRowActions.openableMacs) ?? [])
+        }
+        let remoteGroups = RefreshingPaletteTargetSource(kind: .machine, actions: ["remote.removeGroup"], next: macs) { [weak services] in
             guard let services, let store = services.sidebarDoc.activeStore else { return [] }
             return windows.machines(includeDisconnected: true).filter {
                 guard let session = services.machines.anyDaemon(machine: $0.id)?.store.registryID else { return false }
@@ -150,7 +154,7 @@ enum PaletteSourcesBridge {
             let closing = TabSearchFactsBuilder.closing(services), resolver = TabTitleResolver(services: services)
             let lastActive = TabSearchFactsBuilder.lastActive(services)
             let windows = services.windows
-            return services.machines.allWorkspaces.filter { !windows.isOfOtherInstance($0.0.id) }.map { workspace, daemon in // another machine's rows name it; a separate window's are its own
+            return services.machines.allWorkspaces(for: .show).filter { !windows.isOfOtherInstance($0.0.id) }.map { workspace, daemon in // another machine's rows name it; a separate window's are its own
                 let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
                 // A lone tab is its workspace (Go to Workspace lists no row of its own): its words find this row.
                 let live = tabs.filter { !closing.contains($0.id) }, lone = live.count == 1 && !HomeRules.isHome(workspace) ? live.first : nil
@@ -174,7 +178,7 @@ enum PaletteSourcesBridge {
 
         // An open Cmd-P lists a workspace that reaches the stores after its sidebar row showed (CmdPSwitchMovesSidebarSelectionTests).
         func followChanges(_ changed: @escaping @MainActor () -> Void) -> AnyObject? {
-            PaletteSourceFollow(listing: { [weak services] in services.map { app in app.machines.allWorkspaces.map { "\($0.0.id)\u{1F}\(app.shownWorkspaceName($0.0))" } } ?? [] }, changed: changed)
+            PaletteSourceFollow(listing: { [weak services] in services.map { app in app.machines.allWorkspaces(for: .show).map { "\($0.0.id)\u{1F}\(app.shownWorkspaceName($0.0))" } } ?? [] }, changed: changed)
         }
         func selectWorkspace(id: String) {
             // No active window (all closed, CLI run): show it in its own window, else a new one.
@@ -211,7 +215,7 @@ enum PaletteSourcesBridge {
             // The strip's title rule: an agent chat by its chat, never its record's `about:blank`.
             var titles = TabTitleResolver(services: services)
             let windows = services.windows
-            return services.machines.allWorkspaces.map(\.0).filter { !windows.isOfOtherInstance($0.id) }.flatMap { workspace in // a separate window's are its own
+            return services.machines.allWorkspaces(for: .show).map(\.0).filter { !windows.isOfOtherInstance($0.id) }.flatMap { workspace in // a separate window's are its own
                 titles.workspaceName = AgentChatTabTitle.workspaceName(workspace)
                 return workspace.screens.flatMap(\.panes).flatMap(\.tabs).map { tab in
                     PaletteTab(id: tab.id, title: titles.title(tab),

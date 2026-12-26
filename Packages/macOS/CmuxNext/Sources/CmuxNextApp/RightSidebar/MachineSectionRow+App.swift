@@ -23,7 +23,7 @@ extension MachineSectionRow {
         let all = (joined?.machines ?? []).filter { $0.state != .revoked }
         let byPeer = Dictionary(all.compactMap { machine in machine.meshPeerId.map { ($0, machine) } }, uniquingKeysWith: { first, _ in first })
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let live = machines.daemons.filter { signedIn[$0.machineID].map { byID[$0] != nil } ?? true }.map { daemon in
+        let live = machines.daemons(for: .show).filter { signedIn[$0.machineID].map { byID[$0] != nil } ?? true }.map { daemon in
             let state = daemon.store.connectionState
             // The store can report its socket as connected before the app has a usable daemon
             // transport (for example an enrolled host with acpmux but no cmux-tui). Such a row
@@ -43,7 +43,7 @@ extension MachineSectionRow {
                                      joined: daemon.isLocal ? nil : byPeer[daemon.machineID] ?? signedIn[daemon.machineID].flatMap { byID[$0] },
                                      symbol: daemon.store.identity?.machineSymbol)
         }
-        let known = Set(machines.daemons.filter { !$0.isLocal }.map(\.machineID))
+        let known = Set(machines.daemons(for: .show).filter { !$0.isLocal }.map(\.machineID))
         let opened = Set(signedIn.filter { known.contains($0.key) }.values)
         let mesh = all.filter { ($0.meshPeerId.map { !known.contains($0) } ?? true) && !opened.contains($0.id) }
             .map { MachineSectionRow.joined($0, health: health.reports[JoinedMachine.healthID($0.id)]) }

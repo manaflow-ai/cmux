@@ -59,7 +59,7 @@ extension AppActionContext {
         // Notification keys keep legacy bare ids local; remote workspace ids are qualified.
         // Resolve the owning object before reading personal membership, including cloned ids.
         var membership: WorkspaceGroupID?
-        for daemon in services.machines.daemons {
+        for daemon in services.machines.daemons(for: .find) {
             // A remote workspace's rule may still sit under its legacy bare id (NotificationWorkspaceKey.ruleKey);
             // the local machine comes first, so a bare id a local workspace holds stays local.
             let targetID = NotificationWorkspaceKey.workspaceID(forSettingsKey: id, machine: daemon.machineID,

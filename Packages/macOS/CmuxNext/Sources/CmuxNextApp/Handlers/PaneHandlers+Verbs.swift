@@ -81,7 +81,7 @@ extension PaneHandlers {
         // keeps them and an undo toast offers them back (cx-k9go).
         registry.bind("pane.closeOthers", invoke: { invocation in
             guard let pane = ctx.daemonPane(invocation) else { return }
-            let screens = ctx.services.machines.daemons.lazy.flatMap(\.store.workspaces).flatMap(\.screens)
+            let screens = ctx.services.machines.daemons(for: .find).lazy.flatMap(\.store.workspaces).flatMap(\.screens)
             let screen = screens.first { $0.panes.contains { $0 === pane } }
             // The Home Chief pane (a pinned dock) never closes: Close Other Panes leaves it out
             // rather than asking the daemon for a refusal (home-chief-pane.md).

@@ -6,6 +6,7 @@ import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextRemote
 import CmuxNextWindowRules
 import Foundation
 
@@ -17,10 +18,17 @@ enum DaemonClosedHistory {
         var daemon: DaemonService
     }
 
-    /// Every connected daemon's closed items of `kinds`, newest first (`excludingClaimed` skips in-flight reopens).
+    /// The closed items of `kinds` here, newest first (`excludingClaimed`: a reopen's pick, which skips in-flight reopens
+    /// and takes another of the person's Macs' only while the window shows a workspace of that Mac).
     static func entries(_ kinds: Set<ClosedItem.Kind>, in services: AppServices, excludingClaimed: Bool = false) -> [Entry] {
-        services.machines.reopenCoordinator.collectEntries(from: services.machines.daemons, kinds: kinds, excludingClaimed: excludingClaimed,
+        services.machines.reopenCoordinator.collectEntries(from: reopenMachines(services.machines, shown: excludingClaimed ? services.windows.active?.state.workspaceID : nil), kinds: kinds, excludingClaimed: excludingClaimed,
                                                            make: Entry.init, closedAtMs: \.item.closedAtMs)
+    }
+
+    /// The machines a reopen picks from in a window that shows `workspace`: with it, the other Mac that holds it.
+    static func reopenMachines(_ machines: MachineRegistry, shown workspace: String?) -> [DaemonService] {
+        let shown = workspace.flatMap(machines.daemon(forWorkspace:))
+        return machines.daemons + (shown.map { MachineUse.act.reaches(machineID: $0.machineID) ? [] : [$0] } ?? [])
     }
 
     static func historyID(_ id: String) -> String { ClosedHistoryRules.historyID(id) }

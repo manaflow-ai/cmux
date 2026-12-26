@@ -82,7 +82,7 @@ import Testing
 
     @Test func whatOnlyAPersonMayDoIsRefusedAtEveryLevel() throws {
         let never = ["browser.page.cookies.get", "browser.page.cookies.set", "browser.page.passkey", "auth.token", "keys.request",
-                     "vm.agent_key.create", "session.transfer.pull", "device.join_line", "feed.permission.reply", "remote.confirm",
+                     "vm.agent_key.create", "session.transfer.pull", "device.join_line", "machine.open", "feed.permission.reply", "remote.confirm",
                      "permissions.request", "updates.switch_build", "updates.web.apply", "remoteLayer.shot", "remoteLayer.tree",
                      "browser.import_offer", "debug.remote_layer", "debug.anything"]
         for access in ControlHelperAccess.allCases {

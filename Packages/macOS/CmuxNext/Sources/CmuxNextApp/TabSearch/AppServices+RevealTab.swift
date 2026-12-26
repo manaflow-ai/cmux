@@ -29,7 +29,7 @@ extension AppServices {
     /// Shows tab `id` on the named machine, refusing a same-id tab on another machine.
     @discardableResult
     func revealTab(_ id: String, onMachine machineID: String, intent: WindowActivation.Intent = .raise) -> Bool {
-        guard let daemon = machines.daemons.first(where: { $0.machineID == machineID }),
+        guard let daemon = machines.daemons(for: .find).first(where: { $0.machineID == machineID }),
               let tab = daemon.store.tab(idOrResource: id),
               let pane = daemon.store.pane(holding: tab),
               let workspace = daemon.store.workspace(containing: pane.handle),
@@ -65,7 +65,7 @@ extension AppServices {
     /// or its `pane_` resource id when the model was first seen without one
     /// (its id is then `pane:<handle>`).
     func pane(id: String) -> PaneModel? {
-        machines.daemons.lazy.compactMap { $0.store.pane(idOrResource: id) }.first
+        machines.daemons(for: .find).lazy.compactMap { $0.store.pane(idOrResource: id) }.first
     }
 }
 
@@ -83,7 +83,7 @@ extension AppServices {
                                  intent: WindowActivation.Intent = .raise) -> (tab: String, adopted: Bool)? {
         let adopted = agentTabs.tab(resuming: AgentPaneAdopt(harness: harness, agentSessionId: session))
         let tabs = DeepLink.agentTabs(harness: harness, session: session, adopted: adopted,
-                                      harnessSessions: machines.daemons.flatMap(\.store.reachableAgentHarnessSessions))
+                                      harnessSessions: machines.daemons(for: .find).flatMap(\.store.reachableAgentHarnessSessions))
         return tabs.first { revealTab($0, intent: intent) }.map { ($0, $0 == adopted) }
     }
 }

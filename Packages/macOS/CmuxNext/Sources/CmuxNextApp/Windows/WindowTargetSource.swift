@@ -34,7 +34,7 @@ final class WindowTargetSource: PaletteTargetSource {
         let shown = services.windows.active?.state.workspaceID
         let order = services.windows.active?.sidebar.model.allWorkspaces.map(\.id.rawValue) ?? []
         let listed = Set(order)
-        let rest = services.machines.allWorkspaces.map(\.0.id).filter { !listed.contains($0) }
+        let rest = services.machines.allWorkspaces(for: .show).map(\.0.id).filter { !listed.contains($0) }
         let options = (order + rest).compactMap { id in
             services.workspace(id: id).map { PaletteTargetOption(id: id, title: services.shownWorkspaceName($0), symbol: "rectangle.stack") }
         }
@@ -48,7 +48,7 @@ final class WindowTargetSource: PaletteTargetSource {
         var options = [PaletteTargetOption(id: MachineRegistry.localID, title: WorkspaceVerbStrings.thisMac, symbol: local)]
         if includeDisconnected {
             options += machines.ssh.map { PaletteTargetOption(id: $0.machineID, title: $0.host.label, symbol: "server.rack") }
-            options += machines.servers.map { PaletteTargetOption(id: $0.machineID, title: $0.name, symbol: "desktopcomputer") }
+            options += machines.servers(for: .show).map { PaletteTargetOption(id: $0.machineID, title: $0.name, symbol: "desktopcomputer") }
         }
         return options
     }

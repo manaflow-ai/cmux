@@ -37,7 +37,7 @@ extension NotificationCenterService {
         let entered = Set(TabUnreadMark.entered(viewed.map(\.id), previous: viewedTabIDs.union(held)))
         viewedTabIDs = Set(viewed.map(\.id)).union(held)
         for tab in viewed where tab.markedUnread && entered.contains(tab.id) {
-            guard let daemon = owner(of: tab) else { continue }
+            guard let daemon = owner(of: tab), daemon.takesAutomaticChanges else { continue }
             try? TabUnreadMark.set(false, tab: tab, daemon: daemon)
         }
     }

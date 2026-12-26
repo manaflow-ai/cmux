@@ -15,8 +15,7 @@ typealias WorkspaceLayoutRefs = CmuxNextAppCore.WorkspaceLayoutRefs
 
 @MainActor extension MachineRegistry: WorkspaceRefMachines {
     func forEachRemoteDaemon(_ body: (DaemonService) -> Void) {
-        for item in ssh { body(item.daemon) }
-        for item in servers { body(item.daemon) }
+        for daemon in remoteDaemons(for: .find) { body(daemon) }
     }
 }
 
@@ -28,7 +27,7 @@ extension AppServices: DaemonRoutingProviding {
     var localDaemon: DaemonService { daemon }
 
     func daemon(machineID: String) -> DaemonService? {
-        machines.daemons.first { $0.machineID == machineID }
+        machines.daemons(for: .find).first { $0.machineID == machineID }
     }
 
     func daemon(workspaceID: String) -> DaemonService? {
