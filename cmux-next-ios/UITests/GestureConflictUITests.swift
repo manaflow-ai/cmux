@@ -21,7 +21,6 @@ final class GestureConflictUITests: XCTestCase {
     /// the keyboard up and the composer where it is; only the text moves.
     @MainActor
     func testChat_ComposerLongDraft_DragDown_ScrollsText() {
-        Self.expectRolledBackDragClaim()
         let app = launch(demo: "kbd-chat")
         let field = openChatComposer(app)
         field.typeText(Self.longDraft)
@@ -31,7 +30,6 @@ final class GestureConflictUITests: XCTestCase {
     /// The agent chat as a workspace tab (the external dock under the toolbar).
     @MainActor
     func testWorkspaceChat_ComposerLongDraft_DragDown_ScrollsText() {
-        Self.expectRolledBackDragClaim()
         let app = launch(demo: "kbd-tab")
         let field = openChatComposer(app)
         field.typeText(Self.longDraft)
@@ -66,7 +64,6 @@ final class GestureConflictUITests: XCTestCase {
     /// so the next swipe down lowers the keyboard (the text keeps every drag until then).
     @MainActor
     func testChat_ComposerLongDraftAtTop_SwipeDown_LowersKeyboard() {
-        Self.expectRolledBackDragClaim()
         let app = launch(demo: "kbd-chat")
         let field = openChatComposer(app)
         field.typeText(Self.longDraft)
@@ -131,19 +128,6 @@ final class GestureConflictUITests: XCTestCase {
     }
 
     // MARK: Helpers
-
-    /// Rows 1, 2 and 3b of the gesture matrix are OPEN again: #73277 put the app back to
-    /// 2026-11-22, before `ComposerTextDragClaim`, so a drag down in a long chat draft lowers the
-    /// keyboard instead of scrolling the draft (Leo's 2026-11-23 report). The cell stays here and
-    /// is strict: when the drag claim comes back, the cell passes, this expectation fails, and the
-    /// change that brings it back removes this call and sets the rows to FIXED.
-    @MainActor
-    static func expectRolledBackDragClaim() {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = true
-        XCTExpectFailure("gesture matrix rows 1, 2, 3b: the chat composer's drag claim was rolled back by #73277",
-                         options: options)
-    }
 
     /// What the screen holds, for a failure message: the log shows it when the run's
     /// attachments cannot be read.
