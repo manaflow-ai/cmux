@@ -6,14 +6,17 @@
  *   journey-rollback.ts record --dir RUNNER_TEMP/cloud-journey [--phase baseline] [--commit SHA]
  *       one line of JSON for a job output: each run's steps by name and result, never their details
  *   journey-rollback.ts decide
- *       reads BASELINE, AFTER, REPLACED_COMMIT, PREVIOUS_VERSION, DEPLOYED_COMMIT, SERVING_COMMIT and MIGRATIONS from
- *       the environment, says why, and writes action=rollback|report to GITHUB_OUTPUT
+ *       reads BASELINE, AFTER, REPLACED_COMMIT, PREVIOUS_VERSION, DEPLOYED_COMMIT, SERVING_COMMIT, MIGRATIONS and
+ *       CONFIG from the environment, says why, and writes action=rollback|report to GITHUB_OUTPUT
+ *   journey-rollback.ts config OLD.jsonc NEW.jsonc...
+ *       one line per part of the production Worker's wrangler configuration that differs from OLD in any NEW
  *
  * It decides only. The one job that can act has no input but this decision and runs one fixed command.
  */
 import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { capacityOnly, type Step } from "./cloud-journey.ts"
+import { stripJsonc } from "./release/worker-release.ts"
 
 /** A step's result in one run. `capacity`: red because the platform had no room, which no version causes. */
 export type Result = "pass" | "fail" | "skip" | "capacity"
@@ -32,13 +35,17 @@ export const NEVER_ROLLS_BACK = /pause|resume|wake|asleep|idle/i
 
 const worst: Result[] = ["skip", "pass", "capacity", "fail"]
 
-/** One run's steps. A name recorded twice counts as its worst result. */
+/**
+ * One run's steps, up to and with the first red one about a pause or a wake: a machine that slept or did not come back
+ * can turn every later step red, whatever its name. A name recorded twice counts as its worst result.
+ */
 export function results(steps: Step[]): Record<string, Result> {
   const out: Record<string, Result> = {}
   for (const s of steps) {
     const now: Result = s.status === "fail" ? (capacityOnly([s]) ? "capacity" : "fail") : s.status === "pass" ? "pass" : "skip"
     const before = out[s.step]
     out[s.step] = before && worst.indexOf(before) > worst.indexOf(now) ? before : now
+    if (s.status === "fail" && NEVER_ROLLS_BACK.test(s.step)) break
   }
   return out
 }
@@ -77,6 +84,22 @@ export function brokenByDeploy(before: Journeys, after: Journeys): { broken: str
   return { broken, ignored }
 }
 
+/**
+ * The parts of env.production that differ between two wrangler configurations, by key. A rollback cannot undo a Durable
+ * Object migration, and brings back bindings whose resource may be gone. Every key counts, so a new kind of binding
+ * does too, except `vars`: they belong to the version and come back with it (an image roll changes only them).
+ */
+export function configChanges(older: string, newer: string): string[] {
+  const production = (text: string): Record<string, unknown> => {
+    const doc = JSON.parse(stripJsonc(text))
+    if (!doc?.env?.production) throw new Error("no env.production")
+    return { migrations: doc.migrations, ...doc.env.production }
+  }
+  const [a, b] = [production(older), production(newer)]
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((key) => key !== "vars").sort()
+  return keys.filter((key) => !Bun.deepEquals(a[key], b[key]))
+}
+
 export type Facts = {
   before: Journeys | null
   after: Journeys | null
@@ -87,6 +110,8 @@ export type Facts = {
   servingCommit: string
   /** Migration files that differ between the replaced commit and the branch's tip; null when that could not be read. */
   migrations: string[] | null
+  /** Parts of the Worker's configuration that differ (configChanges), read over the same range; null when unread. */
+  config: string[] | null
 }
 export type Decision = { action: "rollback" | "report"; reason: string }
 
@@ -101,7 +126,7 @@ export function decide(f: Facts): Decision {
   if (!f.after || !Object.keys(f.after.teams).length) return report("no rollback: the journey after the deploy left no steps to compare")
   const { broken, ignored } = brokenByDeploy(f.before, f.after)
   if (!broken.length) {
-    const also = ignored.length ? `; never a reason for a rollback: ${ignored.join(", ")}` : ""
+    const also = ignored.length ? `; never a reason for a rollback, nor is any step after it: ${ignored.join(", ")}` : ""
     return report(`no rollback: no step was green before the deploy and red in both runs after it${also}`)
   }
   const what = `green before the deploy, red twice after it: ${broken.join(", ")}`
@@ -111,6 +136,10 @@ export function decide(f: Facts): Decision {
   if (f.migrations === null) return report(`no rollback: whether a database migration came with it could not be read. ${what}`)
   if (f.migrations.length) {
     return report(`no rollback: a database migration lies between (${f.migrations.join(", ")}); the older version may not fit the database. Fix forward. ${what}`)
+  }
+  if (f.config === null) return report(`no rollback: whether the Worker's configuration changed with it could not be read. ${what}`)
+  if (f.config.length) {
+    return report(`no rollback: the Worker's configuration differs (${f.config.join(", ")}); a Durable Object migration cannot be undone and an older binding may point nowhere. Fix forward. ${what}`)
   }
   if (!SHA.test(f.deployedCommit) || f.servingCommit !== f.deployedCommit) {
     return report(`no rollback: production serves ${short(f.servingCommit)}, no longer this deploy (${short(f.deployedCommit)}). ${what}`)
@@ -137,17 +166,23 @@ export function main(argv: string[], env: Record<string, string | undefined> = p
     return 0
   }
   if (argv[0] === "decide") {
+    const lines = (text: string | undefined) => (text === undefined || text === "unread" ? null : text.split("\n").filter(Boolean))
     const decision = decide({
       before: parse(env.BASELINE), after: parse(env.AFTER), replacedCommit: env.REPLACED_COMMIT ?? "", previousVersion: env.PREVIOUS_VERSION ?? "",
       deployedCommit: env.DEPLOYED_COMMIT ?? "", servingCommit: env.SERVING_COMMIT ?? "",
-      migrations: env.MIGRATIONS === undefined || env.MIGRATIONS === "unread" ? null : env.MIGRATIONS.split("\n").filter(Boolean),
+      migrations: lines(env.MIGRATIONS), config: lines(env.CONFIG),
     })
     const level = decision.action === "rollback" || decision.reason.includes("red twice") ? "error" : "notice"
     console.log(`::${level} title=Production journey rollback::${decision.reason.replace(/%/g, "%25").replace(/\r?\n/g, " ")}`)
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `action=${decision.action}\n`)
     return 0
   }
-  console.error("journey-rollback.ts record --dir DIR [--phase baseline] [--commit SHA] | decide")
+  if (argv[0] === "config" && argv.length > 2) {
+    const [older, ...newer] = argv.slice(1).map((file) => readFileSync(file, "utf8"))
+    for (const key of new Set(newer.flatMap((text) => configChanges(older!, text)))) console.log(key)
+    return 0
+  }
+  console.error("journey-rollback.ts record --dir DIR [--phase baseline] [--commit SHA] | decide | config OLD NEW...")
   return 2
 }
 

@@ -3,7 +3,8 @@ import { describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { brokenByDeploy, decide, main, record, type Facts, type Result } from "./journey-rollback.ts"
+import { brokenByDeploy, configChanges, decide, main, record, results, type Facts, type Result } from "./journey-rollback.ts"
+import { stripJsonc } from "./release/worker-release.ts"
 
 const old = "a".repeat(40)
 const now = "b".repeat(40)
@@ -12,7 +13,7 @@ const run = (over: Record<string, Result> = {}): Record<string, Result> => ({ "c
 const journeys = (commit: string, ...runs: Record<string, Result>[]) => ({ commit, teams: { "test-team": runs } })
 const facts = (over: Partial<Facts> = {}): Facts => ({
   before: journeys(old, run()), after: journeys(now, run({ reply: "fail" }), run({ reply: "fail" })),
-  replacedCommit: old, previousVersion: version, deployedCommit: now, servingCommit: now, migrations: [], ...over,
+  replacedCommit: old, previousVersion: version, deployedCommit: now, servingCommit: now, migrations: [], config: [], ...over,
 })
 
 describe("decide", () => {
@@ -35,8 +36,33 @@ describe("decide", () => {
       const red = run({ [step]: "fail" })
       const d = decide(facts({ before: journeys(old, run({ [step]: "pass" })), after: journeys(now, red, red) }))
       expect({ step, action: d.action }).toEqual({ step, action: "report" })
-      expect(d.reason).toContain(`never a reason for a rollback: test-team: ${step}`)
+      expect(d.reason).toContain(`never a reason for a rollback, nor is any step after it: test-team: ${step}`)
     }
+  })
+  // The steps of a real red production journey, in order (2026-12-26 07:09Z, no deploy involved): "wakes by a message ::
+  // wake 1: the machine did not stay paused (ready)". Its later steps passed that day; `after` turns them red too.
+  const real = (wake: "pass" | "fail", after: "pass" | "fail" = "pass") => results([
+    ...["health", "sign in (agent test account)", "user.ensure", "sweep leaked journey installs", "install token", "team-scoped install token",
+      "team gateway mode (before create)", "sweep leaked journey machines", "capacity preflight (quota headroom)"].map((step) => ({ step, status: "pass" })),
+    ...["preclaim login (spare.ready)", "home chat warmed ahead (warm-home)"].map((step) => ({ step, status: "skip" })),
+    ...["team gateway mode (right before create)", "v2 standby (prewarm)", "create machine", "model stub on the machine", "send chat", "reply", "start via"].map((step) => ({ step, status: "pass" })),
+    { step: "wakes by a message", status: wake, detail: "wake 1: the machine did not stay paused (ready)" },
+    { step: "delete", status: after, detail: "HTTP 500" }, { step: "guest updater (before-cleanup)", status: "skip" }, { step: "revoke install (cleanup)", status: after, detail: "HTTP 500" },
+  ].map((s) => ({ ms: 1, detail: "", ...s })) as Parameters<typeof results>[0])
+  it("the machine that did not stay paused is never the deploy's, nor is what fails after it", () => {
+    const before = journeys(old, real("pass"))
+    for (const after of ["pass", "fail"] as const) {
+      const d = decide(facts({ before, after: journeys(now, real("fail", after), real("fail", after)) }))
+      expect(d.action).toBe("report")
+      expect(d.reason).toContain("test-team: wakes by a message")
+    }
+    // The same later steps red with a green wake are the deploy's.
+    expect(decide(facts({ before, after: journeys(now, real("pass", "fail"), real("pass", "fail")) })).reason).toContain("test-team: delete, test-team: revoke install (cleanup)")
+    // One run with a red wake leaves only one that says anything about the later steps.
+    expect(decide(facts({ before, after: journeys(now, real("fail", "fail"), real("pass", "fail")) })).action).toBe("report")
+    // Steps before the wake still count.
+    const earlier = { ...real("fail", "fail"), reply: "fail" as const }
+    expect(brokenByDeploy(before, journeys(now, earlier, earlier)).broken).toEqual(["test-team: reply"])
   })
   it("a machine shortage is not the deploy's", () => {
     const short = run({ "create machine": "capacity" })
@@ -53,6 +79,12 @@ describe("decide", () => {
     expect(d.action).toBe("report")
     expect(d.reason).toContain("0021_x.sql")
     expect(decide(facts({ migrations: null })).action).toBe("report")
+  })
+  it("never goes back over a changed Worker configuration, nor when that could not be read", () => {
+    const d = decide(facts({ config: ["migrations"] }))
+    expect(d.action).toBe("report")
+    expect(d.reason).toContain("configuration differs (migrations)")
+    expect(decide(facts({ config: null })).action).toBe("report")
   })
   it("needs the journey before to have run on the very version the deploy replaced", () => {
     expect(decide(facts({ replacedCommit: "c".repeat(40) })).action).toBe("report")
@@ -87,11 +119,38 @@ describe("record", () => {
     const out = join(mkdtempSync(join(tmpdir(), "journey-decide-")), "out")
     const f = facts()
     const env = { BASELINE: JSON.stringify(f.before), AFTER: JSON.stringify(f.after), REPLACED_COMMIT: old, PREVIOUS_VERSION: version, DEPLOYED_COMMIT: now, SERVING_COMMIT: now, GITHUB_OUTPUT: out }
-    expect(main(["decide"], { ...env, MIGRATIONS: "" })).toBe(0)
-    expect(main(["decide"], { ...env, MIGRATIONS: "unread" })).toBe(0)
+    const same = { MIGRATIONS: "", CONFIG: "" }
+    expect(main(["decide"], { ...env, ...same })).toBe(0)
+    for (const over of [{ MIGRATIONS: "unread" }, { CONFIG: "unread" }, { CONFIG: "durable_objects\nmigrations" }, { BASELINE: "" }]) expect(main(["decide"], { ...env, ...same, ...over })).toBe(0)
     expect(main(["decide"], env)).toBe(0) // never set: unread
-    expect(main(["decide"], { ...env, MIGRATIONS: "", BASELINE: "" })).toBe(0)
-    expect(readFileSync(out, "utf8")).toBe("action=rollback\naction=report\naction=report\naction=report\n")
+    expect(readFileSync(out, "utf8")).toBe(`action=rollback\n${"action=report\n".repeat(5)}`)
+  })
+})
+
+describe("configChanges", () => {
+  const live = readFileSync(join(import.meta.dir, "../../workers/cmux-vm/wrangler.jsonc"), "utf8")
+  const changed = (edit: (production: any) => void): string => {
+    const doc = JSON.parse(stripJsonc(live))
+    edit(doc.env.production)
+    return JSON.stringify(doc)
+  }
+  it("sees a new Durable Object migration and a changed, new or removed binding in the real configuration", () => {
+    expect(configChanges(live, changed((p) => p.migrations.push({ tag: "v3-x", new_sqlite_classes: ["X"] })))).toEqual(["migrations"])
+    expect(configChanges(live, changed((p) => p.durable_objects.bindings.push({ name: "X", class_name: "X" })))).toEqual(["durable_objects"])
+    expect(configChanges(live, changed((p) => { p.durable_objects.bindings[0].class_name = "Y" }))).toEqual(["durable_objects"])
+    expect(configChanges(live, changed((p) => { p.some_new_binding = [{ binding: "X" }] }))).toEqual(["some_new_binding"])
+    expect(configChanges(changed((p) => { p.some_new_binding = [{ binding: "X" }] }), live)).toEqual(["some_new_binding"])
+  })
+  it("ignores comments, vars (an image roll's only change) and the other environments", () => {
+    expect(configChanges(live, changed((p) => { p.vars.VM_BOOT_IMAGES = "other" }))).toEqual([])
+    const doc = JSON.parse(stripJsonc(live))
+    doc.env.staging.migrations = []
+    expect(configChanges(live, JSON.stringify(doc))).toEqual([])
+  })
+  it("reads migrations the environment inherits, and refuses a configuration without production", () => {
+    const inherits = (tag: string) => JSON.stringify({ migrations: [{ tag }], env: { production: {} } })
+    expect(configChanges(inherits("v1"), inherits("v2"))).toEqual(["migrations"])
+    expect(() => configChanges(live, "{}")).toThrow()
   })
 })
 

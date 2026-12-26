@@ -1264,13 +1264,20 @@ jobs:
           DEPLOYED_COMMIT: ${{ github.sha }}
         run: |
           serving() { echo "$(curl -s -m 20 -o /dev/null -D - "https://vm.cmux.dev/healthz" | tr -d '\r' | awk -F': *' 'tolower($1) == "x-cmux-commit" && $2 ~ /^[0-9a-f]+$/ && length($2) == 40 { print $2; exit }' || true)"; }
-          export SERVING_COMMIT="$(serving)" MIGRATIONS=unread
+          export SERVING_COMMIT="$(serving)" MIGRATIONS=unread CONFIG=unread
           # Up to the branch's tip, not only this commit: a newer push may already have migrated the database.
           if [ -n "$REPLACED_COMMIT" ] && git fetch --quiet --depth=1 --filter=blob:none origin "$REPLACED_COMMIT" \
             && git fetch --quiet --depth=1 --filter=blob:none origin feat-cmux-next \
             && changed="$(git diff --name-only "$REPLACED_COMMIT" FETCH_HEAD -- workers/cmux-vm/migrations)" \
             && own="$(git diff --name-only "$REPLACED_COMMIT" "$GITHUB_SHA" -- workers/cmux-vm/migrations)"; then
             MIGRATIONS="$(printf '%s\n%s\n' "$changed" "$own" | sort -u | sed '/^$/d')"
+            # The same range for the Worker's own configuration: Durable Object migrations and bindings.
+            config=workers/cmux-vm/wrangler.jsonc
+            if git show "$REPLACED_COMMIT:$config" > "$RUNNER_TEMP/replaced.jsonc" && git show "$GITHUB_SHA:$config" > "$RUNNER_TEMP/deployed.jsonc" \
+              && git show "FETCH_HEAD:$config" > "$RUNNER_TEMP/tip.jsonc" \
+              && differs="$(bun scripts/cmux-next/journey-rollback.ts config "$RUNNER_TEMP/replaced.jsonc" "$RUNNER_TEMP/deployed.jsonc" "$RUNNER_TEMP/tip.jsonc")"; then
+              CONFIG="$differs"
+            fi
           fi
           bun scripts/cmux-next/journey-rollback.ts decide
 
