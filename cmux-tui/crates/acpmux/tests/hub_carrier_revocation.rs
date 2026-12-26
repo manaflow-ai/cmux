@@ -34,6 +34,8 @@ fn public(key: &[u8; 32]) -> String {
 /// Connect tickets always come: a removed machine may hold one it was given before.
 struct Platform {
     relay: String,
+    /// The slot the machine that registers here serves; every dial goes to B's.
+    slot: &'static str,
     machines: Mutex<Vec<String>>,
     down: AtomicBool,
 }
@@ -45,7 +47,7 @@ impl Tickets for Platform {
             return Err("503 mesh.authority_unavailable".into());
         }
         Ok(serde_json::from_value(json!({
-            "relay": self.relay, "slot": "revocation-slot-b", "ticket": "open-register",
+            "relay": self.relay, "slot": self.slot, "ticket": "open-register",
             "expires_at": 0, "peers": self.machines.lock().unwrap().clone(),
         }))
         .unwrap())
@@ -147,7 +149,8 @@ async fn world(lapse: Duration) -> World {
     let (key_a, key_b) = (random_key(), random_key());
     let platform = Arc::new(Platform {
         relay: format!("relay+ws://{address}"),
-        machines: Mutex::new(vec![public(&key_a)]),
+        slot: "revocation-slot-b",
+        machines: Mutex::new(vec![public(&key_a), public(&key_b)]),
         down: AtomicBool::new(false),
     });
     let consent = Arc::new(Consent {
@@ -190,7 +193,8 @@ impl World {
     }
 
     fn remove_a(&self) {
-        self.platform.machines.lock().unwrap().clear();
+        // B stays one of A's: what ends here is B's doing, or A's in the tests of that.
+        self.platform.machines.lock().unwrap().retain(|machine| *machine == self.b_id);
     }
 }
 
@@ -405,4 +409,45 @@ async fn a_machine_the_hub_stops_listing_loses_its_circuits_at_once() {
     world.b.book_lists(&[a_id, other]);
     let mut echo = world.first(&again, CircuitService::Echo).await;
     assert!(carries(&mut echo).await);
+}
+
+/// The circuits this machine opened to a removed one end by the same two signs, and no dial
+/// opens another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_circuits_opened_to_a_removed_machine_end_too() {
+    for (kept, by_book) in [(true, true), (false, true), (true, false), (false, false)] {
+        let world = world(LONG).await;
+        world.b.serve_kept_circuits(kept);
+        // A has a platform view of its own, so what ends a circuit here is A, never B.
+        let view = Arc::new(Platform {
+            relay: world.platform.relay.clone(),
+            slot: "revocation-slot-a",
+            machines: Mutex::new(vec![world.b_id.clone()]),
+            down: AtomicBool::new(false),
+        });
+        let a = HubCarrier::new(view.clone(), world.key_a, fast(Duration::from_secs(5)));
+        let _serving = a.serve("127.0.0.1:9".parse().unwrap());
+        a.book_lists(std::slice::from_ref(&world.b_id));
+        let mut echo = world.first(&a, CircuitService::Echo).await;
+        let mut link = world.first(&a, CircuitService::Acpmux).await;
+        assert!(carries(&mut echo).await && carries(&mut link).await);
+        // An outage of the platform alone never ends a circuit this machine opened.
+        view.down.store(true, Ordering::SeqCst);
+        assert_eq!(ends(&mut echo, Duration::from_secs(7)).await, None);
+        view.down.store(false, Ordering::SeqCst);
+
+        if by_book {
+            a.book_lists(&[]);
+        } else {
+            view.machines.lock().unwrap().clear();
+        }
+        for circuit in [&mut echo, &mut link] {
+            let took = ends(circuit, Duration::from_secs(8)).await;
+            assert!(took.is_some(), "kept={kept} book={by_book}: a dialed circuit stayed open");
+        }
+        if by_book {
+            let again = a.dial_service(&world.b_id, CircuitService::Echo).await;
+            assert!(again.is_err(), "kept={kept}: dialed a removed machine");
+        }
+    }
 }
