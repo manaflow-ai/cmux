@@ -15,6 +15,34 @@ print(json.dumps({"thread_id": "th_1", "session_id": "cv2_1", "sent": True, "sta
                   "reply": "from Cloud", "timed_out": False, "exit": 0}))
 "#;
 
+/// The app that owns `daemon`, signed in: names its sockets, and who the bridge signs in as.
+fn signed_in_app(socket: &std::path::Path, daemon: &Daemon) {
+    let listener = UnixListener::bind(socket).unwrap();
+    let own = json!({"socket_path": daemon.dir.join("acpmux/acpmux.sock"),
+                     "daemon_socket_path": daemon.socket});
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let own = own.clone();
+            std::thread::spawn(move || {
+                let mut writer = stream.try_clone().unwrap();
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    let result = match request["method"].as_str() {
+                        Some("agent.acpmux") => own.clone(),
+                        Some("auth.token") => json!({"team": "owner", "access_token": "owner",
+                            "api_origin": "https://owner.invalid", "expires_in": 3600}),
+                        _ => Value::Null,
+                    };
+                    let response = json!({"id": request["id"], "ok": true, "result": result});
+                    if writeln!(writer, "{response}").is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// A daemon with one chat that ran a turn, and a `cmux` with a bridge beside it.
 struct Beside {
     daemon: Daemon,
@@ -30,8 +58,7 @@ impl Beside {
         let ran = Acp::connect(&daemon).call("session/prompt", hello);
         assert!(ran["error"].is_null(), "{ran}");
         let root = tempfile::tempdir().unwrap();
-        let (acpmux, own) = (daemon.dir.join("acpmux/acpmux.sock"), daemon.socket.clone());
-        fake_app_with_acpmux(&root.path().join("app.sock"), Some(acpmux), Some(own));
+        signed_in_app(&root.path().join("app.sock"), &daemon);
         fs::copy(bin(), root.path().join("cmux")).unwrap();
         let bridge = root.path().join("cmux-cloud-v2-bridge");
         fs::write(&bridge, BRIDGE).unwrap();
@@ -131,16 +158,17 @@ fn bench_a_send_to_a_chat_here() {
     };
     for round in 1..=3 {
         let (mut sends, mut starts) = (Vec::new(), Vec::new());
-        for _ in 0..50 {
+        for run in 0..50 {
+            // Each its own words: the daemon refuses the same message twice.
             let start = Instant::now();
-            let sent = at.send(&["go on"]);
+            let sent = at.send(&[&format!("go on {round}.{run}")]);
             sends.push(start.elapsed());
             assert_eq!(sent.0, Some(0), "{sent:?}");
             let start = Instant::now();
             assert!(Command::new(bin()).arg("--version").output().unwrap().status.success());
             starts.push(start.elapsed());
             // The chat is idle again before the next one.
-            let sent = at.send(&["-w", "and then"]);
+            let sent = at.send(&["-w", &format!("and then {round}.{run}")]);
             assert_eq!(sent.0, Some(0), "{sent:?}");
         }
         eprintln!(
