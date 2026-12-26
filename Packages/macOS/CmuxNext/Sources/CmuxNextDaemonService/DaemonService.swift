@@ -67,13 +67,12 @@ public final class DaemonService {
     /// carries only the person's own actions proves itself with it (`AgentPaneGitLink.userMutate`).
     public private(set) var clientHello: ClientHelloIdentity?
     public private(set) var windowState: WindowStateStore?
-    /// The colors this app paints the daemon's terminals with, sent at every
-    /// connect and on every change so the daemon answers OSC 10/11/12 queries
-    /// with them (DaemonService+TerminalColors). Nil until the app knows them.
+    /// Colors for OSC 10/11/12 replies, sent on each change and reconnect.
+    /// Nil until the app knows its theme.
     public var terminalDefaultColors: TerminalDefaultColors? {
         didSet { if terminalDefaultColors != oldValue { pushTerminalDefaultColors() } }
     }
-    /// The running push of `terminalDefaultColors`, and whether a newer value waits for it.
+    @ObservationIgnored private(set) lazy var cellPixels = TerminalCellPixelsSync(daemon: self)
     @ObservationIgnored var terminalColorsPush: Task<Void, Never>?
     @ObservationIgnored var terminalColorsPending = false
     @ObservationIgnored var compatibilityMemo = DaemonCompatibilityMemo() // `compatibility(notNeeded:)`
@@ -587,6 +586,7 @@ public final class DaemonService {
         lastStartupError = nil
         startup = .connected
         pushTerminalDefaultColors()
+        cellPixels.push()
         relaunchKeptLayoutIfNeeded(connection)
     }
 

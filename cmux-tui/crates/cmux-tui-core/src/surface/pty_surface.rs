@@ -167,18 +167,6 @@ impl PtySurface {
         });
     }
 
-    /// Send `frame` to replay viewers only; snapshot viewers are untouched.
-    pub(super) fn broadcast_attach_frame_to_replay_taps(
-        &self,
-        frame: AttachFrame,
-        windows: &TapWindowReplays,
-    ) {
-        self.taps
-            .lock()
-            .unwrap()
-            .retain(|tap| tap.is_snapshot() || tap.try_send(windows.frame_for(tap, &frame)));
-    }
-
     /// A replacement replay (`ResizedWithColors`) for each history window the
     /// byte viewers hold (`history_window`), built from `term` under its
     /// lock: a viewer that attached with `replay_history_rows` gets its own
@@ -654,7 +642,6 @@ impl PtySurface {
         if *geometry == next {
             return Ok(GeometryCommit::default());
         }
-        let grid_changed = (geometry.cols, geometry.rows) != (next.cols, next.rows);
         let previous = *geometry;
         let next_pty_size = next.pty_size();
         let previous_pty_size = previous.pty_size();
@@ -795,6 +782,9 @@ impl PtySurface {
         {
             output.queue_scroll_changed(generation);
         }
+        // READY carries cell pixels too. Without a fresh snapshot a live
+        // mirror spaces Kitty placeholder rows at the new line height
+        // but paints each strip at the old height until the next attach.
         if let Some(replay) = replay {
             let defaults = self.mux.upgrade().map(|mux| mux.default_colors()).unwrap_or_default();
             let colors = Box::new(self.terminal_colors_locked(&term, defaults));
@@ -818,14 +808,8 @@ impl PtySurface {
                 history_rows_omitted: None,
             };
             let windows = self.tap_window_replays_locked(&mut term, &frame);
-            if grid_changed {
-                self.publish_resize_locked(&term, Some(frame), &windows);
-            } else {
-                // A cell-pixel-only change reflows nothing: snapshot viewers
-                // keep their grid and generation.
-                self.broadcast_attach_frame_to_replay_taps(frame, &windows);
-            }
-        } else if grid_changed {
+            self.publish_resize_locked(&term, Some(frame), &windows);
+        } else {
             self.publish_resize_locked(&term, None, &TapWindowReplays::default());
         }
         // Geometry changes are terminal-stream transitions too. Publish the
