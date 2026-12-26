@@ -1091,18 +1091,23 @@ impl IdleWatch {
 /// The canary's watch sleeps on a runtime whose workers all sleep ([`IdleWatch::rest`]); the first
 /// worker that unparks ends the sleep ([`runtime_unparked`]).
 static WATCH_RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Set at the first unpark the hook sees: only a runtime that runs the hook may rest the watch.
+/// Set by whoever builds a runtime with the hook ([`runtime_hooked`]): only such a runtime may rest
+/// the watch.
 static WATCH_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WATCH_REST: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
 /// The longest the watch rests before it looks again, in case a runtime's hook is not this one.
 const WATCH_REST_BOUND: Duration = Duration::from_secs(600);
 
+/// Said by the code that puts [`runtime_unparked`] on a runtime, before it builds it. The watch used
+/// to learn it from the first unpark: a runtime whose workers took their first task before they ever
+/// parked, and then slept, had none, so its watch looked every period for good (23 looks in 1.2 s).
+pub(crate) fn runtime_hooked() {
+    WATCH_HOOKED.store(true, Ordering::Relaxed);
+}
+
 /// The runtime's unpark hook (`cli/entry.rs`, beside `runtime_stall::unparked`): a worker woke, so
 /// a resting canary watch looks again. One atomic load per unpark otherwise.
 pub(crate) fn runtime_unparked() {
-    if !WATCH_HOOKED.load(Ordering::Relaxed) {
-        WATCH_HOOKED.store(true, Ordering::Relaxed);
-    }
     if WATCH_RESTING.load(Ordering::SeqCst) {
         let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
         WATCH_RESTING.store(false, Ordering::SeqCst);

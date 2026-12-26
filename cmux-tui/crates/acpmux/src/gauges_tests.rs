@@ -310,6 +310,7 @@ fn idle_canary(
     // As the daemon's runtime (`cli/entry.rs`): a worker that unparks tells the canary's watch.
     // The workers start only once the canary waits for them, so none parks and unparks before it:
     // the watch must rest without having seen one unpark.
+    runtime_hooked();
     let start = std::sync::Arc::new(std::sync::Barrier::new(workers + 1));
     let worker_start = start.clone();
     let runtime = tokio::runtime::Builder::new_multi_thread()
