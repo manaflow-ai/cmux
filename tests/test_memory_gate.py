@@ -170,27 +170,31 @@ class Gate(unittest.TestCase):
 
 
 class Nightly(unittest.TestCase):
-    """memory_item_nightly.py on canned builds and a canned harness: which two it takes, and what its run ends with."""
+    """memory_item_nightly.py on canned builds and a canned harness: which two it runs, and what its run ends with."""
 
-    def run_main(self, *argv, published=("new", "old"), listed=None, lines=()):
-        listed = listed or {None: ["newest", "new", "mid", "old"], "then": ["mid", "old"]}
+    def run_main(self, *argv, before="b" * 40, after="a" * 40, drop=None, lines=()):
         measured = []
 
         def measure(arms, repeat, counts, days, extra, log):
             measured.append({arm: folder.name for arm, folder in arms.items()})
             log.write_text("\n".join(lines) + "\n")
 
-        def fetch(sha, into):
-            return into.with_name(sha)
-        with mock.patch.object(nightly, "commits", lambda repo, until, auth: listed[until]), \
-                mock.patch.object(nightly, "manifest", lambda sha: {"cmux-tui": "0"} if sha in published else None), \
-                mock.patch.object(nightly, "fetch", fetch), mock.patch.object(nightly, "measure", measure), \
-                mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
-            return nightly.main(["--since", "then", *argv]), measured
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, sha in (("before", before), ("after", after)):
+                folder = Path(tmp) / name
+                folder.mkdir()
+                for file in (*nightly.BINARIES, "commit") if sha else ():
+                    if (name, file) != drop:
+                        (folder / file).write_text(f"{sha}\n")
+            with mock.patch.object(nightly, "measure", measure), mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                code = nightly.main(["--before", f"{tmp}/before", "--after", f"{tmp}/after", *argv])
+            self.modes = {f.name: f.stat().st_mode & 0o111 for f in Path(tmp, "before").iterdir()}
+        return code, measured
 
-    def test_it_takes_the_newest_published_build_of_each_side(self):
+    def test_it_runs_the_last_build_against_todays(self):
         code, measured = self.run_main(lines=log([1.0, 1.01, 1.02], [1.0, 1.02, 1.01]))
-        self.assertEqual((code, measured), (0, [{"BEFORE": "old", "AFTER": "new"}]))
+        self.assertEqual((code, measured), (0, [{"BEFORE": "before", "AFTER": "after"}]))
+        self.assertTrue(all(self.modes[name] for name in nightly.BINARIES), "an artifact drops the executable bit")
 
     def test_growth_warns_until_it_is_enforced(self):
         grew = log([1.0, 1.01, 1.02], [1.4, 1.41, 1.42])
@@ -199,29 +203,18 @@ class Nightly(unittest.TestCase):
 
     def test_a_run_that_measured_nothing_says_so(self):
         self.assertEqual(self.run_main(lines=["BEFORE r1 Traceback"])[0], 2)
-        self.assertEqual(self.run_main(published=())[0], 2)
+        self.assertEqual(self.run_main(after=None), (2, []))
+        self.assertEqual(self.run_main(drop=("after", "cmux-tui-host")), (2, []))
 
-    def test_no_newer_build_than_the_base_is_flat_at_once(self):
-        self.assertEqual(self.run_main(published=("old",)), (0, []))
+    def test_the_commit_of_the_last_run_is_flat_at_once(self):
+        self.assertEqual(self.run_main(before="a" * 40), (0, []))
 
-    def test_itself_is_one_build_on_both_sides(self):
-        self.assertEqual(self.run_main("--self", lines=log([1.0], [1.0]))[1], [{"BEFORE": "new", "AFTER": "new"}])
-
-    def test_a_refused_download_is_no_missing_build(self):
-        def refuse(request, timeout):
-            raise nightly.urllib.error.HTTPError(request.full_url, code, "no", {}, None)
-        with mock.patch.object(nightly.urllib.request, "urlopen", refuse), mock.patch.object(nightly.time, "sleep"):
-            code = 404
-            self.assertIsNone(nightly.manifest("0" * 40))
-            code = 403
-            with self.assertRaises(nightly.NoData):
-                nightly.manifest("0" * 40)
-
-    def test_a_file_that_is_not_the_manifests_is_not_run(self):
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(nightly, "manifest", lambda sha: dict.fromkeys(nightly.BINARIES, "0" * 64)), \
-                mock.patch.object(nightly, "get", lambda url: b"other"), self.assertRaises(nightly.NoData):
-            nightly.fetch("a" * 40, Path(tmp) / "after")
+    def test_without_a_whole_last_build_today_runs_against_itself(self):
+        grew = log([1.0, 1.01, 1.02], [1.4, 1.41, 1.42])
+        for case in ({"before": None}, {"drop": ("before", "acpmux")}):
+            with self.subTest(case):
+                code, measured = self.run_main("--enforce", lines=grew, **case)
+                self.assertEqual((code, measured), (0, [{"BEFORE": "after", "AFTER": "after"}]), "one build cannot grow")
 
 
 if __name__ == "__main__":

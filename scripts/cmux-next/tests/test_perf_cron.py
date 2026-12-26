@@ -3409,10 +3409,11 @@ class MemoryItemTests(unittest.TestCase):
             now = self.NOON.replace(hour=hour, minute=minute)
             self.assertEqual(cron.memory_item_due([], now)[0], due, (hour, minute))
 
-    def test_the_base_reaches_back_to_the_last_good_run(self):
-        red = self.run_at(-26, id=2, conclusion="failure")
-        self.assertEqual(cron.memory_item_due([red, self.run_at(-50)], self.NOON)[2],
-                         cron.iso(self.NOON - datetime.timedelta(hours=51)))
+    def test_the_base_is_the_newest_good_run(self):
+        red = self.run_at(-26, id=3, conclusion="failure")
+        first = self.run_at(-60, id=1, event="push")
+        self.assertEqual(cron.memory_item_due([red, self.run_at(-50, id=2), first], self.NOON)[2], "2")
+        self.assertEqual(cron.memory_item_due([red, first], self.NOON)[2], "1")
         self.assertEqual(cron.memory_item_due([red], self.NOON)[2], "")
 
 

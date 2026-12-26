@@ -1,14 +1,15 @@
 name: memory per item nightly
 
-# What a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item), once a day: the newest published
-# build against the one of the day before, in turn on one machine (scripts/measure/memory_item_nightly.py). Leo,
-# 2026-11-22 (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and workspaces and
-# s*** without getting starved of cpu/ram".
+# What a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item), once a day: today's build against
+# the one of the last good run, in turn on one machine (scripts/measure/memory_item_nightly.py). Leo, 2026-11-22
+# (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and workspaces and s*** without
+# getting starved of cpu/ram".
 # It was a step of every base leg and post-merge batch (memory-per-item in ci/steps.toml). On 2026-12-25 that ran 97
-# times for one verdict: it built both sides and was cut in the middle of its rounds. Here nothing is built.
+# times for one verdict: it built both sides and was cut in the middle of its rounds. Here one side is built, once a
+# day, and kept as this run's artifact; the next run compares with it.
 # Growth is a warning for now and no red; a run that could not measure is red, so it never goes quiet.
-#   gh workflow run memory-per-item-nightly.yml --ref feat-cmux-next [-f base=SHA] [-f head=SHA]
-#   gh workflow run memory-per-item-nightly.yml --ref feat-cmux-next -f itself=true    one build against itself
+#   gh workflow run memory-per-item-nightly.yml --ref feat-cmux-next [-f base_run=RUN_ID] [-f repeat=5]
+#   With no base_run the build is measured against itself: the spread a verdict has to beat.
 
 # Once a day the perf cron starts it (scripts/cmux-next/perf-cron.py memory_item_due, from cmux-next-perf-budgets.yml):
 # a schedule here would fire only on main.
@@ -20,18 +21,8 @@ on:
       - scripts/measure/memory_item_nightly.py
   workflow_dispatch:
     inputs:
-      since:
-        description: "ISO time: the base is the newest published commit up to then (empty: a day ago)"
-        required: false
-        default: ""
-        type: string
-      base:
-        description: "commit to compare with, instead of since"
-        required: false
-        default: ""
-        type: string
-      head:
-        description: "commit to measure (empty: the newest published one)"
+      base_run:
+        description: "run of this workflow whose build to compare with (empty: today's build against itself)"
         required: false
         default: ""
         type: string
@@ -40,14 +31,10 @@ on:
         required: false
         default: "3"
         type: string
-      itself:
-        description: "measure the head against itself: the spread a verdict has to beat"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
+  actions: read # the last good run's artifact
 
 concurrency:
   group: memory-per-item-nightly
@@ -67,24 +54,41 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          sparse-checkout: |
-            /scripts/measure/
-            /cmux-tui/crates/acpmux/tests/fake_agent.py
-          sparse-checkout-cone-mode: false
-      - name: Measure today's build against yesterday's
+          fetch-depth: 1
+      # As the step built it: no LTO, 16 codegen units. Both sides are built this way.
+      - name: Build today's side
+        timeout-minutes: 40
         env:
-          GH_TOKEN: ${{ github.token }}
-          SINCE: ${{ inputs.since }}
-          BASE: ${{ inputs.base }}
-          HEAD: ${{ inputs.head }}
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          scripts/measure/infinite-items-linux.sh build-only 2>&1 | tee "$RUNNER_TEMP/build.log"
+          bin="$(sed -n 's/^INFINITE-BUILD .*bin=//p' "$RUNNER_TEMP/build.log" | tail -n 1)"
+          mkdir -p "$RUNNER_TEMP/after"
+          cp "$bin/acpmux" "$bin/cmux-tui" "$bin/cmux-tui-host" "$RUNNER_TEMP/after/"
+          git rev-parse HEAD > "$RUNNER_TEMP/after/commit"
+      - name: Keep it for the next run
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: memory-item-build
+          path: ${{ runner.temp }}/after
+          if-no-files-found: error
+          retention-days: 14
+      - name: Take the last good run's build
+        if: ${{ inputs.base_run }}
+        continue-on-error: true # gone: today's build runs against itself
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: memory-item-build
+          path: ${{ runner.temp }}/before
+          run-id: ${{ inputs.base_run }}
+          github-token: ${{ github.token }}
+      - name: Measure today's build against it
+        env:
           REPEAT: ${{ inputs.repeat || '3' }}
-          ITSELF: ${{ inputs.itself }}
         run: |
           set -euo pipefail
           ulimit -n 65536 2>/dev/null || true
-          args=(--repeat "$REPEAT")
-          if [ -n "$SINCE" ]; then args+=(--since "$SINCE"); fi
-          if [ -n "$BASE" ]; then args+=(--base "$BASE"); fi
-          if [ -n "$HEAD" ]; then args+=(--head "$HEAD"); fi
-          if [ "$ITSELF" = true ]; then args+=(--self); fi
-          python3 scripts/measure/memory_item_nightly.py "${args[@]}"
+          python3 scripts/measure/memory_item_nightly.py --before "$RUNNER_TEMP/before" --after "$RUNNER_TEMP/after" --repeat "$REPEAT"

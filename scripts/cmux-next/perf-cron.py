@@ -3471,7 +3471,7 @@ def frame_pacing_due(runs, now, busy):
 # The acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac, once a day.
 # It waits in the fleet's exclusive queue itself, so no Mac check here.
 HARNESS_PARITY_WORKFLOW = "acpmux-harness-parity-nightly.yml"
-# What a hibernated item costs, today's published build against yesterday's (scripts/measure/memory_item_nightly.py).
+# What a hibernated item costs, today's build against the last good run's (scripts/measure/memory_item_nightly.py).
 MEMORY_ITEM_WORKFLOW = "memory-per-item-nightly.yml"
 # UTC hours it does not start in: the nightly and Stable builds need the machines then.
 MEMORY_ITEM_NOT_BETWEEN = (3.75, 6.0)
@@ -3479,17 +3479,15 @@ MEMORY_ITEM_NOT_BETWEEN = (3.75, 6.0)
 
 def memory_item_due(runs, now):
     """Whether the perf cron starts the memory-per-item run now (pure), once a day as harness_parity_due and outside
-    MEMORY_ITEM_NOT_BETWEEN. Returns (due, reason, since): `since` is an hour before the last good run began (a build is
-    published some 20 minutes after its merge), so its base is never newer than what that run measured and a missed or
-    red day is covered by the next one; "" when no good run is known."""
-    good = max((r.get("created_at") or "" for r in runs if harness_parity_gated(r) and r.get("conclusion") == "success"),
-               default="")
-    since = iso(parse_iso(good[:19] + "Z") - datetime.timedelta(hours=1)) if good else ""
+    MEMORY_ITEM_NOT_BETWEEN. Returns (due, reason, base_run): the newest good run, whose build the new one is compared
+    with, so a missed or red day is covered by the next one; "" when none is known."""
+    good = max((r for r in runs if r.get("conclusion") == "success"), key=lambda r: r.get("created_at") or "", default={})
+    base_run = str(good.get("id") or "")
     start, end = MEMORY_ITEM_NOT_BETWEEN
     if start <= now.hour + now.minute / 60 < end:
-        return False, f"memory per item: not between {start:g} and {end:g} h UTC", since
+        return False, f"memory per item: not between {start:g} and {end:g} h UTC", base_run
     due, reason = harness_parity_due(runs, now, "memory per item")
-    return due, reason, since
+    return due, reason, base_run
 
 
 def memory_item_runs(repo):
@@ -5698,7 +5696,7 @@ def plan(o):
     out["harness_parity"] = "true" if hp_due else "false"
     out["harness_parity_reason"] = hp_reason
     seen = parse_iso(state.get("memory_item_seen")) if isinstance(state.get("memory_item_seen"), str) else None
-    mi_since = ""
+    mi_base_run = ""
     if seen and hours_between(seen, t) < FRAME_PACING_EVERY_HOURS:
         mi_due, mi_reason = False, f"memory per item ran {round(hours_between(seen, t), 1)} h ago (from the state)"
     else:
@@ -5707,12 +5705,12 @@ def plan(o):
             newest = max((r.get("created_at") or "" for r in mi_runs if harness_parity_gated(r)), default="")
             if newest:
                 state["memory_item_seen"] = newest[:19] + "Z"
-            mi_due, mi_reason, mi_since = memory_item_due(mi_runs, t)
+            mi_due, mi_reason, mi_base_run = memory_item_due(mi_runs, t)
         except (urllib.error.URLError, TimeoutError, ValueError) as error:
             mi_due, mi_reason = False, f"memory per item: GitHub did not answer ({error!r})"
     out["memory_item"] = "true" if mi_due else "false"
     out["memory_item_reason"] = mi_reason
-    out["memory_item_since"] = mi_since
+    out["memory_item_base_run"] = mi_base_run
     if json.dumps(state, sort_keys=True) != before:
         state["dirty"] = True  # the report job saves it even when no part ran
     json.dump(state, open(os.path.join(o.dir, "state.json"), "w"), indent=1)
