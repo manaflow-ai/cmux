@@ -474,7 +474,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
                                        highlightPreviewForItemWithIdentifier identifier: any NSCopying)
         -> UITargetedPreview? {
         ListRenderTracing.event("menu-highlight-preview")
-        preview(for: identifier)
+        return preview(for: identifier)
     }
 
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
