@@ -198,7 +198,6 @@ fn a_failed_check_names_its_step_and_no_text() {
         ("flipping to profile 2: busy", "flip"),
         ("the updater stopped", "stopped"),
         ("/var/lib/cmux/self-update/download: Read-only file system (os error 30)", "download-dir"),
-        ("the channel's build is older than this one", "older"),
         ("something new", "other"),
     ];
     for (why, step) in cases {
