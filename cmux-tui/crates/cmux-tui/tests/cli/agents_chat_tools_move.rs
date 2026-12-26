@@ -71,7 +71,7 @@ fn a_pinned_move_uses_its_owners_team_and_build_space() {
     check_move(true, true);
 }
 
-fn fake_app(socket: &std::path::Path, target: &'static str) {
+pub(super) fn fake_app(socket: &std::path::Path, target: &'static str) {
     let listener = UnixListener::bind(socket).unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {

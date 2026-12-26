@@ -321,7 +321,7 @@ pub(in crate::cli) fn started(id: &str) -> Option<Chat> {
 /// session: its acpmux session runs in one of the session's workspaces (`sessionEnv.
 /// CMUX_WORKSPACE_ID`) or its tab appears there. When the app reports its local daemon,
 /// the lookup uses that app's acpmux and the scope check uses the paired daemon.
-pub(super) fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
+pub(in crate::cli) fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
     let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
     scoped_chat_on(&route, target)
 }
@@ -676,6 +676,10 @@ fn send(
     // and the tool report it as an error (`delivery_failed`).
     if sent.failed {
         result.set("state", json!("failed"));
+        // The chat's own words, which a caller may act on (`chat_send/cloud_v2.rs`).
+        if let Some(error) = delivery.and_then(|delivery| delivery["error"].as_str()) {
+            result.set("error", json!(error));
+        }
     }
     // acpmux took it, but took is not in: a chat still starting its agent, running a turn or
     // holding its queue after a failed turn keeps it in its queue, out of the transcript. The
@@ -1139,7 +1143,7 @@ pub(in crate::cli) mod acp {
 
     /// `work` on the shared connection to the acpmux at `socket` (see [`READS`]): dialed once,
     /// again once the daemon closed it (a restart, an update), and then `work` runs again.
-    fn read_on<T>(
+    pub(in crate::cli) fn read_on<T>(
         socket: Option<&Path>,
         work: impl AsyncFn(Arc<acpmux::client::Client>) -> anyhow::Result<T>,
     ) -> Result<T, String> {

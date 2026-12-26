@@ -33,6 +33,8 @@ export type MoveEntry = {
   threadId?: string;
   policy: MovePolicy;
   place: "local" | "cloud";
+  /** The agent daemon holds the local chat for Cloud: nothing wakes it here. Absent: moved before it could, or home. */
+  held?: boolean;
   updatedAt: number;
 };
 
@@ -43,8 +45,15 @@ const OFFER_MS = 60_000;
 
 /** The moved chats of this computer, one JSON file shared by every process. */
 export class MoveRegistry {
-  constructor(private readonly path: string) {}
+  constructor(readonly path: string) {}
 
+  /** Every chat of the list, or an error when it cannot be read: `all` reads such a list as empty. */
+  whole(): MoveEntry[] {
+    if (!existsSync(this.path)) return [];
+    const chats = (JSON.parse(readFileSync(this.path, "utf8")) as Partial<RegistryFile> | null)?.chats;
+    if (!chats || typeof chats !== "object") throw new Error("it names no chats");
+    return Object.values(chats);
+  }
   private read(): RegistryFile {
     try {
       if (existsSync(this.path)) return { chats: {}, offers: {}, ...(JSON.parse(readFileSync(this.path, "utf8")) as Partial<RegistryFile>) };
@@ -195,7 +204,7 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
   const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
   const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId }, { size: d.size }));
-  await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
+  await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt, cloud: { list: d.registry.path } }));
   try {
     const credentials = await runStep(d, "model_login", async () => d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined));
     const r = await moveToCloud(
@@ -219,6 +228,7 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
       place: "cloud",
       updatedAt: 0,
     });
+    await hold(d, entry);
     d.log?.(`moved ${sessionId} to Cloud: ${r.thread.id} (${r.bundleBytes} bundle bytes, ${r.skipped.length} files left here)`);
     return { entry, thread: r.thread, skipped: r.skipped };
   } catch (e) {
@@ -234,11 +244,77 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
  */
 export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean; chat?: MoveChat } = {}): Promise<{ entry: MoveEntry; result: BringBackResult }> {
   const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt, step: d.step, ...(o.chat ? { chat: o.chat } : {}) });
-  const next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
+  let next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
   // The local harness loads its session again, now with the turns made in Cloud.
-  if (entry.local) await runStep(d, "local_resume", () => d.local.resume(entry.local!)).catch((e) => d.log?.(`resume ${entry.local}: ${(e as Error).message}`));
+  if (entry.local)
+    await runStep(d, "local_resume", () => d.local.resume(entry.local!)).then(
+      () => (next = d.registry.put({ ...next, held: false })),
+      (e) => d.log?.(`resume ${entry.local}: ${(e as Error).message}`),
+    );
   d.log?.(`brought ${entry.chatId} back${result.backupRef ? ` (previous local state: ${result.backupRef})` : ""}`);
   return { entry: next, result };
+}
+
+/** Tells the agent daemon the moved chat runs in its thread now. One it does not hear is told at the next `holdMoved`. */
+async function hold(d: MoveDeps, entry: MoveEntry): Promise<void> {
+  if (!entry.local || !entry.threadId || !d.local.inCloud) return;
+  try {
+    if (await d.local.inCloud(entry.local, { chatId: entry.chatId, threadId: entry.threadId })) d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), held: true });
+  } catch (e) {
+    d.log?.(`hold ${entry.local}: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * At a bridge's start, for what an earlier one left: a chat the list has in Cloud that the daemon does not hold yet (it
+ * moved before the daemon could, or the move's process ended early) is held; one that is home but still held is let go.
+ * Only a whole entry counts, a list that cannot be read changes nothing, and a chat used here since stays usable here.
+ */
+export async function holdMoved(d: MoveDeps): Promise<void> {
+  let all: MoveEntry[];
+  try {
+    all = d.registry.whole();
+  } catch (e) {
+    d.log?.(`the list of moved chats cannot be read, so none is held for Cloud: ${(e as Error).message}`);
+    return;
+  }
+  for (const e of all) {
+    if (!e?.chatId || !e.local) continue;
+    if (e.place === "local" && e.held) {
+      await d.local.resume(e.local).then(
+        () => d.registry.put({ ...(d.registry.find(e.chatId) ?? e), held: false }),
+        (x) => d.log?.(`resume ${e.local}: ${(x as Error).message}`),
+      );
+    } else if (e.place === "cloud" && e.threadId && !e.held && d.local.inCloud) {
+      const chat = await d.local.get(e.local).catch(() => undefined);
+      if (!chat) continue;
+      if (chat.working || (chat.lastTurnAt ?? 0) > e.updatedAt) d.log?.(`${e.local} was used here after its move: not held for Cloud`);
+      else await hold(d, e);
+    }
+  }
+}
+
+/** The entry of a chat the daemon holds for Cloud though this computer's list lost it, so it can come home. */
+async function heldEntry(d: MoveDeps, target: string, o: { force?: boolean }): Promise<MoveEntry | "freed" | undefined> {
+  const at = await d.local.whereInCloud?.(target);
+  if (!at) return undefined;
+  if (!at.threadId || !at.chatId) {
+    await d.local.resume(target, o);
+    return "freed";
+  }
+  const [here, { chat }] = [await d.local.get(target), await getChat(d.client, at.chatId)];
+  return d.registry.put({ chatId: at.chatId, agent: here.agent, agentSessionId: here.agentSessionId, cwd: here.cwd, local: target, threadId: at.threadId, policy: chat.policy, place: "cloud", held: true, updatedAt: 0 });
+}
+
+/** Cloud does not know the chat: not a server that lacks the route. */
+const unknownInCloud = (e: unknown): boolean => e instanceof CloudError && e.status === 404 && !e.noRoute;
+
+/** The way home of a chat Cloud no longer has (its machine was deleted): from the copy here, and only when asked with
+ * `force`, as what it did in Cloud is lost. */
+async function homeWithoutCloud(d: MoveDeps, entry: MoveEntry, o: { force?: boolean }): Promise<MoveEntry> {
+  if (!o.force || !entry.local) throw new CloudError(404, "Cloud no longer has this chat's machine. To go on from the copy on this computer, without what was done in Cloud, run the same command with --force", false, { code: "gone_in_cloud" });
+  await d.local.resume(entry.local, o);
+  return d.registry.put({ ...entry, place: "local", policy: "here", held: false });
 }
 
 /** Make sure a `cloud-v2` chat shows the entry's thread: the one that did before, or a new one the daemon opens. */
@@ -298,16 +374,33 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
     return out("moved", moved.entry, { skipped: moved.skipped, ...(cloudSession ? { cloudSession } : {}) });
   }
   if (on === "local") {
-    if (!entry) throw new Error("this chat has not been in Cloud");
+    if (!entry) {
+      const held = await heldEntry(d, target, o);
+      if (held === "freed") return { status: "moved", place: "local", policy: "here", chatId: "", threadId: null, local: target };
+      if (!held) throw new Error("this chat has not been in Cloud");
+      entry = held;
+    }
     // The policy call answers the chat as a read would: the bring back starts from it, one round trip fewer.
     let chat: MoveChat | undefined;
     if (entry.policy !== "here") {
-      chat = (await runStep(d, "set_policy", () => setPolicy(d.client, entry!.chatId, "here"))).chat;
+      try {
+        chat = (await runStep(d, "set_policy", () => setPolicy(d.client, entry!.chatId, "here"))).chat;
+      } catch (e) {
+        if (!unknownInCloud(e)) throw e;
+        return out("moved", await homeWithoutCloud(d, entry, o));
+      }
       // The answer says where the chat is now. An Auto chat comes home by itself while this computer is awake
       // (AutoCloud, in another process): it may be home already though the entry read before said Cloud.
       entry = d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), policy: chat.policy, place: chat.place });
     }
-    if (entry.place === "local") return out("already", entry);
+    if (entry.place === "local") {
+      // Home, but the daemon still holds it: the bring back ended before it said so.
+      if (entry.held && entry.local) {
+        await d.local.resume(entry.local, o);
+        entry = d.registry.put({ ...entry, held: false });
+      }
+      return out("already", entry);
+    }
     try {
       const back = await comeBack(d, entry, { ...o, ...(chat ? { chat } : {}) });
       return out("moved", back.entry, { backupRef: back.result.backupRef });
@@ -317,6 +410,7 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
       // first). Run 49257583997 failed "no such copy to finish" (no_transfer): AutoCloud's bring back began after
       // ours, so Cloud kept its copy and dropped ours, and our commit found none; that one may still be finishing.
       const code = e instanceof CloudError ? e.refusal?.code : undefined;
+      if (unknownInCloud(e)) return out("moved", await homeWithoutCloud(d, entry, o));
       if (code !== "not_in_cloud" && code !== "no_transfer") throw e;
       const until = Date.now() + (code === "no_transfer" ? HOME_RACE_WAIT_MS : 0);
       let now = (await getChat(d.client, entry.chatId)).chat;
@@ -324,6 +418,8 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
         await new Promise((r) => setTimeout(r, 500));
         now = (await getChat(d.client, entry.chatId)).chat;
       }
+      // Still Cloud's, but no machine there holds it.
+      if (now.place !== "local" && code === "not_in_cloud") return out("moved", await homeWithoutCloud(d, entry, o));
       if (now.place !== "local") throw e;
       return out("already", d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), place: "local", policy: now.policy }));
     }
@@ -394,7 +490,9 @@ export class AutoCloud {
         else if (a.action === "stop_local") {
           // Cloud took the chat over from its checkpoint while this computer was away.
           if (entry.local) await d.local.stop(entry.local, { interrupt: true }).catch(() => {});
-          await show(d, d.registry.put({ ...entry, place: "cloud", threadId: a.threadId ?? entry.threadId }));
+          const there = d.registry.put({ ...entry, place: "cloud", threadId: a.threadId ?? entry.threadId });
+          await hold(d, there);
+          await show(d, d.registry.find(there.chatId) ?? there);
         } else continue;
         out.push({ action: a.action, chatId: a.chatId });
       } catch (e) {
