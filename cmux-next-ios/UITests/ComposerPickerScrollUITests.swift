@@ -3,8 +3,9 @@ import XCTest
 /// Issue 89369: in an active chat with the keyboard up, the composer's agent picker flashed, jumped back
 /// to its first row and sometimes closed while its rows were scrolled. The picker's data changed while it
 /// was open (`CMUX_MOBILE_MOCK_PICKER_CHURN`, `MockAgentSession+PickerChurn`) and SwiftUI replaced the open
-/// menu's content. The menu is scrolled to its last agent, then left alone for four seconds of streaming:
-/// that row must stay exactly where it is. The menu still closes when the person closes it.
+/// menu's content. Here the menu is scrolled to its end and then left alone for four seconds of streaming:
+/// its first agent must not come back by itself, and at rest no row may move. The menu still closes when
+/// the person closes it.
 final class ComposerPickerScrollUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -22,9 +23,9 @@ final class ComposerPickerScrollUITests: XCTestCase {
     func testPickerStillClosesOnATapOutsideAndOnAPick() {
         let app = launch("turns,same,hidden,shown")
         defer { app.terminate() }
-        let last = openScrolledToLastAgent(app)
+        openScrolledToTheEnd(app)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
-        XCTAssertTrue(last.waitForNonExistence(timeout: 3), "a tap outside closes the picker")
+        XCTAssertTrue(row(app, Self.agents.last!).waitForNonExistence(timeout: 3), "a tap outside closes the picker")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays")
         shoot(app, "closed-by-tap-outside")
 
@@ -47,21 +48,16 @@ final class ComposerPickerScrollUITests: XCTestCase {
     private func holdsStill(_ churn: String) {
         let app = launch(churn)
         defer { app.terminate() }
-        let last = openScrolledToLastAgent(app)
+        openScrolledToTheEnd(app)
         shoot(app, "scrolled")
-        let start = last.frame
-        var seen: [String] = []
+        let start = agentRows(app)
         let end = Date().addingTimeInterval(4)
         while Date() < end {
-            let now = last.exists ? last.frame : .null
-            if now != start {
-                shoot(app, "moved")
-                seen.append(now.isNull ? "gone" : "\(now)")
-            }
-            pause(0.1)
+            let now = agentRows(app)
+            if now != start { shoot(app, "moved") }
+            XCTAssertEqual(now, start, "the untouched menu's rows moved (churn: \(churn))")
         }
         shoot(app, "after-4s")
-        XCTAssertTrue(seen.isEmpty, "the last agent's row was at \(start), untouched it went to \(seen.prefix(4)) (churn: \(churn))")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up under the menu")
     }
 
@@ -77,9 +73,10 @@ final class ComposerPickerScrollUITests: XCTestCase {
         return app
     }
 
-    /// The picker open over the keyboard, scrolled to its last agent and at rest.
+    /// The picker open over the keyboard, scrolled by drags to its last agent and at rest. A drag only
+    /// ever moves the list on: its first agent, once scrolled away, must not be back.
     @MainActor
-    private func openScrolledToLastAgent(_ app: XCUIApplication) -> XCUIElement {
+    private func openScrolledToTheEnd(_ app: XCUIApplication) {
         let field = app.textViews["chat.composer.field"].firstMatch
         let collapsed = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
         XCTAssertTrue(collapsed.waitForExistence(timeout: 30) || field.exists, "the composer\n\(app.debugDescription)")
@@ -87,26 +84,64 @@ final class ComposerPickerScrollUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard\n\(app.debugDescription)")
         XCTAssertTrue(picker(app).waitForExistence(timeout: 10), "the picker\n\(app.debugDescription)")
         pause(1)
-        picker(app).tap()
-        let first = row(app, "Codex")
-        XCTAssertTrue(first.waitForExistence(timeout: 5), "the picker's agents\n\(app.debugDescription)")
+        opener(app).tap()
+        XCTAssertTrue(row(app, Self.agents[0]).waitForExistence(timeout: 5), "the picker's agents\n\(app.debugDescription)")
         pause(0.5)
         shoot(app, "opened")
-        let last = row(app, Self.lastAgent)
-        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: first.frame.midX, dy: picker(app).frame.minY - 60))
-        for _ in 0 ..< 12 {
-            if last.exists, last.isHittable { break }
-            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -220)))
+        let opened = agentRows(app)
+        let x = opened[0]?.midX ?? app.frame.midX
+        // Inside the menu: from its lowest row up to its first agent.
+        let low = min(opened.values.map(\.midY).max() ?? 0, app.keyboards.firstMatch.frame.minY - 60)
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: low))
+        var leftTop = false
+        for drag in 1 ... 16 {
+            // The finger stops before it lifts, so a drag moves the list by its own length, with no fling.
+            from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -170)), withVelocity: .fast, thenHoldForDuration: 0.1)
+            pause(0.8)
+            let rows = agentRows(app)
+            if rows.isEmpty { shoot(app, "closed-while-scrolling") }
+            XCTAssertFalse(rows.isEmpty, "the menu closed by itself after drag \(drag)")
+            if leftTop, rows[0] != nil { shoot(app, "jumped-to-top") }
+            XCTAssertFalse(leftTop && rows[0] != nil, "the menu jumped back to its first agent after drag \(drag)")
+            if rows[0] == nil { leftTop = true }
+            if rows[Self.agents.count - 1] != nil, rows == agentRows(app) {
+                // At the end: one more drag bounces and rests.
+                from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -170)), withVelocity: .fast, thenHoldForDuration: 0.1)
+                pause(1)
+                return
+            }
         }
-        // One more: against the list's end, so its bounce is over before the row's place is read.
-        from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -120)))
-        pause(1)
-        XCTAssertTrue(last.exists, "the menu never reached its last agent\n\(app.debugDescription)")
-        return last
+        shoot(app, "end-not-reached")
+        XCTFail("sixteen drags did not reach the last agent: \(agentRows(app))\n\(app.debugDescription)")
     }
 
-    /// The last agent of `AgentBrandCatalog.agents`, the demo Mac's list.
-    private static let lastAgent = "mux"
+    /// `AgentBrandCatalog.agents` without the chat's own: the demo Mac's list, in the menu's order.
+    private static let agents = [
+        "Codex", "ChatGPT", "OpenCode", "Pi", "oh-my-pi", "Hermes Agent", "DeepSeek",
+        "Antigravity", "Cursor", "Amp", "GitHub Copilot", "Grok", "Kiro", "Factory Droid",
+        "Qoder", "Kimi", "Muse Code", "CodeBuddy", "Rovo Dev", "goose", "Aider",
+        "Qwen Code", "Campfire", "Prime Intellect", "Vercel AI Gateway", "mux",
+    ]
+
+    /// Where each agent's row is now, by its place in ``agents``, all read at one moment.
+    @MainActor
+    private func agentRows(_ app: XCUIApplication) -> [Int: CGRect] {
+        guard let root = try? app.snapshot() else { return [:] }
+        var rows: [Int: CGRect] = [:]
+        func visit(_ element: any XCUIElementSnapshot) {
+            if element.elementType == .button, element.identifier != "agentChat.composer.model",
+               let place = Self.agents.firstIndex(of: element.label), rows[place] == nil {
+                rows[place] = element.frame.integral
+            }
+            element.children.forEach(visit)
+        }
+        visit(root)
+        return rows
+    }
+
+    /// What opens the menu under test.
+    @MainActor
+    private func opener(_ app: XCUIApplication) -> XCUIElement { picker(app) }
 
     @MainActor
     private func picker(_ app: XCUIApplication) -> XCUIElement { app.buttons["agentChat.composer.model"].firstMatch }

@@ -121,15 +121,18 @@ import UIKit
         let (host, window) = show(composer)
         defer { window.isHidden = true }
         let pill = try picker(in: window)
-        let opened = try #require(pill.build)()
+        let build = try #require(pill.build)
+        let opened = build()
         pill.menu = opened
         #expect(checked(opened) == ["Opus"])
         store.apply(.modelsAvailable([ACPModelInfo(id: "opus", name: "Opus"), ACPModelInfo(id: "sonnet", name: "Sonnet")], current: "sonnet"))
         frames(host, 10)
-        #expect(try picker(in: window) === pill, "the menu's anchor was replaced")
+        let shown = try picker(in: window)
+        #expect(shown === pill, "the menu's anchor was replaced")
         #expect(pill.menu === opened, "an open menu was handed new rows")
         #expect(pill.accessibilityValue == "Sonnet, Default", "the pill follows the switch: \(pill.accessibilityValue ?? "-")")
-        #expect(checked(try #require(pill.build)()) == ["Sonnet"], "the next menu checks the new model")
+        let buildNext = try #require(pill.build)
+        #expect(checked(buildNext()) == ["Sonnet"], "the next menu checks the new model")
     }
 
     private func picker(in view: UIView) throws -> StillMenuButton.Control {
