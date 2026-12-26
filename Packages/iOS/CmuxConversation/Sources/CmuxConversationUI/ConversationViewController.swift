@@ -518,6 +518,14 @@ public final class ConversationViewController: UIViewController {
     /// The avatar's and name's action (the details, or ``onHeaderInfo``), for a host's bar.
     public func openHeaderInfo() { openInfo() }
 
+    /// The avatar and name in iPhone Duo's leading header, in this controller's view (nil in the
+    /// centred header): a host whose navigation bar spans the header's row
+    /// (``ConversationHeaderPresentation/systemBar``) puts its tap target there, since the bar,
+    /// not the header, gets those touches.
+    public var headerLeadingInfoFrame: CGRect? {
+        header.leadingInfoTapFrame.map { header.convert($0, to: view) }
+    }
+
     /// The conversation draws its own header, so it hides its navigation
     /// controller's bar. False when it is shown inside another screen that
     /// keeps its bar (New Message's existing conversation under To:). Never
