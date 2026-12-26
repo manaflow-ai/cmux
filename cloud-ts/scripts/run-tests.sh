@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every test of cloud-ts/ (or the files named) and says whose red it is, one line for each failed test:
 #   red: cloud-ts: FILE: NAME    fails the run; scripts/ci/new_red_only.sh compares these lines with the base's
-#   not required: FILE: NAME     a file of test/not-required.txt: said, and fails nothing
+#   not required: FILE: NAME     on the list test/not-required.txt: said, and fails nothing
 # Needs bun on PATH.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -24,15 +24,15 @@ sed -E $'s/\x1b\\[[0-9;]*m//g' "$out" | awk '
   /^[0-9]+ tests? failed:$/ { exit } # the list at the end names them again, without their files
   /^\(fail\) / { name = substr($0, 8); sub(/ \[[0-9.]+m?s\]$/, "", name); say(name) }
   /^# Unhandled error between tests/ { say("an error outside a test") }
-  function held(dir) { # the file is on the list, or a folder above it
-    for (dir in spared) if (file == dir || (dir ~ /\/$/ && index(file, dir) == 1)) return 1
+  function held(name, on) { # the test, its file or a folder above it is on the list
+    for (on in spared) if (file == on || file ": " name == on || (on ~ /\/$/ && index(file, on) == 1)) return 1
     return 0
   }
   function say(name, line) {
-    line = (held() ? "not required: " : "red: cloud-ts: ") file ": " name
+    line = (held(name) ? "not required: " : "red: cloud-ts: ") file ": " name
     if (line in said) return
     said[line] = 1; n++; print line
-    if (!held()) reds++
+    if (!held(name)) reds++
   }
   END {
     if (!n) { print "red: cloud-ts: the run failed and named no test"; reds++ }

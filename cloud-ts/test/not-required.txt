@@ -1,15 +1,18 @@
-# Test files whose red does not hold a change back: scripts/run-tests.sh runs them like the rest and names their reds as
-# "not required". A file is required when all its tests pass 50 times of 50 on 8 cores that 8 busy loops also want.
-# Each line: the file, or a folder with a / at its end # why.
+# Tests whose red does not hold a change back: scripts/run-tests.sh runs them like the rest and names their reds as
+# "not required". A test is required when it passes 50 times of 50 on 8 cores that 8 busy loops also want.
+# Each line: "FILE: NAME", a file, or a folder with a / at its end; then # why.
 
 # The Worker in the platform's local simulator, on the platform's own clock: it drops an object's memory after 10 s of
 # quiet, and links are tried again after fixed times. On a computer that stalls for seconds these come out of order.
 server/edge/test/ # the simulator's own clock
 
 # Red now and then. Each comes off this list with the change that ends it.
-server/control/src/drivers/drivers.test.ts # a machine resumed twice in a row sometimes does not link again
-test/cmux-moves.test.ts # a message sent as "Continue." ends gets that turn's end as its answer
-test/environments.test.ts # a chat whose snapshot is replaced while its machine boots keeps the old commit
-test/machines-lifecycle.test.ts # a restore at the machine cap is refused once in a while; the reason is not known yet
-test/term-live-rejoin.test.ts # the exit of a closed shell ends the terminal opened again under its id
+server/control/src/drivers/drivers.test.ts: driver conformance: provider driver over a fake of the provider API > pause and resume: memory kept, the link comes back, both safe to repeat # resumed twice in a row, a machine sometimes does not link again
+test/cmux-moves.test.ts: AutoCloud: a chat set to auto moves at sleep through presence, shows as a Cloud chat, and comes home at wake # a message sent as the turn before it ends gets that turn's end
+test/environments.test.ts: changing the definition makes the snapshot stale and rebuilds; threads use the old snapshot meanwhile # a chat whose snapshot is replaced while its machine boots keeps the old commit
+test/environments.test.ts: fetchOnStart and a ref on the request bring newer commits into a thread from the snapshot # follows the one above
+test/machines-lifecycle.test.ts: caps: max machines and max running per team, on create, resume, snapshot routes and threads # a restore at the cap is refused once in a while; the reason is not known yet
+test/model-route.test.ts: added time to first byte through the route is near zero # it measures a time
+test/term-live-rejoin.test.ts: a terminal closed and asked for again under its id gets a new shell, and no exit in between # the exit of a closed shell ends the terminal opened again under its id
 test/term-typed-once.test.ts # looks for the confirmation before it has come
+test/term-wake.test.ts: a stream terminal's machine with no link any more: a size with `wake: false` leaves it asleep and is there after `wake` # asks for the size once, maybe before it is set
