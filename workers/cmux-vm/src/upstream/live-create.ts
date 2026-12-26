@@ -12,6 +12,7 @@ import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLIN
 import type { UpstreamConfig } from "./live.ts";
 import { pendingVmCreationEvidenceOf, cancellingVmCreationEvidenceOf, type VmCreationEvidence } from "../proofs/vm-creation.ts";
 import { upstreamName } from "./naming.ts";
+import { orphanSlug } from "./orphan-sweep.ts";
 import type { Environment } from "../policy.ts";
 import { vaultTenantMetadata } from "./vault-tenant.ts";
 
@@ -259,7 +260,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     const imageId = booted?.snapshotId ?? null;
     if (phases !== undefined && booted !== null) phases["imageVariant"] = booted.variant;
     if (sourceId !== null && imageId !== null) return yield* Effect.fail(new UpstreamError({ operation: "createVm", status: 400 }));
-    const slug = `cmux-vm-${config.environment}-${spec.cmuxId.replace("_", "-")}`;
+    const slug = orphanSlug(config.environment, spec.cmuxId);
     const metadata: Record<string, string> = { cmux_id: spec.cmuxId, cmux_env: spec.environment };
     if (spec.createdBy !== undefined && spec.createdBy.length <= 63) metadata["cmux_actor"] = spec.createdBy;
     if (caller.value.tenantId.length <= 63) metadata["cmux_tenant"] = caller.value.tenantId;
@@ -536,7 +537,7 @@ const checkProvider = (config: UpstreamConfig, retained: VmCreationEvidence) => 
 const inspectCreation = (config: UpstreamConfig, tenantId: string, vmId: string, retained: VmCreationEvidence, ready: boolean) => Effect.gen(function* () {
   yield* checkProvider(config, retained);
   const { probe, receipt, floors } = retained.intent;
-  const slug = `cmux-vm-${config.environment}-${vmId.replace("_", "-")}`;
+  const slug = orphanSlug(config.environment, vmId);
   const found = yield* makeUpstreamHttp(config).json("recoverCreateVm", "GET", `/v5/vms/${encodeURIComponent(slug)}`).pipe(
     Effect.flatMap(Schema.decodeUnknown(Receipt)), Effect.map(Option.some),
     Effect.catchAll((error) => error instanceof UpstreamError && error.status === 404 ? Effect.succeed(Option.none<typeof Receipt.Type>()) : Effect.fail(new UpstreamError({ operation: "recoverCreateVm", status: null }))),
@@ -561,7 +562,7 @@ export const makeCreationAbsent = (config: UpstreamConfig): UpstreamClientServic
     if ((yield* inspectCreation(config, caller.value.tenantId, vm.value, pendingVmCreationEvidenceOf(pending), false)) !== null) return false;
     // A 404 alone does not say what is missing: the account and the route answer it too. The account's own list with
     // this exact slug does: it answers 200 only when the account is there, and is empty only without the VM.
-    const query = new URLSearchParams({ slug: `cmux-vm-${config.environment}-${vm.value.replace("_", "-")}`, limit: "1" });
+    const query = new URLSearchParams({ slug: orphanSlug(config.environment, vm.value), limit: "1" });
     const listed = yield* makeUpstreamHttp(config).json("confirmCreateAbsent", "GET", `/v5/vms?${query.toString()}`).pipe(
       Effect.flatMap(Schema.decodeUnknown(Schema.Struct({ vms: Schema.Array(Schema.Unknown) }))),
       Effect.mapError((error) => error instanceof UpstreamError ? error : new UpstreamError({ operation: "confirmCreateAbsent", status: null })),
