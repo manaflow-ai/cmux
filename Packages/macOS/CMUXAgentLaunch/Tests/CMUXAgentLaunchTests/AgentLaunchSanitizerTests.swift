@@ -362,6 +362,84 @@ struct AgentLaunchSanitizerTests {
         )
     }
 
+    @Test("Preserves Antigravity value options and drops resume aliases")
+    func preservesAntigravityValueOptionsAndDropsResumeAliases() {
+        #expect(
+            AgentLaunchSanitizer.sanitizedLaunchArguments(
+                [
+                    "agy",
+                    "--project",
+                    "cmux",
+                    "--model",
+                    "gemini-pro",
+                    "--effort",
+                    "high",
+                    "--mode",
+                    "auto",
+                    "--agent",
+                    "default",
+                    "--settings",
+                    "/tmp/settings.json",
+                    "initial prompt should not replay",
+                ],
+                launcher: "antigravity",
+                fallbackKind: "antigravity"
+            ) == [
+                "agy",
+                "--project",
+                "cmux",
+                "--model",
+                "gemini-pro",
+                "--effort",
+                "high",
+                "--mode",
+                "auto",
+                "--agent",
+                "default",
+                "--settings",
+                "/tmp/settings.json",
+            ]
+        )
+        #expect(
+            AgentLaunchSanitizer.sanitizedLaunchArguments(
+                [
+                    "agy",
+                    "--resume",
+                    "old-conversation",
+                    "--project",
+                    "cmux",
+                ],
+                launcher: "antigravity",
+                fallbackKind: "antigravity"
+            ) == ["agy", "--project", "cmux"]
+        )
+        #expect(
+            AgentLaunchSanitizer.sanitizedLaunchArguments(
+                [
+                    "agy",
+                    "-r",
+                    "old-conversation",
+                    "--project=cmux",
+                ],
+                launcher: "antigravity",
+                fallbackKind: "antigravity"
+            ) == ["agy", "--project=cmux"]
+        )
+        #expect(
+            AgentLaunchSanitizer.sanitizedLaunchArguments(
+                [
+                    "agy",
+                    "--resume=old-conversation",
+                    "-r=other-conversation",
+                    "--model",
+                    "gemini-pro",
+                ],
+                launcher: "antigravity",
+                fallbackKind: "antigravity"
+            ) == ["agy", "--model", "gemini-pro"]
+        )
+    }
+
     @Test("Drops OMP session selectors without replaying prompts")
     func dropsOmpSessionSelectorsWithoutReplayingPrompts() {
         #expect(
