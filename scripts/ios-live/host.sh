@@ -434,6 +434,14 @@ def warm(i):  # built, and its own DerivedData was built at that base (dd_base):
     try: st = json.load(open(os.path.join(base, "slots", str(i), "state.json")))
     except Exception: return False
     return bool(st.get("base")) and st.get("dd_base") == st.get("base")
+# An up or swap that outlives its lease still builds in the slot, under its drive lock: no one is given that slot until it
+# ends (it would finish into the slot of the next owner, whose own up would replace it).
+def driven(i):
+    try: fd = os.open(os.path.join(base, "slots", str(i), "lease", "drive.lock"), os.O_RDWR)
+    except OSError: return False
+    try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); return False
+    except OSError: return True
+    finally: os.close(fd)
 passed = False
 for pick in {"own": ("own",), "built": ("own", "warm", "built"), "nocold": ("own", "warm", "built", "tested")}.get(mode, ("own", "warm", "built", "free")):
     for i in range(1, n + 1):
@@ -445,7 +453,7 @@ for pick in {"own": ("own",), "built": ("own", "warm", "built"), "nocold": ("own
             continue
         lock, path, cur = read(i)
         if mode == "nocold" and pick != "own" and cur.get("owner") == CAP: passed = True
-        if (cur.get("owner") == owner) if pick == "own" else not cur:
+        if (cur.get("owner") == owner) if pick == "own" else not cur and not driven(i):
             now = int(time.time())
             try: old = json.load(open(path))
             except Exception: old = {}

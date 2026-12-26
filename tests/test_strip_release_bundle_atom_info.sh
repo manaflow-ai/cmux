@@ -42,8 +42,12 @@ if [ "$(atom_info "$FW/Versions/A/Mergeable")" != 0 ]; then
   exit 1
 fi
 [ "$after" -lt "$before" ] || { echo "expected the framework to shrink ($before -> $after)" >&2; exit 1; }
-# The exported symbols stay: the framework still links and resolves.
+# The exported symbols stay: the framework still links and resolves, while non-global local symbols are stripped.
 nm -gU "$FW/Versions/A/Mergeable" | grep -q '_mergeable_add' || { echo "exported symbol was stripped" >&2; exit 1; }
+if nm "$FW/Versions/A/Mergeable" | grep -q ' _helper$'; then
+  echo "expected non-global local symbol _helper to be stripped" >&2
+  exit 1
+fi
 # The top-level symlink is not stripped twice.
 [ -L "$FW/Mergeable" ] || { echo "framework symlink was replaced" >&2; exit 1; }
 # A second run leaves the stripped framework as it is.

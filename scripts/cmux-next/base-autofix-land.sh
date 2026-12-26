@@ -155,6 +155,8 @@ main() {
       Cargo.lock | */Cargo.lock) return 0 ;;
       # The daemon ABI surface follows the SDK (base-autofix.sh 5c): one small crate, and a break refused on the tip is red.
       cmux-tui/spec/api-compat.surface.json) return 0 ;;
+      # A settled action marker's deletion (base-autofix.sh 1a): no build.
+      cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/*) return 0 ;;
       cmux-tui/*.rs | Native/OptChat/*.rs) return 0 ;;
       *) return 1 ;;
     esac
