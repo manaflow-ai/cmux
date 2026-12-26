@@ -182,7 +182,7 @@ fn a_change_without_a_clear_answer_says_it_may_have_happened() {
     let vm = json!({"id": "m-1", "status": "running"});
     for (status, backend, body) in [
         (201, Some("v1"), vm.clone()),
-        (201, None, vm.clone()),
+        (201, None, vm),
         (201, Some("v3"), json!({"name": "one"})),
         (502, None, json!("bad gateway")),
     ] {
