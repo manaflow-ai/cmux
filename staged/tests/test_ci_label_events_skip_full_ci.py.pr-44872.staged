@@ -92,6 +92,7 @@ REACTS: dict[str, str] = {
     "label added, and any other label's run takes a concurrency group of its own",
     "pr-format-autofix.yml": "labeled only; its format job runs on a label event only when autofix is the "
     "label added, and any other label's run takes a concurrency group of its own",
+    "cmux-next-batch.yml": "debounce only; hold and landing labels change batch eligibility",
 }
 
 # Label-triggered workflows being added by an open cmux PR: allow absent before merge and
