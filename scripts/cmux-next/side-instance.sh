@@ -580,20 +580,27 @@ spare_soon() {
 #   - it holds only what make puts there first (LEFTOVER_ENTRIES);
 #   - its maker is gone: the process the marker names, or, with none named (an older make), the marker is an hour old;
 #   - no process names the folder in its command, and none has a file in it open. No answer from ps or lsof: none is listed.
+# And what a sweep that was itself killed left, NAME-f<number>.gone-<its pid> (no copy can have that name): the sweep is
+# gone, and the last two rules hold. Its marker may be deleted already, so none is asked for.
 LEFTOVER_ENTRIES=' .side-instance entitlements.plist config web-overlay web-slot live-code '
 spare_leftovers() {
-  local d m e base maker used real found=()
+  local d m e base number maker used real found=()
   for d in "$root/$name"-f*; do
-    [[ "${d#"$root/$name"-f}" =~ ^[0-9]+$ && -d "$d" && ! -L "$d" ]] || continue
+    number="${d#"$root/$name"-f}"
+    [[ "$number" =~ ^[0-9]+(\.gone-[0-9]+)?$ && -d "$d" && ! -L "$d" ]] || continue
+    for e in "$d"/* "$d"/.[!.]*; do
+      base="${e##*/}"
+      [[ ( ! -e "$e" && ! -L "$e" ) || "$LEFTOVER_ENTRIES" == *" $base "* || ( "$base" == *.app && -d "$e" ) ]] || continue 2
+    done
+    if [[ "$number" == *.gone-* ]]; then
+      kill -0 "${number##*.gone-}" 2>/dev/null || found+=("$d")
+      continue
+    fi
     m="$d/.side-instance"
     grep -qx 'state=making' "$m" 2>/dev/null || continue
     if grep -qE '^(bundle|key)=.' "$m"; then continue; fi
     e="$(sed -n 's/^app=//p' "$m")"
     [[ "$e" == "$d"/*.app && "${e#"$d"/}" != */* ]] || continue
-    for e in "$d"/* "$d"/.[!.]*; do
-      base="${e##*/}"
-      [[ ! -e "$e" || "$LEFTOVER_ENTRIES" == *" $base "* || ( "$base" == *.app && -d "$e" ) ]] || continue 2
-    done
     maker="$(sed -n 's/^maker=//p' "$m")"
     if [[ -n "$maker" ]]; then
       if kill -0 "$maker" 2>/dev/null; then continue; fi
@@ -604,16 +611,12 @@ spare_leftovers() {
   (( ${#found[@]} > 0 )) || return 0
   # lsof prints real paths, a command the one it was given: both are looked for.
   real="$(cd "$root" && pwd -P)"
-  used="$({ ps -axwwo command= 2>/dev/null; echo; lsof -nP -Fn 2>/dev/null; } | python3 -c 'import sys
-heads = [r + "/" + sys.argv[3] + "-f" for r in sys.argv[1:3]]
+  used="$({ ps -axwwo command= 2>/dev/null; echo; lsof -nP -Fn 2>/dev/null; } | python3 -c 'import re, sys
+copy = re.compile("(?:%s)/(%s-f[0-9]+(?:[.]gone-[0-9]+)?)" % ("|".join(map(re.escape, sys.argv[1:3])), re.escape(sys.argv[3])))
 commands, _, files = sys.stdin.buffer.read().decode("utf-8", "replace").partition("\n\n")
 if commands.strip() and files.strip():
     print("answered")
-    for line in (commands + "\n" + files).splitlines():
-        for head in heads:
-            for rest in line.split(head)[1:]:
-                digits = rest[:len(rest) - len(rest.lstrip("0123456789"))]
-                print(sys.argv[3] + "-f" + digits)' "$root" "$real" "$name")" || return 0
+    print("\n".join(sorted(set(copy.findall(commands + "\n" + files)))))' "$root" "$real" "$name")" || return 0
   [[ "$used" == answered* ]] || return 0
   for d in "${found[@]}"; do
     grep -qxF "${d##*/}" <<<"$used" || echo "$d"
@@ -626,6 +629,7 @@ spare_sweep() {
   local d maker n=0 began
   began="$(mktemp "${TMPDIR:-/tmp}/cmux-spare-sweep.XXXXXX")" || return 0
   while IFS= read -r d; do
+    if [[ "$d" == *.gone-* ]]; then rm -rf "${d:?}"; n=$((n + 1)); continue; fi
     maker="$(sed -n 's/^maker=//p' "$d/.side-instance" 2>/dev/null || true)"
     if [[ -n "$maker" ]] && kill -0 "$maker" 2>/dev/null; then continue; fi
     if [[ "$d/.side-instance" -nt "$began" ]] || ! grep -qx 'state=making' "$d/.side-instance" 2>/dev/null; then continue; fi

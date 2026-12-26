@@ -111,6 +111,36 @@ class SpareLeftovers(unittest.TestCase):
         self.assertEqual(self.run_script("remove", "warm-x").returncode, 0)
         self.assertEqual(before - {p.name for p in self.side.iterdir()}, {"warm-x", "warm-x-f9"})
 
+    def test_what_a_killed_sweep_left_goes_with_the_next_one(self) -> None:
+        gone = self.dead_pid()
+        aside = self.half("warm-x-f1").rename(self.side / f"warm-x-f1.gone-{gone}")
+        cut = self.half("warm-x-f2").rename(self.side / f"warm-x-f2.gone-{gone}")
+        (cut / ".side-instance").unlink()  # killed part way: the marker went first
+        shutil.rmtree(cut / "config")
+        self.half("warm-x-f3").rename(self.side / f"warm-x-f3.gone-{os.getpid()}")  # its sweep still runs
+        (self.half("warm-x-f4").rename(self.side / f"warm-x-f4.gone-{gone}") / "notes.txt").write_text("someone's file")
+        held = self.half("warm-x-f5").rename(self.side / f"warm-x-f5.gone-{gone}")
+        used = self.half("warm-x-f6", state="")  # a copy in use keeps itself, not what was once under its number
+        self.half("warm-x-f16").rename(self.side / f"warm-x-f6.gone-{gone}")
+        self.tool("lsof", f"#!/bin/sh\necho p9\necho 'n{held}/x'\necho 'n{used}/x'\n")
+        takes = [aside.name, cut.name, f"warm-x-f6.gone-{gone}"]
+        self.assertEqual(self.leftovers(), takes)
+        before = {p.name for p in self.side.iterdir()}
+        self.assertEqual(self.run_script("remove", "warm-x").returncode, 0)
+        self.assertEqual(before - {p.name for p in self.side.iterdir()}, {"warm-x", *takes})
+
+    def test_a_sweep_killed_between_the_move_and_the_removal_is_finished_by_the_next(self) -> None:
+        self.half("warm-x-f1")
+        self.tool("rm", '#!/bin/sh\ncase "$*" in *.gone-*) kill -9 $PPID; exit 1 ;; esac\nexec /bin/rm "$@"\n')
+        self.assertNotEqual(self.run_script("spare", "warm-x").returncode, 0)
+        left = [p.name for p in self.side.iterdir() if ".gone-" in p.name]
+        self.assertEqual([x.split(".gone-")[0] for x in left], ["warm-x-f1"])
+        (self.bin / "rm").unlink()
+        self.assertEqual(self.leftovers(), left)
+        again = self.run_script("spare", "warm-x")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(sorted(p.name for p in self.side.iterdir() if ".gone-" in p.name), [])
+
     def test_no_answer_about_open_files_keeps_them_all(self) -> None:
         self.half("warm-x-f1")
         self.tool("lsof", "#!/bin/sh\nexit 1\n")
