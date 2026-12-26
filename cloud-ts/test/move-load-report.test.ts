@@ -149,7 +149,8 @@ let app: Awaited<ReturnType<typeof start>>;
 let client: CloudClient;
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "cloud-ts-load-")));
 const localHome = join(tmp, "home");
-const had = { acp: process.env.CLOUD_TS_CLAUDE_ACP, hang: process.env.CLOUD_TS_FAKE_HANG_LOAD };
+const had = { acp: process.env.CLOUD_TS_CLAUDE_ACP, hang: process.env.CLOUD_TS_FAKE_HANG_LOAD, mark: process.env.CLOUD_TS_PAUSING_MARK };
+const mark = join(tmp, "pausing");
 const WAIT_MS = 6_000;
 const lines: Record<string, unknown>[] = [];
 const log = console.log;
@@ -157,6 +158,7 @@ const log = console.log;
 beforeAll(async () => {
   process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp-session.ts")}`;
   process.env.CLOUD_TS_FAKE_HANG_LOAD = "1";
+  process.env.CLOUD_TS_PAUSING_MARK = mark;
   console.log = (...a: unknown[]) => {
     if (typeof a[0] === "string" && a[0].includes("cloud_v2.move_load")) lines.push(JSON.parse(a[0]) as Record<string, unknown>);
     else log(...a);
@@ -167,13 +169,14 @@ beforeAll(async () => {
 });
 afterAll(() => {
   console.log = log;
-  for (const [k, v] of [["CLOUD_TS_CLAUDE_ACP", had.acp], ["CLOUD_TS_FAKE_HANG_LOAD", had.hang]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v; // prettier-ignore
+  for (const [k, v] of [["CLOUD_TS_CLAUDE_ACP", had.acp], ["CLOUD_TS_FAKE_HANG_LOAD", had.hang], ["CLOUD_TS_PAUSING_MARK", had.mark]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v; // prettier-ignore
   app.stop();
   rmSync(tmp, { recursive: true, force: true });
 });
 
-test("a move whose session never loads fails with the step it hung in, and its reports count as no use of the machine", async () => {
-  const repo = join(tmp, "proj");
+/** A chat of this computer in a new repository, with one turn. */
+async function localChat(name: string) {
+  const repo = join(tmp, name);
   mkdirSync(repo, { recursive: true });
   const git = (...a: string[]) => expect(spawnSync("git", ["-c", "user.name=me", "-c", "user.email=me@example.invalid", ...a], { cwd: repo }).status).toBe(0);
   git("init", "-q", "-b", "main");
@@ -185,16 +188,21 @@ test("a move whose session never loads fails with the step it hung in, and its r
   await session.prompt("hello");
   const agentSessionId = session.agentSessionId!;
   session.close();
+  return { cwd: repo, agent: "claude" as const, agentSessionId, title: name, home: localHome, hostId: "mac-1" };
+}
+const refusedBy = async (p: Promise<unknown>): Promise<CloudError> => {
+  const e = await p.then(() => undefined, (x: unknown) => x);
+  expect(e).toBeDefined();
+  return (e instanceof CloudError ? e : (e as { cause?: unknown }).cause) as CloudError;
+};
 
+test("a move whose session never loads fails with the step it hung in, and its reports count as no use of the machine", async () => {
+  const chat = await localChat("proj");
+  lines.length = 0;
   const active: number[] = [];
   const see = setInterval(() => active.push(...app.control.listMachines().map((m) => m.lastActiveAt)), 50);
-  const e = (await moveToCloud(client, { cwd: repo, agent: "claude", agentSessionId, title: "proj", home: localHome, hostId: "mac-1" }).then(
-    () => undefined,
-    (x: unknown) => x,
-  )) as CloudError & { cause?: unknown };
+  const failed = await refusedBy(moveToCloud(client, chat));
   clearInterval(see);
-  expect(e).toBeDefined();
-  const failed = (e instanceof CloudError ? e : e.cause) as CloudError;
   expect(failed.message).toContain("did not load the session in time");
   const load = failed.refusal!.details!.load as Record<string, unknown>;
   expect(load).toMatchObject({ state: "reported", step: "load_requested" });
@@ -203,4 +211,16 @@ test("a move whose session never loads fails with the step it hung in, and its r
   expect(lines.map((l) => l.step)).toEqual(["restoring", "load_requested", "load_requested"]);
   // The last two came 1.5 s and 0.5 s before the end: neither moved the machine's last use, which the idle pause reads.
   expect(Math.max(...active)).toBeLessThan(Date.now() - 1_600);
+}, 60_000);
+
+test("a machine that gets its pause mark while the session loads sends no report after it", async () => {
+  const chat = await localChat("proj-paused");
+  lines.length = 0;
+  const moving = refusedBy(moveToCloud(client, chat));
+  for (const end = Date.now() + 20_000; !lines.length && Date.now() < end; ) await Bun.sleep(10);
+  expect(lines.map((l) => l.step)).toEqual(["restoring"]);
+  writeFileSync(mark, ""); // what the platform does just before it pauses a machine
+  await moving;
+  await Bun.sleep(1_500); // past every moment that was asked for
+  expect(lines.map((l) => l.step)).toEqual(["restoring"]);
 }, 60_000);
