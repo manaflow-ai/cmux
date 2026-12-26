@@ -654,6 +654,8 @@ jobs:
       - name: Restore the Zig global cache
         uses: ./.github/actions/zig-global-cache
       - name: Free cmux-tui target disk before build
+        # This job builds feat-cmux-next, which has no such script: as in `journey` above, no room made is no failure.
+        continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
         run: python3 scripts/ci/cargo-disk-room.py
