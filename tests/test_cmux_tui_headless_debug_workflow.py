@@ -75,11 +75,12 @@ class HeadlessDebugDaemon(unittest.TestCase):
     def test_it_runs_on_the_runner_a_same_repository_pull_request_uses(self) -> None:
         # The key names RUNNER_OS and RUNNER_ARCH only, so the runner type
         # must be the one conformance picks for a same-repository pull request:
-        # both take the one Linux label (scripts/ci/one_linux_label.py).
-        trusted = "'cmux-linux' }}"
+        # both run in our one Linux pool (scripts/ci/one_linux_label.py). The producer, a large build, also asks for its
+        # size there (tests/test_ci_linux_overflow_switch_read.py LargeJobsAskForTheirSize).
         consumer = workflow_jobs.single_runs_on(self.consumer)
-        self.assertTrue(consumer.endswith("|| " + trusted), consumer)
-        self.assertTrue(workflow_jobs.single_runs_on(self.producer).endswith("|| " + trusted))
+        self.assertTrue(consumer.endswith("|| 'cmux-linux' }}"), consumer)
+        producer = workflow_jobs.single_runs_on(self.producer)
+        self.assertTrue(producer.endswith("|| 'cmux-linux-8vcpu' }}"), producer)
 
     def test_a_pull_request_builds_incrementally_from_the_feat_target_dir(self) -> None:
         # The exact-binary key names the whole cmux-tui tree, so a pull request that
