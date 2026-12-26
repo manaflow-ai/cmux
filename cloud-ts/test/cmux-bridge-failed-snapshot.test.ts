@@ -227,6 +227,7 @@ for (const id of ["p1", "other"]) {
     await c.idle; // The bridge saw the full cancellation before HTTP identified its prompt.
     release.resolve();
     if (id !== "p1") {
+      expect(await within(ended, 500)).toBe("still at work");
       c.event(9, { t: "turn_start", id: "p1" });
       c.event(10, { t: "text", text: "mine" });
       c.event(11, { t: "turn_end", stop: "end_turn" });
