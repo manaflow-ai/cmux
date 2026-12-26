@@ -111,7 +111,13 @@ environment="$( {
   sha256sum < "$repo/scripts/ci/zig-tarballs.sha256" 2>/dev/null || true
   echo "$repo"
 } | sha256sum | cut -c1-16)"
-prefix="cmux-next-daemon-tests-cargo-v1-$environment-"
+# Two workflows save here, and their builds share nothing: cmux-tui-artifacts.yml's daemon job builds with the fast-test
+# profile (target/fast-test), the base run's steps with the default one (target/debug). Under one key whoever came first
+# in the hour kept the other's build out, and a restore took the newest of either: legs logged "hit" and still compiled
+# about 775 crates (2026-12-24 to 12-26). So the daemon job has its own key; every other caller keeps the old one.
+flavor=""
+if [[ "${GITHUB_JOB:-}" == cmux-next-daemon-tests ]]; then flavor="fast-test-"; fi
+prefix="cmux-next-daemon-tests-cargo-${flavor}v1-$environment-"
 window="$(date -u +%Y%m%d)h$(date -u +%H)"
 key="$prefix$window"
 
