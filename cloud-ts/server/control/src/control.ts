@@ -2103,7 +2103,9 @@ export class Control {
       cwd = req.cwd;
       env = undefined;
       for (const [k, v] of Object.entries(req.env && typeof req.env === "object" ? req.env : {})) {
-        if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
+        if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) || typeof v !== "string" || v.length > 32_768) continue;
+        const more: Record<string, string> = { ...env, [k]: v };
+        env = more;
       }
       context = [];
       // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
