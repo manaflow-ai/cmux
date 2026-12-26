@@ -27,6 +27,9 @@ import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
 import { packedShikiData } from "../packed-shiki-data.mjs";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type GhosttyTheme } from "../../src/gallery/theme/ghostty";
 import type { GalleryEntry } from "../../src/gallery/format";
+import { LOCALES, PSEUDO_LOCALES } from "../../src/gallery/env";
+import { addPseudoLocales, isPseudo } from "../../src/gallery/pseudo";
+import { isRtlLanguage } from "../../src/pages/shared/i18n";
 import { loadEntrySources } from "./entries";
 
 export const DEFAULT_MAX_HTML_BYTES = 1 << 20; // 1 MiB, matching render_tool.rs MAX_HTML_BYTES
@@ -129,6 +132,13 @@ export function detectGalleryHost(source: string): GalleryHostKind | undefined {
   return undefined;
 }
 
+function validateCardLocale(locale: string): string {
+  if (!(LOCALES as readonly string[]).includes(locale) && !(PSEUDO_LOCALES as readonly string[]).includes(locale)) {
+    throw new Error(`Unsupported gallery card --locale ${JSON.stringify(locale)}.`);
+  }
+  return locale;
+}
+
 export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions {
   let target = "";
   let variant: string | undefined;
@@ -151,6 +161,7 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
     } else if (arg === "--locale") {
       locale = argv[++i] ?? "";
       if (!locale) throw new Error("--locale requires a locale code");
+      validateCardLocale(locale);
     } else if (arg === "--scheme") {
       const value = argv[++i];
       if (value !== "auto" && value !== "dark" && value !== "light") {
@@ -221,6 +232,7 @@ function usage(): string {
   return [
     "Usage: bun run gallery:card <entry>[/<variant>] [options]",
     "  --variant <name>      initial variant (or pass <entry>/<variant>)",
+    "  --locale <code>       gallery language (default: en; includes pseudo-locales)",
     "  --scheme <auto|dark|light>  initial appearance (default: auto, follows chat pane)",
     "  --dark-theme <name>   Ghostty dark theme name",
     "  --light-theme <name>  Ghostty light theme name",
@@ -256,17 +268,23 @@ export function assembleCardHtml(input: {
   title: string;
   css: string;
   js: string;
+  locale?: string;
   compress: "auto" | "always" | "never";
   maxBytes?: number;
 }): { html: string; bytes: number; rawBytes: number; compressed: boolean } {
   const maxBytes = input.maxBytes ?? DEFAULT_MAX_HTML_BYTES;
   const safeTitle = escapeHtmlText(input.title);
+  const locale = validateCardLocale(input.locale ?? "en");
+  const dir = isRtlLanguage(locale) ? "rtl" : "ltr";
+  // Install the same language before any product module evaluates, including when the JS is gzipped.
+  // The native webview's app language and the ordinary gallery's navigator language agree.
+  const localeBootstrap = `(()=>{const locale=${JSON.stringify(locale)};globalThis.__cmuxAppLanguage=locale;for(const key of ["language","languages"])Object.defineProperty(Navigator.prototype,key,{configurable:true,get:()=>key==="language"?locale:[locale]});})();`;
   const safeStyle = input.css ? `<style>${escapeInlineStyle(input.css)}</style>` : "";
   const buildDoc = (styleTag: string, scriptBody: string) =>
     [
       "<!doctype html>",
-      '<html lang="en" data-cmux-card-shell="1">',
-      `<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title>${styleTag}</head>`,
+      `<html lang="${locale}" dir="${dir}" data-cmux-card-shell="1">`,
+      `<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><script>${localeBootstrap}</script>${styleTag}</head>`,
       `<body><div id="cmux-card-app"></div><script>${scriptBody}</script></body>`,
       "</html>",
     ].join("");
@@ -389,6 +407,7 @@ function generateVirtualEntry(input: {
   const paneStringsExpr = input.needsPaneCss ? "installPaneStrings" : "undefined";
   const bootConfig = {
     initialVariant: input.options.variant,
+    locale: input.options.locale,
     initialScheme: input.options.scheme,
     darkThemeName: input.options.darkTheme,
     lightThemeName: input.options.lightTheme,
@@ -456,7 +475,9 @@ function galleryCardPlugin(input: {
       // Keep only the active locale (and en fallback) from 21-language generated string tables
       // so single-entry cards stay well within RenderCard's 1 MiB budget.
       if (id.split("?")[0]?.endsWith("/generated/strings.json")) {
-        const raw = JSON.parse(fs.readFileSync(id.split("?")[0]!, "utf8")) as Record<string, unknown>;
+        const raw = JSON.parse(fs.readFileSync(id.split("?")[0]!, "utf8")) as Record<string, Record<string, string>>;
+        // Generate a requested pseudo-language from English, using the ordinary gallery's transform.
+        if (isPseudo(input.options.locale)) addPseudoLocales(raw);
         const kept: Record<string, unknown> = {};
         if (Object.hasOwn(raw, "en")) kept.en = raw.en;
         if (input.options.locale !== "en" && Object.hasOwn(raw, input.options.locale)) {
@@ -502,6 +523,7 @@ function sha256(text: string): string {
 export async function buildGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
   const started = performance.now();
   const checkout = readCardSourceState(webviewsRoot);
+  validateCardLocale(options.locale);
   ensureGeneratedStrings();
   const resolved = await resolveEntryFile(options.entry);
   if (resolved.host === "native") {
@@ -578,6 +600,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
 
   const assembled = assembleCardHtml({
     title: cardTitle,
+    locale: options.locale,
     css: cssParts.join("\n"),
     js,
     compress: options.compress,
