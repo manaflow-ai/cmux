@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "build": "5190635424401",
+  "notes": "notes/5190635424401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89519,
+      "title": "cloud-ts: a machine agent makes room for the next one by itself",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89489,
+      "title": "cmux-host: an install ordered by hand waits for a running answer",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89469,
+      "title": "cloud-ts: a chat whose snapshot was replaced while its machine booted fetches the repo",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89512,
+      "title": "acpmux: the tests of a real bwrap wait for its process, not for 20 seconds",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89536,
+      "title": "perf(cmux-redact): 4-way ILP u16 CompactDfa prefilter, zero-regex cmux/label/allowlist matchers, LUT entropy, and zero-copy stream (Wave 19B)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89534,
+      "title": "Cloud journey: wakes by a v2 message, on request",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89501,
+      "title": "cloud-ts: a timer due before the alarm that is set does not wait for it",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89522,
+      "title": "perf(cmux-terminal-host-protocol): zero-drain FrameDecoder, stack-backed frame_batch, zero-format color_overrides, fast colors/snapshot wire, and zero panic-ratchet",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88955,
+      "title": "fix(next titlebar): a settled open collapsed band is wholly present",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88955/hv-76777a6a334b-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89088,
+      "title": "test: a test that starts another test requires that it ran",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89088/hv-bdff41741f1e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89528,
+      "title": "perf(webviews): zero-regex O(N) prose link, path, GitHub ref, helper ID, and cmux deeplink scanners (Wave 20A)",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89528/hv-eed3316f184e-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
