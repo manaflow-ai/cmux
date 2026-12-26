@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51961252489",
+  "recorded_at": "2026-12-26T14:40:00Z",
+  "reason": "cmux-tui 7e5dd3600934 changes the image's cmux-tui (pinned 6fe2f91eb345)",
+  "dry_run": false,
+  "cmux_tui": "7e5dd3600934ca483faddd02d7313499842fb605",
+  "fixes": [
+    {
+      "sha": "b4b0bfd9552e980c2846f211413a71ea313039a4",
+      "mergedAt": "2026-12-26T14:12:35Z",
+      "subject": "chore(next): base autofix at 4fd5ce2fe1e5"
+    },
+    {
+      "sha": "e52a6b79553bc602e79d9ac304c07413479c601e",
+      "mergedAt": "2026-12-26T14:05:56Z",
+      "subject": "cmux-tui: Check public ID prefixes in the Rust selector module (#89778)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T14:40:00Z",
+    "snapshot_id": "sh-98395250c2834588a788e2f8125286c1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51961252489): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "df35c1a8fcdde045b6a61c6e9afadd72d08f5e49",
+    "image": "cloud-native-auto-7e5dd360-51961252489-1",
+    "revision": "ci-51961252489-1",
+    "at": "2026-12-26T14:40:00Z"
+  },
+  "rolled_back": false
+}
