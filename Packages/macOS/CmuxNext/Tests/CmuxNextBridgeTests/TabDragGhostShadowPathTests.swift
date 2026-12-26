@@ -7,9 +7,10 @@ import Testing
 
 @MainActor @Suite(.closesItsWindows)
 struct TabDragGhostShadowPathTests {
+    /// The dragged tab's layer: the one that casts the shadow (`.resize` is every layer's default gravity).
     private static func tabLayer(of ghost: TabDragGhostPanel) -> CALayer? {
         func walk(_ layer: CALayer) -> CALayer? {
-            if layer.contentsGravity == .resize { return layer }
+            if layer.shadowOpacity > 0 { return layer }
             for sub in layer.sublayers ?? [] { if let found = walk(sub) { return found } }
             return nil
         }
