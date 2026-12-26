@@ -7,8 +7,9 @@
 //! [`Timings::lapse`]: super::Timings::lapse
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -18,6 +19,18 @@ use tokio::sync::watch;
 use super::HubCarrier;
 use super::peers::Asked;
 
+/// The circuits one machine key may hold here at once. A machine's daemon keeps one or two
+/// circuits and opens a stream on them for each window and chat; the rest is room for plain
+/// circuits and for ones whose far end vanished and that nothing has closed yet. One relay
+/// registration serves 64 circuits in all (`MAX_RELAY_INCOMING_TASKS`), so no single machine
+/// takes every place.
+pub(super) const CIRCUITS_PER_MACHINE: usize = 32;
+/// The streams one machine key may hold here at once, on all its kept circuits: each window,
+/// chat, port and copy is one.
+pub(super) const STREAMS_PER_MACHINE: usize = 512;
+/// At the limit, a circuit that said nothing for this long gives its place to a new one: a kept
+/// circuit is pinged every 30 s, so its far end is gone.
+const SILENT: Duration = Duration::from_secs(180);
 /// The longest wait between two looks at the live circuits; an answer of the platform wakes the
 /// watch at once.
 const LOOK: Duration = Duration::from_secs(10);
@@ -32,6 +45,8 @@ pub(crate) struct Seat {
     key: [u8; 32],
     /// The last answer of the platform that listed the machine.
     listed: Mutex<Asked>,
+    heard: Mutex<Instant>,
+    streams: AtomicUsize,
     ended: watch::Sender<Option<&'static str>>,
 }
 
@@ -56,6 +71,10 @@ impl Seat {
             ended.get_or_insert(why);
             first
         });
+    }
+
+    fn silent_for(&self) -> Duration {
+        self.heard.lock().unwrap_or_else(|e| e.into_inner()).elapsed()
     }
 
     fn listed(&self) -> Asked {
@@ -98,7 +117,8 @@ impl<T> Table<T> {
     }
 }
 
-/// A circuit's place in [`Live`], and its link. The place is free once the last copy goes.
+/// A circuit's place in [`Live`], and its link: every read of it marks the circuit heard. The
+/// place is free once the last copy goes.
 #[derive(Clone)]
 pub(crate) struct SeatedLink {
     link: Arc<dyn FrameLink>,
@@ -147,10 +167,21 @@ impl FrameLink for SeatedLink {
         self.link.send(frame).await
     }
     async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
-        self.link.receive().await
+        let received = self.link.receive().await;
+        *self.place.seat.heard.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        received
     }
     async fn close(&self) -> Result<(), LinkError> {
         self.link.close().await
+    }
+}
+
+/// One stream of a kept circuit, counted against its machine until it drops.
+pub(crate) struct StreamPlace(Arc<Seat>);
+
+impl Drop for StreamPlace {
+    fn drop(&mut self) {
+        self.0.streams.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -182,17 +213,36 @@ impl Drop for SessionPlace {
 
 impl HubCarrier {
     /// The place of a circuit on `link` that the machine with `key` proved itself on, admitted
-    /// on the platform's answer `listed`.
+    /// on the platform's answer `listed`; the link back when the machine holds
+    /// [`CIRCUITS_PER_MACHINE`] already.
     pub(super) fn seat(
         self: &Arc<Self>,
         link: Arc<dyn FrameLink>,
         key: [u8; 32],
         listed: Asked,
-    ) -> SeatedLink {
-        let seat =
-            Arc::new(Seat { key, listed: Mutex::new(listed), ended: watch::channel(None).0 });
+    ) -> Result<SeatedLink, Arc<dyn FrameLink>> {
+        let seat = Arc::new(Seat {
+            key,
+            listed: Mutex::new(listed),
+            heard: Mutex::new(Instant::now()),
+            streams: AtomicUsize::new(0),
+            ended: watch::channel(None).0,
+        });
         let (id, watch) = {
             let mut circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
+            let held: Vec<&Arc<Seat>> = circuits
+                .rows
+                .values()
+                .filter(|other| other.key == key && other.ended.borrow().is_none())
+                .collect();
+            if held.len() >= CIRCUITS_PER_MACHINE {
+                match held.iter().max_by_key(|other| other.silent_for()) {
+                    Some(gone) if gone.silent_for() >= SILENT => {
+                        gone.end("the machine opened another in its place");
+                    }
+                    _ => return Err(link),
+                }
+            }
             circuits.add(seat.clone())
         };
         if watch {
@@ -204,7 +254,24 @@ impl HubCarrier {
             // An answer that came between the admission and this place is looked at now.
             self.allowed.changed.notify_one();
         }
-        SeatedLink { link, place: Arc::new(Place { carrier: Arc::downgrade(self), id, seat }) }
+        Ok(SeatedLink { link, place: Arc::new(Place { carrier: Arc::downgrade(self), id, seat }) })
+    }
+
+    /// A place for one more stream on `seat`'s circuit, unless its machine holds
+    /// [`STREAMS_PER_MACHINE`] already.
+    pub(super) fn stream_place(&self, seat: &Arc<Seat>) -> Option<StreamPlace> {
+        let circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
+        let open: usize = circuits
+            .rows
+            .values()
+            .filter(|other| other.key == seat.key)
+            .map(|other| other.streams.load(Ordering::SeqCst))
+            .sum();
+        // Counted under the table's lock, so two circuits of one machine never both take the last.
+        (open < STREAMS_PER_MACHINE).then(|| {
+            seat.streams.fetch_add(1, Ordering::SeqCst);
+            StreamPlace(seat.clone())
+        })
     }
 
     /// The place of a session circuit the session gate just admitted.

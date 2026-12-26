@@ -187,7 +187,19 @@ impl Incoming {
                 "hub carrier: a circuit was admitted"
             );
         }
-        let link = self.carrier.seat(Arc::new(accepted.link), key, listed);
+        let link = match self.carrier.seat(Arc::new(accepted.link), key, listed) {
+            Ok(link) => link,
+            Err(link) => {
+                tracing::warn!(
+                    via = %via,
+                    key = %accepted.grant.device_id,
+                    "hub carrier: a circuit was refused: its machine holds {} already",
+                    live::CIRCUITS_PER_MACHINE
+                );
+                self.refuse_busy(link).await;
+                return;
+            }
+        };
         let seat = link.seat().clone();
         tokio::select! {
             biased;
@@ -203,6 +215,25 @@ impl Incoming {
             }
             () = self.serve_admitted(link.clone(), from) => {}
         }
+    }
+
+    /// Answer a circuit past its machine's limit, once it says what it is for: one that asks for
+    /// no service by name expects no answer and only closes.
+    async fn refuse_busy(&self, link: Arc<dyn FrameLink>) {
+        let refuse = async {
+            if let Ok(Some(first)) = link.receive().await
+                && (named_service(&first).is_some() || mux::is_mux_hello(&first))
+            {
+                let refusal = ServiceRefusal::new(
+                    "service.busy",
+                    "this machine holds as many circuits from the asking machine as it takes",
+                );
+                let _ = link.send(service_answer(&Err(refusal))).await;
+            }
+            let _ = link.close().await;
+        };
+        // timeout: a refused circuit holds nothing here past the handshake's own bound.
+        let _ = tokio::time::timeout(self.carrier.timings.handshake, refuse).await;
     }
 
     /// Serve an admitted circuit until it ends.

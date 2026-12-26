@@ -435,10 +435,21 @@ impl Mux {
                     if id % 2 == 0 {
                         break;
                     }
+                    let Some(place) = incoming.carrier.stream_place(seat) else {
+                        let refusal = ServiceRefusal::new(
+                            "service.busy",
+                            "this machine holds as many streams from the asking machine as it takes",
+                        );
+                        if self.send(ANSWER, id, &service_answer(&Err(refusal))).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    };
                     let Some((events, credit)) = self.register(id, None) else { break };
                     let mux = self.clone();
                     let (incoming, from, seat) = (incoming.clone(), from.clone(), seat.clone());
                     scope().spawn_named("hub carrier kept stream (serving)", async move {
+                        let _place = place;
                         // An ended circuit ends its streams where they stand: one that waits to
                         // write to a service here would not hear the circuit close.
                         tokio::select! {
