@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51890626856",
+  "recorded_at": "2026-12-26T03:44:00Z",
+  "reason": "cmux-tui fdc267c78300 changes the image's cmux-tui (pinned a4e4f4f78e2d)",
+  "dry_run": false,
+  "cmux_tui": "fdc267c783001e252c50c64fb1e14263e0705c9c",
+  "fixes": [
+    {
+      "sha": "e9612e55b62441987ea82f96b7f7aa1f3f4b6eba",
+      "mergedAt": "2026-12-25T19:10:07-08:00",
+      "subject": "Caller place tests: answer the hello, and name another daemon for another session (#89408)"
+    },
+    {
+      "sha": "6af429690eb3e75b01bfbcc8ddb09d0448ac53c2",
+      "mergedAt": "2026-12-26T02:54:08Z",
+      "subject": "perf(cmux-journal): contiguous zero-alloc pending batches, in-place marker prefix, single-pass recovery CRC, fast scan_beyond, and skip Create fstat (#89451)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T03:44:00Z",
+    "snapshot_id": "sh-0c465a46f1264d1692282f90222c5fef",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51890626856): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "83bf2d97b125b3feb95fb4ad22f3e1572680d7b6",
+    "image": "cloud-native-auto-fdc267c7-51890626856-1",
+    "revision": "ci-51890626856-1",
+    "at": "2026-12-26T03:44:00Z"
+  },
+  "rolled_back": false
+}
