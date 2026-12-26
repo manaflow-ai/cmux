@@ -249,6 +249,17 @@ test("a send held for want of a plan and the platform's refusal both open the pr
       "Pro",
       "Max",
     ]);
+    expect(cards.map((el) => el.querySelector(".acpmux-pricing-card__price strong")?.textContent)).toEqual([
+      "$20",
+      "$50",
+      "$200",
+    ]);
+    for (const [index, count] of [8, 32, 64].entries()) {
+      expect(cards[index].textContent).toContain(`Up to ${count} machines`);
+    }
+    expect(card("next_max").textContent).toContain("up to 64 machines at once");
+    expect(card("next_plus").textContent).toContain("4 vCPU, 16 GB RAM");
+    expect(card("next_plus").textContent).toContain("64 GB disk per VM");
     expect(modal.querySelector('article[data-plan="pro"]')).toBeNull();
     expect(planButton("next_pro").textContent).toContain("Get Pro");
     expect(button("run-here", modal)).not.toBeNull();
