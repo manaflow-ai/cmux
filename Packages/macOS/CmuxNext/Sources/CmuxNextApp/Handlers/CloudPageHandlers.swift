@@ -54,7 +54,7 @@ extension ClassicCloudController {
             nextCloudOpen: { AgentPaneCloudEnvironmentsFlag.cloudReleased }, showTab: { [weak services] in _ = services?.revealTab($0, onMachine: $1) },
             runLocally: { [weak services] in _ = try await make(WorkspaceSpawn(name: $1, command: $0), services?.daemon) },
             workspaceMenu: { id, machine in frame().flatMap { SidebarContextMenus.menu(for: .workspaces([WorkspaceID(id)]), model: $0.sidebar.model, services: $0.services, scope: $0.sidebar.container.themeScope.fullStrength, workspaceMachineID: machine) } },
-            tabMenu: { [weak services] in services?.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: $0), machineID: $1) }, workspaceName: { [weak services] in services?.shownWorkspaceName($0) ?? $0.displayName }))
+            tabMenu: { [weak services] in services?.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: $0), machineID: $1) }, workspaceName: { [weak services] in frame()?.sidebar.model.workspace(SidebarWorkspaceID($0.id))?.title ?? services?.shownWorkspaceName($0) ?? $0.displayName }))
     }
 }
 
@@ -87,5 +87,23 @@ extension SidebarCloudButton {
             fillFirstTab: { [weak services] in try await services?.emptyWorkspaces.fillFirstTab($0, $1) },
             showPage: { [weak services, weak window] in _ = services?.pages.show(.cloudV1, in: window, focus: true) }))
         offer(while: { [inventory = services.machines.classicInventory] in inventory.isClassicEntitled }, onPress: { dock.toggle() })
+    }
+}
+
+/// A Classic VM's sidebar header is its entry point, even before the daemon has listed a workspace.
+@MainActor struct ClassicCloudSidebar {
+    let machines: MachineRegistry
+    func sidebarRemotes() -> [(DaemonService, SidebarMachine, Bool, String?)] {
+        let rows = machines.classic.map { ($0.daemon,
+            SidebarBridge.machine(for: $0.daemon, name: $0.name, kind: .cloud).classicHeader(status: $0.headerStatus), true, String?.none) }
+        return rows + machines.ssh.map { ($0.daemon, SidebarBridge.sshMachine($0, machines: machines), true, String?.none) }
+    }
+
+    func handler(for bridge: SidebarBridge) -> (SidebarIntent) -> Void {
+        ClassicCloudSidebarActions(model: bridge.model).classicIntentHandler(fallback: { [weak bridge] in bridge?.handle($0) }) {
+            [weak bridge] id, create in
+            guard let services = bridge?.services, let state = bridge?.state else { return }
+            await ClassicCloudController(services: services, in: state).openReporting(id, create: create)
+        }
     }
 }

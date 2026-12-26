@@ -158,7 +158,7 @@ public final class ClassicCloudPaneView: NSView {
         let inspection = session.inspection
         machine.tabs = .init(open: tab, ports: inspection.ports, portsPhase: inspection.portsPhase, terminals: workspaces.flatMap { workspace in
             workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { $0.kind == .pty }.map {
-                .init(id: $0.id, name: $0.name ?? $0.titleText, workspace: name(workspace))
+                .init(id: $0.id, name: $0.displayTitle.isEmpty ? ClassicCloudStrings.terminal : $0.displayTitle, workspace: name(workspace))
             }
         }, gauges: tab == .resources ? ClassicCloudController.gauges(inspection.stats, size: session.details.size) : [], gaugesPhase: inspection.statsPhase)
         return machine

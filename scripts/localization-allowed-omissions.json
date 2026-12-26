@@ -9344,6 +9344,95 @@
       }
     }
   },
+  "cloud.classic.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "da": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "de": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "es": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "fr": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "it": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "km": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "nb": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "pl": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "pt-BR": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "ru": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "th": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "tr": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "vi": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      }
+    }
+  },
   "cloud.classic.vcpus": {
     "source": "%d vCPU",
     "identityLocales": {

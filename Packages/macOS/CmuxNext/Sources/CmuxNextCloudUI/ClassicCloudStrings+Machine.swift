@@ -70,6 +70,7 @@ nonisolated extension ClassicCloudStrings {
     static var retryCreate: String { String(localized: "cloud.classic.retryCreate", defaultValue: "Retry Create", table: "Cloud", bundle: .localizedModule) }
     static var save: String { String(localized: "cloud.classic.save", defaultValue: "Save", table: "Cloud", bundle: .localizedModule) }
     static var status: String { String(localized: "cloud.classic.status", defaultValue: "Status", table: "Cloud", bundle: .localizedModule) }
+    static var terminal: String { String(localized: "cloud.classic.terminal", defaultValue: "Terminal", table: "Cloud", bundle: .localizedModule) }
     static var unpin: String { String(localized: "cloud.classic.unpin", defaultValue: "Unpin", table: "Cloud", bundle: .localizedModule) }
     static var upgrade: String { String(localized: "cloud.classic.upgrade", defaultValue: "Upgrade", table: "Cloud", bundle: .localizedModule) }
 
