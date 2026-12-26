@@ -137,6 +137,13 @@ fn first_line(text: &str) -> Option<&str> {
 
 /// `text`'s first `limit` characters (grapheme clusters, as Swift counts).
 fn prefix(text: &str, limit: usize) -> &str {
+    // Each grapheme cluster is at least 1 byte, so `len <= limit` can never exceed `limit` clusters.
+    if text.len() <= limit {
+        return text;
+    }
+    if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        return text.get(..limit).unwrap_or(text);
+    }
     match text.grapheme_indices(true).nth(limit) {
         Some((end, _)) => text.get(..end).unwrap_or(text),
         None => text,
@@ -145,6 +152,12 @@ fn prefix(text: &str, limit: usize) -> &str {
 
 /// A banner title: cut to 119 characters and an ellipsis past [`TITLE_LIMIT`].
 pub fn title(line: &str) -> String {
+    if line.len() <= TITLE_LIMIT {
+        return line.to_owned();
+    }
+    if line.is_ascii() && !line.as_bytes().contains(&b'\r') {
+        return format!("{}…", line.get(..TITLE_KEEP).unwrap_or(line));
+    }
     if line.graphemes(true).nth(TITLE_LIMIT).is_some() {
         format!("{}…", prefix(line, TITLE_KEEP))
     } else {
@@ -852,20 +865,29 @@ pub fn program_match(
 ) -> Option<ProgramMatch> {
     let mut best: Option<(usize, &ProgramRecord, ProgramReason)> = None;
     for (index, record) in records.iter().enumerate() {
+        if best.is_some_and(|(_, held, _)| held.updated_seq > record.updated_seq) {
+            continue;
+        }
         let Some(reason) = ProgramReason::of(record) else { continue };
         if reason.level() != level {
             continue;
         }
-        let name = record.title.as_deref().or(record.app.as_deref()).unwrap_or("A program");
-        let posted = format!("{name} {}", reason.verb());
-        if clipped(&posted, PROGRAM_TITLE_LIMIT) != title
-            || clipped(record.msg.as_deref().unwrap_or(""), PROGRAM_BODY_LIMIT) != body
-        {
+        if clipped(record.msg.as_deref().unwrap_or(""), PROGRAM_BODY_LIMIT) != body {
             continue;
         }
-        if best.is_none_or(|(_, held, _)| held.updated_seq <= record.updated_seq) {
-            best = Some((index, record, reason));
+        let name = record.title.as_deref().or(record.app.as_deref()).unwrap_or("A program");
+        let verb = reason.verb();
+        let title_matches =
+            if name.len().saturating_add(1).saturating_add(verb.len()) <= PROGRAM_TITLE_LIMIT {
+                title.strip_suffix(verb).and_then(|head| head.strip_suffix(' ')) == Some(name)
+            } else {
+                let posted = format!("{name} {verb}");
+                clipped(&posted, PROGRAM_TITLE_LIMIT) == title
+            };
+        if !title_matches {
+            continue;
         }
+        best = Some((index, record, reason));
     }
     best.map(|(record, _, reason)| ProgramMatch { record, reason })
 }
@@ -874,10 +896,18 @@ pub fn program_match(
 /// <verb>" at the verb's level) whose record may not have arrived yet.
 pub fn looks_like_alert(title: &str, level: Level) -> bool {
     PROGRAM_REASONS.iter().any(|reason| {
-        let suffix = format!(" {}", reason.verb());
-        reason.level() == level
-            && title.ends_with(&suffix)
-            && title.graphemes(true).count() > suffix.graphemes(true).count()
+        if reason.level() != level {
+            return false;
+        }
+        let verb = reason.verb();
+        let Some(head) = title.strip_suffix(verb).and_then(|rest| rest.strip_suffix(' ')) else {
+            return false;
+        };
+        if head.is_ascii() {
+            !head.is_empty()
+        } else {
+            title.graphemes(true).count() > verb.len().saturating_add(1)
+        }
     })
 }
 
