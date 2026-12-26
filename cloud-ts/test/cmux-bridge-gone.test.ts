@@ -226,7 +226,7 @@ test("timed-out session/load unsubscribes and ignores a late snapshot instead of
       }
       if (url.pathname === "/v1/threads/th_slow") {
         return Response.json({
-          thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 2, createdAt: 1, updatedAt: 1 },
+          thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 20, createdAt: 1, updatedAt: 1 },
         });
       }
       return Response.json({ harnesses: [], offer: [] });
@@ -270,7 +270,7 @@ test("timed-out session/load unsubscribes and ignores a late snapshot instead of
       JSON.stringify({
         op: "snapshot",
         threadId: "th_slow",
-        thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 2, createdAt: 1, updatedAt: 1 },
+        thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 20, createdAt: 1, updatedAt: 1 },
         events: [
           { seq: 1, at: 1, ev: { t: "user", text: "old prompt" } },
           { seq: 2, at: 2, ev: { t: "text", text: "old reply" } },
@@ -281,17 +281,17 @@ test("timed-out session/load unsubscribes and ignores a late snapshot instead of
     // Late snapshot must be dropped, not streamed as live updates.
     expect(b.updates.filter((u) => u.sessionUpdate === "user_message_chunk" || u.sessionUpdate === "agent_message_chunk")).toHaveLength(0);
 
-    // Now test `session/resume` against the same thread: it must subscribe from `lastSeq` (2), not 0.
+    // Now test `session/resume` against the same thread: it must subscribe near `lastSeq` (20), not from 0.
     receivedOps.length = 0;
     const resumeReq = b.peer.request("session/resume", { sessionId: "cv2_slow", cwd: "/tmp", mcpServers: [] });
     for (let i = 0; i < 40 && !receivedOps.some((m) => m.op === "sub"); i++) await Bun.sleep(10);
     const resumeSub = receivedOps.find((m) => m.op === "sub");
-    expect(resumeSub).toMatchObject({ op: "sub", threadId: "th_slow", since: 2 });
+    expect(resumeSub).toMatchObject({ op: "sub", threadId: "th_slow", since: 12 });
     pendingSocket!.send(
       JSON.stringify({
         op: "snapshot",
         threadId: "th_slow",
-        thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 2, createdAt: 1, updatedAt: 1 },
+        thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 20, createdAt: 1, updatedAt: 1 },
         events: [],
       }),
     );
@@ -322,3 +322,48 @@ test("SessionStore never clobbers another bridge process's threadId update on di
   expect(storeC.get("cv2_a")?.threadId).toBe("th_a");
   expect(storeC.get("cv2_b")?.threadId).toBe("th_b");
 });
+
+test("a turn that ended for want of the login while nobody was here is said when the chat opens again, until the next prompt", async () => {
+  const { b, sessionId, threadId } = await started();
+  b.stop();
+  const LOST = "Cloud lost your Claude sign-in while this was running, so the work stopped. Your message is still here.";
+  app.control.append(threadId, { t: "error", message: "no login", code: "cloud_model_login_needed", details: { family: "anthropic", reason: "missing" } });
+  app.control.append(threadId, { t: "turn_end", stop: "cancelled" });
+
+  type Meta = { "cmux.cloud": { refusal: { code: string; message: string; details: unknown } | null } };
+  for (const method of ["session/load", "session/resume"]) {
+    const again = bridge();
+    await init(again);
+    const opened = (await again.peer.request(method, { sessionId, cwd: "/tmp", mcpServers: [] })) as { _meta: Meta };
+    expect(opened._meta["cmux.cloud"].refusal).toEqual({ code: "cloud_setup_required", message: LOST, details: { family: "claude", reason: "missing" } });
+    // The chat's own text has it once, where the log is read again as history.
+    expect(again.text().split(LOST).length - 1).toBe(method === "session/load" ? 1 : 0);
+    if (method === "session/resume") {
+      const next = await prompt(again, sessionId, "Continue");
+      expect((next._meta as unknown as Meta)["cmux.cloud"].refusal).toBeNull();
+    }
+    again.stop();
+  }
+
+  // The chat went on: nothing is left to say.
+  const later = bridge();
+  await init(later);
+  const opened = (await later.peer.request("session/load", { sessionId, cwd: "/tmp", mcpServers: [] })) as { _meta: Meta };
+  expect(opened._meta["cmux.cloud"].refusal).toBeNull();
+  later.stop();
+}, 30_000);
+
+test("a turn Cloud ends for want of the login says so in the open chat, not that it was stopped", async () => {
+  const { b, sessionId, threadId } = await started();
+  const before = b.text().length;
+  const running = prompt(b, sessionId, "word ".repeat(600));
+  for (let i = 0; i < 200 && b.text().length === before; i++) await Bun.sleep(20);
+  // As the control plane does it (model-route.ts failLogin).
+  app.control.append(threadId, { t: "error", message: "no login", code: "cloud_model_login_needed", details: { family: "openai", reason: "missing" } });
+  app.control.cancel(threadId);
+  const r = await running;
+  expect(r.stopReason).toBe("end_turn");
+  expect((r._meta["cmux.cloud"] as { refusal: Json }).refusal).toMatchObject({ code: "cloud_setup_required", details: { family: "codex", reason: "missing" } });
+  expect(b.text().slice(before)).toEndWith("\n\nCloud lost your OpenAI key while this was running, so the work stopped. Your message is still here.");
+  b.stop();
+}, 30_000);

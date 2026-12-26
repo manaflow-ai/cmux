@@ -37,7 +37,7 @@ import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { ModelLogins, type ModelLoginSource, commandLogin, daemonLogin, firstLogin } from "./model-login.ts";
-import { gateRefusal } from "./refusals.ts";
+import { gateRefusal, refusalText, signInLost } from "./refusals.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
 import { type Timing, timing } from "./timing.ts";
@@ -192,6 +192,8 @@ const AGENTS = Object.keys({
   openclaw: 1,
   muse: 1,
 } satisfies Record<AgentKind, 1>) as AgentKind[];
+/** How much of the log's end a chat that keeps its own history reads again. */
+const RESUME_TAIL = 8;
 const STOPS = new Set(["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"]);
 
 /** Config option ids the bridge offers beside ACP's own mode and model. */
@@ -1318,8 +1320,9 @@ export class Bridge {
     // reached since the bridge asked) ends as one refused at the gates does: Cloud's words on the chat and its code
     // on the chat's state, so the page draws that code's own card. As a failed request the pane read the words for
     // a cause instead ("team-unreachable" drew "could not reach its server").
-    if (stop === "error" && !turn.cancelled && s.refusal) {
-      this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: s.refusal.message } });
+    // Cloud ends a turn whose model login is gone with its error, then a cancel the person never asked for.
+    if ((stop === "error" || stop === "cancelled") && !turn.cancelled && s.refusal) {
+      this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: refusalText(s.refusal) } });
       stop = "end_turn";
     }
     if (stop === "error" && !turn.cancelled) {
@@ -1403,7 +1406,8 @@ export class Bridge {
       if (replay || !s.subscribed) {
         // `session/resume` (`replay === false`) subscribes from the thread's tail instead of
         // downloading the entire multi-megabyte log just to discard it.
-        const since = replay ? 0 : s.thread.lastSeq;
+        // A little of the tail all the same: how the last turn ended (`logRefusal`).
+        const since = replay ? 0 : Math.max(0, s.thread.lastSeq - RESUME_TAIL);
         const loaded = new Promise<void>((resolve, reject) => {
           s.loading = { resolve, reject, replay };
         });
@@ -1521,11 +1525,22 @@ export class Bridge {
     this.peer.notify("session/update", { sessionId: s.id, update });
   }
 
+  /** A chat opened again: its last turn may have ended with nobody here, for want of the login. Said until the next prompt. */
+  private logRefusal(s: Session, ev: ChatEvent) {
+    if (s.turn) return;
+    if ((ev.t === "user" && !ev.steer) || ev.t === "turn_start") s.refusal = undefined;
+    else if (ev.t === "error" && ev.code) {
+      const refusal = { code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) };
+      if (signInLost(refusal)) s.refusal = gateRefusal(refusal, s.agent);
+    }
+  }
+
   private onEvent(s: Session, e: StoredEvent, how: "live" | "replay" | "skip") {
     if (e.seq <= s.lastSeq) return;
     s.lastSeq = e.seq;
     const ev = e.ev;
     if (ev.t === "user") this.follow(s, ev, how === "live");
+    if (how !== "live") this.logRefusal(s, ev);
     if (how === "skip") {
       if (ev.t === "tool") s.tools.add(ev.id);
       else if (ev.t === "turn_start" || ev.t === "turn_end") this.follow(s, ev, false);
@@ -1666,6 +1681,11 @@ export class Bridge {
             this.endTurn(s, "end_turn");
           }
           return;
+        }
+        // The turn's own words are said once: read again, they are part of the chat.
+        if (how === "replay" && ev.code && signInLost({ code: ev.code, message: ev.message, details: ev.details })) {
+          const text = refusalText(gateRefusal({ code: ev.code, message: ev.message, details: ev.details }, s.agent));
+          this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
         }
         if (s.turn) s.turn.failed = ev.message;
         // A start refused while its machine was placed (a plan limit reached since the bridge asked).

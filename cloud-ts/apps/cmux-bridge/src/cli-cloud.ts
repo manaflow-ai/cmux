@@ -101,15 +101,20 @@ function modelLogin(c: CloudContext): ModelLoginSource {
   return firstLogin([...(c.opts.credentialsCommand ? [commandLogin(c.opts.credentialsCommand)] : []), envLogin(c.env)], c.log);
 }
 
-/** Sends a chat its model login (again): a backend that restarted holds none for it. Never throws. */
-async function putLogin(c: CloudContext, chat: string): Promise<void> {
-  if (c.noModelLogin) return;
+/** Said with a message a command does not wait for, in a chat on the person's own login. */
+const LOGIN_NOTE = "Sent. If you close cmux everywhere, this chat may stop and need your login again.";
+
+/** Sends a chat its model login (again): a backend that restarted holds none for it. Whether one went. Never throws. */
+async function putLogin(c: CloudContext, chat: string): Promise<boolean> {
+  if (c.noModelLogin) return false;
   try {
     const t = await c.ops.thread(chat);
     const login = await modelLogin(c)(t.agent, t.model ?? undefined);
     if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
+    return login !== undefined;
   } catch {
     // No such chat, or a backend without the model route: the command itself says what is wrong.
+    return false;
   }
 }
 
@@ -137,8 +142,9 @@ async function handAccount(c: CloudContext): Promise<void> {
 async function send(c: CloudContext, a: Json): Promise<Json> {
   const thread = new MoveRegistry(movePaths(c.opts.statePath).registry).threadOf(a.chat as string);
   if (a.model_login === false) c.noModelLogin = true;
-  await Promise.all([putLogin(c, thread), handAccount(c)]);
-  return c.ops.chatSend({ thread, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
+  const [own] = await Promise.all([putLogin(c, thread), handAccount(c)]);
+  const sent = await c.ops.chatSend({ thread, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
+  return own && a.wait !== true ? { ...sent, note: LOGIN_NOTE } : sent;
 }
 
 async function startChat(c: CloudContext, a: Json): Promise<Json> {
@@ -253,6 +259,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   }
   // Which names went with the start, never a value.
   if (login) out.model_login = Object.keys(login.env);
+  if (login && a.wait !== true) out.note = LOGIN_NOTE;
   if (folder && folderPath) {
     const projected = folder.field.projected === true;
     // With wait, the machine has said how it mounted a projected folder (`transport`: 9p or nfs4); without, `cloud status` says it once it has.

@@ -413,3 +413,21 @@ test("a start's own steps that failed are its notes: the newest word of each, ne
   // A step that failed and then went through says nothing.
   expect(startNotes(th, [ev(`env-${th}`, "failed", "x"), ev(`env-${th}`, "completed")])).toEqual([]);
 });
+
+test("a message sent on the person's own login, and not waited for, says the chat may need it again", async () => {
+  const puts: string[] = [];
+  const c = {
+    opts: { baseUrl: "http://127.0.0.1:1", statePath: join(dir, "note-state") },
+    env: { CLAUDE_CODE_OAUTH_TOKEN: "login-TEST" },
+    auth: { byCommand: false },
+    log: () => {},
+    client: { call: async (method: string, path: string) => void puts.push(`${method} ${path}`) },
+    ops: { thread: async () => ({ id: "th_1", agent: "claude" }), chatSend: async () => ({ thread_id: "th_1" }) },
+  } as unknown as Parameters<(typeof CLOUD_OPS)[number]["run"]>[0];
+  const send = CLOUD_OPS.find((o) => o.tool === "cloud_send")!;
+  const said = "Sent. If you close cmux everywhere, this chat may stop and need your login again.";
+  expect(await send.run(c, { chat: "th_1", prompt: "go" })).toEqual({ thread_id: "th_1", note: said });
+  expect(puts).toContain("PUT /v1/model-route/threads/th_1/credentials");
+  expect(await send.run(c, { chat: "th_1", prompt: "go", wait: true })).toEqual({ thread_id: "th_1" });
+  expect(await send.run(c, { chat: "th_1", prompt: "go", model_login: false })).toEqual({ thread_id: "th_1" });
+});

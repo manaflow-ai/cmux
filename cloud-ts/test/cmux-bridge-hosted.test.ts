@@ -207,10 +207,15 @@ test("a model login nobody sent again is Set up Cloud for the chat's agent", () 
   // The model route names its API family: the card names the agent that signs in to it.
   expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "anthropic", reason: "missing" } })).toEqual({
     code: "cloud_setup_required",
-    message: "no login",
+    message: "Cloud lost your Claude sign-in while this was running, so the work stopped. Your message is still here.",
     details: { family: "claude", reason: "missing" },
   });
   expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "openai" } }).details).toEqual({ family: "codex" });
+  // The login was held and is not any more: the words say so, for a key as for a sign-in.
+  expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "openai", reason: "missing" } }).message).toBe(
+    "Cloud lost your OpenAI key while this was running, so the work stopped. Your message is still here.",
+  );
+  expect(gateRefusal({ code: "cloud_model_login_needed", message: "expired", details: { family: "anthropic", reason: "expired" } }).message).toBe("expired");
   // No family said: the chat's own agent.
   expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login" }, "codex")).toEqual({ code: "cloud_setup_required", message: "no login", details: { family: "codex" } });
   // A refusal that already names the agent keeps it.

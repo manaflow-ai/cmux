@@ -2687,6 +2687,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot.summary,
     promptCount,
     snapshot.isWorking,
+    snapshot.rows,
   );
   const cloudV2TurnNotice = cloudV2TurnSaid?.key === cloudV2TurnDismissed ? undefined : cloudV2TurnSaid;
   const dismissCloudV2TurnNotice = () => setCloudV2TurnDismissed(cloudV2TurnSaid?.key);
@@ -12839,6 +12840,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     btwFailure,
     cloudV2TurnNotice,
     dismissCloudV2TurnNotice,
+    continueTurn: turnActions.resume,
     setBtwFailure,
     sandboxUncheckedNotice,
     sandboxUnchecked,

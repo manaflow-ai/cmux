@@ -10,6 +10,7 @@ import {
   cloudV2RefusedKey,
   cloudV2SetupAwaited,
   cloudV2SetupConnected,
+  cloudV2SignInLost,
   cloudV2StartRefused,
   cloudV2TurnRefusal,
 } from "./cloudV2StartRefused";
@@ -62,7 +63,7 @@ test("a model login nobody sent again, as the bridge says it, is Set up Cloud fo
     refusal: {
       code: "cloud_setup_required",
       message: "Claude's login for Cloud is missing.",
-      details: { family: "claude", reason: "missing" },
+      details: { family: "claude", reason: "expired" },
     },
   })!;
   expect(ended).toMatchObject({ state: "failed", code: "cloud_setup_required", cloudSetup: { family: "claude" } });
@@ -254,4 +255,37 @@ test("a later turn refused by a plan limit carries the limit, so the line offers
     retainedMultiplier: 5,
   });
   expect(said?.limit?.credits?.canBuy).toBe(true);
+});
+
+const LOST = {
+  code: "cloud_setup_required",
+  message: "Cloud lost your Claude sign-in while this was running, so the work stopped. Your message is still here.",
+  details: { family: "claude", reason: "missing" },
+};
+
+test("a sign-in lost under a turn is a line with Continue, from the first prompt on, and no card", () => {
+  const chat = { harness: "cloud-v2", cloudV2: { refusal: LOST } };
+  expect(cloudV2TurnRefusal("s1", chat, 1, false)).toEqual({
+    key: "s1:1:cloud_setup_required",
+    message: LOST.message,
+    setUp: false,
+    lost: { login: "claude", said: false },
+  });
+  expect(cloudV2TurnRefusal("s1", chat, 1, true)).toBeUndefined();
+  // The start's card makes room for the chat; none is made for its first prompt.
+  expect(cloudV2StartRefused(opened(), { refusal: LOST })).toBeUndefined();
+  expect(
+    cloudV2StartRefused(undefined, { refusal: LOST }, () => cloudStartBegun("k1", "x", undefined)),
+  ).toBeUndefined();
+});
+
+test("the line for a lost sign-in does not repeat what the chat's text ends with, and names a key as a key", () => {
+  const chat = { harness: "cloud-v2", cloudV2: { refusal: LOST } };
+  const said = (text: string) =>
+    cloudV2TurnRefusal("s1", chat, 1, false, [{ text: "Fix it" }, { text }, { kind: "summary" }])?.lost?.said;
+  expect(said(`Running the tests.${LOST.message}`)).toBe(true);
+  expect(said("Running the tests.")).toBe(false);
+  const key = { ...LOST, details: { family: "codex", reason: "missing" } };
+  expect(cloudV2SignInLost(key)).toBe("codex");
+  expect(cloudV2SignInLost(SETUP)).toBeUndefined();
 });

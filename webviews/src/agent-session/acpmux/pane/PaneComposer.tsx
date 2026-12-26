@@ -65,6 +65,7 @@ import { composerShell, shellContextAttachments, type ShellRuns } from "../shell
 import { SwitchNotice } from "../SwitchNotice";
 import { BACKGROUND_NOTICE_TEXT } from "../conversation/backgroundNotice";
 import { InstructionsNotice, type InstructionsFailure } from "../header/InstructionsNotice";
+import { CloudSignInLost } from "../CloudSignInLost";
 import { FolderChoice } from "../FolderChoice";
 import { WorktreeFailure } from "../startFolder";
 import { WorktreeSetupNotice } from "../worktreeSetup";
@@ -250,6 +251,8 @@ export type PaneComposerDeps = {
   btwFailure: { sessionId: string; reason: string } | undefined;
   cloudV2TurnNotice: CloudV2TurnRefusal | undefined;
   dismissCloudV2TurnNotice: () => void;
+  /// Continue as the transcript's own sends it; undefined where this pane may not send.
+  continueTurn: (() => Promise<void>) | undefined;
   setBtwFailure: React.Dispatch<React.SetStateAction<{ sessionId: string; reason: string } | undefined>>;
   sandboxUncheckedNotice: boolean;
   sandboxUnchecked: React.JSX.Element;
@@ -528,6 +531,7 @@ export function drawPaneComposer({
   btwFailure,
   cloudV2TurnNotice,
   dismissCloudV2TurnNotice,
+  continueTurn,
   setBtwFailure,
   sandboxUncheckedNotice,
   sandboxUnchecked,
@@ -972,7 +976,17 @@ export function drawPaneComposer({
             </Notice>
             {/* A Cloud v2 chat's later turn refused by a rule: Cloud's words, with Set up Cloud when a model login
               is what it needs (Settings > Cloud) and Dismiss. */}
-            <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
+            <Notice id="cloud-v2-sign-in-lost" tier="error" when={cloudV2TurnNotice?.lost}>
+              {cloudV2TurnNotice?.lost && (
+                <CloudSignInLost
+                  key={cloudV2TurnNotice.key}
+                  {...cloudV2TurnNotice.lost}
+                  onContinue={continueTurn}
+                  onDismiss={dismissCloudV2TurnNotice}
+                />
+              )}
+            </Notice>
+            <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice && !cloudV2TurnNotice.lost}>
               <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
                 {/* A plan limit says what was hit in its own words (CloudLimitActions), never the server's sentence. */}
                 {!cloudV2TurnNotice?.limit && <span role="alert">{cloudV2TurnNotice?.message}</span>}{" "}

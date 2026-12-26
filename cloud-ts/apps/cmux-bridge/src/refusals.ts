@@ -46,6 +46,21 @@ export function gateCode(code: string): string {
   return Object.hasOwn(CODES, code) ? CODES[code]! : code;
 }
 
+/** A turn that ended because the chat's model login is not held any more. The chat and its machine go on. */
+export function signInLost(refusal: Refusal): boolean {
+  return refusal.code === "cloud_model_login_needed" && refusal.details?.reason === "missing";
+}
+
+/** What the chat says then, on every surface that draws its text. */
+export function signInLostText(agent?: unknown): string {
+  return `Cloud lost your ${agent === "codex" ? "OpenAI key" : "Claude sign-in"} while this was running, so the work stopped. Your message is still here.`;
+}
+
+/** A refusal as the chat's text: one that ends a turn at work starts a paragraph of its own, under what the agent said. */
+export function refusalText(refusal: Refusal): string {
+  return refusal.code === "cloud_setup_required" && refusal.details?.reason === "missing" ? `\n\n${refusal.message}` : refusal.message;
+}
+
 /**
  * `refusal` in the card's code, its words as the backend said them. `agent`: the chat's agent, for a refusal whose
  * card names one and whose details name none.
@@ -54,7 +69,7 @@ export function gateRefusal(refusal: Refusal, agent?: string): Refusal {
   const code = gateCode(refusal.code);
   if (code === "cloud_setup_required") {
     const details = setupDetails(refusal.details, agent);
-    return { ...refusal, code, ...(details ? { details } : {}) };
+    return { ...refusal, code, ...(signInLost(refusal) ? { message: signInLostText(details?.family) } : {}), ...(details ? { details } : {}) };
   }
   return code === refusal.code ? refusal : { ...refusal, code };
 }
