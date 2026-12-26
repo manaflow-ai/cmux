@@ -1,8 +1,8 @@
-import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachine } from "@cloud-ts/protocol";
-import { newId, parse } from "@cloud-ts/protocol";
+import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachine, TermSeq } from "@cloud-ts/protocol";
+import { newId, parse, PROTOCOL_VERSION } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
-import { Control, type Subscriber } from "../../control/src/control.ts";
+import { Control, type SentAgain, type Subscriber, type TermAsk, type ControlOpts } from "../../control/src/control.ts";
 import { Store } from "../../control/src/db.ts";
 import { NoDriver, RemoteDriver } from "../../control/src/drivers/remote.ts";
 import type { MachineDriver } from "../../control/src/drivers/types.ts";
@@ -25,13 +25,21 @@ export type TeamConfig = {
   driver?: (env: Vars) => MachineDriver;
   /** `ControlOpts.signIn`: a mark of the sign-in of the request being served, for a driver that acts as the person. */
   signIn?: () => string | undefined;
+  /** `ControlOpts.onSentAgain`, for a host that counts them: the edge has no `log`. */
+  onSentAgain?: (what: SentAgain) => void;
+  /** `ControlOpts.agentBuild`: the agent this host puts on a machine at every wake. */
+  agentBuild?: string;
+  /** `ControlOpts.agentBeside`. */
+  agentBeside?: boolean;
+  /** `ControlOpts.onAgent`. */
+  onAgent?: ControlOpts["onAgent"];
 };
 
 type Link = ReturnType<Control["onMachineOpen"]>;
 type Warm = Partial<Record<AgentKind, number>>;
 
 // What a socket remembers across hibernation (the platform stores it with the socket).
-type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm };
+type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean };
 type LiveAtt = {
   k: "c";
   /** The socket's name: what features store their per-socket state under (stream channels, standing registrations). */
@@ -39,12 +47,23 @@ type LiveAtt = {
   p: Principal | null;
   all?: boolean;
   subs?: string[];
-  terms?: { termId: string; machineId: string }[];
+  /**
+   * `counts`: its client counts its output (`term.open` with `has`). `ask`: opened without waking its machine
+   * (`wake: false`), which has said nothing of it since.
+   */
+  terms?: { termId: string; machineId: string; out?: TermSeq; ask?: TermAsk; counts?: true }[];
   over?: boolean; // too much to remember: on a wake-up the socket is closed and the client re-subscribes by seq
 };
+/**
+ * Too large, it goes without how far each terminal's output came: what is lost of those with a link stays lost then. An
+ * older place must not stay behind instead, or the client gets again what it has.
+ */
+const fitting = (att: LiveAtt): LiveAtt =>
+  JSON.stringify(att).length <= ATTACHMENT_LIMIT ? att : { ...att, terms: att.terms?.map(({ out: _, ...t }) => t) };
 type Att = MachineAtt | LiveAtt;
 
 const ATTACHMENT_LIMIT = 1900; // bytes; the platform allows about 2 KiB per socket
+const OUT_SAVE_MS = 250;
 const RESUBSCRIBE = 4001;
 /** A standing registration larger than this is not kept: its socket is closed on the next wake-up and registers again. */
 const STICKY_LIMIT = 256 * 1024;
@@ -135,9 +154,12 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         // Read when a token is made, by which time the first request has named the team.
         routeTag: () => (this.team ? `${ROUTE_TAG}${this.team}` : ""),
         socketNames: true,
+        ...(env.CLOUD_TS_TERM_HOLD_MS ? { termHoldMs: Number(env.CLOUD_TS_TERM_HOLD_MS) } : {}),
         // A feature's call to this API (the MCP tools) is answered here: the front is never called back through.
         localFetch: (req) => this.fetch(req),
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
+        ...(cfg.onSentAgain ? { onSentAgain: cfg.onSentAgain } : {}),
+        ...(cfg.agentBuild ? { agentBuild: cfg.agentBuild, agentBeside: cfg.agentBeside, onAgent: cfg.onAgent } : {}),
       });
       await this.control.init();
       this.compiled = buildRoutes(this.control, this.control.ctx);
@@ -222,7 +244,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         },
       );
       this.links.set(ws, link);
-      if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {});
+      if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {}, att.takesOnce, att.typesOnce, att.build, att.makesRoom);
       return link;
     }
 
@@ -346,8 +368,10 @@ export function teamControlClass(cfg: TeamConfig = {}) {
       if (att.k === "m") {
         const link = this.linkOf(ws, att);
         const msg = parse<FromMachine>(raw);
-        if (msg.op === "hello" || msg.op === "warm") ws.serializeAttachment({ ...att, hello: true, warm: msg.warm } satisfies MachineAtt);
+        if (msg.op === "hello" || msg.op === "warm")
+          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build, makesRoom: msg.makesRoom === true && msg.version === PROTOCOL_VERSION } : {}) } satisfies MachineAtt);
         this.control.onMachineMessage(att.id, link, msg);
+        if (msg.op === "term.data" && msg.seq) this.rememberOut(msg.termId);
       } else {
         const sub = this.subOf(ws, att);
         const msg = parse<ToControl>(raw);
@@ -356,6 +380,32 @@ export function teamControlClass(cfg: TeamConfig = {}) {
       }
       this.settle();
     }
+
+    /**
+     * How far each terminal's output came goes with its client's socket: a pause outlasts this object's memory. Written a
+     * moment later for all output since: a memory dropped with its sockets kept has been quiet for much longer.
+     */
+    rememberOut(termId: string) {
+      this.outOf.add(termId);
+      this.outTimer ??= setTimeout(() => {
+        this.outTimer = undefined;
+        const by = new Map<Subscriber, Map<string, TermSeq>>();
+        for (const id of this.outOf) {
+          const sub = this.control.termOwner(id);
+          const out = this.control.termOut(id);
+          if (sub && out) by.set(sub, (by.get(sub) ?? new Map()).set(id, out));
+        }
+        this.outOf.clear();
+        for (const [ws, sub] of this.subs) {
+          const outs = by.get(sub);
+          const att = outs && (ws.deserializeAttachment() as LiveAtt | null);
+          if (!att?.terms) continue;
+          ws.serializeAttachment(fitting({ ...att, terms: att.terms.map((t) => (outs!.has(t.termId) ? { ...t, out: outs!.get(t.termId), ask: undefined } : t)) }));
+        }
+      }, OUT_SAVE_MS);
+    }
+    private outOf = new Set<string>();
+    private outTimer: ReturnType<typeof setTimeout> | undefined;
 
     /** Keep a live socket's re-attach state current with what it asked for. */
     remember(ws: HibernatableSocket, att: LiveAtt, m: ToControl) {
@@ -366,9 +416,10 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         if (m.threadId === "*") next = att.all ? null : { ...att, all: true };
         else if (!att.subs?.includes(m.threadId)) next = { ...att, subs: [...(att.subs ?? []), m.threadId] };
       } else if (m.op === "unsub") next = { ...att, subs: att.subs?.filter((id) => id !== m.threadId) };
-      else if (m.op === "term.open") next = { ...att, terms: [...(att.terms ?? []).filter((t) => t.termId !== m.termId), { termId: m.termId, machineId: m.machineId }] };
+      else if (m.op === "term.open") next = { ...att, terms: [...(att.terms ?? []).filter((t) => t.termId !== m.termId), { termId: m.termId, machineId: m.machineId, ...(m.has ? { counts: true as const, ...(m.has[0] ? { out: m.has } : {}) } : {}), ...(m.wake === false ? { ask: { cols: m.cols, rows: m.rows, threadId: m.threadId } } : {}) }] };
       else if (m.op === "term.close") next = { ...att, terms: att.terms?.filter((t) => t.termId !== m.termId) };
       if (!next) return;
+      next = fitting(next);
       if (JSON.stringify(next).length > ATTACHMENT_LIMIT) next = { k: "c", id: att.id, p: att.p, over: true };
       ws.serializeAttachment(next);
     }

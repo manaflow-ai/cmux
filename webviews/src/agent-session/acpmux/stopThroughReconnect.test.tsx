@@ -310,3 +310,48 @@ test("transport.* rejection while connected waits for disconnect then stops on r
   expect(shown!.stopping).toBe(false);
   await act(async () => root.unmount());
 });
+
+test("native.invalid_request while disconnected (missing page-client action) keeps Stop for reconnect", async () => {
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  let online = false;
+  let calls = 0;
+  let shown: { stop: () => void; stopping: boolean } | undefined;
+  function Probe({ view }: { view: StopView }) {
+    shown = useStopThroughReconnect(view, () => {
+      calls += 1;
+      return online
+        ? Promise.resolve()
+        : Promise.reject(Object.assign(new Error("unknown method"), { code: "native.invalid_request" }));
+    });
+    return null;
+  }
+  const root = createRoot(dom.window.document.body.appendChild(dom.window.document.createElement("div")));
+  const render = (view: StopView) => act(async () => root.render(<Probe view={view} />));
+  await render({ ...working, connection: "disconnected" });
+  await act(async () => shown!.stop());
+  expect(calls).toBe(1);
+  expect(shown!.stopping).toBe(true);
+  online = true;
+  await render(working);
+  expect(calls).toBe(2);
+  expect(shown!.stopping).toBe(false);
+  await act(async () => root.unmount());
+});
+
+test("callNative chat.cancel rejects as native.not_connected while pageClientLink is away", async () => {
+  const { callNative } = await import("./callNative");
+  const { pageClientLink } = await import("./sendWhenReady");
+  const prevActions = dom.window.cmuxAcpmuxActions;
+  delete dom.window.cmuxAcpmuxActions;
+  pageClientLink.lost();
+  try {
+    await expect(callNative("chat.cancel")).rejects.toMatchObject({
+      code: "native.not_connected",
+      origin: "native",
+    });
+  } finally {
+    pageClientLink.back();
+    dom.window.cmuxAcpmuxActions = prevActions;
+  }
+});

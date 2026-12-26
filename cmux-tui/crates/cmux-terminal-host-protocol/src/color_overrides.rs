@@ -3,9 +3,147 @@
 
 use ghostty_vt::{CursorShape, Rgb, Terminal, TerminalColorOverrides};
 
+#[inline]
+const fn hex_nibble(n: u8) -> u8 {
+    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+}
+
+#[inline]
+fn push_u8_dec(output: &mut Vec<u8>, value: u8) {
+    if value >= 100 {
+        output.push(b'0' + (value / 100));
+        output.push(b'0' + ((value / 10) % 10));
+        output.push(b'0' + (value % 10));
+    } else if value >= 10 {
+        output.push(b'0' + (value / 10));
+        output.push(b'0' + (value % 10));
+    } else {
+        output.push(b'0' + value);
+    }
+}
+
+#[inline]
+fn push_rgb_tail(output: &mut Vec<u8>, color: Rgb) {
+    output.extend_from_slice(&[
+        hex_nibble(color.r >> 4),
+        hex_nibble(color.r & 0x0f),
+        b'/',
+        hex_nibble(color.g >> 4),
+        hex_nibble(color.g & 0x0f),
+        b'/',
+        hex_nibble(color.b >> 4),
+        hex_nibble(color.b & 0x0f),
+        0x1b,
+        b'\\',
+    ]);
+}
+
+#[inline]
+fn push_dynamic_color(
+    output: &mut Vec<u8>,
+    set_prefix: &[u8],
+    reset_seq: &[u8],
+    color: Option<Rgb>,
+) {
+    match color {
+        Some(color) => {
+            output.extend_from_slice(set_prefix);
+            push_rgb_tail(output, color);
+        }
+        None => output.extend_from_slice(reset_seq),
+    }
+}
+
+fn delta_capacity(previous: &TerminalColorOverrides, next: &TerminalColorOverrides) -> usize {
+    let mut cap = 0usize;
+    if previous.foreground != next.foreground {
+        cap += if next.foreground.is_some() { 19 } else { 7 };
+    }
+    if previous.background != next.background {
+        cap += if next.background.is_some() { 19 } else { 7 };
+    }
+    if previous.cursor != next.cursor {
+        cap += if next.cursor.is_some() { 19 } else { 7 };
+    }
+    if next.cursor_visual.is_some() {
+        cap += 5;
+    }
+    for (index, (prev_color, next_color)) in
+        previous.palette.iter().zip(next.palette.iter()).enumerate()
+    {
+        if prev_color == next_color {
+            continue;
+        }
+        let digits = if index >= 100 {
+            3
+        } else if index >= 10 {
+            2
+        } else {
+            1
+        };
+        cap += if next_color.is_some() { 19 + digits } else { 8 + digits };
+    }
+    cap
+}
+
+fn write_color_override_delta(
+    output: &mut Vec<u8>,
+    previous: &TerminalColorOverrides,
+    next: &TerminalColorOverrides,
+) {
+    if previous.foreground != next.foreground {
+        push_dynamic_color(output, b"\x1b]10;rgb:", b"\x1b]110\x1b\\", next.foreground);
+    }
+    if previous.background != next.background {
+        push_dynamic_color(output, b"\x1b]11;rgb:", b"\x1b]111\x1b\\", next.background);
+    }
+    if previous.cursor != next.cursor {
+        push_dynamic_color(output, b"\x1b]12;rgb:", b"\x1b]112\x1b\\", next.cursor);
+    }
+    // Version 1 has no cursor metadata, so absence means unknown/preserve for
+    // live deltas. Every v2 pair is force-applied even when byte-identical:
+    // cursor activity may have switched/reset per-screen storage in between.
+    if let Some(cursor_visual) = next.cursor_visual {
+        let seq: &[u8] = match cursor_visual {
+            (CursorShape::Block | CursorShape::BlockHollow, true) => b"\x1b[1 q",
+            (CursorShape::Block | CursorShape::BlockHollow, false) => b"\x1b[2 q",
+            (CursorShape::Underline, true) => b"\x1b[3 q",
+            (CursorShape::Underline, false) => b"\x1b[4 q",
+            (CursorShape::Bar, true) => b"\x1b[5 q",
+            (CursorShape::Bar, false) => b"\x1b[6 q",
+        };
+        output.extend_from_slice(seq);
+    }
+    for (index, (prev_color, next_color)) in
+        previous.palette.iter().zip(next.palette.iter()).enumerate()
+    {
+        if prev_color == next_color {
+            continue;
+        }
+        match next_color {
+            Some(color) => {
+                output.extend_from_slice(b"\x1b]4;");
+                push_u8_dec(output, index as u8);
+                output.extend_from_slice(b";rgb:");
+                push_rgb_tail(output, *color);
+            }
+            None => {
+                output.extend_from_slice(b"\x1b]104;");
+                push_u8_dec(output, index as u8);
+                output.extend_from_slice(b"\x1b\\");
+            }
+        }
+    }
+}
+
 pub fn terminal_color_override_full_state(next: &TerminalColorOverrides) -> Vec<u8> {
-    let mut output = if next.cursor_visual.is_some() { b"\x1b[0 q".to_vec() } else { Vec::new() };
-    output.extend_from_slice(&terminal_color_override_delta(&Default::default(), next));
+    let default = TerminalColorOverrides::default();
+    let prefix_len = if next.cursor_visual.is_some() { 5 } else { 0 };
+    let mut output = Vec::with_capacity(prefix_len + delta_capacity(&default, next));
+    if next.cursor_visual.is_some() {
+        output.extend_from_slice(b"\x1b[0 q");
+    }
+    write_color_override_delta(&mut output, &default, next);
     output
 }
 
@@ -36,56 +174,7 @@ pub fn terminal_color_override_delta(
     previous: &TerminalColorOverrides,
     next: &TerminalColorOverrides,
 ) -> Vec<u8> {
-    fn dynamic_color(output: &mut Vec<u8>, set_code: u16, reset_code: u16, color: Option<Rgb>) {
-        match color {
-            Some(color) => output.extend_from_slice(
-                format!(
-                    "\x1b]{set_code};rgb:{:02x}/{:02x}/{:02x}\x1b\\",
-                    color.r, color.g, color.b
-                )
-                .as_bytes(),
-            ),
-            None => output.extend_from_slice(format!("\x1b]{reset_code}\x1b\\").as_bytes()),
-        }
-    }
-
-    let mut output = Vec::new();
-    if previous.foreground != next.foreground {
-        dynamic_color(&mut output, 10, 110, next.foreground);
-    }
-    if previous.background != next.background {
-        dynamic_color(&mut output, 11, 111, next.background);
-    }
-    if previous.cursor != next.cursor {
-        dynamic_color(&mut output, 12, 112, next.cursor);
-    }
-    // Version 1 has no cursor metadata, so absence means unknown/preserve for
-    // live deltas. Every v2 pair is force-applied even when byte-identical:
-    // cursor activity may have switched/reset per-screen storage in between.
-    if let Some(cursor_visual) = next.cursor_visual {
-        let value = match cursor_visual {
-            (CursorShape::Block | CursorShape::BlockHollow, true) => 1,
-            (CursorShape::Block | CursorShape::BlockHollow, false) => 2,
-            (CursorShape::Underline, true) => 3,
-            (CursorShape::Underline, false) => 4,
-            (CursorShape::Bar, true) => 5,
-            (CursorShape::Bar, false) => 6,
-        };
-        output.extend_from_slice(format!("\x1b[{value} q").as_bytes());
-    }
-    for (index, (prev_color, next_color)) in
-        previous.palette.iter().zip(next.palette.iter()).enumerate()
-    {
-        if prev_color == next_color {
-            continue;
-        }
-        match next_color {
-            Some(color) => output.extend_from_slice(
-                format!("\x1b]4;{index};rgb:{:02x}/{:02x}/{:02x}\x1b\\", color.r, color.g, color.b)
-                    .as_bytes(),
-            ),
-            None => output.extend_from_slice(format!("\x1b]104;{index}\x1b\\").as_bytes()),
-        }
-    }
+    let mut output = Vec::with_capacity(delta_capacity(previous, next));
+    write_color_override_delta(&mut output, previous, next);
     output
 }

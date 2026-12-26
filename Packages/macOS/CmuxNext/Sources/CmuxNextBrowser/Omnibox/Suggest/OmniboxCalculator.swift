@@ -7,8 +7,24 @@ import Foundation
 public nonisolated struct OmniboxCalculator {
     public init() {}
 
+    /// Rejects non-arithmetic text without allocating `Parser.characters`.
+    private static func couldBeExpression(_ text: String) -> Bool {
+        var hasDigit = false, hasOp = false, hasNonASCII = false
+        for b in text.utf8 {
+            if b >= 0x80 { hasNonASCII = true; continue }
+            if (b &- 0x30) < 10 { hasDigit = true; continue }
+            switch b {
+            case 0x2B, 0x2D, 0x2A, 0x2F, 0x25, 0x5E: hasOp = true
+            case 0x2E, 0x28, 0x29, 0x20, 0x09...0x0D: break
+            default: return false
+            }
+        }
+        return hasDigit && (hasOp || hasNonASCII)
+    }
+
     /// The value of `text`, or nil.
     public static func evaluate(_ text: String) -> Double? {
+        guard couldBeExpression(text) else { return nil }
         var parser = Parser(text)
         guard let value = parser.parse(), value.isFinite else { return nil }
         return value
@@ -31,6 +47,7 @@ public nonisolated struct OmniboxCalculator {
     /// The answer row for `text`, or nil when it is not arithmetic. Enter
     /// on it copies the answer; it never navigates or completes inline.
     public static func row(for text: String) -> BrowserSuggestion? {
+        guard couldBeExpression(text) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf16.count <= 256, let value = evaluate(trimmed) else { return nil }
         let answer = format(value)

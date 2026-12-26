@@ -39,48 +39,110 @@ public nonisolated struct AgentSessionFold: Hashable, Sendable, Codable {
     private mutating func apply(activity stamps: [AgentJournalRecord.Payload.Normalized.ActivityStamp]) {
         for stamp in stamps {
             guard let provider = stamp.adapter, let sessionID = stamp.agentSessionID,
-                  let text = stamp.observedAtMs, let ms = Int64(text),
-                  var session = sessions["\(provider)/\(sessionID)"] else { continue }
-            session.lastActivityAt = max(session.lastActivityAt, Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
-            sessions["\(provider)/\(sessionID)"] = session
+                  let text = stamp.observedAtMs, let ms = Int64(text) else { continue }
+            let key = "\(provider)/\(sessionID)"
+            guard let idx = sessions.index(forKey: key) else { continue }
+            let stampDate = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+            if stampDate > sessions.values[idx].lastActivityAt {
+                sessions.values[idx].lastActivityAt = stampDate
+            }
         }
     }
 
     private mutating func apply(_ record: AgentJournalRecord) {
-        if record.kind.hasPrefix("agent."), let stamps = record.payload?.normalized?.activity {
+        guard record.kind.hasPrefix("agent.") else { return }
+        if let stamps = record.payload?.normalized?.activity {
             apply(activity: stamps)
             return
         }
-        guard record.kind.hasPrefix("agent."),
-              let normalized = record.payload?.normalized,
+        guard let normalized = record.payload?.normalized,
               let sessionID = normalized.agentSessionID ?? normalized.rootAgentSessionID, !sessionID.isEmpty else { return }
         let provider = record.payload?.adapter?.id ?? "agent"
         let time = Self.time(of: record)
         let key = "\(provider)/\(sessionID)"
-        var session = sessions[key] ?? AgentSession(machine: machine, provider: provider, sessionID: sessionID,
-                                                    startedAt: time, lastActivityAt: time)
-        switch record.kind {
+
+        var terminal: String?
+        var tab: String?
+        var workspace: String?
+        for subject in record.subjects {
+            switch subject.kind {
+            case "terminal":
+                if terminal == nil { terminal = subject.id }
+            case "tab":
+                if tab == nil { tab = subject.id }
+            case "workspace":
+                if workspace == nil { workspace = subject.id }
+            default:
+                break
+            }
+        }
+
+        if let idx = sessions.index(forKey: key) {
+            updateSession(&sessions.values[idx], kind: record.kind, time: time, cwd: normalized.cwd,
+                          terminal: terminal, tab: tab, workspace: workspace)
+        } else {
+            var session = AgentSession(machine: machine, provider: provider, sessionID: sessionID,
+                                       startedAt: time, lastActivityAt: time)
+            updateSession(&session, kind: record.kind, time: time, cwd: normalized.cwd,
+                          terminal: terminal, tab: tab, workspace: workspace)
+            sessions[key] = session
+        }
+    }
+
+    @inline(__always)
+    private func updateSession(
+        _ session: inout AgentSession,
+        kind: String,
+        time: Date,
+        cwd: String?,
+        terminal: String?,
+        tab: String?,
+        workspace: String?
+    ) {
+        switch kind {
         case "agent.session.started":
             // A resumed session reuses its id: it runs again.
             if session.endedAt != nil { session.endedAt = nil }
-            session.startedAt = min(session.startedAt, time)
+            if time < session.startedAt { session.startedAt = time }
         case "agent.session.ended":
             session.endedAt = time
         default:
             if let ended = session.endedAt, time > ended { session.endedAt = nil }
         }
-        session.lastActivityAt = max(session.lastActivityAt, time)
-        if let cwd = normalized.cwd, !cwd.isEmpty { session.cwd = cwd }
-        if let terminal = record.subject("terminal") { session.terminal = terminal }
-        if let tab = record.subject("tab") { session.tab = tab }
-        if let workspace = record.subject("workspace") { session.workspace = workspace }
-        sessions[key] = session
+        if time > session.lastActivityAt { session.lastActivityAt = time }
+        if let cwd, !cwd.isEmpty { session.cwd = cwd }
+        if let terminal { session.terminal = terminal }
+        if let tab { session.tab = tab }
+        if let workspace { session.workspace = workspace }
     }
 
     private mutating func trim() {
-        guard sessions.count > capacity else { return }
-        for session in ordered.dropFirst(capacity) {
-            sessions["\(session.provider)/\(session.sessionID)"] = nil
+        let excess = sessions.count - capacity
+        guard excess > 0 else { return }
+        if excess == 1 {
+            var oldestKey: String?
+            var oldestTime: Date = .distantFuture
+            var oldestID: String = ""
+            for (key, session) in sessions {
+                if oldestKey == nil
+                    || session.lastActivityAt < oldestTime
+                    || (session.lastActivityAt == oldestTime && session.sessionID < oldestID) {
+                    oldestKey = key
+                    oldestTime = session.lastActivityAt
+                    oldestID = session.sessionID
+                }
+            }
+            if let oldestKey { sessions.removeValue(forKey: oldestKey) }
+            return
+        }
+        var keys: [(key: String, lastActivityAt: Date, sessionID: String)] = []
+        keys.reserveCapacity(sessions.count)
+        for (key, session) in sessions {
+            keys.append((key, session.lastActivityAt, session.sessionID))
+        }
+        keys.sort { ($0.lastActivityAt, $0.sessionID) > ($1.lastActivityAt, $1.sessionID) }
+        for item in keys.dropFirst(capacity) {
+            sessions.removeValue(forKey: item.key)
         }
     }
 

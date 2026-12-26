@@ -8,6 +8,7 @@ import {
   lazy,
   Suspense,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -18,7 +19,8 @@ import {
 } from "react";
 import { editPatch, type TurnFile } from "../diff";
 import { copyTextResult } from "./clipboard";
-import { Copy } from "./icons";
+import { Check, Copy } from "./icons";
+import { COPIED_MS } from "./copyButtonModel";
 import { ChevronDown } from "../changeIcons";
 import { HEADER_TOGGLE_ATTRIBUTE, HEADER_TOGGLES_ATTRIBUTE, headerToggleClick } from "./headerToggle";
 import { useT } from "../i18n";
@@ -105,6 +107,15 @@ export function EditDiffFrame({
 }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const mounted = useRef(true);
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (copyTimer.current !== undefined) window.clearTimeout(copyTimer.current);
+    };
+  }, []);
   const patches = useMemo(() => file.edits.map((edit) => editPatch(file, edit)), [file]);
   const name = label || file.path.split("/").pop() || file.path;
   const kind = fileBlockKind(file.path);
@@ -211,14 +222,29 @@ export function EditDiffFrame({
               type="button"
               className={`${cornerAction()} cv-edit-diff__copy`}
               aria-label={copyLabel}
+              data-copied={copied || undefined}
               onClick={() =>
                 void copyTextResult(patches.join("")).then(
-                  (accepted) => setCopied(accepted),
-                  () => setCopied(false),
+                  (accepted) => {
+                    if (!mounted.current) return;
+                    if (copyTimer.current !== undefined) window.clearTimeout(copyTimer.current);
+                    setCopied(accepted);
+                    if (accepted) {
+                      copyTimer.current = window.setTimeout(() => {
+                        copyTimer.current = undefined;
+                        if (mounted.current) setCopied(false);
+                      }, COPIED_MS);
+                    }
+                  },
+                  () => {
+                    if (!mounted.current) return;
+                    if (copyTimer.current !== undefined) window.clearTimeout(copyTimer.current);
+                    setCopied(false);
+                  },
                 )
               }
             >
-              <Copy />
+              {copied ? <Check /> : <Copy />}
             </button>
           </Tooltip>
           {actions}

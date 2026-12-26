@@ -27,6 +27,17 @@ pub const LINUX_READ_DENIES: &[&str] = &[
     ".claude/.credentials.json",
 ];
 
+/// Files hidden by the start of their name: everything in that folder whose name starts with
+/// theirs is hidden like them.
+const HIDDEN_BY_NAME_START: [&str; 6] = [
+    ".claude/.credentials.json",
+    ".codex/auth.json",
+    ".docker/config.json",
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+];
+
 mod aliases;
 mod home;
 #[cfg(test)]
