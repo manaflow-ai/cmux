@@ -5,13 +5,28 @@ on:
 permissions:
   contents: read
 jobs:
-  measure:
+  repeat:
     strategy:
       fail-fast: false
       matrix:
-        runner: [blacksmith-2vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404]
+        side: [base, head]
+        runner: [blacksmith-4vcpu-ubuntu-2404, blacksmith-8vcpu-ubuntu-2404]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: python3 cmm-ci.py
+        with:
+          path: t
+          ref: ${{ matrix.side == 'base' && '50e42c7211c2b1063dfd8f3a2e3794a03a65133d' || '1bdc796b342cef2d05ad35e1132cdf172bf06be3' }}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: s
+          sparse-checkout: rep.py
+          sparse-checkout-cone-mode: false
+      - working-directory: t
+        run: |
+          set -euo pipefail
+          scripts/ci/ensure-bun.sh 1.4.4 /tmp/bunbin
+          export PATH=/tmp/bunbin:$PATH
+          (cd cloud-ts && bun install --frozen-lockfile >/dev/null)
+          python3 ../s/rep.py test/agent-makes-room.test.ts "tool servers" 25 "${{ matrix.side }} ${{ matrix.runner }}"
