@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "build": "5187196352901",
+  "notes": "notes/5187196352901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89368,
+      "title": "perf(bench): wave 2 finale scandir, log pre-filtering, and single-pass stats in scripts/bench",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89358,
+      "title": "cloud-ts: a machine on an older agent takes a move to Cloud",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89349,
+      "title": "ci: the Cloud self-test's unit tests run in the land gates",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89340,
+      "title": "perf(swift): accelerate CmuxNextHistory query, command eligibility, PR scan, and agent fold (wave 15b)",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89335,
+      "title": "cloud-ts: a connection that breaks off no longer ends the person's running program",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89344,
+      "title": "ghostty-vt-sys: a broken zig cache is dropped whole and built again",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89359,
+      "title": "perf(bench): eliminate hot-path syscall, regex, walk, and HTTP overhead in scripts/bench wave 1",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88338,
+      "title": "Ghostty fetch list check: check the helper build without its prefetch of everything",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88803,
+      "title": "DemandTimerCancelWakeupTests: count the wakeups of a process of its own",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89328,
+      "title": "agent-preflight: judge only the PR's own commits when an old branch merges the base in",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89267,
+      "title": "PR autofix runs the live CI scripts, not the base's old copy",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89325,
+      "title": "ci: the pull request runs the cargo step inputs test",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89338,
+      "title": "Prod log reader: the finished-install line can be asked for",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88658,
+      "title": "fix(next): another channel's Classic import never brings back a removed setting",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88658/hv-d81df558057e-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89311,
+      "title": "cloud-ts: a message no machine has confirmed is kept past a restart of the control plane",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88874,
+      "title": "test(updater): the quit test waits for the pre-warm to start before it quits",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89337,
+      "title": "perf(webviews): SIMD prefix/suffix trim, zero-slice Myers, and sparse hunk emission for diff engines (Wave 15A)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89234,
+      "title": "fix(launch): cmux opens when macOS's login item service hangs",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89321,
+      "title": "prod log reader: awake time per packet wake, and pauses nobody heard",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89307,
+      "title": "perf(swift): evict 105 non-App tests (13.9k LOC) from CmuxNextAppTests into 22 module/integration test targets (wave 6)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89319,
+      "title": "Prod log reader: the cause of a refused Cloud v2 create",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89317,
+      "title": "ci: two cargo steps list the memory cap they build under",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88881,
+      "title": "TabStripNarrowPaneTests: the window before the split fits its tabs at today's minimum width",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89322,
+      "title": "Cloud journey: a paused machine is asleep in the machine list, a deleted one leaves it",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89297,
+      "title": "acpmux: the sandbox hides files by the start of their name",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89139,
+      "title": "perf(cmux-window-rules): zero-alloc URL/page match & approval scanner, O(N) closed dedup & tab normalization",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
