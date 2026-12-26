@@ -14,7 +14,7 @@
 use serde_json::Value;
 
 use crate::CompatError;
-use crate::trie::Node;
+use crate::trie::{Node, SeenMask};
 
 pub(crate) fn rewrite(root: &Node, input: &[u8], out: &mut Vec<u8>) -> Result<(), CompatError> {
     let mut editor = Editor { input, pos: 0, out };
@@ -26,7 +26,9 @@ pub(crate) fn rewrite(root: &Node, input: &[u8], out: &mut Vec<u8>) -> Result<()
         return Err(CompatError::Malformed(editor.pos));
     }
     // Keep framing whitespace (a trailing newline) as it was.
-    editor.out.extend_from_slice(&input[tail..]);
+    if let Some(slice) = input.get(tail..) {
+        editor.out.extend_from_slice(slice);
+    }
     Ok(())
 }
 
@@ -36,26 +38,40 @@ struct Editor<'a, 'o> {
     out: &'o mut Vec<u8>,
 }
 
-/// Byte classes for the structural scan.
-const PLAIN: u8 = 0;
-const QUOTE: u8 = 1;
-const OPEN: u8 = 2;
-const CLOSE: u8 = 3;
+const SWAR_ONES: u64 = 0x0101_0101_0101_0101;
+const SWAR_HIGHS: u64 = 0x8080_8080_8080_8080;
+const SWAR_QUOTES: u64 = (b'"' as u64) * SWAR_ONES;
+const SWAR_SLASHES: u64 = (b'\\' as u64) * SWAR_ONES;
+const SWAR_OPENS: u64 = (b'{' as u64) * SWAR_ONES;
+const SWAR_CLOSES: u64 = (b'}' as u64) * SWAR_ONES;
 
-static CLASS: [u8; 256] = {
-    let mut table = [PLAIN; 256];
-    table[b'"' as usize] = QUOTE;
-    table[b'{' as usize] = OPEN;
-    table[b'[' as usize] = OPEN;
-    table[b'}' as usize] = CLOSE;
-    table[b']' as usize] = CLOSE;
-    table
-};
+/// Matches `"` or `\` across 8 bytes at once.
+#[inline]
+fn swar_quote_or_slash(word: u64) -> u64 {
+    let q = word ^ SWAR_QUOTES;
+    let s = word ^ SWAR_SLASHES;
+    (q.wrapping_sub(SWAR_ONES) & !q & SWAR_HIGHS) | (s.wrapping_sub(SWAR_ONES) & !s & SWAR_HIGHS)
+}
+
+/// Matches `"`, `{`, `[`, `}`, or `]` across 8 bytes at once (`|` 0x20 maps `[`->`{` and `]`->`}`).
+#[inline]
+fn swar_structural(word: u64) -> u64 {
+    let q = word ^ SWAR_QUOTES;
+    let folded = word | (0x20 * SWAR_ONES);
+    let o = folded ^ SWAR_OPENS;
+    let c = folded ^ SWAR_CLOSES;
+    (q.wrapping_sub(SWAR_ONES) & !q & SWAR_HIGHS)
+        | (o.wrapping_sub(SWAR_ONES) & !o & SWAR_HIGHS)
+        | (c.wrapping_sub(SWAR_ONES) & !c & SWAR_HIGHS)
+}
 
 impl Editor<'_, '_> {
     #[inline]
     fn ws(&mut self) {
-        while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.input.get(self.pos) {
+        while let Some(&b) = self.input.get(self.pos) {
+            if b > b' ' || !matches!(b, b' ' | b'\n' | b'\r' | b'\t') {
+                break;
+            }
             self.pos += 1;
         }
     }
@@ -65,6 +81,7 @@ impl Editor<'_, '_> {
         self.input.get(self.pos).copied().ok_or(CompatError::Malformed(self.pos))
     }
 
+    #[inline]
     fn expect_byte(&mut self, byte: u8) -> Result<(), CompatError> {
         if self.peek()? != byte {
             return Err(CompatError::Malformed(self.pos));
@@ -73,16 +90,68 @@ impl Editor<'_, '_> {
         Ok(())
     }
 
-    /// End (exclusive) of the string starting at `start` (on its quote).
+    /// End (exclusive) of the string starting at `start` (on its quote), using 8-byte SWAR.
     #[inline]
     fn string_end(&self, start: usize) -> Result<usize, CompatError> {
         let bytes = self.input;
         let mut i = start + 1;
         loop {
+            while let Some(chunk) = bytes.get(i..i + 8)
+                && let Ok(arr) = <[u8; 8]>::try_from(chunk)
+            {
+                let hits = swar_quote_or_slash(u64::from_le_bytes(arr));
+                if hits == 0 {
+                    i += 8;
+                } else {
+                    i += (hits.trailing_zeros() / 8) as usize;
+                    break;
+                }
+            }
             match bytes.get(i) {
                 Some(b'"') => return Ok(i + 1),
                 Some(b'\\') => i += 2,
                 Some(_) => i += 1,
+                None => return Err(CompatError::Malformed(start)),
+            }
+        }
+    }
+
+    /// End (exclusive) of a JSON key string starting at `start`, plus `(saw_escape, is_ascii)`.
+    #[inline]
+    fn scan_key_string(&self, start: usize) -> Result<(usize, bool, bool), CompatError> {
+        let bytes = self.input;
+        let mut i = start + 1;
+        let mut saw_escape = false;
+        let mut non_ascii: u64 = 0;
+        loop {
+            while let Some(chunk) = bytes.get(i..i + 8)
+                && let Ok(arr) = <[u8; 8]>::try_from(chunk)
+            {
+                let word = u64::from_le_bytes(arr);
+                let hits = swar_quote_or_slash(word);
+                if hits == 0 {
+                    non_ascii |= word & SWAR_HIGHS;
+                    i += 8;
+                } else {
+                    let offset = (hits.trailing_zeros() / 8) as usize;
+                    if offset > 0 {
+                        let mask = (1u64 << (offset * 8)) - 1;
+                        non_ascii |= word & mask & SWAR_HIGHS;
+                    }
+                    i += offset;
+                    break;
+                }
+            }
+            match bytes.get(i) {
+                Some(b'"') => return Ok((i + 1, saw_escape, non_ascii == 0)),
+                Some(b'\\') => {
+                    saw_escape = true;
+                    i += 2;
+                }
+                Some(&byte) => {
+                    non_ascii |= u64::from(byte & 0x80);
+                    i += 1;
+                }
                 None => return Err(CompatError::Malformed(start)),
             }
         }
@@ -95,23 +164,35 @@ impl Editor<'_, '_> {
         match self.peek()? {
             b'"' => self.string_end(start),
             b'{' | b'[' => {
-                let mut depth = 0usize;
-                let mut i = start;
+                let mut depth = 1usize;
+                let mut i = start + 1;
                 while i < bytes.len() {
-                    match CLASS[bytes[i] as usize] {
-                        PLAIN => i += 1,
-                        QUOTE => i = self.string_end(i)?,
-                        OPEN => {
+                    while let Some(chunk) = bytes.get(i..i + 8)
+                        && let Ok(arr) = <[u8; 8]>::try_from(chunk)
+                    {
+                        let hits = swar_structural(u64::from_le_bytes(arr));
+                        if hits == 0 {
+                            i += 8;
+                        } else {
+                            i += (hits.trailing_zeros() / 8) as usize;
+                            break;
+                        }
+                    }
+                    match bytes.get(i) {
+                        Some(b'"') => i = self.string_end(i)?,
+                        Some(b'{' | b'[') => {
                             depth += 1;
                             i += 1;
                         }
-                        _ => {
+                        Some(b'}' | b']') => {
                             depth -= 1;
                             i += 1;
                             if depth == 0 {
                                 return Ok(i);
                             }
                         }
+                        Some(_) => i += 1,
+                        None => break,
                     }
                 }
                 Err(CompatError::Malformed(start))
@@ -132,13 +213,17 @@ impl Editor<'_, '_> {
         }
     }
 
+    #[inline]
     fn copy_value(&mut self) -> Result<(), CompatError> {
         let end = self.value_end()?;
-        self.out.extend_from_slice(&self.input[self.pos..end]);
+        if let Some(slice) = self.input.get(self.pos..end) {
+            self.out.extend_from_slice(slice);
+        }
         self.pos = end;
         Ok(())
     }
 
+    #[inline]
     fn skip_value(&mut self) -> Result<(), CompatError> {
         self.pos = self.value_end()?;
         Ok(())
@@ -160,8 +245,9 @@ impl Editor<'_, '_> {
 
     fn materialize(&mut self, node: &Node) -> Result<(), CompatError> {
         let end = self.value_end()?;
-        let mut value: Value = serde_json::from_slice(&self.input[self.pos..end])
-            .map_err(|_| CompatError::Malformed(self.pos))?;
+        let slice = self.input.get(self.pos..end).ok_or(CompatError::Malformed(self.pos))?;
+        let mut value: Value =
+            serde_json::from_slice(slice).map_err(|_| CompatError::Malformed(self.pos))?;
         node.apply_value(&mut value);
         serde_json::to_writer(&mut *self.out, &value)
             .map_err(|_| CompatError::Malformed(self.pos))?;
@@ -202,7 +288,8 @@ impl Editor<'_, '_> {
         self.pos += 1;
         self.out.push(b'{');
         let mut first = true;
-        let mut seen = if node.has_defaults { vec![false; node.members.len()] } else { Vec::new() };
+        let mut seen =
+            if node.has_defaults { SeenMask::new(node.members.len()) } else { SeenMask::Small(0) };
         self.ws();
         if self.peek()? == b'}' {
             self.pos += 1;
@@ -213,47 +300,77 @@ impl Editor<'_, '_> {
                     return Err(CompatError::Malformed(self.pos));
                 }
                 let key_start = self.pos;
-                let key_end = self.string_end(key_start)?;
-                let raw_key = &self.input[key_start..key_end];
+                let (key_end, saw_escape, is_ascii) = self.scan_key_string(key_start)?;
+                let raw_key =
+                    self.input.get(key_start..key_end).ok_or(CompatError::Malformed(key_start))?;
                 self.pos = key_end;
                 self.ws();
                 self.expect_byte(b':')?;
                 self.ws();
-                let inner = &raw_key[1..raw_key.len() - 1];
-                let decoded;
-                let key: &str = if inner.contains(&b'\\') {
-                    decoded = serde_json::from_slice::<String>(raw_key)
-                        .map_err(|_| CompatError::Malformed(key_start))?;
-                    &decoded
+                let val_start = self.pos;
+                let inner = raw_key
+                    .get(1..raw_key.len().saturating_sub(1))
+                    .ok_or(CompatError::Malformed(key_start))?;
+                let (matched, dropped) = if !saw_escape && is_ascii {
+                    let matched = node.lookup_bytes(inner);
+                    let dropped = if matched.is_none() && !node.dropped.is_empty() {
+                        std::str::from_utf8(inner).ok().is_some_and(|k| node.drops(k))
+                    } else {
+                        false
+                    };
+                    (matched, dropped)
                 } else {
-                    std::str::from_utf8(inner).map_err(|_| CompatError::Malformed(key_start))?
+                    let decoded;
+                    let key: &str = if saw_escape {
+                        decoded = serde_json::from_slice::<String>(raw_key)
+                            .map_err(|_| CompatError::Malformed(key_start))?;
+                        &decoded
+                    } else {
+                        std::str::from_utf8(inner).map_err(|_| CompatError::Malformed(key_start))?
+                    };
+                    let matched = node.lookup(key);
+                    let dropped = matched.is_none() && node.drops(key);
+                    (matched, dropped)
                 };
-                match node.lookup(key) {
+                match matched {
                     Some(index) => {
-                        let member = &node.members[index];
-                        if let Some(flag) = seen.get_mut(index) {
-                            *flag = true;
+                        if node.has_defaults {
+                            seen.set(index);
                         }
-                        if member.output.is_some() {
-                            if !first {
-                                self.out.push(b',');
+                        if let Some(member) = node.members.get(index) {
+                            if member.output.is_some() {
+                                if !first {
+                                    self.out.push(b',');
+                                }
+                                first = false;
+                                self.out.extend_from_slice(&member.output_json);
+                                self.value(Some(&member.node))?;
+                            } else {
+                                self.skip_value()?;
                             }
-                            first = false;
-                            self.out.extend_from_slice(&member.output_json);
-                            self.value(Some(&member.node))?;
-                        } else {
-                            self.skip_value()?;
                         }
                     }
-                    None if node.drops(key) => self.skip_value()?,
+                    None if dropped => self.skip_value()?,
                     None => {
                         if !first {
                             self.out.push(b',');
                         }
                         first = false;
-                        self.out.extend_from_slice(raw_key);
-                        self.out.push(b':');
-                        self.value(node.wild.as_deref())?;
+                        // In compact JSON without a wildcard sub-trie, copy `"key":<value>` in one slice.
+                        if node.wild.is_none()
+                            && val_start == key_end + 1
+                            && self.input.get(key_end) == Some(&b':')
+                        {
+                            let end = self.value_end()?;
+                            if let Some(slice) = self.input.get(key_start..end) {
+                                self.out.extend_from_slice(slice);
+                            }
+                            self.pos = end;
+                        } else {
+                            self.out.extend_from_slice(raw_key);
+                            self.out.push(b':');
+                            self.value(node.wild.as_deref())?;
+                        }
                     }
                 }
                 self.ws();
@@ -269,10 +386,16 @@ impl Editor<'_, '_> {
         }
         if node.has_defaults {
             for (index, member) in node.members.iter().enumerate() {
-                if seen[index] || member.output.is_none() {
+                if seen.get(index) || member.output.is_none() {
                     continue;
                 }
-                if let Some(default) = &member.default {
+                if !member.default_entry_json.is_empty() {
+                    if !first {
+                        self.out.push(b',');
+                    }
+                    first = false;
+                    self.out.extend_from_slice(&member.default_entry_json);
+                } else if let Some(default) = &member.default {
                     if !first {
                         self.out.push(b',');
                     }

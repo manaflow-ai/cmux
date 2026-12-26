@@ -49,11 +49,20 @@ pub(crate) struct Member {
     pub(crate) default: Option<Value>,
     /// Set by `finish`: `"output":` as JSON bytes.
     pub(crate) output_json: Vec<u8>,
+    /// Set by `finish`: `"output":<default>` as JSON bytes when `default` and `output` are both set.
+    pub(crate) default_entry_json: Vec<u8>,
 }
 
 impl Member {
     fn new(input: Option<String>, output: Option<String>, node: Node) -> Self {
-        Self { input, output, node, default: None, output_json: Vec::new() }
+        Self {
+            input,
+            output,
+            node,
+            default: None,
+            output_json: Vec::new(),
+            default_entry_json: Vec::new(),
+        }
     }
 }
 
@@ -190,10 +199,11 @@ impl Node {
     /// untouched input key of that name is deleted.
     fn drop_output(&mut self, key: String) {
         if let Some(index) = self.by_output.remove(&key) {
-            let member = &mut self.members[index];
-            member.output = None;
-            member.default = None;
-            member.node = Node::default();
+            if let Some(member) = self.members.get_mut(index) {
+                member.output = None;
+                member.default = None;
+                member.node = Node::default();
+            }
         } else if !self.touched(&key) {
             self.dropped.insert(key);
         }
@@ -234,8 +244,17 @@ impl Node {
         }
         for member in &mut self.members {
             if let Some(output) = &member.output {
-                member.output_json = Value::String(output.clone()).to_string().into_bytes();
-                member.output_json.push(b':');
+                let mut buf = Vec::with_capacity(output.len() + 3);
+                let _ = serde_json::to_writer(&mut buf, output);
+                buf.push(b':');
+                member.output_json = buf;
+                if let Some(default) = &member.default {
+                    let mut entry = Vec::with_capacity(member.output_json.len() + 16);
+                    entry.extend_from_slice(&member.output_json);
+                    if serde_json::to_writer(&mut entry, default).is_ok() {
+                        member.default_entry_json = entry;
+                    }
+                }
             }
         }
         self.has_defaults = self.members.iter().any(|m| m.default.is_some() && m.output.is_some());
@@ -256,6 +275,16 @@ impl Node {
         }
     }
 
+    /// Byte-slice lookup for ASCII unescaped keys on small nodes without `str::from_utf8`.
+    #[inline]
+    pub(crate) fn lookup_bytes(&self, key: &[u8]) -> Option<usize> {
+        if self.members.len() <= LINEAR_LOOKUP_MAX {
+            self.members.iter().position(|m| m.input.as_deref().map(str::as_bytes) == Some(key))
+        } else {
+            std::str::from_utf8(key).ok().and_then(|s| self.by_input.get(s).copied())
+        }
+    }
+
     /// Applies this node to a parsed value (used for materialized subtrees).
     pub(crate) fn apply_value(&self, value: &mut Value) {
         match value {
@@ -263,13 +292,14 @@ impl Node {
                 if !self.members.is_empty() || self.wild.is_some() || !self.dropped.is_empty() =>
             {
                 let old = std::mem::take(map);
-                let mut seen = vec![false; self.members.len()];
+                let mut seen = SeenMask::new(self.members.len());
                 for (key, mut inner) in old {
                     match self.lookup(&key) {
                         Some(index) => {
-                            seen[index] = true;
-                            let member = &self.members[index];
-                            if let Some(output) = &member.output {
+                            seen.set(index);
+                            if let Some(member) = self.members.get(index)
+                                && let Some(output) = &member.output
+                            {
                                 member.node.apply_value(&mut inner);
                                 map.insert(output.clone(), inner);
                             }
@@ -283,8 +313,8 @@ impl Node {
                         }
                     }
                 }
-                for (member, seen) in self.members.iter().zip(seen) {
-                    if !seen
+                for (index, member) in self.members.iter().enumerate() {
+                    if !seen.get(index)
                         && let (Some(output), Some(default)) = (&member.output, &member.default)
                     {
                         map.insert(output.clone(), default.clone());
@@ -311,3 +341,43 @@ impl Node {
 }
 
 const LINEAR_LOOKUP_MAX: usize = 8;
+
+/// Compact seen-member bitset: inline `u64` for up to 64 members (zero heap allocation),
+/// spilling to `Vec<u64>` only on wider trie nodes.
+pub(crate) enum SeenMask {
+    Small(u64),
+    Large(Vec<u64>),
+}
+
+impl SeenMask {
+    #[inline]
+    pub(crate) fn new(len: usize) -> Self {
+        if len <= 64 { Self::Small(0) } else { Self::Large(vec![0; len.div_ceil(64)]) }
+    }
+
+    #[inline]
+    pub(crate) fn set(&mut self, index: usize) {
+        match self {
+            Self::Small(bits) => {
+                if index < 64 {
+                    *bits |= 1u64 << index;
+                }
+            }
+            Self::Large(words) => {
+                if let Some(word) = words.get_mut(index / 64) {
+                    *word |= 1u64 << (index % 64);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, index: usize) -> bool {
+        match self {
+            Self::Small(bits) => index < 64 && (*bits & (1u64 << index)) != 0,
+            Self::Large(words) => {
+                words.get(index / 64).is_some_and(|w| (*w & (1u64 << (index % 64))) != 0)
+            }
+        }
+    }
+}
