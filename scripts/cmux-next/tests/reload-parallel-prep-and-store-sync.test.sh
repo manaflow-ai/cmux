@@ -50,10 +50,18 @@ make_helper_stub() {
   cat > "$script" <<SH
 #!/usr/bin/env bash
 set -euo pipefail
-marker="\$TMP_OUT/$name.built"
+cached="\$TMP_OUT/$name-bin"
+output=""
+if [[ "\${*: -2:1}" == --output ]]; then output="\${*: -1}"; fi
+deliver() {
+  [[ -n "\$output" ]] || { echo "\$cached"; return; }
+  mkdir -p "\$(dirname "\$output")"
+  cp "\$cached" "\$output"
+  echo "\$output"
+}
 if [[ "\${1:-}" == --cached-only && "\${2:-}" == --print-path ]]; then
-  [[ -f "\$marker" ]] || exit 1
-  echo "\$TMP_OUT/$name-bin"
+  [[ -f "\$cached" ]] || exit 1
+  deliver
   exit 0
 fi
 if [[ "\${1:-}" == --check-build-allowed ]]; then
@@ -74,7 +82,8 @@ if [[ -n "\${BARRIER_DIR:-}" ]]; then
   done
 fi
 echo "built $name"
-: > "\$marker"
+echo "$name" > "\$cached"
+deliver
 SH
   chmod +x "$script"
 }
@@ -108,16 +117,34 @@ mkdir -p "$TMP/b4" "$TMP/prep-tmp1"
 out1="$(cd "$repo" && env TMPDIR="$TMP/prep-tmp1" TMP_OUT="$TMP/out" BARRIER_DIR="$TMP/b4" \
   BUILD_CONFIGURATION=Debug NATIVE_ARCH=0 RELOAD_HELPER_ARCHS="arm64" \
   "$prep_snippet" 2>&1)" || fail "4-way parallel prep failed" "$out1"
-grep -Fx "ENV:$TMP/out/chief-bin|1|$TMP/out/mobile-bin|1|$TMP/out/screen-bin|1" < <(printf '%s\n' "$out1") >/dev/null \
+own="$(cd "$repo" && pwd)/.build/reload-helpers/untagged"
+chief="$own/build-optchat-chief" mobile="$own/build-mobile-host" screen="$own/build-screen-sharing-helper"
+grep -Fx "ENV:$chief|1|$mobile|1|$screen|1" < <(printf '%s\n' "$out1") >/dev/null \
   || fail "exported helper env vars mismatch" "$out1"
-grep -q "==> cmux-next: bundling optchat-chief from $TMP/out/chief-bin" < <(printf '%s\n' "$out1") || fail "missing chief log" "$out1"
-grep -q "==> cmux-next: bundling cmux-mobile-host from $TMP/out/mobile-bin" < <(printf '%s\n' "$out1") || fail "missing mobile log" "$out1"
-grep -q "==> cmux-next: bundling the Screen Sharing helper from $TMP/out/screen-bin" < <(printf '%s\n' "$out1") || fail "missing screen log" "$out1"
+grep -q "==> cmux-next: bundling optchat-chief from $chief" < <(printf '%s\n' "$out1") || fail "missing chief log" "$out1"
+grep -q "==> cmux-next: bundling cmux-mobile-host from $mobile" < <(printf '%s\n' "$out1") || fail "missing mobile log" "$out1"
+grep -q "==> cmux-next: bundling the Screen Sharing helper from $screen" < <(printf '%s\n' "$out1") || fail "missing screen log" "$out1"
 grep -q "==> cmux-next: web bundles" < <(printf '%s\n' "$out1") || fail "missing web log" "$out1"
 [[ -z "$(ls -A "$TMP/prep-tmp1")" ]] || fail "reload prep leaked temp dir" "$(ls -la "$TMP/prep-tmp1")"
 
-# 1b. Failure in one parallel task fails closed, prints logs, and cleans up temp dir.
-rm -f "$TMP/out"/*.built
+# 1b. A cached helper is reused, and the build's copy outlives the shared cache: a disk cleanup
+#     that empties the cache while xcodebuild runs does not take a helper from it.
+rm -rf "$repo/.build"
+mkdir -p "$TMP/prep-tmp3"
+out3="$(cd "$repo" && env TMPDIR="$TMP/prep-tmp3" TMP_OUT="$TMP/out" \
+  BUILD_CONFIGURATION=Debug NATIVE_ARCH=0 RELOAD_HELPER_ARCHS="arm64" \
+  "$prep_snippet" 2>&1)" || fail "prep from the cache failed" "$out3"
+! grep -q "^built \(chief\|mobile\|screen\)" < <(printf '%s\n' "$out3") || fail "a cached helper was built again" "$out3"
+rm -f "$TMP/out"/*-bin
+IFS='|' read -r got_chief _ got_mobile _ got_screen _ < <(printf '%s\n' "$out3" | sed -n 's/^ENV://p')
+[[ "$(cat "$got_chief")" == chief && "$(cat "$got_mobile")" == mobile && "$(cat "$got_screen")" == screen ]] \
+  || fail "a helper went with the shared cache" "$out3"
+
+# reload_finalize, which every end of the build runs, removes the copies.
+finalize="$(sed -n '/^reload_finalize() {/,/^}/p' "$ROOT/scripts/reload.sh")"
+grep -Fq 'rm -rf "${reload_helper_copies:?}"' <<<"$finalize" || fail "reload_finalize keeps the helper copies"
+
+# 1c. Failure in one parallel task fails closed, prints logs, and cleans up temp dir.
 mkdir -p "$TMP/prep-tmp2"
 set +e
 out2="$(cd "$repo" && env TMPDIR="$TMP/prep-tmp2" TMP_OUT="$TMP/out" FAIL_TASK=mobile \
