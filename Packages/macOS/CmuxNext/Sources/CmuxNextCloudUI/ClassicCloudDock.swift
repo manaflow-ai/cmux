@@ -63,7 +63,7 @@ package final class ClassicCloudDock {
             defer { opening = nil }
             _ = await work?.value
             await ObservationDeadline(owner: "classic-cloud.dock").until({
-                host.frame() == nil || workspace != nil && (panes.isEmpty || panes.contains(where: host.isMounted))
+                self.host.frame() == nil || self.workspace != nil && (self.panes.isEmpty || self.panes.contains(where: self.host.isMounted))
             }, limit: .seconds(10))
             if host.frame() != nil { await showTab() }
         }

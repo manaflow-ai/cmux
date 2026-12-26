@@ -149,7 +149,7 @@ public struct ClassicCloudController {
                 let card = ClassicCloudNetworkCard(title: ClassicCloudStrings.network, policy: policy, catalog: catalog, openPage: host.openURL)
                 return await card.ask(over: window) ? card.policy : nil
             },
-            openPage: host.openURL, upgrade: { Self.plans.map(host.openURL) }))
+            openPage: { host.openURL($0) }, upgrade: { openPlans() }))
         guard await sheet.ask(over: window) else { return nil }
         if !sheet.form.isFork { UserDefaults.standard.set(sheet.form.keepsAgentsUpdated, forKey: Self.keepsAgentsUpdatedKey) }
         return sheet.form.request
@@ -161,7 +161,7 @@ public struct ClassicCloudController {
         guard let window = host.window(), let vms = inventory.vms, let team = inventory.activeTeam else { return }
         let card = ClassicCloudInviteCard(team: team.name, actions: .init(
             seats: { await inventory.teamSeats() }, send: { try await vms.invite($0, team: team.id, asAdmin: $1) }, link: { try await vms.inviteLink(team: team.id) },
-            copy: copy, errorText: host.errorText, manage: host.manageTeam))
+            copy: { copy($0) }, errorText: { host.errorText($0) }, manage: { host.manageTeam() }))
         _ = await card.ask(over: window)
     }
 
