@@ -172,11 +172,8 @@ async fn make(
         let outside_git = !named || (source.ssh().is_none() && !in_git(cwd).await);
         let copies = cwd != home && outside_git && !(staging && named);
         // The chat can move to a folder that is there already; its files stay here.
-        let forbidden = if copies && named {
-            crate::hub::managed_transfer::check_copy().err()
-        } else {
-            None
-        };
+        let forbidden =
+            if copies && named { crate::hub::managed_transfer::check_copy().err() } else { None };
         if let Some(why) = &forbidden {
             eprintln!("move: {why}");
         }
