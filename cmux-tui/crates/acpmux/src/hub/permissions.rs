@@ -746,10 +746,12 @@ impl Hub {
             let denied = policy == PermissionPolicy::DenyAll
                 || rule == Some(super::rules::RuleDecision::Deny)
                 || review_refuses;
-            // The chat allowance never answers in a Web turn, nor what an `ask` rule sends to the person.
+            // The chat allowance never answers in a Web turn, nor what an `ask` rule or the agent's
+            // own reviewer sends to the person.
             let chat_option = if state.chat_allowed
                 && !denied
                 && rule != Some(super::rules::RuleDecision::Ask)
+                && !asks_person(&request)
                 && self.turn_as_local(session)
                 && super::permission_groups::eligible(&request)
             {

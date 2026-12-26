@@ -588,12 +588,19 @@ impl Hub {
         params: &Value,
     ) {
         if self.refuse_wider_mode(session, m, params).await.is_ok() {
-            // Ollama's Ask promises a question before every action, which an approve-all left by an
-            // earlier pick of Auto or Full access would answer.
-            let meta = session.meta();
-            if crate::web_modes::family_of(&meta) == "ollama"
+            // Ollama's Ask promises a question before every action, which a policy that approves
+            // some (an approve-all left by an earlier pick of Auto or Full access, approve-reads,
+            // the default of a chat with none of its own) would answer.
+            let default = self.config.read().await.permission_policy;
+            let approves = matches!(
+                Self::stored_policy_for(session, default),
+                PermissionPolicy::ApproveAll
+                    | PermissionPolicy::ApproveEdits
+                    | PermissionPolicy::ApproveReads
+            );
+            if crate::web_modes::family_of(&session.meta()) == "ollama"
                 && picked_mode(m, params) == Some("ask")
-                && meta.permission_policy.as_deref() == Some("approve-all")
+                && approves
             {
                 self.set_policy(session, PermissionPolicy::Ask).await;
             }

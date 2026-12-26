@@ -33,9 +33,18 @@ async fn what_the_reviewer_leaves_to_the_person_no_policy_answers() {
     let ask = |left: bool| {
         let epoch = session.permission_epoch.load(Ordering::SeqCst);
         let (hub, session, request) = (hub.clone(), session.clone(), request(left));
-        tokio::spawn(async move { hub.handle_permission(&session, request, epoch, None).await })
+        tokio::spawn(async move {
+            hub.handle_permission(&session, request, epoch, Some("turn-1".into())).await
+        })
     };
+    // The chat allowance answers only while a turn runs.
+    *session.turn.lock().unwrap() =
+        Some(TurnInfo { turn_id: "turn-1".into(), ..TurnInfo::default() });
     assert_eq!(ask(false).await.unwrap()["outcome"]["optionId"], "allow", "the policy answers");
+    // Nor does an earlier "allow for this chat", which answers the rest.
+    hub.set_policy(&session, PermissionPolicy::Ask).await;
+    session.permissions.lock().unwrap().chat_allowed = true;
+    assert_eq!(ask(false).await.unwrap()["outcome"]["optionId"], "allow", "the allowance answers");
     let left = ask(true);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while session.pending_permissions().is_empty() {
@@ -47,8 +56,17 @@ async fn what_the_reviewer_leaves_to_the_person_no_policy_answers() {
     .expect("the question waits for the person");
     left.abort();
 
-    // Picking Ask takes back the approve-all an earlier pick left.
+    // Picking Ask takes back every policy that would answer for the person, and no narrower one.
     let params = json!({"modeId": "ask"});
-    hub.person_widens_policy_for(&session, method::SESSION_SET_MODE, &params).await;
-    assert_eq!(session.meta().permission_policy.as_deref(), Some("ask"));
+    for (held, then) in [
+        ("approve-all", "ask"),
+        ("approve-edits", "ask"),
+        ("approve-reads", "ask"),
+        ("ask", "ask"),
+        ("deny-all", "deny-all"),
+    ] {
+        hub.set_policy(&session, held.parse().unwrap()).await;
+        hub.person_widens_policy_for(&session, method::SESSION_SET_MODE, &params).await;
+        assert_eq!(session.meta().permission_policy.as_deref(), Some(then), "{held}");
+    }
 }
