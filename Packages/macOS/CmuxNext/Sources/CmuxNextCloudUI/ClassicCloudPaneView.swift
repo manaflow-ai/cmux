@@ -160,11 +160,11 @@ public final class ClassicCloudPaneView: NSView {
         machine.details = session.details
         guard state == .connected else { return machine }
         let inspection = session.inspection
-        // The machine's own desktop is there to open even before it serves.
+        // The machine's own desktop is there to open before its helper has answered.
         let displays = session.details.isDesktop ? Set(inspection.displays + [1]).sorted() : inspection.displays
         machine.tabs = .init(open: tab, ports: inspection.ports, portsPhase: inspection.portsPhase, terminals: machine.workspaces.flatMap { workspace in
             workspace.tabs.filter { !$0.isBrowser }.map { .init(id: $0.id, name: $0.name, workspace: workspace.name) }
-        }, displays: displays, isStartingDisplay: inspection.isStartingDisplay, gauges: tab == .resources ? ClassicCloudController.gauges(inspection.stats, size: session.details.size) : [], gaugesPhase: inspection.statsPhase)
+        }, displays: displays, displaysPhase: inspection.displaysPhase, canStartDisplay: session.details.isDesktop, isStartingDisplay: inspection.isStartingDisplay, gauges: tab == .resources ? ClassicCloudController.gauges(inspection.stats, size: session.details.size) : [], gaugesPhase: inspection.statsPhase)
         return machine
     }
 
@@ -306,7 +306,8 @@ public final class ClassicCloudPaneView: NSView {
     private func read(_ tab: ClassicCloudDetailsView.Tab, of id: String) {
         guard let inspection = controller.inventory.sessions[key: id]?.inspection else { return }
         switch tab {
-        case .ports, .displays: run { await inspection.readPorts() }
+        case .ports: run { await inspection.readPorts() }
+        case .displays: run { await inspection.readDisplays() }
         case .resources: run { await inspection.readStats() }
         case .terminals: break
         }

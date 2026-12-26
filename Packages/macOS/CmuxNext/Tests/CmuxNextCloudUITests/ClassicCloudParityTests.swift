@@ -112,18 +112,6 @@ import Testing
         #expect(ClassicCloudMachineInspection.ports(in: table) == [3000, 4000, 5000])
     }
 
-    @Test func displaysAreReadFromTheirPagesPorts() {
-        let table = """
-        LISTEN 0 100 [::]:6901 [::]:*
-        LISTEN 0 100 *:6903 *:*
-        LISTEN 0 100 127.0.0.1:5901 0.0.0.0:*
-        LISTEN 0 100 0.0.0.0:3000 0.0.0.0:*
-        """
-        #expect(ClassicCloudMachineInspection.displays(in: table) == [1, 3])
-        #expect(ClassicCloudMachineInspection.ports(in: table) == [3000])
-        #expect(ClassicCloudMachineInspection.port(ofDisplay: 3) == 6903)
-    }
-
     @Test func pinnedMachinesComeFirstAndMovesStayAmongTheirKind() {
         var order = ClassicCloudMachineOrder()
         #expect(order.sorted(["a", "b", "c"]) == ["a", "b", "c"])

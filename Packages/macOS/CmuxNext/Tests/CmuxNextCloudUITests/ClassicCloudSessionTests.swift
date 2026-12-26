@@ -19,6 +19,7 @@ import Testing
             }
             return switch args["verb"] {
             case "list": Data(#"{"machines":[{"id":"a","name":"box","status":"paused","stage":"paused"}]}"#.utf8)
+            case "displays": Data(#"{"displays":[1,2]}"#.utf8)
             case "new_display": Data(#"{"created":2,"displays":[1,2]}"#.utf8)
             default: Data("{}".utf8)
             }
@@ -42,6 +43,15 @@ import Testing
         #expect(await account.calls.map { $0["verb"] } == ["list"])
         await session.connectIfRunning()
         #expect(await account.calls.count == 1)
+    }
+
+    @Test func displaysAreTheHelpersOwnList() async {
+        let account = Account(failures: 1), inspection = session(account).inspection
+        await inspection.readDisplays()
+        #expect(inspection.displaysPhase == .failed && inspection.displays.isEmpty)
+        await inspection.readDisplays()
+        #expect(inspection.displaysPhase == .read && inspection.displays == [1, 2])
+        #expect(ClassicCloudMachineInspection.port(ofDisplay: 2) == 6902)
     }
 
     /// A press of New Display that got no answer is asked again under the same id, so the machine never starts two.

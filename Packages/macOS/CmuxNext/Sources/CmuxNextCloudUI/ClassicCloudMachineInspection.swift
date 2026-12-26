@@ -20,8 +20,9 @@ public final class ClassicCloudMachineInspection {
 
     private(set) var ports: [Int] = []
     private(set) var portsPhase = Phase.idle
-    /// The machine's desktops that serve now, by number (1 is its own).
+    /// The machine's desktops, by number (1 is its own).
     private(set) var displays: [Int] = []
+    private(set) var displaysPhase = Phase.idle
     private(set) var isStartingDisplay = false
     /// The press of New Display that has no answer yet: pressing again asks for the same display, never a second one.
     @ObservationIgnored private var displayRequest: String?
@@ -43,9 +44,8 @@ public final class ClassicCloudMachineInspection {
         do {
             guard let connection = daemon.connection else { throw ClassicCloudController.gone }
             let table = try await connection.request(MachineListeningTCPRequest()).stdout
-            let found = Self.ports(in: table), serving = Self.displays(in: table)
+            let found = Self.ports(in: table)
             if ports != found { ports = found }
-            if displays != serving { displays = serving }
             portsPhase = .read
         } catch {
             daemon.logger.error("classic port scan failed: \(String(describing: error), privacy: .public)")
@@ -65,6 +65,20 @@ public final class ClassicCloudMachineInspection {
         }
     }
 
+    /// Reads the machine's displays from classic's helper on it, never from what listens: the helper keeps a spare desktop
+    /// running for the next New Display, which is no display yet.
+    func readDisplays() async {
+        guard displaysPhase != .reading else { return }
+        displaysPhase = .reading
+        do {
+            displays = try await vms.displays(machineID).sorted()
+            displaysPhase = .read
+        } catch {
+            daemon.logger.error("classic display list failed: \(String(describing: error), privacy: .public)")
+            displaysPhase = .failed
+        }
+    }
+
     /// Starts another display on the machine; its number, or nil while one is already starting.
     func startDisplay() async throws -> Int? {
         guard !isStartingDisplay else { return nil }
@@ -81,7 +95,7 @@ public final class ClassicCloudMachineInspection {
     /// The link ended: what listened then says nothing about the next connection.
     func forget() {
         (ports, displays) = ([], [])
-        (portsPhase, statsPhase) = (.idle, .idle)
+        (portsPhase, displaysPhase, statsPhase) = (.idle, .idle, .idle)
     }
 
     /// The machine's `port` on this Mac, through its link: `http://127.0.0.1:<local>/`.
@@ -106,25 +120,19 @@ public final class ClassicCloudMachineInspection {
     /// The port display `number` serves its page on.
     nonisolated static func port(ofDisplay number: Int) -> Int { desktopPort - 1 + number }
 
-    /// The displays an `ss -H -ltnp` table shows serving, by number.
-    nonisolated static func displays(in table: String) -> [Int] {
-        listening(in: table).filter { (desktopPort...6916).contains($0) }.map { $0 - desktopPort + 1 }.sorted()
-    }
-
     /// The ports of an `ss -H -ltnp` table a forward reaches: those bound to every address or to 127.0.0.1, ascending. The
     /// container runtime's own port, a new number each boot, is known by its owner; a port with no named owner is listed.
-    nonisolated static func ports(in table: String) -> [Int] { listening(in: table).subtracting(internalPorts).sorted() }
-
-    private nonisolated static func listening(in table: String) -> Set<Int> {
+    nonisolated static func ports(in table: String) -> [Int] {
         var found = Set<Int>()
         for line in table.split(whereSeparator: \.isNewline) {
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard fields.contains("LISTEN"), let local = fields.first(where: { $0.contains(":") }), let colon = local.lastIndex(of: ":"),
-                  let port = Int(local[local.index(after: colon)...]), !isContainerRuntime(line) else { continue }
+                  let port = Int(local[local.index(after: colon)...]), !internalPorts.contains(port),
+                  !isContainerRuntime(line) else { continue }
             let address = local[..<colon].trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: "%").first.map(String.init) ?? ""
             if ["0.0.0.0", "*", "::", "::ffff:0.0.0.0", "127.0.0.1", "::ffff:127.0.0.1", "::1", "localhost"].contains(address) { found.insert(port) }
         }
-        return found
+        return found.sorted()
     }
 
     /// Whether only containerd or dockerd holds `line`'s socket: `users:(("containerd",pid=1,fd=2))`, or netstat's `1/containerd`.

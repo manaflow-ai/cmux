@@ -16,6 +16,9 @@ final class ClassicCloudDetailsView: NSStackView {
         var terminals: [Terminal] = []
         /// The machine's desktops by number.
         var displays: [Int] = []
+        var displaysPhase = ClassicCloudMachineInspection.Phase.idle
+        /// Only a desktop machine starts displays.
+        var canStartDisplay = false
         var isStartingDisplay = false
         var gauges: [Gauge] = []
         var gaugesPhase = ClassicCloudMachineInspection.Phase.idle
@@ -25,7 +28,7 @@ final class ClassicCloudDetailsView: NSStackView {
             switch tab {
             case .ports: portsPhase == .read || !ports.isEmpty ? ports.count : nil
             case .terminals: terminals.count
-            case .displays: displays.count
+            case .displays: displaysPhase == .read ? displays.count : nil
             case .resources: nil
             }
         }
@@ -94,7 +97,7 @@ final class ClassicCloudDetailsView: NSStackView {
                 .init(id: String($0), title: ClassicCloudStrings.display($0), icon: "display", indent: indent, identifier: "cmux.classicCloud.display.\($0)")
             }
             if content.isStartingDisplay { return rows + [line(ClassicCloudStrings.startingDisplay)] }
-            return [create(newDisplay, ClassicCloudStrings.newDisplay)] + (rows.isEmpty ? [line(ClassicCloudStrings.noDisplays)] : rows)
+            return (content.canStartDisplay ? [create(newDisplay, ClassicCloudStrings.newDisplay)] : []) + (rows.isEmpty ? [line(ClassicCloudStrings.noDisplays)] : rows)
         case .resources:
             guard content.gauges.isEmpty else {
                 return content.gauges.map { .init(id: $0.title, title: $0.title, detail: $0.value, indent: indent, isPressable: false) }

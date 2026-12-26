@@ -100,7 +100,7 @@ import Testing
 
     @Test func aDesktopMachineListsItsDisplays() {
         var machine = machines[0], sent: [ClassicCloudMachineRow.Action] = []
-        machine.tabs = .init(open: .displays, displays: [1, 2])
+        machine.tabs = .init(open: .displays, displays: [1, 2], displaysPhase: .read, canStartDisplay: true)
         let row = ClassicCloudMachineRow(machine: machine) { action, _ in sent.append(action) }
         for id in ["display.1", "display.2", "new-display"] { press(id, in: row) }
         machine.tabs.open = .terminals
