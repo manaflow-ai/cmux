@@ -23,20 +23,25 @@ printf '#!/bin/sh\necho "sudo: not in the tests of cloud-ts" >&2\nexit 1\n' > "$
 chmod +x "$tmp/bin/sudo"
 export PATH="$tmp/bin:$PATH"
 
-# reds OUTPUT: the failed tests of a run, as "red: ..." and "not required: ..." lines.
+# reds OUTPUT [PASSES]: print failures, and optionally record passes in the same format for exact matching.
 reds() {
-  sed -E $'s/\x1b\\[[0-9;]*m//g' "$1" | awk '
+  sed -E $'s/\x1b\\[[0-9;]*m//g' "$1" | awk -v passes="${2:-}" -v outside="$tmp/outside" '
     FNR == NR { sub(/[ \t]*#.*/, ""); if ($0 != "") spared[$0] = 1; next }
     /^[^ ]+\.test\.tsx?:$/ { file = substr($0, 1, length($0) - 1); next }
     /^[0-9]+ tests? failed:$/ { exit } # the list at the end names them again, without their files
-    /^\(fail\) / { name = substr($0, 8); sub(/ \[[0-9.]+m?s\]$/, "", name); say(name) }
-    /^# Unhandled error between tests/ { say("an error outside a test") }
+    /^\(fail\) / || (passes != "" && /^\(pass\) /) {
+      name = substr($0, 8); sub(/ \[[0-9.]+m?s\]$/, "", name)
+      if (/^\(fail\)/) say(name)
+      else print "red: cloud-ts: " file ": " name > passes
+    }
+    /^# Unhandled error between tests/ { say("an error outside a test", 1) }
     function held(name, on) { # the test, its file or a folder above it is on the list
       for (on in spared) if (file == on || file ": " name == on || (on ~ /\/$/ && index(file, on) == 1)) return 1
       return 0
     }
-    function say(name, line) {
+    function say(name, between, line) {
       line = (held(name) ? "not required: " : "red: cloud-ts: ") file ": " name
+      if (between && passes == "") print line > outside
       if (!(line in said)) print line
       said[line] = 1
     }
@@ -49,12 +54,14 @@ everything() {
   bun test --parallel="${CLOUD_TS_TEST_WORKERS:-12}" --timeout=120000 "$@" 2>&1 | tee "$tmp/all"
   return "${PIPESTATUS[0]}"
 }
-# counted: the run says how many tests of how many files it ran, and that is every file there is (or that was named).
+# counted FILES [OUTPUT [MIN_TESTS]]: Bun counted all expected files and enough tests.
 # Bun has ended a run with code 0 and without that line (1 of 11 runs): nobody can say what it had run.
 counted() {
-  local ran
-  ran="$(sed -nE $'s/\x1b\\[[0-9;]*m//g; s/^Ran [0-9]+ tests? across ([0-9]+) files?\\..*/\\1/p' "$tmp/all" | tail -n 1)"
-  [[ -n "$ran" ]] && (( ran >= $1 ))
+  local tests ran
+  read -r tests ran < <(
+    sed -nE $'s/\x1b\\[[0-9;]*m//g; s/^Ran ([0-9]+) tests? across ([0-9]+) files?\\..*/\\1 \\2/p' "${2:-$tmp/all}" | tail -n 1
+  )
+  [[ -n "$ran" ]] && (( ran >= $1 && tests >= ${3:-0} ))
 }
 files=$#
 (( files )) || files=$(( $(find . -name node_modules -prune -o -type f -name '*.test.ts*' -print | wc -l) ))
@@ -66,6 +73,7 @@ if ! counted "$files"; then
 fi
 (( rc == 0 )) && exit 0
 echo
+: > "$tmp/outside"
 reds "$tmp/all" > "$tmp/first"
 [[ -s "$tmp/first" ]] || { echo "red: cloud-ts: the run failed and named no test"; exit 1; }
 grep '^not required: ' "$tmp/first"
@@ -76,19 +84,26 @@ sed -E 's/^red: cloud-ts: ([^:]+): .*/\1/' "$tmp/red" | sort -u > "$tmp/files"
 if (( $(wc -l < "$tmp/files") <= 4 )); then
   while IFS= read -r file; do
     echo "== again: $file"
-    bun test --timeout=120000 "./$file" < /dev/null > "$tmp/again" 2>&1
+    # Bun reports on stderr. A test printing a previous run to stdout is not a pass.
+    bun test --timeout=120000 "./$file" < /dev/null > "$tmp/stdout" 2> "$tmp/again"
     again=$?
+    tail -n 60 "$tmp/stdout"
     tail -n 60 "$tmp/again"
     grep -F "red: cloud-ts: $file: " "$tmp/red" > "$tmp/its"
-    if (( again == 0 )); then
-      sed 's/^red: cloud-ts: /unsteady: /' "$tmp/its"
-    else
-      reds "$tmp/again" | grep '^red: ' > "$tmp/second"
-      # It failed again and names no test: the first run's word stands.
-      [[ -s "$tmp/second" ]] || cp "$tmp/its" "$tmp/second"
-      grep -vxF -f "$tmp/second" "$tmp/its" | sed 's/^red: cloud-ts: /unsteady: /'
-      cat "$tmp/second"
+    : > "$tmp/passed"
+    reds "$tmp/again" "$tmp/passed" | grep '^red: ' > "$tmp/second"
+    # Even a zero exit can mean Bun stopped early. Keep every original failure without
+    # a matching pass in a completed retry. A second failure always wins over a pass.
+    if ! counted 1 "$tmp/again" 1 || { (( again != 0 )) && [[ ! -s "$tmp/second" ]]; }; then
+      : > "$tmp/passed"
+    elif (( again == 0 )); then
+      # An error between tests has no named pass. A clean file retry resolves it.
+      cat "$tmp/outside" >> "$tmp/passed"
     fi
+    grep -vxF -f "$tmp/second" "$tmp/its" > "$tmp/original"
+    grep -xF -f "$tmp/passed" "$tmp/original" | sed 's/^red: cloud-ts: /unsteady: /'
+    grep -vxF -f "$tmp/passed" "$tmp/original"
+    cat "$tmp/second"
   done < "$tmp/files" | tee "$tmp/verdict"
   grep -q '^red: ' "$tmp/verdict" && exit 1
   exit 0
