@@ -594,6 +594,9 @@ mod unix {
                 command.env(key, value);
             }
         }
+        if let Some(ctype) = crate::terminal_ctype::default_ctype_over_own_env(&launch.extra_env) {
+            command.env("LC_CTYPE", ctype);
+        }
         command.terminal_identity();
         for key in crate::shell_integration::keys_to_unset_in_child(&launch.extra_env) {
             command.env_remove(key);

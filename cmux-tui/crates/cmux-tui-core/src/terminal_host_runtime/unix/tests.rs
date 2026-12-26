@@ -2,6 +2,8 @@
 //! doubles and fixtures here, tests by topic in `tests/`.
 
 mod attach_protocol;
+#[cfg(target_os = "macos")]
+mod child_env;
 mod clipboard_read;
 mod closed_host_termination;
 mod ended_host_termination;
