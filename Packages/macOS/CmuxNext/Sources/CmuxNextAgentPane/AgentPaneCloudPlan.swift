@@ -22,7 +22,7 @@ extension AgentPaneCloudMachines {
     /// The Cloud plan before Send (`cloudMachine.list`'s `plan`): `active` with its id and the largest size it allows,
     /// `none` only when the server answered that the team has no plan, else `unknown` (not read, signed out, failed),
     /// which never gates: company and stub teams are decided by the server, never by plan names here.
-    public struct Plan: Equatable, Sendable {
+    public nonisolated struct Plan: Equatable, Sendable {
         public enum State: String, Sendable { case active, noPlan = "none", unknown }
         public static let knownSizes: Set<String> = ["sm", "md", "lg", "xl", "2xl"]
         public var state: State

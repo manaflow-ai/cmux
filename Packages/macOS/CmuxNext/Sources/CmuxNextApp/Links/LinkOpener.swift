@@ -273,9 +273,12 @@ final class LinkOpener {
                     placed?(surface)
                 }
             }
+            // A tab no command can move shows here, where it is made: waiting for its move left it unselected for good.
+            let moves = placed != nil && !PaneBrowserTabOpener(controller: pane).makesUnmovableTab
+            if placed != nil, !moves { self?.openedInPlace() }
             let opened = pane.newBrowserTab(url: page == nil ? url : nil, engine: page?.engineKind.rawValue, adopting: page,
-                                           background: quiet || placed != nil, profile: profile, opener: opener,
-                                           placementOwner: placed != nil, then: then)
+                                           background: quiet || moves, profile: profile, opener: opener,
+                                           placementOwner: moves, then: then)
             if !opened { page?.close() }
             return opened
         }
@@ -447,22 +450,14 @@ final class LinkOpener {
     /// move into the new split, column or dock. False when the target pane is gone or nothing opened.
     @discardableResult
     func drop(_ item: LinkDragItem, plan: LinkDropPlan, in content: WorkspaceContentController) -> Bool {
-        let anchor: LayoutPaneID?, destination: Destination?
-        switch plan {
-        case .tab(let pane):
-            anchor = pane; destination = nil
-        case .split(let pane, let edge):
-            anchor = pane; destination = .split(edge)
-        case .column(let screen, let after):
-            let columns = content.layoutModel.screens.first { $0.id == screen }?.layout.columns ?? []
-            let column = after.flatMap { id in columns.first { $0.id == id } } ?? columns.last { $0.dock == nil }
-            anchor = column?.root.panes.last
-            destination = .column(after: column.flatMap { content.handles.columns[$0.id] })
-        case .dock(let screen, let edge):
-            anchor = content.layoutModel.screens.first { $0.id == screen }?.layout.panes.first
-            destination = .dock(edge)
+        let anchor = plan.anchor(on: content.layoutModel.screens)
+        let destination: Destination? = switch plan {
+        case .tab: nil
+        case .split(_, let edge): .split(edge)
+        case .column: .column(after: anchor.column.flatMap { content.handles.columns[$0] })
+        case .dock(_, let edge): .dock(edge)
         }
-        guard let anchor, let pane = content.panes[anchor] else { return false }
+        guard let pane = anchor.pane.flatMap({ content.panes[$0] }) else { return false }
         let make: Make = { pane, placed in
             switch item {
             case .web(let url): return pane.newBrowserTab(url: url, background: placed != nil,

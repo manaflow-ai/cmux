@@ -73,8 +73,6 @@ struct PaneBrowserTabOpener {
         let onMachine = MachineBrowserRecord.matches(url)
         let requested = onMachine ? nil : requested ?? (child == nil && inherited == nil ? url.flatMap(FilePageOpener.tabEngine(for:)) : nil)
         let browserTabs = services.cache.browserTabs
-        let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.connection != nil,
-                                    servesTabs: browserTabs.isAvailable(in: controller.pane))
         // Another machine that is not connected says so (cx-2cob).
         if route == .refuseNotConnected {
             child?.close()
@@ -196,6 +194,14 @@ struct PaneBrowserTabOpener {
 // MARK: Split
 
 extension PaneBrowserTabOpener {
+    /// Whether a tab made here stays here: the pane's daemon keeps no browser tabs (a Classic Cloud machine), so the tab is
+    /// this window's own and no daemon command can move it into a split or column.
+    var makesUnmovableTab: Bool { route == .sessionLocal }
+    private var route: BrowserTabRoute {
+        let daemon = controller.daemon
+        return .init(isLocal: daemon.isLocal, connected: daemon.connection != nil, servesTabs: controller.services.cache.browserTabs.isAvailable(in: controller.pane))
+    }
+
     /// Whether a person's foreground browser tab of this pane can open straight in a new split of it
     /// (``BrowserTabSplitCommand``), so LinkOpener never makes it here and moves it: the pane's daemon
     /// makes its browser tabs and serves the split, and the pane is not Home's pinned dock.
@@ -204,7 +210,6 @@ extension PaneBrowserTabOpener {
     var opensBesideDockInSplit: Bool { splits && controller.daemon.supports(DaemonCapability.pinnedDockAlone.rawValue) && controller.daemon.store.isLonePinnedDock(controller.pane.handle) }
     private var splits: Bool {
         let daemon = controller.daemon, tabs = controller.services.cache.browserTabs, pane = controller.pane
-        let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.connection != nil, servesTabs: tabs.isAvailable(in: pane))
         // Not incognito: its record holds about:blank until the reply registers the URL, so a pane arriving first mounts a blank page.
         return route == .daemon && BrowserTabSplitCommand.isServed(by: daemon) && ActionRunScope.viewChangeAllowed() && !tabs.isIncognitoPane(pane)
     }
@@ -287,5 +292,18 @@ extension PaneBrowserTabOpener {
                 return "new-frontend-browser-tab: \(error)"
             }
         })
+    }
+}
+
+extension PaneBrowserTabOpener {
+    /// Selects the tab of `window` that shows `url` already, in any pane; false when none does.
+    static func reveal(_ url: URL, in window: WindowController?, services: AppServices) -> Bool {
+        let shows: (LocalBrowserTab) -> Bool = { services.cache.existingBrowser($0.id)?.tab.state.url.map { BrowserTabMatch.samePage($0, url) } ?? false }
+        for pane in window?.content.map({ Array($0.panes.values) }) ?? [] {
+            guard let id = pane.state?.localBrowserTabs[pane.paneKey].first(where: shows)?.id ?? services.linkOpener.browserTab(showing: url, in: pane)?.id else { continue }
+            pane.select(StripTabID(id)); pane.focusContent()
+            return true
+        }
+        return false
     }
 }

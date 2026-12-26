@@ -73,6 +73,32 @@ import Testing
         Self.expectEvenPitch(sections, selected: "2", "a Cloud copy of a local id")
     }
 
+    @Test func anOfflineClassicMachineKeepsItsEntryPointInOneList() {
+        var machine = SidebarMachine(id: MachineID("classic"), name: "Classic VM", kind: .cloud, status: .offline)
+        machine.isClassicCloud = true
+        let classic = SidebarSection(kind: .machine(machine), nodes: [])
+        let ordinary = Self.machine("other", kind: .cloud, status: .offline, [])
+        let keys = Self.drawnRows([Self.machine("This Mac", kind: .local, ["1"]), ordinary, classic]).map(\.key)
+        #expect(keys.contains(.section(classic.id)))
+        #expect(!keys.contains(.section(ordinary.id)))
+        var options = SidebarLayoutOptions()
+        options.grouping.by = .recents
+        let recents = SidebarLayout.make(sections: [ordinary, classic], metrics: .standard, options: options)
+        #expect(recents.row(for: .section(classic.id)) != nil)
+        #expect(machine.screenAction == nil)
+        let snapshot = SidebarSnapshot(sections: [ordinary, classic], profiles: [], activeProfileID: nil)
+        #expect(snapshot.sections.compactMap(\.machineID) == ["other"])
+    }
+
+    /// A Classic machine this Mac has not connected to says Classic's own state, never that it is down.
+    @Test func aClassicMachineNotYetOpenedIsNotShownAsDown() {
+        let machine = SidebarMachine(id: MachineID("classic"), name: "Classic VM", kind: .cloud, status: .offline)
+        #expect(machine.classicHeader(status: "ready").isUnopened)
+        #expect(machine.classicHeader(status: "paused").status == .paused)
+        #expect(machine.classicHeader(status: "failed").status == .failed)
+        #expect(!machine.classicHeader(status: "connecting").isUnopened)
+    }
+
     /// A Cloud machine with no workspace, between this Mac and one that has some, takes no room.
     @Test func anEmptyCloudMachineBetweenLeavesNoBand() {
         for status: SidebarMachine.Status in [.connected, .connecting, .paused, .disconnected, .failed] {

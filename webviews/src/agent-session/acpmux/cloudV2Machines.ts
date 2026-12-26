@@ -201,6 +201,31 @@ export function cloudV2MachineOption(pick: CloudV2MachinePick): string {
   return pick.folder ? `${pick.id}:${pick.folder}` : pick.id;
 }
 
+/// Include newly created Cloud v2 machines before the bridge refreshes. The bridge's own rows
+/// take precedence because they carry folders and the last chat. Classic machines belong to the sidebar.
+export function withAppRows(rows: readonly CloudV2MachineRow[], own: unknown): CloudV2MachineRow[] {
+  if (!releaseFlagOn("cloudRelease")) return [];
+  const app = own as { signedIn?: unknown; loaded?: unknown; machines?: unknown } | null | undefined;
+  const merged = [...rows];
+  if (app?.signedIn !== true || app.loaded !== true || !Array.isArray(app.machines)) return merged;
+  const ids = new Set(rows.map((row) => row.id));
+  for (const raw of app.machines) {
+    const row = (raw ?? {}) as Record<string, unknown>;
+    if (row.provider !== "cloud-v2" || row.classic === true) continue;
+    if (typeof row.id !== "string" || !row.id || ids.has(row.id)) continue;
+    if (typeof row.name !== "string" || !row.name || typeof row.stage !== "string") continue;
+    ids.add(row.id);
+    merged.push({
+      id: row.id,
+      name: row.name,
+      stage: row.stage,
+      ...(row.size && typeof row.size === "object" ? { size: row.size as CloudV2MachineRow["size"] } : {}),
+      folders: [],
+    });
+  }
+  return merged;
+}
+
 /// The app's host for the machine list (`call` of cloudMachines.ts) with Cloud v2 in front. `host` is the app's own.
 export function cloudV2MachinesCall(
   port: CloudV2MachinesPort,
@@ -270,13 +295,15 @@ export function cloudV2MachinesCall(
         if (own === undefined) throw new Error("cloud v2: no machine list"); // l10n-allow: never shown.
         return own;
       }
+      const machines = withAppRows(rows, own);
+      known = machines;
       return {
         ...(own && typeof own === "object" ? own : {}),
         signedIn: cloudV2ListSignedIn(own, listError),
         // Cloud v2 decides the sizes of a v2 start: its own word replaces the current Cloud's plan.
         ...(plan ? { plan } : {}),
         loaded: true,
-        machines: rows,
+        machines,
         lastSeenAt: undefined,
       };
     }

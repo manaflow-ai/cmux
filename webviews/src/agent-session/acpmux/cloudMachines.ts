@@ -78,7 +78,10 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
   for (const raw of value.machines.slice(0, MAX_ROWS)) {
-    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId } = (raw ?? {}) as Record<string, unknown>;
+    const row = (raw ?? {}) as Record<string, unknown>;
+    // Older hosts can include sidebar-only Classic machines, even when the Cloud v2 bridge is offline.
+    if (row.classic === true || row.provider === "cloud-classic" || row.provider === "classic") continue;
+    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId } = row;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     const size = cloudMachineSize(rawSize);
     machines.push({

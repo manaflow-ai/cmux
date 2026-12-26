@@ -196,6 +196,26 @@ fn a_classic_vm_call_is_refused_at_once_and_sends_nothing() {
     assert!(seen.lock().unwrap().is_empty());
 }
 
+/// The one classic `/api/vm` call left (`cloud.classic.vm`): the person's classic VMs, with the Stack
+/// session's headers, so cmux NEXT lists and opens them before they move to cmux Cloud.
+#[test]
+fn the_classic_vm_list_reaches_classic_with_the_stack_session() {
+    let (origin, seen) =
+        fake(|_| (200, r#"{"vms":[{"id":"vm_a","status":"paused","displayName":"box"}]}"#.into()));
+    let daemon = Daemon::start("classic-vm");
+    let result = daemon
+        .send("cloud.classic.vm", params(&origin, "stack", json!({"verb": "list"})), Some("c-1"))
+        .unwrap();
+    assert_eq!(
+        result["value"],
+        json!({"machines": [{"id": "vm_a", "name": "box", "status": "paused", "stage": "paused"}]})
+    );
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].line.starts_with("GET /api/vm "));
+    assert_eq!(seen[0].header("x-stack-refresh-token").as_deref(), Some("secret-refresh"));
+    assert_eq!(seen[0].header("x-cmux-team-id").as_deref(), Some("team_1"));
+}
+
 #[test]
 fn a_run_is_retired_and_sends_nothing_to_the_api() {
     let (origin, seen) = fake(|_| (200, r#"{"run":{"id":"r1"},"receipt":null}"#.into()));

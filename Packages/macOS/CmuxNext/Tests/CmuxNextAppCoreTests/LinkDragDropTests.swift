@@ -46,4 +46,18 @@ struct LinkDragDropTests {
         #expect(LinkDropPlan(.pane(home, .center), takesTabs: none) == nil)
         #expect(LinkDropPlan(.pane(home, .right), takesTabs: none) == .split(home, edge: .right))
     }
+
+    @Test func theLinksTabIsMadeBesideWhereItLands() {
+        let dock = LayoutColumn(id: "dock", root: .leaf("home"), dock: DockColumn(edge: .right))
+        let columns = [LayoutColumn(id: "one", root: .leaf("p1")), LayoutColumn(id: "two", root: .leaf("p2")), dock]
+        let screens = [LayoutScreen(id: "s", name: "s", layout: .columns(columns))]
+        let after = LinkDropPlan.column(screen: "s", after: "one").anchor(on: screens)
+        #expect(after.pane == "p1" && after.column == "one")
+        // No column named: after the last one that scrolls, never the pinned one.
+        let last = LinkDropPlan.column(screen: "s", after: nil).anchor(on: screens)
+        #expect(last.pane == "p2" && last.column == "two")
+        #expect(LinkDropPlan.dock(screen: "s", edge: .bottom).anchor(on: screens).pane == screens[0].layout.panes.first)
+        #expect(LinkDropPlan.split("p2", edge: .left).anchor(on: screens).pane == "p2")
+        #expect(LinkDropPlan.column(screen: "gone", after: nil).anchor(on: screens).pane == nil)
+    }
 }

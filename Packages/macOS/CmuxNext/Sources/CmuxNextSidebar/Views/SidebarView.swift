@@ -99,6 +99,8 @@ public final class SidebarView: NSView {
     /// is live (SidebarView+Live). `sidebar.showLiveToggle` hides it.
     let liveButton = SidebarIconButton(symbol: "dot.radiowaves.left.and.right", pointSize: { Metrics.iconSize }, label: Strings.live)
     let liveMenuTarget = SidebarLiveMenuTarget()
+    /// The footer's Cloud v1 button, right after the profile avatar; only a paid cmux Classic account shows it.
+    public private(set) lazy var cloudV1 = SidebarCloudButton(host: self)
     /// What the Live button shows and its menu lists; the App sets it from `presence.live` and the team.
     public var live = SidebarLiveState() { didSet { if live != oldValue { applyLive() } } }
     /// The Live button was pressed (or its menu's Turn Live On/Off): the App flips `presence.live`.
@@ -391,11 +393,7 @@ public final class SidebarView: NSView {
             self.onSearch?(self.searchButton)
         }
         addSubview(searchButton)
-        liveButton.setAccessibilityIdentifier("cmux.sidebar.live")
-        liveButton.showsLabelToolTip = false
-        liveButton.onPress = { [weak self] in self?.onLiveToggle?() }
-        liveButton.menuProvider = { [weak self] in self?.liveMenu() }
-        addSubview(liveButton)
+        cloudV1.installFooter()
         applyLive()
         profileBar.alphaValue = spacesAlpha(revealed: isChromeRevealed)
         cardSlot.install(in: self)

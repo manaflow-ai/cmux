@@ -5,10 +5,10 @@ extension ActionRegistry {
     public static let pricingActionIDs: Set<ActionID> = ["palette.pro.upgrade", "billing.openPortal"]
 
     /// Every Cloud action (``ActionFeature/feature(of:)``'s `cloud` rule, so a new one is covered with no edit) leaves
-    /// while `cloudOpen` is false; every ``pricingActionIDs`` action while `pricingOpen` is false.
-    public func addReleaseGates(cloudOpen: @escaping @MainActor () -> Bool, pricingOpen: @escaping @MainActor () -> Bool) {
+    /// while `cloudOpen` is false for it; every ``pricingActionIDs`` action while `pricingOpen` is false.
+    public func addReleaseGates(cloudOpen: @escaping @MainActor (ActionID) -> Bool, pricingOpen: @escaping @MainActor () -> Bool) {
         addSettingOffReason { [weak self] id in
-            guard !cloudOpen(), let descriptor = self?.descriptor(for: id), ActionFeature.feature(of: descriptor) == .cloud else { return nil }
+            guard !cloudOpen(id), let descriptor = self?.descriptor(for: id), ActionFeature.feature(of: descriptor) == .cloud else { return nil }
             return String(localized: "releaseGate.cloud.off", defaultValue: "cmux Cloud is not available yet.", table: "CloudSessionActions", bundle: .localizedModule)
         }
         addSettingOffReason(Self.pricingActionIDs) {

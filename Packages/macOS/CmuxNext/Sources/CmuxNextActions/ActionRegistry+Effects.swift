@@ -24,11 +24,11 @@ extension ActionRegistry {
     /// ``bindEffect(_:isEnabled:effect:)`` whose availability depends on `reason`, as
     /// ``bind(_:unavailable:invoke:)``.
     @discardableResult
-    public func bindEffect(_ id: ActionID, unavailable reason: @escaping @MainActor () -> String?,
+    public func bindEffect(_ id: ActionID, shortcut: Shortcut? = nil, unavailable reason: @escaping @MainActor () -> String?,
                            effect: @escaping @MainActor (ActionInvocation) -> ActionEffect) -> Bool {
         guard let descriptor = bindingDescriptor(for: id) else { return false }
         noteBinding(descriptor.id, placeholder: false)
-        register(Action(id: descriptor.id, title: descriptor.title, keywords: descriptor.keywords, isEnabled: { reason() == nil },
+        register(Action(id: descriptor.id, title: descriptor.title, keywords: descriptor.keywords, shortcut: shortcut, isEnabled: { reason() == nil },
                         unavailableReason: reason, handler: {}).withEffect(effect))
         return true
     }
