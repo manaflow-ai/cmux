@@ -12,7 +12,13 @@ import {
   upgradePlanForMemory,
 } from "../services/vms/entitlements";
 import type { AuthedUser } from "../services/vms/auth";
-import { createTeamForCustomer, setTeamEntitlementOverride } from "../services/admin/teamEntitlements";
+import {
+  createTeamForCustomer,
+  getTeamEntitlementPreset,
+  parseTeamEntitlementRequestBody,
+  setTeamEntitlementOverride,
+  TEAM_ENTITLEMENT_PRESETS,
+} from "../services/admin/teamEntitlements";
 import type { AdminStackApp, FreshAdminTeamMutation } from "../services/admin/proGrants";
 import type { TeamStackApp } from "../services/teams/stack";
 import {
@@ -178,6 +184,28 @@ describe("override parsing", () => {
     ]) {
       expect(() => parseTeamEntitlementOverrideInput(bad)).toThrow(TeamEntitlementOverrideInvalidError);
     }
+  });
+
+  test("the $800 team deal is available as an admin preset", () => {
+    const preset = getTeamEntitlementPreset("team-8-800");
+    expect(preset).toEqual(TEAM_ENTITLEMENT_PRESETS["team-8-800"]);
+    expect(preset).toMatchObject({ id: "team-8-800", seatCount: 8 });
+    expect(preset?.override).toEqual(deal);
+    expect(getTeamEntitlementPreset("missing")).toBeNull();
+
+    expect(parseTeamEntitlementRequestBody({ teamId: " team-deal ", preset: "team-8-800" })).toEqual({
+      teamId: "team-deal",
+      preset: "team-8-800",
+      override: deal,
+    });
+    expect(parseTeamEntitlementRequestBody({ teamId: "team-deal", preset: "missing" })).toEqual({
+      teamId: "team-deal",
+      error: "invalid_preset",
+    });
+    expect(parseTeamEntitlementRequestBody({ teamId: "team-deal", preset: "team-8-800", override: null })).toEqual({
+      teamId: "team-deal",
+      error: "invalid_body",
+    });
   });
 
   test("stored metadata is lenient: a bad field falls back instead of failing auth", () => {
