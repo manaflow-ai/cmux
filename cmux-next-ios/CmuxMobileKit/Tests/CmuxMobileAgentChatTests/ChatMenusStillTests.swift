@@ -87,8 +87,8 @@ import UIKit
             collapsible: false)
         let (host, window) = show(composer)
         defer { window.isHidden = true }
+        _ = try picker(in: window)
         let built = MenuBuildProbe.count("chat.picker")
-        try #require(built > 0, "the composer never built its model pill")
         // Ten turns ending and the next starting: the chat's status and running state flip each time.
         for n in 0 ..< 10 {
             store.apply(.turnResult(turnId: "t\(n)", status: .completed, errorText: nil, at: SmoothChatTests.at))
@@ -106,8 +106,10 @@ import UIKit
                 "the model pill's menu was built \(MenuBuildProbe.count("chat.picker") - built) more times over 10 turns and 10 letters")
     }
 
-    /// A model switch still rebuilds the pill (its name and the check move).
-    @Test func aModelSwitchRebuildsTheModelPill() throws {
+    /// Issue 89369: what the picker lists changed while it was open, and SwiftUI replaced the open menu's rows
+    /// and jumped back to the first one. The pill's button now stays the one the menu is anchored to and is
+    /// handed no menu; the change shows in the menu the next press builds.
+    @Test func aModelSwitchLeavesAnOpenPickerAloneAndShowsInTheNext() throws {
         let store = runningStore()
         let draft = Draft()
         let composer = ChatComposer(
@@ -118,11 +120,31 @@ import UIKit
             collapsible: false)
         let (host, window) = show(composer)
         defer { window.isHidden = true }
-        let built = MenuBuildProbe.count("chat.picker")
-        try #require(built > 0, "the composer never built its model pill")
+        let pill = try picker(in: window)
+        let opened = try #require(pill.build)()
+        pill.menu = opened
+        #expect(checked(opened) == ["Opus"])
         store.apply(.modelsAvailable([ACPModelInfo(id: "opus", name: "Opus"), ACPModelInfo(id: "sonnet", name: "Sonnet")], current: "sonnet"))
         frames(host, 10)
-        #expect(MenuBuildProbe.count("chat.picker") > built, "the model switched and the pill was not built again")
+        #expect(try picker(in: window) === pill, "the menu's anchor was replaced")
+        #expect(pill.menu === opened, "an open menu was handed new rows")
+        #expect(pill.accessibilityValue == "Sonnet, Default", "the pill follows the switch: \(pill.accessibilityValue ?? "-")")
+        #expect(checked(try #require(pill.build)()) == ["Sonnet"], "the next menu checks the new model")
+    }
+
+    private func picker(in view: UIView) throws -> StillMenuButton.Control {
+        func find(_ view: UIView) -> StillMenuButton.Control? {
+            if let control = view as? StillMenuButton.Control, control.accessibilityIdentifier == "agentChat.composer.model" { return control }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return try #require(find(view), "the composer shows no model pill")
+    }
+
+    private func checked(_ menu: UIMenu) -> [String] {
+        menu.children.flatMap { element -> [String] in
+            if let menu = element as? UIMenu { return checked(menu) }
+            return (element as? UIAction).map { $0.state == .on ? [$0.title] : [] } ?? []
+        }
     }
 }
 #endif

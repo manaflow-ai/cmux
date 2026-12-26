@@ -70,7 +70,8 @@ of `Equatable`. For every menu:
   `ChatMenusStillTests`; covered by FlowSuite `menus-hold-still`).
 
 UIKit menus built in a provider at press time (`UIContextMenuInteraction`, `UIDeferredMenuElement.uncached`)
-are fine; never reassign a shown button's `.menu` on a live update.
+are fine; never reassign a shown button's `.menu` on a live update. A menu whose own rows can change
+while it is open (the composer's model picker) takes `StillMenuButton`: SwiftUI's `Menu` has no open state to hold it by.
 
 ## An iPhone dev build to hand over: review.sh, only
 
