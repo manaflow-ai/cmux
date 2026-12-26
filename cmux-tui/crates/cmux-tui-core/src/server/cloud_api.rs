@@ -86,6 +86,8 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudArtifactsRead
             | Op::CloudMachineIo
             | Op::CloudMachineChatAccess
+            | Op::CloudMachinePersonalRead
+            | Op::CloudMachinePersonalChange
             | Op::CloudMachineShareChat
             | Op::CloudMachineChatSecrets
             | Op::CloudMachineChiefStart
@@ -363,9 +365,9 @@ mod calls {
             cloud_backend,
             args,
         };
-        // Before the address decides whether the choice is passed on: a build that chose v3 hears
-        // that the call has no route there, whatever the address.
-        match cmux_cloud_api::refused_on_cloud_v3(chosen_backend.as_deref(), call) {
+        // With the choice as it was made: `request` no longer has it for an address that is told no
+        // backend, and a build that chose v3 must hear that.
+        match cmux_cloud_api::refused_on_cloud_v3(chosen_backend.as_deref(), &request.api, call) {
             Some(failure) => Err(refusal(operation, &request, &failure)),
             None => Ok((request, key)),
         }
