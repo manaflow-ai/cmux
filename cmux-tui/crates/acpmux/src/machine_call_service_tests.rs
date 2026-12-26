@@ -174,3 +174,27 @@ async fn a_dropped_command_ends_the_processes_it_started() {
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert!(!dir.path().join("late").exists(), "a process the command started went on");
 }
+
+/// The person takes the grant back while a call runs: the call ends within a check of it.
+#[tokio::test]
+async fn a_call_ends_with_its_grant() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let on = AtomicBool::new(true);
+    let granted = || async {
+        let on = on.load(Ordering::SeqCst);
+        on.then_some(()).ok_or_else(|| ServiceRefusal::new(CONSENT_DECLINED, "off"))
+    };
+    let every = Duration::from_millis(20);
+    let short = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Ok(json!(1))
+    };
+    assert_eq!(while_granted(every, granted, short).await.unwrap(), json!(1));
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(while_granted(every, granted, std::future::pending()), async {
+            on.store(false, Ordering::SeqCst);
+        })
+    });
+    let refused = ended.await.expect("the call outlived its grant").0.unwrap_err();
+    assert_eq!(refused.data.unwrap()["code"], CONSENT_DECLINED);
+}

@@ -32,7 +32,9 @@
 //! person's machine (`machine_files.rs` says what it may do). [`PORTS_LIST`] reads the
 //! listening port numbers and nothing else.
 //! Requests on one circuit run one at a time, in order; a caller that wants two at once opens two
-//! streams (each is one frame on the machine's kept circuit).
+//! streams (each is one frame on the machine's kept circuit). A call ends with its circuit and
+//! with the grant it runs on, and the processes it started end with it; a direct send alone runs
+//! to its end, as half of one would be a message lost.
 
 use std::future::Future;
 use std::sync::{Arc, Weak};
@@ -72,6 +74,12 @@ const MAX_REQUEST_BYTES: usize = 16 << 20;
 const MAX_ANSWER_BYTES: usize = 64 << 20;
 /// The circuit's in-process buffer, each way.
 const PIPE_BYTES: usize = 256 * 1024;
+
+/// The requests that may wait on one circuit behind the one that runs: its end is only seen past
+/// them. One more ends the circuit.
+const WAITING: usize = 4;
+/// How often the grant is read while a call runs on it.
+const GRANT_CHECK: Duration = Duration::from_secs(1);
 
 /// Whether another of the person's machines may have this one run calls, given this machine's
 /// consent status: the workspace grant's own rule (`session_service::decide`), with the refusal
@@ -121,16 +129,40 @@ where
 }
 
 /// Answer the requests of one circuit until it ends: `run(method, params)` for each method of
-/// [`METHODS`], a refusal for anything else. A line that is not a request ends the circuit.
+/// [`METHODS`], a refusal for anything else. A line that is not a request ends the circuit, and
+/// the circuit's end drops the call that runs.
 pub async fn serve<S, F, Fut>(io: S, run: F)
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
     F: Fn(String, Value) -> Fut,
     Fut: Future<Output = Result<Value, RpcError>>,
 {
-    let (read, mut write) = tokio::io::split(io);
-    let mut reader = BufReader::new(read);
-    while let Ok(Some(line)) = read_line(&mut reader, MAX_REQUEST_BYTES).await {
+    let (read, write) = tokio::io::split(io);
+    let (asked, requests) = tokio::sync::mpsc::channel(WAITING);
+    let reading = async move {
+        let mut reader = BufReader::new(read);
+        while let Ok(Some(line)) = read_line(&mut reader, MAX_REQUEST_BYTES).await {
+            if asked.try_send(line).is_err() {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        () = reading => {}
+        () = answer_each(requests, write, run) => {}
+    }
+}
+
+async fn answer_each<W, F, Fut>(
+    mut requests: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    mut write: W,
+    run: F,
+) where
+    W: AsyncWrite + Unpin,
+    F: Fn(String, Value) -> Fut,
+    Fut: Future<Output = Result<Value, RpcError>>,
+{
+    while let Some(line) = requests.recv().await {
         let Ok(request) = serde_json::from_slice::<Value>(&line) else {
             return;
         };
@@ -152,6 +184,31 @@ where
         if write.write_all(&out).await.is_err() || write.flush().await.is_err() {
             return;
         }
+    }
+}
+
+/// `call`, dropped once `granted`, read every `every`, says no.
+async fn while_granted<G, Granted>(
+    every: Duration,
+    granted: G,
+    call: impl Future<Output = Result<Value, RpcError>>,
+) -> Result<Value, RpcError>
+where
+    G: Fn() -> Granted,
+    Granted: Future<Output = Result<(), ServiceRefusal>>,
+{
+    let withdrawn = async {
+        loop {
+            tokio::time::sleep(every).await;
+            if let Err(refusal) = granted().await {
+                return refusal;
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        answer = call => answer,
+        refusal = withdrawn => Err(refused(&refusal.reason, refusal.message)),
     }
 }
 
@@ -298,7 +355,14 @@ impl MachineCallGate for ConfiguredGate {
             async move {
                 if method == MESH_SEND {
                     let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
-                    return crate::server::mesh_direct::run_from(&hub, &from, &params).await;
+                    // Its own task: the circuit's end never leaves a message half taken.
+                    let taking = hub.clone();
+                    let send = hub.scope.spawn_named("machine call send", async move {
+                        crate::server::mesh_direct::run_from(&taking, &from, &params).await
+                    });
+                    return send
+                        .await
+                        .unwrap_or_else(|_| Err(refused("service.failed", "the send failed")));
                 }
                 // A read is granted as a hub read is (`controlFrom`), never by the control grant.
                 if method == MESH_READ {
@@ -325,14 +389,17 @@ impl MachineCallGate for ConfiguredGate {
                 granted(machine.clone())
                     .await
                     .map_err(|refusal| refused(&refusal.reason, refusal.message))?;
-                match method.as_str() {
-                    COMPUTER_USE_CALL => {
-                        crate::server::computer_use_relay::run_from(&machine, &params).await
+                let call = async {
+                    match method.as_str() {
+                        COMPUTER_USE_CALL => {
+                            crate::server::computer_use_relay::run_from(&machine, &params).await
+                        }
+                        FILES_CALL => crate::machine_files::run_from(asker, &params).await,
+                        PORTS_LIST => crate::listening_ports::run_here().await,
+                        _ => Ok(crate::server::computer_use_relay::state_here().await),
                     }
-                    FILES_CALL => crate::machine_files::run_from(asker, &params).await,
-                    PORTS_LIST => crate::listening_ports::run_here().await,
-                    _ => Ok(crate::server::computer_use_relay::state_here().await),
-                }
+                };
+                while_granted(GRANT_CHECK, control_granted, call).await
             }
         });
         hub.scope.spawn_named("machine call circuit", serving);
