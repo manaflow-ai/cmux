@@ -383,10 +383,6 @@
       "step": "risk-tier-tests",
       "why": "Pull requests run them as the risk-tier-tests step in pr-pipeline.yml's linux job."
     },
-    "rivals-nightly.yml": {
-      "kind": "probe",
-      "why": "Nightly comparison runs against other apps; a measurement, not a verdict on a change."
-    },
     "screen-share-remote-commands-timing.yml": {
       "kind": "probe",
       "why": "Times remote commands on live machines; a push to its own file is the self-test."
