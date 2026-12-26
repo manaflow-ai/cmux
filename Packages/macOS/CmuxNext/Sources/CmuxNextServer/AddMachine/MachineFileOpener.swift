@@ -77,7 +77,7 @@ import Observation
         case .unknown: return .failure(.noMachine(name))
         case .joined(let named): machine = named
         case .connected(let id):
-            guard false, let down = known.byMachine[id].flatMap({ joined in known.machines.first { $0.id == joined } }) else { return .success(id) }
+            guard !isLive(id), let down = known.byMachine[id].flatMap({ joined in known.machines.first { $0.id == joined } }) else { return .success(id) }
             machine = down
         }
         if let refusal = MachineFileOpenRefusal(answer: await dial(machine), name: machine.name) { return .failure(refusal) }

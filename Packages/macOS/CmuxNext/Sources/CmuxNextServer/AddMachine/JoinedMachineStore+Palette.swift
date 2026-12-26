@@ -30,7 +30,7 @@ extension JoinedMachineStore {
     /// The person's online Macs with no session here yet (`opened`: the joined ids that have one), as the machine
     /// picker lists them: by row id, named for what the pick does ("Open Studio").
     public func openOptions(opened: Set<String>) -> [PaletteTargetOption] {
-        machines.filter { _ in false }.map {
+        machines.filter { $0.isMac && $0.opensOverHub && !opened.contains($0.id) }.map {
             PaletteTargetOption(id: JoinedMachine.healthID($0.id), title: $0.openTitle, subtitle: $0.hostname, symbol: "laptopcomputer")
         }
     }

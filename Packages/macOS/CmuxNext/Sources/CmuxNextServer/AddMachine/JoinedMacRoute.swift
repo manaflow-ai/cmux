@@ -38,6 +38,11 @@ public final class JoinedMacRoute {
     /// The socket of a way in, for one connection.
     /// - Throws: ``JoinedRouteRefused`` with the answer.
     public func socket() async throws(JoinedRouteRefused) -> String {
+        if let ready = primed {
+            primed = nil
+            return ready
+        }
+        if let refusal, refusal.waitsForPerson { throw JoinedRouteRefused(answer: refusal) }
         do throws(JoinedRouteRefused) {
             let found = try await Self.ask(line, platform: "macos") { [peer] routes in routes.first { $0["daemonId"] as? String == peer } }
             refusal = nil
