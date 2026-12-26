@@ -198,6 +198,10 @@ extension CEFRuntime {
     /// every call keeps its browser's order. Nil when the browser is gone.
     private func sendDevTools(_ browser: Int32, method: String, encodedParams: String) -> CEFDevToolsSend? {
         guard let shim else { return nil }
+        // Input sent to the page, or a script run with a gesture, may give it user activation (`CEFTab+UserClose`).
+        if method.hasPrefix("Input.") || encodedParams.contains("\"userGesture\":true") {
+            tabsByBrowser[browser]?.mayHaveUserActivation = true
+        }
         #if DEBUG || CMUX_BENCH_HOOKS
         WakeupLedger.shared.record("CEF.call", reason: CEFDevToolsLedger.reason(method: method, encodedParams: encodedParams))
         #endif

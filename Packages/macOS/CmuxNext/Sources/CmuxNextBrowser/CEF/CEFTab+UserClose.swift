@@ -16,6 +16,14 @@ extension CEFTab: BrowserUserClosing {
         guard !isClosed, !handedOff, committedURL != nil, let browserID, let shim = runtime.shim, state.processExit == nil else { return false }
         // A second close while the page asks: the question stays, and so does the tab.
         if asksBeforeUnload { return true }
+        // Chromium runs a close's beforeunload only to ask a page the person (or an agent) used: a document with no
+        // sticky user activation never asks. Its renderer still answers first, and a busy one (a page loading or
+        // running script) held the person's close for up to Chromium's 500 ms unload timeout with the tab still in
+        // its strip (Leo, 2026-12-04: "it's like... waiting for a tab to load then closing instead of just closing
+        // it?"). No input ever reached this page, so it cannot ask: it closes now (``mayHaveUserActivation``).
+        // Keep this decision beside the CEF callback and tab state: Rust cannot observe Chromium
+        // beforeunload or AppKit close ordering without recreating this lifecycle boundary.
+        guard mayHaveUserActivation else { return false }
         let waits = shim.tryClose(browserID) == 0
         if waits { runtime.pump?.scheduleRunIfDue() }
         return waits
