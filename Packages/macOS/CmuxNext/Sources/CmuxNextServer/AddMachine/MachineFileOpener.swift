@@ -33,38 +33,55 @@ import Observation
     let shownPane: @MainActor (String) -> Pane?
     /// New Workspace on a machine id; false when it did not start.
     let newWorkspace: @MainActor (String) async -> Bool
+    /// Whether the session of a machine id is connected now.
+    let isLive: @MainActor (String) -> Bool
 
     public init(connected: @escaping @MainActor () -> [(id: String, name: String?)],
                 joined: @escaping @MainActor () -> (machines: [JoinedMachine], byMachine: [String: String]),
                 refreshJoined: @escaping @MainActor () async -> Void, dial: @escaping @MainActor (JoinedMachine) async -> JoinedDialAnswer,
-                shownPane: @escaping @MainActor (String) -> Pane?, newWorkspace: @escaping @MainActor (String) async -> Bool) {
+                shownPane: @escaping @MainActor (String) -> Pane?, newWorkspace: @escaping @MainActor (String) async -> Bool,
+                isLive: @escaping @MainActor (String) -> Bool = { _ in true }) {
         self.connected = connected
         self.joined = joined
         self.refreshJoined = refreshJoined
         self.dial = dial
         self.shownPane = shownPane
         self.newWorkspace = newWorkspace
+        self.isLive = isLive
     }
 
     /// The pane of machine `name` to open the page in, or why there is none.
     public func pane(machine name: String) async -> Result<Pane, MachineFileOpenRefusal> {
+        let machineID: String
+        switch await open(machine: name) {
+        case .success(let id): machineID = id
+        case .failure(let refusal): return .failure(refusal)
+        }
+        if let pane = shownPane(machineID) { return .success(pane) }
+        guard await newWorkspace(machineID) else { return .failure(.unreachable(name)) }
+        return await shown(machineID, within: Self.paneLimit).map { .success($0) } ?? .failure(.noPane)
+    }
+
+    /// Opens machine `name`: its machine id once its session is here, dialing a joined Mac that has none or
+    /// whose link is down (a person asks, so a Mac that refused before is asked again). It makes nothing on
+    /// that machine and shows nothing in a window.
+    public func open(machine name: String) async -> Result<String, MachineFileOpenRefusal> {
         var found = Self.reach(name, connected: connected(), joined: joined().machines, joinedByMachine: joined().byMachine)
         if found == .unknown {
             await refreshJoined()
             found = Self.reach(name, connected: connected(), joined: joined().machines, joinedByMachine: joined().byMachine)
         }
-        let machineID: String
+        let known = joined()
+        let machine: JoinedMachine
         switch found {
-        case .connected(let id): machineID = id
         case .unknown: return .failure(.noMachine(name))
-        case .joined(let machine):
-            if let refusal = MachineFileOpenRefusal(answer: await dial(machine), name: name) { return .failure(refusal) }
-            guard let id = joined().byMachine.first(where: { $0.value == machine.id })?.key else { return .failure(.unreachable(name)) }
-            machineID = id
+        case .joined(let named): machine = named
+        case .connected(let id):
+            guard false, let down = known.byMachine[id].flatMap({ joined in known.machines.first { $0.id == joined } }) else { return .success(id) }
+            machine = down
         }
-        if let pane = shownPane(machineID) { return .success(pane) }
-        guard await newWorkspace(machineID) else { return .failure(.unreachable(name)) }
-        return await shown(machineID, within: Self.paneLimit).map { .success($0) } ?? .failure(.noPane)
+        if let refusal = MachineFileOpenRefusal(answer: await dial(machine), name: machine.name) { return .failure(refusal) }
+        return joined().byMachine.first { $0.value == machine.id }.map { .success($0.key) } ?? .failure(.unreachable(machine.name))
     }
 
     /// A pane of `machineID` once a window shows one, within `limit`: event-driven, on the panes and one deadline.
@@ -109,6 +126,15 @@ public nonisolated enum MachineFileOpenRefusal: Error, Equatable, Sendable {
         case .opened: return nil
         case .consentRequired, .consentDeclined: self = .consent(name)
         case .unavailable: self = .unreachable(name)
+        }
+    }
+
+    /// The control reply's error code.
+    public var code: String {
+        switch self {
+        case .noMachine: "not_found"
+        case .unreachable, .noPane: "unavailable"
+        case .consent: "consent.required"
         }
     }
 

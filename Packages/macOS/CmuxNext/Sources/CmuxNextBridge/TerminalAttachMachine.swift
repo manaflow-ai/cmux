@@ -46,6 +46,7 @@ public import Foundation
 ///   settled resize, and, after the stream announced a grid other than the
 ///   one it reported (another client sized the terminal), on its next key
 ///   press or focus. A hidden view never claims.
+/// - A `viewer` (another of the person's Macs) sizes only by their input here (``TerminalPersonInput``).
 ///
 /// `Link` identifies an open attachment; the driver owns the real object.
 /// Effects must be applied in the order returned, and batches in the order
@@ -91,13 +92,13 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     /// in flight: if that attach fails, the next one opens at once instead of after the backoff.
     private var reattachRequested = false
     private let initialSize: CellSize?
-    private let claimsOnAttach: Bool
+    private let claimsOnAttach: Bool, viewer: Bool
     private let untilLive: LinkStatus? // what the view says until its first replay: `restoring`, `starting` or nothing
     private var lastAttempt = 0
 
     /// `restoring`/`creating`: status until first replay. `targetSize`: when visible, seeds `desiredSize`.
-    public init(initialSize: CellSize?, targetSize: CellSize? = nil, visible: Bool = true, restoring: Bool = false, creating: Bool = false, claimsOnAttach: Bool = false) {
-        self.initialSize = initialSize; self.visible = visible; self.claimsOnAttach = claimsOnAttach
+    public init(initialSize: CellSize?, targetSize: CellSize? = nil, visible: Bool = true, restoring: Bool = false, creating: Bool = false, claimsOnAttach: Bool = false, viewer: Bool = false) {
+        self.initialSize = initialSize; self.visible = visible; self.claimsOnAttach = claimsOnAttach; self.viewer = false
         if visible, let targetSize { self.desiredSize = targetSize }
         untilLive = creating ? .starting : restoring ? .restoring : nil
     }
@@ -195,10 +196,9 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
             hiddenOn = link
             effects.append(.hide(link))
         }
-        effects += syncGeometry(link)
+        effects += viewer && queuedInput.contains(where: { TerminalPersonInput.isFromPerson($0) }) ? reclaim() : syncGeometry(link)
         effects += queuedInput.map { .send(link, $0) }
-        queuedInput = []
-        queuedInputBytes = 0
+        (queuedInput, queuedInputBytes) = ([], 0)
         return effects
     }
 
@@ -212,10 +212,8 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         switch phase {
         case .live(let link):
             // Geometry first, so the program sees this view's width before the key.
-            return reclaim() + [.send(link, data)]
-        case .closed, .exited, .gone:
-            droppedInputBytes += data.count
-            return []
+            return (viewer && !TerminalPersonInput.isFromPerson(data) ? [] : reclaim()) + [.send(link, data)]
+        case .closed, .exited, .gone: droppedInputBytes += data.count; return []
         case .detached, .attaching, .reattaching, .disconnected:
             guard queuedInputBytes + data.count <= Self.maxQueuedInputBytes else {
                 droppedInputBytes += data.count
@@ -232,7 +230,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         guard size.cols > 0, size.rows > 0 else { return [] }
         let changed = desiredSize != size
         desiredSize = size
-        guard let link = liveLink, visible else { return [] }
+        guard let link = liveLink, visible, !viewer || claimed else { return [] }
         // A visible pane that resized takes geometry back, whoever held it.
         guard changed || !claimed || reportedSize != size else { return [] }
         return claim(link, size)
@@ -255,7 +253,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     /// geometry back.
     private mutating func focused() -> [Effect] {
         if liveLink == nil { return reconnect() }
-        return reclaim()
+        return viewer ? [] : reclaim()
     }
 
     /// Take over always sends: under `priority` a claim that did not win changes no grid, so
@@ -362,7 +360,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         var wait = byEvent ? 0 : max(failed, autoReconnects - 1, unprovenLiveDrops - 1)
         if stillRestoring, autoReconnects <= Self.quietRestoreReconnects { wait = min(wait, Self.restoreBackoffCap) }
         lastAttempt += 1
-        var pending = Pending(attempt: lastAttempt, failures: 1, size: visible ? (desiredSize ?? initialSize) : nil, link: nil,
+        var pending = Pending(attempt: lastAttempt, failures: 1, size: attachSize, link: nil,
                               reconnects: byEvent ? 0 : failed)
         pending.waitsBackoff = wait > 0
         phase = .reattaching(pending)
@@ -454,9 +452,12 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
 
     // MARK: Helpers
 
+    /// The size an attach reports: none while hidden or for a viewer, so the attach counts for no grid.
+    private var attachSize: CellSize? { visible && !viewer ? desiredSize ?? initialSize : nil }
+
     private mutating func newPending(failures: Int) -> Pending {
         lastAttempt += 1
-        return Pending(attempt: lastAttempt, failures: failures, size: visible ? (desiredSize ?? initialSize) : nil, link: nil)
+        return Pending(attempt: lastAttempt, failures: failures, size: attachSize, link: nil)
     }
 
     private mutating func setPending(_ pending: Pending) {
@@ -466,7 +467,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     /// Brings the live link's geometry in line with the desired size and
     /// visibility: a visible view reports its latest grid and claims.
     private mutating func syncGeometry(_ link: Link) -> [Effect] {
-        guard visible, let size = desiredSize, !claimed || reportedSize != size else { return [] }
+        guard visible, !viewer || claimed, let size = desiredSize, !claimed || reportedSize != size else { return [] }
         return claim(link, size)
     }
 
@@ -483,8 +484,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     private mutating func end(as ended: Phase, detaching link: Link?) -> [Effect] {
         phase = ended
         droppedInputBytes += queuedInputBytes
-        queuedInput = []
-        queuedInputBytes = 0
+        (queuedInput, queuedInputBytes) = ([], 0)
         claimed = false; reportedSize = nil; echoesDue = []; announcedSize = nil; hiddenOn = nil
         return link.map { [Effect.detach($0)] } ?? []
     }

@@ -43,6 +43,7 @@ mod chat_memory;
 mod chat_perf;
 mod classic;
 mod close_outcome;
+mod device_open;
 mod events;
 mod fallback_socket;
 mod group_create;
@@ -289,11 +290,10 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
     if scope == "browser" && args.get(1).is_some_and(|target| target == "right") {
         return right::parse(&args[2..]).map(Some);
     }
-    if let Some(command) = agent_open::parse(args)? {
-        return Ok(Some(command));
-    }
-    if let Some(command) = group_create::parse(args)? {
-        return Ok(Some(command));
+    for parse in [agent_open::parse, group_create::parse, device_open::parse] {
+        if let Some(command) = parse(args)? {
+            return Ok(Some(command));
+        }
     }
     if scope == "version" {
         if let Some(extra) = args.get(1) {

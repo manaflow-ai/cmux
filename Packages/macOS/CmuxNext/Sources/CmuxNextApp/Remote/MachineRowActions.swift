@@ -3,6 +3,7 @@ import CmuxNextActions
 public import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextPalette
 public import CmuxNextServer
 
 extension AcpmuxPersonLine: JoinedDialLine {}
@@ -18,7 +19,7 @@ extension AcpmuxPersonLine: JoinedDialLine {}
                 guard let services, let environment = QuitAgents.environment(services) else { return nil }
                 return await AcpmuxPersonLine.open(environment, deadline: .seconds(30))
             },
-            openRoute: { [weak services] in services?.serverReach.openSignedIn($0, joined: $1) ?? false },
+            openRoute: { [weak services] in services?.serverReach.openSignedIn($0, peer: $1, socket: $2) },
             isConnected: { [weak services] id in
                 guard let daemon = services?.machines.daemon(machine: id) else { return nil }
                 if case .connected = daemon.store.connectionState { return true }
@@ -40,7 +41,45 @@ extension AcpmuxPersonLine: JoinedDialLine {}
             newWorkspace: { id in
                 guard let daemon = daemon(id) else { return false }
                 return await windows.createWorkspace(on: daemon, into: windows.targetWindow(preferring: windows.active?.state.id)) != nil
-            })
+            }, isLive: { daemon($0)?.connection != nil })
+    }
+
+    /// Open on one of the person's Macs (its id, row id, name or host name): its real session, as one group in
+    /// this sidebar. Nothing is made there, and this window keeps showing what it shows.
+    static func openMac(_ name: String, services: AppServices) async -> Result<String, MachineFileOpenRefusal> {
+        let answer = await fileOpener(services).open(machine: name)
+        if case .success(let id) = answer, let server = services.machines.server(id), server.reach.joinedMac != nil {
+            RemoteGroupHandlers.markWhenNamed(server.daemon, doc: services.sidebarDoc)
+        }
+        return answer
+    }
+
+    /// The person's Macs with no session here yet, for the machine picker and the palette; this Mac is left out.
+    static func openableMacs(_ services: AppServices) -> [PaletteTargetOption] {
+        let opened = Set(services.serverReach.signedIn.joinedByMachine.values), own = ownHostName
+        return services.joinedMachines.openOptions(opened: opened).filter { $0.subtitle.map(shortHost) != own }
+    }
+
+    private static var ownHostName: String {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard gethostname(&buffer, buffer.count) == 0 else { return "" }
+        return shortHost(String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+    }
+
+    private static func shortHost(_ name: String) -> String { name.lowercased().split(separator: ".").first.map(String.init) ?? "" }
+
+    /// The root palette's "Open <Mac>" rows, for a typed name.
+    static func bindOpenRows(_ services: AppServices) {
+        services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "machines.open", showsItemsForEmptyQuery: false) { [weak services] in
+            guard let services, services.registry.isAvailable("machine.reconnect") else { return [] }
+            return openableMacs(services).map { mac in
+                let key = "machines.open:\(mac.id)"
+                return PaletteItem(id: key, title: mac.title, subtitle: mac.subtitle, symbol: mac.symbol, keywords: ["machine", "mac"],
+                                   primary: PaletteCommand(id: "open", title: mac.title, symbol: "return", effect: .perform { [weak services] in
+                                       _ = services?.registry.perform("machine.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: mac.id), origin: .user))
+                                   }), frecencyKey: key)
+            }
+        })
     }
 
     /// A joined machine's menu item. Revoke asks first; Rotate and Revoke read the list again after.
@@ -65,6 +104,7 @@ extension AcpmuxPersonLine: JoinedDialLine {}
 
     static func bindJoinedActions(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
+        bindOpenRows(services)
         bindJoinedActions(into: registry, store: { [weak services] in services?.joinedMachines },
                           labsOn: { true },
                           perform: { [weak services] action, machine, rowID in

@@ -155,6 +155,7 @@ enum ControlHelperPolicy {
         "context.keys": .see,
         // Joining another device to this cmux.
         "device.join_line": .never,
+        // Opening another of the person's Macs asks its person.
         "docks.state": .see,
         "errors.clear": .control,
         "errors.list": .control,

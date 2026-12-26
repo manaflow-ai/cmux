@@ -50,6 +50,8 @@ enum RemoteGroupHandlers {
         registry.argumentSuggestions = { $0 == ActionSuggestions.remoteHosts ? hosts.choices().map { ActionEnumCase(value: $0.destination, title: $0.title) } : otherSuggestions?($0) ?? [] }
         // Back to rows of the one list; the host stays connected and its workspaces stay.
         registry.bind("remote.removeGroup", run: { invocation in
+            // One of the person's Macs: its group is its session here, so it goes with it.
+            if let machine = invocation.target?.id ?? invocation["machine"]?.stringValue, context.services.serverReach.removeSignedIn(machine) { return }
             guard let session = session(invocation, context) else {
                 throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             }
@@ -71,8 +73,17 @@ enum RemoteGroupHandlers {
             }
             let machine = JoinedMachine.linkedMachine(given, in: context.services.joinedMachines.machines)
             let machines = context.services.machines
+            if route(machine, machines) == .none, let joined = context.services.joinedMachines.openable(given) {
+                // task-owner: one Open, ends with its answer; a refusal says why.
+                Task {
+                    if case .failure(let refusal) = await MachineRowActions.openMac(joined.id, services: context.services), let message = refusal.message {
+                        context.services.registry.refuse(message)
+                    }
+                }
+                return
+            }
             switch route(machine, machines) {
-            case .wakeServer: machines.server(machine)?.wake()
+            case .wakeServer: machines.server(machine)?.reconnectForPerson()
             case .retryCloud: throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             case .ssh: _ = registry.perform("remote.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), origin: invocation.origin))
             case .none: throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
@@ -80,7 +91,7 @@ enum RemoteGroupHandlers {
         })
         ActionTargetVisibility.hide("machine.reconnect", in: registry) { invocation in
             guard let machine = invocation.target?.id else { return true }
-            return !route(machine, context.services.machines).showsSharedRow
+            return !route(machine, context.services.machines).showsSharedRow && context.services.joinedMachines.openable(machine) == nil
         }
         // Only a remote group's header offers it.
         ActionTargetVisibility.hide("remote.removeGroup", in: registry) { invocation in
@@ -121,6 +132,20 @@ enum RemoteGroupHandlers {
                 }
                 if Self.shouldContinueMarking(status: status) { continue }
                 return
+            }
+        }
+    }
+
+    /// Marks the machine section of one of the person's Macs a remote group once its daemon names its session.
+    static func markWhenNamed(_ daemon: DaemonService, doc: SidebarDocument) {
+        let store = daemon.store
+        // task-owner: ends when the daemon names its session or its connection ends
+        Task {
+            for await (session, connected) in ObservationStream({ () -> (String?, Bool) in
+                if case .connected = store.connectionState { (store.registryID, true) } else { (store.registryID, false) }
+            }) {
+                if let session { return mark(session: session, doc: doc) }
+                guard connected else { return }
             }
         }
     }

@@ -84,6 +84,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
         restoring: Bool = false,
         creating: Bool = false,
         claimsOnAttach: Bool = false,
+        viewer: Bool = false,
         outputHighWater: Int = 1 << 20,
         opener: @escaping Opener,
         onFailure: @escaping @Sendable (any Error) -> Void = { _ in },
@@ -93,7 +94,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
         backoffDelay: @escaping BackoffDelay = { _ in },
         onGridSent: GridSent? = nil
     ) {
-        core = Mutex(Core(machine: Machine(initialSize: initialSize, targetSize: targetSize, visible: visible, restoring: restoring, creating: creating, claimsOnAttach: claimsOnAttach)))
+        core = Mutex(Core(machine: Machine(initialSize: initialSize, targetSize: targetSize, visible: visible, restoring: restoring, creating: creating, claimsOnAttach: claimsOnAttach, viewer: viewer)))
         queue = TerminalStepQueue(highWater: outputHighWater)
         self.opener = opener
         self.onFailure = onFailure
