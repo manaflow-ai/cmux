@@ -926,6 +926,16 @@ PROVIDER_REFUSAL = re.compile(
     r"^: (?:QuotaExceeded(?: \(([a-zA-Z][a-zA-Z0-9.]{0,40})\))?"
     r"|ServiceUnavailable(?: \(([a-zA-Z][a-zA-Z0-9._-]{0,63}(?: \((?:HTTP [0-9]{3}|no response)\))?)\))?"
     r"|ForkIncomplete)$")
+# The same for a 409 (vmapi/CloudProvider.ts vmApiError): "VM API: HTTP 409: Conflict (<name>)", the name one of the
+# platform's own fixed ones (its KNOWN_REFUSALS). Production 2026-12-25 12:33Z: one machine's create was refused four
+# times and the class read only "VM API: HTTP 409", so nobody could tell a create that still ran from a full provider.
+# A name not listed here is dropped, as is everything after the name.
+PROVIDER_CONFLICTS = frozenset({
+    "a create under this key is still running", "this create's key was used elsewhere", "this create was cancelled",
+    "no capacity for a new VM right now", "the team's private network is full", "the image's revision changed",
+    "this create's key refuses it for good",
+})
+PROVIDER_CONFLICT = re.compile(r"^: Conflict(?: \(([^()]{1,80})\))?")
 # Every provider module prefixes its messages with its name (vmapi/CloudProvider.ts unavailable: "VM API: ...",
 # vmapi/Network.ts "VM API network: ...", gce "GCE: ...", ownhost "own-host: "); the class keeps the prefix.
 PROVIDER_SOURCES = ("VM API network: ", "VM API: ", "GCE: ", "own-host: ")
@@ -994,6 +1004,10 @@ def _provider_phrase_class(message):
     m = PROVIDER_HTTP.match(message)
     if m:
         refusal = PROVIDER_REFUSAL.match(message[m.end():])
+        conflict = PROVIDER_CONFLICT.match(message[m.end():]) if m.group(1) == "409" else None
+        if conflict:
+            name = conflict.group(1)
+            return "HTTP 409: Conflict" + (f" ({name})" if name in PROVIDER_CONFLICTS else "")
         return f"HTTP {m.group(1)}" + (message[m.end():] if refusal else "")
     m = PROVIDER_STEP_HTTP.match(message)
     if m:
