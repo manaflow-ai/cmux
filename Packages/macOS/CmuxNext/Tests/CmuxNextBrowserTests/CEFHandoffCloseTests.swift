@@ -38,6 +38,28 @@ import Testing
         #expect(ShimLog.tryCloses == 1)
     }
 
+    @Test func closingDuringRestoreDoesNotAskTheInitialEmptyDocument() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let destination = "https://news.example/"
+        let tab = try rig.committedTab(at: "about:blank", restoring: destination)
+        rig.runtime.handle(.loadEnd(browser: Rig.browser, httpStatus: 200))
+        #expect(!tab.pageDecidesUserClose())
+        #expect(ShimLog.tryCloses == 0)
+
+        rig.runtime.handle(.loadStart(browser: Rig.browser, url: destination, fromPost: false))
+        #expect(tab.pageDecidesUserClose())
+        #expect(ShimLog.tryCloses == 1)
+    }
+
+    @Test func closingAnExplicitBlankPageStillAsksTheDocument() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.committedTab(at: "about:blank", restoring: "about:blank")
+        #expect(tab.pageDecidesUserClose())
+        #expect(ShimLog.tryCloses == 1)
+    }
+
     /// A tab the person was already using (not opened for the flow) takes the return and stays open: no close at all.
     @Test func aTabNotOpenedForTheFlowStaysOpen() throws {
         let rig = try Rig()
@@ -83,11 +105,12 @@ import Testing
         }
 
         /// A shown tab whose browser exists and whose first page, `url`, committed.
-        func committedTab(at url: String) throws -> CEFTab {
+        func committedTab(at url: String, restoring destination: String? = nil) throws -> CEFTab {
             let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: runtime)
             let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
             tab.delegate = intents
             host.add(tab)
+            if let destination { tab.load(try #require(URL(string: destination))) }
             host.ensureCreated(tab)
             let request = try #require(runtime.pendingWindows.keys.first)
             runtime.handle(.afterCreated(browser: Self.browser, request: request, window: 1))
