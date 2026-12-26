@@ -1459,16 +1459,10 @@ jobs:
           # neovim: the OSC 7577 Neovim test (terminal_host_recovery program_resume). apt-ensure.sh installs only what
           # is missing, and names the host when it cannot.
           bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config bubblewrap neovim
-          # As cmux-tui-spec.yml's acpmux tests: probe first, sudo only where the probe fails and sudo asks nothing.
-          if ! bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
-            userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-            if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ] && sudo -n true 2>/dev/null; then
-              sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-            fi
-            if ! bwrap --unshare-all --ro-bind / / true; then
-              echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap: it allows no unprivileged user namespaces"
-              exit 1
-            fi
+          # A host that refuses user namespaces is named and the job stops: it changes no setting of the machine.
+          if ! bwrap --unshare-all --ro-bind / / true; then
+            echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap: it allows no unprivileged user namespaces"
+            exit 1
           fi
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
 
