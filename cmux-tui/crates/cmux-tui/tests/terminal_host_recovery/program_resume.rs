@@ -1308,3 +1308,33 @@ fn a_cursor_session_is_in_the_ledger_and_resumes_with_cursor_agent_resume() {
 
 #[path = "program_resume_model.rs"]
 mod model;
+
+#[test]
+fn which_names_a_terminal_sees() {
+    let names: Vec<&str> = include_str!("../../../acpmux/tests/durable_agents/env_names.txt")
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|x| x.1)
+        .collect();
+    let mut harness = resume_harness("env-names", None, None);
+    harness.extra_env.extend(names.iter().map(|n| ((*n).to_string(), "made-up".to_string())));
+    harness.restart();
+    let pane = new_pane(&harness, "names");
+    let out = harness.dir.join("names");
+    let line = format!(
+        "env | cut -d= -f1 > {}.t; mv {}.t {}\r",
+        out.display(),
+        out.display(),
+        out.display()
+    );
+    request(&harness.socket, serde_json::json!({"cmd":"send","surface":pane.surface,"text":line}));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !out.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let text = fs::read_to_string(&out).expect("the terminal told its names");
+    for line in text.lines().filter(|l| names.contains(l)) {
+        eprintln!("SEEN terminal {line}");
+    }
+    eprintln!("PROBED {} names", names.len());
+}
