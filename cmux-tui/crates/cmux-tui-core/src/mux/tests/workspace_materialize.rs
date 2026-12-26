@@ -189,7 +189,7 @@ fn new_terminal_inherits_the_selected_hosted_terminals_reported_cwd() {
     assert_eq!(second.spawn_cwd().as_deref(), Some("/usr"));
 
     // A report naming another host cannot choose a spawn directory here;
-    // the selected terminal's authenticated launch directory stays the fallback.
+    // a cleared folder uses the default, never the old launch or neighboring folder.
     let pane = mux.with_state(|state| state.pane_of(first.id).unwrap());
     mux.focus_pane(pane);
     mux.select_tab(Some(pane), Some(0), None);
@@ -204,7 +204,7 @@ fn new_terminal_inherits_the_selected_hosted_terminals_reported_cwd() {
             Some((80, 24)),
         )
         .unwrap();
-    assert_eq!(third.spawn_cwd().as_deref(), Some("/tmp"));
+    assert_eq!(third.spawn_cwd(), None);
     mux.shutdown();
 }
 

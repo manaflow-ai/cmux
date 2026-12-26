@@ -403,6 +403,14 @@ impl HolderSink {
         self.state.lock().recover_poison().in_flight_replay
     }
 
+    /// A holder prologue is one unnumbered run. Its VT directory and the
+    /// host marker that qualifies it may land in different reader buffers.
+    /// Ask before confirm_parsed consumes the run.
+    pub(crate) fn in_flight_splits_prologue(&self) -> bool {
+        let state = self.state.lock().recover_poison();
+        state.runs.front().is_some_and(|run| run.offset.is_none() && run.len > state.in_flight)
+    }
+
     #[cfg(test)]
     pub(crate) fn read_for_test(&self, buf: &mut [u8]) -> usize {
         self.read(buf).0

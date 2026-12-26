@@ -317,6 +317,7 @@ impl Surface {
         self.as_pty().is_some_and(|pty| match &*pty.published_directory.lock().unwrap() {
             PublishedDirectory::Unreported => false,
             PublishedDirectory::Cleared => directory.is_none(),
+            PublishedDirectory::Reported(None) if self.directory_was_reported() => false,
             PublishedDirectory::Reported(value) => value == directory,
         })
     }
@@ -324,11 +325,7 @@ impl Surface {
     pub(crate) fn commit_published_directory(&self, directory: Option<String>) {
         if let Some(pty) = self.as_pty() {
             let mut published = pty.published_directory.lock().unwrap();
-            let cleared = directory.is_none()
-                && matches!(
-                    *published,
-                    PublishedDirectory::Reported(Some(_)) | PublishedDirectory::Cleared
-                );
+            let cleared = directory.is_none() && self.directory_was_reported();
             *published = if cleared {
                 PublishedDirectory::Cleared
             } else {
@@ -364,6 +361,9 @@ impl Surface {
                     platform::local_terminal_pwd_to_local_path(value)
                 }
             })
+            // Check outside both the parser and registry locks. A hostless
+            // CurrentDir from a nested shell need not exist on this machine.
+            .filter(|path| path.is_dir())
             .map(|path| path.to_string_lossy().into_owned());
         let Some(mux) = pty.mux.upgrade() else { return };
         match mux.publish_terminal_directory(self, &raw, directory) {
@@ -386,6 +386,20 @@ impl PtyTerminalRuntime {
     /// [`PtyTerminalRuntime::record_directory`] of `term`'s pwd, after an
     /// output chunk: the pwd is read into a `String` only when it changed.
     pub(super) fn record_terminal_directory(&self, term: &Terminal) {
+        let host = {
+            let metadata =
+                self.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            metadata.directory_host
+        };
+        if host != crate::terminal_metadata::DirectoryHost::Local {
+            // Even a first report from a foreign shell clears the launch
+            // folder. Its raw path never becomes a local cwd candidate.
+            if !self.directory_reported.swap(true, Ordering::AcqRel) {
+                self.directory_pending.store(true, Ordering::Release);
+            }
+            self.record_directory(None);
+            return;
+        }
         {
             let previous = self.pwd.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if term.pwd_is(previous.as_deref()) {

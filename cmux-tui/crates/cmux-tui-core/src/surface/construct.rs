@@ -318,7 +318,7 @@ impl Surface {
         for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
             cmd.env_remove(key);
         }
-        let cwd = opts.cwd.clone().or_else(platform::default_terminal_cwd);
+        let cwd = opts.launch_cwd();
         if let Some(cwd) = cwd.as_deref() {
             cmd.cwd(cwd);
         }

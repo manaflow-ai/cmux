@@ -217,11 +217,15 @@ fn holder_prologue(pty: &PtySurface, max_bytes: usize, at_point: &mut dyn FnMut(
         let metadata =
             pty.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let progress = metadata.osc_progress().to_owned();
-        let progress = if progress.is_empty() {
+        let mut progress = if progress.is_empty() {
             Vec::new()
         } else {
             format!("\x1b]9;{progress}\x1b\\").into_bytes()
         };
+        // VT replay restores the directory but loses the separate host.
+        // Restore its foreign status after replay without retaining the
+        // original identity, before any pending or live CurrentDir.
+        progress.extend_from_slice(metadata.directory_host.marker());
         // First, where only this prologue can put it: the prompt or command the shell is at.
         // The replay carries no OSC 133 marks, and a daemon that adopts the shell after an
         // update must see it at its prompt to park it when PTYs run low
@@ -290,8 +294,7 @@ fn holder_command(opts: &SurfaceOptions) -> HolderCommand {
             entry
         })
         .collect();
-    let cwd =
-        opts.cwd.clone().or_else(platform::default_terminal_cwd).unwrap_or_else(|| "/".into());
+    let cwd = opts.launch_cwd().unwrap_or_else(|| "/".into());
     // A frontend's shell starts through login(1) (`login_shell`): a login
     // shell, a utmpx record, and "Last login" as the first paint. The
     // holder's CLOSE signals every process group on the PTY, so the shell
