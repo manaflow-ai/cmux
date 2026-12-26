@@ -37,6 +37,7 @@ BASE_URL = "https://files.cmux.com/cmux-tui"
 TARGET = "x86_64-unknown-linux-musl"
 # published name -> the name the harness and the daemons look for (cmux-tui runs its hosts from the file beside it)
 BINARIES = {"cmux-tui-acpmux": "acpmux", "cmux-tui": "cmux-tui", "cmux-tui-host": "cmux-tui-host"}
+AGENT = {"User-Agent": "memory-item-nightly/1"}  # the CDN refuses Python's default one with a 403
 METRIC = "infinite_items.n*.mb_per_item"
 
 
@@ -45,14 +46,14 @@ class NoData(Exception):
 
 
 def get(url: str, headers: dict | None = None, tries: int = 4) -> bytes | None:
-    """The body, None for a 404 or 403 (an object that is not there), NoData when it never answers."""
+    """The body, None for a 404 (an object that is not there), NoData when it is refused or never answers."""
     last: object = None
     for attempt in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=120) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={**AGENT, **(headers or {})}), timeout=120) as r:
                 return r.read()
         except urllib.error.HTTPError as error:
-            if error.code in (403, 404):
+            if error.code == 404:
                 return None
             last = error
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
