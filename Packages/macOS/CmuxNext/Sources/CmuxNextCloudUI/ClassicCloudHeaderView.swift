@@ -13,7 +13,7 @@ final class ClassicCloudHeaderView: NSView {
 
     private(set) var team = Team()
     /// The team menu, made when it opens.
-    var menu: (() -> NSMenu?)?
+    var teamMenu: (() -> NSMenu?)?
     var onInvite: (() -> Void)?
     private let chip = ClassicCloudPressButton(label: ClassicCloudStrings.activeTeam)
     private let chipIcon = NSImageView(), chipChevron = NSImageView()
@@ -75,7 +75,7 @@ final class ClassicCloudHeaderView: NSView {
     }
 
     private func openMenu() {
-        guard let menu = menu?(), !menu.items.isEmpty else { return }
+        guard let menu = teamMenu?(), !menu.items.isEmpty else { return }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: chip, gap: PopupPlacement.defaultGap), in: chip)
     }
 

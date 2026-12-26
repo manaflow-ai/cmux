@@ -41,7 +41,7 @@ public struct ClassicCloudController {
         /// The active team, for the pane's header.
         public var team: () -> (name: String?, isSwitching: Bool) = { (nil, false) }
         /// The team menu, whose Invite and Create Team… run the pane's own dialogs.
-        public var teamMenu: (_ invite: @escaping () -> Void, _ createTeam: @escaping () -> Void) -> NSMenu? = { _, _ in nil }
+        public var teamMenu: (_ invite: @escaping @MainActor @Sendable () -> Void, _ createTeam: @escaping @MainActor @Sendable () -> Void) -> NSMenu? = { _, _ in nil }
         /// Shows the team's members, and makes a team.
         public var manageTeam: () -> Void = {}
         public var createTeam: (_ name: String) -> Void = { _ in }

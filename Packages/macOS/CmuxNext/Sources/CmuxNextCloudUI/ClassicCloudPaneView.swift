@@ -39,7 +39,7 @@ public final class ClassicCloudPaneView: NSView {
 
     private func build() {
         let host = controller.host
-        header.menu = { [controller] in host.teamMenu({ Task { await controller.invite() } }, { Task { await controller.createTeam() } }) } // task-owner: one click's dialog, ends with the window
+        header.teamMenu = { [controller] in host.teamMenu({ Task { await controller.invite() } }, { Task { await controller.createTeam() } }) } // task-owner: one click's dialog, ends with the window
         header.onInvite = { [weak self, controller] in self?.run { await controller.invite() } }
         newButton.shortcut = { host.shortcut("newCloudMachine") }
         newButton.showsHints = { DesignSettings.shared.showModifierHoldHints }
@@ -169,7 +169,7 @@ public final class ClassicCloudPaneView: NSView {
     private func refresh() {
         controller.inventory.reload()
         for machine in content.machines where machine.state == .connected {
-            for tab in Set([.ports, tabs.open[machine.id] ?? .ports]) { read(tab, of: machine.id) }
+            for tab in Set<ClassicCloudDetailsView.Tab>([.ports, tabs.open[machine.id] ?? .ports]) { read(tab, of: machine.id) }
         }
     }
 
@@ -190,7 +190,7 @@ public final class ClassicCloudPaneView: NSView {
             tabs.open[id] = tabs.open[id] == tab ? nil : tab
             if tabs.open[id] == tab { read(tab, of: id) }
         case .refreshTabs:
-            for tab in Set([.ports, tabs.open[id] ?? .ports]) { read(tab, of: id) }
+            for tab in Set<ClassicCloudDetailsView.Tab>([.ports, tabs.open[id] ?? .ports]) { read(tab, of: id) }
         default: run { [controller] in await controller.run(action, on: id) }
         }
     }

@@ -111,7 +111,10 @@ final class ClassicCloudInviteCard: ClassicCloudCard, NSTextFieldDelegate {
         show()
         // task-owner: one press, bounded by its call's deadline.
         Task {
-            do { then(&form, try await call()) } catch { form.status = .failed(actions.errorText(error)) }
+            do {
+                let answer = try await call()
+                then(&form, answer)
+            } catch { form.status = .failed(actions.errorText(error)) }
             form.isWorking = false
             emailField.stringValue = form.text
             show()

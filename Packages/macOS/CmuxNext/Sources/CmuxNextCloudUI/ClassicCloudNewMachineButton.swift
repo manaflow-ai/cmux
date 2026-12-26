@@ -43,11 +43,14 @@ final class ClassicCloudNewMachineButton: NSView {
             button.addSubview(view)
         }
         addSubview(button)
+        // The pane folds the whole of it away by its height, so the lower edge gives.
+        let bottom = button.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Metrics.space1)
+        bottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space3),
             button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.space3),
             button.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.space2),
-            button.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Metrics.space1),
+            bottom,
             button.heightAnchor.constraint(equalToConstant: Self.height),
             row.centerXAnchor.constraint(equalTo: button.centerXAnchor), row.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             row.leadingAnchor.constraint(greaterThanOrEqualTo: button.leadingAnchor, constant: Metrics.space2),

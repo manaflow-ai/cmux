@@ -170,7 +170,8 @@ final class ClassicCloudRowList: NSStackView {
     func show(_ next: [Item]) {
         guard next != items else { return }
         items = next
-        for (id, row) in rows where !next.contains(where: { $0.id == id }) {
+        let kept = Set(next.map(\.id))
+        for (id, row) in rows where !kept.contains(id) {
             row.removeFromSuperview()
             rows[id] = nil
         }
@@ -178,7 +179,7 @@ final class ClassicCloudRowList: NSStackView {
             let row = rows[item.id] ?? makeRow(item.id)
             row.show(item)
             row.button.onDrag = item.isDraggable ? { [weak self, weak row] event in if let row { self?.onDrag?(item.id, event, row) } } : nil
-            guard arrangedSubviews.firstIndex(of: row) != index else { continue }
+            guard !arrangedSubviews.indices.contains(index) || arrangedSubviews[index] !== row else { continue }
             insertArrangedSubview(row, at: index)
             row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
