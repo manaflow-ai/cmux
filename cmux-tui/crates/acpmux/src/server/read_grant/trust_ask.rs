@@ -49,7 +49,7 @@ fn card_here(mac: bool, keyed: bool, signed_in: bool) -> bool {
 async fn answered_here(hub: &Hub) -> bool {
     let keyed = hub.person.has_key();
     let signed_in = tokio::task::spawn_blocking(crate::machine_record::signed_in_here);
-    card_here(cfg!(target_os = "macos"), keyed, !keyed && signed_in.await.unwrap_or(true))
+    card_here(hub.trust_mac(), keyed, !keyed && signed_in.await.unwrap_or(true))
 }
 
 async fn ask(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
@@ -123,15 +123,6 @@ async fn store<T: Send + 'static>(
         .map_err(RpcError::internal)
 }
 
-#[cfg(all(test, acpmux_tests_server))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_mac_with_a_person_shows_the_card() {
-        assert!(card_here(true, true, false));
-        assert!(card_here(true, false, true), "a quit app let another computer's answer stand");
-        assert!(!card_here(true, false, false));
-        assert!(!card_here(false, true, true));
-    }
-}
+#[cfg(all(test, acpmux_tests_server, unix))]
+#[path = "trust_ask_tests.rs"]
+mod tests;

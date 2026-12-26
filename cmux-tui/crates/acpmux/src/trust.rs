@@ -91,6 +91,14 @@ pub struct Paths {
     pub peer_scratch: Option<PathBuf>,
 }
 
+/// What a trust answer from another machine is judged against, where a test names it
+/// (`server/remote_guard/home_rule.rs`); None: this user's home folder, and what this machine is.
+#[derive(Debug, Default)]
+pub struct Here {
+    pub home: Option<PathBuf>,
+    pub mac: Option<bool>,
+}
+
 impl Paths {
     /// The user's files and this daemon's record (`config::home()`).
     pub fn current() -> Option<Self> {

@@ -426,3 +426,23 @@ fn trust_asks_are_kept_apart_and_shown_with_the_others() {
     assert_eq!(store.take_trust_ask("t2").unwrap().folder, t.granted);
     assert!(store.take_trust_ask("t2").is_none() && store.grants.is_empty());
 }
+
+/// Not Now holds for that folder, and a few of them for every folder, until the time is over.
+#[test]
+fn not_now_holds_for_a_while() {
+    let mut store = Store::default();
+    let ask = |store: &mut Store, name: &str, now: u64| {
+        store.ask_trust(Path::new(name), now, format!("{name}@{now}"));
+        store.trust_asked(Path::new(name), now)
+    };
+    assert!(ask(&mut store, "/a", 10));
+    store.decline_trust("/a@10", 11);
+    assert!(!ask(&mut store, "/a", 12), "asked again at once");
+    assert!(ask(&mut store, "/b", 12), "one Not Now is about one folder");
+    store.decline_trust("/b@12", 13);
+    assert!(ask(&mut store, "/c", 14) && ask(&mut store, "/d", 14));
+    store.decline_trust("/c@14", 15);
+    assert!(!ask(&mut store, "/e", 16), "a caller that goes on asks no more");
+    assert!(store.shown(16).is_empty(), "its other questions stay on the card");
+    assert!(ask(&mut store, "/a", 16 + TRUST_QUIET));
+}

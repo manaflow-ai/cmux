@@ -1637,6 +1637,8 @@ async fn forwarded_prompt_replays_events_after_peer_connection_flap() {
 /// its own disk: B checks the folder itself (one B lacks is refused by B) and
 /// records the answer, and the pane's prompt then goes. A's Web client still
 /// cannot answer, and a set for no peer's session is still checked on A.
+/// Where B is a Mac, the answer only asks the person at B
+/// (`read_grant/trust_ask.rs`).
 #[tokio::test]
 async fn cmux_next_app_trust_answer_is_checked_and_recorded_by_the_owner() {
     let root = std::env::temp_dir().join(format!("api-tp-{}", std::process::id()));
@@ -1735,6 +1737,15 @@ async fn cmux_next_app_trust_answer_is_checked_and_recorded_by_the_owner() {
     // trust here or on the selected peer.
     assert!(!local_record.exists());
     assert!(!record.exists());
+    // On a Mac, B asks the person there and records nothing: A's Trust is not an answer given at B.
+    b.set_trust_mac(Some(true));
+    let asked = app.call(method::ACP_TRUST_SET, scoped(&work, session_id, "b")).await.unwrap();
+    assert_eq!((&asked["level"], &asked["asked"]), (&json!("unknown"), &json!(true)), "{asked}");
+    assert!(!record.exists(), "a Mac recorded a trust nobody there gave");
+    let err = app.call(method::SESSION_PROMPT, prompt("still-asked")).await.unwrap_err();
+    assert!(err.starts_with("trust.pending"), "{err}");
+    // A server has no app to ask, and takes the answer over its owner's own connection.
+    b.set_trust_mac(Some(false));
     let ok = app.call(method::ACP_TRUST_SET, scoped(&work, session_id, "b")).await.unwrap();
     assert_eq!(ok["peer"], "b", "{ok}");
     assert_eq!(ok["level"], "trusted", "{ok}");
@@ -1773,6 +1784,7 @@ async fn explicit_peer_trust_is_sessionless_and_keeps_each_machines_record_separ
     let b = hub(cfg).await;
     a.set_trust_gate(Some(paths("a")));
     b.set_trust_gate(Some(paths("b")));
+    b.set_trust_mac(Some(false));
     let (port, peer_token) = listen_with_peer_token(b.clone(), "sessionless-trust").await;
     let (relay, from_b) = recording_relay(port).await;
     a.add_peer("b", &format!("ws://127.0.0.1:{relay}"), Some("tok".into()), Some(peer_token), true)

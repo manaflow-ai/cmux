@@ -73,6 +73,16 @@ pub struct Store {
     /// so an acpmux from before them still reads this file, and neither fills the other's room.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trust_asks: Vec<Ask>,
+    /// The trust asks the person answered Not Now, for as long as that answer holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trust_declined: Vec<Declined>,
+}
+
+/// A folder the person did not trust when another computer asked, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Declined {
+    pub folder: PathBuf,
+    pub at: u64,
 }
 
 /// The store in `path`: empty when it is missing or unreadable (default deny).
@@ -264,6 +274,10 @@ pub struct Approval {
 
 /// An ask older than this is dropped: the call that made it has long given up.
 pub const ASK_TTL: u64 = 24 * 60 * 60;
+/// How long a Not Now to a trust ask holds: another computer's Trust asks nothing in that time.
+pub const TRUST_QUIET: u64 = 60 * 60;
+/// This many Not Nows in [`TRUST_QUIET`] hold for every folder.
+pub const TRUST_DECLINES: usize = 3;
 /// The most asks kept; a new one drops the oldest.
 pub const MAX_ASKS: usize = 16;
 /// How long a one-call approval waits for its call to come again.
@@ -454,6 +468,11 @@ impl Store {
     /// Whether a trust ask for `folder` still waits for its answer.
     pub fn trust_asked(&self, folder: &Path, now: u64) -> bool {
         self.trust_asks.iter().any(|a| a.folder == folder && now < a.at.saturating_add(ASK_TTL))
+    }
+
+    /// The person's Not Now to the trust ask with this `id`.
+    pub fn decline_trust(&mut self, id: &str, _now: u64) -> Option<Ask> {
+        self.take_trust_ask(id)
     }
 
     /// Takes the trust ask with this `id`, when there is one.
