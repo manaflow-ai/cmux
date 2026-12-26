@@ -768,11 +768,11 @@ export function cloudContext(env: Env = process.env, o: { url?: string; team?: s
 /** The code a caller reads: the backend's own when it refused, else this layer's. */
 const codeOf = (e: OpError) => ((e.details as Json | undefined)?.backend_code as string | undefined) ?? e.code;
 
-/** `{error, code}` of anything thrown, with the exit code it maps to. */
-export function refusalOf(e: unknown, what = "cloud"): { error: string; code: string; exit: number } {
+/** `{error, code}` of anything thrown, with the exit code it maps to. `sent`: a send's, whether Cloud has the prompt. */
+export function refusalOf(e: unknown, what = "cloud"): { error: string; code: string; exit: number; sent?: boolean | null } {
   const err = toOpError(e, what);
   const d = err.details as Json | undefined;
-  return { error: (d?.backend_message as string | undefined) || err.message, code: codeOf(err), exit: err.exit || EXIT.failed };
+  return { error: (d?.backend_message as string | undefined) || err.message, code: codeOf(err), exit: err.exit || EXIT.failed, ...(d && "sent" in d ? { sent: d.sent as boolean | null } : {}) };
 }
 
 // ---------- the command line ----------
@@ -912,7 +912,7 @@ export async function cloudCommand(words: string[], io: Io = { out: (l) => conso
   const json = (words.includes("--") ? words.slice(0, words.indexOf("--")) : words).includes("--json");
   const refuse = (e: unknown) => {
     const r = refusalOf(e);
-    if (json) io.out(JSON.stringify({ error: r.error, code: r.code }));
+    if (json) io.out(JSON.stringify({ error: r.error, code: r.code, ...("sent" in r ? { sent: r.sent } : {}) }));
     else io.err(`cloud: ${r.error} (${r.code})`);
     return r.exit;
   };

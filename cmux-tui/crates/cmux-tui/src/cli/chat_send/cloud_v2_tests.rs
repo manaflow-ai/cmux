@@ -99,15 +99,70 @@ fn a_failed_turn_a_timeout_and_a_refusal_keep_chat_sends_exits() {
     assert_eq!((error["code"].as_str(), exit), (Some("chat.wait_timeout"), 3));
     assert_eq!(error["details"]["answer"]["timed_out"], true);
 
-    let refused = json!({"error": {"code": "not_found", "message": "no chat th_9"}}).to_string();
-    let turn::Outcome::Failed { error, exit } = read_answer(Some(4), "s", "", &refused) else {
+    let gone = json!({"error": "no chat th_9", "code": "chat.not_found", "sent": false});
+    let turn::Outcome::Failed { error, exit } = read_answer(Some(5), "s", &gone.to_string(), "")
+    else {
         panic!()
     };
-    assert_eq!((error["code"].as_str(), exit), (Some("not_found"), 4));
+    assert_eq!((error["code"].as_str(), exit), (Some("chat.not_found"), 5));
+    assert_eq!(error["message"], "no chat th_9");
+}
 
-    let turn::Outcome::Failed { error, exit } = read_answer(None, "s", "", "killed") else {
-        panic!()
+/// Its code, whether a retry is offered, and the words.
+fn failure(outcome: &turn::Outcome) -> (String, bool, String) {
+    let turn::Outcome::Failed { error, .. } = outcome else { panic!("it worked") };
+    let text = |key: &str| error[key].as_str().unwrap().to_owned();
+    (text("code"), error["retryable"].as_bool().unwrap(), text("message"))
+}
+
+#[test]
+fn a_send_nobody_confirmed_is_never_offered_again() {
+    let unsaid = json!({"error": "fetch failed", "code": "server.unreachable", "sent": null});
+    let late = std::io::Error::new(std::io::ErrorKind::TimedOut, "ran past its bound");
+    for outcome in [
+        read_answer(None, "s", "", "killed"),
+        read_answer(Some(0), "s", "", ""),
+        read_answer(Some(7), "s", &unsaid.to_string(), ""),
+        no_run(&late),
+    ] {
+        let (code, retryable, message) = failure(&outcome);
+        assert_eq!((code.as_str(), retryable), ("chat.cloud_unconfirmed", false));
+        assert_eq!(message, UNCONFIRMED);
+    }
+    let unread = json!({"error": "fetch failed", "code": "server.unreachable", "sent": true});
+    let (code, retryable, message) = failure(&read_answer(Some(7), "s", &unread.to_string(), ""));
+    assert_eq!((code.as_str(), retryable), ("chat.cloud_reply_unread", false));
+    assert!(message.starts_with("Cloud has this message"), "{message}");
+}
+
+#[test]
+fn a_send_that_never_left_can_be_tried_again() {
+    let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let (code, retryable, _) = failure(&no_run(&missing));
+    assert_eq!((code.as_str(), retryable), ("chat.cloud_v2_unreachable", true));
+    let refusal = |code: &str| json!({"error": "no", "code": code, "sent": false}).to_string();
+    for (code, again) in [
+        ("server.unreachable", true),
+        ("chat.not_ready", true),
+        ("auth.required", false),
+        ("chat.not_found", false),
+    ] {
+        let (said, retryable, message) = failure(&read_answer(Some(1), "s", &refusal(code), ""));
+        assert_eq!((said.as_str(), retryable, message.as_str()), (code, again, "no"));
+    }
+}
+
+#[test]
+fn only_a_chat_cloud_never_had_goes_the_old_way() {
+    let refusal = |code: &str| {
+        read_answer(
+            Some(5),
+            "s",
+            &json!({"error": "no", "code": code, "sent": false}).to_string(),
+            "",
+        )
     };
-    assert_eq!((error["code"].as_str(), exit), (Some("chat.cloud_v2_unreachable"), 1));
-    assert!(error["message"].as_str().unwrap_or_default().contains("killed"));
+    assert!(knows_no_such_chat(&refusal("chat.not_found")));
+    assert!(!knows_no_such_chat(&refusal("not_found")));
+    assert!(!knows_no_such_chat(&read_answer(None, "s", "", "killed")));
 }

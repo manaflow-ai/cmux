@@ -2,14 +2,15 @@
 //!
 //! A chat that moved to Cloud refuses a prompt here (`chat.in_cloud`, acpmux `hub/in_cloud.rs`).
 //! That refusal is what sends it on ([`follow`]), so a send to a chat here pays nothing for it.
-//! With `--on vm:ID|NAME|cloud` the prompt goes to Cloud at once. A chat still on its way there, or
-//! one Cloud has not answered for, keeps the refusal's own words.
+//! With `--on vm:ID|NAME|cloud` the prompt goes to Cloud at once; a chat on a VM that Cloud v2 does
+//! not know goes the way it did before ([`send`]). A chat still on its way there, or one Cloud has
+//! not answered for, keeps the refusal's own words.
 //!
 //! The route is the bridge beside this `cmux`, as the move's is: `cmux-cloud-v2-bridge cloud send
 //! CHAT TEXT [--wait --timeout S] --json` (cloud-ts cli-cloud.ts), signed in as the app is
 //! (agent_move_v2's `Bridge`). The bridge finds a moved chat's thread by any id of it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -58,57 +59,99 @@ pub(super) fn bridge_words(
     words
 }
 
+/// What a person reads when nothing says whether Cloud has the prompt: sent again, it could run twice.
+const UNCONFIRMED: &str = "Cloud didn't confirm this message. It may have arrived. Check the chat before you send it again.";
+
+fn failed(code: &str, message: &str, details: Value, retryable: bool, exit: i32) -> turn::Outcome {
+    let error =
+        json!({"code": code, "message": message, "details": details, "retryable": retryable});
+    turn::Outcome::Failed { error, exit: if exit == 0 { 1 } else { exit } }
+}
+
+fn unconfirmed(cause: &str, exit: i32) -> turn::Outcome {
+    failed("chat.cloud_unconfirmed", UNCONFIRMED, json!({"cause": cause}), false, exit)
+}
+
 /// The bridge's answer as `chat send`'s: on success its `{thread_id, session_id, sent, state,
 /// reply, timed_out, ...}` with `session` (the id the person named) and the route, and its exit
-/// (0 ok, 1 the turn failed, 3 the wait ran out); else its `{"error": ...}` and exit.
+/// (0 ok, 1 the turn failed, 3 the wait ran out); else its refusal `{"error", "code", "sent"}`
+/// (cli-cloud.ts `refusalOf`) and exit. A bridge that ended without a word may have sent it.
 pub(super) fn read_answer(
     code: Option<i32>,
     session: &str,
     stdout: &str,
     stderr: &str,
 ) -> turn::Outcome {
-    let parsed =
-        |text: &str| serde_json::from_str::<Value>(text.trim()).ok().filter(Value::is_object);
     let exit = code.unwrap_or(1);
-    match parsed(stdout) {
-        // A turn's answer (its `error` a failed turn's words); `{"error": {...}}` is a refusal.
-        Some(mut answer) if !answer.get("error").is_some_and(Value::is_object) => {
-            let exit = answer.get("exit").and_then(Value::as_i64).map_or(exit, |exit| exit as i32);
-            if let Some(object) = answer.as_object_mut() {
-                object.remove("exit");
-                object.insert(
-                    "cloud_session_id".into(),
-                    object.get("session_id").cloned().unwrap_or(Value::Null),
-                );
-                object.insert("session_id".into(), json!(session));
-                object.insert("path".into(), json!("cloud_v2"));
-            }
-            if exit == 0 {
-                return turn::Outcome::Done(answer);
-            }
-            let timed_out = answer.get("timed_out") == Some(&json!(true));
-            let (code, message) = if timed_out {
-                ("chat.wait_timeout", "the Cloud chat's turn did not end before --timeout")
-            } else {
-                ("chat.turn_failed", "the Cloud chat's turn failed")
-            };
-            let error = json!({"code": code, "message": answer.get("error").and_then(Value::as_str).unwrap_or(message),
-                               "details": {"answer": answer}, "retryable": timed_out});
-            turn::Outcome::Failed { error, exit: if exit == 0 { 1 } else { exit } }
-        }
-        stdout_error => {
-            let error = stdout_error
-                .or_else(|| parsed(stderr))
-                .and_then(|value| value.get("error").cloned())
-                .filter(Value::is_object)
-                .unwrap_or_else(|| {
-                    let said = [stderr.trim(), stdout.trim()].into_iter().find(|text| !text.is_empty()).unwrap_or("no answer");
-                    json!({"code": "chat.cloud_v2_unreachable", "message": format!("Cloud v2's send did not answer: {said}"),
-                           "details": {}, "retryable": true})
-                });
-            turn::Outcome::Failed { error, exit: if exit == 0 { 1 } else { exit } }
+    let said = serde_json::from_str::<Value>(stdout.trim()).ok().filter(Value::is_object);
+    let Some(mut answer) = said else {
+        let cause = [stderr.trim(), stdout.trim()].into_iter().find(|text| !text.is_empty());
+        return unconfirmed(cause.unwrap_or("no answer"), exit);
+    };
+    // A turn's answer has the thread it ran in; its `error` is a failed turn's words.
+    if answer.get("thread_id").is_none() {
+        return refused(&answer, exit);
+    }
+    let exit = answer.get("exit").and_then(Value::as_i64).map_or(exit, |exit| exit as i32);
+    if let Some(object) = answer.as_object_mut() {
+        object.remove("exit");
+        object.insert(
+            "cloud_session_id".into(),
+            object.get("session_id").cloned().unwrap_or(Value::Null),
+        );
+        object.insert("session_id".into(), json!(session));
+        object.insert("path".into(), json!("cloud_v2"));
+    }
+    if exit == 0 {
+        return turn::Outcome::Done(answer);
+    }
+    let timed_out = answer.get("timed_out") == Some(&json!(true));
+    let (code, message) = if timed_out {
+        ("chat.wait_timeout", "the Cloud chat's turn did not end before --timeout")
+    } else {
+        ("chat.turn_failed", "the Cloud chat's turn failed")
+    };
+    let message = answer.get("error").and_then(Value::as_str).unwrap_or(message).to_owned();
+    failed(code, &message, json!({"answer": answer}), timed_out, exit)
+}
+
+/// The bridge's refusal in its own words. Only one that says Cloud never got the prompt can be worth
+/// a retry; one with no `sent` came before the bridge asked Cloud.
+fn refused(answer: &Value, exit: i32) -> turn::Outcome {
+    let text = |key: &str| answer.get(key).and_then(Value::as_str);
+    let why = text("error").unwrap_or("no reason given");
+    match answer.get("sent") {
+        Some(Value::Bool(true)) => failed(
+            "chat.cloud_reply_unread",
+            &format!("Cloud has this message, but its reply could not be read: {why}"),
+            json!({"cause": text("code")}),
+            false,
+            exit,
+        ),
+        Some(Value::Null) => unconfirmed(why, exit),
+        _ => {
+            let code = text("code").unwrap_or("chat.cloud_refused");
+            let retryable = matches!(code, "chat.not_ready" | "server.unreachable");
+            failed(code, why, json!({}), retryable, exit)
         }
     }
+}
+
+/// What a bridge that gave no output says. Only one that was never there, or may not run, has
+/// certainly sent nothing.
+pub(super) fn no_run(error: &std::io::Error) -> turn::Outcome {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    if matches!(error.kind(), NotFound | PermissionDenied) {
+        let message = format!("could not run Cloud v2's send: {error}");
+        return failed("chat.cloud_v2_unreachable", &message, json!({}), true, 1);
+    }
+    unconfirmed(&error.to_string(), 1)
+}
+
+/// Whether Cloud v2 has no such chat, said before anything was sent. (`not_found` alone can also
+/// be a chat that went while its reply was waited for.)
+pub(super) fn knows_no_such_chat(outcome: &turn::Outcome) -> bool {
+    matches!(outcome, turn::Outcome::Failed { error, .. } if error["code"] == "chat.not_found")
 }
 
 /// Whether `receipt` says the chat refused the prompt because it is, or may be, in Cloud.
@@ -142,42 +185,50 @@ pub(super) fn follow(global: &GlobalArgs, send: &Send, receipt: &Value) -> Optio
     let exe = std::env::current_exe().ok()?;
     let bridge = agent_move_v2::bridge_beside(&exe)?;
     eprintln!("This chat runs in Cloud now; sending it there.");
-    Some(send_on(global, &exe, bridge, &found.id, send))
+    Some(match Bridge::of(global, &exe, bridge) {
+        Ok(bridge) => report(global, send, &found.id, run(&bridge, &found.id, send)),
+        Err(error) => wire::print_local_error(&error, global.output, 1),
+    })
 }
 
 /// Sends on Cloud v2 when the bridge is beside this `cmux` (a bundled app); None leaves the send
-/// to `chat_send`'s routes.
+/// to `chat_send`'s routes, with nothing sent. A `--on vm:` that Cloud v2 cannot be asked about, or
+/// whose chat it does not know, is one of those: the VM may be from before Cloud v2.
 pub(super) fn send(global: &GlobalArgs, send: &Send) -> Option<i32> {
     let exe = std::env::current_exe().ok()?;
     let bridge = agent_move_v2::bridge_beside(&exe)?;
-    Some(send_on(global, &exe, bridge, &send.session, send))
+    let on_vm = send.on.as_deref().is_some_and(|on| on.starts_with("vm:"));
+    let bridge = match Bridge::of(global, &exe, bridge) {
+        Ok(bridge) => bridge,
+        Err(_) if on_vm => return None,
+        Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+    };
+    let outcome = run(&bridge, &send.session, send);
+    if on_vm && knows_no_such_chat(&outcome) {
+        return None;
+    }
+    Some(report(global, send, &send.session, outcome))
 }
 
-fn send_on(global: &GlobalArgs, exe: &Path, bridge: PathBuf, chat: &str, send: &Send) -> i32 {
-    let bridge = match Bridge::of(global, exe, bridge) {
-        Ok(bridge) => bridge,
-        Err(error) => return wire::print_local_error(&error, global.output, 1),
-    };
+fn run(bridge: &Bridge, chat: &str, send: &Send) -> turn::Outcome {
     let mut command = bridge.command(&bridge_words(chat, &send.text, send.wait, send.timeout));
     let deadline = if send.wait {
         send.timeout.unwrap_or(turn::DEFAULT_TIMEOUT).min(turn::MAX_TIMEOUT) + START_SLACK
     } else {
         SEND_DEADLINE
     };
-    let outcome = match command.output_within(deadline) {
+    match command.output_within(deadline) {
         Ok(output) => read_answer(
             output.status.code(),
             &send.session,
             &String::from_utf8_lossy(&output.stdout),
             &String::from_utf8_lossy(&output.stderr),
         ),
-        Err(error) => turn::Outcome::Failed {
-            error: json!({"code": "chat.cloud_v2_unreachable",
-                          "message": format!("could not run Cloud v2's send: {error}"),
-                          "details": {}, "retryable": true}),
-            exit: 1,
-        },
-    };
+        Err(error) => no_run(&error),
+    }
+}
+
+fn report(global: &GlobalArgs, send: &Send, chat: &str, outcome: turn::Outcome) -> i32 {
     if matches!(outcome, turn::Outcome::Done(_)) {
         super::super::last_chat::remember(&send.session, None);
     }
