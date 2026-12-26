@@ -23,8 +23,20 @@ extension CmuxConfigFile {
         try await acceptedParts(of: values, keys: { [$0.path] }) { try await self.setUnset($0) }.flatMap { $0 }
     }
 
-    /// ``apply(_:)`` of edits that belong together by group (a classic key's new value and its removal), without the
-    /// groups the owner refuses. Returns how many it wrote.
+    /// `migrate.classic`'s edits by move: a classic key's new value, then its removal. A move the owner refuses leaves
+    /// the classic key where it is.
+    static func keyMoves(_ edits: [JSONValue]) -> [[(path: [String], value: JSONValue?)]] {
+        var moves: [[(path: [String], value: JSONValue?)]] = [[]]
+        for edit in edits {
+            let value = edit["value"].flatMap { $0 == .null ? JSONValue?.none : $0 }
+            moves[moves.count - 1].append(((edit["path"]?.arrayValue ?? []).compactMap(\.stringValue), value))
+            if value == nil { moves.append([]) }
+        }
+        return moves.filter { !$0.isEmpty }
+    }
+
+    /// ``apply(_:)`` of the edits that belong together (``keyMoves(_:)``), without the groups the owner refuses.
+    /// Returns how many it wrote.
     func applyAccepted(_ groups: [[(path: [String], value: JSONValue?)]]) async throws -> Int {
         try await acceptedParts(of: groups, keys: { $0.map(\.path) }) { part in
             try await self.apply(part.flatMap { $0 })

@@ -17,15 +17,7 @@ extension SettingsController {
     public func migrateClassicSettings() async throws -> Bool {
         let root = try await file.value(at: []) ?? .object([:])
         let reply = try SettingsRust.call("migrate.classic", .object(["file": root]))
-        // Each move ends with its classic key's removal; one the settings' owner refuses leaves that key where it is.
-        var moves: [[(path: [String], value: JSONValue?)]] = [[]]
-        for edit in reply["edits"]?.arrayValue ?? [] {
-            let path = (edit["path"]?.arrayValue ?? []).compactMap(\.stringValue)
-            let value = edit["value"].flatMap { $0 == .null ? JSONValue?.none : $0 }
-            moves[moves.count - 1].append((path, value))
-            if value == nil { moves.append([]) }
-        }
-        guard try await file.applyAccepted(moves.filter { !$0.isEmpty }) > 0 else { return false }
+        guard try await file.applyAccepted(CmuxConfigFile.keyMoves(reply["edits"]?.arrayValue ?? [])) > 0 else { return false }
         await reloadAfterWrite()
         return true
     }
