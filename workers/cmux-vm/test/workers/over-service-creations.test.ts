@@ -129,6 +129,28 @@ it("a VM the account's list still shows under the slug keeps its slot, whatever 
   expect(await t.status("made")).toMatchObject({ state: "pending" });
 });
 
+it("a provider that ignores the slug and lists the account's other VMs frees nothing", async () => {
+  const t = await setup(2);
+  expect((await t.create("other")).status).toBe(201);
+  t.upstream.fail("create", 503);
+  expect((await t.create("died")).status).toBe(503);
+  t.pass(SERVICE_CREATE_OVER_MS);
+  const upstream = t.upstream.fetch, listed: Array<number> = [];
+  t.upstream.fetch = async (request) => {
+    const url = new URL(request.url);
+    if (request.method !== "GET" || url.pathname !== "/v5/vms" || !url.searchParams.has("slug")) return upstream(request);
+    url.searchParams.delete("slug");
+    const answer = await upstream(new Request(url, request));
+    listed.push(Schema.decodeUnknownSync(Schema.Struct({ vms: Schema.Array(Schema.Unknown) }))(await answer.clone().json()).vms.length);
+    return answer;
+  };
+  expect((await t.create("next")).status).toBe(429);
+  expect(listed).toEqual([1]);
+  expect(await t.status("died")).toMatchObject({ state: "pending" });
+  t.upstream.fetch = upstream;
+  expect((await t.create("next")).status).toBe(201);
+});
+
 it("an unread provider frees nothing", async () => {
   const t = await setup(); t.upstream.fail("create", 503);
   expect((await t.create("died")).status).toBe(503);
