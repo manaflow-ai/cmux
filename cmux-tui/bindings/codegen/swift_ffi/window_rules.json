@@ -179,6 +179,18 @@
       "swift": "WindowRules.Warning",
       "cases": {"Agent": {"labels": ["_"]}, "Programs": {"labels": ["_", "unanswered"]}}
     },
+    "close::ChatSessionClose": {
+      "swift": "WindowRules.ChatSessionClose",
+      "conforms": ["String", "Encodable", "Sendable"]
+    },
+    "close::ClosingChat": {
+      "swift": "WindowRules.ClosingChat",
+      "init": "session, atWork, agent"
+    },
+    "close::ChatClose": {
+      "swift": "WindowRules.ChatClose",
+      "cases": {"Choose": {"labels": ["count", "working", "agent"]}, "ConfirmEnd": {"labels": ["_"]}}
+    },
     "closed::OwnerFacts": {
       "swift": "WindowRules.OwnerFacts",
       "fields": {"kind": {"type": "String"}},
@@ -471,6 +483,7 @@
     "screenClose": {"op": "window_workspace_screen_close", "args": "_ verb: ScreenClose, index: Int, pinned: [Bool]", "field": "close", "reply": "[Int]", "or": "[]", "doc": ["The screens (indices) `verb` closes around screen `index`, by which are `pinned`."]},
     "newestOnce": {"op": "window_close_history_once", "args": "_ items: [ClosedFacts]", "field": "keep", "reply": "[Int]", "or": "Array(items.indices)", "doc": ["The rows (indices into `items`, newest first) a closed history list keeps: a page once, at its newest close.", "Every row when the FFI does not answer."]},
     "closes": {"op": "window_close_history_closes", "args": "of target: Int, among items: [ClosedFacts]", "field": "closes", "reply": "[Int]", "or": "[target]", "doc": ["Every close (indices) the row of `items[target]` stands for: each close of its page, else itself."]},
+    "closeChat": {"op": "window_close_chat", "args": "_ chats: [ClosingChat], setting: ChatSessionClose, warnAgent: Bool, user: Bool", "field": "close", "reply": "ChatClose", "doc": ["What closing agent chat tabs `chats` does to their sessions (`app.closeAgentChat`); nil when the FFI does not answer."]},
     "closeToast": {"op": "window_close_toast", "args": "_ tabs: [ClosingTab]", "reply": "Toast", "doc": ["Whether closing `tabs` together earns the undo toast; nil when the FFI does not answer."]},
     "lastPrompt": {"op": "window_notifications_last_prompt", "args": "_ prompts: [UInt64]", "field": "index", "reply": "Int?", "doc": ["The prompted tab whose agent was prompted last (an index into `prompts`); nil when none was."]},
     "toggleMute": {"op": "window_notifications_toggle_mute", "args": "_ muted: [String], key: String, legacy: String?", "field": "muted", "reply": "[String]", "doc": ["Mute Workspace: the muted keys after toggling `key` (a `legacy` key unmutes with it), sorted."]},

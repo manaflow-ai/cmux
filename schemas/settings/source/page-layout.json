@@ -387,7 +387,7 @@
           "note": "Harnesses lists every harness; Your Agents (BRING-YOUR-OWN-HARNESS) adds, checks and removes the ones you added. Agent integrations (optional help, collapsed) installs the hooks that report an agent's state, through `cmux agent hook`. Computer Use has its own category (below).",
           "groups": [
             {"group": "settings.group.agentChat", "title": {"key": "settings.pageGroup.agentDefaults", "text": "Defaults"}, "keys": [
-              "app.warnBeforeClosingAgentSession"
+              "app.warnBeforeClosingAgentSession", "app.closeAgentChat"
             ]},
             {"title": {"key": "settings.pageGroup.agentModels", "text": "Models and Effort"}, "note": "Out of Defaults so it stays under max_rows_per_card.", "keys": [
               "agents.defaults.claude.model", "agents.defaults.claude.effort", "agents.defaults.codex.model", "agents.defaults.codex.effort", "agents.titles.model"

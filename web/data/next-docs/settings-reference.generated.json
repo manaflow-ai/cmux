@@ -969,6 +969,19 @@
           "group": "Window"
         },
         {
+          "key": "app.closeAgentChat",
+          "title": "When Closing an Agent Chat",
+          "help": "What closing a chat tab does to its agent. An ended chat stays in Chats and resumes on its next message.",
+          "kind": "choice",
+          "default": "keep",
+          "group": "Tabs",
+          "values": [
+            "keep",
+            "end",
+            "ask"
+          ]
+        },
+        {
           "key": "app.confirmQuit",
           "title": "Ask Before Quitting Ends Agents or Terminals",
           "help": "Ask before Cmd-Q ends agents or terminals.",

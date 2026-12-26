@@ -13,7 +13,7 @@ import CmuxNextWindowRules
 /// ("Claude is still working.", `app.warnBeforeClosingAgentSession`), else a
 /// foreground program (`app.warnBeforeClosingTab`), not a background task's viewer. Idle terminals, browser
 /// tabs, New Tab pages and agent chats (their session keeps running in
-/// acpmux) close at once, and the undo toast brings them back. Automation
+/// acpmux unless `app.closeAgentChat` ends it or asks first: `AgentChatClose`) close at once, and the undo toast brings them back. Automation
 /// never asks.
 @MainActor
 enum TabCloseGuard {

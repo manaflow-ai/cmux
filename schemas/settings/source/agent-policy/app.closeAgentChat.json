@@ -1,0 +1,4 @@
+{
+  "agent": "destructive",
+  "why": "End Session makes every chat close stop its agent's work without asking."
+}

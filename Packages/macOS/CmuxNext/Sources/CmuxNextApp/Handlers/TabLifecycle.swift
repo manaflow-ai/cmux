@@ -456,7 +456,12 @@ enum TabLifecycle {
         if ProvisionalTab.isProvisional(surface: tab.surface) { _ = daemon.cancelCreation(tab: tab.id); return }
         let command = daemon.closeCommand(for: tab, closeSizing: LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: nil))
         if tab.kind == .remoteTerminal { ctx.services.remoteTerminals.viewClosed(tab) }
-        ctx.send(command.label, command.run)
+        // A chat no window shows (`cmux tab close`): `app.closeAgentChat` End Session ends its session too; nothing asks.
+        let services = ctx.services
+        AgentChatClose.guarding([tab], services: services, window: nil, user: false) { ending in
+            ctx.send(command.label, command.run)
+            AgentChatClose.end(ending, services: services)
+        }
     }
 
     /// The explicitly targeted tab when no window shows it (rename and pin

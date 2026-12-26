@@ -92,6 +92,8 @@ nonisolated final class TaggingAcpmux {
         var fields: [String: [String: String]] = [:]
         var watcher: Int32 = -1
         var connections: [Int32] = []
+        /// Each `_acpmux/kill`'s params (`AgentChatCloseTests`).
+        var kills: [[String: String]] = []
     }
     private let state: OSAllocatedUnfairLock<State>
 
@@ -135,6 +137,9 @@ nonisolated final class TaggingAcpmux {
     func tags(_ session: String) -> [String: String] { state.withLock { $0.tags[session] ?? [:] } }
 
     func name(_ session: String) -> String? { state.withLock { $0.fields[session]?["name"] } }
+
+    /// The `_acpmux/kill` requests so far: session id and purge, in order.
+    var kills: [[String: String]] { state.withLock { $0.kills } }
 
     private static func serve(_ fd: Int32, state: OSAllocatedUnfairLock<State>) {
         var lines: [Data] = []
@@ -182,6 +187,15 @@ nonisolated final class TaggingAcpmux {
                 write(watcher, line(["jsonrpc": "2.0", "method": "_acpmux/session_changed",
                                      "params": ["sessionId": session, "session": changed, "kind": "renamed"]]))
             }
+        case "_acpmux/kill":
+            // As acpmux: an unknown session is refused, a known one stopped (its record kept without purge).
+            let session = params["sessionId"] as? String ?? "", purge = params["purge"] as? Bool ?? true
+            let known = state.withLock { current -> Bool in
+                current.kills.append(["sessionId": session, "purge": purge ? "true" : "false"])
+                return current.tags[session] != nil
+            }
+            write(fd, initialized + line(known ? ["jsonrpc": "2.0", "id": 2, "result": [:] as [String: Any]]
+                                               : ["jsonrpc": "2.0", "id": 2, "error": ["code": -32602, "message": "unknown session"]]))
         default:
             write(fd, initialized + line(["jsonrpc": "2.0", "id": 2, "error": ["code": -32601, "message": "no such method"]]))
         }
