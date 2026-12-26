@@ -627,6 +627,10 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "cmux-next-ios-kit-compile.yml#kit-compile": {
+      "class": "apple-swift-tests",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-next-pr-pipeline-ios-batch.yml#ios-macos": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
