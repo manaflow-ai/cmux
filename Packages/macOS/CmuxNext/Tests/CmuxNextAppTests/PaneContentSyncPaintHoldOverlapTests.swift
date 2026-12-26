@@ -169,5 +169,6 @@ import Testing
         #expect(chatB.outgoingWasHiddenOnMove, "outgoing tab must be retired before incoming tab is installed to avoid simultaneous overlap")
         #expect(chatA.isHidden)
         #expect(!chatB.isHidden)
+        #expect(pane.parked.contains { $0.view === chatA }, "retired outgoing tab must stay tracked in pane.parked")
     }
 }

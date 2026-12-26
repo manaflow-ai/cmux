@@ -297,11 +297,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         var leaving = hosted !== view && !holds ? hosted : nil
         // Its omnibar row on this pane's edge before it lays out here.
         (view as? any ToolbarEdgeHosting)?.toolbarPosition = toolbarPosition
-        contentHost.easesGround(TabSwitchMorph.isOn) {
-            if let retiring = leaving, !holds, view.map({ !AgentPageDrawnParking.mayWaitForMove($0, at: parkedFrame(of: $0) ?? contentHost.contentBounds(for: $0)) }) ?? true { retire(retiring); leaving = nil }
-            if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) }
-        } // TabSwitchMorph
-        content = view // before `beginPaintHold` so synchronous `whenFirstPainted` sees `outgoing !== content` and retires `outgoing`
+        content = view // before `retire`/`beginPaintHold` so `prunePark` keeps the retiring view and synchronous `whenFirstPainted` retires `outgoing`
+        contentHost.easesGround(TabSwitchMorph.isOn) { if let r = leaving, !holds, view.map({ !AgentPageDrawnParking.mayWaitForMove($0, at: parkedFrame(of: $0) ?? contentHost.contentBounds(for: $0)) }) ?? true { retire(r); leaving = nil }; if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } // TabSwitchMorph
         // Lay out a New Tab page synchronously inside the swap transaction so its native omnibar renders on frame 0 (never at 0x0).
         if let agent = view as? AgentPaneView, agent.model.newTab != nil, agent.superview === contentHost, agent.frame.width >= 1, agent.frame.height >= 1 { agent.needsLayout = true; agent.layoutSubtreeIfNeeded() }
         if holds || (leaving != nil && launchImageView == nil && kept == nil && !wasBandActive && (hosted as? BrowserChromeView).map({ browserPageStays?($0) == true }) != false && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
