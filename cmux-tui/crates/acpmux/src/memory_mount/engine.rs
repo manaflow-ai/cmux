@@ -958,7 +958,6 @@ impl Engine {
         let mut next: Option<BTreeSet<String>> = None; // None: a full pass
         let mut last_full = tokio::time::Instant::now();
         loop {
-            // No pass starts across a VM pause: its connection would be left open (`pause_quiet.rs`).
             if !crate::pause_quiet::awake_or(shutdown.notified()).await {
                 return;
             }
@@ -978,6 +977,7 @@ impl Engine {
                     backoff = Duration::from_secs(1);
                     None
                 }
+                Err(e) if e.is::<super::pause::Pausing>() => continue, // a full pass when it is back
                 Err(e) if e.is::<NotDeployed>() => Some(Duration::from_secs(600)),
                 Err(e) => {
                     tracing::warn!("memory sync {}: {e:#}", self.scope.as_str());
