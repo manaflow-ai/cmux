@@ -320,6 +320,7 @@ final class WorkspacesMetalController: NSObject {
         #if DEBUG
         WorkspacesMetalBenchSurface.register(self)
         WorkspacesMetalDragHoldProbe.shared.install()
+        if let scroll = container.list?.scrollView { WorkspacesMetalDragHoldProbe.shared.watchTouches(scroll, list: "metal") }
         #endif
         return container
     }

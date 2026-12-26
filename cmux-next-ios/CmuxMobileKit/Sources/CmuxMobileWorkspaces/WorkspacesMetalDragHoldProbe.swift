@@ -71,6 +71,13 @@ import os
     func watchOld(_ view: UICollectionView) {
         install()
         oldList = view
+        watchTouches(view, list: "old")
+    }
+
+    /// Logs each touch's start, end and cancel on `view` (`GAP-PAGE touch-...`), recognizing nothing.
+    func watchTouches(_ view: UIView, list: String) {
+        guard !(view.gestureRecognizers ?? []).contains(where: { $0 is WorkspacesProbeTouchObserver }) else { return }
+        view.addGestureRecognizer(WorkspacesProbeTouchObserver(list: list))
     }
 
     /// A list joined a window (its screen came back, as after the back from an opened workspace): for 2.5 s each main
@@ -281,5 +288,34 @@ extension WorkspacesMetalController {
         body()
         #endif
     }
+}
+
+import UIKit.UIGestureRecognizerSubclass
+
+/// A recognizer that recognizes nothing and never prevents another: logs the touches it sees, with their times.
+final class WorkspacesProbeTouchObserver: UIGestureRecognizer {
+    private let list: String
+    init(list: String) {
+        self.list = list
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        WorkspacesMetalDragHoldProbe.page("touch-down list=\(list) y=\(Int(touches.first?.location(in: view).y ?? -1))")
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        WorkspacesMetalDragHoldProbe.page("touch-up list=\(list)")
+        state = .failed
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        WorkspacesMetalDragHoldProbe.page("touch-cancel list=\(list)")
+        state = .failed
+    }
+    override func reset() {
+        WorkspacesMetalDragHoldProbe.page("touch-reset list=\(list)")
+    }
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 }
 #endif
