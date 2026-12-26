@@ -54,6 +54,15 @@ if sys.argv[1]=="harness":
         print(f"HOUR {self.count} day={day} {what} jump={row['anonymous'] - prev:+d} {json.dumps(row)}", flush=True)
         if abs(row["anonymous"] - prev) >= 15 or what == "after sleep":
             print(f"HOURBINS {self.count} day={day} {what} {json.dumps(getattr(self, 'last_mi', {}))}", flush=True)
+            regions, name, size = {}, "", 0
+            for line in open(f"/proc/{pid}/smaps"):
+                f = line.split()
+                if "-" in f[0] and not f[0].endswith(":"):
+                    lo, hi = (int(x, 16) for x in f[0].split("-")); size = (hi - lo) >> 10; name = f[5] if len(f) > 5 else ""
+                    name = "file" if name.startswith("/") else name or ("bare " + next(t for lim, t in ((16, "to16K"), (132, "to132K"), (1024, "to1M"), (8192, "to8M"), (65535, "to64M"), (1 << 40, "64M+")) if size <= lim))
+                elif f[0] == "Anonymous:" and int(f[1]):
+                    r = regions.setdefault(name[:40], [0, 0, 0]); r[0] += 1; r[1] += size; r[2] += int(f[1])
+            print(f"HOURMAP {self.count} day={day} {what} " + json.dumps({k: {"n": v[0], "size_mb": v[1] >> 10, "anon_mb": round(v[2] / 1024, 1)} for k, v in sorted(regions.items(), key=lambda kv: -kv[1][2])[:10]}), flush=True)
 '''))
 else:
     p="cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs"
