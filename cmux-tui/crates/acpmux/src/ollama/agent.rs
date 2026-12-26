@@ -85,6 +85,13 @@ enum Done {
 
 /// Serves ACP on stdin and stdout until stdin closes.
 pub(super) async fn run() -> Result<()> {
+    // The CLI sets SIGPIPE to its default for `acpmux ls | head`. Here a tool server that closed its
+    // input would end the agent, and the chat with it, instead of failing one call.
+    #[cfg(unix)]
+    // SAFETY: SIG_IGN installs no handler code.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     let (out, mut lines_out) = mpsc::unbounded_channel::<Value>();
     let tasks = Scope::new("ollama agent");
     tasks.spawn_named("answers", async move {
@@ -478,40 +485,41 @@ impl Agent {
         self.update(session, update);
         let done = match ours {
             Some(Err(error)) => Done::Failed(error.to_string()),
-            ours => match {
+            ours => {
                 let opens = ours.as_ref().and_then(|ours| ours.as_ref().ok()?.path());
-                self.allowed(session, call, opens, &shown, task).await
-            } {
-                Some(Verdict::Allow) => {
-                    self.update(
-                        session,
-                        json!({
-                            "sessionUpdate": "tool_call_update", "toolCallId": call.id,
-                            "status": "in_progress",
-                        }),
-                    );
-                    let ran = match (ours, theirs) {
-                        (Some(Ok(ours)), _) => ours
-                            .run(&session.cwd, room)
-                            .await
-                            .map(|text| mcp::Said { text, images: Vec::new() }),
-                        (_, Some(tool)) => tool.call(arguments).await,
-                        _ => Err(anyhow::anyhow!("there is no tool named {name}")),
-                    };
-                    match ran {
-                        Ok(mut said) => {
-                            if said.text.len() > room {
-                                said.text = tools::cut(&said.text, room);
-                                said.text.push_str("\n[The rest is left out.]");
+                let allowed = self.allowed(session, call, opens, &shown, task).await;
+                match allowed {
+                    Some(Verdict::Allow) => {
+                        self.update(
+                            session,
+                            json!({
+                                "sessionUpdate": "tool_call_update", "toolCallId": call.id,
+                                "status": "in_progress",
+                            }),
+                        );
+                        let ran = match (ours, theirs) {
+                            (Some(Ok(ours)), _) => ours
+                                .run(&session.cwd, room)
+                                .await
+                                .map(|text| mcp::Said { text, images: Vec::new() }),
+                            (_, Some(tool)) => tool.call(arguments).await,
+                            _ => Err(anyhow::anyhow!("there is no tool named {name}")),
+                        };
+                        match ran {
+                            Ok(mut said) => {
+                                if said.text.len() > room {
+                                    said.text = tools::cut(&said.text, room);
+                                    said.text.push_str("\n[The rest is left out.]");
+                                }
+                                Done::Said(said)
                             }
-                            Done::Said(said)
+                            Err(error) => Done::Failed(tools::cut(&error.to_string(), room)),
                         }
-                        Err(error) => Done::Failed(tools::cut(&error.to_string(), room)),
                     }
+                    Some(Verdict::Ask(why) | Verdict::Refuse(why)) => Done::Failed(why),
+                    None => Done::Cancelled,
                 }
-                Some(Verdict::Ask(why) | Verdict::Refuse(why)) => Done::Failed(why),
-                None => Done::Cancelled,
-            },
+            }
         };
         let (status, text) = match &done {
             Done::Said(said) => ("completed", said.text.as_str()),

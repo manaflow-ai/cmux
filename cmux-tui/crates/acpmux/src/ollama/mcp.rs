@@ -23,7 +23,7 @@ type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 struct Server {
     /// To the task that writes: a cancelled call never leaves half a line in the pipe.
     out: mpsc::UnboundedSender<Value>,
-    /// `None` once the server's output ended: nothing answers any more.
+    /// `None` once the server's input or output ended: nothing answers any more.
     waiting: Waiting,
     next: AtomicU64,
     _child: OwnedChild,
@@ -114,8 +114,8 @@ async fn open(name: &str, entry: &Value, cwd: &Path, tasks: &Scope) -> Result<Ve
     };
     let (stdin, stdout) = (ChildStdin::from_std(stdin)?, ChildStdout::from_std(stdout)?);
     let (out, writes) = mpsc::unbounded_channel();
-    tasks.spawn_named("mcp server requests", send_all(stdin, writes));
     let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
+    tasks.spawn_named("mcp server requests", send_all(stdin, writes, waiting.clone()));
     tasks.spawn_named("mcp server answers", {
         let (out, waiting) = (out.downgrade(), waiting.clone());
         async move {
@@ -183,10 +183,17 @@ fn called(server: &str, tool: &str) -> String {
     named.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect()
 }
 
-async fn send_all(mut stdin: ChildStdin, mut writes: mpsc::UnboundedReceiver<Value>) {
+/// Writes each message to the server. One that takes no more input answers nothing either, even
+/// with its output still open, so every request that waits ends.
+async fn send_all(
+    mut stdin: ChildStdin,
+    mut writes: mpsc::UnboundedReceiver<Value>,
+    waiting: Waiting,
+) {
     while let Some(message) = writes.recv().await {
         let line = format!("{message}\n");
         if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+            waiting.lock().unwrap_or_else(PoisonError::into_inner).take();
             break;
         }
     }
