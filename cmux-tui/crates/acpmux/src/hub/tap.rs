@@ -171,6 +171,15 @@ impl Hub {
         // Claude Code's hook callbacks left out of the log, until their answers are
         // (`unread_records.rs`).
         let hook_calls = StdMutex::new(std::collections::HashSet::<String>::new());
+        // Last native root ids synced into `session.subagents` so steady-state token updates skip
+        // cloning `agent_session_id` and `retired_agent_session_ids` on every chunk.
+        #[derive(Default)]
+        struct SyncedRoots {
+            seeded: bool,
+            own: Option<String>,
+            retired: std::collections::VecDeque<String>,
+        }
+        let synced_roots = StdMutex::new(SyncedRoots::default());
         // This tap's number: once a Stop ended its agent, nothing it logs is a sign of work.
         let tap_number = session.taps.fetch_add(1, Ordering::SeqCst) + 1;
         // The last stderr line of this agent process that says why it would die, for its `exited`
@@ -292,7 +301,6 @@ impl Hub {
                     if method.starts_with("claude.") {
                         tap_session.raw_line_tap.fetch_max(tap_number, Ordering::SeqCst);
                     }
-                    let mut kind = method.clone();
                     let timing = method == RAW_STREAM_EVENT
                         && params.as_ref().is_some_and(|p| times_request(p, &awaiting_first_delta));
                     // Claude Code's whole /context answer (its grid, every MCP tool) is not
@@ -371,14 +379,17 @@ impl Hub {
                         // its assistant and user lines the bodies those messages carry.
                         let mut line = params.clone().unwrap_or(Value::Null);
                         crate::model_copies::scrub_logged(&mut line);
-                        crate::claude_stdio::leave_out_bodies(&kind, &mut line);
+                        crate::claude_stdio::leave_out_bodies(method, &mut line);
                         // Claude Code repeats its whole system/init each turn; the log keeps
                         // the sections that changed (`logged_init.rs`).
-                        let init_sections = tap_session
-                            .logged_init
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .leave_out_repeats(&kind, &mut line);
+                        let init_sections = crate::claude_stdio::LoggedInit::tracks_kind(method)
+                            .then(|| {
+                                tap_session
+                                    .logged_init
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .leave_out_repeats(method, &mut line)
+                            });
                         // Its answer to `initialize` repeats the lists the start before logged
                         // (`update_repeats.rs`).
                         let answer_sections = (method == RAW_CONTROL_RESPONSE).then(|| {
@@ -386,7 +397,7 @@ impl Hub {
                                 .update_repeats
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .leave_out_repeats(&kind, &mut line)
+                                .leave_out_repeats(method, &mut line)
                         });
                         let retry = (!muted
                             && matches!(
@@ -395,16 +406,22 @@ impl Hub {
                             ))
                         .then(|| super::turn_retry::claude_retry(&line));
                         let logged =
-                            tap_hub.append_logged(&tap_session, "in", &kind, line, host_seq).1;
+                            tap_hub.append_logged(&tap_session, "in", method, line, host_seq).1;
                         // Only a logged line's sections count as logged: a retried write is
                         // compared with what the log holds.
                         if logged {
-                            tap_session
-                                .logged_init
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .note_logged(init_sections);
-                            if let Some(sections) = answer_sections {
+                            if let Some(sections) = init_sections
+                                && !sections.is_empty()
+                            {
+                                tap_session
+                                    .logged_init
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .note_logged(sections);
+                            }
+                            if let Some(sections) = answer_sections
+                                && !sections.is_empty()
+                            {
                                 tap_session
                                     .update_repeats
                                     .lock()
@@ -422,19 +439,24 @@ impl Hub {
                         }
                         return logged;
                     }
-                    if method == crate::rpc::method::SESSION_UPDATE {
-                        if let Some(su) = params
+                    let kind = if method == crate::rpc::method::SESSION_UPDATE {
+                        let base = params
                             .as_ref()
                             .and_then(|p| p.get("update"))
                             .and_then(|u| u.get("sessionUpdate"))
                             .and_then(Value::as_str)
-                        {
-                            kind = su.to_owned();
-                        }
+                            .unwrap_or(method.as_str());
                         if tap_session.loading.load(Ordering::SeqCst) {
-                            kind.push_str(".replay");
+                            let mut replayed = String::with_capacity(base.len().saturating_add(7));
+                            replayed.push_str(base);
+                            replayed.push_str(".replay");
+                            replayed
+                        } else {
+                            base.to_owned()
                         }
-                    }
+                    } else {
+                        method.clone()
+                    };
                     ("in", kind)
                 }
                 (Direction::In, Message::Request { method, .. }) => ("in", method.clone()),
@@ -547,22 +569,37 @@ impl Hub {
                 // native roots (the current one and the earlier ones a daemon restart
                 // forgot) before handling updates so echoed root activity cannot
                 // create a phantom child; replay keeps live/background semantics.
-                let (own, retired, is_antigravity) = {
-                    let meta = tap_session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                    (
-                        meta.agent_session_id.clone(),
-                        meta.retired_agent_session_ids.clone(),
-                        super::stream::is_antigravity_meta(&meta),
-                    )
-                };
                 let live = !kind.ends_with(".replay");
+                let (changed_roots, antigravity_own, is_antigravity) = {
+                    let meta = tap_session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                    let is_antigravity = super::stream::is_antigravity_meta(&meta);
+                    let mut synced = synced_roots.lock().unwrap_or_else(|e| e.into_inner());
+                    let changed = !synced.seeded
+                        || synced.own != meta.agent_session_id
+                        || synced.retired != meta.retired_agent_session_ids;
+                    let changed_roots = if changed {
+                        synced.seeded = true;
+                        synced.own.clone_from(&meta.agent_session_id);
+                        synced.retired.clone_from(&meta.retired_agent_session_ids);
+                        Some((synced.own.clone(), synced.retired.clone()))
+                    } else {
+                        None
+                    };
+                    let antigravity_own =
+                        if live && is_antigravity { meta.agent_session_id.clone() } else { None };
+                    (changed_roots, antigravity_own, is_antigravity)
+                };
                 let mut tree = tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner());
-                tree.set_own(own.as_deref());
-                tree.set_chat(&tap_session.id);
+                if let Some((ref own, _)) = changed_roots {
+                    tree.set_own(own.as_deref());
+                    tree.set_chat(&tap_session.id);
+                }
                 let before = tree.background_running();
                 let running_before = tree.running_count();
                 let recent_before = tree.recent_revision();
-                tree.set_roots(own.iter().chain(&retired).map(String::as_str));
+                if let Some((ref own, ref retired)) = changed_roots {
+                    tree.set_roots(own.iter().chain(retired).map(String::as_str));
+                }
                 tree.set_clock(crate::store::now_ms());
                 if live
                     && is_antigravity
@@ -571,7 +608,7 @@ impl Hub {
                     antigravity_bound = tap_hub.resolve_antigravity_before_annotate_for_session(
                         &tap_session,
                         &mut tree,
-                        own.as_deref(),
+                        antigravity_own.as_deref(),
                         update,
                     );
                     antigravity_brief = tree.take_antigravity_brief(update);
@@ -588,12 +625,15 @@ impl Hub {
                     tap_hub.background_turn_update(&tap_session, &params["update"]);
                 }
                 // A wrap-up's first answer is the turn's suggestion where the harness makes none
-                // (`wrap_up_suggestion.rs`).
-                if subagent.is_none() && !muted && !kind.ends_with(".replay") {
-                    crate::wrap_up_suggestion::observe(&tap_session.id, &params["update"]);
-                    if let Some(update) = params.get("update") {
-                        crate::memory_inbox::observe(&tap_session.id, update);
-                    }
+                // (`wrap_up_suggestion.rs`). Both observers only inspect `tool_call` and
+                // `tool_call_update`, so skip them on high-frequency message/thought chunks.
+                if subagent.is_none()
+                    && !muted
+                    && matches!(kind.as_str(), "tool_call" | "tool_call_update")
+                    && let Some(update) = params.get("update")
+                {
+                    crate::wrap_up_suggestion::observe(&tap_session.id, update);
+                    crate::memory_inbox::observe(&tap_session.id, update);
                 }
                 // A predicted next prompt reaches the composer only when likely to be taken
                 // (`suggestion_gate.rs`); a withheld one goes on with no suggestion.
@@ -683,6 +723,7 @@ impl Hub {
                 && !subagent_events
                 && !background_changed
                 && !running_changed
+                && super::update_repeats::UpdateRepeats::tracks_kind(&kind)
                 && let Some(update) = value.pointer_mut("/params/update")
             {
                 let repeats = tap_session
@@ -694,17 +735,16 @@ impl Hub {
                     tap_hub.touch(&tap_session);
                     return true;
                 }
-                Some(repeats)
+                (!repeats.is_empty()).then_some(repeats)
             } else if d == "in" && kind == "response" {
                 // The `initialize` response repeats the commands the start before logged; a
                 // response is always logged (`hosts.rs` pairs a prompt with its response).
-                Some(
-                    tap_session
-                        .update_repeats
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .leave_out_repeats(&kind, &mut value),
-                )
+                let repeats = tap_session
+                    .update_repeats
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .leave_out_repeats(&kind, &mut value);
+                (!repeats.is_empty()).then_some(repeats)
             } else {
                 None
             };

@@ -120,10 +120,271 @@ impl Projector {
 
     fn push(&mut self, rec: &EventRecord, role: Role, text: &str) {
         let steer = role == Role::User && rec.msg.get("steer") == Some(&Value::Bool(true));
-        let mut entry = Entry { seq: rec.seq, at: rec.at, role, steer, text: String::new() };
+        self.push_fields(rec.seq, rec.at, role, steer, text);
+    }
+
+    fn push_fields(&mut self, seq: u64, at: u64, role: Role, steer: bool, text: &str) {
+        let mut entry = Entry { seq, at, role, steer, text: String::new() };
         push_capped(&mut entry.text, text);
         self.entries.push(entry);
     }
+
+    /// Feeds one canonical log line whose prefix `(dir, kind)` has already been extracted,
+    /// deserializing only the fields `Projector::feed` inspects and skipping the rest of `msg`
+    /// without building a `serde_json::Value` tree. Falls back to `EventRecord` on unexpected
+    /// field shapes so behavior matches [`Self::feed`] for every valid JSON line.
+    pub(crate) fn feed_canonical_line(&mut self, line: &[u8], dir: &[u8], kind: &[u8]) {
+        if kind.ends_with(b".replay") {
+            return;
+        }
+        match kind {
+            b"user_message" => {
+                if let Ok(rec) = serde_json::from_slice::<LineUser<'_>>(line) {
+                    if rec.kind != "user_message" {
+                        self.feed_fallback(line);
+                        return;
+                    }
+                    let harness = rec
+                        .msg
+                        .meta
+                        .as_ref()
+                        .and_then(|m| m.line_origin.as_deref())
+                        .is_some_and(|origin| origin != "person");
+                    if harness {
+                        return;
+                    }
+                    self.open = None;
+                    if let Some(text) = rec.msg.text.as_deref() {
+                        let steer = rec.msg.steer == Some(true);
+                        self.push_fields(rec.seq, rec.at, Role::User, steer, text);
+                    }
+                } else {
+                    self.feed_fallback(line);
+                }
+            }
+            b"agent_message_chunk" if dir == b"in" => {
+                if let Ok(rec) = serde_json::from_slice::<LineChunk<'_>>(line) {
+                    if rec.kind != "agent_message_chunk" || rec.dir != "in" {
+                        self.feed_fallback(line);
+                        return;
+                    }
+                    let Some(params) = rec.msg.params else { return };
+                    if params.meta.is_some_and(|m| m.acpmux.is_some_and(|a| a.subagent)) {
+                        return;
+                    }
+                    let Some(update) = params.update else { return };
+                    let Some(text) = update.content.and_then(|c| c.text) else { return };
+                    let id = update.message_id.as_deref().unwrap_or_default();
+                    if self.open.as_deref() == Some(id)
+                        && let Some(last) = self.entries.last_mut()
+                    {
+                        push_capped(&mut last.text, &text);
+                    } else {
+                        self.push_fields(rec.seq, rec.at, Role::Assistant, false, &text);
+                        self.open = Some(id.to_owned());
+                    }
+                } else {
+                    self.feed_fallback(line);
+                }
+            }
+            b"tool_call" if dir == b"in" => {
+                if let Ok(rec) = serde_json::from_slice::<LineToolCall<'_>>(line) {
+                    if rec.kind != "tool_call" || rec.dir != "in" {
+                        self.feed_fallback(line);
+                        return;
+                    }
+                    let Some(params) = rec.msg.params else { return };
+                    let Some(params) = params else {
+                        // `"params": null`: `rec.msg.get("params")` is `Some(&Null)`, not a
+                        // subagent, and closes any open reply.
+                        self.open = None;
+                        return;
+                    };
+                    if params.meta.is_some_and(|m| m.acpmux.is_some_and(|a| a.subagent)) {
+                        return;
+                    }
+                    self.open = None;
+                    if let Some(title) = params.update.and_then(|u| u.title) {
+                        self.push_fields(rec.seq, rec.at, Role::Tool, false, &title);
+                    }
+                } else {
+                    self.feed_fallback(line);
+                }
+            }
+            b"turn_started" | b"turn_result" => {
+                if let Ok(rec) = serde_json::from_slice::<LineTurn<'_>>(line) {
+                    if rec.kind == "turn_started" || rec.kind == "turn_result" {
+                        self.open = None;
+                    } else {
+                        self.feed_fallback(line);
+                    }
+                } else {
+                    self.feed_fallback(line);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn feed_fallback(&mut self, line: &[u8]) {
+        if let Ok(rec) = serde_json::from_slice::<EventRecord>(line) {
+            self.feed(&rec);
+        }
+    }
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(|_| true)
+}
+
+fn some_option<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LineUser<'a> {
+    seq: u64,
+    at: u64,
+    #[serde(borrow)]
+    #[allow(dead_code)]
+    dir: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    kind: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    msg: UserMsg<'a>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    host_seq: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct UserMsg<'a> {
+    #[serde(default, borrow)]
+    text: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default)]
+    steer: Option<bool>,
+    #[serde(default, rename = "_meta", borrow)]
+    meta: Option<UserMeta<'a>>,
+}
+
+#[derive(Deserialize)]
+struct UserMeta<'a> {
+    #[serde(default, rename = "lineOrigin", borrow)]
+    line_origin: Option<std::borrow::Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct SubagentMeta {
+    #[serde(default)]
+    acpmux: Option<SubagentAcpmux>,
+}
+
+#[derive(Deserialize)]
+struct SubagentAcpmux {
+    #[serde(default, deserialize_with = "present")]
+    subagent: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LineChunk<'a> {
+    seq: u64,
+    at: u64,
+    #[serde(borrow)]
+    dir: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    kind: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    msg: ChunkMsg<'a>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    host_seq: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct ChunkMsg<'a> {
+    #[serde(default, borrow)]
+    params: Option<ChunkParams<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ChunkParams<'a> {
+    #[serde(default, rename = "_meta")]
+    meta: Option<SubagentMeta>,
+    #[serde(default, borrow)]
+    update: Option<ChunkUpdate<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ChunkUpdate<'a> {
+    #[serde(default, rename = "messageId", borrow)]
+    message_id: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    content: Option<ChunkContent<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ChunkContent<'a> {
+    #[serde(default, borrow)]
+    text: Option<std::borrow::Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LineToolCall<'a> {
+    seq: u64,
+    at: u64,
+    #[serde(borrow)]
+    dir: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    kind: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    msg: ToolCallMsg<'a>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    host_seq: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct ToolCallMsg<'a> {
+    #[serde(default, borrow, deserialize_with = "some_option")]
+    params: Option<Option<ToolCallParams<'a>>>,
+}
+
+#[derive(Deserialize)]
+struct ToolCallParams<'a> {
+    #[serde(default, rename = "_meta")]
+    meta: Option<SubagentMeta>,
+    #[serde(default, borrow)]
+    update: Option<ToolCallUpdate<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ToolCallUpdate<'a> {
+    #[serde(default, borrow)]
+    title: Option<std::borrow::Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LineTurn<'a> {
+    #[allow(dead_code)]
+    seq: u64,
+    #[allow(dead_code)]
+    at: u64,
+    #[serde(borrow)]
+    #[allow(dead_code)]
+    dir: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    kind: std::borrow::Cow<'a, str>,
+    #[allow(dead_code)]
+    msg: serde::de::IgnoredAny,
+    #[serde(default)]
+    #[allow(dead_code)]
+    host_seq: Option<u64>,
 }
 
 /// Project a cold archive or a fork directly, keeping only the reply still being written.

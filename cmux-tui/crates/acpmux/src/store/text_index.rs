@@ -98,7 +98,10 @@ impl LocalStore {
         // it has no file of its own to stamp.
         let mut file = super::cold_segments::open_segment(path)?;
         let stamp = file.local().map(Stamp::of).transpose()?;
-        let incoming_hash = fnv(serde_json::to_vec(&incoming)?.into_iter());
+        let incoming_hash = match &incoming {
+            None => fnv(b"null".iter().copied()),
+            Some(_) => fnv(serde_json::to_vec(&incoming)?.into_iter()),
+        };
         let (mut projector, from, had_copy) = match stamp
             .as_ref()
             .and_then(|stamp| self.read_text_index(id, index, stamp, incoming_hash))
@@ -117,21 +120,52 @@ impl LocalStore {
         }
         let mut covered = 0_u64;
         let mut reader = BufReader::with_capacity(256 * 1024, file);
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            // A line still being written ends the read: the copy covers none of it.
-            if !line.ends_with(b"\n") {
-                break;
-            }
+        let mut carry = Vec::new();
+        let mut feed_one = |line: &[u8]| {
             covered = covered.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
-            if wanted(&line)
-                && let Ok(rec) = parse_record(&line)
+            if let Some((_, _, dir, kind)) = log_line::parse_canonical_prefix(line) {
+                projector.feed_canonical_line(line, dir, kind);
+            } else if wanted(line)
+                && let Ok(rec) = parse_record(line)
             {
                 projector.feed(&rec);
+            }
+        };
+        loop {
+            let buf = reader.fill_buf()?;
+            if buf.is_empty() {
+                // Any leftover bytes in `carry` had no trailing newline (a line still being
+                // written): end the read, covering none of it.
+                break;
+            }
+            if carry.is_empty() {
+                let mut consumed = 0_usize;
+                let mut rest = buf;
+                while let Some(nl) = memchr::memchr(b'\n', rest) {
+                    let end = nl.saturating_add(1);
+                    if let Some(line) = rest.get(..end) {
+                        feed_one(line);
+                    }
+                    consumed = consumed.saturating_add(end);
+                    rest = rest.get(end..).unwrap_or_default();
+                }
+                if !rest.is_empty() {
+                    carry.extend_from_slice(rest);
+                    consumed = buf.len();
+                }
+                reader.consume(consumed);
+            } else if let Some(nl) = memchr::memchr(b'\n', buf) {
+                let end = nl.saturating_add(1);
+                if let Some(tail) = buf.get(..end) {
+                    carry.extend_from_slice(tail);
+                }
+                reader.consume(end);
+                feed_one(&carry);
+                carry.clear();
+            } else {
+                carry.extend_from_slice(buf);
+                let len = buf.len();
+                reader.consume(len);
             }
         }
         if (!had_copy || covered >= COPY_AFTER)
@@ -165,7 +199,7 @@ impl LocalStore {
             .ok()?
             .read_to_end(&mut bytes)
             .ok()?;
-        let end = bytes.iter().position(|b| *b == b'\n')?;
+        let end = memchr::memchr(b'\n', &bytes)?;
         let header: Header = serde_json::from_slice(bytes.get(..end)?).ok()?;
         let lines = bytes.get(end.saturating_add(1)..)?;
         let file = (header.dev, header.ino, header.born_ns);
@@ -180,8 +214,17 @@ impl LocalStore {
             return None;
         }
         let mut entries = Vec::new();
-        for line in lines.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-            entries.push(serde_json::from_slice::<Entry>(line).ok()?);
+        let mut pos = 0_usize;
+        while pos < lines.len() {
+            let rest = lines.get(pos..).unwrap_or_default();
+            let (line, step) = match memchr::memchr(b'\n', rest) {
+                Some(nl) => (rest.get(..nl).unwrap_or_default(), nl.saturating_add(1)),
+                None => (rest, rest.len()),
+            };
+            pos = pos.saturating_add(step);
+            if !line.is_empty() {
+                entries.push(serde_json::from_slice::<Entry>(line).ok()?);
+            }
         }
         Some((entries, header.len, header.open))
     }

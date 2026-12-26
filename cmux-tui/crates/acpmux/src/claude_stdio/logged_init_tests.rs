@@ -85,3 +85,24 @@ fn a_failed_init_write_is_logged_whole_on_retry() {
     log(&mut logged, "claude.system.init", &mut retry);
     assert_eq!(retry, init("u1", &["compact"]));
 }
+
+#[test]
+fn tracks_kind_and_is_empty_skip_unrelated_or_unchanged_lines() {
+    assert!(LoggedInit::tracks_kind("claude.system.init"));
+    assert!(!LoggedInit::tracks_kind("claude.assistant"));
+    assert!(!LoggedInit::tracks_kind("claude.user"));
+
+    let mut logged = LoggedInit::default();
+    let mut first = init("u1", &["compact"]);
+    let s1 = logged.leave_out_repeats("claude.system.init", &mut first);
+    assert!(!s1.is_empty());
+    logged.note_logged(s1);
+
+    let mut second = init("u1", &["compact"]);
+    let s2 = logged.leave_out_repeats("claude.system.init", &mut second);
+    assert!(s2.is_empty());
+
+    let mut third = init("u2", &["compact"]);
+    let s3 = logged.leave_out_repeats("claude.system.init", &mut third);
+    assert!(!s3.is_empty());
+}

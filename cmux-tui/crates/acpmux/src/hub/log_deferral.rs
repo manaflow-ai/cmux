@@ -27,14 +27,16 @@ impl Hub {
             self.end_replaced_turn(session, kind, &msg, at, notify);
         }
         let now = at.unwrap_or_else(now_ms);
-        let mut keep = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner()).keep(
-            dir,
-            kind,
-            &msg,
-            now,
-            at.is_none(),
-        );
-        let late_stored = self.store_late(session, std::mem::take(&mut keep.before));
+        let (mut keep, mut needs_cleanup) = {
+            let mut deferral = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner());
+            let keep = deferral.keep(dir, kind, &msg, now, at.is_none());
+            (keep, deferral.has_pending_cleanup())
+        };
+        if !keep.before.is_empty() || keep.stored.is_some() {
+            needs_cleanup = true;
+        }
+        let late_stored =
+            keep.before.is_empty() || self.store_late(session, std::mem::take(&mut keep.before));
         // A held body is on disk before its stub is in the log: a kill after the stub loses
         // nothing the stream showed (`Hub::take_back_held`).
         if keep.stored.is_some() && !self.keep_held_body(session, kind, &msg, late_stored) {
@@ -48,12 +50,14 @@ impl Hub {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .keep(dir, kind, &msg, now, false);
-            self.store_late(session, again.before);
+            if !again.before.is_empty() {
+                self.store_late(session, again.before);
+            }
             keep.stored = again.stored;
         }
         // Past its call's increment budget an update goes in without its increment
         // (`Deferral::trim_delta`); a copy goes in as copied.
-        if at.is_none() && dir == "in" {
+        if at.is_none() && dir == "in" && kind == crate::store::Deferral::UPDATE_KIND {
             keep.stored = session
                 .log_deferral
                 .lock()
@@ -75,17 +79,19 @@ impl Hub {
         if stored && record.dir == "mux" {
             self.note_turn_record(session, &record.kind, &record.msg, record.seq);
         }
-        let settled = {
-            let mut deferral = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner());
-            if stored {
-                deferral.stored(&record.dir, &record.kind, &record.msg);
+        if needs_cleanup {
+            let settled = {
+                let mut deferral = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner());
+                if stored {
+                    deferral.stored(&record.dir, &record.kind, &record.msg);
+                }
+                deferral.settled()
+            };
+            // A body this record replaced while the store refused the record stays on disk: the
+            // next start stores it, unless its log holds something newer by then.
+            if stored && !settled.is_empty() {
+                self.remove_held(session, settled);
             }
-            deferral.settled()
-        };
-        // A body this record replaced while the store refused the record stays on disk: the next
-        // start stores it, unless its log holds something newer by then.
-        if stored {
-            self.remove_held(session, settled);
         }
         (record, stored)
     }

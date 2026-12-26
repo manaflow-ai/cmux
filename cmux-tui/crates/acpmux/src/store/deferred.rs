@@ -120,6 +120,15 @@ pub struct Keep {
 }
 
 impl Deferral {
+    /// Record kind whose output increments [`Self::trim_delta`] tracks.
+    pub(crate) const UPDATE_KIND: &str = UPDATE_KIND;
+
+    /// Whether [`Self::stored`] or [`Self::settled`] currently has any pending retries or held
+    /// body files to reconcile.
+    pub(crate) fn has_pending_cleanup(&self) -> bool {
+        !self.retry.is_empty() || !self.written.is_empty()
+    }
+
     /// What the log keeps for a record the chat appends now (`at`, Unix ms). `may_hold`: whether
     /// this record may be held back; a copy (a fork's of its parent's turns) never is.
     pub fn keep(&mut self, dir: &str, kind: &str, msg: &Value, at: u64, may_hold: bool) -> Keep {

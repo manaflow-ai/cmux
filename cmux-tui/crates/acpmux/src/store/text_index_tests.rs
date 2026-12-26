@@ -379,3 +379,371 @@ fn text_index_survives_shifted_st_dev_across_reboot() {
     assert!(store.read_text_index("c", 1, &wrong_ino, 42).is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn canonical_zero_dom_projection_matches_full_parse_on_edge_cases() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LocalStore::new(dir.path().to_path_buf(), 64 * 1024 * 1024).unwrap();
+    let huge = "x".repeat(300 * 1024);
+    let lines: Vec<String> = vec![
+        serde_json::to_string(&EventRecord {
+            seq: 1,
+            at: 100,
+            dir: "in".into(),
+            kind: "user_message".into(),
+            msg: json!({"text": "hello \"world\"\nline2", "steer": true}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 2,
+            at: 101,
+            dir: "in".into(),
+            kind: "user_message".into(),
+            msg: json!({"text": "harness injected", "_meta": {"lineOrigin": "task-notification"}}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 3,
+            at: 102,
+            dir: "in".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({"params": {"update": {"messageId": "m1", "content": {"text": "part1 "}}}}),
+            host_seq: Some(1),
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 4,
+            at: 103,
+            dir: "in".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({"params": {"_meta": {"acpmux": {"subagent": null}}, "update": {"messageId": "m1", "content": {"text": "subagent-null-ignored"}}}}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 5,
+            at: 104,
+            dir: "in".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({"params": {"_meta": {"acpmux": {"subagent": {"id": "sub1"}}}, "update": {"messageId": "m1", "content": {"text": "subagent-obj-ignored"}}}}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 6,
+            at: 105,
+            dir: "out".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({"params": {"update": {"messageId": "m1", "content": {"text": "wrong-dir"}}}}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 7,
+            at: 106,
+            dir: "in".into(),
+            kind: "agent_message_chunk.replay".into(),
+            msg: json!({"params": {"update": {"messageId": "m1", "content": {"text": "replay-ignored"}}}}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 8,
+            at: 107,
+            dir: "in".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({"params": {"update": {"messageId": "m1", "content": {"text": "part2"}}}}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 9,
+            at: 108,
+            dir: "in".into(),
+            kind: "tool_call".into(),
+            msg: json!({"params": null}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 10,
+            at: 109,
+            dir: "in".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({"params": {"update": {"messageId": "m1", "content": {"text": "after-null-params-tool"}}}}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 11,
+            at: 110,
+            dir: "in".into(),
+            kind: "tool_call".into(),
+            msg: json!({"params": {"update": {"title": "huge-tool", "rawInput": huge}}}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 12,
+            at: 111,
+            dir: "in".into(),
+            kind: "user_message".into(),
+            msg: json!({"text": 12345, "steer": "not-bool"}),
+            host_seq: None,
+        })
+        .unwrap(),
+        serde_json::to_string(&EventRecord {
+            seq: 13,
+            at: 112,
+            dir: "mux".into(),
+            kind: "turn_result".into(),
+            msg: json!({"stopReason": "end_turn"}),
+            host_seq: None,
+        })
+        .unwrap(),
+        r#"{"kind":"user_message","dir":"in","at":113,"seq":14,"msg":{"text":"non-canonical"}}"#
+            .to_owned(),
+        r#"{"seq":15,"at":114,"dir":"in","kind":"user_message","msg":{"text":"broken""#.to_owned(),
+    ];
+
+    let seg_dir = store.dir("edge").join("events");
+    std::fs::create_dir_all(&seg_dir).unwrap();
+    let seg_path = seg_dir.join("000001.ndjson");
+    let mut payload = lines.join("\n");
+    payload.push('\n');
+    payload.push_str(
+        r#"{"seq":16,"at":115,"dir":"in","kind":"user_message","msg":{"text":"partial-tail"}}"#,
+    );
+    std::fs::write(&seg_path, &payload).unwrap();
+
+    let mut expected = Projector::default();
+    for line in &lines {
+        if let Ok(rec) = serde_json::from_str::<EventRecord>(line) {
+            expected.feed(&rec);
+        }
+    }
+
+    let mut actual = Vec::new();
+    store.text_entries_in("edge", &mut |e| actual.push(e)).unwrap();
+    assert_eq!(actual, expected.entries);
+
+    let mut cached = Vec::new();
+    store.text_entries_in("edge", &mut |e| cached.push(e)).unwrap();
+    assert_eq!(cached, expected.entries);
+}
+
+#[test]
+#[ignore = "Wave 30 benchmark: zero-DOM text_index cold build vs legacy full Value parse"]
+fn bench_wave30_text_index_cold_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LocalStore::new(dir.path().to_path_buf(), 64 * 1024 * 1024).unwrap();
+    let seg_dir = store.dir("bench").join("events");
+    std::fs::create_dir_all(&seg_dir).unwrap();
+    let seg_path = seg_dir.join("000001.ndjson");
+
+    let payload_2k = "a".repeat(2048);
+    let mut buf = Vec::with_capacity(16 * 1024 * 1024);
+    let mut seq = 1_u64;
+    for turn in 0..200_u64 {
+        let user = EventRecord {
+            seq,
+            at: 1_700_000_000_000 + seq,
+            dir: "in".into(),
+            kind: "user_message".into(),
+            msg: json!({"text": format!("Prompt number {turn} asking to refactor module {turn}")}),
+            host_seq: None,
+        };
+        serde_json::to_writer(&mut buf, &user).unwrap();
+        buf.push(b'\n');
+        seq += 1;
+
+        for c in 0..50_u64 {
+            let chunk = EventRecord {
+                seq,
+                at: 1_700_000_000_000 + seq,
+                dir: "in".into(),
+                kind: "agent_message_chunk".into(),
+                msg: json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "bench",
+                        "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "messageId": format!("m-{turn}"),
+                            "content": {"type": "text", "text": format!("token-{c} ")}
+                        }
+                    }
+                }),
+                host_seq: Some(seq),
+            };
+            serde_json::to_writer(&mut buf, &chunk).unwrap();
+            buf.push(b'\n');
+            seq += 1;
+        }
+
+        for t in 0..10_u64 {
+            let tc = EventRecord {
+                seq,
+                at: 1_700_000_000_000 + seq,
+                dir: "in".into(),
+                kind: "tool_call".into(),
+                msg: json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "bench",
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": format!("call-{turn}-{t}"),
+                            "title": format!("Read file_{t}.rs"),
+                            "rawInput": {"path": format!("src/file_{t}.rs"), "blob": payload_2k},
+                            "rawOutput": {"content": payload_2k}
+                        }
+                    }
+                }),
+                host_seq: Some(seq),
+            };
+            serde_json::to_writer(&mut buf, &tc).unwrap();
+            buf.push(b'\n');
+            seq += 1;
+        }
+
+        for n in 0..38_u64 {
+            let noise = EventRecord {
+                seq,
+                at: 1_700_000_000_000 + seq,
+                dir: "in".into(),
+                kind: "tool_call_update".into(),
+                msg: json!({"params": {"update": {"sessionUpdate": "tool_call_update", "n": n, "body": payload_2k}}}),
+                host_seq: Some(seq),
+            };
+            serde_json::to_writer(&mut buf, &noise).unwrap();
+            buf.push(b'\n');
+            seq += 1;
+        }
+
+        let end = EventRecord {
+            seq,
+            at: 1_700_000_000_000 + seq,
+            dir: "mux".into(),
+            kind: "turn_result".into(),
+            msg: json!({"stopReason": "end_turn"}),
+            host_seq: None,
+        };
+        serde_json::to_writer(&mut buf, &end).unwrap();
+        buf.push(b'\n');
+        seq += 1;
+    }
+    std::fs::write(&seg_path, &buf).unwrap();
+
+    let run_legacy = || -> Vec<Entry> {
+        let file = std::fs::File::open(&seg_path).unwrap();
+        let mut reader = BufReader::with_capacity(256 * 1024, file);
+        let mut line = Vec::new();
+        let mut projector = Projector::default();
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line).unwrap() == 0 || !line.ends_with(b"\n") {
+                break;
+            }
+            if wanted(&line)
+                && let Ok(rec) = parse_record(&line)
+            {
+                projector.feed(&rec);
+            }
+        }
+        projector.entries
+    };
+
+    let run_new_scan = || -> Vec<Entry> {
+        let file = std::fs::File::open(&seg_path).unwrap();
+        let mut reader = BufReader::with_capacity(256 * 1024, file);
+        let mut carry = Vec::new();
+        let mut projector = Projector::default();
+        let mut feed_one = |line: &[u8]| {
+            if let Some((_, _, dir, kind)) = log_line::parse_canonical_prefix(line) {
+                projector.feed_canonical_line(line, dir, kind);
+            } else if wanted(line)
+                && let Ok(rec) = parse_record(line)
+            {
+                projector.feed(&rec);
+            }
+        };
+        loop {
+            let buf = reader.fill_buf().unwrap();
+            if buf.is_empty() {
+                break;
+            }
+            if carry.is_empty() {
+                let mut consumed = 0_usize;
+                let mut rest = buf;
+                while let Some(nl) = memchr::memchr(b'\n', rest) {
+                    let end = nl + 1;
+                    feed_one(&rest[..end]);
+                    consumed += end;
+                    rest = &rest[end..];
+                }
+                if !rest.is_empty() {
+                    carry.extend_from_slice(rest);
+                    consumed = buf.len();
+                }
+                reader.consume(consumed);
+            } else if let Some(nl) = memchr::memchr(b'\n', buf) {
+                let end = nl + 1;
+                carry.extend_from_slice(&buf[..end]);
+                reader.consume(end);
+                feed_one(&carry);
+                carry.clear();
+            } else {
+                carry.extend_from_slice(buf);
+                let len = buf.len();
+                reader.consume(len);
+            }
+        }
+        projector.entries
+    };
+
+    let run_new_full = || -> Vec<Entry> {
+        let _ = std::fs::remove_dir_all(store.dir("bench").join(DIR));
+        let mut out = Vec::new();
+        store.text_entries_in("bench", &mut |e| out.push(e)).unwrap();
+        out
+    };
+
+    let ref_entries = run_legacy();
+    assert_eq!(ref_entries, run_new_scan());
+    assert_eq!(ref_entries, run_new_full());
+
+    let iters = 5;
+    let t0 = std::time::Instant::now();
+    for _ in 0..iters {
+        std::hint::black_box(run_legacy());
+    }
+    let legacy_ms = t0.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
+
+    let t1 = std::time::Instant::now();
+    for _ in 0..iters {
+        std::hint::black_box(run_new_scan());
+    }
+    let new_scan_ms = t1.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
+
+    let t2 = std::time::Instant::now();
+    for _ in 0..iters {
+        std::hint::black_box(run_new_full());
+    }
+    let new_full_ms = t2.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
+
+    eprintln!(
+        "WAVE30_BENCH text_index_cold_build ({} lines, {:.1} MiB): legacy_scan={:.2}ms new_scan={:.2}ms ({:.2}x) new_full_with_index_write={:.2}ms ({:.2}x)",
+        seq - 1,
+        buf.len() as f64 / (1024.0 * 1024.0),
+        legacy_ms,
+        new_scan_ms,
+        legacy_ms / new_scan_ms,
+        new_full_ms,
+        legacy_ms / new_full_ms,
+    );
+}

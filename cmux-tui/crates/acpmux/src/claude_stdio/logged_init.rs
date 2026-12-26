@@ -32,7 +32,20 @@ pub struct LoggedInit {
 #[must_use]
 pub struct InitSections(Vec<(String, [u8; 32])>);
 
+impl InitSections {
+    /// Whether no section hashes changed and therefore [`LoggedInit::note_logged`] is a no-op.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl LoggedInit {
+    /// Whether `kind` is tracked by [`LoggedInit`], letting callers skip locking for other raw
+    /// Claude lines.
+    pub fn tracks_kind(kind: &str) -> bool {
+        kind == KIND
+    }
+
     /// `line`, a raw Claude line of `kind` as it is about to be logged, without the list and object
     /// sections the session's last logged init had the same, and the sections it keeps. Other
     /// kinds are left as they are.
@@ -71,10 +84,75 @@ impl LoggedInit {
     }
 }
 
-/// A section's JSON, hashed.
+struct Sha256Writer {
+    hasher: Sha256,
+    buf: [u8; 4096],
+    len: usize,
+}
+
+impl Sha256Writer {
+    fn new() -> Self {
+        Self { hasher: Sha256::new(), buf: [0; 4096], len: 0 }
+    }
+
+    #[inline]
+    fn flush_buf(&mut self) {
+        if let Some(filled) = self.buf.get(..self.len)
+            && !filled.is_empty()
+        {
+            self.hasher.update(filled);
+        }
+        self.len = 0;
+    }
+
+    #[inline]
+    fn write_bytes(&mut self, src: &[u8]) {
+        if src.len() >= self.buf.len().saturating_sub(self.len) {
+            self.flush_buf();
+            if src.len() >= self.buf.len() {
+                self.hasher.update(src);
+                return;
+            }
+        }
+        let end = self.len.saturating_add(src.len());
+        if let Some(dst) = self.buf.get_mut(self.len..end) {
+            dst.copy_from_slice(src);
+            self.len = end;
+        }
+    }
+
+    fn finalize(mut self) -> [u8; 32] {
+        self.flush_buf();
+        self.hasher.finalize().into()
+    }
+}
+
+impl std::io::Write for Sha256Writer {
+    #[inline]
+    fn write(&mut self, src: &[u8]) -> std::io::Result<usize> {
+        self.write_bytes(src);
+        Ok(src.len())
+    }
+
+    #[inline]
+    fn write_all(&mut self, src: &[u8]) -> std::io::Result<()> {
+        self.write_bytes(src);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buf();
+        Ok(())
+    }
+}
+
+/// A section's JSON, hashed directly without allocating an intermediate `Vec<u8>`.
 fn hash(value: &Value) -> [u8; 32] {
-    let bytes = serde_json::to_vec(value).unwrap_or_default();
-    Sha256::digest(bytes).into()
+    let mut writer = Sha256Writer::new();
+    if serde_json::to_writer(&mut writer, value).is_err() {
+        return Sha256::digest([]).into();
+    }
+    writer.finalize()
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

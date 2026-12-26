@@ -70,7 +70,20 @@ pub(crate) struct Repeats {
     changed: Vec<(&'static str, [u8; 32])>,
 }
 
+impl Repeats {
+    /// Whether no section hashes changed and therefore [`UpdateRepeats::note_logged`] is a no-op.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.changed.is_empty()
+    }
+}
+
 impl UpdateRepeats {
+    /// Whether `kind` has any repeat-deduplicated sections (`SECTIONS`), letting callers skip
+    /// locking on high-frequency kinds such as `agent_message_chunk`.
+    pub(crate) fn tracks_kind(kind: &str) -> bool {
+        SECTIONS.iter().any(|(k, _)| *k == kind)
+    }
+
     /// Leaves out of `update` (a `session/update`'s `update` of `kind`) each section the session
     /// last logged the same.
     pub(crate) fn leave_out_repeats(&self, kind: &str, update: &mut Value) -> Repeats {
@@ -79,8 +92,7 @@ impl UpdateRepeats {
         let mut left_out = false;
         for &pointer in *sections {
             let Some(section) = update.pointer(pointer) else { continue };
-            let hash: [u8; 32] =
-                Sha256::digest(serde_json::to_vec(section).unwrap_or_default()).into();
+            let hash = sha256_json(section);
             if self.logged.get(pointer) == Some(&hash) {
                 remove(update, pointer);
                 left_out = true;
@@ -97,6 +109,79 @@ impl UpdateRepeats {
     pub(crate) fn note_logged(&mut self, repeats: Repeats) {
         self.logged.extend(repeats.changed);
     }
+}
+
+/// Stack-buffered `std::io::Write` sink over `Sha256`, hashing JSON directly in 4 KiB chunks
+/// without heap-allocating a `Vec<u8>` for multi-hundred-KB sections.
+struct Sha256Writer {
+    hasher: Sha256,
+    buf: [u8; 4096],
+    len: usize,
+}
+
+impl Sha256Writer {
+    fn new() -> Self {
+        Self { hasher: Sha256::new(), buf: [0; 4096], len: 0 }
+    }
+
+    #[inline]
+    fn flush_buf(&mut self) {
+        if let Some(filled) = self.buf.get(..self.len)
+            && !filled.is_empty()
+        {
+            self.hasher.update(filled);
+        }
+        self.len = 0;
+    }
+
+    #[inline]
+    fn write_bytes(&mut self, src: &[u8]) {
+        if src.len() >= self.buf.len().saturating_sub(self.len) {
+            self.flush_buf();
+            if src.len() >= self.buf.len() {
+                self.hasher.update(src);
+                return;
+            }
+        }
+        let end = self.len.saturating_add(src.len());
+        if let Some(dst) = self.buf.get_mut(self.len..end) {
+            dst.copy_from_slice(src);
+            self.len = end;
+        }
+    }
+
+    fn finalize(mut self) -> [u8; 32] {
+        self.flush_buf();
+        self.hasher.finalize().into()
+    }
+}
+
+impl std::io::Write for Sha256Writer {
+    #[inline]
+    fn write(&mut self, src: &[u8]) -> std::io::Result<usize> {
+        self.write_bytes(src);
+        Ok(src.len())
+    }
+
+    #[inline]
+    fn write_all(&mut self, src: &[u8]) -> std::io::Result<()> {
+        self.write_bytes(src);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buf();
+        Ok(())
+    }
+}
+
+/// SHA-256 of `value`'s compact JSON representation without intermediate heap allocation.
+pub(crate) fn sha256_json(value: &Value) -> [u8; 32] {
+    let mut writer = Sha256Writer::new();
+    if serde_json::to_writer(&mut writer, value).is_err() {
+        return Sha256::digest([]).into();
+    }
+    writer.finalize()
 }
 
 /// Removes the value at `pointer`, and each object on its path it leaves empty.

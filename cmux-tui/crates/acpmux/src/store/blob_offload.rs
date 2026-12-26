@@ -366,6 +366,30 @@ fn offload_value(session_dir: &Path, value: &Value, min_bytes: usize) -> Result<
     }
 }
 
+/// Serializes `record` as a single JSON line (without trailing newline) into `out`, offloading
+/// any string in `record.msg` of length `>= min_bytes` into `<session_dir>/blobs/` first.
+pub(super) fn offload_record_to_writer(
+    session_dir: &Path,
+    record: &EventRecord,
+    min_bytes: usize,
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    if min_bytes == 0 || !has_large_string(&record.msg, min_bytes) {
+        serde_json::to_writer(out, record)?;
+        return Ok(());
+    }
+    let offloaded = EventRecord {
+        seq: record.seq,
+        at: record.at,
+        dir: record.dir.clone(),
+        kind: record.kind.clone(),
+        msg: offload_value(session_dir, &record.msg, min_bytes)?,
+        host_seq: record.host_seq,
+    };
+    serde_json::to_writer(out, &offloaded)?;
+    Ok(())
+}
+
 /// Serializes `record` as a single JSON line (without trailing newline), offloading any string in
 /// `record.msg` of length `>= min_bytes` into `<session_dir>/blobs/` first.
 pub(super) fn offload_record_to_line(
@@ -709,6 +733,22 @@ impl LocalStore {
         let mut line = offload_record_to_line(&self.dir(id), record, min_bytes)?;
         line.push('\n');
         Ok(line)
+    }
+
+    /// Serializes `record` as a newline-terminated JSON line directly into `out`, offloading any
+    /// string `>= threshold` into `<session>/blobs/<hh>/<blake3>.zst` first. Refuses when the
+    /// store is sealed.
+    pub(super) fn encode_record_line_into(
+        &self,
+        id: &str,
+        record: &EventRecord,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        let _open = self.writable()?;
+        let min_bytes = self.blob_offload_min_bytes();
+        offload_record_to_writer(&self.dir(id), record, min_bytes, out)?;
+        out.push(b'\n');
+        Ok(())
     }
 
     /// Whether chat `id` has an on-disk `blobs/` directory.

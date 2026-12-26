@@ -594,3 +594,93 @@ fn held_bodies_a_killed_run_left_are_stored_unless_the_log_replaced_them() {
     assert_eq!(deferral.slot(UPDATE_KIND, &snapshot("n", "n's")).as_deref(), Some("2"));
     assert_eq!(deferral.slot(UPDATE_KIND, &a).as_deref(), Some("0"), "a's own, until stored");
 }
+
+#[test]
+fn has_pending_cleanup_tracks_retry_and_written_slots() {
+    let mut d = Deferral::default();
+    assert!(!d.has_pending_cleanup());
+
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-1",
+                "content": [{"type": "text", "text": "hello"}]
+            }
+        }
+    });
+    let slot = d.slot(Deferral::UPDATE_KIND, &msg);
+    assert!(slot.is_some());
+    assert!(d.has_pending_cleanup());
+    let _ = d.settled();
+    assert!(!d.has_pending_cleanup());
+
+    d.retry(vec![(Deferral::UPDATE_KIND, msg.clone())]);
+    assert!(d.has_pending_cleanup());
+    d.stored("in", Deferral::UPDATE_KIND, &msg);
+    assert!(!d.has_pending_cleanup());
+}
+
+#[test]
+#[ignore = "Wave 30 benchmark: log_deferral 3-lock vs 1-lock chunk hot path"]
+fn bench_wave30_log_deferral_chunk_locks() {
+    let deferral = std::sync::Mutex::new(Deferral::default());
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": "m1",
+                "content": {"type": "text", "text": "hello"}
+            }
+        }
+    });
+    let n = 100_000_u64;
+    let t0 = std::time::Instant::now();
+    for i in 0..n {
+        let mut keep = deferral.lock().unwrap().keep("in", "agent_message_chunk", &msg, i, true);
+        keep.stored =
+            deferral.lock().unwrap().trim_delta("agent_message_chunk", &msg, keep.stored.take());
+        let mut d = deferral.lock().unwrap();
+        d.stored("in", "agent_message_chunk", &msg);
+        let settled = d.settled();
+        std::hint::black_box((keep, settled));
+    }
+    let legacy_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let t1 = std::time::Instant::now();
+    for i in 0..n {
+        let (mut keep, mut needs_cleanup) = {
+            let mut d = deferral.lock().unwrap();
+            let keep = d.keep("in", "agent_message_chunk", &msg, i, true);
+            (keep, d.has_pending_cleanup())
+        };
+        if !keep.before.is_empty() || keep.stored.is_some() {
+            needs_cleanup = true;
+        }
+        if "agent_message_chunk" == Deferral::UPDATE_KIND {
+            keep.stored = deferral.lock().unwrap().trim_delta(
+                "agent_message_chunk",
+                &msg,
+                keep.stored.take(),
+            );
+        }
+        if needs_cleanup {
+            let mut d = deferral.lock().unwrap();
+            d.stored("in", "agent_message_chunk", &msg);
+            let _ = d.settled();
+        }
+        std::hint::black_box(keep);
+    }
+    let new_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+    eprintln!(
+        "WAVE30_BENCH log_deferral_chunk_locks ({n} chunks): legacy_3lock={:.2}ms new_1lock={:.2}ms speedup={:.2}x",
+        legacy_ms,
+        new_ms,
+        legacy_ms / new_ms,
+    );
+}

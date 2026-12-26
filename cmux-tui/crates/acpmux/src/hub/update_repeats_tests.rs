@@ -198,3 +198,94 @@ fn a_restarted_agents_answers_to_initialize_leave_out_the_lists_it_logged() {
     assert!(!log(&mut repeats, "response", &mut prompt));
     assert_eq!(prompt, json!({"jsonrpc": "2.0", "id": 7, "result": {"stopReason": "end_turn"}}));
 }
+
+#[test]
+fn streaming_sha256_matches_buffered_and_tracks_kind_filters_chunks() {
+    let sample = json!({
+        "tools": (0..200).map(|i| format!("tool_{i}")).collect::<Vec<_>>(),
+        "nested": {"a": 1, "b": "escaped \"quote\"\nline", "c": [true, false, null]}
+    });
+    let expected: [u8; 32] = Sha256::digest(serde_json::to_vec(&sample).unwrap()).into();
+    assert_eq!(sha256_json(&sample), expected);
+
+    assert!(UpdateRepeats::tracks_kind("available_commands_update"));
+    assert!(UpdateRepeats::tracks_kind("session_info_update"));
+    assert!(UpdateRepeats::tracks_kind("claude.control_response"));
+    assert!(UpdateRepeats::tracks_kind("response"));
+    assert!(!UpdateRepeats::tracks_kind("agent_message_chunk"));
+    assert!(!UpdateRepeats::tracks_kind("agent_thought_chunk"));
+    assert!(!UpdateRepeats::tracks_kind("tool_call"));
+
+    let mut repeats = UpdateRepeats::default();
+    let mut first =
+        json!({"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "a"}]});
+    let r1 = repeats.leave_out_repeats("available_commands_update", &mut first);
+    assert!(!r1.is_empty());
+    repeats.note_logged(r1);
+    let mut second =
+        json!({"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "a"}]});
+    let r2 = repeats.leave_out_repeats("available_commands_update", &mut second);
+    assert!(r2.is_empty());
+    assert!(r2.nothing_left);
+}
+
+#[test]
+#[ignore = "Wave 30 benchmark: streaming sha256_json vs to_vec + UpdateRepeats lock skip"]
+fn bench_wave30_update_repeats_sha256_and_locks() {
+    let section = json!((0..2000)
+        .map(|i| json!({"name": format!("plugin-{i:04}:command"), "description": "Repeated command metadata payload"}))
+        .collect::<Vec<_>>());
+    let json_bytes = serde_json::to_vec(&section).unwrap().len();
+
+    let iters = 500;
+    let t0 = std::time::Instant::now();
+    for _ in 0..iters {
+        let h: [u8; 32] = Sha256::digest(serde_json::to_vec(&section).unwrap_or_default()).into();
+        std::hint::black_box(h);
+    }
+    let legacy_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let t1 = std::time::Instant::now();
+    for _ in 0..iters {
+        let h = sha256_json(&section);
+        std::hint::black_box(h);
+    }
+    let new_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+    eprintln!(
+        "WAVE30_BENCH sha256_json ({} KiB x {}): legacy={:.2}ms new={:.2}ms speedup={:.2}x",
+        json_bytes / 1024,
+        iters,
+        legacy_ms,
+        new_ms,
+        legacy_ms / new_ms,
+    );
+
+    let locked = std::sync::Mutex::new(UpdateRepeats::default());
+    let mut chunk = json!({"sessionUpdate": "agent_message_chunk", "content": {"text": "hi"}});
+    let n = 100_000_usize;
+    let t2 = std::time::Instant::now();
+    for _ in 0..n {
+        let r = locked.lock().unwrap().leave_out_repeats("agent_message_chunk", &mut chunk);
+        locked.lock().unwrap().note_logged(r);
+    }
+    let old_lock_ms = t2.elapsed().as_secs_f64() * 1000.0;
+
+    let t3 = std::time::Instant::now();
+    for _ in 0..n {
+        if UpdateRepeats::tracks_kind("agent_message_chunk") {
+            let r = locked.lock().unwrap().leave_out_repeats("agent_message_chunk", &mut chunk);
+            if !r.is_empty() {
+                locked.lock().unwrap().note_logged(r);
+            }
+        }
+    }
+    let new_lock_ms = t3.elapsed().as_secs_f64() * 1000.0;
+
+    eprintln!(
+        "WAVE30_BENCH update_repeats_non_tracked ({n} chunks): legacy={:.2}ms new={:.2}ms speedup={:.2}x",
+        old_lock_ms,
+        new_lock_ms,
+        old_lock_ms / new_lock_ms.max(0.001),
+    );
+}

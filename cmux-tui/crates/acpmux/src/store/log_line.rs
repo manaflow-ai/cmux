@@ -182,17 +182,21 @@ pub(super) fn record_reads(line: &[u8]) -> serde_json::Result<()> {
 /// record's own (its fields before `msg` hold numbers and a fixed word). None for a line
 /// that does not start that way; the caller then parses it.
 pub(super) fn record_kind(line: &[u8]) -> Option<&[u8]> {
-    record_head_field(line, b"\"kind\":\"")
+    parse_canonical_prefix(line)
+        .map(|(_, _, _, kind)| kind)
+        .or_else(|| record_head_field(line, b"\"kind\":\""))
 }
 
 /// The string value after `key` (`"name":"`) in the first 160 bytes of a record, before
 /// its `"msg":`; None when it is not there.
 fn record_head_field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     let head = line.get(..160).unwrap_or(line);
-    let msg = head.windows(6).position(|w| w == b"\"msg\":").unwrap_or(head.len());
-    let start = head.get(..msg)?.windows(key.len()).position(|w| w == key)? + key.len();
+    let msg = MSG_KEY.0.find(head).unwrap_or(head.len());
+    let prefix = head.get(..msg)?;
+    let pos = prefix.windows(key.len()).position(|w| w == key)?;
+    let start = pos.saturating_add(key.len());
     let rest = line.get(start..)?;
-    let len = rest.iter().position(|&b| b == b'"')?;
+    let len = memchr::memchr(b'"', rest)?;
     rest.get(..len)
 }
 
@@ -222,18 +226,24 @@ fn parse_u64_before_comma(bytes: &[u8]) -> Option<(u64, &[u8])> {
 /// `{"seq":N,"at":N,"dir":"...","kind":"...","msg":...}`.
 /// Returns `None` for any other field order or escaped quotes so callers fall back safely.
 #[inline]
-fn parse_canonical_prefix(line: &[u8]) -> Option<(u64, u64, &[u8], &[u8])> {
+pub(super) fn parse_canonical_prefix(line: &[u8]) -> Option<(u64, u64, &[u8], &[u8])> {
     let rest = line.strip_prefix(b"{\"seq\":")?;
     let (seq, rest) = parse_u64_before_comma(rest)?;
     let rest = rest.strip_prefix(b",\"at\":")?;
     let (at, rest) = parse_u64_before_comma(rest)?;
     let rest = rest.strip_prefix(b",\"dir\":\"")?;
     let dir_end = memchr::memchr(b'"', rest)?;
-    let dir = &rest[..dir_end];
-    let rest = rest[dir_end + 1..].strip_prefix(b",\"kind\":\"")?;
+    let dir = rest.get(..dir_end)?;
+    if memchr::memchr(b'\\', dir).is_some() {
+        return None;
+    }
+    let rest = rest.get(dir_end.saturating_add(1)..)?.strip_prefix(b",\"kind\":\"")?;
     let kind_end = memchr::memchr(b'"', rest)?;
-    let kind = &rest[..kind_end];
-    rest[kind_end + 1..].strip_prefix(b",\"msg\":")?;
+    let kind = rest.get(..kind_end)?;
+    if memchr::memchr(b'\\', kind).is_some() {
+        return None;
+    }
+    rest.get(kind_end.saturating_add(1)..)?.strip_prefix(b",\"msg\":")?;
     Some((seq, at, dir, kind))
 }
 
@@ -299,7 +309,9 @@ pub fn line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
 
 /// The `dir` of one serialized record, read without parsing it, as `record_kind` reads its kind.
 pub(super) fn record_dir(line: &[u8]) -> Option<&[u8]> {
-    record_head_field(line, b"\"dir\":\"")
+    parse_canonical_prefix(line)
+        .map(|(_, _, dir, _)| dir)
+        .or_else(|| record_head_field(line, b"\"dir\":\""))
 }
 
 /// The byte offset in segment `path` where its first record with `seq >= before` starts (the

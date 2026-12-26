@@ -676,14 +676,14 @@ impl Store for JournalStore {
         let _appending = inner.appending.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A full disk: refused before anything is written ([`space`]).
         inner.space.refuse()?;
-        let line = inner.local.encode_record_line(id, record)?;
+        let (payload, line_off) = record_codec::encode_log_record(&inner.local, id, record)?;
+        let line = payload.get(line_off..).unwrap_or_default();
         super::note_write_budget(record, line.len());
-        let payload = encode_log(id, line.as_bytes());
         // The record's room in the journal's queue, held until its append: refused here, before
         // the log write, never after it unless the writer stops in between.
         let room = inner.journal.reserve(payload.len()).map_err(JournalStore::journal_error)?;
         // Refused once the store is sealed (the seal waits out this append: `Inner::quiet`).
-        inner.local.append_line(id, line.as_bytes())?;
+        inner.local.append_line(id, line)?;
         #[cfg(test)]
         pause_after_log_write();
         // Refused only if the writer stopped since the reservation: the line is in the log
