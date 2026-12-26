@@ -1,0 +1,28 @@
+name: cmux-tui threads per chat (measurement, not for merge)
+on:
+  push:
+    branches: ["lane/tui-threads-measure"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  threads:
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: "x86_64-*"
+          merge-multiple: true
+          path: "${{ runner.temp }}/arms"
+          run-id: "51933120057"
+          github-token: ${{ github.token }}
+      - run: |
+          for a in fixed glibc; do readelf -lW "$RUNNER_TEMP/arms/$a/cmux-tui" | grep -w TLS | sed "s/^/TLS $a /"; done
+          chmod +x "$RUNNER_TEMP"/arms/*/*; ulimit -n 65536
+          python3 scripts/measure/alloc_patch.py harness
+          sed -i 's/names\[c\] = names.get(c, 0) + 1/names[c] = names.get(c, 0) + 1; WCH.setdefault(c, open(f"\/proc\/{pid}\/task\/{tid}\/wchan").read())/; s/^SHOT = \[\]/SHOT = []; WCH = {}/; s/\[:8\]))}/[:40])), "wait": WCH}/' scripts/measure/infinite-items.py
+          python3 -m py_compile scripts/measure/infinite-items.py; grep -n "SELF-THREADS" scripts/measure/infinite-items.py
+          for a in fixed glibc; do mkdir -p "$RUNNER_TEMP/s/$a"; SMAPS="$RUNNER_TEMP/s/$a" python3 scripts/measure/infinite-items.py --acpmux "$RUNNER_TEMP/arms/fixed/acpmux" --tui "$RUNNER_TEMP/arms/$a/cmux-tui" --counts 20,60 --days 1 > "$RUNNER_TEMP/$a.log" 2>&1 || tail -20 "$RUNNER_TEMP/$a.log"; grep -E "SELF-THREADS|SELF-PARTS" "$RUNNER_TEMP/$a.log" | sed "s/^/$a /"; done
