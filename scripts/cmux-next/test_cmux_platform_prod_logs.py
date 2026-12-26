@@ -1110,6 +1110,20 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn(TEAM, json.dumps(row))
         self.assertNotIn("vm_0123456789abcdef", json.dumps(row))
 
+    def test_an_ensure_keeps_where_its_time_went(self):
+        # Without these, the row doesn't say which step took the time.
+        row = logs.line(event({"msg": "workspace_machine.ensure", "team": TEAM, "machine": VM, "boot": "spare",
+                               "ms": {"spare_bound": 310, "workspace_bound": 420, "provision": 5000, "scope": 9100,
+                                      "inject": 14100, "setup": "x", "private-name": 7, "read": True}}))
+        self.assertEqual(row["log"]["ms"], {"spare_bound": 310, "workspace_bound": 420, "provision": 5000,
+                                            "scope": 9100, "inject": 14100})
+        self.assertEqual(row["log"]["boot"], "spare")
+        for leak in ("private-name", TEAM, VM):
+            self.assertNotIn(leak, json.dumps(row))
+        odd = logs.line(event({"msg": "workspace_machine.ensure", "machine": VM, "boot": "someone's", "ms": "9"}))
+        self.assertNotIn("boot", odd["log"])
+        self.assertNotIn("ms", odd["log"])
+
     def test_a_cut_off_submit_answer_keeps_its_op_and_wait(self):
         # cmux-platform retro r2b92b756: a start that ran out its 25 s answer wait was retried silently, so only this
         # line counts how often an op outlives its request.

@@ -734,6 +734,11 @@ TRACE_STEPS = frozenset({
 # not an int, is dropped; an id-like key is hashed (base.typed TOKEN).
 SPARE_COUNT_MSGS = frozenset({"machines.spare.claim", "machines.spare.finish"})
 SPARE_COUNTS_MAX = 24
+# workspace_machine.ensure (cmux-platform WorkspaceMachines.ts): `ms`, the cumulative ms per step after a machine is
+# asked for, and `boot`, what it came from. Without these, the row doesn't say which step took the time. Fixed names
+# only; a step a newer platform adds is dropped until it is listed here.
+ENSURE_STEPS = ("spare_bound", "created", "workspace_bound", "provision", "mark", "read", "scope", "inject", "setup")
+ENSURE_BOOTS = frozenset({"spare", "reserved", "snapshot", "environment", "base"})
 
 
 def token_counts(counts):
@@ -746,6 +751,18 @@ def token_counts(counts):
         if key is not None and n is not None and len(out) < SPARE_COUNTS_MAX:
             out[key] = n
     return dict(sorted(out.items())) or None
+
+
+def ensure_split(j):
+    """{ms, boot} from a workspace_machine.ensure line: listed steps with int ms and a listed boot, else nothing."""
+    out, ms = {}, j.get("ms")
+    if isinstance(ms, dict):
+        kept = {k: ms[k] for k in ENSURE_STEPS if base.typed(INT, ms.get(k)) is not None}
+        if kept:
+            out["ms"] = kept
+    if isinstance(j.get("boot"), str) and j["boot"] in ENSURE_BOOTS:
+        out["boot"] = j["boot"]
+    return out
 
 
 def trace_steps(steps):
@@ -1980,6 +1997,8 @@ def public_log(j):
         out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
+    if msg == "workspace_machine.ensure":
+        out.update(ensure_split(j))
     if msg in SPARE_COUNT_MSGS:
         for k in ("skipped", "ms"):
             counts = token_counts(j.get(k))
