@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in changed-files-only format autofix & Check-Run patch emitter for hookless agents.
+"""Changed-files-only format autofix & Check-Run patch emitter, run on every pull request.
 
 Formats ONLY the files changed by a pull request (BASE..HEAD) within strict allowlisted
 source paths (`cmux-tui/**/*.rs`, `Native/OptChat/**/*.rs`, and `webviews/**/*.{ts,tsx,js,jsx,mjs,cjs,css,json}`),
@@ -326,8 +326,9 @@ def render_check_run(result: dict[str, Any]) -> dict[str, Any]:
         title = f"PATCH_READY — {len(formatted)} changed file(s) need formatting"
         if pr_num:
             headline = (
-                f"{len(formatted)} file(s) need formatting. Apply the unified patch below, "
-                f"or dispatch workflow `pr-format-autofix.yml` with `pr={pr_num}` and `push=true`."
+                f"{len(formatted)} file(s) need formatting. A same-repository pull request gets a formatting "
+                f"commit pushed for it; otherwise apply the unified patch below, or dispatch workflow "
+                f"`pr-format-autofix.yml` with `pr={pr_num}` and `push=true`."
             )
         else:
             headline = f"{len(formatted)} file(s) need formatting. Apply the unified patch below."
