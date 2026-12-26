@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51912381653",
+  "recorded_at": "2026-12-26T07:13:50Z",
+  "reason": "cmux-tui ef77ebd7692c changes the image's cmux-tui (pinned d3533c232dc2)",
+  "dry_run": false,
+  "cmux_tui": "ef77ebd7692cbf68d3443cef174250ab54ffcee3",
+  "fixes": [
+    {
+      "sha": "ef77ebd7692cbf68d3443cef174250ab54ffcee3",
+      "mergedAt": "2026-12-26T01:37:35-05:00",
+      "subject": "build(rust): fold 19 cfg/allow-gated standalone tests into it harnesses in cmux-tui-core, cmux-remote, and optchat-chief (wave 54) (#89567)"
+    },
+    {
+      "sha": "d2e0cc8c1d23020e65e64b0a1e7987bb227b3c51",
+      "mergedAt": "2026-12-26T06:26:22Z",
+      "subject": "sidebar doc: a machine's list can hold other machines' loose workspaces (#89399)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T07:13:50Z",
+    "snapshot_id": "sh-c6abf05712774abf9c7deb576c88b5b6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51912381653): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4fe318b9e598d62f50f77cc499f35c3096d57b5f",
+    "image": "cloud-native-auto-ef77ebd7-51912381653-1",
+    "revision": "ci-51912381653-1",
+    "at": "2026-12-26T07:13:50Z"
+  },
+  "rolled_back": false
+}
