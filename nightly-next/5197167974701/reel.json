@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "build": "5197167974701",
+  "notes": "notes/5197167974701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89791,
+      "title": "fix(webviews): compensate first-time above-fold row measurements during active trackpad scroll",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89791/hv-193a164200fc-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89804,
+      "title": "perf(webviews): O(1) toolKind, envelopeImages fast-reject, and bounded toolFailure/toolResult/cmuxExec hot paths (Wave 22A)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89804/hv-977fa3a32569-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89807,
+      "title": "perf(nightly-sim): zero-checkout cat-file baseline, head-only workflow index, in-process gate sim, and O(N) Monte Carlo",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    }
+  ]
+}
