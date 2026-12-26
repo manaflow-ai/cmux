@@ -1229,59 +1229,6 @@ async fn connect_session(_path: &std::path::Path) -> std::io::Result<tokio::io::
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
-/// Carry bytes between `io` and the Noise link until either side ends, then close both.
-async fn pump<S>(link: Box<dyn FrameLink>, io: S, stats: &Stats)
-where
-    S: AsyncRead + AsyncWrite + Send + Unpin,
-{
-    pump_until(link, io, stats, std::future::pending()).await;
-}
-
-/// [`pump`], ended by `stop` too: both sides are closed as soon as it answers.
-async fn pump_until<S>(
-    link: Box<dyn FrameLink>,
-    io: S,
-    stats: &Stats,
-    stop: impl Future<Output = ()> + Send,
-) where
-    S: AsyncRead + AsyncWrite + Send + Unpin,
-{
-    // Held while the circuit is carried: `gauges.links.hubPlainOpen`.
-    let _open = crate::gauges::Held::on(&crate::gauges::links().hub_plain_open);
-    let link: Arc<dyn FrameLink> = Arc::from(link);
-    let (mut read, mut write) = tokio::io::split(io);
-    let chunk = link.maximum_frame_bytes().clamp(1, CHUNK_BYTES);
-    let up = async {
-        let mut buf = vec![0u8; chunk];
-        loop {
-            let n = read.read(&mut buf).await.map_err(|e| e.to_string())?;
-            if n == 0 {
-                return Ok::<_, String>(());
-            }
-            // `read` never returns more than `buf` holds; `get` keeps that a checked fact.
-            let read_bytes = buf.get(..n).ok_or("the read overran its buffer")?;
-            link.send(Bytes::copy_from_slice(read_bytes)).await.map_err(|e| e.to_string())?;
-            stats.sent.fetch_add(n as u64, Ordering::Relaxed);
-            stats.records.fetch_add(1, Ordering::Relaxed);
-        }
-    };
-    let down = async {
-        while let Some(frame) = link.receive().await.map_err(|e| e.to_string())? {
-            write.write_all(&frame).await.map_err(|e| e.to_string())?;
-            stats.received.fetch_add(frame.len() as u64, Ordering::Relaxed);
-            stats.records.fetch_add(1, Ordering::Relaxed);
-        }
-        Ok::<_, String>(())
-    };
-    tokio::select! {
-        _ = up => {}
-        _ = down => {}
-        () = stop => {}
-    }
-    let _ = write.shutdown().await;
-    let _ = link.close().await;
-}
-
 /// Keep the services the Register answer named for each machine (none when it named none).
 fn set_peer_services(known: &RwLock<HashMap<String, HashSet<String>>>, answer: &CarrierAnswer) {
     let named = answer
@@ -1290,16 +1237,6 @@ fn set_peer_services(known: &RwLock<HashMap<String, HashSet<String>>>, answer: &
         .map(|(key, names)| (key.clone(), names.iter().cloned().collect()))
         .collect();
     *known.write().unwrap_or_else(|e| e.into_inner()) = named;
-}
-
-/// Let in the keys `answer`, a Register answer just given, names. A key it names as a machine is
-/// a machine's, whatever `web_peers` says.
-fn set_allowed(allowed: &RwLock<peers::Allowed>, answer: &CarrierAnswer) {
-    let machines: HashSet<_> = answer.peers.iter().filter_map(|k| key_bytes(k)).collect();
-    let mut browsers: HashSet<_> = answer.web_peers.iter().filter_map(|k| key_bytes(k)).collect();
-    browsers.retain(|key| !machines.contains(key));
-    *allowed.write().unwrap_or_else(|e| e.into_inner()) =
-        peers::Allowed { machines, browsers, answered: Some(Instant::now()) };
 }
 
 /// A 32-byte key in standard or URL-safe base64.
@@ -1827,7 +1764,10 @@ mod hedge;
 mod peers;
 #[path = "hub_carrier_web.rs"]
 pub mod web;
-use peers::PeerKeys;
+use peers::{PeerKeys, set_allowed};
+#[path = "hub_carrier_pump.rs"]
+mod pump;
+use pump::{pump, pump_until};
 
 /// Which path a kept circuit runs on.
 #[derive(Clone, Copy, Debug)]

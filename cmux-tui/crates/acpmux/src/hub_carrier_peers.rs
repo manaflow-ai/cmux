@@ -21,6 +21,16 @@ pub(super) struct Allowed {
     pub(super) answered: Option<Instant>,
 }
 
+/// Let in the keys `answer`, a Register answer just given, names. A key it names as a machine is
+/// a machine's, whatever `web_peers` says.
+pub(super) fn set_allowed(allowed: &RwLock<Allowed>, answer: &CarrierAnswer) {
+    let machines: HashSet<_> = answer.peers.iter().filter_map(|k| key_bytes(k)).collect();
+    let mut browsers: HashSet<_> = answer.web_peers.iter().filter_map(|k| key_bytes(k)).collect();
+    browsers.retain(|key| !machines.contains(key));
+    *allowed.write().unwrap_or_else(|e| e.into_inner()) =
+        Allowed { machines, browsers, answered: Some(Instant::now()) };
+}
+
 /// Whose key a circuit proved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dialer {
