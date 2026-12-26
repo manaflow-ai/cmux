@@ -150,6 +150,30 @@ it("shares one Stack member-list read among concurrent personal tenant reads, an
   })
 })
 
+it("refuses a personal tenant whose owner left its Stack team, with the owner's records all in order", async () => {
+  const t = await mirroredTeam("Personal left")
+  const personal = personalTeamIdFor(t.user), tenant = crypto.randomUUID(), canonical = stackTeamIdFor(PROJECT, tenant)
+  await inDO(teamStub(personal), async (owner) => {
+    let found: Array<{ id: string; marker: PersonalTenantMarker }> = []
+    let members = [t.stackUser]
+    owner.personalStack = {
+      find: async () => found,
+      members: async () => members,
+      create: async (marker: PersonalTenantMarker) => { const receipt = { id: tenant, marker }; found = [receipt]; return receipt },
+    }
+    expect(await owner.ensureVmApiTenant(personal)).toMatchObject({ status: "ready", target: { tenant } })
+    members = [] // what leaving does
+    ;(owner as unknown as { personalSolo: { checked: unknown } }).personalSolo.checked = undefined
+    // What cmux-platform reads (VmApiTenant.ts): the read and the ensure refuse, each like a team that never had one.
+    expect(await owner.vmApiTenant(personal, "operate")).toBeNull()
+    expect(await owner.ensureVmApiTenant(personal)).toEqual({ status: "unavailable" })
+    expect(await owner.membership(personal, t.user)).toMatchObject({ kind: "personal", role: "owner" })
+    // Only the cleanup read still knows the tenant.
+    expect(await owner.vmApiTenant(personal, "cleanup")).toMatchObject({ team: personal, tenant })
+  })
+  expect(await (teamStub(canonical) as unknown as { vmApiTenantState(entity: string): Promise<string> }).vmApiTenantState(canonical)).toBe("unknown")
+})
+
 it("says in one line why a personal tenant that was ready is refused, and says it once", async () => {
   const t = await mirroredTeam("Personal refused")
   const personal = personalTeamIdFor(t.user), tenant = crypto.randomUUID()

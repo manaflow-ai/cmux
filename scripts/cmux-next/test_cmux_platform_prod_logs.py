@@ -2238,7 +2238,7 @@ class CountTests(unittest.TestCase):
         # What the API says once the account exists: team-do.ts vmApiTenant and personalTenantOwnerOrWhy, and the solo read.
         for name, least in (("team-do.ts", 10), ("team-vm-api-personal-solo.ts", 2)):
             with open(os.path.join(os.path.dirname(source), name)) as f:
-                later = re.findall(r'(?:\bwhy: |\bno\(|" : )(?:"([^"]+)"|`([^`]+)`)', f.read())
+                later = re.findall(r'(?:\bwhy: |\bno\(|" : )(?:"([^" ]+ [^"]+)"|`([^`]+)`)', f.read())
             self.assertGreaterEqual(len(later), least, name)
             written += [a or b for a, b in later]
         for reason in written:
