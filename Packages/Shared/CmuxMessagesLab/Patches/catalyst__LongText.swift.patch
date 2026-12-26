@@ -1,0 +1,33 @@
+--- a/Sources/MessagesLabHome/Vendor/catalyst/LongText.swift
++++ b/Sources/MessagesLabHome/Vendor/catalyst/LongText.swift
+@@ -309,7 +309,9 @@
+             }
+         }
+         let tail = from == 0 ? string : string.substring(from: from) as NSString
+-        let attr = NSAttributedString(string: tail as String, attributes: [.font: Fixture.bodyFont])
++        // cmux: measure with Fixture.bodyKern so Core Text matches BlockLayout.attributed(outgoing:)
++        // when drawing CJK punctuation (omitting .kern enables punctuation compression that drawing disables).
++        let attr = NSAttributedString(string: tail as String, attributes: [.font: Fixture.bodyFont, .kern: Fixture.bodyKern])
+         let ts = CTTypesetterCreateWithAttributedString(attr)
+         let len = tail.length
+         var start = 0
+@@ -673,7 +675,8 @@
+         }
+         let j = max(0, min(bl.lines.count - 1, line - firstLine(ofBlock: b)))
+         guard let r = bl.lines[checked: j] else { return index.selStarts[checked: b] ?? 0 } // a block with no lines
+-        let attr = NSAttributedString(string: bl.string.substring(with: r), attributes: [.font: Fixture.bodyFont])
++        // cmux: match BlockLayout.attributed(outgoing:) kern so CJK hit-testing aligns with drawn glyphs.
++        let attr = NSAttributedString(string: bl.string.substring(with: r), attributes: [.font: Fixture.bodyFont, .kern: Fixture.bodyKern])
+         let ct = CTLineCreateWithAttributedString(attr)
+         var i = CTLineGetStringIndexForPosition(ct, CGPoint(x: p.x, y: 0))
+         if i == kCFNotFound { i = 0 }
+@@ -720,7 +723,8 @@
+                 let soft = bl.lines.dropFirst(j + 1).first.map { $0.location == NSMaxRange(lr) } ?? false
+                 let s = max(range.location, lineRange.location), e = min(NSMaxRange(range), NSMaxRange(lineRange) + (soft ? 0 : 1))
+                 if s < e || (lr.length == 0 && NSLocationInRange(lineRange.location, range)) {
+-                    let attr = NSAttributedString(string: bl.string.substring(with: lr), attributes: [.font: Fixture.bodyFont])
++                    // cmux: match BlockLayout.attributed(outgoing:) kern so CJK selection rects align with drawn glyphs and bl.widths.
++                    let attr = NSAttributedString(string: bl.string.substring(with: lr), attributes: [.font: Fixture.bodyFont, .kern: Fixture.bodyKern])
+                     let ct = CTLineCreateWithAttributedString(attr)
+                     let x0 = CTLineGetOffsetForStringIndex(ct, max(0, s - lineRange.location), nil)
+                     let x1 = e > NSMaxRange(lineRange) ? (bl.widths[checked: j] ?? 0) + 4 : CTLineGetOffsetForStringIndex(ct, min(lr.length, e - lineRange.location), nil)

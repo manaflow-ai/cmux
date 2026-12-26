@@ -18,8 +18,8 @@ struct TextLayout: Hashable, Sendable {
     /// Widest line.
     var width: CGFloat
 
-    static func make(_ text: String, bold: [NSRange] = [], maxWidth: CGFloat, font: CTFont) -> TextLayout {
-        let attr = NSAttributedString(string: text, attributes: [TextDraw.fontKey: font])
+    static func make(_ text: String, bold: [NSRange] = [], maxWidth: CGFloat, font: CTFont, kern: CGFloat = Style.bodyKern) -> TextLayout {
+        let attr = Self.attributedString(text, bold: bold, font: font, color: nil, kern: kern)
         let typesetter = CTTypesetterCreateWithAttributedString(attr)
         let ns = text as NSString
         let length = ns.length
@@ -32,8 +32,13 @@ struct TextLayout: Hashable, Sendable {
             // A hard newline ends the line but is neither drawn nor measured.
             let hard = ns.character(at: start + n - 1) == 10
             if hard { range.length -= 1 }
-            let line = CTTypesetterCreateLine(typesetter, CFRange(location: range.location, length: range.length))
-            let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            let w: CGFloat
+            if range.length > 0 {
+                let line = CTTypesetterCreateLine(typesetter, CFRange(location: range.location, length: range.length))
+                w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            } else {
+                w = 0
+            }
             start += n
             lines.append(Line(range: range, width: w, softBreak: !hard && start < length))
             if start == length, hard { lines.append(Line(range: NSRange(location: length, length: 0), width: 0, softBreak: false)) }
@@ -54,10 +59,17 @@ struct TextLayout: Hashable, Sendable {
 
     /// Attributed text for drawing.
     func attributed(font: CTFont, color: CGColor, kern: CGFloat = Style.bodyKern) -> NSAttributedString {
+        Self.attributedString(text, bold: bold, font: font, color: color, kern: kern)
+    }
+
+    /// Single source of truth for the attributes used by both measurement and drawing.
+    private static func attributedString(_ text: String, bold: [NSRange], font: CTFont, color: CGColor?, kern: CGFloat) -> NSAttributedString {
         let a = NSMutableAttributedString(string: text, attributes: TextDraw.attributes(font, color, kern: kern))
-        let boldFont = Fonts.withTraits(font, .traitBold)
-        for range in bold where NSMaxRange(range) <= a.length {
-            a.addAttribute(TextDraw.fontKey, value: boldFont, range: range)
+        if !bold.isEmpty {
+            let boldFont = Fonts.withTraits(font, .traitBold)
+            for range in bold where range.location >= 0 && range.length > 0 && range.location <= a.length && range.length <= a.length - range.location {
+                a.addAttribute(TextDraw.fontKey, value: boldFont, range: range)
+            }
         }
         return a
     }
