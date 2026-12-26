@@ -221,7 +221,7 @@ struct ClassicMigrationTests {
         let mac = try Mac()
         _ = try await launch(mac, answer: .unanswered) { services in
             services.onboarding.importClassicSettings = { throw CocoaError(.fileReadNoPermission) }
-            await #expect(throws: CocoaError.self) { try await Self.relaunch(services) }
+            await #expect(throws: ClassicSettingsNotImported.self) { try await Self.relaunch(services) }
             let interrupted = try mac.readLedger()
             #expect(interrupted.state == "inProgress")
             let names = Self.read(services).names
