@@ -12,7 +12,7 @@
 //   FAKE_ACP_LOG       append every received method to this file
 //
 // A prompt starting with "!" scripts the turn: !config, !rich, !perm, !ask, !slow <n>, !crash,
-// !parts, !mode <id>, !history, !fail, !model (one model call on its env's route).
+// !parts, !mode <id>, !history, !fail, !model (one Responses call), !messages (one Messages call).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ const stateDir = process.env.FAKE_ACP_STATE ?? join(tmpdir(), `fake-acp-${proces
 mkdirSync(stateDir, { recursive: true });
 
 type Settings = { model: string; effort: string; mode: string; fast: string };
-type Session = { id: string; cwd: string; settings: Settings; prompts: string[]; running: boolean; cancelled: boolean; steered: string[] };
+type Session = { id: string; cwd: string; settings: Settings; prompts: string[]; running: boolean; cancelled: boolean; steered: string[]; env?: Record<string, string> };
 const sessions = new Map<string, Session>();
 const defaults = (): Settings => ({ model: "alpha", effort: "medium", mode: "default", fast: "off" });
 
@@ -31,6 +31,7 @@ const MODELS = [
   { value: "alpha", name: "Alpha", description: "The default model" },
   { value: "beta", name: "Beta" },
   { value: "haiku", name: "Haiku" },
+  ...(flags.has("messages") ? [{ value: "particle-ai/particle-1", name: "Particle-1" }] : []),
 ];
 const EFFORTS = ["low", "medium", "high"];
 const MODES = [
@@ -121,6 +122,25 @@ async function prompt(s: Session, blocks: any[]): Promise<Record<string, unknown
       if (process.env.CLOUD_TS_MODEL_ROUTE_THREAD) headers["x-cloud-ts-thread"] = process.env.CLOUD_TS_MODEL_ROUTE_THREAD;
       const r = await fetch(`${process.env.OPENAI_BASE_URL}/responses`, { method: "POST", headers, body: "{}" }).catch(() => null);
       text(sid, r ? `model ${r.status} ${(await r.text()).slice(0, 200)}` : "model unreachable");
+      break;
+    }
+    case "messages": {
+      // Cold starts inherit the route at spawn. Warm adapters get session-specific overrides at session/new.
+      const env = { ...process.env, ...s.env };
+      const base = env.ANTHROPIC_BASE_URL;
+      const header = env.ANTHROPIC_CUSTOM_HEADERS?.split(": ");
+      if (!base || !/^http:\/\/127\.0\.0\.1:\d+\/v1\/model\/anthropic$/.test(base) || !header?.[0] || !header[1])
+        throw new Error("expected a loopback test model route and a session header");
+      const reply = await fetch(`${base}/v1/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`, [header[0]]: header[1], "content-type": "application/json" },
+        body: JSON.stringify({ model: s.settings.model, max_tokens: 64, messages: [{ role: "user", content: args.join(" ") }] }),
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!reply.ok) throw new Error(`model route refused the request (${reply.status})`);
+      const body = await reply.json() as { content: { text: string }[] };
+      text(sid, body.content[0]!.text);
       break;
     }
     case "fail":
@@ -250,6 +270,7 @@ async function handle(m: any): Promise<unknown> {
       const own = (p._meta as { claudeCode?: { options?: { env?: Record<string, string> } } } | undefined)?.claudeCode?.options?.env;
       if (own && process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, `session-env ${process.pid} ${Object.keys(own).sort().join(",")}\n`);
       const s = open(`fake-${process.pid}-${sessions.size + 1}`, p.cwd);
+      s.env = own;
       return { sessionId: s.id, ...describe(s.settings) };
     }
     case "session/load":

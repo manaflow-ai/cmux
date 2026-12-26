@@ -6,6 +6,8 @@ export type AcpmuxHostConfig = {
   /// gets neither endpoint nor token. `acpmux-websocket`: a real socket, only for the browser dev
   /// slot (devHost.ts) and mock mode.
   transport: "acpmux-websocket" | "acpmux-bridge";
+  /** The host relay preserves explicit privacy and billing choices, including on forks. */
+  inferenceModeRelay?: boolean;
   endpoint?: string;
   token?: string;
   /** The shipped /app/ browser shell authenticates its own device on every socket. */
@@ -59,6 +61,24 @@ export function newSessionHost(
   return cwd ? { cwd, peer } : noProject || peer ? { peer } : { ...host, peer };
 }
 
+type NewSessionParams = {
+  cwd?: string;
+  mcpServers: never[];
+  additionalDirectories?: string[];
+  _meta: {
+    acpmux: {
+      harness?: string;
+      adopt?: AcpmuxAdopt;
+      peer?: string;
+      cloudRegistryId?: string;
+      model?: string;
+      noProject?: boolean;
+      restricted?: boolean;
+      autoPlace?: boolean;
+    };
+  };
+};
+
 export function newSessionParams(
   host: Pick<AcpmuxHostConfig, "cwd" | "adopt"> & { peer?: string },
   harness?: string,
@@ -68,7 +88,7 @@ export function newSessionParams(
   restricted = false,
   cloudRegistryId?: string,
   autoPlace = false,
-): Record<string, unknown> {
+): NewSessionParams {
   if (host.adopt)
     return {
       mcpServers: [],

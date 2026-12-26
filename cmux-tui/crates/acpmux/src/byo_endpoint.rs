@@ -33,7 +33,7 @@
 //! is one of the three cmux platforms' [`CMUX_MODELS_PATH`]
 //! ([`is_cmux_models_url`]). It takes no key: its Claude Code signs each
 //! request with the person's short-lived cmux access token through an
-//! `apiKeyHelper` that runs `cmux auth token` ([`cmux_models_helper`],
+//! `apiKeyHelper` that runs `cmux auth token --inference` ([`cmux_models_helper`],
 //! docs/cmux-next/auth-token.md), asked again before it expires
 //! ([`CMUX_HELPER_TTL_MS`]) and after a 401, so no token is on disk, in the
 //! profile or in an env. The add points it at the platform of the API that
@@ -138,7 +138,7 @@ pub fn is_cmux_models_url(base_url: &str) -> bool {
 /// The `apiKeyHelper` command that gives Claude Code a cmux access token: the `cmux` CLI at
 /// `cmux` (shell-quoted: the app's path has spaces) asking the app for one.
 pub fn cmux_models_helper(cmux: &str) -> String {
-    format!("'{}' auth token", cmux.replace('\'', "'\\''"))
+    format!("'{}' auth token --inference", cmux.replace('\'', "'\\''"))
 }
 
 /// The `--settings` value a cmux models harness's Claude Code runs with: only the helper.
@@ -718,7 +718,7 @@ pub fn profile_text(e: &Endpoint<'_>) -> String {
                 .iter()
                 .map(|(k, _)| format!("{k} = {}\n", toml_string(&env[*k])))
                 .collect();
-            // cmux models: Claude Code asks `cmux auth token` for each token (never stored).
+            // cmux models: Claude Code asks `cmux auth token --inference` for each token (never stored).
             let (args, helper_ttl) = match e.cmux_helper {
                 Some(helper) => (
                     format!(

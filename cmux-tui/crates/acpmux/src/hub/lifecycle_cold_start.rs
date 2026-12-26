@@ -442,7 +442,8 @@ impl Hub {
         // Start the inbound loop for this session once.
         self.spawn_inbound_loop(session).await;
 
-        let init = match super::acp_version::initialize(&child, self.start_params(session)).await {
+        let params = self.start_params(session);
+        let init = match super::acp_version::initialize(&child, params, &meta).await {
             Ok(v) => v,
             Err(e) => {
                 // An agent CLI that refuses to start signed out exits before it answers
@@ -878,17 +879,8 @@ impl Hub {
             .map(str::to_owned);
         let mut model_refused = false;
         if let Some(model) = legacy_model.as_deref() {
-            match child
-                .request(method::SESSION_SET_MODEL, {
-                    // A level the model lists on itself goes with it (`meta_effort.rs`).
-                    let mut params = json!({"sessionId": sid, "modelId": model});
-                    if let Some(tier) = super::meta_effort::current(saved) {
-                        params["_meta"] = json!({"reasoningEffort": tier});
-                    }
-                    params
-                })
-                .await
-            {
+            let params = super::spawn::session_settings::replay_model(saved, &sid, model);
+            match child.request(method::SESSION_SET_MODEL, params).await {
                 Ok(res) => {
                     let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(reported) = res.get("models").filter(|v| !v.is_null()) {
@@ -925,7 +917,10 @@ impl Hub {
                 tracing::info!(session = %session.id, "replay {id}: full access is off; kept the harness's own mode");
                 continue;
             }
-            let params = json!({"sessionId": sid, "configId": id, "value": value});
+            let mut params = json!({"sessionId": sid, "configId": id, "value": value});
+            if id == "model" {
+                super::spawn::session_settings::send_cloud_mode(saved, &mut params);
+            }
             let asked = super::full_access_bound::asked_option(&params);
             match child.request(method::SESSION_SET_CONFIG_OPTION, params).await {
                 Ok(res) => {

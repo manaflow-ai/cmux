@@ -64,8 +64,9 @@ cmux harness doctor team
 
 ## Can a Cloud machine run an open-weight model?
 
-Not yet: Cloud machines have no GPU today. Run the model on your own machine or on a server your team runs. cmux inference also serves open-weight models, paid with cmux credits.
+Cloud machines have no GPU today. Run the model on your own machine or on a server your team runs. A Cloud agent can also use a hosted model through cmux. See Agents and subagents for free Particle models.
 
+- [Agents and subagents](agents.md)
 - [Run agents on your own API keys](own-keys.md)
 - [Remote machines and Tailscale](remote.md)
 - [Plans and credits](plans.md)

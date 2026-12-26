@@ -1,12 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AgentKind, Effort, MachineSize, PermissionMode, RepoRef } from "@cloud-ts/protocol";
+import type { AgentKind, Effort, InferenceMode, MachineSize, PermissionMode, RepoRef } from "@cloud-ts/protocol";
 
 /** What the bridge keeps about one cmux chat: which Cloud v2 thread it is, and its picks. */
 export type SessionRecord = {
   threadId?: string;
   agent: AgentKind;
   model?: string;
+  /** Persist the route the person chose, even if the provider's offer changes before the next prompt. */
+  inferenceMode?: InferenceMode;
   effort?: Effort;
   mode: PermissionMode;
   size: MachineSize;

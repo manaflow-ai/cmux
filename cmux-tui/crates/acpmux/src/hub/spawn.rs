@@ -10,9 +10,11 @@ use crate::config::check_preset_args;
 
 mod profile;
 mod requirements;
+pub(super) mod session_settings;
 pub(super) use requirements::{
     claude_route_unavailable, launch_requires_claude_machine_login, launch_requires_claude_team,
 };
+pub(super) use session_settings::{require_cloud_mode_feature, unsupported_cloud_mode};
 
 impl Hub {
     /// `spawn_profile_for`, and the approval digest of the preset contents
@@ -135,8 +137,6 @@ impl Hub {
         }
         // An adopted chat that no profile's store holds runs on its own store.
         meta.apply_chat_store(&mut p.env);
-        // The session's own env last, over the preset, never expanded: its
-        // values were checked as given (session_env.rs).
         // The Cloud chat proof's model stub on this machine (key_check.rs CI_MODEL_STUB_FILE): the
         // machine's own choice, pointed at the stub, decides the route over the start's.
         let ci_model_stub = crate::key_check::ci_model_stub_base(&home);
@@ -144,12 +144,7 @@ impl Hub {
             tracing::warn!(session = %meta.id, %base, code = "credentials.ci_model_stub", "a CI model stub on this machine's loopback: the start's team route and delivered credential are set aside");
         }
         let requested_claude_team = launch_requires_claude_team(meta) && ci_model_stub.is_none();
-        for (k, v) in &meta.session_env {
-            if requested_claude_team && k == "CMUX_CLAUDE_AUTH" {
-                continue;
-            }
-            p.env.insert(k.clone(), v.clone());
-        }
+        session_settings::apply_env(meta, requested_claude_team, &mut p);
         #[cfg(unix)]
         if preparing_launch {
             requirements::restore_chief(meta, &mut p, profile, discovered, |path| {
@@ -904,8 +899,9 @@ impl Hub {
             )
             .await?;
         }
-        #[cfg(not(unix))]
-        let _ = preparing_launch;
+        if preparing_launch {
+            session_settings::apply_route(meta, &mut p, &self.vm_marker_root())?;
+        }
         Ok((p, digest, account_home))
     }
 

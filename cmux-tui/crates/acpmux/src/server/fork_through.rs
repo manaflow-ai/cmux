@@ -236,7 +236,7 @@ fn names_a_peers_chat(hub: &Hub, params: &Value) -> bool {
 /// its sibling).
 fn carried_meta(params: &Value) -> serde_json::Map<String, Value> {
     let mut mux = serde_json::Map::new();
-    for key in ["via", "requireFullAccess", "name"] {
+    for key in ["via", "requireFullAccess", "name", crate::session_env::inference::FIELD] {
         if let Some(value) = params.pointer(&format!("/_meta/acpmux/{key}")) {
             mux.insert(key.into(), value.clone());
         }
@@ -281,6 +281,10 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
     // A switch (`harness`, `model`), a start mode or a subagent forks the chat (or its subagent)
     // as it is now: with `live` only, never at a turn or before a prompt, which would drop them
     // and make an ordinary fork.
+    let inference = crate::session_env::inference::requested(params.pointer("/_meta/acpmux"))?;
+    if inference.is_some() && params.get("harness").and_then(Value::as_str).is_none() {
+        return Err(RpcError::invalid_params("inferenceMode requires a target harness"));
+    }
     let has_route = params.as_object().is_some_and(|o| o.contains_key("routeId"));
     let switch =
         has_route || LIVE_ONLY.iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null()));

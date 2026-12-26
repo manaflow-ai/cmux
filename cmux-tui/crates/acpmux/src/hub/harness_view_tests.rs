@@ -32,6 +32,43 @@ fn reported_modes(view: &Value, harness: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn only_local_cmux_router_profiles_require_an_inference_mode_in_the_picker() {
+    use cmux_cloud_client::backend::Backend;
+
+    let mut cfg = Config::default();
+    crate::config::add_cmux_models(
+        &mut cfg.harnesses,
+        Some("/bin/claude".into()),
+        "/App/bin/cmux",
+        Some(Backend::Production.platform().to_owned()),
+    );
+    let builtin = cfg.harnesses.get("cmux").unwrap().clone();
+    for name in ["cmux-models", "cloud-v2", "custom"] {
+        cfg.harnesses.insert(name.into(), builtin.clone());
+    }
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    let view = hub.harnesses_view().await;
+    for name in ["cmux", "cmux-models"] {
+        assert_eq!(view["harnesses"][name]["requiresInferenceMode"], true);
+    }
+    for name in ["cloud-v2", "custom"] {
+        assert!(view["harnesses"][name].get("requiresInferenceMode").is_none());
+    }
+
+    // Same name, model ids and Particle branding, but a custom server.
+    let mut custom = builtin;
+    custom.env.insert("ANTHROPIC_BASE_URL".into(), "https://example.org/v1/inference".into());
+    for name in ["cmux", "cmux-models"] {
+        hub.config.write().await.harnesses.insert(name.into(), custom.clone());
+    }
+    let view = hub.harnesses_view().await;
+    assert_eq!(view["harnesses"]["cmux"]["particle"], true);
+    for name in ["cmux", "cmux-models"] {
+        assert_eq!(view["harnesses"][name]["requiresInferenceMode"], false);
+    }
+}
+
+#[tokio::test]
 async fn one_reply_walks_the_chats_once_and_keeps_each_harness_newest_report() {
     let mut cfg = Config::default();
     let harnesses = ["alpha", "beta", "gamma", "delta"];

@@ -102,7 +102,13 @@ fn fake_app(socket: &std::path::Path, target: &'static str) {
                         }
                         Some("auth.token") => {
                             let origin = if target == "switched" { "owner" } else { target };
-                            json!({"team":target,"api_origin":format!("https://{origin}.invalid"),"access_token":target,"expires_in":3600})
+                            // The control transport also supplies a read barrier and may add a caller.
+                            let token = if request["params"]["purpose"] == "inference" {
+                                format!("{target}-inference")
+                            } else {
+                                target.to_owned()
+                            };
+                            json!({"team":target,"api_origin":format!("https://{origin}.invalid"),"access_token":token,"expires_in":3600})
                         }
                         _ => Value::Null,
                     };
@@ -120,27 +126,120 @@ fn fake_app(socket: &std::path::Path, target: &'static str) {
 fn a_pinned_move_cannot_renew_a_token_for_a_replaced_issuer() {
     let root = tempfile::tempdir().unwrap();
     let socket = root.path().join("app.sock");
-    let mint = || {
+    let pin = "--expect-api-origin=https://owner.invalid";
+    let mint = |flags: &[&str]| {
         Command::new(bin())
             .env("HOME", root.path())
             .arg("--app-socket")
             .arg(&socket)
-            .args(["--json", "auth", "token", "--expect-api-origin=https://owner.invalid"])
+            .args(["--json", "auth", "token"])
+            .args(flags)
             .output()
             .unwrap()
     };
-    assert!(!mint().status.success(), "socket has not been published");
+    assert!(!mint(&[pin]).status.success(), "socket has not been published");
+    let requests = [
+        (&[pin][..], "owner"),
+        (&[pin, "--inference"], "owner-inference"),
+        (&["--inference", pin], "owner-inference"),
+    ];
     fake_app(&socket, "owner");
-    let first = mint();
-    assert!(first.status.success(), "{first:?}");
-    let value: Value = serde_json::from_slice(&first.stdout).unwrap();
-    assert_eq!(value["access_token"], "owner");
+    for (flags, token) in requests {
+        let first = mint(flags);
+        assert!(first.status.success(), "{first:?}");
+        let value: Value = serde_json::from_slice(&first.stdout).unwrap();
+        assert_eq!(value["access_token"], token);
+    }
     fs::remove_file(&socket).unwrap();
     fake_app(&socket, "replacement");
-    let refused = mint();
-    assert!(!refused.status.success(), "{refused:?}");
-    for bytes in [&refused.stdout, &refused.stderr] {
-        assert!(!String::from_utf8_lossy(bytes).contains("replacement"));
+    for (flags, _) in requests {
+        let refused = mint(flags);
+        assert!(!refused.status.success(), "{refused:?}");
+        for bytes in [&refused.stdout, &refused.stderr] {
+            assert!(!String::from_utf8_lossy(bytes).contains("replacement"));
+        }
+    }
+}
+
+/// The real CLI must negotiate the privacy route with the app's daemon before it creates
+/// either a local harness session or a Cloud bridge session. No provider credentials are used.
+#[test]
+fn particle_chat_starts_carry_the_mode_or_refuse_an_older_daemon() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app.sock");
+    let agent = root.path().join("agent.sock");
+    let listener = UnixListener::bind(&agent).unwrap();
+    fake_app_with_acpmux(&app, Some(agent), None);
+    let (send, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        // The old daemon in each language, then three modes on each of two harnesses.
+        for (index, stream) in listener.incoming().take(8).enumerate() {
+            let mut stream = stream.unwrap();
+            let mut requests = Vec::new();
+            let features = if index < 2 { vec![] } else { vec!["inferenceMode"] };
+            for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+                let q: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                let result = match q["method"].as_str() {
+                    Some("initialize") => json!({"_meta":{"acpmux":{"features":features}}}),
+                    Some("session/new") => {
+                        requests.push(q["params"]["_meta"]["acpmux"].clone());
+                        json!({"sessionId":"fixture"})
+                    }
+                    other => panic!("unexpected method {other:?}"),
+                };
+                writeln!(stream, "{}", json!({"jsonrpc":"2.0","id":q["id"],"result":result}))
+                    .unwrap();
+            }
+            if send.send(requests).is_err() {
+                break;
+            }
+        }
+    });
+    let launch = |harness: &str, model: &str, mode: &str, locale: &str| {
+        let result = Command::new(bin())
+            .env_clear()
+            .env("HOME", root.path())
+            .env("LC_ALL", locale)
+            .arg("--app-socket")
+            .arg(&app)
+            .args(["--json", "chat", "--on", "here", "--harness", harness])
+            .args(["--model", model, "--inference-mode", mode])
+            .output()
+            .unwrap();
+        let requests = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        (result, requests)
+    };
+    for (locale, prefix, recovery) in [
+        ("C", "Could not start the chat.", "Restart cmux and run this command again."),
+        (
+            "ja_JP.UTF-8",
+            "チャットを開始できませんでした。",
+            "cmux を再起動して、このコマンドをもう一度実行してください。",
+        ),
+    ] {
+        let (refused, requests) = launch("cmux", "particle-ai/particle-1", "zdr", locale);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(requests.is_empty(), "a daemon that might ignore ZDR got {requests:?}");
+        let bytes = if refused.stdout.is_empty() { &refused.stderr } else { &refused.stdout };
+        let reply: Value = serde_json::from_slice(bytes).unwrap();
+        let error = error_of(&reply);
+        assert_eq!(error["code"], "chat.create_failed", "{reply}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.starts_with(prefix), "{message}");
+        assert!(message.contains("--inference-mode") && message.contains(recovery), "{message}");
+    }
+    for (harness, model) in
+        [("cmux", "particle-ai/particle-1"), ("cloud-v2", "claude/particle-ai/particle-1")]
+    {
+        for mode in ["free", "free_zdr", "zdr"] {
+            let (result, requests) = launch(harness, model, mode, "C");
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(requests.len(), 1);
+            let meta = &requests[0];
+            assert_eq!(meta["harness"], harness);
+            assert_eq!(meta["model"], model);
+            assert_eq!(meta["inferenceMode"], mode);
+        }
     }
 }
 
@@ -207,9 +306,10 @@ fn with_control(in_chief: bool, pin: bool, socket: bool, args: &[&str], same: bo
     }
     fake_app(&unrelated, "unrelated");
     let exe = p.join("cmux");
-    fs::copy(bin(), &exe).unwrap();
+    // Keep write descriptors out of sibling tests' forked children (ETXTBSY).
+    assert!(Command::new("cp").arg(bin()).arg(&exe).status().unwrap().success());
     let bridge = p.join("cmux-cloud-v2-bridge");
-    fs::write(
+    write_executable(
         &bridge,
         r#"#!/usr/bin/env python3
 import json, os, subprocess
@@ -239,9 +339,7 @@ else:
     assert not env.get("CMUX_MOBILE_BUILD_SPACE"), "unrelated mobile space"
 print('{"status":"moved","place":"cloud"}')
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&bridge, <fs::Permissions as PermissionsExt>::from_mode(0o700)).unwrap();
+    );
     let run = |control: &std::path::Path, require: bool| {
         let mut cmd = Command::new(&exe);
         cmd.env("HOME", p)

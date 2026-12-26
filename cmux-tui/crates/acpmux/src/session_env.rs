@@ -8,10 +8,10 @@
 //! (`env.key_refused`, naming the key); there is no prefix rule, because some
 //! `CMUX_` variables name sockets. It is merged over the preset env, recorded
 //! in the session meta (so a restart and a respawn keep it), and never copied
-//! to a fork or a handoff: those set it again or run without it. One key is
-//! set by the daemon itself, never a client: a chat a peer daemon started here
-//! records that Mac's answer to cmux's tools (`hub/cmux_tools_answer.rs`), and
-//! its forks and sub-sessions keep it.
+//! to a fork or a handoff: those set it again or run without it. The daemon
+//! also records a peer Mac's answer to cmux's tools (`hub/cmux_tools_answer.rs`)
+//! and a cmux model's billing and retention choice ([`inference`]). Those
+//! private markers survive forks and sub-sessions. They cannot be set via env.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 
 use crate::rpc::RpcError;
 use cmux_json::JsonSet as _;
+
+#[path = "session_env_inference.rs"]
+pub(crate) mod inference;
 
 /// The keys a session's env may set. Every key added here needs a comment
 /// with its reason; never a variable that changes what runs or where it

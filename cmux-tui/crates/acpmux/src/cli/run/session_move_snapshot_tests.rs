@@ -114,12 +114,17 @@ async fn a_move_from_the_copy_lands_as_a_chat_with_its_transcript_and_name() {
     let client = Client::connect(&socket).await.unwrap();
     let cwd_text = cwd.to_string_lossy().into_owned();
     let new_id = uuid::Uuid::now_v7().to_string();
-    let bundle = bundle_from_snapshot(&snapshot(&cwd_text), &new_id, None, 7).unwrap();
+    let mut saved = snapshot(&cwd_text);
+    saved["summary"]["inferenceMode"] = json!("free_zdr");
+    let bundle = bundle_from_snapshot(&saved, &new_id, None, 7).unwrap();
+    assert_eq!(bundle.manifest["schema"], "acpmux.transfer.v3");
     let from = json!({"sessionId": "vm-1/old", "snapshot": true});
     let moved = send_bundle(&client, &bundle, from).await.unwrap();
     assert_eq!(moved["sessionId"], new_id.as_str(), "{moved}");
     assert_eq!(moved["name"], "fix-the-login", "{moved}");
     let session = hub.resolve(&new_id).unwrap();
+    assert_eq!(session.meta().session_env[inference::HISTORY], "free_zdr");
+    assert_eq!(moved["inferenceMode"], "free_zdr");
     assert_eq!(session.meta().cwd, cwd);
     let events = hub.events(&new_id, 0, 100).unwrap();
     let texts: Vec<&str> = events.iter().filter_map(|e| e.msg["text"].as_str()).collect();

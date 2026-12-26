@@ -18,7 +18,7 @@ import type {
   TermSeq,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
-import { TYPED_MS, newId } from "@cloud-ts/protocol";
+import { changesInferenceMode, isInferenceMode, NEW_INFERENCE_CHAT, newId, TYPED_MS } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
@@ -168,7 +168,7 @@ const TERM_ASK_MS = 5_000;
 const AWAKE_MAX = 64;
 
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
-export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
+export type ThreadConfig = { model?: string; inferenceMode?: ThreadInfo["inferenceMode"]; effort?: string; mode?: string; config?: Record<string, string> };
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
 
 /** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). `held`: the
@@ -1870,17 +1870,31 @@ export class Control {
    * `by`: who held a spare for this start (`machineForChat`); it gets that one first.
    */
   createThread(req: CreateThreadRequest, principal: Principal | null = null, by?: string): ThreadInfo {
+    if (req.inferenceMode !== undefined && !isInferenceMode(req.inferenceMode)) throw new Error("Unknown inference mode");
+    // A fork inherits its source's choice even when a retry only carries the source id.
+    let inferenceMode = req.inferenceMode;
+    if (req.forkSourceThreadId !== undefined) {
+      const source = this.threads.get(req.forkSourceThreadId);
+      if (!source || !visibleTo(principal, source.teamId)) throw new Error("The source chat is unavailable");
+      if (changesInferenceMode(source.inferenceMode, inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
+      inferenceMode ??= source.inferenceMode;
+    }
     // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
     // retried a request whose answer it lost) answers the thread the first one made, and makes no second
     // machine. One that failed does not count: starting the chat again is how a person retries it.
     const ref = typeof req.clientRef === "string" && req.clientRef ? req.clientRef.slice(0, 200) : undefined;
     if (ref) {
       for (const had of this.threads.values()) {
-        if (had.clientRef === ref && had.status !== "error" && (had.createdBy ?? null) === (principal?.userId ?? null) && (had.teamId ?? null) === (principal?.teamId ?? null)) return had;
+        if (had.clientRef === ref && had.status !== "error" && (had.createdBy ?? null) === (principal?.userId ?? null) && (had.teamId ?? null) === (principal?.teamId ?? null)) {
+          if (inferenceMode && had.inferenceMode !== inferenceMode) throw new Error(NEW_INFERENCE_CHAT);
+          if (had.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(had.id, req, this.ctx);
+          return had;
+        }
       }
     }
     const t0 = performance.now();
     const id = newId("th");
+    if (inferenceMode) for (const f of this.features) f.validateInferenceMode?.(id, req, this.ctx);
     const t: ThreadInfo = {
       id,
       title: req.title ?? (req.prompt ? req.prompt.slice(0, 60) : "New thread"),
@@ -1888,6 +1902,7 @@ export class Control {
       sessionId: newId("s"),
       agent: req.agent ?? "claude",
       model: req.model ?? null,
+      ...(inferenceMode ? { inferenceMode } : {}),
       createdAt: Date.now(),
       lastSeq: 0,
       status: "starting",
@@ -1980,7 +1995,7 @@ export class Control {
       cwd = req.cwd;
       env = undefined;
       for (const [k, v] of Object.entries(req.env && typeof req.env === "object" ? req.env : {})) {
-        if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
+        if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) (env ??= {})[k] = v;
       }
       context = [];
       // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
@@ -2272,13 +2287,27 @@ export class Control {
    * keeps what was asked for; the machine answers with a `config` event (what is in effect,
    * also on `thread.options`) or an `error` event when the harness refused.
    */
-  async configure(threadId: string, patch: ThreadConfig) {
+  async configure(threadId: string, patch: ThreadConfig, principal: Principal | null = null) {
     const t = this.threads.get(threadId);
     if (!t) throw new Error(`no thread ${threadId}`);
+    if (patch.inferenceMode !== undefined && (!isInferenceMode(patch.inferenceMode) || !patch.model)) throw new Error("An inference mode requires a model selection");
+    const checkRoute = () => {
+      if (principal && t.createdBy && principal.userId !== t.createdBy && (patch.inferenceMode || (t.inferenceMode && patch.model !== undefined)))
+        throw new Error("Only the chat owner can change its inference route");
+      if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
+      if (!t.inferenceMode && patch.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(t.id, undefined, this.ctx);
+    };
+    // Reject a conflict before spending machine minutes. A login or route can change during a wake.
+    checkRoute();
     const link = await this.threadLink(t);
+    checkRoute();
     const resume = this.resumeOf(t);
     const next: Partial<ThreadInfo> = {};
-    if (patch.model !== undefined) next.model = patch.model;
+    if (patch.model !== undefined) {
+      next.model = patch.model;
+      // Every model in this thread can see earlier messages, including when an old client omits the mode.
+      next.inferenceMode = patch.inferenceMode ?? t.inferenceMode;
+    }
     if (patch.effort !== undefined) next.effort = patch.effort;
     if (patch.mode !== undefined) next.mode = patch.mode;
     if (patch.config) next.config = { ...t.config, ...patch.config };

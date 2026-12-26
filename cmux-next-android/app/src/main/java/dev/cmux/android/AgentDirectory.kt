@@ -954,7 +954,11 @@ internal fun agentMenus(harnessReply: JSONObject, modelReply: JSONObject?): List
     val defaultId = harnessReply.field("defaultHarness")
     return harnesses.keys().asSequence().mapNotNull { id ->
         val row = harnesses.optJSONObject(id) ?: return@mapNotNull null
-        if (row.field("kind") == "terminal" || row.optBoolean("pickerHidden")) return@mapNotNull null
+        // The paired phone cannot express the Mac's hosted inference billing and
+        // retention mode. Keep those destinations out of both fresh and saved
+        // picker choices, while preserving ordinary and custom endpoints.
+        if (row.field("kind") == "terminal" || row.optBoolean("pickerHidden") ||
+            row.optBoolean("requiresInferenceMode")) return@mapNotNull null
         val start = row.optJSONObject("start")
         val report = row.optJSONObject("reported")
         val modes = report?.optJSONArray("modes").objects().mapNotNull { it.menuItem("id") }

@@ -1,4 +1,5 @@
 usage: cmux chat [--on TARGET] [--environment ENV] [--harness HARNESS] [--model MODEL]
+                 [--inference-mode free|free_zdr|zdr]
                  [--effort EFFORT] [--mode MODE] [--brief FILE] [--done-merged TEXT]
                  [--done-in-nightly TEXT] [--done-readback TEXT]
                  [--account ACCOUNT] [--make-room] [--no-focus] [--topic TOPIC]

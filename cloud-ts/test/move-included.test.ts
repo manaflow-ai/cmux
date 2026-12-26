@@ -27,14 +27,23 @@ async function jwt(claims: Record<string, unknown>) {
   return `${head}.${body}.${b64(sig)}`;
 }
 const calls: string[] = [];
+let modelCalls = 0;
 let refused = "";
 const router = Bun.serve({
   port: 0,
   async fetch(req) {
+    if (req.method === "POST") modelCalls++;
     const auth = req.headers.get("authorization")?.slice(7) ?? "";
     calls.push(auth === "vouched" ? "vouched" : auth === refused ? "refused" : "account");
     if (auth === refused) return Response.json({ error: { code: "auth.required", message: "a cmux access token is required" } }, { status: 401 });
-    if (req.method === "GET") return Response.json({ state: "included", models: [] });
+    if (req.method === "GET") {
+      const models = [{ id: "particle-ai/particle-1", name: "Particle-1", via: "Particle", zdr: true }];
+      if (new URL(req.url).pathname.endsWith("/retention")) return Response.json({ available: false, models: [] });
+      return Response.json({
+        state: "included", models, default_model: models[0]!.id,
+        ...(auth === "trial-owner" ? { plan: "free", zdr_trial: { limit: 5, used: 0, remaining: 5 } } : { plan: "next_pro" }),
+      });
+    }
     return Response.json({ type: "message", model: "m", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 3, output_tokens: 2 } });
   },
 });
@@ -100,6 +109,16 @@ test("a moved chat with no login of its own runs on the plan's included models",
   setIncludedVouch(async () => "vouched");
   const t = await movedTurn("person-plain");
   expect(t).toMatchObject({ state: "ended", reply: "ok", used: [["included", 200]] });
+});
+
+test("a moved chat that starts using a free ZDR trial cannot go back through a client that drops its route", async () => {
+  setIncludedVouch(async () => "trial-owner");
+  const client = new CloudClient({ baseUrl: app.url, token: await jwt({ sub: "trial-owner" }) });
+  const id = await moved(client, "trial-owner");
+  expect((await client.thread(id)).inferenceMode).toBeUndefined();
+  expect(await turnOf(client, id)).toMatchObject({ state: "ended", reply: "ok" });
+  expect((await client.thread(id)).inferenceMode).toBe("free_zdr");
+  await expect(client.call("POST", `/v1/move/chats/${id}/back/begin`, { interrupt: true })).rejects.toThrow("Start a new chat");
 });
 
 test("an account token the router refuses: the host's word serves the chat", async () => {
@@ -189,8 +208,10 @@ for (const [name, sub, held, reason] of [
   test(`a chat ${name} says to sign in, with the sign-in card's code`, async () => {
     setIncludedVouch(async () => undefined);
     refused = await jwt({ sub, old: true });
+    const before = modelCalls;
     const t = await movedTurn(sub, held ? refused : undefined);
     expect(t.state).toBe("failed");
+    expect(modelCalls).toBe(before); // a refused catalog is enough: the prompt stays here
     const first = events(t.id).find((e) => e.t === "error") as { code?: string; message?: string; details?: unknown } | undefined;
     expect(first?.message).toContain("sign in to continue");
     expect([first?.code, first?.details]).toEqual(["auth.required", { reason }]);

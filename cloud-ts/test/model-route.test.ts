@@ -349,6 +349,8 @@ test("usage is recorded per thread and principal from the stream, for each API, 
 test("a thread started with the person's own Claude login uses it upstream; the login never reaches the machine or the database", async () => {
   const t = await startThread({ credentials: { env: { ANTHROPIC_AUTH_TOKEN: OWN_CLAUDE } } });
   expect(JSON.stringify(t)).not.toContain(OWN_CLAUDE);
+  await expect(app.control.configure(t.id, { model: "particle-ai/particle-1", inferenceMode: "free" })).rejects.toThrow("inference mode");
+  expect(app.control.getThread(t.id)?.inferenceMode).toBeUndefined();
   seen.length = 0;
   await (await post(`${A}/v1/messages`, { headers: { "anthropic-beta": "tools-1" } })).text();
   expect(seen[0]!.headers.authorization).toBe(`Bearer ${OWN_CLAUDE}`);

@@ -83,19 +83,27 @@ export type AccountTokenUpdate = { token: string };
 /** control -> client, type "account.token.result" (same id): when the token stops being good (ms since the epoch). */
 export type AccountTokenResult = { ok: true; expiresAt: number } | { error: string };
 
+/** The platform may offer a bounded ZDR trial. Its absence means there is no trial. */
+export type ZdrTrial = { limit: number; used: number; remaining: number };
+type InferenceEligibility = {
+  zdr_trial?: ZdrTrial;
+  hardware_verified?: boolean;
+  hardware_attestation_required?: boolean;
+};
+
 /**
  * `GET /v1/model-route/included`: what the caller's cmux plan includes, as the cmux platform answers it
  * (`GET /v1/inference/included`), or `unavailable` when this control plane has no included upstream or no fresh
  * account token for the caller.
  */
 export type IncludedModels =
-  | {
+  | (InferenceEligibility & {
       state: "off" | "none" | "included";
       plan: string | null;
       plan_label: string | null;
       /**
-       * `zdr`: a zero data retention route serves the model here; absent on a router that does not say (then only
-       * `default_model` is known to be). `via`: the one provider that serves it, as people read it, when it is not
+       * `zdr`: this account can use the model with zero data retention, including via credits. On older routers only
+       * `default_model` is known to support it. `via`: the one provider that serves it, as people read it, when it is not
        * the model's own maker. `efforts`: the reasoning levels a picker offers for it, lowest first (`none`: no
        * reasoning), with `default_effort` the one a call that names none runs at; absent for a model with none.
        */
@@ -116,7 +124,7 @@ export type IncludedModels =
        * retention one (a development state): what is called zero data retention there is not, yet.
        */
       zdr_key?: "temporary_shared";
-    }
+    })
   | { state: "unavailable"; reason: "not_configured" | "signed_out" | "upstream" };
 
 /**
@@ -127,7 +135,7 @@ export type IncludedModels =
  * `overage`: billing past the zero-data-retention allowance, under the person's own cap. Nothing is unlimited.
  */
 export type InferenceQuota = { kind: "five_hours" | "week" | "month"; used_usd: number; limit_usd: number; resets_at: number | null };
-export type InferenceRetention = {
+export type InferenceRetention = InferenceEligibility & {
   available: boolean;
   providers: string[];
   models: { id: string; name: string }[];
@@ -165,16 +173,19 @@ export type InferenceStatus =
   | {
       state: "off" | "none" | "included";
       tier: "zdr" | "retained";
+      /** Present only when the platform offers this account a ZDR trial. */
+      zdr_trial?: ZdrTrial;
       /**
        * What a chat with no model login of its own runs: the agent, the model the control plane sends its calls to,
        * that model's tier, and whether the person must agree first (a client asks once, then starts the chat).
+       * Absent when there is no safe default, including a catalog with only prepaid choices.
        */
-      default: { agent: string; model: string; tier: "zdr" | "retained"; consent_needed: boolean };
+      default?: { agent: string; model: string; tier: "zdr" | "retained"; consent_needed: boolean };
       /**
        * What a picker lists for a Cloud chat, in this order, above the person's own logins: each entry is ready to
        * use with nothing set up. `name` and `provider` are what people read (never the agent that runs it);
-       * `preselect` is `no_login` on the first entry: the default only for a person with no model login of their own.
-       * An entry's `tier` is its own: `retained` is a model only shared-data mode serves (the person agrees first).
+       * `preselect` marks a default that can start without spending prepaid credits. A retained entry needs
+       * explicit agreement unless the person already has shared-data mode on.
        */
       offer: {
         id: string;
@@ -185,6 +196,12 @@ export type InferenceStatus =
         tier: "zdr" | "retained";
         rank: number;
         preselect?: "no_login";
+        /** A free account needs prepaid credits to use this entry. It is never preselected. */
+        credits_required?: true;
+        /** A separate confirmed choice may use prepaid ZDR. The ordinary selection stays on the free route. */
+        prepaid_zdr?: true;
+        /** Pin this route for the entire chat. A trial must never become shared data or spend credits. */
+        inference_mode?: "free" | "free_zdr" | "zdr";
         /**
          * The model's reasoning levels, lowest first (`none`: no reasoning), and the one it runs at when none is
          * picked. The agent that runs it offers no levels for a model it does not know, so a client lists these and
@@ -209,6 +226,8 @@ export type InferenceStatus =
  * behalf: the thread's `effort`, or `default` when none was picked. It wins over what the agent's request says.
  */
 export const MODEL_ROUTE_EFFORT_HEADER = "x-cmux-effort";
+/** Set only by the control plane. The router enforces this restriction before dispatch or billing. */
+export const MODEL_ROUTE_INFERENCE_HEADER = "x-cmux-inference-mode";
 
 export const MODEL_ROUTE_ACCOUNT_HEADER = "x-cmux-account-token";
 

@@ -84,7 +84,35 @@ describe("picker in-place install routes harness.health through callNative / cmu
     expect(src).toContain('"harness.health":');
   });
 
-  test("ComposerPickers install checks harness.health via cmuxAcpmuxActions instead of raw postNative", async () => {
+  test.each(["deepseek", "cmux"])("%s installer checks harness.health via the pane and only on a click", async (id) => {
+    const cmux = id === "cmux";
+    const { cloudInference } = await import("./cloudV2Inference");
+    const { INSTALL_COMMANDS } = await import("./harnesses/harnessRows");
+    const installed = cmux ? "codex" : "claude";
+    const label = cmux ? "cmux" : "DeepSeek";
+    const commands: unknown[] = [];
+    if (cmux) {
+      cloudInference.hear({
+        "cmux.cloud": {
+          inference: {
+            state: "included",
+            included: { plan: "free" },
+            offer: [
+              {
+                agent: "claude",
+                provider: "Particle",
+                id: "included:particle-ai/particle-1",
+                model: "particle-ai/particle-1",
+                rank: 0,
+                tier: "retained",
+                name: "Particle-1",
+                inference_mode: "free",
+              },
+            ],
+          },
+        },
+      });
+    }
     clearHarnessSetup();
     const healthCalls: Record<string, unknown>[] = [];
     const postNativeCalls: string[] = [];
@@ -92,7 +120,10 @@ describe("picker in-place install routes harness.health through callNative / cmu
 
     setNativeHost(async (method: string, params?: Record<string, unknown>) => {
       postNativeCalls.push(method);
-      if (method === "shell.run") return { id: "run-1" };
+      if (method === "shell.run") {
+        commands.push(params?.command);
+        return { id: "run-1" };
+      }
       if (method === "shell.read") return { output: "0.3.0-rc.2\n", next: 11, exit: { code: 0 } };
       if (method === "harness.health") {
         // Real macOS host (AgentPaneRequest+Decoding.swift) has no harness.health handler.
@@ -129,13 +160,13 @@ describe("picker in-place install routes harness.health through callNative / cmu
                 connected: true,
                 catalog: [
                   {
-                    id: "claude",
-                    name: "Claude Code",
+                    id: installed,
+                    name: cmux ? "Codex" : "Claude Code",
                     kind: "acp",
                     models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }],
                   },
                 ],
-                summary: { sessionId: "s1", harness: "claude", model: "claude-opus-5-5" },
+                summary: { sessionId: "s1", harness: installed, model: "claude-opus-5-5" },
                 rows: [],
                 sessions: [],
                 queue: [],
@@ -145,9 +176,9 @@ describe("picker in-place install routes harness.health through callNative / cmu
               {
                 harnesses: [
                   {
-                    id: "claude",
-                    acpmuxHarness: "claude",
-                    name: "Claude Code",
+                    id: installed,
+                    acpmuxHarness: installed,
+                    name: cmux ? "Codex" : "Claude Code",
                     installed: true,
                     pickable: true,
                     models: [{ id: "claude-opus-5-5", name: "Opus 5.5", efforts: [] }],
@@ -181,15 +212,15 @@ describe("picker in-place install routes harness.health through callNative / cmu
         modelButton!.click();
       });
 
-      let deepseekTab: HTMLElement | undefined;
+      let missingTab: HTMLElement | undefined;
       await waitForCondition(() => {
-        deepseekTab = Array.from(document.querySelectorAll<HTMLElement>("[role='tab']")).find(
-          (n) => n.textContent?.includes("DeepSeek") || n.getAttribute("aria-label")?.includes("DeepSeek"),
+        missingTab = Array.from(document.querySelectorAll<HTMLElement>("[role='tab']")).find(
+          (n) => n.textContent?.includes(label) || n.getAttribute("aria-label")?.includes(label),
         );
-        expect(deepseekTab).toBeTruthy();
+        expect(missingTab).toBeTruthy();
       });
       await act(async () => {
-        deepseekTab!.click();
+        missingTab!.click();
       });
 
       let installBtn: HTMLElement | undefined;
@@ -199,6 +230,8 @@ describe("picker in-place install routes harness.health through callNative / cmu
         ).find((n) => n.textContent?.trim() === "Install…");
         if (!installBtn) throw new Error(`no install btn; body=${document.body.textContent?.slice(0, 400)}`);
       }, 400);
+      expect(commands).toEqual([]);
+      if (cmux) expect(document.body.textContent).toContain("Claude Code");
       await act(async () => {
         installBtn!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
         installBtn!.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
@@ -213,7 +246,8 @@ describe("picker in-place install routes harness.health through callNative / cmu
         }
       }, 400);
 
-      expect(healthCalls[0]).toEqual({ id: "deepseek", refresh: true, rescan: true });
+      expect(healthCalls[0]).toEqual({ id, refresh: true, rescan: true });
+      expect(commands).toEqual([INSTALL_COMMANDS[cmux ? "claude" : id]]);
       expect(postNativeCalls).not.toContain("harness.health");
       expect(document.body.textContent ?? "").not.toContain("Couldn't set up DeepSeek");
     } finally {
@@ -222,6 +256,7 @@ describe("picker in-place install routes harness.health through callNative / cmu
       });
       host.remove();
       clearHarnessSetup();
+      cloudInference.resetForTests();
       setNativeHost(undefined);
       window.cmuxAcpmuxActions = prevActions;
     }

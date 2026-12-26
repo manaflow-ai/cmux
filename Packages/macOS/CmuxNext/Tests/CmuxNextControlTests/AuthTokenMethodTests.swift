@@ -41,14 +41,17 @@ import Testing
         #expect(throws: ControlError.self) { try ControlMethod.authTokenTeam(["team": .number(1)]) }
     }
 
-    /// Chat-move readback, run 46827880157: acpmux's Auto mode asks for the team its Cloud machines are in.
-    @Test func theMachineRoutesPurposeIsAloneAndNamed() throws {
-        #expect(try ControlMethod.authTokenForMachineRoutes([:], team: nil) == false)
-        #expect(try ControlMethod.authTokenForMachineRoutes(["purpose": .null], team: nil) == false)
-        #expect(try ControlMethod.authTokenForMachineRoutes(["purpose": .string("machine-routes")], team: nil))
-        #expect(throws: ControlError.self) { try ControlMethod.authTokenForMachineRoutes(["purpose": .string("other")], team: nil) }
-        #expect(throws: ControlError.self) {
-            try ControlMethod.authTokenForMachineRoutes(["purpose": .string("machine-routes")], team: team)
+    @Test func purposesSelectTheirOwnTeamsAndCannotBeCombinedWithAnOverride() throws {
+        #expect(try ControlMethod.authTokenPurpose([:], team: nil) == nil)
+        #expect(try ControlMethod.authTokenPurpose(["purpose": .null], team: team) == nil)
+        #expect(try ControlMethod.authTokenPurpose(["purpose": .string("machine-routes")], team: nil) == .machineRoutes)
+        #expect(try ControlMethod.authTokenPurpose(["purpose": .string("inference")], team: nil) == .inference)
+        #expect(throws: ControlError.self) { try ControlMethod.authTokenPurpose(["purpose": .string("other")], team: nil) }
+        #expect(throws: ControlError.self) { try ControlMethod.authTokenPurpose(["purpose": .bool(true)], team: nil) }
+        for purpose in ["machine-routes", "inference"] {
+            #expect(throws: ControlError.self) {
+                try ControlMethod.authTokenPurpose(["purpose": .string(purpose)], team: team)
+            }
         }
     }
 

@@ -315,7 +315,11 @@ test("a plan refusal opens the pricing dialog over the message, with no startup 
     ["next_max", false],
   ]);
   for (const fact of [
-    "$10/mo",
+    "$20/mo",
+    "Up to 8 machines",
+    "Up to 32 machines",
+    "Up to 64 machines",
+    "up to 64 machines at once",
     "4 vCPU, 16 GB RAM",
     "$50/mo",
     "8 vCPU, 32 GB RAM",

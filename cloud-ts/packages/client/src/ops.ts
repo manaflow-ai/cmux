@@ -1346,7 +1346,7 @@ export class Ops {
     if (t.status === "error" && t.marks.session_ready === undefined) throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
     if (t.marks.session_ready === undefined) throw new OpError("chat.not_ready", "the chat's agent is not ready yet; try again", EXIT.timeout);
     const after = t.lastSeq;
-    const sent = await this.core(`chat ${t.id}`, this.client.prompt(t.id, a.text, a.steer ? { steer: true } : undefined));
+    const sent = await this.core(`chat ${t.id}`, this.client.prompt(t.id, a.text, { steer: a.steer || undefined, inferenceMode: t.inferenceMode }));
     const out: Record<string, unknown> = {
       thread_id: t.id,
       session_id: t.sessionId,
@@ -1451,7 +1451,7 @@ export class Ops {
     if (!patch.model && !patch.effort && !patch.mode && !Object.keys(patch.config ?? {}).length)
       throw new OpError("usage", "name what to change: model, effort, mode or a setting", EXIT.usage);
     const t = await this.thread(a.thread);
-    await this.core(`chat ${t.id}`, this.client.configure(t.id, patch));
+    await this.core(`chat ${t.id}`, this.client.configure(t.id, { ...patch, inferenceMode: t.inferenceMode }));
     const now = await this.core(`chat ${t.id}`, this.client.thread(t.id));
     return { thread_id: now.id, agent: now.agent, model: now.model ?? null, effort: now.effort ?? null, mode: now.mode ?? null, ...(now.config ? { config: now.config } : {}) };
   }

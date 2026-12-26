@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { withIncludedModels } from "../apps/cmux-bridge/src/bridge.ts";
+import { inferenceModeOf, withIncludedModels } from "../apps/cmux-bridge/src/bridge.ts";
 
 // A started Cloud chat on one of the plan's included models listed that model alone: the app keeps one list of
 // models for the bridge and refuses a pick that is not on it, and the list named only the model the chat was on.
@@ -8,6 +8,15 @@ const OFFERS = [
   { agent: "claude", model: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
   { agent: "codex", model: "other/model" },
 ];
+test("ACP can restrict free usage, but never authorize credit billing from untrusted metadata", () => {
+  for (const inferenceMode of ["free", "free_zdr", "zdr"] as const)
+    expect(inferenceModeOf({ _meta: { acpmux: { inferenceMode } } })).toBe(inferenceMode);
+  for (const inferenceMode of ["credits", "paid", true, 1, null])
+    expect(() => inferenceModeOf({ _meta: { acpmux: { inferenceMode } } })).toThrow("Unknown inference mode");
+  expect(inferenceModeOf({})).toBeUndefined();
+  expect(withIncludedModels([], [{ ...OFFERS[0]!, creditsRequired: true }], ["claude"])).toEqual([]);
+});
+
 const OWN = [
   { id: "claude/opus", name: "Opus 5.5", description: "the agent's own" },
   { id: "codex/default", name: "Codex default" },

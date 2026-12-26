@@ -1,4 +1,4 @@
-import type { AgentKind, PromptPart } from "@cloud-ts/protocol";
+import { isInferenceMode, NEW_INFERENCE_CHAT, type AgentKind, type PromptPart } from "@cloud-ts/protocol";
 import type { ThreadConfig } from "../control.ts";
 import { visibleTo } from "../control.ts";
 import { Refused, refusalFields } from "../refusal.ts";
@@ -27,18 +27,25 @@ export const harnesses: Feature = {
       return t && visibleTo(rc.principal, t.teamId) ? t : null;
     };
     const onThread =
-      <B>(f: (threadId: string, body: B) => unknown) =>
+      <B>(f: (threadId: string, body: B, rc: RequestCtx) => unknown) =>
       async (req: RouteRequest, rc: RequestCtx) => {
         const t = thread(req, rc);
         if (!t) return json({ error: "not found" }, 404);
         try {
-          const r = await f(t.id, (await req.json().catch(() => ({}))) as B);
+          const r = await f(t.id, (await req.json().catch(() => ({}))) as B, rc);
           return json({ ok: true, ...(r && typeof r === "object" ? r : {}) });
         } catch (e) {
           // A refusal (the chat's machine is gone) keeps its code and status.
           return e instanceof Refused ? json({ error: e.message, ...refusalFields(e) }, e.status) : json({ error: (e as Error).message }, 400);
         }
       };
+    const configure = (pinned: boolean) => onThread<ThreadConfig>((id, b, rc) => {
+      if (pinned && !isInferenceMode(b?.inferenceMode)) throw new Error("Unknown inference mode");
+      // For effort and other non-model changes the pin is a precondition, never a request to change the route.
+      if (pinned && b.model === undefined && control.getThread(id)?.inferenceMode !== b.inferenceMode) throw new Error(NEW_INFERENCE_CHAT);
+      const inferenceMode = pinned && b.model === undefined ? undefined : b.inferenceMode;
+      return control.configure(id, { model: b.model, inferenceMode, effort: b.effort, mode: b.mode, config: b.config }, rc.principal);
+    });
     return {
       "GET /v1/harnesses": (_req, rc) => json({ harnesses: control.harnesses(rc.url.searchParams.get("machineId") ?? undefined, rc.principal) }),
       "POST /v1/harnesses/:id/probe": async (req, rc) => {
@@ -46,7 +53,8 @@ export const harnesses: Feature = {
         control.probeHarness(req.params.id as AgentKind, b.machineId, rc.principal);
         return json({ ok: true });
       },
-      "POST /v1/threads/:id/config": onThread<ThreadConfig>((id, b) => control.configure(id, { model: b.model, effort: b.effort, mode: b.mode, config: b.config })),
+      "POST /v1/threads/:id/config": configure(false),
+      "POST /v1/pinned/threads/:id/config": configure(true),
       "POST /v1/threads/:id/steer": onThread<{ text?: string; content?: PromptPart[] }>(async (id, b) => ({
         promptId: await control.prompt(id, b.text ?? "", { content: b.content, steer: true }),
       })),

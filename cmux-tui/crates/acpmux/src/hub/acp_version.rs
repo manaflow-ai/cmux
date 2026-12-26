@@ -89,11 +89,14 @@ where
 pub(super) async fn initialize(
     child: &crate::agent::ChildAgent,
     params: Value,
+    meta: &super::SessionMeta,
 ) -> Result<Value, RpcError> {
     let negotiated = negotiate(params, offer_v2(), |p| async move {
         child.request(crate::rpc::method::INITIALIZE, p).await
     })
     .await?;
+    let supports_mode = super::spawn::require_cloud_mode_feature(meta, &negotiated.result)?;
+    child.inference_mode.store(supports_mode, std::sync::atomic::Ordering::Relaxed);
     tracing::debug!(
         version = ?negotiated.version,
         fell_back = negotiated.fell_back,

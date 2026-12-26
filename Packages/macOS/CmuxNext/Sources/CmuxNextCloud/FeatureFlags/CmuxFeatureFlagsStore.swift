@@ -86,16 +86,21 @@ public final class CmuxFeatureFlagsStore {
         if let override = localOverrides[flag.key]?.boolValue {
             return override
         }
-        return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
+        guard let evaluated = snapshot.flags[flag.key] else { return flag.defaultBool }
+        if flag == .particleInference {
+            // The public evaluator represents a missing flag with a false sentinel.
+            // A real decision, including false, remains authoritative on every channel.
+            if evaluated.reason == "not_found" { return flag.defaultBool }
+            return evaluated.value.boolValue ?? false
+        }
+        return evaluated.value.boolValue ?? flag.defaultBool
     }
 
-    /// Whether a release gate (``CmuxFeatureFlag/releaseGates``) is open, without an exposure. Dev builds keep every
-    /// gate open so local work and UI tests still reach Cloud, Particle and pricing; nightly, rc and stable follow
-    /// the server, closed until it says otherwise. `CMUX_FEATURE_FLAGS` wins in every build.
+    /// Dev builds open Cloud and pricing for local work. Particle always respects an explicit
+    /// server decision. Local CMUX_FEATURE_FLAGS overrides take precedence on every channel.
     public func released(_ flag: CmuxFeatureFlag) -> Bool {
-        if let override = localOverrides[flag.key]?.boolValue { return override }
-        if channel == "dev" { return true }
-        return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
+        if channel == "dev", flag != .particleInference { return localOverrides[flag.key]?.boolValue ?? true }
+        return peekBool(flag)
     }
 
     /// Every release gate by its page key (`cloudRelease`), each explicitly `true` or `false`.
@@ -109,7 +114,7 @@ public final class CmuxFeatureFlagsStore {
             return override
         }
         let evaluated = snapshot.flags[flag.key]
-        let value = evaluated?.value.boolValue ?? flag.defaultBool
+        let value = peekBool(flag)
         if hasLoadedRemote || evaluated != nil {
             recordExposureIfNeeded(key: flag.key, value: .bool(value), evaluated: evaluated)
         }

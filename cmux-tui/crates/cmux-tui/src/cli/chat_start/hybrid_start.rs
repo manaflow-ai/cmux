@@ -40,6 +40,8 @@ use super::super::cloud_start_chat::{self, Machine, Runner, step_result};
 use super::super::{GlobalArgs, OutputMode, vm_ready};
 use super::Start;
 
+mod eligibility;
+
 /// The hidden verb the start spawns: `cmux cloud hybrid-drive ID new|MACHINE`. The chat and its
 /// target are plain words: `--session` and `--machine` are globals that name a daemon, and the
 /// global parser takes them before the verb sees them.
@@ -84,24 +86,8 @@ const MACHINE_GRACE: Duration = Duration::from_secs(30 * 60);
 /// for the machine), and the chat moves once that turn ends. Off, the Cloud start refuses the
 /// files, as before.
 pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<String> {
-    let plain = start.prompt.is_some()
-        && start.environment.is_none()
-        && start.from_folder.is_none()
-        && !start.no_folder
-        && start.cwd.is_none()
-        && start.repo.is_none()
-        && (attach || start.attach.is_empty())
-        && !start.wait
-        && start.timeout.is_none()
-        && !start.allow_large
-        && !start.timings
-        // The Cloud start's own: a chat started here first would drop them.
-        && start.account.is_none()
-        && !start.make_room
-        && !start.no_focus
-        && !start.force;
     match machine {
-        _ if !plain => None,
+        _ if !eligibility::can_start_here(start, attach) => None,
         Machine::New => Some("new".to_owned()),
         Machine::Target(id) => Some(id.clone()),
         Machine::Named(_) => None,

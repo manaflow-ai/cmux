@@ -75,6 +75,8 @@
     "cloud.github.setAuthMode": "cloud.github.setAuthMode",
     "cloud.hybrid.keepCount": "cloud.hybrid.keepCount",
     "cloud.inference.consent": "cloud.inference.consent",
+    "cloud.inference.status": "cloud.inference.status",
+    "cloud.inference.verify": "cloud.inference.verify",
     "cloud.limit.ask": "cloud.limit.ask",
     "cloud.plan.subscribe": "cloud.plan.subscribe",
     "cloud.preview.open": "cloud.preview.open",

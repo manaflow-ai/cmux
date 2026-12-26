@@ -310,6 +310,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if args.parent.is_some() {
                 return super::parent::run(args, json_out, deadline).await;
             }
+            let mut meta =
+                args.target_meta().map_err(|error| errors::AppError::usage(error.message()))?;
             // Checked before connecting, so the error needs no daemon. Preparing first preserves
             // launch-file semantics and rejects whitespace-only prompt words like `new "  "`.
             let launch = launch::Launch::prepare(&args)?;
@@ -336,6 +338,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             let setup_name = launch.name.as_deref().unwrap_or("new");
             let mut client = before_deadline(deadline, setup_name, connect(true)).await?;
+            crate::cli::command_new::require_inference_feature(
+                args.inference_mode.is_some(),
+                client.daemon_lists(crate::session_env::inference::FIELD),
+            )
+            .map_err(|error| errors::AppError::usage(error.message()))?;
             // A machine a person works at places command-line sessions on a fleet host
             // (`cli/place.rs` `new_target`); the app's chats never come through here.
             let interactive = crate::cli::place::here_is_interactive();
@@ -390,14 +397,6 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 Some((_, repo)) => Some(repo.clone()),
                 None => new_session_cwd(host.as_deref(), args.cwd.clone())?,
             };
-            let mut meta = json!({});
-            if let Some(spec) = &args.model {
-                let (h, m) = orchestrate::split_target(spec);
-                meta["harness"] = json!(h);
-                if let Some(m) = m {
-                    meta["model"] = json!(m);
-                }
-            }
             if let Some(p) = &args.preset {
                 meta["preset"] = json!(p);
             }
@@ -716,6 +715,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 Ok(())
             };
             if let Some(info) = &reused {
+                args.check_inference_reuse(info)
+                    .map_err(|error| errors::AppError::usage(error.message()))?;
                 launch::check_reusable(
                     info,
                     &name,

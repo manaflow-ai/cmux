@@ -76,6 +76,13 @@ export default componentEntry<Props>({
     shared: {
       note: "Zero data retention turned off: who may keep the data; turning it back on is immediate.",
       props: { state: "shared" },
+      play: async (ctx) => {
+        const note = () => ctx.document.querySelector<HTMLElement>("[data-included-zdr-note]");
+        await ctx.waitFor(() => (note()?.clientWidth ?? 0) > 0);
+        const text = note()!;
+        if (text.scrollWidth > text.clientWidth + 1 || text.scrollHeight > text.clientHeight + 1)
+          throw new Error("The data sharing notice is truncated");
+      },
     },
     "team-off": {
       note: "A team member whose admin has not enabled sharing: the switch stays on and says why.",

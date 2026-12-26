@@ -74,6 +74,15 @@ public nonisolated struct AcpmuxEnvironment: Sendable, Equatable {
     /// daemon's Chrome trace of each user action (perf_trace.rs, cmux#55505).
     public static let traceKeys = ["CMUX_TRACE_FILE"]
 
+    /// The Cloud runtime validates the app's selection before the daemon starts. Inherited
+    /// shell variables, including the old alias, must never select a different inference host.
+    static let platformKeys = ["CMUX_PLATFORM_ORIGIN", "CMUX_PLATFORM_URL"]
+
+    public mutating func selectPlatform(_ origin: URL?) {
+        for key in Self.platformKeys { childEnvironment.removeValue(forKey: key) }
+        childEnvironment["CMUX_PLATFORM_ORIGIN"] = origin?.absoluteString
+    }
+
     /// Whether `environment` turns agent launches off (`ACPMUX_AGENT_LAUNCH=deny`
     /// or `CMUX_AGENTS_DISABLED=1`, the same test as acpmux's launch_policy.rs).
     public static func agentLaunchDisabled(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {

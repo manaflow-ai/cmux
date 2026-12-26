@@ -219,6 +219,33 @@ fn from(host: &str, name: &str) -> InMessage {
     }
 }
 
+#[tokio::test]
+async fn mesh_inference_control_refuses_downgrades_and_missing_or_invalid_modes_before_start() {
+    let hub =
+        Hub::new(crate::config::Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let mut message = from("machine-a", "sender");
+    message.kind = Kind::Control;
+    for (op, version, meta) in [
+        ("start", 1, json!({"inferenceMode": "zdr"})),
+        ("start", 2, json!({})),
+        ("start", 2, json!({"inferenceMode": null})),
+        ("start", 2, json!({"inferenceMode": "future"})),
+        ("start", 3, json!({"inferenceMode": "free_zdr"})),
+        ("resume", 2, json!({})),
+        ("stop", 2, json!({})),
+    ] {
+        message.op = Some(op.into());
+        message.body = json!({
+            "version": version, "params": {"_meta": {"acpmux": meta}}
+        })
+        .to_string();
+        let ack =
+            run_control(&hub, &message, crate::config::PermissionPolicy::Ask, false).await.unwrap();
+        assert_eq!(ack.state, AckState::Refused);
+        assert_eq!(ack.detail.as_deref(), Some("unsupported control body version"));
+    }
+}
+
 #[test]
 fn a_relayed_start_is_held_to_its_cap_and_only_approve_all_is_owner_control() {
     use crate::config::PermissionPolicy as P;

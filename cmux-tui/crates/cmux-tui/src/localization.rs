@@ -12,6 +12,7 @@ mod auth_token;
 mod automation;
 mod billing;
 mod browser;
+mod chat_inference;
 mod cli_connection;
 mod config;
 mod copy_mode;
@@ -182,6 +183,7 @@ pub(crate) struct Catalog {
     pub app_control: AppControlMessages,
     pub automation: AutomationMessages,
     pub billing: BillingMessages,
+    pub chat_inference: chat_inference::Messages,
     pub auth_token: AuthTokenMessages,
     pub auth_handoff: AuthHandoffMessages,
     pub live_code: LiveCodeMessages,
@@ -206,6 +208,7 @@ static ENGLISH: Catalog = Catalog {
     japanese: false,
     automation: automation::ENGLISH,
     billing: billing::ENGLISH,
+    chat_inference: chat_inference::ENGLISH,
     auth_token: auth_token::ENGLISH,
     auth_handoff: auth_handoff::ENGLISH,
     live_code: live_code::ENGLISH,
@@ -249,6 +252,7 @@ static JAPANESE: Catalog = Catalog {
     japanese: true,
     automation: automation::JAPANESE,
     billing: billing::JAPANESE,
+    chat_inference: chat_inference::JAPANESE,
     auth_token: auth_token::JAPANESE,
     auth_handoff: auth_handoff::JAPANESE,
     live_code: live_code::JAPANESE,

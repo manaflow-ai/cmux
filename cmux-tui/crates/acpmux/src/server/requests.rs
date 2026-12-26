@@ -16,6 +16,7 @@ mod context;
 mod create_marks;
 pub(in crate::server) mod events;
 mod handoff_start;
+mod inference_route;
 mod info;
 mod initialize;
 pub(super) use initialize::note_initialize;
@@ -796,10 +797,6 @@ fn caller_sends_no_files(
     }
 }
 
-/// Swap the bare session key of `m`'s params (`sessionId` or `session`; a send's
-/// `request.sessionId`) for the route [`Hub::key_route`] finds. A method that names no session
-/// or answers itself for a peer's session (`peer_forward.rs`) keeps its params as they are, and
-/// so does `keep`, whose `sessionId` is an exact id this connection owns (`ephemeral.rs`).
 /// Whether a `session/new` starts a sub-session: it names a parent, or omits one
 /// and comes from an agent's own session (`ParentAsk::Caller` resolves to it).
 fn starts_sub_session(ask: Option<crate::hub::lineage::ParentAsk>, agent_caller: bool) -> bool {
@@ -967,6 +964,10 @@ async fn handle_request_unstamped(
             -32001,
             "trigger connection accepts trigger/chat operations only",
         ));
+    }
+    // Only the first line of a fresh stream can take it over (server/stream.rs).
+    if matches!(m, method::MUX_REMOTE_PIPE | crate::remote_circuit::METHOD) {
+        return Err(RpcError::method_not_found(&format!("{m} (fresh local stream only)")));
     }
     if m == method::MUX_V2 {
         return Err(RpcError::method_not_found(method::MUX_V2));
@@ -1453,17 +1454,12 @@ async fn fork_session(
         .and_then(Value::as_str)
         .or_else(|| params.get("name").and_then(Value::as_str))
         .map(str::to_owned);
-    let env = crate::session_env::parse(mux_meta(&params))?;
+    let mut env = crate::session_env::parse(mux_meta(&params))?;
     let workspace_id = crate::session_env::workspace_id(mux_meta(&params), &env)?;
     let through = super::fork_through::through(&params);
     let start_later = super::fork_through::starts_later(&params);
-    // A remote device's switch is its new chat (`hub/fork.rs` `Retarget::remote`); the
-    // owner's own daemon's is this machine's (`remote_guard::owner_control`).
-    let remote_switch = conn.origin.web_class()
-        && !super::remote_guard::owner_control(conn.origin, conn.auth, &params);
-    let retarget =
-        super::fork_through::retarget_for(&params, conn.origin, remote_switch, conn.is_person())?;
-    let switched = retarget.is_some();
+    let retarget = inference_route::fork_target(conn, &params, &mut env)?;
+    let remote_switch = retarget.as_ref().is_some_and(|target| target.remote);
     // A subagent's own conversation, a model, a mode (`hub/fork_subagent.rs`). The mode
     // pick is the person's own on this Mac: one that does not ask widens a narrow policy
     // first, as their mode pick does (`SESSION_SET_MODE` below).
@@ -1533,7 +1529,7 @@ async fn fork_session(
     // Onto another harness from a remote device: the mode a chat that device starts runs
     // in (`session/new` above), its family's reviewed asking default, or the fork is
     // ended and refused. A plain fork keeps the chat's mode, which the guard checked.
-    if switched && remote_switch {
+    if remote_switch {
         let peer = super::remote_guard::settles_as_peer(conn.origin, conn.auth, &params);
         let cloud_mobile = super::remote_guard::cloud_mobile(&params);
         heap(|| super::remote_guard::settle_web_session_mode(hub, &new, peer, cloud_mobile))
@@ -2313,13 +2309,7 @@ async fn dispatch_method(
             // The app pane's effort pick is saved for the next new chat (start_defaults.rs).
             heap(|| hub.client_set_config(&s, id, value, conn.origin == Origin::LocalApp)).await
         }
-        method::SESSION_SET_MODEL => {
-            let s = hub.resolve(session_key(&params)?)?;
-            let model = str_param(&params, "modelId")
-                .ok_or_else(|| RpcError::invalid_params("modelId is required"))?;
-            // The app pane's model pick is saved for the next new chat (start_defaults.rs).
-            heap(|| hub.client_set_model(&s, model, conn.origin == Origin::LocalApp)).await
-        }
+        method::SESSION_SET_MODEL => heap(|| inference_route::set_model(hub, conn, &params)).await,
         method::MUX_SET_TOOLS => hub.set_tools(&hub.resolve(session_key(&params)?)?, &params).await,
         method::MUX_PROJECT_NEW => super::project_new::handle(hub, conn.origin, &params).await,
         method::MUX_SET_DIRECTORIES => {

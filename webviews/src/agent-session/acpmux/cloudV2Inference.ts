@@ -8,12 +8,20 @@
 // (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
 import { useSyncExternalStore } from "react";
 import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
-import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
+import { isCloudV2Chat } from "./cloudV2";
+import {
+  CLOUD_INFERENCE_OPTION,
+  consentView,
+  zdrTrialOf,
+  type ConsentPort,
+  type InferenceTiers,
+} from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 import { subscribeExperimentSwitches } from "../../experiments/switches";
 import { sameJson } from "../../sameJson";
+import { CLOUD_TEAM_CHANGE_EVENT } from "./cloudMachines";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -43,6 +51,11 @@ export type IncludedOffer = {
   more?: number;
   /// The backend names it the default of a new Cloud chat (`includedIsDefault`).
   preselect: boolean;
+  /** A Free account may use this ZDR row only after an explicit choice that spends prepaid credits. */
+  creditsRequired?: boolean;
+  /** A shared-data row also has a separately selectable prepaid ZDR route. */
+  prepaidZdr?: boolean;
+  inferenceMode?: "free" | "free_zdr" | "zdr";
   /// The model's reasoning levels, lowest first, and the one it runs at with none picked. The agent that runs it
   /// offers none for it, so these are the picker's.
   efforts?: string[];
@@ -50,33 +63,42 @@ export type IncludedOffer = {
 };
 /// Every included model the backend offers, in its order (the lowest rank leads): each names its agent and model.
 export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
-  if (!tiers || tiers.state === "unavailable") return [];
+  if (tiers?.state !== "included") return [];
   // The backend's offer says which route can serve each model. A person in shared-data mode runs every model that
   // mode serves in it, so those rows say shared-data, never zero data retention, and how much more usage it gives.
   const r = tiers.retention;
   const sharedOn = new Set(r?.available && r.active ? r.models.map((model) => model.id) : []);
   const times = typeof r?.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null;
-  return [...(tiers.offer ?? [])]
-    .filter((entry) => entry.agent && entry.model && entry.name)
-    .sort((left, right) => left.rank - right.rank)
-    .map((entry) => ({
-      id: entry.id,
-      agent: entry.agent!,
-      model: entry.model!,
-      name: entry.name,
-      provider: entry.provider,
-      tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
-      ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
-      // Any value names it the default: the page no longer narrows it to people with no login ("no_login").
-      preselect: typeof entry.preselect === "string" && entry.preselect !== "" && entry.preselect !== "never",
-      ...(entry.efforts?.length
-        ? { efforts: [...entry.efforts], defaultEffort: entry.default_effort ?? entry.efforts[0]! }
-        : {}),
-    }));
+  return (
+    [...(tiers.offer ?? [])]
+      // Credit-backed rows remain visible so a person with a confirmed balance can choose ZDR explicitly.
+      // `includedOffer` and `includedPick` keep them out of automatic defaults.
+      .filter((entry) => entry.agent && entry.model && entry.name)
+      .sort((left, right) => left.rank - right.rank)
+      .map((entry) => ({
+        id: entry.id,
+        agent: entry.agent!,
+        model: entry.model!,
+        name: entry.name,
+        provider: entry.provider,
+        ...(entry.credits_required ? { creditsRequired: true } : {}),
+        ...(entry.prepaid_zdr ? { prepaidZdr: true } : {}),
+        ...(entry.inference_mode === "free" || entry.inference_mode === "free_zdr" || entry.inference_mode === "zdr"
+          ? { inferenceMode: entry.inference_mode }
+          : {}),
+        tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
+        ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
+        // Any value names it the default: the page no longer narrows it to people with no login ("no_login").
+        preselect: typeof entry.preselect === "string" && entry.preselect !== "" && entry.preselect !== "never",
+        ...(entry.efforts?.length
+          ? { efforts: [...entry.efforts], defaultEffort: entry.default_effort ?? entry.efforts[0]! }
+          : {}),
+      }))
+  );
 }
 /// The included model a new Cloud chat starts on: the offer's first.
 export function includedOffer(tiers: InferenceTiers | undefined): IncludedOffer | undefined {
-  return includedOffers(tiers)[0];
+  return includedOffers(tiers).find((offer) => !offer.creditsRequired);
 }
 
 /// The picker entry an offer lists under: its provider's ("Particle" is `particle`), an entry of its own in the
@@ -113,6 +135,13 @@ export function includedOfferFor(
   return agent && model ? offers.find((offer) => offer.agent === agent && offer.model === model) : undefined;
 }
 
+/** Resolve a local hosted pick only when the backend supplied an explicit route mode.
+ * An unspecified model takes the first usable non-credit offer. An explicit model may
+ * select a prepaid ZDR row, while a stale row is never allowed to fall through. */
+export function localInferenceOffer(offers: readonly IncludedOffer[], model?: string): IncludedOffer | undefined {
+  return offers.find((offer) => offer.inferenceMode && (model ? offer.model === model : !offer.creditsRequired));
+}
+
 /// The picker entry that shows `model` on `agent` as running: the included entry when the plan's offer names it,
 /// else the agent's own.
 export function includedEntryOf(
@@ -133,7 +162,12 @@ export function includedAsk(
   agent: string | undefined,
   model: string | undefined,
 ): { agent: string; mark: string; model: string } | undefined {
-  const offer = onCloud ? includedOfferFor(includedOffers(tiers), agent, model) : undefined;
+  const offers = includedOffers(tiers);
+  const offer = onCloud
+    ? includedOfferFor(offers, agent, model)
+    : isLocalCmuxId(agent)
+      ? offers.find((entry) => entry.model === model)
+      : undefined;
   return offer ? { agent: INCLUDED_NAME, mark: INCLUDED_MARK, model: includedRowName(offer) } : undefined;
 }
 
@@ -148,13 +182,29 @@ export function includedPick(
   for (let i = 0; i < offers.length; i += 1) {
     const candidate = offers[i]!;
     if (includedEntryId(candidate.provider) !== entry) continue;
-    if (!model || candidate.model === model) {
+    if (model ? candidate.model === model : !candidate.creditsRequired) {
       offer = candidate;
       break;
     }
   }
   if (!offer) return { harness: entry, ...(model ? { model } : {}) };
   return { harness: offer.agent, model: offer.model, offer };
+}
+
+/** Revalidate the row after setup or a catalog refresh. Included ZDR and prepaid ZDR share a
+ * transport mode, so only the separate credits action can authorize the latter. */
+export function resolveInferencePick(
+  offer: IncludedOffer | undefined,
+  mode?: IncludedOffer["inferenceMode"],
+  useCredits?: true,
+): IncludedOffer | undefined {
+  if (!offer) return;
+  if (useCredits) {
+    if (mode !== "zdr" || !(offer.prepaidZdr || offer.creditsRequired)) return;
+    return { ...offer, tier: "zdr", inferenceMode: "zdr", creditsRequired: true };
+  }
+  if (offer.creditsRequired || (mode && mode !== offer.inferenceMode)) return;
+  return offer;
 }
 
 /// The row's second line: the plan covers it, and which data tier it runs in.
@@ -166,13 +216,45 @@ export function includedNeedsConsent(tiers: InferenceTiers | undefined, offer: I
   return offer?.tier === "retained" && consentView(tiers).show;
 }
 
-type PickerModel = { id: string; name?: string; shortName?: string; included?: string; includedTitle?: string };
+/** A private thread cannot contribute its history to the shared route, even after a separate account
+ * agreement. A switch to a paid ZDR route also needs a new chat when the original choice was free. */
+export function needsNewInferenceChat(mode: IncludedOffer["inferenceMode"], offer: IncludedOffer): boolean {
+  // Older chats did not save a choice. They may already contain private messages.
+  if (mode !== "free" && offer.tier === "retained") return true;
+  return !!mode && !!offer.inferenceMode && mode !== offer.inferenceMode;
+}
+
+export function expiredZdrChat(
+  tiers: InferenceTiers | undefined,
+  summary: { harness?: string; inferenceMode?: IncludedOffer["inferenceMode"] } | undefined,
+): boolean {
+  // A fork using its own login remembers the route to protect its history if it returns to cmux.
+  // It does not consume a cmux trial while running on that login.
+  return (
+    summary?.inferenceMode === "free_zdr" &&
+    (isLocalCmuxId(summary.harness) || isCloudV2Chat(summary)) &&
+    zdrTrialOf(tiers)?.remaining === 0
+  );
+}
+
+type PickerModel = {
+  id: string;
+  name?: string;
+  shortName?: string;
+  included?: string;
+  includedTitle?: string;
+  inferenceMode?: IncludedOffer["inferenceMode"];
+  creditsRequired?: boolean;
+  prepaidZdr?: boolean;
+};
 /// A row's note: its words, and their long form where the words are short (the tooltip).
 export type IncludedNote = string | { text: string; title?: string };
 type PickerEntry<M> = {
   id: string;
   name: string;
   models: M[];
+  /** Explicit false identifies a custom endpoint with a reserved cmux id. */
+  requiresInferenceMode?: boolean;
   mark?: string;
   accountName?: string;
   pickable?: boolean;
@@ -187,16 +269,18 @@ type PickerEntry<M> = {
 export function withIncludedEntries<M extends PickerModel, E extends PickerEntry<M>>(
   entries: readonly E[],
   offers: readonly IncludedOffer[],
-  note: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+  note: (tier: "zdr" | "retained", more?: number, creditsRequired?: boolean) => IncludedNote,
   /// What the entry's account corner names in place of a harness login ("Included with your plan").
   account?: string,
+  // The Cloud machine can run these even when this Mac has no local launcher or personal account.
+  machineAgents?: ReadonlySet<string>,
 ): E[] {
   const entryIds = new Set<string>();
   for (let i = 0; i < entries.length; i += 1) entryIds.add(entries[i]!.id);
   const runs: IncludedOffer[] = [];
   for (let i = 0; i < offers.length; i += 1) {
     const offer = offers[i]!;
-    if (entryIds.has(offer.agent)) runs.push(offer);
+    if (machineAgents?.has(offer.agent) || entryIds.has(offer.agent)) runs.push(offer);
   }
   if (runs.length === 0) return [...entries];
   const led = new Map<string, E>();
@@ -212,7 +296,7 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
     agentModels.add(offer.model);
     const id = includedEntryId(offer.provider);
     const name = includedRowName(offer);
-    const said = note(offer.tier, offer.more);
+    const said = note(offer.tier, offer.more, offer.creditsRequired);
     // The row's levels are the offer's (the picker's Reasoning column reads a row's `efforts` and `defaultEffort`).
     const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
     const row = {
@@ -221,6 +305,9 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
       shortName: name,
       included: typeof said === "string" ? said : said.text,
       ...(typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+      ...(offer.inferenceMode ? { inferenceMode: offer.inferenceMode } : {}),
+      ...(offer.creditsRequired ? { creditsRequired: true } : {}),
+      ...(offer.prepaidZdr ? { prepaidZdr: true } : {}),
       ...levels,
     } as unknown as M;
     let modelMap = ledModels.get(id);
@@ -274,7 +361,7 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
   agent: string | undefined,
   model: string | undefined,
   /// Each included row's data tier note, as a new chat's picker says it (withIncludedEntries).
-  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+  note?: (tier: "zdr" | "retained", more?: number, creditsRequired?: boolean) => IncludedNote,
 ): E[] {
   const offer = includedOfferFor(offers, agent, model);
   const stands = offer ? includedEntryId(offer.provider) : agent;
@@ -301,7 +388,7 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
           const listed = offerByRowId!.get(row.id);
           if (!listed) return [];
           const name = includedRowName(listed);
-          const said = note?.(listed.tier, listed.more);
+          const said = note?.(listed.tier, listed.more, listed.creditsRequired);
           return [
             {
               ...row,
@@ -309,6 +396,9 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
               shortName: name,
               ...(said ? { included: typeof said === "string" ? said : said.text } : {}),
               ...(said && typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+              ...(listed.inferenceMode ? { inferenceMode: listed.inferenceMode } : {}),
+              ...(listed.creditsRequired ? { creditsRequired: true } : {}),
+              ...(listed.prepaidZdr ? { prepaidZdr: true } : {}),
             } as M,
           ];
         }),
@@ -346,12 +436,18 @@ export const isLocalCmuxId = (id: string | undefined): boolean => !!id && LOCAL_
 /// included tier notes; a built-in entry with no static models of its own is filled from `offers` (and omitted
 /// when `offers` is empty, keeping deployments without included models clean).
 export function withLocalCmuxEntry<
-  E extends { id: string; name: string; endpoint?: true; models?: readonly PickerModel[] },
+  E extends {
+    id: string;
+    name: string;
+    endpoint?: true;
+    requiresInferenceMode?: boolean;
+    models?: readonly PickerModel[];
+  },
 >(
   entries: readonly E[],
   account?: string,
   offers?: readonly IncludedOffer[],
-  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+  note?: (tier: "zdr" | "retained", more?: number, creditsRequired?: boolean) => IncludedNote,
 ): E[] {
   let byModel: Map<string, IncludedOffer> | undefined;
   const offerByModel = (model: string): IncludedOffer | undefined => {
@@ -360,14 +456,14 @@ export function withLocalCmuxEntry<
       byModel = new Map<string, IncludedOffer>();
       for (let i = 0; i < offers.length; i += 1) {
         const offer = offers[i]!;
-        byModel.set(offer.model, offer);
+        if (offer.inferenceMode && !byModel.has(offer.model)) byModel.set(offer.model, offer);
       }
     }
     return byModel.get(model);
   };
   const offerRow = (offer: IncludedOffer): PickerModel => {
     const name = includedRowName(offer);
-    const said = note?.(offer.tier, offer.more);
+    const said = note?.(offer.tier, offer.more, offer.creditsRequired);
     const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
     return {
       id: offer.model,
@@ -379,11 +475,14 @@ export function withLocalCmuxEntry<
             ...(typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
           }
         : {}),
+      ...(offer.inferenceMode ? { inferenceMode: offer.inferenceMode } : {}),
+      ...(offer.creditsRequired ? { creditsRequired: true } : {}),
+      ...(offer.prepaidZdr ? { prepaidZdr: true } : {}),
       ...levels,
     } as PickerModel;
   };
   return entries.flatMap((entry) => {
-    if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
+    if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id) || entry.requiresInferenceMode === false) return [entry];
     // cmux's own hosted models ride on included inference: none while its release flag is off.
     if (!releaseFlagOn("particleInferenceRelease")) return [];
     // The built-in one (acpmux `add_cmux_models`, id `cmux`, on every Mac with Claude Code) shows only while the
@@ -396,25 +495,45 @@ export function withLocalCmuxEntry<
       ...(account ? { accountName: account } : {}),
     };
     if (!offers) return [base];
+    // Local launch needs a pinned route. A legacy offer's tier cannot establish
+    // what to bill or retain. Custom endpoints have already opted out above.
+    const usableOffers = offers.filter((offer) => offer.inferenceMode !== undefined);
+    if (usableOffers.length === 0) return [];
     const existing = entry.models ?? [];
-    if (existing.length === 0) {
-      if (offers.length === 0) return [];
-      return [{ ...base, models: offers.map(offerRow) }];
+    // Discovery can only seed a static model. The built-in endpoint runs exactly the account's live list,
+    // in rank order, including models added since this version shipped. Keep manual endpoints' own rows.
+    if (entry.id === BUILT_IN_CMUX_ID) {
+      const existingById = new Map<string, PickerModel>();
+      for (const row of existing) {
+        if (!existingById.has(row.id)) existingById.set(row.id, row);
+      }
+      const models = usableOffers.map((offer) => ({
+        ...existingById.get(offer.model),
+        ...offerRow(offer),
+      }));
+      return [{ ...base, models }];
     }
-    const models = existing.map((row) => {
+    if (existing.length === 0) {
+      return [{ ...base, models: usableOffers.map(offerRow) }];
+    }
+    const models: PickerModel[] = [];
+    for (const row of existing) {
       const offer = offerByModel(row.id);
-      if (!offer) return row;
+      if (!offer) continue;
       const enriched = offerRow(offer);
-      return {
+      models.push({
         ...row,
         name: enriched.name,
         shortName: enriched.shortName,
         ...(enriched.included ? { included: enriched.included } : {}),
         ...(enriched.includedTitle ? { includedTitle: enriched.includedTitle } : {}),
+        ...(enriched.inferenceMode ? { inferenceMode: enriched.inferenceMode } : {}),
+        ...(enriched.creditsRequired ? { creditsRequired: true } : {}),
+        ...(enriched.prepaidZdr ? { prepaidZdr: true } : {}),
         ...(offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {}),
-      };
-    });
-    return [{ ...base, models }];
+      });
+    }
+    return models.length ? [{ ...base, models }] : [];
   });
 }
 
@@ -450,7 +569,7 @@ export function includedIsDefault(
   offer: IncludedOffer | undefined,
   picked: { harness: string; model?: string } | undefined,
 ): boolean {
-  return !!offer?.preselect && !picked;
+  return !!offer?.preselect && !offer.creditsRequired && !picked;
 }
 
 /// The bridge, as the pane reaches it (App.tsx gives it; a test gives a fake). `ask` sets `cloud_inference` to
@@ -468,13 +587,110 @@ export type ConsentAsk = {
   onClosed?(): void;
 };
 
+type PinnedInference = Pick<IncludedOffer, "agent" | "model" | "inferenceMode"> & { handed?: true };
+
+export type InferenceDraftTarget = {
+  place: "local" | "cloud";
+  agent: string;
+  model: string;
+};
+
 export class CloudInferenceStore {
   private tiers: InferenceTiers | undefined;
+  // The press fixes the chosen privacy and billing mode until the launcher receives it. Another pane
+  // agreeing to sharing, or a trial ending between pick and first Send, must not change that choice.
+  private picks: Partial<Record<"local" | "cloud", PinnedInference>> = {};
+  pin(offer: IncludedOffer, place: "local" | "cloud") {
+    this.picks[place] = offer;
+    this.changed();
+  }
+  // Transfer only the choice just pinned for this exact model. Looking up the catalog here could
+  // substitute a dual-route model's shared-data default for an explicit prepaid ZDR action.
+  takeCloudHandoffMode(agent: string, model: string | undefined): IncludedOffer["inferenceMode"] {
+    const pick = this.picks.cloud;
+    if (!pick || pick.handed || pick.agent !== agent || pick.model !== model) return;
+    delete this.picks.cloud;
+    this.changed();
+    return pick.inferenceMode;
+  }
+  pinHandedCloudMode(agent: string, model: string, inferenceMode: NonNullable<IncludedOffer["inferenceMode"]>) {
+    this.picks.cloud = { agent, model, inferenceMode, handed: true };
+    this.changed();
+  }
+  clearHandedCloudMode() {
+    if (this.picks.cloud?.handed) {
+      delete this.picks.cloud;
+      this.changed();
+    }
+  }
+  /** A pooled webview can be adopted by a different tab without being reloaded. A remembered
+   * model id may match the old tab's pick, but that tab's billing choice is never a default. */
+  clearDraftModes(keepHandoff = false) {
+    const cloud = this.picks.cloud;
+    this.picks = keepHandoff && cloud?.handed ? { cloud } : {};
+    this.changed();
+  }
+  /** The exact unsent route selected for a picker target. Catalog metadata is never consulted here. */
+  draftModeFor(target: InferenceDraftTarget | undefined): IncludedOffer["inferenceMode"] {
+    if (!releaseFlagOn("particleInferenceRelease") || !target) return;
+    const pick = this.picks[target.place];
+    return pick && !pick.handed && pick.agent === target.agent && pick.model === target.model
+      ? pick.inferenceMode
+      : undefined;
+  }
+  modeFor(place: "local" | "cloud", model: string | undefined): IncludedOffer["inferenceMode"] {
+    if (!releaseFlagOn("particleInferenceRelease")) return;
+    const matches = (offer: PinnedInference) =>
+      (place === "local" ? offer.model : offer.agent + "/" + offer.model) === model;
+    const picked = this.picks[place];
+    // A local launch can omit its default model. A previous paid choice is valid only for the
+    // exact model the person selected, never for an unspecified new launch.
+    if (picked && (matches(picked) || (!model && place === "local" && picked.inferenceMode !== "zdr")))
+      return picked.inferenceMode;
+    if (!model || !this.known()) return;
+    const offer = includedOffers(this.get()).find(matches);
+    // A credit-only row is visible for an explicit paid action, but its mode must never be inferred
+    // from a model id. Only `pin` from that action may authorize ZDR.
+    return offer?.creditsRequired ? undefined : offer?.inferenceMode;
+  }
   private asked: ConsentAsk | undefined;
   private bridge: InferenceBridge | undefined;
   private reading: Promise<InferenceTiers | undefined> | undefined;
   private failures = 0;
+  /** Changes only when the host changes account or team. `revision` also changes for every fresh answer. */
+  private accountGeneration = 0;
+  private tickets = new Map<string, number>();
+  private invalidatedTickets = new Set<string>();
   private readonly listeners = new Set<() => void>();
+
+  /**
+   * A Cloud account or team can change without replacing this pooled page. Draft inference choices,
+   * consent and status are account-owned, so invalidate them before asking the new account for its offers.
+   * In-flight bridge reads cannot be cancelled, but `revision` makes their answers stale and prevents them
+   * from restoring the previous account's paid route.
+   */
+  followAccountChange(target: EventTarget, reread = false): () => void {
+    const changed = () => {
+      this.accountGeneration += 1;
+      this.revision += 1;
+      this.reading = undefined;
+      this.asking = undefined;
+      this.picks = {};
+      for (const ticket of this.tickets.keys()) this.invalidatedTickets.add(ticket);
+      this.tickets.clear();
+      this.tiers = undefined;
+      this.heardAt = undefined;
+      this.failures = 0;
+      this.asked = undefined;
+      if (this.kept) keepLast(undefined);
+      this.changed();
+      // cloudMachines also handles this event and may hear the replacement offer. Queue our own
+      // read after every listener has invalidated its state, so an old answer can never win the race.
+      if (reread) queueMicrotask(() => void this.refresh(true));
+    };
+    target.addEventListener(CLOUD_TEAM_CHANGE_EVENT, changed);
+    return () => target.removeEventListener(CLOUD_TEAM_CHANGE_EVENT, changed);
+  }
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -509,6 +725,7 @@ export class CloudInferenceStore {
       const tiers = lastKept();
       if (!tiers || sameJson(tiers, this.tiers)) return;
       this.tiers = tiers;
+      this.revision++;
       this.heardAt = Date.now();
       this.changed();
     };
@@ -520,11 +737,14 @@ export class CloudInferenceStore {
     const tiers = cloudInferenceOf(answer);
     if (!tiers) return false;
     this.tiers = tiers;
+    this.revision++;
     this.heardAt = Date.now();
     if (this.kept) keepLast(tiers);
     this.changed();
     return true;
   }
+  // A late status read must not undo a newer reply, especially consent or revocation.
+  private revision = 0;
   private heardAt: number | undefined;
   /// Whether the answer held is one the backend gave while this page was open (heard here, or by another page of
   /// the app meanwhile), never the first guess kept from an earlier page. What the page says about the data tier
@@ -554,32 +774,56 @@ export class CloudInferenceStore {
   refresh(force = false): Promise<InferenceTiers | undefined> {
     const bridge = this.bridge;
     if (!bridge || (!force && this.failures >= 2)) return Promise.resolve(this.tiers);
-    this.reading ??= bridge
+    const revision = this.revision;
+    if (this.reading) return this.reading;
+    let reading: Promise<InferenceTiers | undefined>;
+    reading = bridge
       .ask("status")
       .then(
         (answer) => {
-          this.failures = this.hear(answer) ? 0 : this.failures + 1;
+          if (revision === this.revision && bridge === this.bridge)
+            this.failures = this.hear(answer) ? 0 : this.failures + 1;
         },
         () => {
           this.failures += 1;
         },
       )
       .then(() => {
-        this.reading = undefined;
+        if (this.reading === reading) this.reading = undefined;
         return this.tiers;
       });
-    return this.reading;
+    this.reading = reading;
+    return reading;
   }
   /// The consent sheet's port: tickets at the press, the option set on a session nobody sees, the new status kept.
   port(): ConsentPort {
     return {
-      ticket: (_configId, value) => this.bridge?.ticket(value) ?? Promise.resolve(undefined),
+      ticket: async (_configId, value) => {
+        const bridge = this.bridge;
+        const generation = this.accountGeneration;
+        if (!bridge) return undefined;
+        const ticket = await bridge.ticket(value);
+        if (typeof ticket !== "string" || generation !== this.accountGeneration || bridge !== this.bridge)
+          return undefined;
+        this.invalidatedTickets.delete(ticket);
+        this.tickets.set(ticket, generation);
+        return ticket;
+      },
       set: async (_configId, value, to) => {
         // l10n-allow: never shown (the sheet says its own words).
-        if (!this.bridge) throw new Error("no bridge");
-        const answer = await this.bridge.ask(value, to.ticket);
+        const bridge = this.bridge;
+        const generation = this.accountGeneration;
+        if (!bridge) throw new Error("no bridge");
+        if (this.invalidatedTickets.has(to.ticket)) throw new Error("stale account");
+        const ticketGeneration = this.tickets.get(to.ticket);
+        if (ticketGeneration !== undefined && ticketGeneration !== generation) throw new Error("stale account");
+        const answer = await bridge.ask(value, to.ticket);
+        if (generation !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+        this.tickets.delete(to.ticket);
+        const inference = cloudInferenceOf(answer);
+        if (!inference?.retention?.active) throw new Error(""); // l10n-allow: the dialog shows its own error.
         this.hear(answer);
-        return { inference: cloudInferenceOf(answer) };
+        return { inference };
       },
     };
   }
@@ -610,8 +854,12 @@ export class CloudInferenceStore {
       void this.refresh(true).then((fresh) => this.settleAsked(shown, fresh));
       return Promise.resolve("shown");
     }
-    this.asking ??= this.refresh(true)
+    if (this.asking) return this.asking;
+    const accountGeneration = this.accountGeneration;
+    let asking: Promise<"shown" | "agreed" | "unavailable" | "unknown">;
+    asking = this.refresh(true)
       .then((fresh) => {
+        if (accountGeneration !== this.accountGeneration) return "unknown" as const;
         const tiers = fresh ?? this.tiers;
         if (!tiers) return "unknown" as const;
         const view = consentView(tiers);
@@ -626,9 +874,10 @@ export class CloudInferenceStore {
         return "shown" as const;
       })
       .finally(() => {
-        this.asking = undefined;
+        if (this.asking === asking) this.asking = undefined;
       });
-    return this.asking;
+    this.asking = asking;
+    return asking;
   }
   /// One read for every press made while nothing was known.
   private asking: Promise<"shown" | "agreed" | "unavailable" | "unknown"> | undefined;
@@ -670,33 +919,42 @@ export class CloudInferenceStore {
   /// Turns shared-data mode off at once, on the person's press (the ticket is taken before anything is awaited).
   async revoke(): Promise<InferenceTiers | undefined> {
     const bridge = this.bridge;
+    const accountGeneration = this.accountGeneration;
     // l10n-allow: never shown.
     if (!bridge) throw new Error("no bridge");
     const ticket = await bridge.ticket("revoke");
-    this.hear(await bridge.ask("revoke", ticket));
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+    const answer = await bridge.ask("revoke", ticket);
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+    this.hear(answer);
     return this.tiers;
   }
   /// A team admin's switch: the mode on or off for the whole team.
   async team(on: boolean): Promise<InferenceTiers | undefined> {
     const bridge = this.bridge;
+    const accountGeneration = this.accountGeneration;
     // l10n-allow: never shown.
     if (!bridge) throw new Error("no bridge");
     const value = on ? "team:on" : "team:off";
     const ticket = await bridge.ticket(value);
-    this.hear(await bridge.ask(value, ticket));
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+    const answer = await bridge.ask(value, ticket);
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+    this.hear(answer);
     return this.tiers;
   }
-  /// A checkout page for credits, when the backend sells them here: the bridge answers
-  /// `_meta["cmux.cloud"].checkout.url` to `cloud_inference checkout`. Rejects when it does not (today's
-  /// bridge refuses the value: purchases are not available here).
-  /// `kind`: only what an older backend still names; credits are one balance.
-  async checkout(kind?: "inference" | "machine_minutes"): Promise<string> {
+  /// Ask for the selected pack type explicitly. If the bridge cannot sell it, the card opens Billing.
+  async checkout(kind: "inference" | "machine_minutes"): Promise<string> {
     // l10n-allow: never shown. Nothing is sold while pricing is off by release flag.
     if (!releaseFlagOn("pricingRelease")) throw new Error("no checkout");
     const bridge = this.bridge;
     // l10n-allow: never shown (the card says its own words).
     if (!bridge) throw new Error("no bridge");
-    const answer = record(await bridge.ask(kind ? `checkout:${kind}` : "checkout"));
+    const accountGeneration = this.accountGeneration;
+    // Older bridges interpret every selector except an explicit pack ID as a model purchase.
+    const pack = kind === "machine_minutes" ? "pack_minutes_10" : "pack_10";
+    const answer = record(await bridge.ask(`checkout:${pack}`));
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
     const cloud = record((record(answer?._meta) ?? answer)?.["cmux.cloud"]);
     const url = record(cloud?.checkout)?.url;
     // Only a web page over TLS is ever handed to the host to open.
@@ -705,14 +963,19 @@ export class CloudInferenceStore {
     return url;
   }
   resetForTests() {
+    this.accountGeneration += 1;
+    this.revision += 1;
     this.follow(false);
     this.tiers = undefined;
+    this.picks = {};
     this.heardAt = undefined;
     this.asked = undefined;
     this.bridge = undefined;
     this.reading = undefined;
     this.asking = undefined;
     this.failures = 0;
+    this.tickets.clear();
+    this.invalidatedTickets.clear();
     this.startHandlers = undefined;
     if (this.kept) keepLast(undefined);
     this.changed();
@@ -730,6 +993,7 @@ const keepLast = keepCloudIncluded;
 
 /// The page's one store.
 export const cloudInference = new CloudInferenceStore().keepAcrossPages();
+if (typeof window !== "undefined") cloudInference.followAccountChange(window, true);
 export { CLOUD_INFERENCE_OPTION };
 
 /// Whether the page's answer is the backend's own while it was open (`CloudInferenceStore.known`).
@@ -741,4 +1005,15 @@ export function useCloudInference(store: CloudInferenceStore = cloudInference): 
 }
 export function useInferenceConsentAsk(store: CloudInferenceStore = cloudInference): ConsentAsk | undefined {
   return useSyncExternalStore(store.subscribe, store.consent, store.consent);
+}
+
+export function useCloudInferenceDraft(
+  target: InferenceDraftTarget | undefined,
+  store: CloudInferenceStore = cloudInference,
+): IncludedOffer["inferenceMode"] {
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.draftModeFor(target),
+    () => store.draftModeFor(target),
+  );
 }

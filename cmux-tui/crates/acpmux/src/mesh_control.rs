@@ -99,15 +99,33 @@ pub enum Command {
     Stop,
 }
 
+/// Older receivers reject a v2 start before they can ignore its privacy or billing choice.
+/// The hub stores the envelope as opaque text, so both ends must agree on its version.
+fn start_version(meta: Option<&Value>) -> Result<u64, InvalidControl> {
+    let mode = crate::session_env::inference::requested(meta)
+        .map_err(|_| InvalidControl::InferenceMode)?;
+    Ok(if mode.is_some() { 2 } else { 1 })
+}
+
+pub(crate) fn supports_version(op: &str, body: &Value) -> bool {
+    let version = body.get("version").and_then(Value::as_u64);
+    if op == "start" {
+        return start_version(body.pointer("/params/_meta/acpmux"))
+            .is_ok_and(|expected| version == Some(expected));
+    }
+    version == Some(1)
+}
+
 impl Command {
-    fn wire(&self) -> (&'static str, Value) {
-        match self {
+    fn wire(&self) -> Result<(&'static str, Value), InvalidControl> {
+        Ok(match self {
             Self::Start { params } => {
-                ("start", serde_json::json!({"version": 1, "params": params}))
+                let version = start_version(params.get("_meta").and_then(|m| m.get("acpmux")))?;
+                ("start", serde_json::json!({"version": version, "params": params}))
             }
             Self::Resume => ("resume", serde_json::json!({"version": 1})),
             Self::Stop => ("stop", serde_json::json!({"version": 1})),
-        }
+        })
     }
 }
 
@@ -134,6 +152,8 @@ pub enum InvalidControl {
     IdempotencyKey,
     #[error("control body exceeds 64 KiB")]
     BodyTooLarge,
+    #[error("invalid cmux inference mode")]
+    InferenceMode,
 }
 
 impl ControlRequest {
@@ -148,7 +168,7 @@ impl ControlRequest {
         {
             return Err(InvalidControl::IdempotencyKey);
         }
-        let (op, body) = command.wire();
+        let (op, body) = command.wire()?;
         let body = body.to_string();
         if body.len() > MAX_BODY_BYTES {
             return Err(InvalidControl::BodyTooLarge);

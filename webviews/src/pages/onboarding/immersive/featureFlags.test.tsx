@@ -124,6 +124,18 @@ test("StepDots filters legacy Plans entries from configured stages", async () =>
   expect(labels.some((label) => label?.includes("Plans"))).toBe(false);
 });
 
+test("a legacy Plans payload cannot open a checkout during onboarding", async () => {
+  const { root } = await mount(
+    makePayload({
+      stage: "Plans",
+      stageIndex: 8,
+      featureFlags: { pricingWall: true, mobileQR: false },
+    }),
+  );
+  expect(root.querySelector(".imm-plans-card")).toBeNull();
+  expect(root.querySelector('[data-action="subscribe"]')).toBeNull();
+});
+
 test("renders MobileQR with cmux.com/ios caption and App Store QR target", async () => {
   const defaultQr = await mount(
     makePayload({

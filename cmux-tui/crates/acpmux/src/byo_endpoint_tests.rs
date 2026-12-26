@@ -2130,7 +2130,7 @@ async fn byo_endpoint_cmux_models_add_signs_with_the_cmux_token_of_the_signed_in
     let settings: Value = serde_json::from_str(&profile.argv[2]).unwrap();
     assert_eq!(
         settings,
-        json!({"apiKeyHelper": "'/Applications/cmux DEV.app/Contents/Resources/bin/cmux' auth token"})
+        json!({"apiKeyHelper": "'/Applications/cmux DEV.app/Contents/Resources/bin/cmux' auth token --inference"})
     );
     assert_eq!(profile.env[CMUX_HELPER_TTL_ENV], CMUX_HELPER_TTL_MS);
     assert_eq!(profile.env["ANTHROPIC_BASE_URL"], format!("{STAGING}/v1/inference"));

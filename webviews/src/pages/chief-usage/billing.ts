@@ -133,10 +133,12 @@ export class BillingStore {
   }
 }
 
-/** The account's top-up credits: one balance, or the sum of an older backend's wallets; null without any. */
+/** Model usage credits. Older replies can also list a machine wallet in the same array. */
 export function creditBalance(usage: AccountUsage | null | undefined): number | null {
   if (!usage) return null;
   const credits = usage.credits;
-  const balance = Array.isArray(credits) ? credits.reduce((sum, wallet) => sum + wallet.balance, 0) : credits.balance;
+  const balance = Array.isArray(credits)
+    ? credits.reduce((sum, wallet) => (wallet.kind === "machine_minutes" ? sum : sum + wallet.balance), 0)
+    : credits.balance;
   return balance > 0 ? balance : null;
 }

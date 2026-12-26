@@ -1,7 +1,7 @@
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { AgentKind } from "@cloud-ts/protocol";
+import type { AgentKind, InferenceMode } from "@cloud-ts/protocol";
 import { HARNESS_ID } from "./config.ts";
 
 // The chats of cmux's agent daemon on this computer, as a move needs them: which harness
@@ -22,6 +22,8 @@ export type LocalChat = {
   title?: string;
   /** The model the chat runs, when cmux knows it: the Cloud session runs the same one. */
   model?: string;
+  /** A restriction on where this session's history may be sent. */
+  inferenceMode?: InferenceMode;
   /** A turn runs, or a prompt waits. */
   working: boolean;
 };
@@ -93,6 +95,7 @@ export type Summary = {
   name?: string;
   nameGiven?: boolean;
   model?: string | null;
+  inferenceMode?: InferenceMode;
   queued?: number;
   lane?: { state?: string; title?: string };
 };
@@ -212,6 +215,7 @@ export class AcpmuxSocket implements LocalChats {
       cwd: s.cwd,
       title: s.nameGiven ? s.name : s.lane?.title,
       ...(s.model ? { model: s.model } : {}),
+      ...(s.inferenceMode !== undefined ? { inferenceMode: s.inferenceMode } : {}),
       working: laneWorking(s),
     };
   }
