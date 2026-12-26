@@ -430,7 +430,14 @@ test("a move's start and end are said to the chat unasked, stamped as that move:
 }, 400_000);
 
 test("two chats in one folder reopen separately after one return conflicts and the other succeeds", async () => {
-  const local = new Local();
+  // Closing a bridge closes its acpmux socket. The daemon and its local harnesses outlive that connection.
+  class Daemon extends Local {
+    override close() {}
+    shutdown() {
+      super.close();
+    }
+  }
+  const local = new Daemon();
   const repo = makeRepo("shared-folder");
   const first = bridge(local, "shared-bridge");
   // Only the press asks the bridge. Read the outcome from this page's session_info_update.
@@ -474,7 +481,9 @@ test("two chats in one folder reopen separately after one return conflicts and t
     // Open both pages in reverse order from the same saved state. Only the session id distinguishes them.
     await Promise.all([b, a].map(({ page }) => second.cmux.request("session/load", { sessionId: page, cwd: repo, mcpServers: [] })));
     for (const [{ chat, chatId, page, thread, word }, place] of [[a, "cloud"], [b, "local"]] as const) {
-      expect(second.info(page).at(-1)).toMatchObject({ threadId: thread.id, machineId: thread.machineId, moved: { chatId, local: chat, place } });
+      const updates = second.info(page);
+      expect(updates.length).toBeGreaterThan(0);
+      for (const update of updates) expect(update).toMatchObject({ threadId: thread.id, machineId: thread.machineId, moved: { chatId, local: chat, place } });
       expect(second.text(page, "user_message_chunk")).toBe(word);
       expect(second.text(page)).toBe(`turn 1: ${word}`);
     }
@@ -482,11 +491,11 @@ test("two chats in one folder reopen separately after one return conflicts and t
     expect(await local.say(b.chat, "home")).toBe("turn 2: home");
     expect(await second.prompt(a.page, "away")).toBe("turn 2: away");
     expect(second.text(b.page)).toBe("turn 1: wren");
-    const prompts = (id: string) => app.control.events(id).flatMap(({ ev }) => ev.t === "user" ? [ev.text] : []);
+    const prompts = (id: string) => app.control.events(id).flatMap(({ ev }) => (ev.t === "user" ? [ev.text] : []));
     expect(prompts(a.thread.id)).toEqual(["heron", "away"]);
     expect(prompts(b.thread.id)).toEqual(["wren"]);
   } finally {
-    local.close();
+    local.shutdown();
   }
 }, 120_000);
 
