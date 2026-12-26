@@ -27,6 +27,7 @@ VM = "cmux-has-netem"
 USERNS = ("cmux-need-l", VM)
 # WORKFLOW#JOB: what it needs of a one-job VM. A job that only wants bubblewrap asks for cmux-need-l.
 DOCKER = "wrangler's container build runs Docker Buildx"
+STAGING = "holds the staging credential, so it runs where the staging deploy does; started by hand"
 FALLBACK = "the owned route while CI_OVERFLOW_LINUX is off"
 VM_JOBS = {
     "backend.yml#preview": DOCKER,
@@ -35,6 +36,8 @@ VM_JOBS = {
     "backend.yml#promote-production": DOCKER,
     "backend.yml#chief-off-production": DOCKER,
     "backend.yml#deploy-production": DOCKER,
+    "backend.yml#staging-address": STAGING,
+    "backend.yml#staging-address-check": STAGING,
     "billing.yml#billing": "its database runs in Docker",
     "cloud-journey-pr.yml#journey": "a journey on a clean machine of its own",
     "cloud-journey-pr.yml#seed": "a journey on a clean machine of its own",
