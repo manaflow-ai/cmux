@@ -52,6 +52,29 @@ def run_scratch(restore: str, fail: bool = False) -> subprocess.CompletedProcess
 
 
 class RelinkKeepsOutput(unittest.TestCase):
+    def test_log_watcher_releases_both_caller_pipes(self):
+        source = RELOAD.read_text()
+        watcher = source[source.index("exec 3>&1 4>&2"):source.index("reload_finalize() {")]
+        # Probe from the first sleep. An inherited writer delays EOF even after
+        # finalize kills the watcher shell. Avoid a wall-clock assertion.
+        script = r'''
+set -eu
+RELOAD_LOG=reload.log
+sleep() {
+  { echo leaked >&3; } 2>/dev/null || true
+  { echo leaked >&4; } 2>/dev/null || true
+  exit 0
+}
+''' + watcher + r'''
+wait "$RELOAD_LOG_WATCHER_PID"
+echo summary >&3
+echo diagnostic >&4
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(["bash", "-c", script], cwd=tmp, check=True,
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual((result.stdout, result.stderr), ("summary\n", "diagnostic\n"))
+
     def test_every_self_exec_hands_the_callers_streams_back(self):
         lines = RELOAD.read_text().splitlines()
         execs = [i for i, line in enumerate(lines) if re.match(r"\s*exec env ", line)
