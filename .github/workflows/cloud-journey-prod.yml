@@ -85,7 +85,7 @@ on:
         type: string
         default: "0"
       v2_wakes:
-        description: "Claude only: after the chat's reply its machine is woken by a Cloud v2 message, 8 times after a short pause and 5 after a long one (--v2-wakes 8,5). About 17 minutes more"
+        description: "Claude only: after the chat's reply its machine is woken by a Cloud v2 message, 8 times after a short pause and 5 after a long one (--v2-wakes 8,5). About 17 minutes more. With preclaim: the same on staging, instead of the login burst"
         type: boolean
         default: false
 
@@ -622,7 +622,7 @@ jobs:
   preclaim:
     if: github.repository_owner == 'manaflow-ai' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next') && inputs.preclaim
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.v2_wakes && 90 || 60 }}
     environment: cmux-next-vm-image-dev
     permissions:
       contents: read
@@ -681,6 +681,7 @@ jobs:
           bun-version: "1.4.4"
       - name: Mint the private HQ preclaim store token
         id: hq-preclaim-token
+        if: ${{ !inputs.v2_wakes }}
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -689,7 +690,36 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: cmuxterm-hq
           permission-issues: write
+      # The production journey's wakes (v2_wakes) on staging, with this job's own test account: what a deploy did to a wake
+      # is seen here first.
+      - name: Staging wakes by a Cloud v2 message
+        if: ${{ inputs.v2_wakes }}
+        timeout-minutes: 40
+        env:
+          CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_TUI: ${{ steps.build-cmux-tui.outputs.path }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/cloud-preclaim"
+          bun scripts/cmux-next/cloud-journey.ts --backend staging --model stub --cmux "$CMUX_TUI" --preclaim-login "$CMUX_TUI" --spare-wait 180 \
+            --home-chat reserved --skip sync,pause,cold --v2-wakes "8,5" --out "$out"
+          code=$?
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          exit "$code"
+      - name: Delete the wakes' machines
+        if: ${{ always() && inputs.v2_wakes }}
+        timeout-minutes: 5
+        env:
+          CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+        run: |
+          set -uo pipefail
+          tag="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["meta"]["tag"])' "$RUNNER_TEMP/cloud-preclaim/journey.json" 2>/dev/null || true)"
+          if [ -z "$tag" ]; then echo "no journey tag: the run made no machine"; exit 0; fi
+          bun scripts/cmux-next/cloud-journey.ts --backend staging --model stub --cleanup-tag "$tag"
       - name: Staging preclaim login burst
+        if: ${{ !inputs.v2_wakes }}
         env:
           CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
