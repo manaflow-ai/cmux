@@ -49,7 +49,7 @@ fn a_copy_to_another_machine_is_refused_by_policy() {
     // A route with nothing behind it: without the lock the copy fails to connect.
     let copy = |managed: Option<&std::path::Path>| {
         let mut command = command(&dir, managed);
-        command.args(["cp", "ws://127.0.0.1:1"]).arg(&source).arg(":/tmp/a.txt");
+        command.args(["remote", "cp", "ws://127.0.0.1:1"]).arg(&source).arg("remote:/tmp/a.txt");
         said(&command.output().unwrap())
     };
     let refused = copy(Some(&managed));

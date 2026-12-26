@@ -1,6 +1,5 @@
-@testable import CmuxNextApp
 import CmuxNextBrowser
-import CmuxNextBrowserCore
+@testable import CmuxNextBrowserTabs
 import CmuxNextSettings
 import Foundation
 import Testing

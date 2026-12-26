@@ -1,13 +1,15 @@
 import Foundation
 
-/// C entry for a main-frame navigation about to start, a redirect included (main thread, CEF's UI
-/// thread). Returns 1 when the organization blocks the page.
-let cefPageBlockedCallback: CEFShimLibrary.PageBlockedFn = { context, browser, url in
-    // Off the main thread nothing can be read: refused, since a lock may hold.
-    guard let context, let url, Thread.isMainThread else { return 1 }
-    let address = UInt(bitPattern: context), text = String(cString: url)
-    return MainActor.assumeIsolated { // main-proof: guarded by Thread.isMainThread in the guard above
-        CEFRuntime.from(address)?.blocksPage(text, browser: browser) == false ? 0 : 1
+/// The shim's question before each main-frame navigation, a redirect included.
+enum CEFPageBlockedEntry {
+    /// C entry (main thread, CEF's UI thread). Returns 1 when the organization blocks the page.
+    static let callback: CEFShimLibrary.PageBlockedFn = { context, browser, url in
+        // Off the main thread nothing can be read: refused, since a lock may hold.
+        guard let context, let url, Thread.isMainThread else { return 1 }
+        let address = UInt(bitPattern: context), text = String(cString: url)
+        return MainActor.assumeIsolated { // main-proof: guarded by Thread.isMainThread in the guard above
+            CEFRuntime.from(address)?.blocksPage(text, browser: browser) == false ? 0 : 1
+        }
     }
 }
 
@@ -20,9 +22,8 @@ extension CEFRuntime {
         // An address Foundation cannot read cannot be matched with a rule either.
         let url = URL(string: address)
         guard url.map(origins.blocks) ?? true else { return false }
-        DispatchQueue.main.async { [weak self] in // main-proof: a DispatchQueue.main block runs on the main thread
-            MainActor.assumeIsolated { self?.tabsByBrowser[browser]?.showBlockedByOrganization(url) }
-        }
+        // task-owner: one main-actor turn, nothing awaited.
+        Task { [weak self] in self?.tabsByBrowser[browser]?.showBlockedByOrganization(url) }
         return true
     }
 

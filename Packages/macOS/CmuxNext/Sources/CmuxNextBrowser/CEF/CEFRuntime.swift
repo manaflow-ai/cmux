@@ -751,7 +751,7 @@ final class CEFRuntime {
         // Chromium never opens a window (fork API 8) nor focuses a page of its own.
         shim.setWindowRequestHandler(cefWindowRequestCallback)
         shim.setFocusRequestHandler(cefFocusRequestCallback)
-        shim.setPageBlockedHandler(cefPageBlockedCallback)
+        shim.setPageBlockedHandler(CEFPageBlockedEntry.callback)
         shim.setCertificateBypassRefused(stores.managedLocks.refusesCertificateBypass ? 1 : 0)
         let ok = switchStorage.withUnsafeBufferPointer { buffer in  // never empty (ends with nil); no base: 0, a failed init
             buffer.baseAddress?.withMemoryRebound(to: UnsafePointer<CChar>?.self, capacity: buffer.count) { list in

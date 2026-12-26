@@ -188,11 +188,10 @@ fn terminal_paste_invalid_later_file_does_not_paste_an_earlier_file() {
 #[test]
 fn terminal_paste_is_refused_while_an_administrator_turns_file_transfer_off() {
     let server = HeadlessServer::start("terminal-paste-managed");
-    assert_success(&json_cli(&server, &["workspace", "create", "--name", "paste-managed"]));
-    let terminals = json_output(&json_cli(&server, &["terminal", "list"]));
+    let (terminal, _) = remote_reader(&server, 1);
     let managed = managed_locks::forced(&server.dir, &["DisableFileTransfer"]);
     let output = paste_helper_with(
-        json!({"socket_path": server.socket, "terminal_id": terminals[0]["id"],
+        json!({"socket_path": server.socket, "terminal_id": terminal,
             "image": {"mime": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(IMAGE)}}),
         &[("CMUX_NEXT_MANAGED_PREFS_FILE", managed.to_str().unwrap())],
     );

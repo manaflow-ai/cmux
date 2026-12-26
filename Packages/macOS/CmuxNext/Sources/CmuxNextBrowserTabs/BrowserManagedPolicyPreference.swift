@@ -1,6 +1,6 @@
-import CmuxNextBrowser
+public import CmuxNextBrowser
 import CmuxNextCompat
-import CmuxNextSettings
+public import CmuxNextSettings
 import Observation
 
 /// The organization's browser policies reach both engines
@@ -11,8 +11,8 @@ import Observation
 /// kept from classic cmux (`BrowserOriginPolicy`, `DisableTLSTrustBypass`)
 /// hold in both engines.
 @MainActor
-enum BrowserManagedPolicyPreference {
-    static func follow(_ settings: SettingsController, webKit: WebKitEngine, cef: CEFEngine) {
+public enum BrowserManagedPolicyPreference {
+    public static func follow(_ settings: SettingsController, webKit: WebKitEngine, cef: CEFEngine) {
         cef.chromePolicyID = {
             ChromePolicyDocument.nativePolicyDomain(cmuxBrowser: CFChromePolicyReader(domain: ChromePolicyDocument.cmuxDomain).read())
         }
