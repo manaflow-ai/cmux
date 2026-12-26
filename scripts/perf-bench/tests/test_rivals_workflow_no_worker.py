@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""rivals-nightly.yml's "Run rivals.sh on the bench Mac" step when the cmux-ci controller refuses the step because no
-registered worker carries its labels: the step itself fails and names the refusal in an error annotation, so the red
-reads as an infrastructure failure, not one against the commit under test, instead of passing quietly and leaving
-"Render the page" red with "returned no results.json".
+"""rivals-nightly.yml: when it starts, and its "Run rivals.sh on the bench Mac" step when the cmux-ci controller refuses
+the step because no live worker carries its labels. The refusal is named in a warning and the run ends with no verdict:
+`refused=true` skips the page and the upload, so nothing is recorded as measured.
 Run: python3 -I scripts/perf-bench/tests/test_rivals_workflow_no_worker.py"""
 import os, re, stat, subprocess, tempfile, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "rivals-nightly.yml")
-REFUSAL = "cmux-ci: 422 no registered worker can run this job (labels bench, measure)"
+REFUSALS = ("cmux-ci: controller HTTP 422: no registered worker can run this job (labels bench, measure), so it would never run",
+            "cmux-ci: controller unavailable, no verdict (infra): 16 tries over 592 s, last: HTTPError: HTTP Error 503: "
+            "Service Unavailable (no live runner can take this step (labels bench, measure): 1 carrier(s) gone)")
 
 
 def run_step_script() -> str:
@@ -89,16 +90,35 @@ class NoWorker(unittest.TestCase):
             self.assertIn(flag, args)
             self.assertEqual(args[args.index(flag) + 1], value)
 
-    def test_a_no_worker_refusal_fails_the_step_with_an_infra_annotation(self):
-        p = self.run_with_client(f'echo "{REFUSAL}" >&2; exit 1\n')
-        self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertRegex(p.stdout, re.compile(r"^::error::cmux-ci infra error: no registered worker can run this job "
-                                              r"\(labels bench, measure\)", re.M))
+    def test_a_no_worker_refusal_ends_with_no_verdict_and_says_so(self):
+        for refusal in REFUSALS:
+            with self.subTest(refusal=refusal[:40]):
+                p = self.run_with_client(f'echo "{refusal}" >&2; exit 69\n')
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertRegex(p.stdout, re.compile(r"^::warning::rivals not measured: no (registered worker can run "
+                                                      r"this job|live runner can take this step) \(labels bench, measure\)", re.M))
+                self.assertIn("refused=true", p.outputs)
+                self.assertIn("Not measured, no verdict", p.outputs)
+                self.assertEqual(p.puts, "", "a refused start must leave the pending file alone")
+
+    def test_a_refused_start_reaches_neither_the_page_nor_the_upload(self):
+        text = open(WORKFLOW, encoding="utf-8").read()
+        for name in ("Render the page", "Upload to R2"):
+            condition = text.split(f"- name: {name}\n", 1)[1].split("\n", 1)[0]
+            self.assertIn("steps.run.outputs.refused != 'true'", condition, name)
 
     def test_any_other_client_failure_keeps_the_old_path(self):
         p = self.run_with_client('echo "boom" >&2; exit 1\n')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertNotIn("infra error", p.stdout)
+        self.assertNotIn("refused=true", p.outputs)
+
+
+class Trigger(unittest.TestCase):
+    def test_only_a_push_to_its_own_file_starts_it(self):
+        text = open(WORKFLOW, encoding="utf-8").read()
+        on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"^  ([a-z_]+):", on, re.M), ["push", "workflow_dispatch"])
+        self.assertIn("    paths: [.github/workflows/rivals-nightly.yml]\n", on)
 
 
 if __name__ == "__main__":
