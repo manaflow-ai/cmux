@@ -213,6 +213,9 @@ PLATFORM_MSGS = frozenset({
     "cloud.machine.turn_sleep_guard",
     "cloud.machine.turn_wake_gave_up",
     "cloud.machine.verify_failed",
+    # A read of a machine in an unsettled state that answered and settled nothing (cmux-platform CloudCore.ts
+    # noteUnsettled), about one line an hour: the record's status and the VM's own (`vm`, one of VM_STATES or none).
+    "cloud.machine.verify_unsettled",
     "cloud.machine.woken_behind_ledger",
     "cloud.machine.woken_watch_failed",
     "cloud.machine_request",
@@ -710,6 +713,23 @@ PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_ru
                 "marked")
 # How a pause's signal to the machine's agent went (cmux-platform PauseWatchdogHold.ts agentSignalCommand), on every
 # cloud.pause.watchdog_hold line whose guest said it. Any other word reads `unknown`.
+# cloud.transitional.overdue (cmux-platform Transitional.ts TRANSITIONAL_STATES): the line names how many of the team's
+# machines are past their deadline per state. The reader kept only `total`, so a day of such lines could not say whether
+# a person's machine would not start or one they had deleted was not gone yet. Kept as fixed words: the states, joined
+# in this order, and how long the oldest is past its deadline, as a step.
+OVERDUE_STATES = ("provisioning", "starting", "pausing", "deleting", "failed_counted", "paused_counted")
+OVERDUE_STEPS = ((3600_000, "under_1h"), (6 * 3600_000, "1h_to_6h"), (24 * 3600_000, "6h_to_24h"))
+
+
+def overdue_words(j):
+    """{"states": "a+b", "oldest": step} of one cloud.transitional.overdue line; a part it does not say is left out."""
+    states = [s for s in OVERDUE_STATES if isinstance(j.get(s), int) and not isinstance(j.get(s), bool) and j[s] > 0]
+    ms = j.get("oldest_ms")
+    known = isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms >= 0
+    return {**({"states": "+".join(states)} if states else {}),
+            **({"oldest": next((w for bound, w in OVERDUE_STEPS if ms < bound), "over_24h")} if known else {})}
+
+
 AGENT_SIGNALS = frozenset({"ok", "no_unit", "not_running", "denied", "no_bus", "other", "none"})
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
@@ -1989,6 +2009,12 @@ def public_log(j):
         probe = bind_probe(j["bind_probe"])
         if probe is not None:
             out["bind_probe"] = probe
+    if msg == "cloud.transitional.overdue":
+        out.update(overdue_words(j))
+    if msg == "cloud.machine.verify_unsettled":
+        vm = j.get("vm")
+        out["vm_state"] = vm if isinstance(vm, str) and vm in (*VM_STATES, "none") else "other"
+        out["status"] = j["status"] if j.get("status") in ("running", "paused", "starting", "pausing") else "other"
     if msg == "cloud.pause.watchdog_hold" and isinstance(j.get("guest"), dict) and "agent_signal" in j["guest"]:
         said = j["guest"]["agent_signal"]
         out["agent_signal"] = said if isinstance(said, str) and said in AGENT_SIGNALS else "unknown"

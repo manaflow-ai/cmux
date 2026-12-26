@@ -217,6 +217,32 @@ class GuardTests(unittest.TestCase):
                          [{"log": {"key_refused": True, "msg": msg, "why": "expired"}, "machines": 2}])
         self.assertNotRegex(json.dumps([head, rows]), r"vm_|aaaa|\"machine\"")
 
+    def test_an_overdue_machine_says_which_state_it_is_in_and_for_how_long(self):
+        msg, hour = "cloud.transitional.overdue", 3600_000
+        lines = [{"paused_counted": 1, "oldest_ms": 5 * hour}, {"paused_counted": 1, "oldest_ms": 6 * hour - 1},
+                 {"failed_counted": 2, "starting": 1, "oldest_ms": 30 * hour}, {"deleting": 1, "oldest_ms": 0},
+                 {"paused_counted": "Jane", "oldest_ms": "x"}, {"Jane's machine": 1, "oldest_ms": True}]
+        events = [event({"msg": msg, "team": TEAM, "total": 1, **row}) for row in lines]
+        for i, e in enumerate(events):
+            e["$metadata"]["id"] = f"o{i}"
+        _, rows = logs.count_totals({msg: (events, 1, 0)}, 1)
+        self.assertEqual({(r.get("states"), r.get("oldest")): r["n"] for r in rows}, {
+            ("paused_counted", "1h_to_6h"): 2, ("starting+failed_counted", "over_24h"): 1, ("deleting", "under_1h"): 1,
+            (None, None): 2})
+        self.assertNotRegex(json.dumps(rows), r"team_|Jane|oldest_ms")
+
+    def test_a_read_that_settled_nothing_says_what_the_vm_read(self):
+        msg = "cloud.machine.verify_unsettled"
+        events = [event({"msg": msg, "team": TEAM, "machine": VM, "status": "paused", "vm": vm, "attempts": 1})
+                  for vm in ("pausing", "pausing", "none", "Jane's", None)]
+        for i, e in enumerate(events):
+            e["$metadata"]["id"] = f"u{i}"
+        self.assertTrue(logs.count_needle_ok(msg))
+        _, rows = logs.count_totals({msg: (events, 1, 0)}, 1)
+        self.assertEqual({(r["status"], r["vm_state"]): r["n"] for r in rows},
+                         {("paused", "pausing"): 2, ("paused", "none"): 1, ("paused", "other"): 2})
+        self.assertNotRegex(json.dumps(rows), r"vm_0|team_|Jane")
+
     def test_a_pause_counts_how_its_signal_to_the_agent_went(self):
         hold, failed = "cloud.pause.watchdog_hold", "cloud.pause.agent_signal"
         said = ["ok", "ok", "no_unit", "denied", "Jane's words", ["ok"]]
