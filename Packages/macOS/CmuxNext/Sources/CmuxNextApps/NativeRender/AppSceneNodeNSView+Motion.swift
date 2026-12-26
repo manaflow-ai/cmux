@@ -133,16 +133,17 @@ extension AppSceneNodeNSView {
     private func configureBlur() {
         guard let layer else { return }
         let radius = Float(node.blurRadius)
-        let current = contentFilters.lazy.compactMap { $0 as? CIGaussianBlur }.first
+        // By name and key: the system's class does not declare the `CIGaussianBlur` protocol, so a cast to it fails.
+        let current = contentFilters.first { $0.name == "blur" }.map { (CheckedKVC.get("radius", of: $0) as? NSNumber)?.floatValue ?? 0 }
         guard radius > 0 || current != nil else { return }
-        if let current, current.radius == radius {
+        if current == radius {
             if changeMotion == nil { layer.removeAnimation(forKey: "scene.blur") }
             return
         }
         blurGeneration &+= 1
         let gen = blurGeneration
         let preCommit = layer.presentation() == nil ? ((layer.animation(forKey: "scene.blur") as? CABasicAnimation)?.fromValue as? NSNumber)?.floatValue : nil
-        let shownRadius = preCommit ?? (Motion.presentationValue(layer, "filters.blur.inputRadius") as? NSNumber)?.floatValue ?? current?.radius ?? 0
+        let shownRadius = preCommit ?? (Motion.presentationValue(layer, "filters.blur.inputRadius") as? NSNumber)?.floatValue ?? current ?? 0
         let animation = changeMotion.flatMap { motion in
             Motion.canAnimate(in: self) ? Motion.appScenes.sceneAnimation(motion, "filters.blur.inputRadius",
                                                                            from: NSNumber(value: shownRadius), to: NSNumber(value: radius), in: window) : nil
