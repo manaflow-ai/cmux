@@ -17,6 +17,7 @@ struct TmuxWorkspacePaneOverlayView: View {
         overlayContent(attentionColor: attentionColor)
             .allowsHitTesting(false)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
     }
 
     @ViewBuilder

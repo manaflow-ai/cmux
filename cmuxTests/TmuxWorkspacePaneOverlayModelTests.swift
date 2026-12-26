@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import SwiftUI
 import Bonsplit
 import CmuxNotifications
 import Testing
@@ -201,5 +202,61 @@ struct TmuxWorkspacePaneOverlayModelTests {
         #expect(model.activePaneBorderRect == nil)
         #expect(model.activePaneBorderColorHex == nil)
         #expect(model.workspaceAttentionColor == WorkspaceAttentionColor(configuredHex: nil))
+    }
+
+    @Test @MainActor
+    func overlayHostIgnoresWindowTitlebarSafeAreaInFullSizeContentWindow() throws {
+        _ = NSApplication.shared
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.toolbar = nil // Minimal mode removes the toolbar, but the titled window still has a top safe-area inset.
+        let mainHost = MainWindowHostingView(rootView: Color.clear)
+        window.contentView = mainHost
+        window.orderBack(nil)
+        defer {
+            window.contentView = nil
+            window.orderOut(nil)
+        }
+
+        // Baseline: verify an ordinary NSHostingView in this same window inherits a non-zero top safe area.
+        let themeFrame = try #require(mainHost.superview)
+        let probeHost = NSHostingView(rootView: Color.clear)
+        probeHost.translatesAutoresizingMaskIntoConstraints = false
+        themeFrame.addSubview(probeHost, positioned: .above, relativeTo: mainHost)
+        NSLayoutConstraint.activate([
+            probeHost.topAnchor.constraint(equalTo: mainHost.topAnchor),
+            probeHost.bottomAnchor.constraint(equalTo: mainHost.bottomAnchor),
+            probeHost.leadingAnchor.constraint(equalTo: mainHost.leadingAnchor),
+            probeHost.trailingAnchor.constraint(equalTo: mainHost.trailingAnchor),
+        ])
+        defer { probeHost.removeFromSuperview() }
+        window.layoutIfNeeded()
+        #expect(probeHost.safeAreaInsets.top > 0)
+
+        let controller = try #require(WindowTmuxWorkspacePaneOverlayController.controller(for: window, createIfNeeded: true))
+        controller.update(state: TmuxWorkspacePaneOverlayRenderState(
+            workspaceId: UUID(),
+            unreadRects: [],
+            flashRect: nil,
+            activePaneBorderRect: CGRect(x: 450, y: 28, width: 450, height: 572),
+            activePaneBorderColorHex: "#F3005F",
+            flashToken: 0,
+            flashReason: nil
+        ))
+        window.layoutIfNeeded()
+
+        let overlayContainer = try #require(themeFrame.subviews.first {
+            $0.identifier == NSUserInterfaceItemIdentifier("cmux.tmuxWorkspacePane.overlay.container")
+        })
+        let overlayHost = try #require(overlayContainer.subviews.first)
+        #expect(overlayHost.safeAreaInsets.top == 0)
+        #expect(overlayHost.safeAreaRect == overlayHost.bounds)
     }
 }

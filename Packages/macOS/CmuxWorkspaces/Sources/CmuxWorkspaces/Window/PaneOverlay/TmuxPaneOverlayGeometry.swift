@@ -41,9 +41,9 @@ public struct TmuxPaneOverlayGeometry: Sendable, Equatable {
     /// - Parameters:
     ///   - layoutSnapshot: the Bonsplit layout snapshot, if any.
     ///   - paneId: the pane to resolve, if any.
-    ///   - includeContainerOffset: when `true` only the container y-offset is
-    ///     removed (window-content space); when `false` both axes are offset by the
-    ///     container origin (workspace-local space).
+    ///   - includeContainerOffset: when `true` the pane frame's window-content
+    ///     origin (`x` and `y`) is preserved; when `false` both axes are offset
+    ///     by the container origin (workspace-local space).
     /// - Returns: the trimmed pane content rect, or `nil` when the snapshot or pane
     ///   is missing.
     private func paneRect(
@@ -62,10 +62,7 @@ public struct TmuxPaneOverlayGeometry: Sendable, Equatable {
 
         let rect: CGRect
         if includeContainerOffset {
-            rect = paneRect.offsetBy(
-                dx: 0,
-                dy: -CGFloat(layoutSnapshot.containerFrame.y)
-            )
+            rect = paneRect
         } else {
             rect = paneRect.offsetBy(
                 dx: -CGFloat(layoutSnapshot.containerFrame.x),
@@ -92,9 +89,9 @@ public struct TmuxPaneOverlayGeometry: Sendable, Equatable {
         )
     }
 
-    /// Resolves a pane's overlay rect in window-content coordinates (only the
-    /// container y-offset is removed; the x-offset is preserved so the rect aligns
-    /// with the window's content view).
+    /// Resolves a pane's overlay rect in window-content coordinates (both the
+    /// container x- and y-offsets are preserved so the rect aligns with the
+    /// full-window content view and overlay host).
     /// - Parameters:
     ///   - layoutSnapshot: the Bonsplit layout snapshot, if any.
     ///   - paneId: the pane to resolve, if any.
@@ -115,7 +112,7 @@ public struct TmuxPaneOverlayGeometry: Sendable, Equatable {
     public func zoomedWindowOverlayRect(layoutSnapshot: LayoutSnapshot?) -> CGRect? {
         guard let frame = layoutSnapshot?.containerFrame.cgRect,
               frame.width > 1, frame.height > 1 else { return nil }
-        return contentRect(CGRect(x: frame.minX, y: 0, width: frame.width, height: frame.height))
+        return contentRect(frame)
     }
 
     /// Chooses the visible container during zoom, or a hosted view that fits
