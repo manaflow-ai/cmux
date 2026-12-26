@@ -285,6 +285,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.v2.idle_pause",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
+    # A machine started ahead of time that never connected, and who waited for it (cloud-ts control.ts spareLink).
+    "cloud.v2.spare_silent",
     "cloud.v2.woken_not_told",
     "cloud.v2.woken_unknown",
     "cloud.verify.slow",
@@ -1798,6 +1800,15 @@ def create_refused(j):
     return out
 
 
+def spare_silent(j):
+    """cloud.v2.spare_silent's typed projection: who waited (a new chat or a move), and how long in whole seconds."""
+    out = {"msg": "cloud.v2.spare_silent", "for": j["for"] if j.get("for") in ("chat", "move") else "other"}
+    ms = j.get("waited_ms")
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool) and 0 <= ms < 600_000:
+        out["waited_s"] = round(ms / 1000)
+    return out
+
+
 # cloud.create.conflict's `left`: a machine row's status, "deleted" (its tombstone) or "none".
 CONFLICT_LEFT = ("provisioning", "starting", "running", "pausing", "paused", "deleting", "failed", "deleted", "none")
 
@@ -1872,6 +1883,8 @@ def public_log(j):
         return http_request(j), None
     if msg == "cloud.v2.create_refused":
         return create_refused(j), None
+    if msg == "cloud.v2.spare_silent":
+        return spare_silent(j), None
     if msg == "cloud.edge_signin.refused":
         return edge_signin_refused(j), None
     if msg == "cloud.create.conflict":
