@@ -50,5 +50,22 @@ class MainTwinPassesPqSigningKey(unittest.TestCase):
         self.assertEqual(missing, [], "pass CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}")
 
 
+class RolloutStepBySchedule(unittest.TestCase):
+    def test_the_schedule_steps_only_when_a_variable_asks_for_it(self):
+        """Schedules run this copy, so the condition has to be here as well as in feat-cmux-next's."""
+        with open(os.path.join(WORKFLOWS, "cloud-machine-rollout-step.yml"), encoding="utf-8") as f:
+            condition = yaml.load(f, Loader=yaml.BaseLoader)["jobs"]["step"]["if"]
+
+        def runs(event, **variables):
+            text = re.sub(r"vars\.(\w+)", lambda m: repr(variables.get(m[1], "")), condition)
+            text = text.replace("github.event_name", repr(event)).replace("github.repository", "'manaflow-ai/cmux'")
+            return eval(text.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
+
+        self.assertTrue(runs("workflow_dispatch", CLOUD_MACHINE_FIRST_PCT="0"))
+        self.assertFalse(runs("schedule", CLOUD_MACHINE_FIRST_PCT="0"))
+        self.assertTrue(runs("schedule", CLOUD_MACHINE_FIRST_PCT="0", CLOUD_MACHINE_ROLLOUT_STEP_BY_ITSELF="true"))
+        self.assertFalse(runs("workflow_dispatch"))
+
+
 if __name__ == "__main__":
     unittest.main()
