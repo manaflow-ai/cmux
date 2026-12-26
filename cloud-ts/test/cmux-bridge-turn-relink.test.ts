@@ -146,6 +146,19 @@ test("the chat is loaded again while its turn runs: its prompt comes only as his
   expect(said.endsWith(`${words}three`)).toBe(true);
 }, 60_000);
 
+test("the chat is loaded again after its turn ended unseen: the turn's end comes only as history", async () => {
+  const c = await chat();
+  deaf = true;
+  const second = c.send("two");
+  await until("the second turn's end", () => c.count("turn_end") === 2);
+  const loaded = within("the load", peer.request("session/load", { sessionId: c.sessionId, cwd: "/tmp", mcpServers: [] }));
+  await Bun.sleep(100);
+  cut();
+  await loaded;
+  expect((await second).stopReason).toBe("end_turn");
+  expect(said.endsWith("two")).toBe(true);
+}, 60_000);
+
 test("a new chat is loaded again while its first turn runs", async () => {
   const { sessionId } = await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
   const first = peer.request<Answer>("session/prompt", { sessionId, prompt: [{ type: "text", text: `Reply with exactly: ${words}` }] });
