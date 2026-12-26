@@ -422,8 +422,12 @@ PY2
       # such a kill leaves the directory as it was and only the staging directory behind.
       local staging stale
       mkdir -p "$(dirname "$dir")"
-      # An earlier killed restore's staging directory: a persistent runner workspace would keep it for good.
-      for stale in "${dir%/}".r2-restoring.*; do [[ -d "$stale" ]] && rm -rf "$stale"; done
+      # An earlier killed restore's staging directory: a persistent runner workspace would keep it for good. Only one
+      # over an hour old: a younger one may be another step's, unpacking right now (base linux job 160359119949,
+      # 2026-12-26 00:20Z: two steps deleted each other's and both ended in "could not unpack").
+      for stale in "${dir%/}".r2-restoring.*; do
+        [[ -d "$stale" && -n "$(find "$stale" -maxdepth 0 -mmin +60)" ]] && rm -rf "$stale"
+      done
       staging="$(mktemp -d "${dir%/}.r2-restoring.XXXXXX")"
       if unpack "$extension" "$work/archive" "$staging"; then
         if ! step_alive; then

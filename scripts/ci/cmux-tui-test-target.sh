@@ -58,6 +58,8 @@ max_gib="${CMUX_TUI_TEST_TARGET_MAX_GIB:-28}"
 build_floor_gib="${CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB:-25}"
 hard_floor_gib="${CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB:-12}"
 export CI_CACHE_R2_PUBLIC_URL="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
+lock_wait_s="${CMUX_TUI_TEST_TARGET_LOCK_WAIT_S:-600}"  # a restore ends within 430 s
+locked="" cut_mark="" own_tmp=""
 say() { echo "cmux-tui test target: $*"; }
 # A counted, greppable line (`cmux-gh log search OWNER/REPO 'cmux-tui-test-target-metric'`), also in the job summary, so a
 # partial save or a restore without the source manifest shows as a count instead of passing as a hit. kind: warn|info.
@@ -171,14 +173,49 @@ floor() {
   say "now ${free} GiB free here, ${tmp_free} GiB in $tmp"
 }
 
+# The seconds until ci_steps.py kills this step (CI_STEP_DEADLINE), never under 0; empty outside such a step.
+step_left_s() {
+  [[ "${CI_STEP_DEADLINE:-}" =~ ^[0-9]+$ ]] || return 0
+  local left=$((CI_STEP_DEADLINE - $(date +%s)))
+  echo $((left > 0 ? left : 0))
+}
+
+workspace_build() { compgen -G "$target/debug/.fingerprint/acpmux-*" >/dev/null; }
+
+# One restore at a time. Ten steps of ci/steps.d restore this target and a base linux leg runs several of them at once.
+# Each downloaded and unpacked the same 27 GiB, and r2-cache.sh deletes older staging directories first, so they
+# deleted each other's: "tar: Cannot open: No such file". Over 400 legs (2026-12-24 to 26) 27 lost an unpack that way,
+# 31 cut one at 420 s, and 88 downloads bought nothing. A later step now waits and finds the build in place.
 restore() {
+  if ! command -v flock >/dev/null 2>&1; then  # a Mac runner: as before
+    restore_target
+    return 0
+  fi
+  local lock
+  lock="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cmux-tui-target-$(printf '%s' "$target" | cksum | cut -d ' ' -f 1).lock"
+  exec 9>>"$lock"
+  # Half of the step's time at most: the other half is for its own build, else a cold build becomes a killed step.
+  local wait_s="$lock_wait_s" left
+  left="$(step_left_s)"
+  [[ -z "$left" ]] || ((wait_s <= left / 2)) || wait_s=$((left / 2))
+  if ! flock -w "$wait_s" 9; then
+    say "another step still restores after $wait_s s; nothing restored"
+    exec 9>&-
+    return 0
+  fi
+  locked=1 cut_mark="$lock.cut"
+  restore_target
+  exec 9>&-
+}
+
+restore_target() {
   # A target holding a workspace build (a reused self-hosted workspace) is kept. One holding third-party output only
   # is a Swatinem/rust-cache restore (pr-pipeline.yml's web-browser job, this job's push side): rust-cache drops the
   # workspace's crates before saving, so keeping it skipped the R2 target and rebuilt all 91 of them (5m19s, job
   # 140315082442, 2026-11-27). Set it aside, take the R2 target, and put it back only on a miss.
   local aside=""
   if [[ -d "$target/debug" ]]; then
-    if compgen -G "$target/debug/.fingerprint/acpmux-*" >/dev/null; then
+    if workspace_build; then
       say "cmux-tui/target already holds a workspace build; kept, nothing restored"
       return 0
     fi
@@ -199,6 +236,12 @@ restore() {
   fi
 }
 
+# The download, and what was unpacked beside the target. Only under the lock: without it that may be another step's.
+drop_partial() {
+  [[ -z "$own_tmp" ]] || rm -rf -- "$own_tmp"
+  [[ -z "$locked" ]] || rm -rf -- "$target".r2-restoring.*
+}
+
 # Returns 0 when the bucket's target landed in cmux-tui/target, 1 otherwise (cmux-tui/target then holds nothing).
 restore_r2() {
   mkdir -p "$target"
@@ -210,12 +253,37 @@ restore_r2() {
     say "miss (${free} GiB free here, ${tmp_free} GiB in $tmp; under $min_free_gib); cold build"
     return 1
   fi
-  local started=$SECONDS status=0
-  # r2-cache.sh treats every error as a miss; the bound is ours, and a cut unpack leaves nothing behind.
-  TMPDIR="$tmp" bash "$repo/scripts/ci/timeout.sh" 420 bash "$repo/scripts/ci/r2-cache.sh" restore "$target" "$key" "$prefix" || status=$?
+  # A restore this job already cut would be cut again: 7 more minutes for each later step.
+  local job="${GITHUB_RUN_ID:-}.${GITHUB_RUN_ATTEMPT:-}.${GITHUB_JOB:-}"
+  if [[ -n "$cut_mark" && "$(cat "$cut_mark" 2>/dev/null)" == "$job" ]]; then
+    say "an earlier restore of this job was cut; cold build"
+    return 1
+  fi
+  # ci_steps.py ends a step with SIGKILL, which no cleanup here survives. Steps of 180 to 300 s restore too, so the
+  # restore ends 20 s before the step does.
+  local started=$SECONDS status=0 bound_s=420 left
+  left="$(step_left_s)"
+  [[ -z "$left" ]] || ((bound_s <= left - 20)) || bound_s=$((left - 20))
+  if ((bound_s < 30)); then
+    say "the step ends in $left s; nothing restored"
+    return 1
+  fi
+  # r2-cache.sh treats every error as a miss; the bound is ours. It downloads into a directory of its own and unpacks
+  # beside the target; both go in every case. Until 2026-12-26 a cut one left them: a leg held two unpacked halves
+  # (39 GiB) and two archives (13 GiB) to its end.
+  own_tmp="$(mktemp -d "$tmp/cmux-tui-target.XXXXXX")"
+  trap drop_partial EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  TMPDIR="$own_tmp" bash "$repo/scripts/ci/timeout.sh" "$bound_s" \
+    bash "$repo/scripts/ci/r2-cache.sh" restore "$target" "$key" "$prefix" 9>&- || status=$?
+  drop_partial
+  trap - EXIT TERM INT
   if ((status != 0)); then
-    say "restore ended with status $status after $((SECONDS - started)) s; removing what it unpacked, cold build"
-    rm -rf -- "$target"
+    say "restore ended with status $status after $((SECONDS - started)) s; removed what it unpacked, cold build"
+    # Only a cut at the full bound says the next one is cut too; a short step's own end says nothing about a longer one.
+    [[ -z "$cut_mark" ]] || ((bound_s < 420)) || printf '%s\n' "$job" >"$cut_mark"
+    workspace_build || rm -rf -- "$target"
     return 1
   fi
   if [[ ! -d "$target/debug" ]]; then

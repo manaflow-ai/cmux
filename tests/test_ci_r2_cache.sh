@@ -582,6 +582,16 @@ for ext in tar.gz tar.zst; do
 done
 echo "PASS: a restore's leftover staging directory is neither saved nor restored"
 
+# A restore deletes a dead staging directory beside its target, never one another step may be unpacking into.
+mkdir -p "$WORK/beside.r2-restoring.live1/debug" "$WORK/beside.r2-restoring.dead1"
+touch -t 202001010000 "$WORK/beside.r2-restoring.dead1"
+output_of restore "$WORK/beside" leftover-new >/dev/null
+[[ "$(cat "$WORK/beside/cache/crate")" == keep ]] || fail "the restore beside another one must land"
+[[ -d "$WORK/beside.r2-restoring.live1/debug" ]] || fail "a restore must leave a staging directory in use alone"
+[[ ! -e "$WORK/beside.r2-restoring.dead1" ]] || fail "a restore must delete a dead staging directory"
+rm -rf "$WORK/beside.r2-restoring.live1"
+echo "PASS: a restore leaves another step's unpack alone and deletes a dead one"
+
 bg_fail=0
 for spec in \
   "stall-retry:$BG_STALL_RETRY:$WORK/bg-stall-retry.stdout" \

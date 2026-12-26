@@ -108,4 +108,61 @@ for override_name in CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR; do
   [[ "$(cat "$CALLS")" == "$(printf 'prewarm\nmanifest\nsave')" ]]
   unset "$override_name"
 done
+
+# Restore. The stub does what r2-cache.sh does: an archive in TMPDIR, an unpack beside the target, then a rename.
+mkdir -p "$TMP/rt" "$TMP/dl"; export BOUNDS="$TMP/bounds"
+cat > "$repo/scripts/ci/timeout.sh" <<'SH'
+#!/bin/bash
+while [[ "$1" == --* ]]; do shift; done
+echo "bound $1" >> "$BOUNDS"
+shift; exec "$@"
+SH
+cat > "$repo/scripts/ci/r2-cache.sh" <<'SH'
+#!/bin/bash
+dir="$2"; echo restore >> "$CALLS"
+echo archive > "$TMPDIR/archive"
+rm -rf "$dir".r2-restoring.*
+mine="$(mktemp -d "$dir.r2-restoring.XXXXXX")"; mkdir -p "$mine/debug/.fingerprint/acpmux-1"
+[[ -z "${STUB_CUT:-}" ]] || exit 124
+sleep 1
+[[ -d "$mine/debug" ]] || { echo "another restore deleted this unpack"; exit 1; }
+rm -rf "$dir"; mv "$mine" "$dir"; rm -f "$TMPDIR/archive"
+SH
+restore() { # <run id>
+  env -u CARGO_TARGET_DIR GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_RUN_ID="$1" RUNNER_TEMP="$TMP/rt" \
+    TMPDIR="$TMP/dl" CMUX_TUI_TEST_TARGET_MIN_FREE_GIB=0 bash "$repo/scripts/ci/cmux-tui-test-target.sh" restore 2>&1
+}
+nothing_left() {
+  [[ -z "$(ls -A "$TMP/dl")" ]] || { echo "an archive stayed: $(ls "$TMP/dl")" >&2; exit 1; }
+  ! compgen -G "$TARGET.r2-restoring.*" || { echo "a partial unpack stayed" >&2; exit 1; }
+}
+if command -v flock >/dev/null 2>&1; then
+  # Four steps at once: one download, and every step has the build.
+  rm -rf "$TARGET"; : > "$CALLS"
+  for i in 1 2 3 4; do restore 1 > "$TMP/r$i" & done; wait
+  [[ "$(cat "$CALLS")" == restore ]] || { echo "restored $(wc -l < "$CALLS") times" >&2; cat "$TMP"/r[1-4] >&2; exit 1; }
+  [[ -d "$TARGET/debug/.fingerprint/acpmux-1" && "$(cat "$TMP"/r[1-4] | grep -c 'already holds a workspace build')" == 3 ]]
+  nothing_left
+  # A cut one leaves nothing, and the job's next step does not wait for the same cut again. Another run tries again.
+  rm -rf "$TARGET"; : > "$CALLS"
+  STUB_CUT=1 restore 2 | grep -q 'ended with status 124'
+  nothing_left; [[ ! -e "$TARGET" ]]
+  restore 2 | grep -q 'earlier restore of this job was cut'
+  [[ "$(cat "$CALLS")" == restore ]]
+  restore 3 > /dev/null; [[ -d "$TARGET/debug/.fingerprint/acpmux-1" ]]
+  # A step that ends soon neither waits for the lock past half its time nor starts a restore it would be killed in.
+  rm -rf "$TARGET"; : > "$CALLS"
+  lock="$(ls "$TMP"/rt/cmux-tui-target-*.lock)"
+  flock "$lock" sleep 8 & sleep 0.5; began=$SECONDS
+  CI_STEP_DEADLINE=$(($(date +%s) + 6)) restore 4 | grep -q 'another step still restores after [23] s'
+  ((SECONDS - began < 6)); wait
+  CI_STEP_DEADLINE=$(($(date +%s) + 40)) restore 4 | grep -q 'nothing restored'
+  [[ ! -s "$CALLS" ]]; nothing_left
+  # A 300 s step's restore ends before the step does; its cut does not keep a longer step from trying.
+  : > "$BOUNDS"
+  CI_STEP_DEADLINE=$(($(date +%s) + 300)) STUB_CUT=1 restore 5 | grep -q 'ended with status 124'
+  grep -qE '^bound 2(79|80)$' "$BOUNDS"
+  CI_STEP_DEADLINE=$(($(date +%s) + 2400)) restore 5 > /dev/null; [[ -d "$TARGET/debug/.fingerprint/acpmux-1" ]]
+  grep -q '^bound 420$' "$BOUNDS"
+fi
 echo "cmux-tui-test-target: ok"

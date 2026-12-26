@@ -56,7 +56,7 @@ env -u TMPDIR -u CARGO_TARGET_DIR -u CMUX_TUI_TEST_TARGET_MIN_FREE_GIB \
   GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux \
   RUNNER_TEMP="$work/runner_temp" R2_SEEN_TMPDIR="$seen_file" \
   bash "$work/fake/scripts/ci/cmux-tui-test-target.sh" restore >"$work/out2" 2>"$work/err2"
-[[ "$(cat "$seen_file" 2>/dev/null || true)" == "$work/runner_temp" ]] || {
+[[ "$(cat "$seen_file" 2>/dev/null || true)" == "$work/runner_temp"/* ]] || {
   echo "FAIL: restore did not pass RUNNER_TEMP as TMPDIR (got: $(cat "$seen_file" 2>/dev/null || true))"
   cat "$work/out2" "$work/err2"
   exit 1
