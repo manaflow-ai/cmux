@@ -3,9 +3,9 @@ import Foundation
 /// A live subscription; ``cancel()`` ends it (idempotent).
 @MainActor
 public final class PageSubscription {
-    private var onCancel: (() -> Void)?
+    private var onCancel: (@MainActor () -> Void)?
 
-    public init(onCancel: @escaping () -> Void) {
+    public init(onCancel: @escaping @MainActor () -> Void) {
         self.onCancel = onCancel
     }
 

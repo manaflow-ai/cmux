@@ -65,6 +65,7 @@
         "CmuxNextHomeModel",
         "CmuxNextIcons",
         "CmuxNextOnboarding",
+        "CmuxNextPageContract",
         "CmuxNextPages",
         "CmuxNextPopups",
         "CmuxNextProcessEnvironment",
@@ -288,6 +289,7 @@
         "CmuxNextDictation",
         "CmuxNextErrorCapture",
         "CmuxNextIcons",
+        "CmuxNextPageContract",
         "CmuxNextPages",
         "CmuxNextRemoteFetch",
         "CmuxNextResources",
@@ -2474,6 +2476,7 @@
         "CmuxNextDesign",
         "CmuxNextErrorCapture",
         "CmuxNextFirstPartyPages",
+        "CmuxNextPageContract",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
@@ -3301,6 +3304,7 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextIcons",
+        "CmuxNextPageContract",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
