@@ -78,13 +78,13 @@ impl Rig {
             &conn.writer,
             &conn.scheduler
         ));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Some(reply) = conn.outbound.try_pop() {
                 return serde_json::from_str(&reply).unwrap();
             }
-            assert!(std::time::Instant::now() < deadline, "no reply to {operation}");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            assert!(Instant::now() < deadline, "no reply to {operation}");
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
