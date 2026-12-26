@@ -3269,6 +3269,10 @@ class TooSlow(Exception):
     """Cloudflare gave up on one query (HTTP 502, 503 or 504): too much for one read, or a bad moment."""
 
 
+# How many minutes one query waits for the rate limit before the read gives up. The job itself ends after 45.
+RATE_LIMIT_MINUTES = 15
+
+
 def query(token, service, frm, to, offset=None, needle=None):
     body = {"queryId": f"cmux-platform-prod-logs-{int(time.time())}", "timeframe": {"from": frm, "to": to},
             "view": "events", "limit": 1000,
@@ -3285,8 +3289,9 @@ def query(token, service, frm, to, offset=None, needle=None):
         headers={"authorization": f"Bearer {token}", "content-type": "application/json",
                  "user-agent": "cmux-platform-prod-logs/1"})
     # A 7-day count is dozens of queries in a row and ran into the API's rate limit after 18 s (cmux run 51826429397):
-    # wait as long as the answer says, else 15 s, then 30 s, then a minute at a time.
-    for wait in (15, 30, 60, 60, 60, None):
+    # wait as long as the answer says, else 15 s, then 30 s, then a minute at a time. Every read shares the limit, so
+    # another run can hold it for minutes: three 7-day counts in a row gave up after four and lost all they had read.
+    for wait in (15, 30, *[60] * RATE_LIMIT_MINUTES, None):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.load(r)
