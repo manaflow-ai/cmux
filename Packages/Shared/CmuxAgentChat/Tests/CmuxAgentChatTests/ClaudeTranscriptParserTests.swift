@@ -74,6 +74,41 @@ struct ClaudeTranscriptParserTests {
 
     // MARK: - Tools
 
+    private func queuedLine(
+        uuid: String,
+        prompt: Any,
+        mode: String = "prompt",
+        origin: String? = "human",
+        isMeta: Bool? = nil
+    ) -> String {
+        var attachment: [String: Any] = ["type": "queued_command", "commandMode": mode, "prompt": prompt]
+        if let origin { attachment["origin"] = ["kind": origin] }
+        if let isMeta { attachment["isMeta"] = isMeta }
+        return Self.json([
+            "isSidechain": false, "type": "attachment", "attachment": attachment,
+            "uuid": uuid, "timestamp": "2026-06-12T05:08:21.000Z", "sessionId": "s-1",
+        ])
+    }
+
+    @Test func promptsSentWhileClaudeIsWorkingAreUserMessages() {
+        let result = parser.parse(lines: [
+            queuedLine(uuid: "q-1", prompt: "skip the slow tests"),
+            queuedLine(uuid: "q-2", prompt: [
+                ["type": "text", "text": "<system-reminder>hidden</system-reminder>"],
+                ["type": "text", "text": "like this"],
+            ], origin: nil),
+            queuedLine(uuid: "q-3", prompt: "done", mode: "task-notification", origin: "task-notification"),
+            queuedLine(uuid: "q-4", prompt: "from another agent", origin: "peer", isMeta: true),
+        ], startingSeq: 7)
+
+        #expect(result.messages.map(\.seq) == [7, 8])
+        #expect(result.messages.allSatisfy { $0.role == .user })
+        #expect(result.messages.map(\.kind) == [
+            .prose(ChatProse(text: "skip the slow tests")),
+            .prose(ChatProse(text: "like this")),
+        ])
+    }
+
     @Test("Bash tool_use maps to a running terminal capture")
     func bashToolUse() {
         let line = assistantLine(blocks: [

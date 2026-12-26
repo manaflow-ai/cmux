@@ -222,6 +222,7 @@ class ClaudeTranscriptParser implements TranscriptParser {
       case "system":
         return this.system(ev);
       case "attachment":
+        if (ev.attachment?.type === "queued_command") return this.queuedPrompt(ev.attachment);
         // Prompt-submit hook context, recorded after the prompt it joined.
         if (ev.attachment?.type !== "hook_additional_context" || !Array.isArray(ev.attachment.content)) return [];
         return ev.attachment.content.flatMap((part: unknown) => (typeof part === "string" ? this.agentMessages.take(part) : []));
@@ -254,15 +255,29 @@ class ClaudeTranscriptParser implements TranscriptParser {
         const result = textOf(block.content);
         out.push({ kind: "tool-end", toolId: String(block.tool_use_id ?? ""), ok: !block.is_error, detail: truncate(result, 400) });
       }
-      // Claude often stores a typed prompt after injected reminder blocks in
-      // the same message, so hidden blocks are dropped one by one.
-      const prompt = content.filter((b: any) =>
-        b?.type === "image" || (b?.type === "text" && typeof b.text === "string" && !CLAUDE_HIDDEN_USER_TAGS.test(b.text.trim())));
-      if (prompt.length) out.push(...this.prompt(textOf(prompt)));
+      out.push(...this.promptContent(content));
       return out;
     }
+    return this.promptContent(content);
+  }
+
+  private promptContent(content: unknown): AgentEvent[] {
     if (typeof content === "string") return this.prompt(content);
-    return out;
+    if (!Array.isArray(content)) return [];
+    // Claude often stores a typed prompt after injected reminder blocks in
+    // the same message, so hidden blocks are dropped one by one.
+    const prompt = content.filter((b: any) =>
+      b?.type === "image" || (b?.type === "text" && typeof b.text === "string" && !CLAUDE_HIDDEN_USER_TAGS.test(b.text.trim())));
+    return prompt.length ? this.prompt(textOf(prompt)) : [];
+  }
+
+  // A prompt sent while Claude is working is recorded only as this attachment,
+  // never as a `user` entry. Task notifications and messages from other agents
+  // use the same attachment and were not typed by the person.
+  private queuedPrompt(attachment: any): AgentEvent[] {
+    const originKind = attachment.origin?.kind;
+    if (attachment.commandMode !== "prompt" || attachment.isMeta || (originKind && originKind !== "human")) return [];
+    return this.promptContent(attachment.prompt);
   }
 
   private prompt(raw: string): AgentEvent[] {

@@ -157,6 +157,19 @@ describe("cmux agent messages", () => {
     cmuxMessage("reviewer", "m-3", "Second note\n---\nwith a rule inside.", " (2 of 2)"),
   ].join("\n\n");
 
+  test("a prompt sent while Claude is working shows as a user message", () => {
+    const { events } = parseTranscriptText("claude", jsonl(
+      { type: "attachment", uuid: "q1", attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" }, prompt: "skip the slow tests" } },
+      { type: "attachment", uuid: "q2", attachment: { type: "queued_command", commandMode: "prompt", prompt: [{ type: "text", text: "<system-reminder>hidden</system-reminder>" }, { type: "text", text: "like this" }, { type: "image" }] } },
+      { type: "attachment", uuid: "q3", attachment: { type: "queued_command", commandMode: "task-notification", origin: { kind: "task-notification" }, prompt: "<task-notification></task-notification>" } },
+      { type: "attachment", uuid: "q4", attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "peer" }, isMeta: true, prompt: "from another agent" } },
+    ));
+    expect(events).toEqual([
+      { kind: "user", text: "skip the slow tests" },
+      { kind: "user", text: "like this\n[image]" },
+    ] satisfies AgentEvent[]);
+  });
+
   test("Claude prompt-submit context shows as a message in the prompt's turn", () => {
     const { events } = parseTranscriptText("claude", jsonl(
       { type: "user", uuid: "p1", origin: { kind: "human" }, message: { role: "user", content: "cut the release" } },
