@@ -120,7 +120,10 @@ HEALTH_VARIABLE = "CI_CLOUD_LABEL_HEALTH"
 # had stopped starting jobs, while RUNNER_POOLS.linux was blacksmith-32vcpu-ubuntu-2404; about 520
 # jobs sat queued on it, the oldest for over an hour. Each pass now writes the pool's live member to
 # them too (mirror_writes()), and --check fails while one names a label outside its pool.
-MIRRORS = {"LINUX_RUNNER": "linux"}
+MIRRORS = {"LINUX_RUNNER": "linux", "CMUX_CHANNEL_X86_64_RUNNER": "linux_16"}
+# The fat x86_64 channel is a managed override. Keep it on the same live pool member as
+# linux_16 so a stale provider-specific label cannot hold every channel build in queue.
+MANAGED_MIRRORS = frozenset({"CMUX_CHANNEL_X86_64_RUNNER"})
 # The persistent Linux pool's labels (cmux-runner-pool VMs; signing_runner_variables.SIGNING_ISOLATION_DEFERRED).
 PERSISTENT_LINUX_POOL_LABELS = frozenset({"cmux-fleet-linux-x64", "cmux-linux"})
 # The key owned_readings() adds to `online` when the janitor's roster read succeeded: only then does a sized owned label
@@ -710,7 +713,7 @@ def mirror_writes(value: Mapping[str, Any], live: Mapping[str, str | None], *,
             continue
         # A GitHub-hosted label (the retired outage override's footprint, HOSTED_OVERRIDE) follows the pool back to
         # the managed pool; an owned runner someone set by hand stays.
-        if current and not (EPHEMERAL.match(current) or TIER_LINUX.fullmatch(current) or HOSTED.match(current)):
+        if current and name not in MANAGED_MIRRORS and not (EPHEMERAL.match(current) or TIER_LINUX.fullmatch(current) or HOSTED.match(current)):
             continue
         writes.append((name, want))
     writes += [(name, target) for name, target, _current, _why in raw_writes(value, live, owned=owned)]
