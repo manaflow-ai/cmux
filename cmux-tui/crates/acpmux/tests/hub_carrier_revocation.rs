@@ -326,3 +326,51 @@ async fn a_short_outage_of_the_platform_cuts_nothing_and_a_long_one_does() {
     let mut circuit = world.first(&back, CircuitService::Echo).await;
     assert!(carries(&mut circuit).await);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_machine_key_holds_a_bounded_number_of_circuits() {
+    let world = world(LONG).await;
+    // Plain circuits: each dial is a circuit of its own. B's registration takes 64 in all, so
+    // without a limit of its own one machine leaves no room for another.
+    world.b.serve_kept_circuits(false);
+    let a = world.machine(world.key_a);
+    let key_c = random_key();
+    world.platform.machines.lock().unwrap().push(public(&key_c));
+
+    let mut held = vec![world.first(&a, CircuitService::Echo).await];
+    let refused = loop {
+        assert!(held.len() < 100, "a machine opened {} circuits", held.len());
+        match a.dial_service(&world.b_id, CircuitService::Echo).await {
+            Ok(circuit) => held.push(circuit),
+            Err(e) => break e,
+        }
+    };
+    assert!(refused.contains("service.busy"), "after {}: {refused}", held.len());
+    assert!(held.len() >= 24, "only {} circuits: too few for windows and chats", held.len());
+    assert!(carries(&mut held[0]).await, "the limit ended a circuit already open");
+
+    // Another machine has its own room, and a circuit that ends makes room again.
+    let c = world.machine(key_c);
+    assert!(carries(&mut world.first(&c, CircuitService::Echo).await).await);
+    held.pop();
+    assert!(carries(&mut world.first(&a, CircuitService::Echo).await).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_machine_key_holds_a_bounded_number_of_streams() {
+    let world = world(LONG).await;
+    let a = world.machine(world.key_a);
+    let mut held = vec![world.first(&a, CircuitService::Echo).await];
+    let refused = loop {
+        assert!(held.len() < 700, "a machine opened {} streams", held.len());
+        match a.dial_service(&world.b_id, CircuitService::Echo).await {
+            Ok(stream) => held.push(stream),
+            Err(e) => break e,
+        }
+    };
+    assert!(refused.contains("service.busy"), "after {}: {refused}", held.len());
+    assert!(held.len() >= 256, "only {} streams: too few for windows and chats", held.len());
+    assert!(carries(&mut held[0]).await, "the limit ended a stream already open");
+    held.pop();
+    assert!(carries(&mut world.first(&a, CircuitService::Echo).await).await);
+}
