@@ -11,6 +11,7 @@ about = "a change to a wire protocol regenerates cmux-tui/spec/wire/*.json and t
 needs = ["rust"]
 land_gate = true
 inputs = [
+  "scripts/ci/cmux-tui-test-target.sh",
   "cmux-tui/spec/wire/**",
   "cmux-tui/spec/*.json",
   "cmux-tui/crates/*/spec/*.json",
@@ -26,6 +27,9 @@ inputs = [
   "cmux-tui/crates/cmux-transport/src/relay_frame.rs",
   "cmux-tui/crates/cmux-transport/tests/wire_lockstep.rs",
   "cmux-next-ios/rust/crates/*/*.json",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/new_red_only.sh",
 ]
 ignore = ["cmux-tui/crates/**/*.md"]

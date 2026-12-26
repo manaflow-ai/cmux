@@ -248,6 +248,14 @@ fn a_machine_browser_record_names_its_machine_and_a_web_first_page() {
     );
     assert_eq!(machine_record("cmux://remote-browser?machine=m1&address=127.0.0.1"), None);
     assert_eq!(machine_record("cmux://remote-browser?machine="), None);
+    assert_eq!(machine_record("cmux://remote-browser?machine&machine=m2"), None);
+    assert_eq!(
+        machine_record("cmux://remote-browser?machine=m1&url&url=https://e.com/")
+            .unwrap()
+            .initial_url,
+        None,
+        "the first `url` counts, even without a value"
+    );
     assert_eq!(machine_record("cmux://remote-browser"), None);
     assert_eq!(machine_record("cmux://settings?machine=m1"), None);
     assert_eq!(machine_record("https://remote-browser?machine=m1"), None);

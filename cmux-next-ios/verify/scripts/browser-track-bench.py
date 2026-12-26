@@ -46,6 +46,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -64,6 +65,46 @@ from sim import Sim  # noqa: E402
 
 PORT = 8791
 CLOCK = r"(\d{2}):(\d{2})[.,:](\d{3})"
+_CLOCK_RE = re.compile(CLOCK)
+_MAC_CLOCK_RE = re.compile(r"mac\s+" + CLOCK)
+_PHONE_CLOCK_RE = re.compile(r"phone\s+" + CLOCK)
+_TAP_RE = re.compile(r"taps\s+(\d+)\s+at\s+" + CLOCK)
+_CARRIER_RES = tuple((c, re.compile(rf"\b{c}\b")) for c in ("wg-rtp", "track", "channel"))
+_HOSTD_ENV_RE = re.compile(r"(CMUX_MOBILE_[A-Z_]+)=(\S+)")
+_DAEMON_SOCK_RE = re.compile(r"CMUX_MOBILE_TUI_SOCKET=(\S+)")
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _ps_is_system():
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_env_text(pid):
+    if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+        try:
+            fd = os.open(f"/proc/{pid}/environ", os.O_RDONLY)
+            try:
+                chunks = []
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+            finally:
+                os.close(fd)
+            return b" ".join(b"".join(chunks).split(b"\x00")).decode("utf-8", "replace")
+        except OSError:
+            return ""
+    return subprocess.run(["ps", "eww", "-p", str(pid)], capture_output=True, text=True, timeout=15).stdout
 
 
 def ms_of(m):
@@ -133,8 +174,8 @@ def daemon_rpc(mac, request):
     """One request on the rig app's own daemon socket (cmux-mobile-host's CMUX_MOBILE_TUI_SOCKET)."""
     import socket as _socket
     pids = mac.hostd_pids()
-    env = subprocess.run(["ps", "eww", "-p", str(pids[0])], capture_output=True, text=True).stdout if pids else ""
-    m = re.search(r"CMUX_MOBILE_TUI_SOCKET=(\S+)", env)
+    env = _proc_env_text(pids[0]) if pids else ""
+    m = _DAEMON_SOCK_RE.search(env)
     if not m:
         raise RuntimeError("no daemon socket (cmux-mobile-host not running)")
     s = _socket.socket(_socket.AF_UNIX)
@@ -171,8 +212,7 @@ class Bench:
         pids = mac.hostd_pids()
         if not pids:
             return {}
-        r = subprocess.run(["ps", "eww", "-p", str(pids[0])], capture_output=True, text=True)
-        return dict(re.findall(r"(CMUX_MOBILE_[A-Z_]+)=(\S+)", r.stdout))
+        return dict(_HOSTD_ENV_RE.findall(_proc_env_text(pids[0])))
 
     # ---- phone side --------------------------------------------------------------
     def open_bench(self, j, sim):
@@ -349,12 +389,18 @@ class Bench:
         texts = ocr([p for _, p in shots])
         g2g, carriers, tap_frames = [], {}, {}
         timeline = []  # (t, carrier) at each change of the overlay's carrier
+        mac_search = _MAC_CLOCK_RE.search
+        phone_search = _PHONE_CLOCK_RE.search
+        tap_search = _TAP_RE.search
+        clock_search = _CLOCK_RE.search
         for t, p in shots:
             text = texts.get(os.path.basename(p), "")
-            mac = re.search(r"mac\s+" + CLOCK, text)
-            phone = re.search(r"phone\s+" + CLOCK, text)
-            for c in ("wg-rtp", "track", "channel"):
-                if re.search(rf"\b{c}\b", text):
+            if not text:
+                continue
+            mac = mac_search(text)
+            phone = phone_search(text)
+            for c, crx in _CARRIER_RES:
+                if c in text and crx.search(text):
                     carriers[c] = carriers.get(c, 0) + 1
                     if not timeline or timeline[-1][1] != c:
                         timeline.append((round(t, 3), c))
@@ -362,12 +408,13 @@ class Bench:
                 d = wrap(ms_of(phone) - ms_of(mac) - self.a.offset_ms)
                 if -50 < d < 5000 and t <= self.a.seconds:
                     g2g.append(d)
-            tap = re.search(r"taps\s+(\d+)\s+at\s+" + CLOCK, text)
-            if tap and phone:
-                n = int(tap.group(1))
-                if n not in tap_frames:
-                    m2 = re.search(CLOCK, text[tap.start():])
-                    tap_frames[n] = (t, ms_of(phone), ms_of(m2) if m2 else None)
+            if "taps" in text and phone:
+                tap = tap_search(text)
+                if tap:
+                    n = int(tap.group(1))
+                    if n not in tap_frames:
+                        m2 = clock_search(text, tap.start())
+                        tap_frames[n] = (t, ms_of(phone), ms_of(m2) if m2 else None)
         # Taps: the count goes up by one per tap; tap k (0-based) shows count base+k+1.
         counts = sorted(tap_frames)
         inputs, mac_inputs, input_legs = [], [], []

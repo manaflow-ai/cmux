@@ -137,6 +137,17 @@ fn a_person_reads_where_the_chat_is() {
     assert_eq!(human_line("s1", "already", "local"), "s1 is already on this computer");
 }
 
+/// The app may run on another backend than its bundle names; its token goes only to its own API.
+#[test]
+fn a_token_goes_to_the_api_it_is_for_not_the_bundles() {
+    let (staging, production) = ("https://staging.example", "https://production.example");
+    let bundle = || Some(production.to_owned());
+    assert_eq!(known_origin(Some(staging), bundle()).as_deref(), Some(staging));
+    // No token yet: the bundle's API, so a slow mint does not refuse the move.
+    assert_eq!(known_origin(None, bundle()).as_deref(), Some(production));
+    assert_eq!(known_origin(None, None), None);
+}
+
 fn minted(origin: &str) -> super::super::auth_token::AppToken {
     super::super::auth_token::AppToken {
         token: zeroize::Zeroizing::new("t".to_owned()),
