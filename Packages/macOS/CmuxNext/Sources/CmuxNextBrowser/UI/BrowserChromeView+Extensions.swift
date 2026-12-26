@@ -145,12 +145,7 @@ extension BrowserChromeView {
             syncToolbarChromeTheme(animated: false)
             updateColors()
             renderPrompt()
-            // Sized before it had a window: laid out now, so no frame shows an empty toolbar, but only in a pane that has
-            // its size. In one still 0 high the page area solved to 0 and the toolbar to the bottom, and both stayed there:
-            // the chrome already had its size, so placing the pane laid out nothing.
-            if frame.size != .zero, toolbar.frame.size == .zero {
-                if let area = superview?.bounds.size, area.width >= 1, area.height >= 1 { layoutSubtreeIfNeeded() } else { needsLayout = true }
-            }
+            if frame.size != .zero, toolbar.frame.size == .zero { layoutOnceItsPaneHasASize() } // sized before it had a window
         }
         headerBandReattachIfInstalled()
         syncPageOverlays()
