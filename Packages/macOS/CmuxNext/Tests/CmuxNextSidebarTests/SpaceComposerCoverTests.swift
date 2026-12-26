@@ -120,6 +120,33 @@ import Testing
         #expect((exit.toValue as? NSNumber)?.doubleValue == Double(page.bounds.width))
     }
 
+    /// Cancel slides the space before back in beside the leaving page (#77165). Every other switch, before it or
+    /// after it, shows its space at rest (#40301).
+    @Test func onlyTheSwitchOfACancelledPageSlidesTheList() {
+        let oldReduce = Motion.reduceMotionOverride
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = oldReduce }
+        let (sidebar, window) = windowedSidebar()
+        defer { window.closeAfterTest() }
+        defer { window.contentView = nil }
+        let space0 = ProfileKey("space0"), space1 = ProfileKey("space1"), paging = sidebar.spacePaging
+        sidebar.model.profiles = [SidebarProfile(id: space0, name: "Space 1"), SidebarProfile(id: space1, name: "Space 2")]
+        sidebar.model.activeProfileID = space0
+        sidebar.renderNow()
+        sidebar.model.activeProfileID = space1
+        sidebar.renderNow()
+        #expect(paging.slideOut == nil, "a switch nobody asked a slide for slides")
+        sidebar.openSpaceComposer(SpaceComposerView())
+        sidebar.closeSpaceComposer(.cancelled)
+        sidebar.model.activeProfileID = space0
+        sidebar.renderNow()
+        #expect(paging.slideOut != nil, "the list does not slide back in with the cancelled page")
+        sidebar.model.activeProfileID = space1
+        sidebar.renderNow()
+        #expect(paging.slideOut == nil && !paging.slidesNextSwitch, "the switch after the cancel slides")
+        #expect(paging.page.layer?.animation(forKey: SidebarSpacePaging.translationKey) == nil, "the list is in flight")
+    }
+
     @Test func openingUnderReduceMotionSkipsSlideAnimation() {
         let oldReduce = Motion.reduceMotionOverride
         Motion.reduceMotionOverride = true
@@ -171,15 +198,13 @@ import Testing
         let heldShift = sidebar.spacePaging.shift(of: sidebar.spacePaging.page)
         #expect(heldShift < -10)
 
-        // Capturing the transition preserves the page's held transform, consumes velocity, and suppresses one switch slide.
+        // Capturing the transition preserves the page's held transform and consumes velocity; the list does not slide.
         let transition = sidebar.prepareSpaceComposerTransition()
         #expect(transition.outgoing != nil)
         #expect(transition.velocity < 0)
         #expect(sidebar.spacePaging.createVelocity == 0)
         #expect(sidebar.spacePaging.shift(of: sidebar.spacePaging.page) == heldShift)
-        #expect(sidebar.spacePaging.suppressNextSwitchSlide)
         #expect(sidebar.spacePaging.prepareSwitchSlide(leaving: space1, entering: space0) == nil)
-        #expect(!sidebar.spacePaging.suppressNextSwitchSlide)
 
         // Cancelling a pending create glides the held rubber-band back to 0.
         sidebar.cancelPendingSpaceCreate()

@@ -76,7 +76,7 @@ extension SidebarView {
     /// right before switching into the newly created space.
     public func prepareSpaceComposerTransition() -> SpaceComposerTransition {
         let velocity = spacePaging.takeCreateVelocity()
-        spacePaging.suppressNextSwitchSlide = true
+        spacePaging.slidesNextSwitch = false // the page slides in, not the list
         guard let window, Motion.sidebar.animatesMovement(in: window), !isHiddenOrHasHiddenAncestor else {
             return SpaceComposerTransition(outgoing: nil, scale: window?.backingScaleFactor ?? 2, velocity: velocity)
         }
@@ -221,7 +221,10 @@ extension SidebarView {
         CATransaction.begin()
         CommitCompletion.set { [weak self, weak page] in
             page?.removeFromSuperview()
-            if let self, self.leavingComposer === page { self.leavingComposer = nil }
+            if let self, self.leavingComposer === page {
+                self.leavingComposer = nil
+                self.spacePaging.slidesNextSwitch = false // no space to go back to: a later switch is not this slide's
+            }
             completion?()
         }
         switch exit {
@@ -232,6 +235,7 @@ extension SidebarView {
             }
             Motion.sidebar.set(layer, "opacity", to: Float(0), fade: .fadeOut, from: Float(1))
         case .cancelled where Motion.sidebar.animatesMovement(in: window):
+            spacePaging.slidesNextSwitch = true
             // The page's own bounds clip its contents, so the slide never draws over the pane beside the sidebar.
             page.clipsToBounds = true
             layer.masksToBounds = true

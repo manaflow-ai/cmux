@@ -7,17 +7,15 @@ import QuartzCore
 extension SidebarSpacePaging {
     // MARK: Switch slide
 
-    /// A switch by dot, key, wheel, palette or CLI (not the fingers', whose page is already in place): takes a
-    /// picture of the rows the list shows now, before the list shows the new space, and returns the slide to run
-    /// after it, also with the strip hidden (`pagesSpaces`). Nil when nothing should move: a swipe's own switch, a
-    /// space that is gone, reduced motion, or a list that is not on screen.
+    /// The switch back from a cancelled Create a Space (`slidesNextSwitch`): takes a picture of the rows the list
+    /// shows now, before the list shows the space before it, and returns the slide to run after it, also with the
+    /// strip hidden (`pagesSpaces`). Nil when nothing should move: every other switch (Lawrence 2026-11-10: a press on
+    /// a space "instantly switches"), a space that is gone, reduced motion, or a list that is not on screen.
     func prepareSwitchSlide(leaving left: ProfileKey?, entering shown: ProfileKey?) -> (() -> Void)? {
         endSwitchSlide()
-        if suppressNextSwitchSlide {
-            suppressNextSwitchSlide = false
-            return nil
-        }
-        guard pagesSpaces, pager == nil, pendingTarget == nil, let left, let shown, left != shown,
+        let asked = slidesNextSwitch
+        slidesNextSwitch = false
+        guard asked, pagesSpaces, pager == nil, pendingTarget == nil, let left, let shown, left != shown,
               let from = host.model.profiles.firstIndex(where: { $0.id == left }),
               let to = host.model.profiles.firstIndex(where: { $0.id == shown }),
               let window = host.window, Motion.sidebar.animatesMovement(in: window), !host.isHiddenOrHasHiddenAncestor,

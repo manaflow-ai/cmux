@@ -126,7 +126,6 @@ extension SidebarSpacePaging {
 
     /// Settles a held pull-to-create band back to rest when the create was refused or fell back without a switch.
     func settleCreate() {
-        suppressNextSwitchSlide = false
         guard holdingCreate, pager == nil, pendingTarget == nil, slideOut == nil, turnOut == nil, neighbor == nil else { return }
         holdingCreate = false
         sentAt = nil
