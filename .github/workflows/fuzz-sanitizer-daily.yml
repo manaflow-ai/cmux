@@ -1,0 +1,499 @@
+name: Fuzz and sanitizers (daily)
+
+# Leo, 2026-12-15: "there's more wrt optimizing and good code and verification".
+#
+# Once a day on the CI fleet (never an agent host or a person's Mac), for every fast path with a fuzz target, a
+# differential proptest or a fast-check property:
+#   fuzz (asan)      every cmux-tui/crates/*/fuzz target, FUZZ_BUDGET_S split across the targets, ASan (cargo-fuzz's default)
+#   fuzz (ub)        the same targets with no ASan and debug assertions + overflow checks on (the "UBSan" Rust has),
+#                    half the budget
+#   proptest         every crate's tests/differential_*.rs and fuzz regression replays at PROPTEST_CASES=100000
+#   fast-check       every webviews *.property.test.ts at FC_NUM_RUNS=100000
+#   miri             the unsafe-bearing fast-path crates' differential tests (scripts/fuzz/sanitizers.toml)
+#   tsan             the concurrent crates' tests under -Zsanitizer=thread -Zbuild-std
+#   swift sanitizers CmuxNext suites (sanitizers.toml [swift]) with -sanitize=thread and -sanitize=address on a fleet
+#                    Mac (cmux-ci, submitted from the gateway runner as cmux-next-sidebar-bench.yml does)
+#   regression PR    a fuzz finding is minimized (cargo fuzz tmin), written to the crate's
+#                    tests/fuzz_regressions/<target>/<sha1>, and opened as "fuzz: regression for <target>" so the crash
+#                    becomes a permanent test. Raw artifacts stay 3 days on the run.
+#
+# Nightly without a schedule (bench-baselines-nightly.yml's pattern): a scheduled workflow runs main's copy, and this
+# tests feat-cmux-next. Each push to feat-cmux-next asks, in one cache lookup, whether today's
+# (UTC) run has started; the first push after FUZZ_DAILY_HOUR UTC claims the day and runs. workflow_dispatch runs now; a pull request that changes this file or scripts/fuzz runs it at smoke size.
+# Every step's script is scripts/fuzz/fuzzctl.py, so `cmux-ci test --route fleet -- python3
+# scripts/fuzz/fuzzctl.py ...` reproduces any job.
+on:
+  push:
+    branches: [feat-cmux-next]
+  # A pull request that changes this workflow or scripts/fuzz runs every job once at smoke size (60 s of fuzzing,
+  # PROPTEST_CASES=1000, FC_NUM_RUNS=1000; no Mac step and no regression PR), so it is never red only after a merge.
+  pull_request:
+    branches: [feat-cmux-next]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/fuzz-sanitizer-daily.yml
+      - scripts/fuzz/fuzzctl.py
+      - scripts/fuzz/regression_pr.py
+      - scripts/fuzz/sanitizers.toml
+  workflow_dispatch:
+    inputs:
+      fuzz_budget_s:
+        description: "Seconds of ASan fuzzing split across every target (the UB pass gets half)"
+        type: string
+        default: "1200"
+      open_prs:
+        description: "Open a regression pull request per target that found an input"
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: fuzz-sanitizer-daily-${{ github.event_name == 'push' && github.sha || github.ref }}
+  # A newer push to a pull request replaces its smoke run; a run on feat-cmux-next always finishes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  CMUX_GHOSTTY_SRC: ""
+  # .github/actions/ghostty-zig-packages fetches the ghostty-next tree's Zig packages (cmux-tui.yml msrv-check).
+  GHOSTTY_ZIG_SOURCE: ghostty-next
+  CARGO_FUZZ_VERSION: "0.13.2"
+  FUZZ_DAILY_HOUR: "7"
+
+jobs:
+  due:
+    name: Is today's run due
+    if: github.repository == 'manaflow-ai/cmux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
+    # One claim at a time, so two pushes a second apart never both start the day's run.
+    concurrency:
+      group: fuzz-sanitizer-daily-due-${{ github.event_name == 'pull_request' && github.ref || 'base' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+      smoke: ${{ steps.due.outputs.smoke }}
+    steps:
+      - name: Today's stamp
+        id: day
+        run: |
+          echo "key=fuzz-sanitizer-daily-stamp-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "hour=$(date -u +%H)" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/stamp" && date -u +%FT%TZ > "$RUNNER_TEMP/stamp/at"
+      - name: Has today's run started
+        id: seen
+        if: github.event_name == 'push'
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/stamp
+          key: ${{ steps.day.outputs.key }}
+          lookup-only: true
+      - name: Decide
+        id: due
+        env:
+          EVENT: ${{ github.event_name }}
+          HIT: ${{ steps.seen.outputs.cache-hit }}
+          HOUR: ${{ steps.day.outputs.hour }}
+        run: |
+          smoke=false
+          if [ "$EVENT" = workflow_dispatch ]; then due=true
+          elif [ "$EVENT" = pull_request ]; then due=true; smoke=true
+          elif [ "$HIT" = true ]; then due=false
+          elif [ "$((10#$HOUR))" -lt "$FUZZ_DAILY_HOUR" ]; then due=false
+          else due=true; fi
+          echo "due=$due" | tee -a "$GITHUB_OUTPUT"
+          echo "smoke=$smoke" | tee -a "$GITHUB_OUTPUT"
+      - name: Claim today
+        if: steps.due.outputs.due == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/stamp
+          key: ${{ steps.day.outputs.key }}
+
+  fuzz:
+    name: fuzz (${{ matrix.flavor }})
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [asan, ub]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        run: |
+          set -euo pipefail
+          plan="$(python3 -I scripts/fuzz/fuzzctl.py list --json)"
+          echo "$plan"
+          # A crate with fuzz targets that pr_router.json (cmux-infra's, laid from ci-stable) does not route gets no
+          # pull request smoke run: say so on the run.
+          python3 -I scripts/fuzz/fuzzctl.py check-router || echo "::warning title=fuzz routing::a crate with fuzz targets is not routed to fuzz-pr.yml (see above)"
+          python3 -I -c '
+          import json, sys
+          plan = json.loads(sys.argv[1])
+          print("run=" + ("true" if plan["targets"] else "false"))
+          print("ghostty=" + ("true" if plan["needs_ghostty"] else "false"))
+          ' "$plan" | tee -a "$GITHUB_OUTPUT"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Init ghostty submodule
+        if: steps.plan.outputs.ghostty == 'true'
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+      - name: Install zig
+        if: steps.plan.outputs.ghostty == 'true'
+        run: ./scripts/install-zig-ci.sh
+      - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
+        if: steps.plan.outputs.ghostty == 'true'
+        uses: ./.github/actions/ghostty-zig-packages
+      - name: Give this runner instance its own CARGO_HOME
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/runner-cargo-home
+      - name: Install nightly Rust and cargo-fuzz
+        if: steps.plan.outputs.run == 'true'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          rustup toolchain install nightly --profile minimal --component rust-src
+          cargo +nightly install --locked "cargo-fuzz@$CARGO_FUZZ_VERSION"
+      - name: Cache the fuzz builds
+        if: steps.plan.outputs.run == 'true'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
+          workspaces: cmux-tui -> target/fuzz
+          key: fuzz-nightly-${{ matrix.flavor }}-${{ hashFiles('cmux-tui/Cargo.lock', 'cmux-tui/crates/*/fuzz/Cargo.toml') }}
+      - name: Fuzz every target
+        if: steps.plan.outputs.run == 'true'
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          BUDGET: ${{ needs.due.outputs.smoke == 'true' && '60' || inputs.fuzz_budget_s || '1200' }}
+        run: |
+          set -uo pipefail
+          if [ "$FLAVOR" = ub ]; then flags=(--ub --budget "$(( BUDGET / 2 ))"); else flags=(--budget "$BUDGET"); fi
+          python3 -I scripts/fuzz/fuzzctl.py run "${flags[@]}" \
+            --out "$RUNNER_TEMP/fuzz-out" --target-dir "$GITHUB_WORKSPACE/cmux-tui/target/fuzz"
+      - name: Keep the findings and logs
+        if: always() && steps.plan.outputs.run == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fuzz-findings-${{ matrix.flavor }}
+          path: |
+            ${{ runner.temp }}/fuzz-out/findings.json
+            ${{ runner.temp }}/fuzz-out/findings
+            ${{ runner.temp }}/fuzz-out/artifacts
+            ${{ runner.temp }}/fuzz-out/logs
+          retention-days: 3  # retention-class: report
+          if-no-files-found: ignore
+
+  proptest:
+    name: proptest (PROPTEST_CASES=100000)
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      # ghostty-vt's differential tests link libghostty-vt.
+      - name: Init ghostty submodule
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+      - name: Install zig
+        run: ./scripts/install-zig-ci.sh
+      - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
+        uses: ./.github/actions/ghostty-zig-packages
+      - name: Give this runner instance its own CARGO_HOME
+        uses: ./.github/actions/runner-cargo-home
+      - name: Install the pinned toolchain
+        working-directory: cmux-tui
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
+          workspaces: cmux-tui -> target
+          key: fuzz-nightly-proptest-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock') }}
+      - name: Differential proptests at 100000 cases
+        env:
+          CASES: ${{ needs.due.outputs.smoke == 'true' && '1000' || '100000' }}
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          python3 -I scripts/fuzz/fuzzctl.py deep --cases "$CASES" --timeout 5400
+
+  fast-check:
+    name: fast-check (FC_NUM_RUNS=100000)
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+      - name: List the property tests
+        id: list
+        run: |
+          files="$(git ls-files 'webviews/**/*.property.test.ts' 'webviews/**/*.property.test.tsx')"
+          printf '%s\n' "$files"
+          { echo "files<<EOF"; printf '%s\n' "${files#webviews/}" | sed 's#^webviews/##'; echo EOF; } >> "$GITHUB_OUTPUT"
+          echo "run=$([ -n "$files" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.list.outputs.run == 'true'
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
+      - name: Install the webviews packages
+        if: steps.list.outputs.run == 'true'
+        timeout-minutes: 10
+        working-directory: webviews
+        run: bun install --frozen-lockfile
+      - name: Properties at 100000 runs
+        if: steps.list.outputs.run == 'true'
+        working-directory: webviews
+        env:
+          FC_NUM_RUNS: ${{ needs.due.outputs.smoke == 'true' && '1000' || '100000' }}
+          FILES: ${{ steps.list.outputs.files }}
+        run: |
+          set -uo pipefail
+          status=0
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            echo "::group::$file"
+            timeout 1500 bun test --timeout 1200000 "$file" || { status=1; echo "::error title=fast-check::$file failed at FC_NUM_RUNS=$FC_NUM_RUNS"; }
+            echo "::endgroup::"
+          done <<< "$FILES"
+          exit "$status"
+
+  miri:
+    name: miri (unsafe fast paths)
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Give this runner instance its own CARGO_HOME
+        uses: ./.github/actions/runner-cargo-home
+      - name: Install nightly Rust with Miri
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rustup toolchain install nightly --profile minimal --component miri,rust-src
+          cargo +nightly miri setup
+      # Miri is ~1000x slower than native: the pull request smoke run checks the two crates it was proven on
+      # (cmux-terminal-find SIMD, cmux-git SWAR); the daily run checks every [miri] crate.
+      - name: cargo miri test
+        env:
+          SMOKE: ${{ needs.due.outputs.smoke }}
+        run: |
+          crates=()
+          [ "$SMOKE" = true ] && crates=(--crates cmux-terminal-find,cmux-git)
+          python3 -I scripts/fuzz/fuzzctl.py miri --timeout 3000 "${crates[@]}"
+
+  tsan:
+    name: tsan (concurrent crates)
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      # cmux-terminal-projection reaches ghostty-vt-sys.
+      - name: Init ghostty submodule
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+      - name: Install zig
+        run: ./scripts/install-zig-ci.sh
+      - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
+        uses: ./.github/actions/ghostty-zig-packages
+      - name: Give this runner instance its own CARGO_HOME
+        uses: ./.github/actions/runner-cargo-home
+      - name: Install nightly Rust with rust-src
+        timeout-minutes: 10
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: cargo test under ThreadSanitizer
+        run: python3 -I scripts/fuzz/fuzzctl.py tsan --timeout 3000
+
+  swift-sanitizers-fleet:
+    name: Swift TSan and ASan (fleet Mac)
+    needs: due
+    if: needs.due.outputs.due == 'true' && needs.due.outputs.smoke != 'true'
+    # The fleet controller is tailnet-only; a job that fetches the fleet client runs on the gateway runner
+    # (tests/test_ci_gateway_jobs_on_linux.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    steps:
+      - name: Checkout the suite list
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout: |
+            /.gitmodules
+            .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/fuzz/
+            /Packages/macOS/CmuxNext/Tests/
+            scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      # The suites can start acpmux: give it a home of this job's own (tests/test_ci_acpmux_job_home.py).
+      - name: Give acpmux a home of this job's own
+        run: |
+          echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
+          echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
+      - name: Run the suites under each sanitizer on the build fleet
+        env:
+          REF: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+          if ! [[ -x "$client" ]]; then
+            echo "::warning title=Swift sanitizers: no verdict::$client is not installed on runner $RUNNER_NAME"
+            exit 0
+          fi
+          suites="$(python3 -I scripts/fuzz/fuzzctl.py swift-suites)"
+          if [[ -z "$suites" ]]; then echo "no [swift] suite is in the tree"; exit 0; fi
+          red=0
+          for sanitizer in thread address; do
+            log="$RUNNER_TEMP/swift-$sanitizer.log"
+            status=0
+            "$client" run --class light --script scripts/ci/package-test-lane.sh --ref "$REF" \
+              --arg=suite --arg=Packages/macOS/CmuxNext --arg="$suites" --no-supersede \
+              --env=CMUX_SWIFT_SANITIZE="$sanitizer" --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=1800 \
+              --timeout 4200 --queue-timeout 3600 > "$log" 2>&1 || status=$?
+            cat "$log"
+            if [[ "$status" -eq 0 ]]; then
+              echo "- $sanitizer: $suites passed" >> "$GITHUB_STEP_SUMMARY"
+            elif grep -q '^cmux-ci: step ' "$log" && grep -qiE 'ThreadSanitizer|AddressSanitizer|swift test .*failed|suite .* failed' "$log"; then
+              echo "::error title=Swift $sanitizer sanitizer::a suite failed under -sanitize=$sanitizer (client exit $status)"
+              echo "- $sanitizer: FAILED (exit $status)" >> "$GITHUB_STEP_SUMMARY"
+              red=1
+            else
+              echo "::warning title=Swift $sanitizer sanitizer: no verdict::client exit $status before a test verdict"
+              echo "- $sanitizer: no verdict (exit $status)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          exit "$red"
+      - name: Stop acpmux and delete its home
+        if: always()
+        run: |
+          home="$RUNNER_TEMP/acpmux-home"
+          env -u ACPMUX_SOCKET ACPMUX_HOME="$home" acpmux daemon shutdown --end-agents || true
+          rm -rf "$home"
+
+  regression-pr:
+    name: Open a regression PR per finding target
+    needs: [due, fuzz]
+    # Any fuzz result but success: a fuzz job that ran out of time still uploaded what it found.
+    if: ${{ !cancelled() && needs.due.outputs.due == 'true' && needs.due.outputs.smoke != 'true' && needs.fuzz.result != 'success' && needs.fuzz.result != 'skipped' && (github.event_name == 'push' || inputs.open_prs) }}
+    # It holds the cmux-bot App key, so it takes an owned one-job JIT VM (tests/test_ci_secret_jobs_secret_jit.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 20
+    # The App key reaches this job only from feat-cmux-next (the environment's branch policy).
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: fuzz-findings-*
+          path: ${{ runner.temp }}/findings
+      - name: Group the findings by target
+        id: plan
+        env:
+          DIR: ${{ runner.temp }}/findings
+        run: python3 -I scripts/fuzz/regression_pr.py plan "$DIR" | tee -a "$GITHUB_OUTPUT"
+      - name: Mint the push token
+        id: push-token
+        if: steps.plan.outputs.count != '0'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Mint the pull request token
+        id: pr-token
+        if: steps.plan.outputs.count != '0'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+      - name: Commit each target's regressions and open its pull request
+        if: steps.plan.outputs.count != '0'
+        env:
+          PUSH_TOKEN: ${{ steps.push-token.outputs.token }}
+          GH_TOKEN: ${{ steps.pr-token.outputs.token }}
+          DIR: ${{ runner.temp }}/findings
+          BASE: feat-cmux-next
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I scripts/fuzz/regression_pr.py open "$DIR"
