@@ -46,6 +46,8 @@ export const BASE_INPUT_PATHS = [
   "web/scripts/devbox-image-common.ts",
   "web/services/vms",
   "web/services/coderouter/vmGuestEnv.ts",
+  // The chat adapters' pins (chat-adapters.ts).
+  "cloud-ts/server/image/inputs.lock.json",
 ] as const;
 
 const SCRIPTS_DIR = "web/scripts/cmux-vm-image";
