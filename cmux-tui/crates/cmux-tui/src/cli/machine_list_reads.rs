@@ -58,6 +58,8 @@ fn apply(global: &GlobalArgs, mut result: Value, reads: SideReads) -> Value {
     }
     if let Some(joined) = reads.joined {
         result = super::machine_join::apply_joined(result, joined);
+    } else {
+        crate::hub_rows::say_signed_out(global.output != super::OutputMode::Quiet);
     }
     if let Some(peers) = reads.peers {
         result = machine_peers::apply_peers(global, result, peers);

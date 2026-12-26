@@ -131,6 +131,9 @@ pub(crate) struct Device {
     /// opens. None when the hub lists none or was not read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hub_device: Option<String>,
+    /// For a saved peer that is down: what it is and the exact command that removes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_entry: Option<String>,
 }
 
 /// Where an available computer was found.
@@ -382,6 +385,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             parked,
             screen,
             hub_device: hub.as_ref().and_then(HubScreen::id).map(str::to_owned),
+            saved_entry: crate::hub_rows::saved_note(peer),
         });
     }
     for paired in array(&sources.pairing, "devices") {
@@ -428,6 +432,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             parked: false,
             screen: None,
             hub_device: None,
+            saved_entry: None,
         });
     }
     for row in sources.joined.as_array().map(Vec::as_slice).unwrap_or_default() {
@@ -472,6 +477,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             parked: false,
             screen: None,
             hub_device: None,
+            saved_entry: None,
         });
     }
     if sources.remote["enabled"].as_bool() == Some(true) {
@@ -642,6 +648,7 @@ fn login_row(
         parked: false,
         screen: None,
         hub_device: None,
+        saved_entry: None,
     }
 }
 

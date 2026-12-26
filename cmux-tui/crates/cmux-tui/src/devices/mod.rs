@@ -394,7 +394,7 @@ fn read_sources(auth: &JoinAuth, notes: &mut Vec<String>) -> Sources {
         match crate::cli::joined_machine_rows(auth.platform.as_deref(), auth.credential.clone()) {
             Some(Ok(rows)) => Value::Array(rows),
             Some(Err(e)) => {
-                notes.push(format!("joined machines: {e}"));
+                notes.push(crate::hub_rows::account_note("joined machines", &e));
                 Value::Null
             }
             None => Value::Null,
@@ -471,6 +471,7 @@ fn list(args: &[String]) -> anyhow::Result<()> {
     // The human list probes so it never suggests an add that waits out ssh's timeout; `--json`
     // (the app's refresh after every change) probes only when asked, so it pays nothing.
     let json_out = flags.has("json");
+    crate::hub_rows::say_signed_out(auth.credential.is_none());
     let probe = !flags.has("no-probe") && (!json_out || flags.has("probe"));
     let probe_ms = probe.then(|| probe_available(&mut listing.available, &reach::tcp_probe()));
     if json_out {
@@ -569,13 +570,10 @@ fn state_words(state: State) -> &'static str {
 }
 
 /// A device row's detail as the CLI prints it: the plain detail every surface shows, and for a
-/// parked peer the command that removes it, which only a terminal can run.
+/// saved peer that is down the command that removes it, which only a terminal can run.
 fn cli_detail(d: &model::Device) -> Option<String> {
-    let detail = d.detail.clone()?;
-    if !d.parked {
-        return Some(detail);
-    }
-    Some(format!("{detail} If it is gone for good: cmux device remove {}", shell_word(&d.name)))
+    let words = [d.detail.as_deref(), d.saved_entry.as_deref()].into_iter().flatten();
+    Some(words.collect::<Vec<_>>().join(" ")).filter(|line| !line.is_empty())
 }
 
 fn print_listing(listing: &Listing, notes: &[String]) {
@@ -680,7 +678,7 @@ fn available_lines(available: &[model::Available]) -> Vec<String> {
 /// `text` as one shell word for a command a person copies: as is when it is
 /// only letters, digits and `@%+=:,./-_`, else single-quoted (an ssh alias
 /// may hold anything ssh's config grammar allows).
-fn shell_word(text: &str) -> String {
+pub(crate) fn shell_word(text: &str) -> String {
     let plain = !text.is_empty()
         && text.chars().all(|c| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c));
     if plain { text.to_owned() } else { format!("'{}'", text.replace('\'', "'\\''")) }

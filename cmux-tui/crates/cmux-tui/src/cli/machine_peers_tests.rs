@@ -51,7 +51,8 @@ fn a_mac_the_hub_reaches_is_one_live_row() {
     let old = |id: Value| {
         crate::hub_rows::one_row_each(&json!({
             "peers": [
-                {"name": "old-studio", "hubId": id, "connected": false},
+                {"name": "old-studio", "url": "ssh://old-studio", "hubId": id,
+                 "connected": false},
                 {"name": "studio", "via": "hub", "where": "device", "connected": true},
                 {"name": "vm-1", "via": "hub", "where": "cloud", "connected": true},
             ],
@@ -76,6 +77,11 @@ fn a_mac_the_hub_reaches_is_one_live_row() {
         .map(|row| (row["name"].as_str().unwrap(), row["state"].as_str().unwrap()))
         .collect();
     assert_eq!(states, [("old-studio", "offline"), ("studio", "online")]);
+    assert_eq!(
+        merged[1]["note"],
+        "saved SSH entry; to remove it: cmux device remove peer:old-studio"
+    );
+    assert!(merged[2].get("note").is_none());
 }
 
 /// With the account's list read too, the joined row is that Mac: its hub id is `meshPeerId`. A

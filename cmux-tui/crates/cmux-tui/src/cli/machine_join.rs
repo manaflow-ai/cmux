@@ -535,10 +535,7 @@ impl CallError {
             ),
             Self::Status { status: 401, code, .. } => Failure::new(
                 "machine_join.unauthorized",
-                format!(
-                    "the cmux platform did not accept your sign-in ({})",
-                    format!("401 {code}").trim_end()
-                ),
+                format!("{} ({})", crate::hub_rows::NOT_ACCEPTED, format!("401 {code}").trim_end()),
             ),
             Self::Status { status, code, facts } => Failure::new(
                 "machine_join.refused",
@@ -1520,7 +1517,8 @@ pub(super) fn apply_joined(result: Value, rows: Result<Vec<Value>, String>) -> V
     let (merged, note) = merge_rows(result, rows);
     // On stderr in every mode, quiet included: a list that left them out says so.
     if let Some(reason) = note {
-        eprintln!("cmux: the joined machines are not in this list: {reason}");
+        let what = "the joined machines are not in this list";
+        eprintln!("cmux: {}", crate::hub_rows::account_note(what, &reason));
     }
     merged
 }

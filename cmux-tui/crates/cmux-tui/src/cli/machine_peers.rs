@@ -98,6 +98,10 @@ pub(super) fn merge_peer_rows(mut result: Value, peers: &[Value]) -> Value {
         if let (true, Some(saved), Some(fields)) = (on_hub, saved, row.as_object_mut()) {
             fields.insert("savedAs".to_owned(), saved);
         }
+        if let (Some(note), Some(fields)) = (crate::hub_rows::saved_note(peer), row.as_object_mut())
+        {
+            fields.insert("note".to_owned(), json!(note));
+        }
         listed.push(row);
     }
     result

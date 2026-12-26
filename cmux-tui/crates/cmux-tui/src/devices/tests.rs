@@ -212,16 +212,17 @@ fn a_peer_parked_after_failing_for_a_day_keeps_its_last_error_in_the_detail() {
 }
 
 #[test]
-fn only_the_cli_says_how_to_remove_a_parked_peer() {
+fn only_the_cli_says_how_to_remove_a_saved_peer_that_is_down() {
     let mut src = sources();
     src.peers["peers"].as_array_mut().unwrap().push(json!({
         "name": "retired-lane", "url": "ssh://retired-lane", "connected": false, "parked": true
     }));
     let listing = model::merge(&src, tailscale_up(), &nodes());
     let line = super::cli_detail(device(&listing, "peer:retired-lane")).unwrap_or_default();
-    assert!(line.ends_with("If it is gone for good: cmux device remove retired-lane"), "{line}");
-    let failing = device(&listing, "peer:vm-1");
-    assert_eq!(super::cli_detail(failing), failing.detail, "a failing peer prints its error as is");
+    let command = "to remove it: cmux device remove peer:retired-lane";
+    assert!(line.ends_with(command), "{line}");
+    let detail = device(&listing, "peer:retired-lane").detail.clone().unwrap_or_default();
+    assert!(!detail.contains("cmux device remove"), "the app shows the detail: {detail}");
 }
 
 #[test]
@@ -1052,6 +1053,13 @@ fn a_mac_with_an_old_ssh_entry_is_one_row_only_with_proof() {
             ("peer:studio".to_owned(), State::Connected)
         ]
     );
+    // The stale row says what it is and how to remove exactly it; the live one has no such line.
+    let stale = super::cli_detail(device(&two, "peer:old-studio")).unwrap();
+    assert!(
+        stale.ends_with("saved SSH entry; to remove it: cmux device remove peer:old-studio"),
+        "{stale}"
+    );
+    assert_eq!(super::cli_detail(device(&two, "peer:studio")), None);
     // One name, no proof: two rows with two ids, and removing the live one leaves the user's
     // ssh entry alone.
     let twins = list("studio", Value::Null);

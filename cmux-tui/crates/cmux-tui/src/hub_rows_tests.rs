@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::one_row_each;
+use super::{NOT_ACCEPTED, offline_macs_note, one_row_each, saved_note};
 
 /// Two Macs, as in the report that `cmux machine ls` listed none of the hub's and showed one of
 /// them as offline: `studio` is up through the hub and saved as `old-studio` over a dead ssh.
@@ -78,4 +78,40 @@ fn an_older_acpmux_lists_its_rows_unchanged() {
     answer.as_object_mut().unwrap().remove("hubMachines");
     assert_eq!(one_row_each(&answer), answer["peers"].as_array().unwrap().clone());
     assert!(one_row_each(&Value::Null).is_empty());
+}
+
+/// A shell with no sign-in, or an expired one, listed no offline Mac and did not say so. One line
+/// says why and names the variable that is read; another failure keeps its own words.
+#[test]
+fn a_list_with_no_account_says_why_and_what_to_run() {
+    let note = offline_macs_note(None, |_| None).unwrap();
+    assert!(note.contains("no cmux sign-in") && note.contains("cmux auth token"), "{note}");
+    let expired = format!("{NOT_ACCEPTED} (401 token.expired)");
+    let with = |set: &'static str| {
+        offline_macs_note(Some(&expired), |key| (key == set).then(|| "old".to_owned())).unwrap()
+    };
+    assert!(with("CMUX_TOKEN").contains(r#"export CMUX_TOKEN="$(cmux auth token)""#));
+    assert!(with("CMUX_CLOUD_ACCESS_TOKEN").contains("export CMUX_CLOUD_ACCESS_TOKEN="));
+    assert!(with("neither").contains("pass a new token"), "a flag gave it");
+    for note in [note, with("CMUX_TOKEN")] {
+        assert!(note.starts_with("offline Macs of your account") && !note.contains('\n'));
+    }
+    assert_eq!(offline_macs_note(Some("the cmux platform did not answer"), |_| None), None);
+}
+
+#[test]
+fn a_saved_ssh_entry_that_is_down_names_the_command_that_removes_it() {
+    let peer = |name: &str, url: &str, up: bool| json!({"name": name, "url": url, "connected": up});
+    assert_eq!(
+        saved_note(&peer("old-studio", "ssh://me@studio", false)).as_deref(),
+        Some("saved SSH entry; to remove it: cmux device remove peer:old-studio")
+    );
+    let odd = saved_note(&peer("old studio", "ssh://studio", false)).unwrap();
+    assert!(odd.ends_with("cmux device remove 'peer:old studio'"), "{odd}");
+    assert_eq!(saved_note(&peer("up", "ssh://up", true)), None);
+    assert_eq!(saved_note(&peer("socket", "ws://127.0.0.1:9", false)), None);
+    assert_eq!(saved_note(&json!({"name": "studio", "via": "hub", "url": "ssh://x"})), None);
+    let parked = json!({"name": "vm", "url": "ws://vm:9", "connected": false, "parked": true});
+    let line = "saved entry; to remove it: cmux device remove peer:vm";
+    assert_eq!(saved_note(&parked).as_deref(), Some(line));
 }

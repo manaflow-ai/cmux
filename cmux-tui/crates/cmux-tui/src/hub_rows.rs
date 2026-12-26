@@ -73,6 +73,59 @@ fn text<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
 }
 
+/// How the platform's refusal of a sign-in starts (`machine_join.rs`): expired or revoked.
+pub(crate) const NOT_ACCEPTED: &str = "the cmux platform did not accept your sign-in";
+
+/// Why the account's Macs that are not connected now are missing from a list, and the command
+/// that shows them, on one line. `refusal`: why the account could not be read (None: no sign-in
+/// was given); None when that is no matter of the sign-in. acpmux lists only connected Macs.
+pub(crate) fn offline_macs_note(
+    refusal: Option<&str>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    const WHAT: &str = "offline Macs of your account are not shown";
+    let Some(refusal) = refusal else {
+        return Some(format!(
+            "{WHAT}: this command has no cmux sign-in; run `export CMUX_TOKEN=\"$(cmux auth \
+             token)\"` (with no cmux app here: `eval \"$(cmux login --device)\"`), then run it again"
+        ));
+    };
+    if !refusal.starts_with(NOT_ACCEPTED) {
+        return None;
+    }
+    let set = |key: &&str| env(key).is_some_and(|value| !value.trim().is_empty());
+    let fix = match ["CMUX_CLOUD_ACCESS_TOKEN", "CMUX_TOKEN"].iter().find(|key| set(key)) {
+        Some(key) => format!("run `export {key}=\"$(cmux auth token)\"`"),
+        None => "pass a new token from `cmux auth token`".to_owned(),
+    };
+    Some(format!("{WHAT}: your cmux sign-in expired or was refused; {fix}, then run it again"))
+}
+
+/// [`offline_macs_note`] for a refused read, or `what` with the reason of any other failure.
+pub(crate) fn account_note(what: &str, reason: &str) -> String {
+    offline_macs_note(Some(reason), |key| std::env::var(key).ok())
+        .unwrap_or_else(|| format!("{what}: {reason}"))
+}
+
+/// Says on stderr, `when` a list was read with no sign-in, what it leaves out.
+pub(crate) fn say_signed_out(when: bool) {
+    if let Some(note) = offline_macs_note(None, |_| None).filter(|_| when) {
+        eprintln!("cmux: {note}");
+    }
+}
+
+/// What a saved peer that is down is, and the exact command that removes it. None for a peer
+/// that is up, or one of another address than ssh that acpmux still redials.
+pub(crate) fn saved_note(peer: &Value) -> Option<String> {
+    let down = peer.get("connected").and_then(Value::as_bool) != Some(true);
+    let ssh = text(peer, "url").is_some_and(|url| url.starts_with("ssh://"));
+    let parked = peer.get("parked").and_then(Value::as_bool) == Some(true);
+    let name = text(peer, "name").filter(|_| !is_hub(peer) && down && (ssh || parked))?;
+    let what = if ssh { "saved SSH entry" } else { "saved entry" };
+    let id = crate::devices::shell_word(&format!("peer:{name}"));
+    Some(format!("{what}; to remove it: cmux device remove {id}"))
+}
+
 fn list<'a>(answer: &'a Value, key: &str) -> &'a [Value] {
     answer.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
