@@ -217,6 +217,8 @@ type Turn = {
   /** The prompts the log showed since this one was sent, and how each that ended did: its own end may be among them. */
   logged: Set<string>;
   ends: Map<string, string>;
+  /** An end with neither a prompt nor a start before it in what the log showed. */
+  loose?: string;
   /** A steer took over: the prompt ends with the steer's turn. */
   steered?: boolean;
   /** The machine went idle after the last turn ended: nothing follows it. */
@@ -1266,6 +1268,7 @@ export class Bridge {
       s.running = ev.id ?? "";
       if (!turn) return;
       turn.idle = false;
+      turn.loose = undefined;
       // A steer the harness could not take into the turn now runs as the next one.
       if (ev.id && s.steers.delete(ev.id)) {
         turn.promptId = ev.id;
@@ -1280,6 +1283,7 @@ export class Bridge {
     if (live && turn.cancelled) return this.endTurn(s, ev.stop);
     turn.idle = false;
     if (ended) turn.ends.set(ended, ev.stop);
+    else if (ended === undefined && !turn.logged.size) turn.loose = ev.stop;
     // A machine that names no prompt: the end is this one's once the log has it.
     else for (const id of turn.logged) turn.ends.set(id, ev.stop);
     this.settle(s);
@@ -1292,8 +1296,11 @@ export class Bridge {
    */
   private settle(s: Session) {
     const turn = s.turn;
-    const stop = turn && !turn.asking && turn.promptId ? turn.ends.get(turn.promptId) : undefined;
-    if (!turn || stop === undefined) return;
+    if (!turn || turn.asking) return;
+    // Where the log never showed the prompt, an end that says nothing of its own is taken once nothing runs any more.
+    const missed = turn.idle && !(turn.promptId && turn.logged.has(turn.promptId)) ? turn.loose : undefined;
+    const stop = (turn.promptId ? turn.ends.get(turn.promptId) : undefined) ?? missed;
+    if (stop === undefined) return;
     turn.stop = stop;
     // The machine interrupted the turn for a steer: the chat's prompt goes on with the
     // steered one. Its `status: idle` ends the prompt if nothing follows after all.
@@ -1681,6 +1688,7 @@ export class Bridge {
         if (live && ev.status === "idle" && s.turn) {
           s.turn.idle = true;
           if (s.turn.stop !== undefined) this.endTurn(s, s.turn.stop);
+          else this.settle(s);
         }
         return;
       // `queue` is the machine's own queue (cmux queues before the bridge), `resolved` a card
