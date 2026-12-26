@@ -27,6 +27,21 @@ struct FirstWorkspaceLandingTests {
         let home = await FirstWorkspaceLanding(deadline: .milliseconds(50)).home { store.id }
         #expect(home == nil)
     }
+
+    /// The create's reply can come before the store lists the workspace: the launch goes on only once it is listed,
+    /// so it has a workspace to land on and the window does not stay on Home.
+    @MainActor @Test func aMadeWorkspaceIsWaitedForUntilTheStoreListsIt() async {
+        let store = ListedHome()
+        // task-owner: the test; lists the workspace once the wait has started
+        Task { @MainActor in store.id = "ws_first" }
+        let made = await FirstWorkspaceLanding(deadline: .seconds(30)).made("ws_first") { store.id == "ws_first" }
+        #expect(made == "ws_first")
+        #expect(store.id == "ws_first", "the launch went on before the store listed its workspace")
+    }
+
+    @MainActor @Test func aMadeWorkspaceNeverListedIsStillReturnedAtTheDeadline() async {
+        #expect(await FirstWorkspaceLanding(deadline: .milliseconds(50)).made("ws_first") { false } == "ws_first")
+    }
 }
 
 /// The store's listing of the Home workspace, as `HomeService.homeWorkspace` reads it.
