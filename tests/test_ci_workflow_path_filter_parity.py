@@ -69,13 +69,6 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         "the replay's rows move with each web publish on the base; pull requests "
         "run it only for the replay's own inputs",
     ),
-    # relay_deploy_plan.py: journey-staging gates the deploy, so a journey fix on the base retries it (#59812).
-    "cloudflare-relay.yml": (
-        "paths",
-        frozenset({"scripts/cmux-next/cloud-journey*"}),
-        "journey-staging gates the relay deploy; a push that fixes the journey retries the deploy "
-        "(#59812), which a pull request has nothing to deploy for",
-    ),
     "cmux-next.yml": (
         "paths",
         frozenset({
