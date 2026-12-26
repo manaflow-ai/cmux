@@ -146,7 +146,14 @@ import UIKit
         list.onSelect?("group.g")
         #expect(list.drawWithCommit())
         #expect(list.engine.pressedID == "group.g")
-        try await Task.sleep(for: WorkspacesMetalController.tapPressWait + .milliseconds(150))
+        // The fill's deadline is its own main-actor task: on a loaded host it wakes after a fixed sleep of the same
+        // length plus a margin (run 20261226T000814Z-12439 read "group.g" at 1.15 s), so this waits for it with a bound.
+        let clock = ContinuousClock()
+        let bound = clock.now + WorkspacesMetalController.tapPressWait + .seconds(4)
+        try await Task.sleep(for: WorkspacesMetalController.tapPressWait)
+        while list.engine.pressedID != nil, clock.now < bound {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(list.engine.pressedID == nil)
         #expect(!controller.releasesTapPress)
     }
