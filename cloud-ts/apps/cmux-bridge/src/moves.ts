@@ -7,6 +7,7 @@ import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, readyForMove, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import type { LocalChats } from "./acpmux.ts";
+import { letGo } from "./let-go.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
 //
@@ -147,6 +148,8 @@ export type MoveDeps = {
   step?: MoveStep;
   login?: (key: string, agent: AgentKind, model?: string) => Promise<ModelCredentials | undefined>;
   log?: (line: string) => void;
+  /** The wait before the daemon is asked again (let-go.ts); a test's own clock. */
+  pause?: (ms: number) => Promise<void>;
 };
 
 /** `details`: what the server's refusal said beyond its words (a Cloud start's `cloud_setup_required` names the
@@ -164,11 +167,24 @@ export function failureOf(e: unknown): MoveFailure {
   return { code: "failed", message: e instanceof Error ? e.message : String(e) };
 }
 
+/** Lets a chat that is home go on here, unless it leaves again before the daemon hears it. */
+function wakeAtHome(d: MoveDeps, local: string): Promise<void> {
+  const entry = () => d.registry.find(local);
+  return letGo(d, local, {}, {
+    still: () => entry()?.place === "local" && !underWay.has(moveKey(d, local)),
+    done: () => {
+      const now = entry();
+      if (now) d.registry.put({ ...now, held: false });
+    },
+  });
+}
+
 type MoveOpts = { policy?: MovePolicy; interrupt?: boolean; prompt?: string };
 type Moved = { entry: MoveEntry; thread: ThreadInfo; skipped: string[] };
 
 /** The moves to Cloud this process runs, by list and chat. */
 const underWay = new Map<string, Promise<Moved>>();
+const moveKey = (d: MoveDeps, sessionId: string) => `${d.registry.path}\n${sessionId}`;
 
 /**
  * Move the local chat `sessionId` to Cloud: its harness stops here, the folder and transcript
@@ -178,7 +194,7 @@ const underWay = new Map<string, Promise<Moved>>();
  * last move of a chat is over.
  */
 export function toCloud(d: MoveDeps, sessionId: string, o: MoveOpts = {}): Promise<Moved> {
-  const key = `${d.registry.path}\n${sessionId}`;
+  const key = moveKey(d, sessionId);
   const running = underWay.get(key) ?? takeToCloud(d, sessionId, o).finally(() => underWay.delete(key));
   underWay.set(key, running);
   return running;
@@ -189,10 +205,8 @@ async function takeToCloud(d: MoveDeps, sessionId: string, o: MoveOpts): Promise
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
   const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId }, { size: d.size }));
   const move = randomUUID();
-  let stopped = false;
   try {
     await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt, cloud: { list: d.registry.path, move } }));
-    stopped = true;
     const movedAt = Date.now();
     const credentials = await runStep(d, "model_login", async () => d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined));
     const r = await moveToCloud(
@@ -223,7 +237,7 @@ async function takeToCloud(d: MoveDeps, sessionId: string, o: MoveOpts): Promise
   } catch (e) {
     // A stop that failed may still have the chat held (its answer was lost), for this move or for another's: only
     // this one's is let go.
-    await runStep(d, "local_resume_after_failure", () => d.local.resume(sessionId, stopped ? {} : { move }).catch((x) => d.log?.(`resume ${sessionId}: ${(x as Error).message}`)));
+    await runStep(d, "local_resume_after_failure", () => letGo(d, sessionId, { move }).catch((x) => d.log?.(`resume ${sessionId}: ${(x as Error).message}`)));
     throw e;
   }
 }
@@ -238,7 +252,7 @@ export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boole
   let next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
   // The local harness loads its session again, now with the turns made in Cloud.
   if (entry.local)
-    await runStep(d, "local_resume", () => d.local.resume(entry.local!)).then(
+    await runStep(d, "local_resume", () => wakeAtHome(d, entry.local!)).then(
       () => (next = d.registry.put({ ...next, held: false })),
       (e) => d.log?.(`resume ${entry.local}: ${(e as Error).message}`),
     );
@@ -253,7 +267,7 @@ async function hold(d: MoveDeps, entry: MoveEntry): Promise<void> {
     if (!(await d.local.inCloud(entry.local, { chatId: entry.chatId, threadId: entry.threadId }))) return;
     const now = d.registry.find(entry.chatId) ?? entry;
     // Another process brought it home meanwhile: the hold came too late, so it is taken back.
-    if (now.place === "local") await d.local.resume(entry.local);
+    if (now.place === "local") await wakeAtHome(d, entry.local);
     d.registry.put({ ...now, held: now.place === "cloud" });
   } catch (e) {
     d.log?.(`hold ${entry.local}: ${(e as Error).message}`);
@@ -276,7 +290,7 @@ export async function holdMoved(d: MoveDeps): Promise<void> {
   for (const e of all) {
     if (!e?.chatId || !e.local) continue;
     if (e.place === "local" && e.held) {
-      await d.local.resume(e.local).then(
+      await wakeAtHome(d, e.local).then(
         () => d.registry.put({ ...(d.registry.find(e.chatId) ?? e), held: false }),
         (x) => d.log?.(`resume ${e.local}: ${(x as Error).message}`),
       );

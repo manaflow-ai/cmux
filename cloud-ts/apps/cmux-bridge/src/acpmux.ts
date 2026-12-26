@@ -42,8 +42,9 @@ export interface LocalChats {
   /** What the daemon holds of a chat this computer's list does not name; undefined when it is not in Cloud. */
   whereInCloud?(sessionId: string): Promise<{ chatId?: string; threadId?: string } | undefined>;
   /** Starts the chat's harness again; it loads its own session, with what Cloud added. `force`: also while another
-   * process says it moves the chat. `move`: only if the chat is held for that move, or not at all. */
-  resume(sessionId: string, o?: { force?: boolean; move?: string }): Promise<void>;
+   * process says it moves the chat. `move`: only if the chat is held for that move, or not at all. `once`: a daemon that
+   * is away is not waited for (`DaemonAway`). */
+  resume(sessionId: string, o?: { force?: boolean; move?: string; once?: boolean }): Promise<void>;
   /** Opens a chat on the Cloud v2 harness in `cwd`; answers the daemon's id for it. */
   open(cwd: string): Promise<string>;
   /** The harness's own id of a chat: for a Cloud v2 chat, the id the bridge gave it. */
@@ -146,6 +147,9 @@ export async function wholeSessionList(ask: (params: Record<string, unknown>) =>
   return all;
 }
 
+/** The daemon did not answer: it is not there, or it went before it did. What was asked may have happened. */
+export class DaemonAway extends Error {}
+
 /** One connection to the daemon's socket, speaking its JSON-RPC as a script does. */
 export class AcpmuxSocket implements LocalChats {
   private next = 1;
@@ -167,14 +171,17 @@ export class AcpmuxSocket implements LocalChats {
       const sock = connect(this.path);
       this.sock = sock;
       const fail = (e: Error) => {
+        // An error is followed by a close, which may come once the next connection is there.
+        if (this.sock !== sock) return;
+        this.buf = "";
         for (const w of this.waits.values()) w.rej(e);
         this.waits.clear();
         this.ready = null;
         this.sock = null;
         rej(e);
       };
-      sock.on("error", (e) => fail(new Error(`cmux's agent daemon is not reachable at ${this.path}: ${e.message}`)));
-      sock.on("close", () => fail(new Error("cmux's agent daemon closed the connection")));
+      sock.on("error", (e) => fail(new DaemonAway(`cmux's agent daemon is not reachable at ${this.path}: ${e.message}`)));
+      sock.on("close", () => fail(new DaemonAway("cmux's agent daemon closed the connection")));
       sock.on("data", (d) => {
         this.buf += d.toString();
         for (let i = this.buf.indexOf("\n"); i >= 0; i = this.buf.indexOf("\n")) {
@@ -281,13 +288,13 @@ export class AcpmuxSocket implements LocalChats {
     return r.inCloud ?? undefined;
   }
 
-  async resume(sessionId: string, o: { force?: boolean; move?: string } = {}) {
+  async resume(sessionId: string, o: { force?: boolean; move?: string; once?: boolean } = {}) {
     // A daemon that restarts just now still holds the chat for Cloud: this has to reach it.
     for (const until = Date.now() + RESUME_WAIT_MS; ; await new Promise((r) => setTimeout(r, 500))) {
       try {
         await this.dial();
       } catch (e) {
-        if (Date.now() < until) continue;
+        if (!o.once && Date.now() < until) continue;
         throw e;
       }
       await this.request("_acpmux/wake", { sessionId, fromCloud: o.move ? { move: o.move } : true, ...(o.force ? { force: true } : {}) });
