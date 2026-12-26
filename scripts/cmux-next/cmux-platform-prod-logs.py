@@ -2009,7 +2009,10 @@ VM_MSGS = frozenset({
     # A person's start the 1 s hedge sent again (workers/cmux-vm src/upstream/live.ts hedgedStart): with its VM state and
     # resend count, a slow resume reads as a resent start or as one slow provider call. Before, the line was dropped.
     "cmux-vm start resent: the first start is unanswered and the VM has not started",
+    # A delete the provider failed, read once (src/upstream/live.ts deleteVm): the state a machine nobody can delete is in.
+    "cmux-vm delete failed and the VM is still there",
 })
+VM_DELETE_STATES = frozenset({"running", "paused", "stopped", "starting", "pausing", "unknown"})
 # The resent start's VM state (the provider's fixed state words) and its resend number.
 VM_START_STATES = frozenset({"paused", "stopped", "starting", "pausing"})
 # The agent reaper report's counts (ReapReport), kept as ints.
@@ -2087,6 +2090,8 @@ def vm_log(text):
             out["state"] = pairs["state"]
         if re.fullmatch(r"[0-9]", pairs.get("resend") or ""):
             out["resend"] = int(pairs["resend"])
+    if msg == "cmux-vm delete failed and the VM is still there" and pairs.get("state"):
+        out["state"] = pairs["state"] if pairs["state"] in VM_DELETE_STATES else "other"
     if msg == "cmux-vm agent reaper":
         for k in VM_REAPER_COUNTS:
             if re.fullmatch(r"[0-9]{1,6}", pairs.get(k) or ""):
