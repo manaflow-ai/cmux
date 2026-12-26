@@ -318,6 +318,9 @@ struct ChatNativeWidgets {
             let body = NSMutableAttributedString()
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byClipping
+            // Left to right in every language, as `codeText` (code-card-rtl).
+            paragraph.alignment = .left
+            paragraph.baseWritingDirection = .leftToRight
             paragraph.tabStops = [NSTextTab(textAlignment: .left, location: 14)]
             paragraph.defaultTabInterval = 14
             for (n, diffLine) in preview.lines.enumerated() {
