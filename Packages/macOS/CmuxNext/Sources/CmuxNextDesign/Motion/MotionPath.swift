@@ -310,6 +310,8 @@ public struct MotionPath {
         let t = min(max(t, 0), 1)
         guard let function else { return CGFloat(t) }
         let (x1, y1, x2, y2) = (function.x1, function.y1, function.x2, function.y2)
+        // When x(s) and y(s) are identical, y(x⁻¹(t)) is exactly t. No inverse solve is needed.
+        if x1 == y1, x2 == y2 { return CGFloat(t) }
         func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double {
             let u = 1 - s
             return 3 * u * u * s * a + 3 * u * s * s * b + s * s * s
