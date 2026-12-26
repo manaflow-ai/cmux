@@ -7,7 +7,7 @@
 //!   which message a run ends with, or why it refuses.
 //! - [`live_swift`]: Start / Stop Swift Live Mode: the refusal ladder (no CLI, not a tagged DEV
 //!   build, no checkout, already on or off) and the detached argv.
-//! - [`history_entry`]: Go Back or Forward to…: the typed offset to go to, or no entry.
+//! - [`history_entry`]: Go Back or Forward To…: the typed offset to go to, or no entry.
 //! - [`comment_target`]: Comment… on a terminal selection: whether the terminal can comment into
 //!   its workspace chat, the root folder and the dialog's source title.
 //! - [`chief_toggle`]: the Chief computer page toggle: close first, else which conversation opens.
@@ -159,7 +159,7 @@ pub fn live_swift(ask: &LiveSwiftAsk) -> LivePlan {
     }
 }
 
-/// What Go Back or Forward to… knows of the tab's back-forward list.
+/// What Go Back or Forward To… knows of the tab's back-forward list.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HistoryEntryAsk {
