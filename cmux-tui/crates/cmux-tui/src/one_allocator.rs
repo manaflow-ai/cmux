@@ -111,9 +111,9 @@ pub(crate) fn run() -> i32 {
             unsafe { block.cast::<u8>().write_bytes(1, SIZE - 1) };
             // SAFETY of `free`: made by `make`, all by mimalloc (above), freed once.
             let (free, address) = (way.free, block as usize);
-            if std::thread::spawn(move || free(address as *mut c_void)).join().is_err() {
-                return 1;
-            }
+            std::thread::scope(|scope| {
+                scope.spawn(move || free(address as *mut c_void));
+            });
         }
         let kept = resident_bytes().saturating_sub(before);
         if kept > KEPT_LIMIT {
