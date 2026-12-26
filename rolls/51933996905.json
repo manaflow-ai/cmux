@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51933996905",
+  "recorded_at": "2026-12-26T10:34:12Z",
+  "reason": "cmux-tui 3df536b80a6f changes the image's cmux-tui (pinned dc88e12ac1d5)",
+  "dry_run": false,
+  "cmux_tui": "3df536b80a6f844dacfa446b19cc45f5d9708296",
+  "fixes": [
+    {
+      "sha": "3df536b80a6f844dacfa446b19cc45f5d9708296",
+      "mergedAt": "2026-12-26T10:08:01Z",
+      "subject": "live sync: offer the file a sync that died left behind (#89077)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T10:34:12Z",
+    "snapshot_id": "sh-a2093f0df5ac41fdaa006467bd9ee6f8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51933996905): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e76d06fe1476c7ef6f4efa3b2dc3b83e390ebdd9",
+    "image": "cloud-native-auto-3df536b8-51933996905-1",
+    "revision": "ci-51933996905-1",
+    "at": "2026-12-26T10:34:12Z"
+  },
+  "rolled_back": false
+}
