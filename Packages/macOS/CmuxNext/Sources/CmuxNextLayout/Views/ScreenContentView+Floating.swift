@@ -52,10 +52,8 @@ extension ScreenContentView {
         case .ended, .cancelled:
             guard let drag = floatState.drag, drag.pane == pane else { return }
             floatState.drag = nil; resizeGestureReleased()
-            if case .cancelled = phase { return reconcile(animated: false, floatsOnly: true) }
-            if !drag.moved(in: bounds.size) || !context.model.setFloatingFrame(pane, frame: drag.frame) {
-                reconcile(animated: false, floatsOnly: true)
-            }
+            if case .ended = phase, drag.moved(in: bounds.size), context.model.setFloatingFrame(pane, frame: drag.frame) { return }
+            reconcile(animated: false, floatsOnly: true)
         }
     }
 }
