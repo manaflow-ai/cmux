@@ -1,6 +1,6 @@
 //! RFD 0170 phase 1, Session Info: the projection shows only what the viewer may read.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

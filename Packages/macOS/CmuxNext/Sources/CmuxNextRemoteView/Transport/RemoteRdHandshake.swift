@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// The viewer's side of the `cmux.rd/1` session setup. The rules live in Rust
@@ -81,7 +82,7 @@ public nonisolated struct RemoteRdHandshake: Sendable, Equatable {
         if let phase = Self.phase(next["phase"]) { self.phase = phase }
         welcome = (next["welcome"] as? [String: Any]).flatMap { welcome in
             (try? JSONSerialization.data(withJSONObject: welcome))
-                .flatMap { try? JSONDecoder().decode(RemoteRdWelcome.self, from: $0) }
+                .flatMap { try? JSONCoders.decode(RemoteRdWelcome.self, from: $0) }
         }
     }
 

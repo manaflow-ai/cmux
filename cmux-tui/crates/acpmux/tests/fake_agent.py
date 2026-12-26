@@ -168,7 +168,6 @@ import hashlib
 import json
 import sys
 import os
-import json
 import threading
 import time
 
@@ -471,26 +470,22 @@ def prompt_text(params):
     if os.environ.get("FAKE_ECHO_ATTRIBUTION") != "1":
         blocks = [unwrapped(b) for b in blocks if not is_attribution(b)]
     text = "".join(b.get("text", "") for b in blocks)
-    # A test of the delivery envelope itself must see it on the wire.
-    if os.environ.get("FAKE_ECHO_WRAPPERS") == "1":
+    # A test of the delivery envelope or of who wrote a part must see the text as it was sent.
+    if "1" in (os.environ.get("FAKE_ECHO_WRAPPERS"), os.environ.get("FAKE_ECHO_ATTRIBUTION")):
         return text
     return unwrap_product_wrappers(text)
 
 
-def product_wrapper_markers():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_wrappers.json")
-    try:
-        with open(path) as f:
-            return tuple(json.load(f))
-    except (OSError, ValueError):
-        return ("[cmux agent message", "<cross-session-message", "[inbox digest]", "[inbox]",
-                "[notice from ", "From another agent (")
+# The openings of the product's delivery envelopes. Kept in the file, the same in each fake: a fake
+# runs from a lone copy (`the_fakes_read_no_sibling_file`).
+PROMPT_WRAPPERS = ("[cmux agent message", "<cross-session-message", "[inbox digest]", "[inbox]",
+                   "[notice from ", "From another agent (")
 
 
 def unwrap_product_wrappers(text):
     """Return fixture words after removing the product's delivery envelopes."""
-    markers = product_wrapper_markers()
-    starts = lambda marker: any(stripped.startswith(marker) for marker in markers if marker == marker)
+    markers = PROMPT_WRAPPERS
+    starts = lambda marker: any(stripped.startswith(marker) for marker in markers)
     for _ in range(8):
         stripped = text.strip()
         if starts("[cmux agent message"):

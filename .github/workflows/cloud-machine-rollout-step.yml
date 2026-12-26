@@ -7,6 +7,19 @@ name: Cloud machine rollout step
 # the same build at the next share, re-signed and published through scripts/ci/cmux-machine-channel-point.sh
 # (web-ota-pointer.py newer takes a wider file of the same build, never a narrower one), or a hold and why.
 #
+# Before a step by hand: it re-signs the file with a new `published_at`, and the next build waits 12 hours from that
+# time (web-ota-pointer.py waits_for, FINISH_FIRST_SECONDS) unless this one is at every customer by then. So each step
+# below 100% starts those 12 hours again. docs/cloud-guest-upgrades.md, "Finish first", has the way past it.
+#
+# By hand, straight to one share of one build (scripts/cmux-next/cloud-machine-step-to.py): every check of the step
+# still decides but the 30 minutes and the one-step-at-a-time, and a channel that names another build is left alone.
+#   gh workflow run cloud-machine-rollout-step.yml -R manaflow-ai/cmux --ref feat-cmux-next \
+#     -f commit=SHA -f to=internal-100
+#
+# By itself only when asked: on its schedule the job does nothing unless repository variable
+# CLOUD_MACHINE_ROLLOUT_STEP_BY_ITSELF is "true". It is unset, so a person takes every step. By hand it always works,
+# and a push of this file never steps. The schedule reads main's twin of this file, which has the same condition.
+#
 # Off by default: the job runs only when vars.CLOUD_MACHINE_FIRST_PCT is set, the same variable that makes
 # cmux-machine-channel.yml sign a first share at all. Unset, the channel carries no rollout field, every machine
 # takes every build, and this does nothing. The inventory source is a stub today (no per-commit Cloud
@@ -18,6 +31,18 @@ on:
   schedule:
     - cron: "4,19,34,49 * * * *"
   workflow_dispatch:
+    inputs:
+      commit:
+        description: "With `to`: the build to widen, its full commit. Another build on the channel is refused"
+        required: false
+        default: ""
+        type: string
+      to:
+        description: "The share to go to; next: one step on, once the current share is 30 minutes old"
+        required: false
+        default: next
+        type: choice
+        options: [next, internal-50, internal-100, customer-1, customer-10, customer-50, customer-100]
   push:
     branches: [feat-cmux-next]
     paths: [.github/workflows/cloud-machine-rollout-step.yml]
@@ -39,7 +64,8 @@ jobs:
   step:
     name: step the Cloud machine channel's rollout share
     # Native-timer cutover switch: set repo variable CLOUD_MACHINE_ROLLOUT_STEP_GHA_OFF=true once host timer owns this schedule.
-    if: ${{ (github.event_name != 'schedule' || vars.CLOUD_MACHINE_ROLLOUT_STEP_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux' && vars.CLOUD_MACHINE_FIRST_PCT != '') }}
+    # A push of this file only registers it: a merge must never widen a share.
+    if: ${{ github.event_name != 'push' && (github.event_name != 'schedule' || vars.CLOUD_MACHINE_ROLLOUT_STEP_GHA_OFF != 'true') && (github.event_name == 'workflow_dispatch' || vars.CLOUD_MACHINE_ROLLOUT_STEP_BY_ITSELF == 'true') && (github.repository == 'manaflow-ai/cmux' && vars.CLOUD_MACHINE_FIRST_PCT != '') }}
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -71,6 +97,8 @@ jobs:
           # The ML-DSA-87 partner of the key above (web-ota-pointer.py sign).
           CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           CLOUD_MACHINE_INVENTORY_URL: ${{ vars.CLOUD_MACHINE_INVENTORY_URL }}
+          STEP_COMMIT: ${{ inputs.commit }}
+          STEP_TO: ${{ inputs.to }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/machine-channel-step"
@@ -78,10 +106,16 @@ jobs:
           keys=Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
           curl -fsS --retry 3 --max-time 60 -o "$dir/current.json" \
             "https://files.cmux.com/cmux-tui/channels/cloud-machine.json?step=$GITHUB_RUN_ID"
-          commit="$(python3 scripts/cmux-next/web-ota-pointer.py verify --pointer "$dir/current.json" --keys "$keys" \
-            --purpose cmux-cloud-machine-update --channel cloud-machine --allow-expired |
-            python3 -c 'import json, sys; print(json.load(sys.stdin)["commit"])')"
+          python3 scripts/cmux-next/web-ota-pointer.py verify --pointer "$dir/current.json" --keys "$keys" \
+            --purpose cmux-cloud-machine-update --channel cloud-machine --allow-expired > "$dir/verified.json"
+          commit="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$dir/verified.json")"
           scripts/ci/cmux-machine-channel-inventory.sh "$commit" "$dir/inventory.json"
+          if [[ -n "$STEP_COMMIT" || "${STEP_TO:-next}" != next ]]; then
+            python3 scripts/cmux-next/cloud-machine-step-to.py --commit "$STEP_COMMIT" --to "$STEP_TO" \
+              --verified "$dir/verified.json" --current "$dir/current.json" --keys "$keys" \
+              --inventory "$dir/inventory.json" --out "$dir/payload.json" 2> >(tee -a "$GITHUB_STEP_SUMMARY" >&2)
+            exec scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
+          fi
           rc=0
           python3 scripts/ci/cmux-machine-channel.py step --current "$dir/current.json" --keys "$keys" \
             --inventory "$dir/inventory.json" --out "$dir/payload.json" 2> >(tee -a "$GITHUB_STEP_SUMMARY" >&2) || rc=$?

@@ -85,6 +85,8 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudArtifactsRead
             | Op::CloudMachineIo
             | Op::CloudMachineChatAccess
+            | Op::CloudMachinePersonalRead
+            | Op::CloudMachinePersonalChange
             | Op::CloudMachineShareChat
             | Op::CloudMachineChatSecrets
             | Op::CloudMachineChiefStart
@@ -240,6 +242,18 @@ mod calls {
             Ok(parsed) => parsed,
             Err(error) => return send_resource_response(writer, id, operation, Err(error)),
         };
+        // A hand-off wait outlives its request (`message_writer/long_connection.rs`): a terminal's
+        // connection leaves the short lane first, or 48 waiting agents keep every hook and typed
+        // command out. A one-shot check (`timeoutMs` 0) ends at once and is no long work.
+        let waits = call.call == "owner.handoff_wait"
+            && call.args.get("timeoutMs").and_then(Value::as_i64) != Some(0);
+        if waits && let Err(full) = writer.long.hold() {
+            let name = operation.wire_name();
+            let error = super::super::message_writer::long_connection::long_connections_full_error(
+                name, full,
+            );
+            return send_resource_response(writer, id, operation, Err(error));
+        }
         let rt = match runtime() {
             Ok(rt) => rt,
             Err(message) => {
@@ -334,12 +348,10 @@ mod calls {
                 .map_err(|_| invalid("key_base64", "key_base64 is not base64"))?,
         );
         let api_trimmed = api.trim().to_owned();
-        let cloud_backend = cmux_cloud_api::effective_cloud_backend(
-            text(fields, "cloud_backend").as_deref(),
-            &api_trimmed,
-            call,
-        )
-        .map(str::to_owned);
+        let chosen_backend = text(fields, "cloud_backend");
+        let cloud_backend =
+            cmux_cloud_api::effective_cloud_backend(chosen_backend.as_deref(), &api_trimmed, call)
+                .map(str::to_owned);
         let request = Request {
             call: call.to_owned(),
             api: api_trimmed,
@@ -352,7 +364,12 @@ mod calls {
             cloud_backend,
             args,
         };
-        Ok((request, key))
+        // With the choice as it was made: `request` no longer has it for an address that is told no
+        // backend, and a build that chose v3 must hear that.
+        match cmux_cloud_api::refused_on_cloud_v3(chosen_backend.as_deref(), &request.api, call) {
+            Some(failure) => Err(refusal(operation, &request, &failure)),
+            None => Ok((request, key)),
+        }
     }
 
     /// Runs one call asynchronously: its result, or its refusal scrubbed of both credentials.

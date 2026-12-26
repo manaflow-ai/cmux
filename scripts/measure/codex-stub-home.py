@@ -64,9 +64,9 @@ def is_stub_auth(path: Path) -> bool:
 
 
 def pick_home(home: Path, work: Path) -> Path:
-    """A move reads the Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts findTranscript), not under
-    a profile's CODEX_HOME, so the stub's Codex goes in $HOME/.codex. A folder holding a real login or config (a
-    person's Mac) is never touched: the stub gets WORK/codex-home and its moves fail "no codex transcript". The
+    """The stub's Codex goes in $HOME/.codex, Codex's usual folder. One holding a real login or config (a person's
+    Mac) is never touched: the stub gets WORK/codex-home, and a move reads its transcript where the harness's
+    CODEX_HOME says (cloud-ts moves.ts sessionOf). The
     stub's own sign-in from an earlier run is not a real one: a display user's home persists across runs
     (cmuxci-gui-01, runs 48453062037 and 48533421420 wrote it), and calling it real sent every later run there to
     the scratch folder (run 48553792792: "no codex transcript for session ... under /Users/cmuxci-gui-01")."""

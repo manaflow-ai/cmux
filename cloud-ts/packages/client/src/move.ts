@@ -28,6 +28,7 @@ import {
   applySnapshot,
   downloadFile,
   findTranscript,
+  type LocalTranscriptFile,
   haves,
   makeBundle,
   markSynced,
@@ -57,8 +58,10 @@ export type LocalSession = {
   /** The harness's own session id (Claude Code's session id, Codex's rollout id). */
   agentSessionId: string;
   title?: string;
-  /** Where the harness keeps its files; default the person's home. */
+  /** The home the harness keeps its files under; default the person's. */
   home?: string;
+  /** The folder the harness was given for its files (CLAUDE_CONFIG_DIR, CODEX_HOME); default its usual one in `home`. */
+  agentHome?: string;
   /** Names this computer; default its host name. */
   hostId?: string;
 };
@@ -97,6 +100,8 @@ export type BringBackOpts = {
   step?: MoveStep;
   cwd?: string;
   home?: string;
+  /** As `LocalSession.agentHome`: the transcript goes back where the local harness reads it. */
+  agentHome?: string;
   /** Apply even when the folder changed since the chat left (the old state is kept under a backup ref). */
   force?: boolean;
   /** Stop a running turn instead of refusing. */
@@ -168,6 +173,13 @@ async function resolveLocal(client: CloudClient, target: LocalSession | string, 
   return { chat, s: { cwd: chat.localCwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: o.home, hostId: chat.hostId ?? undefined } };
 }
 
+/** The transcript of a chat on this computer. */
+export function localTranscript(s: LocalSession, home: string = s.home ?? homedir()): LocalTranscriptFile[] {
+  const files = findTranscript(s.agent, home, s.cwd, s.agentSessionId, s.agentHome);
+  if (!files.length) throw new MoveError("no_transcript", "This chat's saved conversation wasn't found on this computer, so it can't move to Cloud. The chat is still here.");
+  return files;
+}
+
 /**
  * Move a local chat to Cloud: the branch, the staged and unstaged changes, the untracked files
  * .gitignore lets through and the harness transcript go up, a machine restores them and
@@ -182,8 +194,7 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
   const { chat, s } = await step("register", () => resolveLocal(client, target, o));
   const home = s.home ?? o.home ?? homedir();
   const io = blobs(client);
-  const files = findTranscript(s.agent, home, s.cwd, s.agentSessionId);
-  if (!files.length) throw new MoveError("no_transcript", `no ${s.agent} transcript for session ${s.agentSessionId} under ${home}`);
+  const files = localTranscript(s, home);
   // The harness is stopped, so the transcript is final: it goes up while the folder is snapshotted, bundled
   // and sent (the two share nothing but the connection).
   const transcriptUp = step("upload_transcript", () => uploadTranscript(io, files));
@@ -265,7 +276,7 @@ export async function bringBack(client: CloudClient, id: string, o: BringBackOpt
       let bundle: string | null = null;
       if (m.git.bundle) await step("download_folder", () => downloadFile(io, m.git.bundle!, (bundle = join(tmp, "in.bundle"))));
       backupRef = (await step("apply_folder", () => applySnapshot(root, m.git, bundle, { force: o.force }))).backupRef;
-      transcript = await step("restore_transcript", () => restoreTranscript(io, m.agent, home, cwd, m.transcript));
+      transcript = await step("restore_transcript", () => restoreTranscript(io, m.agent, home, cwd, m.transcript, o.agentHome));
     } catch (e) {
       await client.call("POST", `/v1/move/chats/${chat.id}/back/abort`, { transferId: begin.transferId }).catch(() => {});
       throw e;

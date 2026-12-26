@@ -67,6 +67,21 @@ export function whoElseCall(item: AcpmuxActivity): WhoElseCall | undefined {
   return { pending: pending && !answer, answer };
 }
 
+function containsAsciiCI(haystack: string, needleLower: string): boolean {
+  if (haystack.indexOf(needleLower) >= 0) return true;
+  const nLen = needleLower.length;
+  const limit = haystack.length - nLen;
+  if (limit < 0) return false;
+  const first = needleLower.charCodeAt(0);
+  for (let i = 0; i <= limit; i += 1) {
+    if ((haystack.charCodeAt(i) | 32) !== first) continue;
+    let j = 1;
+    while (j < nLen && (haystack.charCodeAt(i + j) | 32) === needleLower.charCodeAt(j)) j += 1;
+    if (j === nLen) return true;
+  }
+  return false;
+}
+
 function asksWhoElse(tool: Tool): boolean {
   const mcp = mcpCall(tool);
   // Another server's tool of the same name is that server's: its output draws as itself.
@@ -74,8 +89,14 @@ function asksWhoElse(tool: Tool): boolean {
     const server = mcp.server.toLowerCase();
     return (server === "acpmux" || server === "cmux") && TOOL_NAME.test(mcp.tool);
   }
-  if (TOOL_NAME.test(tool.title.trim())) return true;
-  return Boolean(tool.command && CLI.test(tool.command) && /--json\b/.test(tool.command));
+  const title = tool.title.trim();
+  if (title.length >= 7) {
+    const first = title.charCodeAt(0) | 32;
+    if ((first === 119 || first === 97) && TOOL_NAME.test(title)) return true;
+  }
+  const cmd = tool.command;
+  if (!cmd || cmd.indexOf("--json") < 0 || !containsAsciiCI(cmd, "acpmux")) return false;
+  return CLI.test(cmd) && /--json\b/.test(cmd);
 }
 
 /// The answer anywhere in `value`: the object itself, an MCP result's structured content or text
