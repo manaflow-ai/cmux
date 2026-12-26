@@ -80,14 +80,14 @@ fn counts(name: &str) -> Option<Counts> {
         | "browser.input.key"
         | "browser.input.text"
         | "browser.input.wheel"
-        // A terminal, a pane or a workspace somebody opens. `create-terminal` is not here: the app
-        // also sends it by itself, to give an empty workspace a terminal.
+        // A terminal, a pane or a workspace somebody opens. Two are not here, for the app also
+        // sends them by itself as it shows a window again: `create-terminal` gives an empty
+        // workspace a terminal, `restart-tab` starts a kept tab's shell (`wakeParkedTabs`).
         | "new-tab"
         | "new-pane"
         | "new-pane-right"
         | "split"
         | "new-workspace"
-        | "restart-tab"
         | "tab.create_terminal"
         | "pane.create"
         | "pane.split"

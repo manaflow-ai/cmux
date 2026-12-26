@@ -113,12 +113,25 @@ fn polls_attaches_forwards_and_syncs_are_no_act() {
         "loopback-data",
         "agent-session-attach",
         "agent-transfer-page",
-        "create-terminal",
         "shell-run",
         "a-command-added-later",
     ] {
         let line = json!({"id": 1, "cmd": cmd, "surface": 3, "text": "x", "bytes": "bHM="});
         assert!(!act(line), "{cmd}");
+    }
+}
+
+/// What the app sends with nobody there as it restores its windows or its link comes back.
+#[test]
+fn restoring_a_window_is_no_act() {
+    for line in [
+        json!({"id": 1, "cmd": "list-workspaces"}),
+        json!({"id": 1, "cmd": "attach-surface", "surface": 3}),
+        json!({"id": 1, "cmd": "resize-attached-view", "surface": 3, "cols": 80, "rows": 24}),
+        json!({"id": 1, "cmd": "create-terminal", "workspace": 3}),
+        json!({"id": 1, "cmd": "restart-tab", "surface": 3}),
+    ] {
+        assert!(!act(line.clone()), "{line}");
     }
 }
 
