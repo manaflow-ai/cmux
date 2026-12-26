@@ -1315,6 +1315,9 @@ jobs:
   conformance:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
+      # The saved build keeps no crate of ours (cargo-build-r2 strips them), so nothing ever reads incremental files:
+      # they only fill the disk (tests/test_r2_cargo_key_cargo_home.py StrippedSavesBuildWithoutIncremental).
+      CARGO_INCREMENTAL: "0"
     name: seven-language live conformance
     needs: contract
     # By the crate graph (the contract job's graph step); a failed or skipped router never skips it.
