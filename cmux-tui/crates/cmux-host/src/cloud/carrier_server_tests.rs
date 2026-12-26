@@ -441,6 +441,10 @@ struct Live {
     >,
     /// Ticket requests that came back.
     answered: Mutex<u64>,
+    /// While set, the pooled connection is dead with nothing saying so: a
+    /// ticket request on it hangs to the transport's bound. A reset (a new
+    /// connection) clears it.
+    dead_pool: Mutex<bool>,
 }
 
 impl Live {
@@ -483,6 +487,11 @@ impl Http for LiveHttp {
             *tickets += 1;
             *tickets
         };
+        if *self.0.dead_pool.lock().unwrap() {
+            // The 20 s request bound, cut short: the test fails well before it.
+            std::thread::sleep(Duration::from_secs(8));
+            return Err("operation timed out".into());
+        }
         let gate = self.0.ticket_gates.lock().unwrap().pop_front();
         if let Some((entered, gate)) = gate {
             let _ = entered.send(());
@@ -497,6 +506,7 @@ impl Http for LiveHttp {
 
     fn reset(&self) {
         *self.0.resets.lock().unwrap() += 1;
+        *self.0.dead_pool.lock().unwrap() = false;
     }
 
     fn fresh(&self) -> Option<Self> {
@@ -540,6 +550,29 @@ fn a_carrier_bind_keeps_a_ticket_and_the_register_reads_it_at_once() {
     assert_eq!(live.tickets(), 1, "the Register read the kept ticket: no request");
     // A handed-out ticket is not kept: the next ask (a failed Register) gets a new one.
     assert_eq!(ask(&path, r#"{"carrier_ticket": {}}"#)["ticket"], "t-2");
+    drop(server);
+}
+
+/// Production journeys (runs 48092854418, 48039720193): the bind's ticket
+/// registered, then the machine's connections from its first second died
+/// silently. The registration found its own death and asked again, and that
+/// ask on the bind's pooled connection hung 20 s (`refused
+/// carrier.unreachable in 20001 ms`) while the next one, on a new
+/// connection, answered in 367 ms. An ask goes on a new connection.
+#[test]
+fn an_ask_after_the_kept_ticket_goes_on_a_new_connection_not_the_binds_dead_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, path, live, _resumes) = live_server(&dir, 300, super::ASK_WAIT);
+    server.bound(client_with(LiveHttp(Arc::clone(&live))), true);
+    wait_for("the ticket asked for at the bind", || live.tickets() == 1);
+    assert_eq!(ask(&path, r#"{"carrier_ticket": {}}"#)["ticket"], "t-1");
+    // The machine's network settles: the pooled connection is dead.
+    *live.dead_pool.lock().unwrap() = true;
+    let started = Instant::now();
+    let reply = ask(&path, r#"{"carrier_ticket": {}}"#);
+    assert_eq!(reply["ticket"], "t-2", "{reply}");
+    assert!(started.elapsed() < Duration::from_secs(2), "waited {:?}", started.elapsed());
+    assert_eq!(*live.resets.lock().unwrap(), 1, "the ask dropped the pooled connection");
     drop(server);
 }
 
