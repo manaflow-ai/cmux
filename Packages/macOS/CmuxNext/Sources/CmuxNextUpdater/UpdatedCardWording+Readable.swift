@@ -23,35 +23,33 @@ nonisolated extension UpdatedCardWording {
     static let productWords: Set<String> = ["cmux", "next", "cmux-next", "cmuxnext"]
 
     static func withoutWorkCodes(_ text: String) -> String {
-        let spaced = P.whitespaceRun.replacingAll(in: P.workCodes.replacingAll(in: text, with: " "), with: " ")
-        return trim(P.spaceBeforeStop.replacingAll(in: spaced, with: "$1"))
+        WordingText(text).withoutWorkCodes()
     }
 
     static func plainLine(_ text: String) -> String {
-        let out = P.edgePunct.replacingAll(in: P.cmuxArea.replacingFirst(in: withoutWorkCodes(text)))
+        let out = WordingText(WordingText(withoutWorkCodes(text)).strippingCmuxArea()).strippingEdgePunct()
         return out.isEmpty ? "" : capitalized(out)
     }
 
     /// readableChange.ts `capitalized`: a leading brand ("macOS") keeps its casing.
     static func capitalized(_ text: String) -> String {
-        P.leadingBrand.test(text) ? text : upperFirst(text)
+        WordingText(text).hasLeadingBrand ? text : upperFirst(text)
     }
 
     static func strip(_ text: String) -> String {
-        P.edgeDots.replacingAll(in: trim(P.refs.replacingAll(in: withoutWorkCodes(text))))
+        WordingText(trim(WordingText(withoutWorkCodes(text)).strippingRefs())).strippingEdgeDots()
     }
 
     /// A machine-made line (a commit subject, or a summary line made from one) as summary_entry reads it.
     static func readableChange(_ subject: String) -> Readable {
         var text = withoutWorkCodes(subject)
         func internalChange(_ title: String) -> Readable { Readable(title: capitalized(strip(title)), isInternal: true, group: .changed) }
-        if text.isEmpty || P.mergeRevertBead.test(text) { return internalChange(text) }
+        if text.isEmpty || WordingText(text).isMergeRevertBead { return internalChange(text) }
         var group = ChangeGroup.changed
-        while let match = P.conventional.first(text) {
-            let kind = (P.conventional.group(match, "type", in: text) ?? "").lowercased()
-            let rest = P.conventional.group(match, "rest", in: text) ?? ""
-            let scopes = (P.conventional.group(match, "scope", in: text) ?? "").lowercased()
-                .split(separator: ",", omittingEmptySubsequences: false)
+        while let match = WordingText(text).matchConventional() {
+            let kind = match.type.lowercased()
+            let rest = match.rest
+            let scopes = match.scope.lowercased().split(separator: ",", omittingEmptySubsequences: false)
             if internalTypes.contains(kind) || scopes.contains(where: { internalScopes.contains(trim(String($0))) }) {
                 return internalChange(rest)
             }
@@ -64,46 +62,46 @@ nonisolated extension UpdatedCardWording {
             text = rest
             break
         }
-        while let label = P.label.first(text) {
-            let rest = P.label.group(label, "rest", in: text) ?? ""
-            let words = (P.label.group(label, "area", in: text) ?? "").lowercased()
+        while let label = WordingText(text).matchLabel() {
+            let rest = label.rest
+            let words = label.area.lowercased()
                 .split(separator: " ", omittingEmptySubsequences: false).map(String.init).filter { !productWords.contains($0) }
-            let scopes = (P.label.group(label, "scope", in: text) ?? "").lowercased()
+            let scopes = label.scope.lowercased()
                 .split(separator: ",", omittingEmptySubsequences: false).map { trim(String($0)) }.filter { !$0.isEmpty }
             if (words + scopes).contains(where: { P.internalAreaShape.test($0) || internalTypes.contains($0) }) {
                 return internalChange(rest)
             }
             text = rest
         }
-        text = strip(P.cmuxArea.replacingFirst(in: P.areaPrefix.replacingFirst(in: text)))
-        if text.isEmpty || P.internalWords.test(text) || P.internalBackend.test(text)
-            || P.codeLike.test(P.brands.replacingAll(in: text)) || P.toolName.test(text) || P.prNumber.test(text)
-            || P.squashRepair.test(text) {
+        text = strip(WordingText(WordingText(text).strippingAreaPrefix()).strippingCmuxArea())
+        let scan = WordingTokenScan(text)
+        if text.isEmpty || scan.matchesInternalWordsOrBackend()
+            || scan.matchesCodeLikeAfterBrands()
+            || scan.matchesToolName()
+            || scan.matchesPrNumber()
+            || scan.matchesSquashRepair() {
             return internalChange(text)
         }
-        if group == .changed && P.newVerb.test(text) {
-            group = .new
-        } else if group == .changed && P.fixVerb.test(text) {
-            group = .fixed
+        if group == .changed {
+            group = WordingText(text).leadingVerbGroup()
         }
         return Readable(title: capitalized(text), isInternal: false, group: group)
     }
 
     /// A human-written title: only bead ids and the product's own label come off.
     static func tidyTitle(_ title: String) -> String {
-        capitalized(plainLine(strip(P.productLabel.replacingFirst(in: title))))
+        capitalized(plainLine(strip(WordingText(title).strippingProductLabel())))
     }
 
     /// The subject a `Revert "…"` commit undoes, else nil.
     static func revertedSubject(_ subject: String) -> String? {
-        let text = trim(subject)
-        return P.revert.first(text).flatMap { P.revert.group($0, 1, in: text) }
+        WordingText(subject).revertedSubject()
     }
 
     /// A title of at most `limit` UTF-16 units: the text when it fits, else its first clause when that
     /// fits, has three words and does not end on a joining word, else nil.
     static func shortTitle(_ text: String, limit: Int = 60) -> String? {
-        let clean = P.trailingDots.replacingAll(in: trim(text))
+        let clean = WordingText(trim(text)).strippingTrailingDots()
         if length(clean) <= limit { return clean }
         let ns = clean as NSString
         for match in P.clause.matches(clean) {
@@ -133,25 +131,25 @@ nonisolated extension UpdatedCardWording {
 
     /// The area a commit subject names, lowercased ("sidebar" from "cmux-next sidebar: …"), else nil.
     static func changeArea(_ subject: String) -> String? {
+        guard subject.utf8.contains(0x3A) else { return nil }
         var text = subject.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         var area: String?
-        while let match = P.conventional.first(text) {
-            let kind = (P.conventional.group(match, "type", in: text) ?? "").lowercased()
-            let rest = P.conventional.group(match, "rest", in: text) ?? ""
+        while let match = WordingText(text).matchConventional() {
+            let kind = match.type.lowercased()
+            let rest = match.rest
             if kind != "cmux-next" && kind != "cmuxnext" {
-                let scope = trim((P.conventional.group(match, "scope", in: text) ?? "")
-                    .split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) ?? "").lowercased()
+                let scope = trim(match.scope.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) ?? "").lowercased()
                 area = !scope.isEmpty && !productWords.contains(scope) ? scope : nil
                 text = rest
                 break
             }
             text = rest
         }
-        while let label = P.label.first(text) {
-            let words = (P.label.group(label, "area", in: text) ?? "").lowercased()
+        while let label = WordingText(text).matchLabel() {
+            let words = label.area.lowercased()
                 .split(separator: " ", omittingEmptySubsequences: false).map(String.init).filter { !productWords.contains($0) }
             if !words.isEmpty { area = words.joined(separator: " ") }
-            text = P.label.group(label, "rest", in: text) ?? ""
+            text = label.rest
         }
         return area
     }
@@ -161,13 +159,25 @@ nonisolated extension UpdatedCardWording {
         var detail: String?
     }
 
-    static func judged(_ text: String) -> Readable { readableChange(P.uiNames.replacingAll(in: text, with: "Apple")) }
+    static func judged(_ text: String) -> Readable {
+        let (replaced, _) = WordingText(text).replacingUINames()
+        return readableChange(replaced)
+    }
 
     /// Whether `text` says how the app is built rather than what a person sees.
     static func isJargon(_ text: String) -> Bool {
-        let unquoted = P.quoted.replacingAll(in: text)
-        return P.jargon.test(unquoted) || P.jargonCased.test(unquoted) || P.builderVerb.test(unquoted) || P.timing.test(unquoted)
-            || P.loadingLabel.test(text) || judged(unquoted).isInternal
+        isJargon(text, knownNotInternal: nil)
+    }
+
+    private static func isJargon(_ text: String, knownNotInternal: String?) -> Bool {
+        let unquoted = WordingText(text).strippingQuoted()
+        if WordingTokenScan(unquoted).matchesJargonSignals(original: text) {
+            return true
+        }
+        if let known = knownNotInternal, unquoted == known {
+            return false
+        }
+        return judged(unquoted).isInternal
     }
 
     static func pluralNoun(_ noun: String) -> String {
@@ -178,6 +188,7 @@ nonisolated extension UpdatedCardWording {
 
     /// A known shape of builder's line said the way a person notices it, else nil.
     static func rewritten(_ text: String) -> String? {
+        guard WordingTokenScan(text).mayRewrite() else { return nil }
         if P.connection.test(text) && P.clearer.test(text) {
             let thing = P.connectedThing.first(text).flatMap { P.connectedThing.group($0, 1, in: text) }
             let name = thing.map { capitalized($0.lowercased() == "ios" ? "iOS" : $0) } ?? "cmux"
@@ -195,15 +206,17 @@ nonisolated extension UpdatedCardWording {
 
     /// A change's title and detail as the popover says them, or nil when nothing a person sees changed.
     static func plainChange(_ title: String, detail: String?, language: String, past: Bool = true) -> PlainChange? {
-        if !P.englishCode.test(language) { return PlainChange(title: title, detail: detail?.isEmpty == false ? detail : nil) }
-        let raw = strip(plainLine(P.prParen.replacingAll(in: title)))
+        if !WordingText(language).isEnglishCode { return PlainChange(title: title, detail: detail?.isEmpty == false ? detail : nil) }
+        let raw = strip(plainLine(WordingText(title).strippingPrParen()))
         if raw.isEmpty { return nil }
-        let plain = rewritten(raw)
-        let readable = readableChange(raw).title
-        let text = readable.isEmpty ? raw : readable
-        if let plain { return PlainChange(title: plain) }
-        if judged(raw).isInternal || isJargon(text) { return nil }
-        let line = detail.map { trim(plainLine(P.refs.replacingAll(in: P.prParen.replacingAll(in: $0)))) } ?? ""
+        if let plain = rewritten(raw) { return PlainChange(title: plain) }
+        let readableResult = readableChange(raw)
+        let text = readableResult.title.isEmpty ? raw : readableResult.title
+        let (rawNoUI, uiChanged) = WordingText(raw).replacingUINames()
+        let rawIsInternal = uiChanged ? readableChange(rawNoUI).isInternal : readableResult.isInternal
+        if rawIsInternal { return nil }
+        if isJargon(text, knownNotInternal: uiChanged ? nil : raw) { return nil }
+        let line = detail.map { trim(plainLine(WordingText(WordingText($0).strippingPrParen()).strippingRefs())) } ?? ""
         return PlainChange(title: past ? pastTense(capitalized(text)) : capitalized(text),
                            detail: !line.isEmpty && !isJargon(line) ? capitalized(line) : nil)
     }
@@ -215,14 +228,12 @@ nonisolated extension UpdatedCardWording {
     ]
 
     static func pastTense(_ text: String) -> String {
-        guard let match = P.leadingWord.first(text), let word = P.leadingWord.group(match, 1, in: text),
-              let form = pastForms[word.lowercased()] else { return text }
-        return form + (text as NSString).substring(from: length(word))
+        WordingText(text).pastTense()
     }
 
     // MARK: Text helpers
 
-    static func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    static func trim(_ text: String) -> String { WordingText(text).trimmed() }
     static func length(_ text: String) -> Int { (text as NSString).length }
     static func lowerFirst(_ text: String) -> String {
         guard let first = text.first else { return text }
