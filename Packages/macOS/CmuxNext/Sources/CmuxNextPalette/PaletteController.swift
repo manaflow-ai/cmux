@@ -109,7 +109,7 @@ public final class PaletteController {
         configureScopes()
         guard model.navigation.graph.contains(scope) else { return false }
         markOpenStarted()
-        captureContext()
+        captureContext(relativeTo: window)
         model.open(scope: scope, query: query)
         modelReady = .now
         present(relativeTo: window)
@@ -223,7 +223,7 @@ public final class PaletteController {
         anchorView = nil
         configureScopes()
         markOpenStarted()
-        captureContext()
+        captureContext(relativeTo: window)
         model.reset(to: page(for: mode))
         modelReady = .now
         present(relativeTo: window)
@@ -236,7 +236,7 @@ public final class PaletteController {
         anchorView = anchor
         configureScopes()
         markOpenStarted()
-        captureContext()
+        captureContext(relativeTo: window)
         model.reset(to: page)
         modelReady = .now
         present(relativeTo: window)
@@ -253,7 +253,7 @@ public final class PaletteController {
         endStepAside()
         // Without its arguments, an action that opens a scope opens it, as its palette row does.
         if ask == nil, invocation.arguments.isEmpty, let scope = scope(openedBy: id), show(scope: scope, relativeTo: window) { return }
-        captureContext()
+        captureContext(relativeTo: window)
         let flow = PaletteArgumentFlow(registry: registry, descriptor: descriptor, targets: sources.targets,
                                        captured: capturedTargets, preview: sources.argumentPreview,
                                        swatches: sources.argumentSwatches, ask: ask, creators: sources.targetCreators)
@@ -270,10 +270,9 @@ public final class PaletteController {
         present(relativeTo: window)
     }
 
-    /// Captures the focused objects on open. An open palette keeps what it
-    /// captured (its focus overlay hides the content below it).
-    func captureContext() {
-        guard !isVisible else { return }
+    /// Captures focused targets on open, or when reopening moves the palette to another window.
+    func captureContext(relativeTo window: NSWindow? = nil) {
+        if isVisible, (parentResolver.resolve(relativeTo: window) ?? parentWindow) === parentWindow { return }
         capturedTargets = sources.context?() ?? []
     }
 

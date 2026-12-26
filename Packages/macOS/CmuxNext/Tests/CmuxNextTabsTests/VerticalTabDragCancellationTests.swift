@@ -53,7 +53,8 @@ import Testing
         let harness = Harness()
         defer { harness.window.closeAfterTest() }
         try harness.startDrag(from: TabID("t0"), over: TabID("t2"))
-        #expect(harness.list.dragGuard.isInstalled)
+        #expect(harness.list.dragGuard.localMonitor != nil)
+        #expect(harness.list.dragGuard.followedWindow === harness.window)
 
         let esc = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                 windowNumber: harness.window.windowNumber, context: nil,
@@ -62,13 +63,28 @@ import Testing
         #expect(harness.list.dragGuard.handle(esc) == nil, "Escape must be consumed while cancelling a drag")
         #expect(harness.list.drag == nil)
         #expect(harness.list.press == nil)
-        #expect(!harness.list.dragGuard.isInstalled)
+        #expect(harness.list.dragGuard.localMonitor == nil)
+        #expect(harness.list.dragGuard.followedWindow == nil)
         #expect(!harness.intents.contains { if case .move = $0 { true } else { false } })
 
         // Hover is unblocked immediately after cancellation.
         let p = try harness.point(.tab(TabID("t1")))
         harness.list.updateHover(at: harness.list.convert(p, from: nil))
         #expect(harness.list.hovered == .tab(TabID("t1")))
+    }
+
+    @Test func appDeactivationCancelsActiveDragEvenWhileButtonRemainsPressed() throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        harness.list.dragGuard.leftButtonIsDown = { true }
+        harness.list.dragGuard.isAppActive = { false }
+        try harness.startDrag(from: TabID("t0"), over: TabID("t2"))
+        #expect(harness.list.dragGuard.followedWindow === harness.window)
+
+        harness.list.dragGuard.keyFamilyChanged(inactive: true)
+        #expect(harness.list.drag == nil && harness.list.press == nil)
+        #expect(harness.list.dragGuard.followedWindow == nil)
+        #expect(!harness.intents.contains { if case .move = $0 { true } else { false } })
     }
 
     @Test func globalOrOrphanedMouseUpCancelsStuckDrag() throws {
@@ -79,7 +95,7 @@ import Testing
         try harness.startDrag(from: TabID("t0"), over: TabID("t2"))
         harness.list.dragGuard.handleGlobalMouseUp()
         #expect(harness.list.drag == nil && harness.list.press == nil)
-        #expect(!harness.list.dragGuard.isInstalled)
+        #expect(harness.list.dragGuard.localMonitor == nil)
 
         // Orphaned local mouseUp (never delivered to list.mouseUp) clears on cancelIfUnresolved.
         try harness.startDrag(from: TabID("t0"), over: TabID("t2"))
@@ -94,7 +110,7 @@ import Testing
         let dropPoint = try harness.point(.tab(TabID("t2")))
         harness.list.mouseUp(with: try harness.mouse(.leftMouseUp, at: dropPoint))
         #expect(harness.list.drag == nil && harness.list.press == nil)
-        #expect(!harness.list.dragGuard.isInstalled)
+        #expect(harness.list.dragGuard.localMonitor == nil)
         #expect(harness.intents.contains { if case .move = $0 { true } else { false } })
     }
 
@@ -104,6 +120,6 @@ import Testing
         try harness.startDrag(from: TabID("t0"), over: TabID("t2"))
         harness.list.viewDidHide()
         #expect(harness.list.drag == nil && harness.list.press == nil)
-        #expect(!harness.list.dragGuard.isInstalled)
+        #expect(harness.list.dragGuard.localMonitor == nil)
     }
 }

@@ -4,7 +4,7 @@ import Testing
 @MainActor
 @Suite
 struct TerminalFindClearAndStaleCountTests {
-    @MainActor final class ScriptedHistory: TerminalHistoryFind {
+    @MainActor final class ScriptedHistory: TerminalFindHistory {
         var pagesByQuery: [String: [TerminalFindPage]]
 
         init(_ pagesByQuery: [String: [TerminalFindPage]]) {
@@ -18,7 +18,8 @@ struct TerminalFindClearAndStaleCountTests {
     }
 
     @MainActor final class FakeTarget: TerminalFindTarget {
-        var historyFind: (any TerminalHistoryFind)?
+        let history: (any TerminalFindHistory)?
+        var historyFind: (any TerminalFindHistory)? { history }
         var revealSucceeds = true
         var isSelectionPinned = false
         var needles: [String] = []
@@ -26,8 +27,8 @@ struct TerminalFindClearAndStaleCountTests {
         var endSearchCalls = 0
         var navigations: [TerminalFindDirection] = []
 
-        init(history: (any TerminalHistoryFind)? = nil) {
-            self.historyFind = history
+        init(history: (any TerminalFindHistory)? = nil) {
+            self.history = history
         }
 
         func setSearchNeedle(_ needle: String) { needles.append(needle) }

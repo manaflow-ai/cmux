@@ -11,7 +11,7 @@ struct PaletteReparentAndIMETests {
         NSScreen.screens.first?.visibleFrame.origin ?? NSPoint(x: 100, y: 100)
     }
 
-    @Test func reopeningOverAnotherWindowReparentsAndUpdatesVisibilityCallbacks() throws {
+    @Test func reopeningOverAnotherWindowReparentsRefreshesContextAndUpdatesVisibilityCallbacks() throws {
         _ = NSApplication.shared
         let origin = Self.screenOrigin()
         let windowA = NSWindow(contentRect: NSRect(x: origin.x + 20, y: origin.y + 40, width: 640, height: 500),
@@ -24,7 +24,14 @@ struct PaletteReparentAndIMETests {
         windowB.orderFrontRegardless()
         defer { windowA.closeAfterTest(); windowB.closeAfterTest() }
 
-        let palette = PaletteController(registry: ActionRegistry.standard(), sources: PaletteSources(), frecencyPersistence: nil)
+        var activeTarget = ActionTargetRef(kind: .workspace, id: "ws-a")
+        var contextCaptures = 0
+        var sources = PaletteSources()
+        sources.context = {
+            contextCaptures += 1
+            return [activeTarget]
+        }
+        let palette = PaletteController(registry: ActionRegistry.standard(), sources: sources, frecencyPersistence: nil)
         defer { palette.closeForTest() }
 
         var events: [(Bool, ObjectIdentifier?)] = []
@@ -36,12 +43,19 @@ struct PaletteReparentAndIMETests {
         let panelA = try #require(palette.visiblePanel)
         let frameOverA = panelA.frame
         #expect(panelA.parent === windowA)
+        #expect(contextCaptures == 1)
 
-        // Re-opening while still visible over windowB must reparent, update focus-overlay visibility, and move.
+        // Switching pages on the same window preserves captured context.
+        activeTarget = ActionTargetRef(kind: .workspace, id: "ws-b")
+        palette.show(.keyboardShortcuts, relativeTo: windowA)
+        #expect(contextCaptures == 1)
+
+        // Re-opening while still visible over windowB must refresh captured context, reparent, update visibility, and move.
         palette.show(.commands, relativeTo: windowB)
         let panelB = try #require(palette.visiblePanel)
         #expect(panelB === panelA)
         #expect(panelB.parent === windowB)
+        #expect(contextCaptures == 2, "reopening over another window must refresh captured targets")
         #expect(panelB.frame.origin != frameOverA.origin, "palette did not reposition over the new parent window")
         #expect(events.count == 3)
         #expect(events[0].0 == true && events[0].1 == ObjectIdentifier(windowA))
@@ -63,7 +77,7 @@ struct PaletteReparentAndIMETests {
         let palette = PaletteController(registry: ActionRegistry.standard(), sources: PaletteSources(), frecencyPersistence: nil)
         defer { palette.closeForTest() }
 
-        let anchoredPage = PalettePageSpec(title: "Anchored", placeholder: "Search", items: [])
+        let anchoredPage = PalettePageSpec(id: "anchored", title: "Anchored", placeholder: "Search", providers: [])
         palette.show(page: anchoredPage, relativeTo: window, anchor: anchor)
         let anchoredFrame = try #require(palette.visiblePanel?.frame)
 
@@ -86,7 +100,8 @@ struct PaletteReparentAndIMETests {
 
         palette.show(.commands, relativeTo: window)
         let panel = try #require(palette.visiblePanel)
-        let searchBar = try #require(palette.contentView?.searchBar)
+        let contentView = try #require(panel.contentView as? PaletteContentView)
+        let searchBar = contentView.searchBar
         try #require(panel.makeFirstResponder(searchBar.field))
         let editor = try #require(searchBar.field.currentEditor() as? NSTextView)
         editor.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0),
@@ -104,7 +119,7 @@ struct PaletteReparentAndIMETests {
         try #require(editor2.hasMarkedText())
 
         searchBar.update(query: "reset", placeholder: "Search", chips: [], rootTitle: "Root",
-                         style: .pills, keywordHint: nil, isLoading: false)
+                         style: .token, keywordHint: nil, isLoading: false)
         #expect(!editor2.hasMarkedText(), "programmatically replacing the query must discard active IME marked text")
         #expect(searchBar.field.stringValue == "reset")
     }
