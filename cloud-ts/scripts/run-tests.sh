@@ -8,6 +8,9 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 # The tests start `bun` themselves: a preload meant for another suite would reach every one of those processes.
 unset BUN_OPTIONS
+# Nor may a CI job's own GitHub login and address: a machine of a test is a process here and would have them. (With
+# GITHUB_ACTIONS set, Bun also writes "::group::" before each file's name.)
+unset GH_TOKEN $(compgen -e GITHUB_)
 lock="${CI_TOOLS:-${TMPDIR:-/tmp}}/bun-install.lock"
 if command -v flock >/dev/null; then flock "$lock" bun install --frozen-lockfile; else bun install --frozen-lockfile; fi ||
   { echo "red: cloud-ts: bun install"; exit 1; }

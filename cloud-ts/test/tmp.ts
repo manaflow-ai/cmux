@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,10 +20,30 @@ export function tempDir(name: string, o: { short?: boolean } = {}): string {
   return dir;
 }
 
+/**
+ * Lets go of what is still mounted inside a test's own folder. A machine that shows a folder from the person's computer
+ * mounts it for real where it may (Linux, with sudo), and its process leaves the mount behind: the folder is then busy
+ * and cannot be removed.
+ */
+function unmountInside(dir: string) {
+  if (process.platform !== "linux" || !made.has(dir)) return;
+  const paths = readFileSync("/proc/self/mountinfo", "utf8")
+    .split("\n")
+    .map((line) => (line.split(" ")[4] ?? "").replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))))
+    .filter((path) => path.startsWith(`${dir}/`));
+  const sudo = process.getuid?.() === 0 ? [] : ["sudo", "-n"];
+  // The one mounted last goes first: it may lie on another.
+  for (const path of paths.reverse()) {
+    const [cmd, ...args] = [...sudo, "umount", "-l", path];
+    spawnSync(cmd!, args, { stdio: "ignore", timeout: 10_000 });
+  }
+}
+
 /** Removes folders (or files), with all they hold. Missing ones are fine. */
 export function removeDir(...dirs: (string | undefined)[]) {
   for (const d of dirs) {
     if (!d) continue;
+    unmountInside(d);
     rmSync(d, { recursive: true, force: true });
   }
 }
