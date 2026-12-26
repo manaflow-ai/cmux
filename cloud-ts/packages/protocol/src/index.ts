@@ -140,9 +140,9 @@ export type Named = { mid?: string };
 /**
  * With an open: what the viewer types next is at `from`. `known`: this terminal has met it before, so one that has not (a
  * new shell) must not type for it, and answers null. `instead`: the name it had before; what still arrives under that
- * one is given up and not typed any more.
+ * one is given up and not typed any more. `also`: names before that one, whose end this terminal has not confirmed either.
  */
-export type TypedFrom = { w: string; from: number; known?: boolean; instead?: string };
+export type TypedFrom = { w: string; from: number; known?: boolean; instead?: string; also?: string[] };
 /** With input: its place, how long ago it was typed (ms, by the viewer's own clock), and whether it was sent before. */
 export type TypedAt = { w: string; at: number; age: number; again?: boolean };
 /** Numbered input older than this is not typed any more: a command somebody gave up on must not run all of a sudden. */
@@ -258,7 +258,8 @@ export type ToControl =
   // `wake: false`: its client is back after a lost connection and nobody typed. A machine asleep is not woken for it: it
   // is asked for the terminal when it links next.
   | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string; typed?: TypedFrom; wake?: false; has?: TermSeq }
-  // `wake: false`: a program's own keys (the redraw after a new size), not a person's.
+  // `wake: false`: a program's own keys (the redraw after a new size), not a person's. With `typed`: sent again, and nobody
+  // is typing it now. A machine asleep is not woken for it, and its viewer sends it once more later.
   | { op: "term.input"; termId: string; data: string; typed?: TypedAt; wake?: false }
   // `wake: false`: a window that changed size is nobody typing. A machine asleep is not woken for it, and has it when it links next.
   | { op: "term.resize"; termId: string; cols: number; rows: number; wake?: false }
@@ -275,7 +276,9 @@ export type FromControl =
   | { op: "term.data"; termId: string; data: string; seq?: TermSeq }
   | { op: "term.exit"; termId: string; code: number | null }
   // What viewer `w` typed is in the terminal up to `at`. Null: this terminal has not met it (its shell is a new one).
-  | { op: "term.typed"; termId: string; w: string; at: number | null }
+  // `repeats`: this control plane takes what is sent again with `wake: false` as the numbered input it is. One that does
+  // not say so drops the number on the way, and the machine would type it a second time.
+  | { op: "term.typed"; termId: string; w: string; at: number | null; repeats?: true }
   | { op: "error"; message: string }
   | Ext;
 

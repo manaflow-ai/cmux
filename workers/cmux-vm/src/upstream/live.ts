@@ -388,7 +388,23 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
         ),
       )),
 
-    deleteVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => deleteById("deleteVm", vmPath(id))),
+    // A delete the provider fails (5xx, or no answer) can still have removed the VM, and every retry then failed the same
+    // way with the machine counted against its team for good. So a failed one reads the VM once: gone is deleted; still
+    // there keeps the failure, and the line names the state it is stuck in (the provider's word, never an id).
+    deleteVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => deleteById("deleteVm", vmPath(id)).pipe(
+      Effect.catchIf(
+        (error) => error.status === null || error.status >= 500,
+        (failed) => getVmById("deleteVm", id).pipe(
+          Effect.matchEffect({
+            onFailure: (read) => read.status === 404 ? Effect.succeed("gone" as const) : Effect.fail(failed),
+            onSuccess: (vm) => Effect.logWarning("cmux-vm delete failed and the VM is still there").pipe(
+              Effect.annotateLogs({ state: vm.state, status: failed.status === null ? "none" : String(failed.status) }),
+              Effect.zipRight(Effect.fail(failed)),
+            ),
+          }),
+        ),
+      ),
+    )),
 
     deleteSnapshot: (_snapshot, { owns }) =>
       Effect.flatMap(idOf(owns), (id) => deleteById("deleteSnapshot", `/v5/snapshots/${encodeURIComponent(id)}`)),

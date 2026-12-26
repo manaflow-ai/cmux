@@ -2036,6 +2036,13 @@ class CountTests(unittest.TestCase):
         fields, _ = logs.vm_log(f'level=WARN message="{msg}" state={VM} resend=12')
         self.assertEqual(fields, {"msg": msg, "level": "warn"})
 
+    def test_vm_log_keeps_the_state_of_a_vm_the_provider_would_not_delete(self):
+        msg = "cmux-vm delete failed and the VM is still there"
+        for state, kept in (("stopped", "stopped"), (VM, "other")):
+            fields, why = logs.vm_log(f'level=WARN message="{msg}" state={state} status=500 vmId={VM}')
+            self.assertIsNone(why)
+            self.assertEqual(fields, {"msg": msg, "level": "warn", "status": 500, "state": kept})
+
     def test_gaps_keeps_each_machines_pauses_and_wakes_with_no_id(self):
         def ev(ms, msg, machine, eid, **extra):
             e = event({"msg": msg, "team": TEAM, "machine": machine, **extra}, status=200)

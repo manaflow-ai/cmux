@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ThreadInfo } from "@cloud-ts/protocol";
-import { Control, SPARE_LINK_MS, SPARE_MAKE_MS, type SpareSilent } from "../server/control/src/control.ts";
+import { Control, MACHINE_DELETED, SPARE_LINK_MS, SPARE_MAKE_MS, type SpareSilent } from "../server/control/src/control.ts";
 import { Store } from "../server/control/src/db.ts";
 import type { MachineDriver } from "../server/control/src/drivers/types.ts";
 import { BunSql } from "../server/control/src/sql.ts";
@@ -50,7 +50,7 @@ function plane(store = new Store(new BunSql(":memory:"), { syncAppend: true }), 
   const made: string[] = [];
   const destroyed: string[] = [];
   const said: SpareSilent[] = [];
-  const p = { hold: undefined as Promise<void> | undefined };
+  const p: { hold?: Promise<void>; deleting?: Promise<void> } = {};
   const driver = {
     name: "fake",
     capabilities: {},
@@ -62,6 +62,7 @@ function plane(store = new Store(new BunSql(":memory:"), { syncAppend: true }), 
     },
     async destroy(id: string) {
       destroyed.push(id);
+      await p.deleting;
     },
   } as unknown as MachineDriver;
   const c = (control = new Control({ store, driver, controlUrl: () => "ws://plane/v1/machine", pool, warmAgents: "", idlePauseMs: 0, spareClock: clock, onSpareSilent: (what) => said.push(what), features: [] }));
@@ -155,6 +156,7 @@ test("a spare whose making hangs is waited for until 40 s after it was begun, an
   expect(p.now(t).machineId).toBe(spare);
   await p.clock.forward(1);
   expect(p.now(t).machineId).not.toBe(spare);
+  expect(p.c["linkWaiters"].has(spare)).toBe(false); // The provider still has not answered.
   expect(p.destroyed).toEqual([]);
   answer();
   await settled();
@@ -213,6 +215,39 @@ test("a move whose spare never connects gets another machine, and the next perso
   expect(p.c.getMachine(silent.id)).toBeUndefined();
   expect(p.said).toEqual([{ for: "move", waited_ms: SPARE_LINK_MS }]);
 });
+
+for (const deletion of ["pending", "refused"]) {
+  test(`a move stops waiting for its silent spare while deletion is ${deletion}, without dropping other callers`, async () => {
+    const p = plane();
+    const silent = await p.spare();
+    const destroy = Promise.withResolvers<void>();
+    p.deleting = destroy.promise;
+    // Independent callers on both sides of the move wait for the same hello.
+    const before = p.c.waitLink(silent.id);
+    const move = p.forMove("one");
+    await settled();
+    const others = Promise.allSettled([before, p.c.waitLink(silent.id), p.c.waitLink(silent.id)]);
+    await p.clock.forward(SPARE_LINK_MS - 1);
+    expect(p.c["linkWaiters"].get(silent.id)).toHaveLength(4);
+    await p.clock.forward(1);
+    expect((await move).machine.id).not.toBe(silent.id);
+    expect(p.made).toEqual(["vm-1", "vm-2"]);
+    expect(p.destroyed).toEqual(["vm-1"]);
+    if (deletion === "refused") {
+      destroy.reject(new Error("try later"));
+      await settled();
+    }
+    expect(p.c["linkWaiters"].get(silent.id)).toHaveLength(3);
+    if (deletion === "pending") {
+      destroy.resolve();
+      for (const result of await others) expect(result).toMatchObject({ status: "rejected", reason: { code: MACHINE_DELETED, status: 410 } });
+    } else {
+      p.dial(silent.id);
+      for (const result of await others) expect(result.status).toBe("fulfilled");
+    }
+    expect(p.c["linkWaiters"].has(silent.id)).toBe(false);
+  });
+}
 
 test("after a move met a silent spare, the pool has a fresh one, and the next move takes it", async () => {
   const p = plane(undefined, { sm: 1 });

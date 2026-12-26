@@ -3,13 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { journeyStubScript, wakeSaid } from "./cloud-journey";
-import { parseV2Wakes, V2_PREFIX, type V2Call, v2Slept, v2WakeClock, v2WakeFacts, v2WakeFactsText, v2Wakes, v2WakesText } from "./cloud-journey-v2-start";
+import { parseV2WakePauses, parseV2Wakes, V2_PREFIX, type V2Call, v2Slept, v2WakeClock, v2WakeFacts, v2WakeFactsText, v2Wakes, v2WakesText } from "./cloud-journey-v2-start";
 
 // How far the machine's clock is ahead of the plane's below.
 const MACHINE_AHEAD = 1_766_730_000_000;
 
 // A v2 plane with one chat on one machine, on a clock of its own: a message to a paused machine wakes it.
-function plane(o: { answerMs?: number; mute?: number; wakesItself?: boolean; reboots?: boolean; facts?: (asked: number) => string; refuses?: boolean } = {}) {
+function plane(o: { answerMs?: number; mute?: number; wakesItself?: boolean | number; reboots?: boolean; facts?: (asked: number) => string; refuses?: boolean | number } = {}) {
   let t = 1_000_000;
   let state = "running";
   let boot = 1;
@@ -27,7 +27,7 @@ function plane(o: { answerMs?: number; mute?: number; wakesItself?: boolean; reb
     if (r === "/v1/machines/m_1/exec") return { status: 200, body: { code: 0, stdout: `boot-${boot}\n`, stderr: "" } };
     if (r === "/v1/machines/m_1/pause") {
       askedAt = MACHINE_AHEAD + t - 10;
-      if (o.refuses) return { status: 402, body: { error: "only a running machine can be paused", code: "cloud.machine.not_running" } };
+      if (typeof o.refuses === "number" ? o.refuses-- > 0 : o.refuses) return { status: 402, body: { error: "only a running machine can be paused", code: "cloud.machine.not_running" } };
       state = "paused";
       return { status: 200, body: { ok: true } };
     }
@@ -49,7 +49,7 @@ function plane(o: { answerMs?: number; mute?: number; wakesItself?: boolean; reb
     t += ms;
     if (ms >= 5_000) {
       pauses.push(ms);
-      if (o.wakesItself) state = "running";
+      if (typeof o.wakesItself === "number" ? o.wakesItself-- > 0 : o.wakesItself) state = "running";
     }
   };
   return { o: { thread: "t_1", machine: "m_1", said: wakeSaid("n0"), now: () => t, pause }, call, pauses };
@@ -109,6 +109,40 @@ describe("wakes by a message", () => {
     expect(v2WakeFactsText("", 5)).toBe("no clock lines: whether it slept is not known; no line of its agent");
     expect(v2WakeFactsText("x\n==\n1766730000.5 link dial=1 try=1 closed: code 1006, 5 ms after its start <wss://host>\n1766730001.0 secret", 1766730000000)).toBe("no clock lines: whether it slept is not known; +500 ms link dial=1 try=1 closed: code 1006, 5 ms after its start ");
   });
+  test("a journey stops at the first machine that did not stay paused, as before", async () => {
+    for (const once of [{ wakesItself: 1 }, { refuses: 1 }]) {
+      const p = plane(once);
+      const again: string[] = [];
+      await expect(v2Wakes(p.call, { ...p.o, counts: { short: 2, long: 0 }, onPausedAgain: (why) => again.push(why) })).rejects.toThrow("wake 1: the ");
+      expect(again).toEqual([]);
+    }
+  });
+  test("a probe with more pauses goes on, and tells each with what the machine says of it", async () => {
+    for (const [awake, said] of [[{ wakesItself: 2 }, "did not stay paused (running)"], [{ refuses: 2 }, "the pause was refused"]] as const) {
+      const p = plane({ ...awake, facts: (at) => `${ticks(at - 3_000, Infinity, 0)}\n==\n` });
+      const again: string[] = [];
+      const wakes = await v2Wakes(p.call, { ...p.o, counts: { short: 2, long: 0 }, pauses: 5, onPausedAgain: (why) => again.push(why) });
+      expect(wakes.map((w) => [w.answered, w.paused_again])).toEqual([[true, 2], [true, undefined]]);
+      expect(again).toHaveLength(2);
+      for (const why of again) {
+        expect(why).toContain(said);
+        expect(why).toContain("it never slept: no gap in its clock");
+      }
+      expect(v2WakesText(wakes)).toContain("2 of 2 answered");
+      expect(v2WakesText(wakes)).toContain("paused again: 2 times");
+    }
+  });
+  test("a probe's machine that never stays paused is an error after its last pause", async () => {
+    const p = plane({ wakesItself: true });
+    const again: string[] = [];
+    await expect(v2Wakes(p.call, { ...p.o, counts: { short: 1, long: 0 }, pauses: 5, onPausedAgain: (why) => again.push(why) })).rejects.toThrow("did not stay paused (running)");
+    expect([p.pauses.length, again.length]).toEqual([5, 4]);
+  });
+  test("an unanswered message is never tried again", async () => {
+    const p = plane({ mute: 1 });
+    const wakes = await v2Wakes(p.call, { ...p.o, counts: { short: 2, long: 0 }, pauses: 5 });
+    expect(wakes.map((w) => w.answered)).toEqual([false]);
+  });
   test("a machine that started anew is told from one that kept its memory", async () => {
     const p = plane({ reboots: true });
     const wakes = await v2Wakes(p.call, { ...p.o, counts: { short: 1, long: 1 } });
@@ -121,6 +155,10 @@ describe("wakes by a message", () => {
   test("the counts, and what is no count", () => {
     expect(parseV2Wakes("8,5")).toEqual({ short: 8, long: 5 });
     for (const bad of ["", "8", "0,0", "8,9", "21,0", "a,b"]) expect(() => parseV2Wakes(bad)).toThrow("--v2-wakes takes");
+  });
+  test("how often a machine is paused for one wake", () => {
+    expect(parseV2WakePauses("5")).toBe(5);
+    for (const bad of ["", "0", "6", "x", "1.5"]) expect(() => parseV2WakePauses(bad)).toThrow("--v2-wake-pauses takes");
   });
   test("the real stub answers that message at once with its number, though the model's time is replayed", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "wake-stub-"));
