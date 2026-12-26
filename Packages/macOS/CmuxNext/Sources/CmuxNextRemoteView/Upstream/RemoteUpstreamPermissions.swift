@@ -10,6 +10,25 @@ public protocol RemoteUpstreamPermissions {
     func request(_ kind: RemoteUpstreamKind) async -> Bool
 }
 
+/// A permission provider supplied by the app that owns the pane.
+///
+/// RemoteView stays independent of the Screen Sharing helper target, while an app can route the
+/// screen request through its stable helper identity instead of charging the main app's TCC grant.
+@MainActor
+public struct RemoteUpstreamPermissionsProvider: RemoteUpstreamPermissions {
+    public typealias Request = @MainActor @Sendable (RemoteUpstreamKind) async -> Bool
+
+    private let requestPermission: Request
+
+    public init(request: @escaping Request) {
+        requestPermission = request
+    }
+
+    public func request(_ kind: RemoteUpstreamKind) async -> Bool {
+        await requestPermission(kind)
+    }
+}
+
 /// The system prompts: microphone and camera through AVFoundation, screen
 /// share through the screen recording permission.
 public struct SystemUpstreamPermissions: RemoteUpstreamPermissions {
