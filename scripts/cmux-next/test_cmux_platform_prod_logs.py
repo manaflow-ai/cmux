@@ -1980,9 +1980,9 @@ class CountTests(unittest.TestCase):
         """What `gaps` publishes for `lines`: (minute, msg, team, machine)."""
         told, woke = "cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger"
         evs = []
-        for i, (minute, msg, team, machine) in enumerate(lines):
-            e = event({"msg": {"p": told, "i": woke}.get(msg, msg), "machine": machine, **({"team": team} if team else {})},
-                      status=200)
+        for i, (minute, msg, team, machine, *kind) in enumerate(lines):
+            e = event({"msg": {"p": told, "i": woke}.get(msg, msg), "machine": machine, **({"team": team} if team else {}),
+                       **({"kind": kind[0]} if kind else {})}, status=200)
             e["timestamp"], e["$metadata"]["id"] = self.T0 + minute * 60_000, f"n{i}"
             evs.append(e)
 
@@ -1995,6 +1995,7 @@ class CountTests(unittest.TestCase):
             with patch.object(logs, "query", side_effect=answer), \
                     patch.object(logs.base, "private_destination", return_value="t"), \
                     patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch.object(logs.time, "time", return_value=self.T0 / 1000 + 2 * 86_400), \
                     patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
                     patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
                     patch("sys.argv", ["x", "--from-event", path]):
@@ -2013,20 +2014,41 @@ class CountTests(unittest.TestCase):
             (0, "p", theirs, a), (10, "i", theirs, a), (60, "p", theirs, a), (100, "i", theirs, a), (140, "p", theirs, a),
             # A person's wake or reply ends it: 20 minutes, however long it then runs.
             (0, "i", theirs, b), (20, "cloud.start.first_reply", theirs, b), (500, "i", theirs, b), (600, "p", theirs, b),
-            # Over midnight: 30 minutes on one day, 90 on the next.
+            # Over midnight: the free hour ends at half past, so all beyond it is the next day's.
             (1410, "i", theirs, c), (1530, "p", theirs, c),
             # Ours; one line of it does not say whose it is.
             (0, "i", ours, d), (300, "p", None, d)]
         header, rows = self.unasked(lines, without=f"{ours}, {TEAM}")
         self.assertEqual(header["unasked"], [
-            {"day": "2026-11-23", "machines": 3, "awake_min": 140, "over_machines": 1, "over_teams": 1, "over_min": 30},
-            {"day": "2026-11-24", "machines": 1, "awake_min": 90, "over_machines": 1, "over_teams": 1, "over_min": 30}])
+            {"day": "2026-11-23", "whose": "unclear", "machines": 3, "awake_min": 140, "over_machines": 1, "over_teams": 1,
+             "over_min": 30},
+            {"day": "2026-11-24", "whose": "unclear", "machines": 1, "awake_min": 90, "over_machines": 1, "over_teams": 1,
+             "over_min": 60}])
         self.assertEqual((header["without_teams"], header["events_left_out"], header["machines"], len(rows)), (2, 2, 3, 3))
         whole, _ = self.unasked(lines)
         self.assertEqual((whole["unasked"][0]["over_teams"], whole["unasked"][0]["over_min"]), (2, 270))
         self.assertNotIn("without_teams", whole)
         for leak in (ours, theirs, TEAM, a, d, *(logs.base.tag(x) for x in (ours, theirs, TEAM, a, d))):
             self.assertNotIn(leak, json.dumps([header, rows, whole]))
+
+    def test_gaps_tells_a_persons_machine_from_a_spare_nobody_has(self):
+        team, made, took = "team_00000000000000theirs", "cloud.create.trace", "cloud.spare.claimed"
+        spare, taken, own, late = (f"vm_0000000000000000000{x}" for x in "abcd")
+        lines = [
+            (-600, made, team, spare, "spare"), (0, "i", team, spare), (90, "p", team, spare),
+            # 50 minutes as a spare. Taken at 100: the hour it used stays with it, so its person pays after 10 minutes.
+            (-600, made, team, taken, "spare"), (0, "i", team, taken), (50, "p", team, taken), (100, took, team, taken),
+            (130, "p", team, taken), (200, "i", team, taken), (230, "p", team, taken),
+            # Made for a person. A day after its first wake a new hour begins.
+            (-600, made, team, own, "person"), (0, "i", team, own), (70, "p", team, own),
+            (1445, "i", team, own), (1495, "p", team, own),
+            # Taken while it ran: from then on it is in use.
+            (-600, made, team, late, "spare"), (0, "i", team, late), (65, took, team, late), (300, "p", team, late)]
+        header, _ = self.unasked(lines)
+        by = {(r["day"][-2:], r["whose"]): (r["machines"], r["awake_min"], r["over_machines"], r["over_teams"], r["over_min"])
+              for r in header["unasked"]}
+        self.assertEqual(by, {("23", "spare"): (3, 205, 2, 1, 35), ("23", "person"): (2, 100, 2, 1, 30),
+                              ("24", "person"): (1, 50, 0, 0, 0)})
 
     def test_a_count_leaves_our_own_teams_out_and_a_bad_team_is_never_echoed(self):
         used = "cloud.meter.unused_wake_limit"
