@@ -2469,6 +2469,9 @@ struct StatusLine: View {
 /// with a `GeometryReader` mask, a body per working row per frame).
 struct ShimmerText: View {
     let text: String
+    /// The text style the caller's `.font` uses, so the highlight lies exactly over the text:
+    /// a row's line 2 is `.subheadline`; the composer's "Starting on …" is `.body`.
+    var style: UIFont.TextStyle = .subheadline
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -2476,7 +2479,7 @@ struct ShimmerText: View {
             .foregroundStyle(theme.colors.label2)
             .overlay {
                 if !reduceMotion {
-                    ShimmerHighlight(text: text)
+                    ShimmerHighlight(text: text, style: style)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -2489,6 +2492,7 @@ struct ShimmerText: View {
 /// step (the phase comes from the clock, as the old timeline's did).
 private struct ShimmerHighlight: UIViewRepresentable {
     let text: String
+    let style: UIFont.TextStyle
 
     func makeUIView(context: Context) -> ShimmerHighlightView { ShimmerHighlightView() }
 
@@ -2499,7 +2503,7 @@ private struct ShimmerHighlight: UIViewRepresentable {
             traits.preferredContentSizeCategory = UIContentSizeCategory(environment.dynamicTypeSize)
             traits.legibilityWeight = environment.legibilityWeight == .bold ? .bold : .regular
         }
-        view.configure(text: text, font: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits),
+        view.configure(text: text, font: UIFont.preferredFont(forTextStyle: style, compatibleWith: traits),
                        lines: environment.lineLimit ?? 0)
     }
 
