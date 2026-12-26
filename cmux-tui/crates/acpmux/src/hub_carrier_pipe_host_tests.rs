@@ -862,7 +862,7 @@ async fn shared_circuit_cache_reprobes_after_socket_replace_or_circuit_error() {
     let asked_new = listing_daemon(&socket, Some(&["acpmux-v1"]), false);
     let after_swap =
         Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
-    let err = after_swap.next().await.err().expect("new daemon without carrier must be refused");
+    let err = after_swap.next().await.expect_err("new daemon without carrier must be refused");
     assert_eq!(err, "the daemon does not serve circuits");
     assert_eq!(*asked_new.lock().unwrap(), ["initialize"]);
 }
