@@ -225,6 +225,7 @@ whether it fails on a number.
 | `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
 | `BrowserChromeMemoryBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeMemoryBench.swift` | none | no |
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
+| `BrowserCoreRuntimeHotPathBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserCoreRuntimeHotPathBenchTests.swift` | `CMUX_RUN_BROWSER_CORE_BENCH` | no: equal results, before and after |
 | `CEFPumpSource0Tests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFPumpSource0Tests.swift` | none | yes: counts (0 timer syscalls for immediate work, every immediate pass delivered before the turn's commit) |
 | `CEFFasterThanRealTimeBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFFasterThanRealTimeBench.swift` | none | yes: counts (120 geometry frames, 200 tab activations, no repeated background shim IPC), a virtual-clock pump over 1,000x real time, and the suite under 5 s |
 | `ChangingBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/ChangingBytesTests.swift` | none | yes |
@@ -267,7 +268,7 @@ whether it fails on a number.
 | `PaletteBenchmarkTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextPaletteTests/PaletteBenchmarkTests.swift` | none | median under 2× budget |
 | `PaneContentPolicyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PaneContentPolicyBench.swift` | `CMUX_PANE_BENCH` | no |
 | `PaneMotionBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PaneMotionBench.swift` | `CMUX_PANE_BENCH` | layout p95 |
-| `ParkedConstraintEngineCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextLayoutTests/ParkedConstraintEngineCostTests.swift` | none | no (prints one constraint pass with 10-300 hidden parked views in the window and out of it, hq#40963, #69176) |
+| `ParkedConstraintEngineCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextTestSupportTests/ParkedConstraintEngineCostTests.swift` | none | no (prints one constraint pass with 10-300 hidden parked views in the window and out of it, hq#40963, #69176) |
 | `PeerTurnEndCostBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PeerTurnEndCostBench.swift` | `CMUX_PEER_TURN_END_BENCH` | no |
 | `PersonalSidebarOrderCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PersonalSidebarOrderCostTests.swift` | none | no |
 | `PhoneViewBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/PhoneViewBytesTests.swift` | `CMUX_VNC_PHONE_BYTES` | no |
@@ -291,7 +292,7 @@ whether it fails on a number.
 | `SidebarPositionPickCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarPositionPickCostTests.swift` | none | yes |
 | `SidebarScrollBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarScrollBench.swift` | none (a harness other tests drive) | yes, through `SidebarChiefLagTests` (cmux#61230) |
 | `SidebarScrollCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarScrollCostTests.swift` | none | yes |
-| `SidebarStructuralChangeBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarStructuralChangeBenchTests.swift` | none | no (prints 100 vs 10,789) |
+| `SidebarStructuralChangeBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarStructuralChangeBenchTests.swift` | none | no (prints 100 vs 10,789) |
 | `SidebarWorkspaceLookupCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarWorkspaceLookupCostTests.swift` | none | yes |
 | `SpaceSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SpaceSwitchBench.swift` | none | no |
 | `TabStripFollowsPaneTickBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabStripFollowsPaneTickBench.swift` | `CMUX_KEY_RESIZE_STRIP_BENCH` | no |
@@ -337,6 +338,10 @@ A row whose path cell reads "pending <branch>" is a suite on an open branch: the
 | `cmux-tui/crates/cmux-api-compat/benches/version_pin.rs` | no |
 | `cmux-tui/crates/cmux-launch-record/benches/read.rs` | no |
 | `cmux-tui/crates/cmux-palette-ranker/benches/rank.rs` | no (by hand: the command palette's rank and highlight of 2,000 commands for 4 queries a sample, median of 400, #69886) |
+| `cmux-tui/crates/cmux-app-feed/benches/hot_paths.rs` | no (by hand: secret scrubbing, text cuts, prompt digests and FFI calls, with checksums) |
+| `cmux-tui/crates/cmux-conversation/benches/hot_paths.rs` | no (by hand: Home change log, inbox, order and conversation search over 2,000 to 5,000 rows, with checksums) |
+| `cmux-tui/crates/cmux-mobile-workspaces-list/benches/hot_paths.rs` | no (by hand: phone workspace list plan diffs, natural sort, frame hand-off and cold open) |
+| `cmux-tui/crates/cmux-rd-core/benches/dataplane.rs` | no (by hand: remote desktop packets, frame reassembly, pacer, congestion and loss tracking) |
 
 ## Web benches
 
@@ -407,6 +412,12 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/people-picker-filter.bench.ts` | people picker row list (#61643) | no |
 | `webviews/bench/task-manager-rows.bench.ts` | Task Manager process table (#60981) | no |
 | `webviews/bench/web-connection-shift.bench.ts` | web app connection-state layout shift (#51628) | no |
+| `webviews/bench/command-labels.bench.ts` | shell command labels on tool cards | no |
+| `webviews/bench/incoming-notice-session-list.bench.ts` | incoming notices, relay labels and session list folders | no |
+| `webviews/bench/prose-links-refs.bench.ts` | links, paths and GitHub references in prose | no |
+| `webviews/bench/syntax-highlight.bench.ts` | script and shell highlighting in a chat | no |
+| `webviews/bench/tool-cards-file-results.bench.ts` | tool cards: file results, forum calls and grouping | no |
+| `webviews/bench/tool-classify.bench.ts` | tool call classification and shell parsing | no |
 | `webviews/bench/virtual-list-item-keys.bench.ts` | lists | no |
 | `webviews/bench/visible-lists.bench.ts` | lists | no |
 | `webviews/bench/update-one.bench.ts` | lists | no |
