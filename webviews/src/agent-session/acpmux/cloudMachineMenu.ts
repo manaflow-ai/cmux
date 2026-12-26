@@ -12,8 +12,9 @@
 // Delete Machine… sits after them while the machine runs or is paused (Leo, 2026-11-08: "how would
 // I be able to shut it down?"): it asks the app (`cloudMachine.delete`), which shows Kill Machine's
 // own confirmation and deletes it only on the person's answer. A paused machine's rows start with
-// what pausing means: opening the chat resumes it, and, when the server says so (`evictAt`), the
-// date it is deleted unless it resumes, drawn as a warning within its last EVICT_WARN_MS.
+// what pausing means: a message resumes it, opening the chat or this menu does not. When the server says
+// so (`evictAt`, a machine with a time to live), the date it is deleted, running or paused, drawn as a
+// warning within its last EVICT_WARN_MS. While one of the three is under way the rows are one: Pausing….
 import type { ChatMenuChild, ChatMenuItem } from "./header/chatHeaderToolsModel";
 import type { CloudMachine } from "./cloudMachines";
 import { currentLanguage, type Translate } from "./i18n";
@@ -21,7 +22,7 @@ import { intl } from "../../ui/intl";
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
-/// A paused machine's delete date within this long (7 days, in ms) is drawn as a warning.
+/// A machine's delete date within this long (7 days, in ms) is drawn as a warning.
 export const EVICT_WARN_MS = 7 * 24 * 60 * 60 * 1000;
 
 /// How long Stop and Pause waits for the chat's turn to end before it gives up on the pause.
@@ -81,6 +82,15 @@ export function chatCloudMachine(
   return named.size === 1 ? [...named.values()][0] : undefined;
 }
 
+/// The change the person asked for that has not been answered yet, by machine: a menu opened meanwhile says so
+/// instead of offering it again.
+const underway = new Map<string, string>();
+const UNDERWAY = {
+  "cloudMachine.pause": ["chatMenu.machinePausing", "action.pause"],
+  "cloudMachine.resume": ["chatMenu.machineResuming", "action.resume"],
+  "cloudMachine.delete": ["chatMenu.machineDeleting", "action.delete"],
+} as const;
+
 /// The menu rows for the chat's machine: Pause while it runs (stopping a running turn first),
 /// Resume while it is paused (after what pausing means, `pausedInfoRows`), Delete Machine… in
 /// both, none while it starts, fails or is not one of the account's.
@@ -109,9 +119,14 @@ export function cloudMachineRows(
   failed: (method: string, machine: CloudMachine) => void = () => {},
 ): ChatMenuItem[] {
   if (!machine) return [];
-  const run = (method: string) => () =>
+  const changing = UNDERWAY[underway.get(machine.id) as keyof typeof UNDERWAY];
+  if (changing)
+    return [{ key: "machineChanging", label: t(changing[0]), icon: changing[1], disabled: true, note: true }];
+  const run = (method: keyof typeof UNDERWAY) => () =>
     void (async () => {
-      if (!current()) return;
+      // A menu drawn before the last pick was answered asks nothing twice.
+      if (!current() || underway.has(machine.id)) return;
+      underway.set(machine.id, method);
       const { session, running } = live();
       try {
         if (method === "cloudMachine.pause" && (session === undefined || session !== drawnFor)) return;
@@ -136,6 +151,7 @@ export function cloudMachineRows(
         // The app or Cloud refused; the list read below shows the machine's stage.
         failed(method, machine);
       } finally {
+        underway.delete(machine.id);
         after(machine);
       }
     })();
@@ -149,6 +165,7 @@ export function cloudMachineRows(
   };
   if (machine.stage === "ready") {
     return [
+      ...deleteDateRow(machine, t, now),
       {
         key: "pauseMachine",
         label: t(working ? "chatMenu.stopAndPauseMachine" : "chatMenu.pauseMachine"),
@@ -183,6 +200,8 @@ export function cloudMachineMenu(rows: ChatMenuItem[], t: Translate): ChatMenuIt
             key: row.key,
             label: row.label,
             disabled: row.disabled,
+            note: row.note,
+            destructive: row.note && row.destructive,
             separatorBefore: row.key === "deleteMachine",
             onSelect: () => row.onSelect?.(),
           },
@@ -191,24 +210,29 @@ export function cloudMachineMenu(rows: ChatMenuItem[], t: Translate): ChatMenuIt
   return children.length > 0 ? [{ key: "cloudMachine", label: t("machineCard.label"), icon: "cloud", children }] : [];
 }
 
-/// What a paused machine's pause means, as rows no click runs: opening the chat resumes it, and the
-/// date the server deletes it unless it resumes (when the record carries `evictAt`), a warning
-/// within EVICT_WARN_MS of it.
+/// What a paused machine's pause means, as rows no click runs: a message resumes it, and the date the server
+/// deletes it (`deleteDateRow`).
 export function pausedInfoRows(machine: CloudMachine, t: Translate, now: number = Date.now()): ChatMenuItem[] {
-  const rows: ChatMenuItem[] = [
-    { key: "machinePaused", label: t("chatMenu.machinePausedInfo"), icon: "agent.paused", disabled: true },
+  return [
+    { key: "machinePaused", label: t("chatMenu.machinePausedInfo"), icon: "agent.paused", disabled: true, note: true },
+    ...deleteDateRow(machine, t, now),
   ];
-  if (machine.evictAt !== undefined) {
-    const language = currentLanguage() || globalThis.navigator?.language || "en";
-    const date = intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(machine.evictAt));
-    const soon = machine.evictAt - now <= EVICT_WARN_MS;
-    rows.push({
+}
+
+/// The date the server deletes the machine, when its record carries one (`evictAt`): a warning within EVICT_WARN_MS.
+function deleteDateRow(machine: CloudMachine, t: Translate, now: number): ChatMenuItem[] {
+  if (machine.evictAt === undefined) return [];
+  const language = currentLanguage() || globalThis.navigator?.language || "en";
+  const date = intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(machine.evictAt));
+  const soon = machine.evictAt - now <= EVICT_WARN_MS;
+  return [
+    {
       key: "machineEvicts",
       label: t("chatMenu.machineDeletedOn", { date }),
       icon: soon ? "status.warning" : "time.waiting",
       disabled: true,
+      note: true,
       ...(soon ? { destructive: true } : {}),
-    });
-  }
-  return rows;
+    },
+  ];
 }

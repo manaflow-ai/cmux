@@ -158,4 +158,28 @@ describe("chatMenuItems bloat guardrail", () => {
     expect(said).toEqual(["chatMenu.machinePauseFailed"]);
     routeCloudMachines(undefined);
   });
+
+  test("opening the menu of a chat on a paused machine asks nothing of the machine", async () => {
+    const asked: string[] = [];
+    routeCloudMachines(async (method) => {
+      asked.push(method);
+      return { machines: [] };
+    });
+    const items = chatMenuItems(
+      buildDeps({
+        chatMachine: { id: "m_2", name: "dev", stage: "paused" } as ChatMenuDeps["chatMachine"],
+        stopWaiter: createStopWaiter(),
+      }),
+    );
+    const machine = items.find((item) => item !== "separator" && item.key === "cloudMachine");
+    const children = (machine && machine !== "separator" && machine.children) || [];
+    expect(children.map((child) => [child.key, Boolean(child.note)])).toEqual([
+      ["machinePaused", true],
+      ["resumeMachine", false],
+      ["deleteMachine", false],
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked).toEqual([]);
+    routeCloudMachines(undefined);
+  });
 });

@@ -264,7 +264,51 @@ test("Delete Machine… asks the app to delete, running or paused, and reads the
   }
 });
 
-test("a paused machine says opening the chat resumes it, and the date it is deleted when known", () => {
+test("while a change is under way the menu says so and offers none; after a refusal it offers them again", async () => {
+  const machine = { id: "vm_slow", name: "slow", stage: "ready" };
+  let refuse = () => {};
+  const asked: string[] = [];
+  const failed: string[] = [];
+  const draw = () =>
+    cloudMachineRows(
+      machine,
+      false,
+      t,
+      (method) => {
+        asked.push(method);
+        return new Promise((_, reject) => (refuse = () => reject(new Error("refused"))));
+      },
+      () => {},
+      () => ({ session: "s", running: false }),
+      () => Promise.resolve(true),
+      "s",
+      undefined,
+      () => true,
+      (method) => failed.push(method),
+    ).filter((item): item is Exclude<ChatMenuItem, "separator"> => item !== "separator");
+  const before = draw();
+  before.find((item) => item.key === "pauseMachine")!.onSelect!();
+  await Promise.resolve();
+  expect(draw().map((item) => [item.label, item.disabled])).toEqual([[t("chatMenu.machinePausing"), true]]);
+  // A menu drawn before the pick asks nothing on top of it.
+  before.find((item) => item.key === "deleteMachine")!.onSelect!();
+  expect(asked).toEqual(["cloudMachine.pause"]);
+  refuse();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(failed).toEqual(["cloudMachine.pause"]);
+  expect(draw().map((item) => item.key)).toEqual(["pauseMachine", "deleteMachine"]);
+});
+
+test("a running machine with a time to live says when it is deleted too", () => {
+  const drawn = rows({ id: "vm_ttl", name: "ttl", stage: "ready", evictAt: Date.UTC(2026, 10, 20) }, false).items;
+  expect(drawn.map((item) => item !== "separator" && item.key)).toEqual([
+    "machineEvicts",
+    "pauseMachine",
+    "deleteMachine",
+  ]);
+});
+
+test("a paused machine says a message resumes it, and the date it is deleted when known", () => {
   const now = Date.UTC(2026, 10, 8);
   const info = (evictAt?: number) =>
     rows(
@@ -277,6 +321,8 @@ test("a paused machine says opening the chat resumes it, and the date it is dele
   // No date from the server (warn mode, an older server): only what pausing means.
   const plain = info();
   expect(plain.map((item) => [item.label, item.disabled])).toEqual([[t("chatMenu.machinePausedInfo"), true]]);
+  // Words to read are wrapped, never cut off.
+  expect(plain[0]!.note).toBe(true);
   // A date weeks away: a quiet row.
   const later = info(now + 20 * 24 * 60 * 60 * 1000);
   expect(later).toHaveLength(2);

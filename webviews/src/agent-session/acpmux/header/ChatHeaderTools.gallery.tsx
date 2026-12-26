@@ -1150,6 +1150,30 @@ export default componentEntry<HeaderToolsProps>({
       },
       play: cloudMachineOpen,
     },
+    "menu-cloud-machine-pausing": {
+      height: 860,
+      note: "The machine's pause is under way: one row says so, and nothing is offered twice.",
+      props: {
+        ...base,
+        menu: () => {
+          const draw = () =>
+            cloudMachineRows(
+              { id: "vm_pausing", name: "dev-vm-2", stage: "ready" },
+              false,
+              galleryT,
+              () => new Promise(() => {}),
+              noop,
+              () => ({ session: "s", running: false }),
+              noStop,
+              "s",
+            );
+          const pause = draw().find((row) => row !== "separator" && row.key === "pauseMachine");
+          if (pause && pause !== "separator") pause.onSelect?.();
+          return withMachine(cloudMachineMenu(draw(), galleryT));
+        },
+      },
+      play: cloudMachineOpen,
+    },
     "menu-cloud-machine-paused-deletes-soon": {
       height: 900,
       note: "A paused Cloud machine the server deletes within the week (cmux-platform evict_at): the date row turns to a warning.",

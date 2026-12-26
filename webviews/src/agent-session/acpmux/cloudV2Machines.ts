@@ -27,6 +27,8 @@ export type CloudV2MachineRow = {
   stage: string;
   size?: { cpu?: number; memoryMb?: number; diskMb?: number };
   folders: string[];
+  /// When the server deletes it (epoch ms), for a machine with a time to live.
+  evictAt?: number;
   /// The title of the chat the machine ran last.
   last?: string;
 };
@@ -63,7 +65,7 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
   if (!releaseFlagOn("cloudRelease")) return [];
   const rows: CloudV2MachineRow[] = [];
   for (const raw of list) {
-    const { id, name, stage, size, folders, last } = (raw ?? {}) as Record<string, unknown>;
+    const { id, name, stage, size, folders, last, evictAt } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     rows.push({
       id,
@@ -73,6 +75,7 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
       folders: Array.isArray(folders)
         ? folders.filter((folder): folder is string => typeof folder === "string" && folder.startsWith("/"))
         : [],
+      ...(typeof evictAt === "number" && evictAt > 0 ? { evictAt } : {}),
       ...(typeof last === "string" && last.trim() ? { last: last.trim() } : {}),
     });
   }

@@ -331,3 +331,10 @@ test("a read that could not ask (the page's connection is not up yet) asks again
   await down("cloudMachine.list", {});
   expect(never).toBeGreaterThan(after);
 });
+
+test("a machine's delete date comes through only as a positive number", () => {
+  const read = (evictAt: unknown) =>
+    cloudV2MachineRows(meta([{ id: "m_9", name: "n", stage: "paused", evictAt }]))![0]!.evictAt;
+  expect(read(1_800_000_000_000)).toBe(1_800_000_000_000);
+  for (const odd of [undefined, null, "soon", 0, -1]) expect(read(odd)).toBeUndefined();
+});
