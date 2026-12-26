@@ -1,0 +1,9 @@
+2026-11-30T10:01:02.1234567Z gh-call	2026-11-30T10:01:02Z	CI	build	core	10	4990	1796032555	GET /repos/manaflow-ai/cmux/pulls/{n} 200 [py:route.py tok=aaaaaaaa]
+2026-11-30T10:01:02.1234567Z gh-call	2026-11-30T10:01:03Z	CI	build	core	11	4989	1796032555	GET /repos/manaflow-ai/cmux/pulls/{n} 200 [py:route.py tok=aaaaaaaa]
+2026-11-30T10:01:02.1234567Z gh-call	2026-11-30T10:01:04Z	CI	build	-	-	-	-	GET /repos/manaflow-ai/cmux/actions/runs/123/jobs [gh tok=aaaaaaaa]
+2026-11-30T10:01:02.1234567Z gh-call	2026-11-30T10:01:04Z	CI	build	core	12	4988	1796032555	GET /rate_limit [gh-bucket tok=aaaaaaaa]
+2026-11-30T10:01:02.1234567Z gh-call	2026-11-30T10:01:05Z	CI	build	core	3	4997	1796033755	POST /repos/manaflow-ai/cmux/issues/{n}/comments 201 [js tok=bbbbbbbb]
+2026-11-30T10:01:02.1234567Z gh-call	2026-11-30T10:01:06Z	CI	build	core	13	4987	1796032555	GET /repos/manaflow-ai/cmux/commits/{sha}/check-runs 200 [curl tok=aaaaaaaa]
+2026-11-30T10:01:02.1234567Z gh-refused	2026-11-30T10:01:07Z	CI	build	403	primary	gh GET /repos/manaflow-ai/cmux/pulls/{n} [gh tok=aaaaaaaa]
+2026-11-30T10:01:02.1234567Z gh-call	broken line
+2026-11-30T10:01:02.1234567Z some ordinary output
