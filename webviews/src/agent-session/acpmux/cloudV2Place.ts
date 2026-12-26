@@ -15,6 +15,8 @@ export type CloudV2MoveNow = {
   kind: OffloadKind;
   state: "moving" | "failed";
   startedMs: number;
+  /// What the bridge says the move waits for now, when that can take long: its Cloud machine.
+  step?: "machine";
   /// The bridge's refusal: its code (`conflict`, `busy`, ...), its words and the files a conflict names.
   code?: string;
   message?: string;
@@ -107,7 +109,7 @@ export function cloudV2MoveReason(move: Pick<CloudV2MoveNow, "message" | "files"
 }
 
 /// The page's move as the app's `MoveView`, so the machine row draws it with the rows it has: Moving while it runs,
-/// the reason and Retry once it failed. It has no steps and no Cancel (the bridge's move cannot be stopped).
+/// the reason and Retry once it failed. It counts no steps and has no Cancel (the bridge's move cannot be stopped).
 export function cloudV2MoveView(
   session: string,
   move: CloudV2MoveNow,
@@ -122,7 +124,7 @@ export function cloudV2MoveView(
     from: "",
     to: "",
     state: move.state,
-    step: "sync",
+    step: move.step ?? "sync",
     stepIndex: 0,
     stepCount: 0,
     startedMs: move.startedMs,

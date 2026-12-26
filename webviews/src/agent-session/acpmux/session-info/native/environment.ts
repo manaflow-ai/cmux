@@ -120,13 +120,21 @@ function machineAreaRows(
             : t("place.move.title", { to: move.to }),
       indent: 1,
       ...(move.state === "moving"
-        ? { working: true, progress: t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) }
+        ? {
+            working: true,
+            // Cloud v2's move counts no steps: "Step 1 of 0" says nothing.
+            ...(move.stepCount
+              ? { progress: t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) }
+              : {}),
+          }
         : {}),
       subtitle:
         move.state === "failed"
           ? [move.reason, t("place.move.stillRunning", { place: runsAtName(move) })].filter(Boolean).join(" · ")
           : move.state === "moving"
-            ? t(stepKey(move.step, move.direction))
+            ? !move.stepCount && move.step === "machine" && move.direction === "toCloud"
+              ? t("cloudStart.stage.machine")
+              : t(stepKey(move.step, move.direction))
             : undefined,
       tone: move.state === "failed" ? "failed" : move.state === "live" ? "done" : "running",
       ...(buttons.length ? { buttons } : {}),
