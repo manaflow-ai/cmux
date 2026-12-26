@@ -277,6 +277,30 @@ impl HttpHub {
         decode(value).map_err(|e| e.to_string())
     }
 
+    /// [`Self::carrier`]'s Connect ticket for a person's act on `peer`'s machine, and whether the
+    /// machine is starting: the platform first starts a Cloud machine that cmux paused by itself.
+    /// A platform from before `use` refuses the field (400) and is asked the way it knows.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn carrier_in_use(
+        &self,
+        peer: &str,
+    ) -> Result<(crate::hub_carrier::CarrierAnswer, bool), String> {
+        self.registers().map_err(|e| e.to_string())?;
+        let body = json!({"peer": peer, "use": true});
+        let value = match self
+            .call(reqwest::Method::POST, "/v1/mesh/carrier", Some(&body), CALL_WAIT)
+            .await
+        {
+            Ok(value) => value,
+            Err(e) if e.status == Some(400) => {
+                return self.carrier(Some(peer)).await.map(|answer| (answer, false));
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let starting = value.get("starting").and_then(Value::as_bool) == Some(true);
+        decode(value).map(|answer| (answer, starting)).map_err(|e| e.to_string())
+    }
+
     /// Connect tickets the platform pre-minted for every machine this one's Register ticket lets
     /// in (`{"connects": true}`, RFD 0039 cut 5). `None` from a platform that mints none: an older
     /// one refuses the field (400) or answers without `connects`.

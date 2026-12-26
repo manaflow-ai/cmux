@@ -481,7 +481,7 @@ async fn attempt(
     let tickets = TicketCache::new(plan.source.clone(), plan.machine.clone(), key, &answer);
     step.set(Step::Relay);
     let session = random_session()?;
-    let provider = Arc::new(relay_provider(&answer, tickets, plan.deadline, waits.join)?);
+    let provider = Arc::new(relay_provider(&answer, tickets.clone(), plan.deadline, waits.join)?);
     let ssh = ssh_route(
         &plan.ssh,
         &answer,
@@ -498,6 +498,7 @@ async fn attempt(
         resume,
         current,
         answer: &answer,
+        tickets: &tickets,
         grant,
         session,
         set: &set,
@@ -532,6 +533,7 @@ struct RouteAttempt<'a> {
     resume: &'a Arc<Resume>,
     current: &'a Arc<CurrentRoute>,
     answer: &'a CarrierAnswer,
+    tickets: &'a Arc<TicketCache>,
     grant: Zeroizing<String>,
     session: SessionId,
     set: &'a RouteSet,
@@ -700,6 +702,7 @@ impl RouteAttempt<'_> {
                 self.session,
                 self.current.clone(),
             )
+            .asking_again(self.tickets.clone())
             .reporting_discovery({
                 let (machine, phases) = (self.plan.machine.clone(), self.plan.phases.clone());
                 Arc::new(move |error: &ProviderError| {

@@ -129,6 +129,8 @@ impl Peer {
         *held = Some(held.map_or(until, |was| was.max(until)));
         drop(held);
         self.want_for(WAKE_FOR);
+        #[cfg(feature = "hub-carrier")]
+        self.wake_over_hub();
         let mut ran = self.wanted.hook_at.lock().unwrap_or_else(|e| e.into_inner());
         let due = ran.is_none_or(|at| at.checked_add(WAKE_FOR).is_none_or(|next| next <= now));
         if due {

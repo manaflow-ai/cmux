@@ -49,6 +49,30 @@ impl Peer {
         }
     }
 
+    /// A message waits for this peer ([`Peer::wake`]): the platform starts its machine if cmux
+    /// paused it, beside the reconnects, which start nothing. One ask while one is fresh, however
+    /// many keystrokes come ([`crate::hub_carrier::HubCarrier::wake`]).
+    pub(super) fn wake_over_hub(&self) {
+        let Some((slot, daemon)) = self.hub_carrier.get() else { return };
+        let Some(carrier) = slot.get() else { return };
+        let Some(daemon) =
+            daemon.clone().or_else(|| hub_daemon(&carrier, slot.by_name(), &self.name))
+        else {
+            return;
+        };
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let peer = self.name.clone();
+        self.scope.spawn_named("peer-hub-wake", async move {
+            let lane =
+                crate::hub_carrier::CircuitLane::of(crate::hub_carrier::CircuitService::Acpmux);
+            if let Err(why) = carrier.wake(&daemon, lane).await {
+                tracing::info!(peer = %peer, "its machine was not started for a message: {why}");
+            }
+        });
+    }
+
     /// This peer's link over the hub carrier ended after `silent` with no byte in: the carrier
     /// closes the kept circuit it rode if that circuit heard nothing either
     /// (`HubCarrier::close_kept_silent_for`), so the redial does not wait on a dead one.

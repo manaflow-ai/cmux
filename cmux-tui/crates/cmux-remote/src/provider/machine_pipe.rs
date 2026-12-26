@@ -11,6 +11,8 @@
 //! in.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -42,12 +44,16 @@ pub struct MachinePipeDialer {
     socket: PathBuf,
     machine: String,
     stagger: Duration,
+    /// The next dial serves a person's act ([`Dialer::in_use`]): the first does, the command that
+    /// made this dialer. Kept until a dial opens.
+    in_use: Arc<AtomicBool>,
 }
 
 impl MachinePipeDialer {
     /// `machine`: an acpmux peer name or the machine's node key (`wgPublicKey`).
     pub fn new(socket: PathBuf, machine: String) -> Self {
-        Self { socket, machine, stagger: PIPE_STAGGER }
+        let in_use = Arc::new(AtomicBool::new(true));
+        Self { socket, machine, stagger: PIPE_STAGGER, in_use }
     }
 
     #[cfg(test)]
@@ -58,7 +64,8 @@ impl MachinePipeDialer {
 
     /// One pipe: the request line, the reply line, then the circuit's bytes.
     async fn open_pipe(&self, port: u16) -> Result<UnixStream, LinkError> {
-        self.open_pipe_with(machine_pipe_request(&self.machine, port)).await
+        let in_use = self.in_use.load(Ordering::Acquire);
+        self.open_pipe_with(machine_pipe_request(&self.machine, port, in_use)).await
     }
 
     /// One pipe that `request` (one line) asks for.
@@ -108,11 +115,15 @@ fn loopback_host(host: &str) -> bool {
         || bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// The pipe request line for `machine`'s daemon on `port`.
-pub fn machine_pipe_request(machine: &str, port: u16) -> String {
+/// The pipe request line for `machine`'s daemon on `port`. `in_use`: a person's act asks, so a
+/// machine cmux paused is started for it; without, nothing is started.
+pub fn machine_pipe_request(machine: &str, port: u16, in_use: bool) -> String {
+    let mut params = json!({"machine": machine, "port": port});
+    if in_use {
+        params["use"] = true.into();
+    }
     let request = json!({
-        "jsonrpc": "2.0", "id": 1, "method": MACHINE_PIPE_METHOD,
-        "params": {"machine": machine, "port": port},
+        "jsonrpc": "2.0", "id": 1, "method": MACHINE_PIPE_METHOD, "params": params,
     });
     format!("{request}\n")
 }
@@ -146,6 +157,7 @@ pub fn machine_pipe_resume_request(machine: &str, port: u16) -> String {
 /// - `machine.not_joined`: the hub does not know the machine named (its 404 `machine.not_found`
 ///   on the connect ticket); it joins the hub there (`cmux machine add`, or signing in to the
 ///   app), and no redial here changes that.
+/// - `machine.paused`: its owner paused it; only their own start resumes it.
 /// - `machine.self`: the machine named is this one; the hub carries only between two machines.
 /// - `carrier.not_serving`: the far machine's hub carrier is off (the hub has none registered for
 ///   it, or it never joined); its owner updates or restarts acpmux there, and a redial only waits
@@ -160,6 +172,7 @@ pub const TERMINAL_REFUSALS: &[&str] = &[
     "service.bad_answer",
     "machine.unknown",
     "machine.not_joined",
+    "machine.paused",
     "machine.self",
     "carrier.not_serving",
 ];
@@ -221,6 +234,10 @@ impl Dialer for MachinePipeDialer {
         false
     }
 
+    fn in_use(&self) {
+        self.in_use.store(true, Ordering::Release);
+    }
+
     async fn dial(&self, host: &str, port: u16) -> Result<DialedStream, LinkError> {
         if !loopback_host(host) {
             // Not redialed: no redial makes this route reachable this way.
@@ -247,7 +264,10 @@ impl Dialer for MachinePipeDialer {
             tokio::select! {
                 biased;
                 Some(result) = pending.next() => match result {
-                    Ok(stream) => return Ok(Box::new(stream)),
+                    Ok(stream) => {
+                        self.in_use.store(false, Ordering::Release);
+                        return Ok(Box::new(stream));
+                    }
                     Err(error) if !pending.is_empty() => drop(error),
                     Err(error) if error.refusal().is_some() || !may_ask => return Err(error),
                     Err(_) => next = tokio::time::Instant::now(),

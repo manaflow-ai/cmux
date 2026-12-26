@@ -63,12 +63,12 @@ fn only_a_terminal_reason_ends_the_dial() {
 /// Answers the socket and how many pipes were asked for.
 fn fake_acpmux(
     plan: fn(usize) -> (Duration, Option<&'static str>),
-) -> (tempfile::TempDir, PathBuf, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+) -> (tempfile::TempDir, PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
     let count = asked.clone();
     tokio::spawn(async move {
         loop {
@@ -212,6 +212,40 @@ async fn the_dial_returns_the_connection_after_the_reply_line() {
     assert_eq!(&echo, b"ping");
     let request: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
     assert_eq!(request["method"], MACHINE_PIPE_METHOD);
-    assert_eq!(request["params"], json!({"machine": "mac", "port": 7781}));
+    assert_eq!(request["params"], json!({"machine": "mac", "port": 7781, "use": true}));
     assert!(dialer.dial("10.0.0.1", 7781).await.is_err());
+}
+
+/// Only a person's act may start a paused machine: the command's own first dial and a redial that
+/// serves something typed say `use`, and a link that rebuilds itself does not.
+#[tokio::test]
+async fn a_pipe_says_whether_a_person_asked_for_it() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let (asked_tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut line = Vec::new();
+            while !line.ends_with(b"\n") {
+                line.push(stream.read_u8().await.unwrap());
+            }
+            let request: Value = serde_json::from_slice(&line).unwrap();
+            let _ = asked_tx.send(request["params"].clone());
+            stream.write_all(format!("{OPENED}\n").as_bytes()).await.unwrap();
+        }
+    });
+    let dialer = MachinePipeDialer::new(socket, "mac".into());
+    let plain = json!({"machine": "mac", "port": 7781});
+    let used = json!({"machine": "mac", "port": 7781, "use": true});
+    dialer.dial("127.0.0.1", 7781).await.unwrap();
+    assert_eq!(asked.recv().await.unwrap(), used, "the command itself");
+    for _ in 0..3 {
+        dialer.dial("127.0.0.1", 7781).await.unwrap();
+        assert_eq!(asked.recv().await.unwrap(), plain, "a link that rebuilds itself");
+    }
+    dialer.in_use();
+    dialer.dial("127.0.0.1", 7781).await.unwrap();
+    assert_eq!(asked.recv().await.unwrap(), used, "something was typed");
 }

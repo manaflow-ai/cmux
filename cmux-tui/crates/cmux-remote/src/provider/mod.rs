@@ -272,6 +272,8 @@ pub trait TransportProvider: Send + Sync {
     fn name(&self) -> &'static str;
     fn schemes(&self) -> &'static [&'static str];
     fn supported_client_auth(&self) -> SupportedClientAuthModes;
+    /// The next dial serves a person's act ([`Dialer::in_use`]).
+    fn in_use(&self) {}
     async fn connect(&self, request: ConnectRequest) -> Result<Arc<dyn LinkGroup>, ProviderError>;
 }
 
@@ -302,6 +304,13 @@ impl ProviderRegistry {
         }
         self.providers.push(provider);
         Ok(())
+    }
+
+    /// The next dial serves a person's act, whichever provider makes it ([`Dialer::in_use`]).
+    pub fn in_use(&self) {
+        for provider in &self.providers {
+            provider.in_use();
+        }
     }
 
     pub fn supported_client_auth(

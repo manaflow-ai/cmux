@@ -412,10 +412,17 @@ pub(crate) async fn serve_pipe<R, W, H>(
                 refusal.get("error").and_then(serde_json::Value::as_str).unwrap_or(&e).to_owned();
             RpcError::new(-32000, message).with_data(json!({"reason": refusal.get("reason")}))
         };
+        // `use: true`: a person's act asks for this pipe, so a machine cmux paused is started for
+        // it. A client that redials by itself leaves it out, and starts nothing.
+        let in_use = params.get("use").and_then(Value::as_bool) == Some(true);
         let (service, held) = pipe_service(&params, port, &early);
         // A held pipe's early bytes go behind the hold's handshake, never in the open.
         let open_early: &[u8] = if held { &[] } else { &early };
-        let dialed = carrier.dial_service_early(&daemon, service, open_early).await;
+        let dialed = if in_use {
+            carrier.dial_service_in_use(&daemon, service, open_early).await
+        } else {
+            carrier.dial_service_early(&daemon, service, open_early).await
+        };
         let (circuit, report, held) = match dialed {
             Ok((circuit, report)) => (circuit, report, held),
             Err(e) if held && opens_plain_instead(&e) => {
