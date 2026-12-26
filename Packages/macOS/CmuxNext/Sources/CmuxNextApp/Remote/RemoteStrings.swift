@@ -169,6 +169,9 @@ enum RemoteStrings {
             case .updateMachine:
                 String(format: String(localized: "remote.browser.localhostReason.updateMachine",
                                       defaultValue: "%@ needs a cmux update", table: "Remote", bundle: .module.inAppLanguage), name)
+            case .cloudMachine:
+                String(format: String(localized: "remote.browser.localhostReason.cloudMachine",
+                                      defaultValue: "this tab can’t open %@’s own localhost yet", table: "Remote", bundle: .module.inAppLanguage), name)
             case .webKit:
                 String(localized: "remote.browser.localhostReason.webKit",
                        defaultValue: "WebKit tabs cannot forward localhost", table: "Remote", bundle: .module.inAppLanguage)

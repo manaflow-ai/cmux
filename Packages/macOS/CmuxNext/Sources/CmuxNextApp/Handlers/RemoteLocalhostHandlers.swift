@@ -29,5 +29,6 @@ extension MachineRegistry: RemoteLocalhostMachines {
     func personalAddress(ofWorkspace id: String) -> (session: String, key: String)? { WindowProfiles.qualified(id, machines: self).map { ($0.session, $0.key) } }
     func cloudMachineBadge(machine machineID: String) -> String? { nil }
     func isSSHMachine(_ machineID: String) -> Bool { sshSession(machineID) != nil }
+    func isCloudMachine(_ machineID: String) -> Bool { Self.isCloudMachineID(machineID) }
     func cloudMachineConnectionTarget(machine machineID: String, requiresConfirmation: Bool = true) -> RemoteConnectionTarget? { nil }
 }

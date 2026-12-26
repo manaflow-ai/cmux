@@ -33,9 +33,12 @@ public protocol RemoteLocalhostMachines: AnyObject {
     /// Whether `machineID` is an SSH host (`cmux ssh`): its browser tabs browse through it by default, and its egress
     /// switch draws a computer, not a cloud (cmux#76980).
     func isSSHMachine(_ machineID: String) -> Bool
+    /// Whether `machineID` is a Cloud machine.
+    func isCloudMachine(_ machineID: String) -> Bool
 }
 
 extension RemoteLocalhostMachines {
     public func cloudMachineBadge(machine machineID: String) -> String? { machineBadge(machineID) }
     public func isSSHMachine(_ machineID: String) -> Bool { false }
+    public func isCloudMachine(_ machineID: String) -> Bool { false }
 }
