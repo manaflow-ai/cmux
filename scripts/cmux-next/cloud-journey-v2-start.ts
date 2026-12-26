@@ -148,6 +148,39 @@ export type V2Wake = { kind: V2WakeKind; answered: boolean; ms: number; accepted
 /** How long each kind of pause is held. A machine that slept longer may take longer to wake, so the two are kept apart. */
 export const V2_WAKE_HOLD_MS: Record<V2WakeKind, number> = { short: 5_000, long: 150_000 };
 
+/**
+ * The guest's own clock across a pause: a loop that writes both of its clocks ten times a second for 30 s. A machine that
+ * slept shows one long step between two lines, one that never slept shows none. Started before the pause, read after it.
+ */
+export const V2_WAKE_CLOCK = `setsid bash -c 'for i in $(seq 300); do read -r up _ < /proc/uptime; echo "$(date +%s%3N) $up"; sleep 0.1; done > /tmp/journey-wake-clock' </dev/null >/dev/null 2>&1 &`;
+/** Those lines, then what the machine's agent did with its link and what cmux-host saw of the pause. The agent's lines are counts and times by its own rule; of cmux-host's only the time is taken. */
+export const V2_WAKE_FACTS = [
+  "cat /tmp/journey-wake-clock",
+  "echo ==",
+  "{ sudo -n journalctl -u cloud-ts-machine.service -o short-unix --no-pager --since -40s 2>/dev/null || journalctl -u cloud-ts-machine.service -o short-unix --no-pager --since -40s 2>/dev/null; } | sed -nE 's/^([0-9.]+) .*: (link dial=.*)$/\\1 \\2/p' | tail -30",
+  "{ sudo -n journalctl -u cmux-host.service -o short-unix --no-pager --since -40s 2>/dev/null || true; } | grep -iE 'resum|paus|wake|woke' | sed -nE 's/^([0-9.]+) .*/\\1 cmux-host noted a pause or a wake/p' | tail -10",
+].join("; ");
+export type V2Slept = { lines: number; slept_ms: number; at_ms: number | null };
+/** The longest step between two lines, by whichever clock moved more; `at_ms`: the wall clock after it. Under 500 ms it is a busy machine, not a pause. */
+export function v2Slept(out: string): V2Slept {
+  const ticks = out.split("\n").map((l) => /^(\d{13}) (\d+(?:\.\d+)?)$/.exec(l.trim())).filter((m) => m !== null).map((m) => [Number(m[1]), Number(m[2]) * 1000] as const);
+  let [slept, at] = [0, null as number | null];
+  for (let i = 1; i < ticks.length; i++) {
+    const step = Math.max(ticks[i]![0] - ticks[i - 1]![0], ticks[i]![1] - ticks[i - 1]![1]) - 100;
+    if (step > slept) [slept, at] = [step, ticks[i]![0]];
+  }
+  return { lines: ticks.length, slept_ms: slept < 500 ? 0 : Math.round(slept), at_ms: slept < 500 ? null : at };
+}
+/** Why a machine is not paused, from the machine itself: whether it slept at all, and when its agent dialed. Times are ms from `asked`, on the machine's clock. */
+export function v2WakeFactsText(out: string, asked: number): string {
+  const [clock, rest = ""] = out.split("\n==\n");
+  const slept = v2Slept(clock!);
+  const from = (ms: number) => `${ms >= asked ? "+" : ""}${Math.round(ms - asked)} ms`;
+  const lines = rest.split("\n").map((l) => /^(\d+\.\d+) (link dial=[\w=:. ,-]{0,120}|cmux-host noted a pause or a wake)/.exec(l)).filter((m) => m !== null).map((m) => `${from(Number(m[1]) * 1000)} ${m[2]}`);
+  const said = slept.lines < 2 ? "no clock lines: whether it slept is not known" : slept.slept_ms ? `it slept ${slept.slept_ms} ms and ran again at ${from(slept.at_ms!)}` : "it never slept: no gap in its clock";
+  return `${said}; ${lines.length ? lines.join("; ") : "no line of its agent"}`;
+}
+
 /** "8,5": how many wakes after a short pause and how many after a long one. */
 export function parseV2Wakes(value: string): Record<V2WakeKind, number> {
   const m = /^(\d{1,2}),(\d{1,2})$/.exec(value);
@@ -180,17 +213,30 @@ export async function v2Wakes(call: V2Call, o: {
   const state = async () => String((await ask("GET", `/v1/machines/${o.machine}`))?.machine?.state ?? "");
   const wakes: V2Wake[] = [];
   let boot = await bootId();
+  // A machine that is not paused is asked why before the round throws; what it cannot answer hides nothing.
+  let asked = 0;
+  const why = async () => {
+    const facts = await run(V2_WAKE_FACTS, 30_000).then((a) => v2WakeFactsText(a.stdout, asked), (e: unknown) => `the machine did not say (${(e as Error).message.slice(0, 120)})`);
+    return `from the pause's request on: ${facts}`;
+  };
   for (const kind of ["short", "long"] as const)
     for (let i = 0; i < o.counts[kind]; i++) {
       if (o.deadline !== undefined && now() + V2_WAKE_HOLD_MS[kind] > o.deadline) throw new Error(`no time left after ${wakes.length} wakes`);
+      const clock = await run(`${V2_WAKE_CLOCK}\ndate +%s%3N`, 30_000).catch(() => null);
+      const [read, readAt] = [Number(clock?.stdout.trim()), now()];
       await pause(3_000); // a command of the platform still open while the machine sleeps is not what this looks at
       const since = (await events(0)).at(-1)?.seq ?? 0;
-      await ask("POST", `/v1/machines/${o.machine}/pause`, {}, 60_000);
+      asked = (Number.isFinite(read) && read > 0 ? read : readAt) + (now() - readAt); // the request's time on the machine's clock
+      try {
+        await ask("POST", `/v1/machines/${o.machine}/pause`, {}, 60_000);
+      } catch (e) {
+        throw new Error(`wake ${wakes.length + 1}: the pause was refused: ${(e as Error).message}; the machine is ${(await state().catch(() => "")) || "unread"}; ${await why()}`);
+      }
       const paused = await state();
       if (paused !== "paused") throw new Error(`wake ${wakes.length + 1}: the machine is ${paused || "unread"} after its pause`);
       await pause(V2_WAKE_HOLD_MS[kind]);
       const held = await state();
-      if (held !== "paused") throw new Error(`wake ${wakes.length + 1}: the machine did not stay paused (${held || "unread"})`);
+      if (held !== "paused") throw new Error(`wake ${wakes.length + 1}: the machine did not stay paused (${held || "unread"}); ${await why()}`);
       const { prompt, answer } = o.said(wakes.length + 1);
       const sent = now();
       await ask("POST", `/v1/threads/${o.thread}/prompt`, { text: prompt }, 60_000);
