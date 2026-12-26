@@ -1,6 +1,6 @@
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
-import CmuxNextWakeups
+import CmuxNextCompat; import CmuxNextWakeups
 import Foundation
 import os
 import CmuxNextFeedClient
@@ -120,11 +120,14 @@ final class AcpmuxPermissionFeedBridge {
         guard FileManager.default.fileExists(atPath: socket) else { return scheduleReconnect() }
         let line = AcpmuxCheckedLine(environment: environment)
         connection = line
+        let batch = MainActorLineBatch<Data> { [weak self] drain in
+            for data in drain.values { self?.handle(data) }
+            if drain.overflowed || drain.closed { line.cancel(); self?.lost(line) }
+        }
         line.start(send: Data(acpmuxRequest: 1, method: "initialize", params: [
             "protocolVersion": 1, "clientInfo": ["name": "cmux-next-feed-bridge", "version": "1"],
             "clientCapabilities": [String: Any](),
-        ]), onLine: { [weak self] data in Task { @MainActor in self?.handle(data) } },
-           onClose: { [weak self] in Task { @MainActor in self?.lost(line) } })
+        ]), onLine: { batch.submit($0) }, onClose: { batch.close() })
     }
 
     /// The `initialize` reply: the person proof for its challenge as the SECOND request (acpmux

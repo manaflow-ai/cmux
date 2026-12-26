@@ -70,17 +70,40 @@ final class HandsEngine {
         }
     }
 
+    private nonisolated struct Started {
+        let process: Process
+        let writer: FileHandle
+        let lines: AsyncStream<String>
+    }
+
     private func launch() {
         guard !launching, process == nil else { return }
         launching = true
         // task-owner: HandsEngine.launch: one start of the child; it ends when the child runs or cannot.
-        Task { [weak self] in
-            let binary = await self?.cli.resolve()
-            guard let self else { return }
+        Task { [weak self, cli] in
+            guard let binary = await cli.resolve() else {
+                self?.launching = false
+                self?.ended()
+                return
+            }
+            let started = try? await Self.spawn(binary)
+            guard let self else {
+                if let started {
+                    if started.process.isRunning { started.process.terminate() }
+                    try? started.writer.close()
+                }
+                return
+            }
             self.launching = false
-            guard let binary, (try? self.run(binary)) != nil else {
+            guard let started else {
                 self.ended()
                 return
+            }
+            (self.process, self.input) = (started.process, started.writer)
+            // task-owner: HandsEngine.launch: reads the child's stdout until it ends (the child exited).
+            self.reader = Task { [weak self] in
+                for await line in started.lines { self?.handle(line) }
+                self?.ended()
             }
             let lines = self.outbox
             self.outbox = []
@@ -88,7 +111,8 @@ final class HandsEngine {
         }
     }
 
-    private func run(_ binary: URL) throws {
+    /// Spawns the child process off the main actor so posix_spawn and pipe setup never stall UI frames.
+    @concurrent private nonisolated static func spawn(_ binary: URL) async throws -> sending Started {
         let process = Process()
         process.executableURL = binary
         process.arguments = ["cloud", "hands"]
@@ -136,12 +160,7 @@ final class HandsEngine {
             throw error
         }
         try? reader.close()
-        (self.process, input) = (process, writer)
-        // task-owner: HandsEngine.run: reads the child's stdout until it ends (the child exited).
-        self.reader = Task { [weak self] in
-            for await line in lines { self?.handle(line) }
-            self?.ended()
-        }
+        return Started(process: process, writer: writer, lines: lines)
     }
 
     private func handle(_ line: String) {

@@ -1,4 +1,5 @@
 import CmuxNextAgentPane
+import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 import os
@@ -127,11 +128,14 @@ final class MobileHostApproverSync {
         let line = AcpmuxCheckedLine(environment: environment)
         connection = line
         proven = false
+        let batch = MainActorLineBatch<Data> { [weak self] drain in
+            for data in drain.values { self?.handle(data, on: line) }
+            if drain.overflowed || drain.closed { line.cancel(); self?.lost(line) }
+        }
         line.start(send: Self.frame(id: 1, method: "initialize", params: [
             "protocolVersion": 1, "clientInfo": ["name": "cmux-next-iphone-approvers", "version": "1"],
             "clientCapabilities": [String: Any](),
-        ]), onLine: { [weak self] data in Task { @MainActor in self?.handle(data, on: line) } },
-           onClose: { [weak self] in Task { @MainActor in self?.lost(line) } })
+        ]), onLine: { batch.submit($0) }, onClose: { batch.close() })
     }
 
     private static func frame(id: Int, method: String, params: [String: Any]) -> Data {
