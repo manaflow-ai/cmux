@@ -31,11 +31,29 @@ nonisolated extension UpdatedCardWording {
     /// The changes a person would notice, readable and each pull request (or title) once; a change
     /// reverted in the same span, and its revert, are left out.
     static func readableChanges(_ items: [Item]) -> (changes: [Item], internalCount: Int, hidden: [Item]) {
-        let reverted = Set(items.compactMap { revertedSubject($0.title).map(bareSubject) })
-        var rows: [(key: String, item: Item, hidden: Bool)] = []
+        let res = readableChangesWithGroups(items)
+        return (res.changes.map(\.item), res.internalCount, res.hidden)
+    }
+
+    static func readableChangesWithGroups(
+        _ items: [Item]
+    ) -> (changes: [(item: Item, group: ChangeGroup)], internalCount: Int, hidden: [Item]) {
+        var isRevert = [Bool](repeating: false, count: items.count)
+        var reverted = Set<String>()
+        for i in 0..<items.count {
+            if let subject = revertedSubject(items[i].title) {
+                isRevert[i] = true
+                reverted.insert(bareSubject(subject))
+            }
+        }
+        var rows: [(key: String, item: Item, group: ChangeGroup, hidden: Bool)] = []
+        rows.reserveCapacity(items.count)
         var byKey: [String: Int] = [:]
-        for item in items {
-            if revertedSubject(item.title) != nil || reverted.contains(bareSubject(item.title)) { continue }
+        byKey.reserveCapacity(items.count)
+        for i in 0..<items.count {
+            if isRevert[i] { continue }
+            let item = items[i]
+            if !reverted.isEmpty && reverted.contains(bareSubject(item.title)) { continue }
             let readable = readableChange(item.title)
             let key = item.pr.map { "#\($0)" } ?? readable.title.lowercased()
             let isHidden = readable.isInternal || item.isInternal == true
@@ -45,20 +63,25 @@ nonisolated extension UpdatedCardWording {
                 row.description = distinctSummary(readable.title, description)
             }
             if let at = byKey[key] {
-                if rows[at].hidden && !isHidden { rows[at] = (key, row, isHidden) }
+                if rows[at].hidden && !isHidden { rows[at] = (key, row, readable.group, isHidden) }
             } else {
                 byKey[key] = rows.count
-                rows.append((key, row, isHidden))
+                rows.append((key, row, readable.group, isHidden))
             }
         }
-        let hidden = rows.filter { $0.hidden }.map { $0.item }
-        return (rows.filter { !$0.hidden }.map { $0.item }, hidden.count, hidden)
+        var visible: [(item: Item, group: ChangeGroup)] = []
+        var hidden: [Item] = []
+        for row in rows {
+            if row.hidden { hidden.append(row.item) }
+            else { visible.append((row.item, row.group)) }
+        }
+        return (visible, hidden.count, hidden)
     }
 
     /// The summary, or "" when it only repeats the title.
     static func distinctSummary(_ title: String, _ summary: String) -> String {
         func key(_ text: String) -> String {
-            P.endStops.replacingAll(in: P.outerQuotes.replacingAll(in: trim(text))).lowercased()
+            WordingFastPath.stripEndStops(WordingFastPath.stripOuterQuotes(trim(text))).lowercased()
         }
         return key(summary) == key(title) ? "" : summary
     }
