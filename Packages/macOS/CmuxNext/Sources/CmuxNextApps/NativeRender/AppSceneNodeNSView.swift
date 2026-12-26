@@ -247,7 +247,7 @@ class AppSceneNodeNSView: NSView {
         if clipView == nil || bounds.contains(local) {
             let host = childHost, inHost = host.convert(local, from: self)
             for child in host.subviews.reversed().compactMap({ $0 as? AppSceneNodeNSView }) {
-                if let hit = child.hitTest(child.framePoint(inHost, in: host)) { return hit }
+                if let inFrame = child.framePoint(inHost, in: host), let hit = child.hitTest(inFrame) { return hit }
             }
         }
         // AppKit asks the children again, by frame: one that is drawn elsewhere has no click there.
@@ -255,10 +255,15 @@ class AppSceneNodeNSView: NSView {
         return sequence(first: hit, next: \.superview).first { $0 is AppSceneNodeNSView } === self ? hit : self
     }
 
-    /// `point` of the parent `host` with this node's layer transform taken out: where its frame has it.
-    private func framePoint(_ point: NSPoint, in host: NSView) -> NSPoint {
-        guard let layer, let hostLayer = host.layer, !CATransform3DIsIdentity(layer.transform) else { return point }
-        return host.convert(layer.convert(point, from: hostLayer), from: self)
+    /// `point` of the parent `host` with this node's scale, rotation and offset taken out: where its frame has it, nil at
+    /// scale 0. From the values laid out last, not from the layer, whose geometry AppKit sets in its own time.
+    private func framePoint(_ point: NSPoint, in host: NSView) -> NSPoint? {
+        guard let parts = appliedTransform, parts != SceneTransformParts(scale: 1, degrees: 0, offset: .zero) else { return point }
+        guard parts.scale > 0 else { return nil }
+        let down: CGFloat = host.isFlipped ? 1 : -1, turn = parts.degrees * .pi / 180
+        let x = (point.x - frame.midX - parts.offset.x) / parts.scale
+        let y = ((point.y - frame.midY) * down - parts.offset.y) / parts.scale
+        return NSPoint(x: frame.midX + x * cos(turn) + y * sin(turn), y: frame.midY + (y * cos(turn) - x * sin(turn)) * down)
     }
 
     override func layout() {

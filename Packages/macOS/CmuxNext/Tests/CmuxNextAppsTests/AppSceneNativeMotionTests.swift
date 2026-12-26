@@ -146,11 +146,12 @@ import Testing
         let stack = try #require(Self.node("stack", in: root))
         let button = try #require(Self.node("button", in: root))
         root.layoutSubtreeIfNeeded()
-        CATransaction.flush() // The layers take the views' y-down geometry when they are committed.
 
         #expect(button.frame == CGRect(x: 40, y: 10, width: 20, height: 20), "layout stays in the stack")
         #expect(stack.hitTest(NSPoint(x: 90, y: 20)) === button, "the offset drawing receives a tap")
         #expect(stack.hitTest(NSPoint(x: 50, y: 20)) === stack, "the old untransformed area is the stack's own")
+        CATransaction.flush()
+        #expect(button.layer?.transform.m41 == 40, "the drawing is still there once the layers are committed")
     }
 
     @Test func trimDrawsPartOfAStrokedCircleFromTwelveOClock() throws {
