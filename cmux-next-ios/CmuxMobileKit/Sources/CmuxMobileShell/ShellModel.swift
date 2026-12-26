@@ -32,7 +32,8 @@ enum RootTab: String, Hashable, CaseIterable {
     /// `search` is the bar's separate search tab (a `UISearchTab`, drawn apart at the bar's
     /// trailing end). It is a button, never the selected tab: a tap opens the Workspaces list's
     /// search (``ShellModel/openWorkspacesSearch()``, `ShellTabBarController`).
-    case chief, workspaces, feed, settings, search
+    /// `teams` is a PROTOTYPE (`duo.teams` = tab): only on a wide window (``WideTeams``).
+    case chief, workspaces, feed, teams, settings, search
 
     /// The tab a launch argument names (`-cmux-mobile-tab`). `home`, the Chief tab's name before it
     /// became Chief's conversation, still opens it: older scripts and capture scenes say it.
@@ -41,8 +42,8 @@ enum RootTab: String, Hashable, CaseIterable {
     }
 
     /// The tabs the bar shows, in order.
-    static func shown(feedEnabled: Bool) -> [RootTab] {
-        feedEnabled ? allCases : allCases.filter { $0 != .feed }
+    static func shown(feedEnabled: Bool, teams: Bool = false) -> [RootTab] {
+        allCases.filter { ($0 != .feed || feedEnabled) && ($0 != .teams || teams) }
     }
 
     /// `tab`, or Chief (the first tab) where the bar has no such tab: a saved or requested Feed
@@ -89,6 +90,10 @@ final class ShellModel {
     /// list's search field with the keyboard up (`WorkspacesList`'s `searchRequest`).
     var workspacesSearchRequest = 0
 
+    /// PROTOTYPE (`duo.teams`): where team switching lives now (``WideTeams``); `ShellTabs` sets it
+    /// from the DEV switch and the layout class.
+    var wideTeams: WideTeams = .drawer
+
     /// The bar's Search tab was tapped: the Workspaces tab (as it was, when it is the one showing)
     /// with its list's search field focused. From another tab, a workspace page left open on
     /// Workspaces goes back to the list first, so the field is there to focus.
@@ -107,7 +112,7 @@ final class ShellModel {
         case .workspaces: workspacesSplit ? 0 : workspacesPath.count
         case .feed: feedPath.count
         case .settings: Self.settingsDepth(settingsPath, split: workspacesSplit)
-        case .search: 0
+        case .teams, .search: 0
         }
     }
 
@@ -131,7 +136,7 @@ final class ShellModel {
         case .settings:
             let root = Self.settingsRoot(settingsPath, split: workspacesSplit)
             if settingsPath != root { settingsPath = root }
-        case .search: break
+        case .teams, .search: break
         }
     }
 
@@ -796,7 +801,7 @@ final class ShellModel {
             }
         case .feed, .search:
             live.showing(macIDs: nil)
-        case .chief, .settings:
+        case .chief, .settings, .teams:
             live.showing(macIDs: [])
         }
     }
@@ -984,8 +989,8 @@ final class ShellModel {
         case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
         case .settings: Self.settingsDepth(settingsPath, split: split)
-        // Never selected (``openWorkspacesSearch()``).
-        case .search: 0
+        // Never selected (``openWorkspacesSearch()``); Teams has no stack.
+        case .teams, .search: 0
         }
     }
 

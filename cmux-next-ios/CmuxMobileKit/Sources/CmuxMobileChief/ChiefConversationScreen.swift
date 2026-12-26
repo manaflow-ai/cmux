@@ -75,9 +75,10 @@ public struct ChiefConversationScreen: View {
         // them from the screen before into this one's and back, as Mail's and Conductor's bars do
         // (Aziz, 2026-12-06). The header keeps the avatar and the name.
         options.header.systemBar = true
-        if root != nil {
-            // Nothing to go back to: the leading circle opens the team drawer, as every tab root's does.
-            options.header.leading = ChiefRootChrome.teamsButton
+        if let root {
+            // Nothing to go back to: with the team drawer, the leading circle opens it, as every tab
+            // root's does; with the team menu (the default) Chief has no leading button at all.
+            if root.openTeams != nil { options.header.leading = ChiefRootChrome.teamsButton }
             // The root is the first screen the app shows: before its Mac answers (Chief not started,
             // the link down, a first launch with nothing kept) its header still says Chief.
             options.header.placeholder = self.session.identity.info(id: self.session.conversationID ?? "")
@@ -104,7 +105,7 @@ public struct ChiefConversationScreen: View {
         let _ = ChiefBarTrace.mark("screen body root=\(root != nil)")
         #endif
         ChiefConversationController(session: session, compose: compose, focusesComposer: focusesComposer, options: options, link: link,
-                                    root: root, back: { if let root { root.openTeams() } else { dismiss() } }, openInfo: { showsInfo = true })
+                                    root: root, back: { if let root { root.openTeams?() } else { dismiss() } }, openInfo: { showsInfo = true })
             // The conversation draws one store; a new backend (Try Again, a new link) makes a
             // new store, so the open screen is rebuilt on it instead of waiting on the old one.
             .id(ObjectIdentifier(session.store))
@@ -143,9 +144,9 @@ extension ChiefConversationScreen {
     /// (a pushed conversation has the system Back), the avatar's tap target in the middle (the bar
     /// takes the touches in its row, over the header's avatar), and the conversation's own "…".
     @ToolbarContentBuilder var barItems: some ToolbarContent {
-        if let root {
+        if let openTeams = root?.openTeams {
             ToolbarItem(placement: .topBarLeading) {
-                Button(action: root.openTeams) {
+                Button(action: openTeams) {
                     Label(String(localized: "mobile.chief.tab.teams", defaultValue: "Teams", bundle: .module),
                           systemImage: ChiefRootChrome.teamsButton.symbol)
                 }
@@ -288,14 +289,15 @@ struct ChiefBarTrailing: UIViewRepresentable {
 /// the header's "…" menu (New Message, Chief on another Mac, the Mac's other Chiefs), and its top
 /// toast says what stands between the person and Chief (the link, no Mac, Chief not started).
 public struct ChiefRootChrome {
-    /// The leading circle: Teams.
-    public var openTeams: () -> Void
+    /// The leading circle: Teams (the team drawer). Nil: no leading button (Aziz, 2026-12-22: the
+    /// team switcher is hidden in Chief; the other tabs carry the team menu).
+    public var openTeams: (() -> Void)?
     /// The tab's items at the top of the "…" menu, built each time it opens.
     public var menu: @MainActor () -> [UIMenuElement]
     /// The top toast now (read in a view body, so a change redraws it).
     public var notice: @MainActor () -> PageNotice?
 
-    public init(openTeams: @escaping () -> Void, menu: @escaping @MainActor () -> [UIMenuElement],
+    public init(openTeams: (() -> Void)?, menu: @escaping @MainActor () -> [UIMenuElement],
                 notice: @escaping @MainActor () -> PageNotice?) {
         self.openTeams = openTeams
         self.menu = menu
