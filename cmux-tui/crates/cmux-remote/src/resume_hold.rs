@@ -135,7 +135,7 @@ where
     let mut broke: Option<Instant> = None;
     let mut backoff = Duration::from_millis(50);
     // When the first transport broke in its handshake, while no pipe is open yet.
-    let mut unopened: Option<Instant> = None;
+    let mut unopened: Option<tokio::time::Instant> = None;
     loop {
         let why = match connect().await {
             Err(e) => e,
@@ -152,7 +152,7 @@ where
                         if !e.broke || unopened.is_some() {
                             return Held::Failed(e.why);
                         }
-                        unopened = Some(Instant::now());
+                        unopened = Some(tokio::time::Instant::now());
                         e.why
                     }
                     Err(e) => e.why,
