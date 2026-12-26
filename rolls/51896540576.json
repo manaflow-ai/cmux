@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51896540576",
+  "recorded_at": "2026-12-26T04:38:53Z",
+  "reason": "cmux-tui db6f57f7647a changes the image's cmux-tui (pinned bdff95475e5c)",
+  "dry_run": false,
+  "cmux_tui": "db6f57f7647ade83210d880db67a8688c5ea67d1",
+  "fixes": [
+    {
+      "sha": "db6f57f7647ade83210d880db67a8688c5ea67d1",
+      "mergedAt": "2026-12-26T04:06:15Z",
+      "subject": "perf(cmux-host-budget): streaming canonical digests, single-read /proc sampling, Quickselect lateness, and zero-alloc rule/reserve hot paths (#89499)"
+    },
+    {
+      "sha": "1c0c420a2934466791dc7a50fce3fa34e3994bd6",
+      "mergedAt": "2026-12-25T20:05:23-08:00",
+      "subject": "acpmux test: a daemon restart cuts only a pipe that is open (#89413)"
+    },
+    {
+      "sha": "b286fc390c5e571fe2622cfa99a2c998aac1b87d",
+      "mergedAt": "2026-12-26T04:00:00Z",
+      "subject": "perf(cmux-action-catalog): direct compact launch JSON, O(1) catalog/palette/alias lookups, single-pass context menus (#89157)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T04:38:53Z",
+    "snapshot_id": "sh-69f978f262fd4b67a6e1255924b481c5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51896540576): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9a5e16bcdeea21f64617dc87d0a5e1bce4de4ee8",
+    "image": "cloud-native-auto-db6f57f7-51896540576-1",
+    "revision": "ci-51896540576-1",
+    "at": "2026-12-26T04:38:53Z"
+  },
+  "rolled_back": false
+}
