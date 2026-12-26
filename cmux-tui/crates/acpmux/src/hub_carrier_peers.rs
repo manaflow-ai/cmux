@@ -347,6 +347,34 @@ impl HubCarrier {
     }
 }
 
+/// What the carrier learns from the hub's address book (`hub/mesh_book.rs`).
+impl crate::hub::Hub {
+    /// Tell the hub carrier which of this person's machines are left, awake or asleep, so it ends
+    /// the circuits of a removed one. A book that does not name the sleeping ones tells nothing.
+    pub(crate) fn tell_carrier_whose_machines(
+        &self,
+        book: &crate::mesh::AddressBook,
+        own_user: &str,
+    ) {
+        let (Some(asleep), Some(carrier)) = (&book.asleep, self.hub_carrier.get()) else { return };
+        let awake = book.daemons.iter().map(|d| (&d.user, &d.daemon_id));
+        let machines: Vec<String> = awake
+            .chain(asleep.iter().map(|d| (&d.user, &d.daemon_id)))
+            .filter(|(user, _)| user.as_str() == own_user)
+            .map(|(_, key)| key.clone())
+            .collect();
+        carrier.book_lists(&machines);
+    }
+
+    /// The relay stopped: no machine is listed, and none counts as removed for that.
+    pub(crate) fn end_mesh_book_machines(&self) {
+        self.set_mesh_book_machines(Default::default());
+        if let Some(carrier) = self.hub_carrier.get() {
+            carrier.book_over();
+        }
+    }
+}
+
 /// The keys a circuit may come from: this person's other live machines, per the platform
 /// ([`HubCarrier::admits`]), and the key the handshake proved once it is admitted, with the
 /// answer that listed it.
