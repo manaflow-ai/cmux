@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51893780206",
+  "recorded_at": "2026-12-26T04:15:38Z",
+  "reason": "cmux-tui d8a614514cca changes the image's cmux-tui (pinned 5ae9179156d7)",
+  "dry_run": false,
+  "cmux_tui": "d8a614514ccac83353d0c0a3a584fa78e37e3d71",
+  "fixes": [
+    {
+      "sha": "d8a614514ccac83353d0c0a3a584fa78e37e3d71",
+      "mergedAt": "2026-12-26T03:42:24Z",
+      "subject": "perf(cmux-chat-markdown): zero-alloc borrowed Line, byte-native inline arena, SWAR/LUT scans, and pre-sized FFI encoding (#89479)"
+    },
+    {
+      "sha": "e2a7d1b86203a11c344192213496a49bb3ae74bb",
+      "mergedAt": "2026-12-26T03:36:11Z",
+      "subject": "cmux-window-rules: a remote-browser link without a machine value names no machine (#89382)"
+    },
+    {
+      "sha": "3996df87e6f69a40e137a11225102696e376dd37",
+      "mergedAt": "2026-12-25T19:33:57-08:00",
+      "subject": "acpmux: the canary's watch is told its runtime has the unpark hook (#89414)"
+    },
+    {
+      "sha": "5084509ad4c225335e092615537446a4cdb80219",
+      "mergedAt": "2026-12-26T03:26:37Z",
+      "subject": "perf(cmux-layout-cache): single-pass JSON parse, zero-clone streaming content_key, O(N) LCP tree reconcile, and zero-alloc bounds/well-formed checks (#89478)"
+    },
+    {
+      "sha": "da5ef6c3398c1210790d620f8ed513ee9c873dbd",
+      "mergedAt": "2026-12-25T19:17:46-08:00",
+      "subject": "cmux setup: stop offering a Cloud machine the app cannot make (#89460)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T04:15:38Z",
+    "snapshot_id": "sh-7feb99120d7f47f39d2ca099e5e136f6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51893780206): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "601c507ff941f2f8f64a8adf35aa28e036426c35",
+    "image": "cloud-native-auto-d8a61451-51893780206-1",
+    "revision": "ci-51893780206-1",
+    "at": "2026-12-26T04:15:38Z"
+  },
+  "rolled_back": false
+}
