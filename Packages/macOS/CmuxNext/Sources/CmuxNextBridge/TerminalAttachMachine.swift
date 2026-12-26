@@ -98,7 +98,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
 
     /// `restoring`/`creating`: status until first replay. `targetSize`: when visible, seeds `desiredSize`.
     public init(initialSize: CellSize?, targetSize: CellSize? = nil, visible: Bool = true, restoring: Bool = false, creating: Bool = false, claimsOnAttach: Bool = false, viewer: Bool = false) {
-        self.initialSize = initialSize; self.visible = visible; self.claimsOnAttach = claimsOnAttach; self.viewer = false
+        self.initialSize = initialSize; self.visible = visible; self.claimsOnAttach = claimsOnAttach && !viewer; self.viewer = viewer
         if visible, let targetSize { self.desiredSize = targetSize }
         untilLive = creating ? .starting : restoring ? .restoring : nil
     }

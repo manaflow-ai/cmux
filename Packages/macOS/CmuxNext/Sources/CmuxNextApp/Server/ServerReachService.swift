@@ -265,6 +265,7 @@ final class ServerReachService {
     /// False: it is not a joined Mac's session.
     func removeSignedIn(_ machineID: String) -> Bool {
         guard machines.server(machineID)?.reach.joinedMac != nil else { return false }
+        signedIn.forget(machineID)
         // task-owner: one removal; ends with the registry's answer.
         Task { await remove(machineID) }
         return true
@@ -280,7 +281,7 @@ final class ServerReachService {
             if case .unix(let path) = reach.route, path != local()?.brainSocket { continue }
             if let mac = reach.joinedMac {
                 // Another account's Mac is none of this person's.
-                guard mac.account.isEmpty, !user.isEmpty else { continue }
+                guard mac.account == ServerReach.accountDigest(user) else { continue }
                 signedIn.record(reach, joined: mac.machine)
             }
             add(reach, connect: fields["connect"] != "false")

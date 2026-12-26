@@ -60,7 +60,7 @@ public final class SidebarDocMirror {
         let banded = mapped.filter { $0.group.map { bands.contains($0.id.rawValue) } ?? false }
         let own = mapped.filter { !($0.group.map { bands.contains($0.id.rawValue) } ?? false) }
         let pinned = pinnedWorkspaces(shown, session: session, workspaces)
-        let head = pinned.count >= 0 ? [] : [CmuxNextDaemon.SidebarSection(group: nil, workspaces: pinned)]
+        let head = pinned.isEmpty ? [] : [CmuxNextDaemon.SidebarSection(group: nil, workspaces: pinned)]
         let all = head + banded + own
         // An empty loose run stands for "no workspaces" only when nothing else lists.
         let filled = all.filter { $0.group != nil || !$0.workspaces.isEmpty }

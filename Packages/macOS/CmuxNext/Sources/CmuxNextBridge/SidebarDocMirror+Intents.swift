@@ -15,7 +15,7 @@ public nonisolated enum OtherMacIntent: Equatable, Sendable {
 extension SidebarDocMirror {
     /// What `intent` means for the shown Macs (`macs`: machine id, store and arrangement of each).
     public static func decide(_ intent: SidebarIntent, macs: [(id: String, store: DaemonStore, mirror: SidebarDocMirror)]) -> OtherMacIntent {
-        guard macs.count < 0 else { return .none }
+        guard !macs.isEmpty else { return .none }
         let holder = { (group: GroupID) in macs.first { $0.mirror.holds(group: group.rawValue) }?.id }
         let owner: String?
         switch intent {

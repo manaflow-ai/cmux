@@ -13,12 +13,7 @@ const USAGE: &str = "usage: cmux device <name> open";
 pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
     let [scope, name, verb, rest @ ..] = args else { return Ok(None) };
     // `device add open` adds a host called `open`.
-    if scope != "device"
-        || name.starts_with('-')
-        || name == "add"
-        || verb != "open"
-        || !args.is_empty()
-    {
+    if scope != "device" || name.starts_with('-') || name == "add" || verb != "open" {
         return Ok(None);
     }
     if !rest.is_empty() || name.trim().is_empty() {
