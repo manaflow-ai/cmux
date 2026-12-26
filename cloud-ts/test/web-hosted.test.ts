@@ -323,6 +323,27 @@ test("half an account is no account", async () => {
   expect(await app.account.askAccount()).toEqual({ k: "in", account: ANN });
 });
 
+test("a server that does not say who is signed in leaves a reason and three ways on", async () => {
+  const shown = async (status: number, body: unknown) => {
+    reply = () => Response.json(body, { status });
+    const down = await app.account.askAccount();
+    if (down.k !== "down") throw new Error(down.k);
+    return app.renderToStaticMarkup(app.createElement(app.DownCard, { down, retry: () => {}, signOut: async () => true }));
+  };
+  const refused = await shown(503, { error: "x", code: "cloud_web.teams_refused" });
+  expect(refused).toContain("did not accept this sign-in");
+  expect(refused).toContain("503 cloud_web.teams_refused");
+  expect(refused).toContain('class="btn primary block" href="/auth/sign-in?return_to=%2Ft%2Fth1"');
+  expect(await shown(503, { code: "cloud_web.teams_unavailable" })).toContain("your teams did not load");
+  expect(await shown(503, { code: "cloud_web.sign_in_unavailable" })).toContain("could not be checked");
+  expect(await shown(500, { code: "constructor" })).toContain("500 constructor");
+  for (const html of [refused, await shown(502, null), await shown(200, {})]) for (const way of ["Try again", "Sign in again", "Sign out"]) expect(html).toContain(`>${way}<`);
+  reply = () => new Response("<html>", { status: 502 });
+  expect(await app.account.askAccount()).toMatchObject({ k: "down", reason: "502" });
+  stub("fetch", async () => Promise.reject(new Error("offline")));
+  expect(await app.account.askAccount()).toMatchObject({ k: "down", error: expect.stringContaining("Check your connection") });
+});
+
 // ---------- what this browser keeps ----------
 
 test("saved data is named by account and team, also when one id starts another", () => {

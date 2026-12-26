@@ -5,7 +5,9 @@ import { dropSaved, type Listed, OWN, userPrefix } from "../scope.ts";
 
 export type Team = { id: string; name: string; personal: boolean };
 export type Account = { user: { id: string; email: string; name: string }; teams: Team[]; defaultTeam: string };
-export type Asked = { k: "in"; account: Account } | { k: "out" } | { k: "down"; error: string };
+export type Asked = { k: "in"; account: Account } | { k: "out" } | ({ k: "down" } & Down);
+/** Why the app did not open, for the person. `signIn`: a new sign-in is the likely way on. `reason`: what to quote to support. */
+export type Down = { title: string; error: string; reason?: string; signIn?: boolean };
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -19,14 +21,33 @@ export function readAccount(j: unknown): Account | null {
   return { user: { id: text(user.id), email: text(user.email), name: text(user.name) }, teams, defaultTeam: text(a.defaultTeam) };
 }
 
+const SIGNED_IN = "You are signed in, but your teams did not load";
+const WHY: Record<string, Omit<Down, "reason">> = {
+  "cloud_web.teams_refused": {
+    title: SIGNED_IN,
+    error: "cmux did not accept this sign-in when the page asked for your teams. Sign in again. If you come back here, the fault is with cmux and not your account.",
+    signIn: true,
+  },
+  "cloud_web.teams_unavailable": { title: SIGNED_IN, error: "cmux did not answer with the list of your teams. Try again in a minute." },
+  "cloud_web.sign_in_unavailable": { title: "Your sign-in could not be checked", error: "The sign-in service did not answer. Try again in a minute." },
+};
+const UNREACHED = "cmux Cloud cannot be reached";
+/** An answer that is no account, in words. A code this page does not know keeps its status and code. */
+function whyDown(status: number, body: unknown): Down {
+  const code = text(obj(body).code);
+  const known = Object.hasOwn(WHY, code) ? WHY[code]! : { title: UNREACHED, error: "The server did not say who is signed in. Try again in a minute." };
+  return { ...known, reason: code ? `${status} ${code}` : `${status}` };
+}
+
 export async function askAccount(): Promise<Asked> {
   try {
     const r = await fetch("/auth/me", { headers: { accept: "application/json" }, cache: "no-store" });
     if (r.status === 401) return { k: "out" };
-    const account = r.ok ? readAccount(await r.json()) : null;
-    return account ? { k: "in", account } : { k: "down", error: `The server answered ${r.status}.` };
+    const body: unknown = await r.json().catch(() => null);
+    const account = r.ok ? readAccount(body) : null;
+    return account ? { k: "in", account } : { k: "down", ...whyDown(r.status, body) };
   } catch {
-    return { k: "down", error: "The server did not answer." };
+    return { k: "down", title: UNREACHED, error: "The server did not answer. Check your connection and try again." };
   }
 }
 

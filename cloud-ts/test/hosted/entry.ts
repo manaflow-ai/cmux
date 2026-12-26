@@ -2,6 +2,7 @@
 export { renderToStaticMarkup } from "react-dom/server";
 export { createElement } from "react";
 export * as account from "../../apps/web/src/hosted/account.ts";
+export { DownCard } from "../../apps/web/src/hosted/card.tsx";
 export * as session from "../../apps/web/src/hosted/session.ts";
 export * as shares from "../../apps/web/src/hosted/shares.ts";
 export { SessionContext } from "../../apps/web/src/hosted/state.ts";

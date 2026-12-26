@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type Account, askAccount, chosenTeam, signInUrl, signOut } from "./account.ts";
+import { type Account, askAccount, chosenTeam, type Down, signInUrl, signOut } from "./account.ts";
+import { Card, DownCard } from "./card.tsx";
 import { begin, end, onElsewhere, recheck } from "./session.ts";
 import { type Actions, SessionContext } from "./state.ts";
 import { Shell } from "./shell.tsx";
@@ -8,7 +9,7 @@ import { Shell } from "./shell.tsx";
 // The hosted app. It asks who is signed in first: every list, socket and saved copy belongs to
 // that account and team. A 401 from anywhere puts the sign-in page here, at the same address.
 
-type View = { k: "asking" } | { k: "out" } | { k: "down"; error: string } | { k: "no-team"; account: Account } | { k: "in"; session: Actions };
+type View = { k: "asking" } | { k: "out" } | ({ k: "down" } & Down) | { k: "no-team"; account: Account } | { k: "in"; session: Actions };
 
 function Boot() {
   const [view, setView] = useState<View>({ k: "asking" });
@@ -57,23 +58,19 @@ function Boot() {
       );
     case "down":
       return (
-        <Card title="cmux Cloud cannot be reached" body={view.error}>
-          <button
-            type="button"
-            className="btn block"
-            onClick={() => {
-              setView({ k: "asking" });
-              setTries((n) => n + 1);
-            }}
-          >
-            Try again
-          </button>
-        </Card>
+        <DownCard
+          down={view}
+          retry={() => {
+            setView({ k: "asking" });
+            setTries((n) => n + 1);
+          }}
+          signOut={leave}
+        />
       );
     case "no-team":
       return (
         <Card title="No team" body={`${view.account.user.email || "This account"} is not in a cmux team.`}>
-          <button type="button" className="btn block" onClick={() => void signOut(localStorage, sessionStorage).then(() => location.replace("/"))}>
+          <button type="button" className="btn block" onClick={() => void leave().then((done) => done || location.replace("/"))}>
             Sign out
           </button>
         </Card>
@@ -83,16 +80,11 @@ function Boot() {
   }
 }
 
-function Card(p: { title: string; body: string; children: ReactNode }) {
-  return (
-    <main className="sign-in hosted-card">
-      <div className="sign-in-card">
-        <h1>{p.title}</h1>
-        <p className="muted">{p.body}</p>
-        {p.children}
-      </div>
-    </main>
-  );
+/** Signs out before the app opened. The page starts again only when the server ended the session. */
+async function leave(): Promise<boolean> {
+  const done = await signOut(localStorage, sessionStorage);
+  if (done) location.replace("/");
+  return done;
 }
 
 /** Keeps the app above a phone's keyboard, which covers the page without making it smaller. */
