@@ -262,9 +262,10 @@ import Testing
     /// Chief refused every message with an internal error. Home's Chief chat now shows the card in its Chief form
     /// (the agents row alone, for Claude Code, which Chief answers through) while Claude Code is missing or signed
     /// out, whatever the onboarding switch says; it leaves once Claude Code is signed in. A read with no evidence
-    /// (acpmux did not answer, a Keychain login read as unknown) never shows it, and Hide puts it away for this launch.
+    /// (acpmux did not answer, a Keychain login read as unknown) never shows it, and Hide puts it away while Claude Code lacks the same thing.
     @Test func chiefWithoutItsAgentShowsTheAgentCardWithOnboardingOff() async throws {
-        let setup = FirstRunSetup(defaults: try defaults(), skipsOnboarding: true)
+        let store = try defaults()
+        let setup = FirstRunSetup(defaults: store, skipsOnboarding: true)
         let missing = OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .unknown, installed: false)
         let codex = OnboardingAgent(id: "codex", name: "Codex", brand: "codex", auth: .signedIn)
         let source = MockAgentSignInSource(agents: [missing, codex])
@@ -300,8 +301,23 @@ import Testing
         model.refresh(recheck: true)
         await until { !model.loading }
         #expect(setup.needsChiefAgent)
+        #expect(!setup.needsChiefAgent(harness: "codex"), "a Chief on Codex never asks for Claude Code (cmux#84215)")
+        #expect(!setup.needsChiefAgent(harness: nil, cloud: true), "nor a Cloud Chief")
+        #expect(setup.cardForm(chiefHarness: "codex", cloud: false) == nil)
+        #expect(setup.cardForm(chiefHarness: "claude", cloud: false) == .chief)
         _ = try await provider.call("cmux.setup.hide", params: [:], context: click(1))
-        #expect(!setup.needsChiefAgent, "Hide puts it away for this launch")
+        #expect(!setup.needsChiefAgent, "Hide puts it away")
+
+        // Hide lasts across launches while Claude Code lacks the same thing; a new lack asks again (cmux#84215).
+        let relaunched = FirstRunSetup(defaults: store, skipsOnboarding: true)
+        let again = relaunched.agents(source: source)
+        again.refresh(recheck: false)
+        await until { again.loaded }
+        #expect(!relaunched.needsChiefAgent, "hidden while Claude Code is still missing")
+        source.agents = [OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .signedOut)]
+        again.refresh(recheck: true)
+        await until { !again.loading }
+        #expect(relaunched.needsChiefAgent, "signed out is a new lack: the card asks again")
         #expect(FirstRunSetup(defaults: try defaults(), skipsOnboarding: true).shows == false)
     }
 
