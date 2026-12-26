@@ -114,9 +114,9 @@ pub(super) fn read_answer(
 /// Whether `receipt` says the chat refused the prompt because it is, or may be, in Cloud.
 pub(super) fn refused_for_cloud(receipt: &Value) -> bool {
     receipt
-        .pointer("/result/reason")
+        .pointer("/result/error")
         .and_then(Value::as_str)
-        .is_some_and(|reason| reason.starts_with("chat.in_cloud"))
+        .is_some_and(|error| error.starts_with("chat.in_cloud"))
 }
 
 /// Whether `session` runs in a Cloud thread now (acpmux `hub/in_cloud.rs`), so its copy here takes

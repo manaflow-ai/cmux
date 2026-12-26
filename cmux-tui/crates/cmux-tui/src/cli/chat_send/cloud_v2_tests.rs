@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn only_a_refusal_that_names_cloud_goes_there() {
-    let receipt = |reason: Value| json!({"action": "chat.send", "result": {"state": "failed", "reason": reason}});
+    let receipt = |error: Value| json!({"action": "chat.send", "result": {"state": "failed", "error": error}});
     let there =
         "chat.in_cloud: this chat runs in Cloud now, in thread th_1. Go on there in its Cloud chat";
     assert!(refused_for_cloud(&receipt(json!(there))));
