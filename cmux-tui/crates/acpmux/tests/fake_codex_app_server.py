@@ -302,8 +302,13 @@ for line in sys.stdin:
                     f.write("%d\n" % os.getpid())
             reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1", "delta": "holding "}})
             continue
-        if APPROVALS and text.strip().split(" ")[0] == "perm-probe":
-            what = text.strip()[len("perm-probe"):].strip() or "npm test"
+        # Another machine's or device's message may come wrapped, in one text or in two: its own
+        # line is the probe.
+        lines = [l.strip() for i in params.get("input") or [] if isinstance(i, dict)
+                 for l in (i.get("text") or "").splitlines()]
+        probe = next((l for l in lines if l.split(" ")[0] == "perm-probe"), None)
+        if APPROVALS and probe:
+            what = probe[len("perm-probe"):].strip() or "npm test"
             policy = policies.get(thread, "on-request")
             if policy == "never":
                 reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1",

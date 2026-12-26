@@ -877,7 +877,9 @@ async fn only_the_owners_own_start_is_ever_wider_than_asking() {
             let created = c.call("session/new", start(policy)).await;
             let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
             let mode = mode_now(&hub, s);
-            assert_eq!(mode, "ask", "{who}, {policy:?}: {created}");
+            // For a device's own person, deny-all is the owner's: its read-only mode.
+            let reads = policy == Some("deny-all") && who == "own machine for a device";
+            assert_eq!(mode, if reads { "read-only" } else { "ask" }, "{who}, {policy:?}");
         }
         // Naming full access is refused, or starts a chat that asks.
         let created = c.call("session/new", start(Some("approve-all"))).await;
@@ -932,7 +934,19 @@ async fn a_deny_all_chat_from_another_connection_refuses_every_request() {
             let text = json!({"sessionId": s, "prompt": [{"type": "text", "text": ask}]});
             let r = c.call("session/prompt", text).await;
             assert_eq!(r["result"]["stopReason"], "end_turn", "{who}, {ask}: {r}");
-            assert_eq!(&said(&hub, s)[before..], "perm-probe decline", "{who}, {ask}");
+            let sent: Vec<Value> = hub
+                .events(s, 0, 10_000)
+                .unwrap()
+                .iter()
+                .filter(|e| e.msg.pointer("/params/method") == Some(&json!("turn/start")))
+                .map(|e| e.msg["params"]["params"]["input"].clone())
+                .collect();
+            assert_eq!(
+                &said(&hub, s)[before..],
+                "perm-probe decline",
+                "{who}, {ask}: {:?}",
+                sent.last()
+            );
         }
     }
     let _ = std::fs::remove_dir_all(&d);
