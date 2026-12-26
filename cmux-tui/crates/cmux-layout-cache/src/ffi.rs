@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::model::{LayoutCache, PaneNode, Rect, RowHeight, TabSlot};
 use crate::reconcile::{IdRect, LiveTree, reconcile, reconcile_rows, reconcile_strip, shift_score};
-use crate::store::{WriteCoalescer, cache_path, read, write};
+use crate::store::{WriteCoalescer, cache_path, read, write_bytes};
 use crate::swap::{ShellKind, swap_wait_ms};
 use crate::usable::{NowState, usable};
 
@@ -93,12 +93,13 @@ pub unsafe extern "C" fn cmux_layout_cache_write_keyed(
 ) -> i32 {
     let (path, json) = (unsafe { c_str(path) }, unsafe { c_str(json) });
     guard(BAD_INPUT, || {
-        let (Some(path), Some(cache)) = (path, parse_cache(json)) else { return BAD_INPUT };
-        if write(Path::new(path), &cache).is_err() {
+        let (Some(path), Some(mut cache)) = (path, parse_cache(json)) else { return BAD_INPUT };
+        let Ok(bytes) = serde_json::to_vec(&cache) else { return IO_FAILED };
+        if write_bytes(Path::new(path), &bytes, |_| Ok(())).is_err() {
             return IO_FAILED;
         }
         if !key_out.is_null() {
-            unsafe { *key_out = cache.content_key() };
+            unsafe { *key_out = cache.content_key_already_capped() };
         }
         0
     })

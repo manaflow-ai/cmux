@@ -174,6 +174,21 @@ else is image-only: design it so old machines keep working without it.
 
 ## Runbook: stop or take back a build
 
+**Step.** A person takes each step to a wider share. Name the build, as a full
+commit, and the share:
+
+```sh
+gh workflow run cloud-machine-rollout-step.yml -R manaflow-ai/cmux \
+  --ref feat-cmux-next -f commit=COMMIT -f to=internal-100    # then customer-50, customer-100
+```
+
+It is refused when the channel names another build, when an update of this
+build failed or cut a turn, for customers before our own machines are at 100%,
+and for customers with fewer than 20 updated machines. The workflow's schedule
+does nothing unless repository variable `CLOUD_MACHINE_ROLLOUT_STEP_BY_ITSELF`
+is `true`; then it takes the next step by itself every 30 minutes, customers
+included.
+
 **Stop.** Freezes every share where it is:
 
 ```sh

@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import zipfile
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 LINE = re.compile(r"TABZOOM_BENCH (\{.*\})\s*$")
@@ -34,15 +35,50 @@ MATRIX_S = [("T3", "deep")]
 LIMITS = {"T1": 34.0, "T2": 34.0, "T4": 34.0, "T5": 34.0, "T3": 67.0, "T6": 67.0, "T7": 67.0, "T8": 67.0}
 
 
+_TEXT_EXTS = frozenset({".log", ".txt", ".md", ".jsonl", ""})
+_PATTERN_NEEDLES = {
+    LINE: "TABZOOM_BENCH ",
+    UNDRIVEN: "TABZOOM_BENCH_UNDRIVEN ",
+    CONFIG: "TABZOOM_BENCH_CONFIG ",
+    CRASHED: "TABZOOM_BENCH_CRASHED ",
+}
+
+
+def _iter_text_paths(root: Path) -> list[str]:
+    found: list[str] = []
+    stack = [str(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=True):
+                            _, ext = os.path.splitext(entry.name)
+                            if ext in _TEXT_EXTS:
+                                found.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort()
+    return found
+
+
 def texts(source: Path):
     """Every text file in the evidence (zip members, files under a folder, or one log), as (name, text)."""
     if source.is_file() and not zipfile.is_zipfile(source):
         yield str(source), source.read_text(errors="replace")
         return
     if source.is_dir():
-        for path in sorted(source.rglob("*")):
-            if path.is_file() and path.suffix in (".log", ".txt", ".md", ".jsonl", ""):
-                yield str(path), path.read_text(errors="replace")
+        for path in _iter_text_paths(source):
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    yield path, fh.read()
+            except OSError:
+                continue
         return
     with zipfile.ZipFile(source) as z:
         for name in sorted(z.namelist()):
@@ -50,11 +86,61 @@ def texts(source: Path):
                 yield name, z.read(name).decode("utf-8", errors="replace")
 
 
+def collect(source: Path) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Extract rows, undriven, configs, and crashed lines in a single evidence pass."""
+    seen_rows: OrderedDict[tuple, dict] = OrderedDict()
+    seen_undriven: OrderedDict[str, dict] = OrderedDict()
+    seen_configs: OrderedDict[str, dict] = OrderedDict()
+    seen_crashed: OrderedDict[str, dict] = OrderedDict()
+    for _, text in texts(source):
+        if "TABZOOM_BENCH" not in text:
+            continue
+        for line in text.splitlines():
+            if "TABZOOM_BENCH" not in line:
+                continue
+            if "TABZOOM_BENCH " in line:
+                m = LINE.search(line)
+                if m:
+                    try:
+                        row = json.loads(m.group(1))
+                    except json.JSONDecodeError:
+                        pass
+                    else:
+                        key = (row.get("fixture"), row.get("shape"), row.get("t"), row.get("variant"), row.get("rep"))
+                        seen_rows[key] = row
+            if "TABZOOM_BENCH_UNDRIVEN " in line:
+                m = UNDRIVEN.search(line)
+                if m:
+                    try:
+                        seen_undriven[m.group(1)] = json.loads(m.group(1))
+                    except json.JSONDecodeError:
+                        pass
+            if "TABZOOM_BENCH_CONFIG " in line:
+                m = CONFIG.search(line)
+                if m:
+                    try:
+                        seen_configs[m.group(1)] = json.loads(m.group(1))
+                    except json.JSONDecodeError:
+                        pass
+            if "TABZOOM_BENCH_CRASHED " in line:
+                m = CRASHED.search(line)
+                if m:
+                    try:
+                        seen_crashed[m.group(1)] = json.loads(m.group(1))
+                    except json.JSONDecodeError:
+                        pass
+    return list(seen_rows.values()), list(seen_undriven.values()), list(seen_configs.values()), list(seen_crashed.values())
+
+
 def rows(source: Path) -> list[dict]:
     """The repetitions, once each (a line can be in a log and in its console copy)."""
     seen: OrderedDict[tuple, dict] = OrderedDict()
     for _, text in texts(source):
+        if "TABZOOM_BENCH " not in text:
+            continue
         for line in text.splitlines():
+            if "TABZOOM_BENCH " not in line:
+                continue
             m = LINE.search(line)
             if not m:
                 continue
@@ -70,8 +156,13 @@ def rows(source: Path) -> list[dict]:
 def matched(source: Path, pattern: re.Pattern) -> list[dict]:
     """The JSON of every line matching `pattern`, once each."""
     seen: OrderedDict[str, dict] = OrderedDict()
+    needle = _PATTERN_NEEDLES.get(pattern)
     for _, text in texts(source):
+        if needle is not None and needle not in text:
+            continue
         for line in text.splitlines():
+            if needle is not None and needle not in line:
+                continue
             m = pattern.search(line)
             if not m:
                 continue
@@ -88,12 +179,15 @@ def coverage(all_rows: list[dict], configs: list[dict], expected: list[tuple[str
     every transition, not left out)."""
     runs = OrderedDict(((f, s), None) for f, s in expected)
     runs.update(((c.get("fixture"), c.get("shape")), None) for c in configs)
+    counts: Counter[tuple] = Counter()
     for r in all_rows:
-        runs.setdefault((r.get("fixture"), r.get("shape")), None)
+        f, s = r.get("fixture"), r.get("shape")
+        runs.setdefault((f, s), None)
+        counts[(f, s, r.get("t"), r.get("variant"))] += 1
     short = []
     for fixture, shape in runs:
         for t, variant in MATRIX + (MATRIX_S if fixture == "S" else []):
-            n = sum(1 for r in all_rows if (r.get("fixture"), r.get("shape"), r.get("t"), r.get("variant")) == (fixture, shape, t, variant))
+            n = counts.get((fixture, shape, t, variant), 0)
             if n < REPS:
                 short.append(f"{fixture} {shape} {t} {variant}: {n} of {REPS} repetitions")
     return short
@@ -119,10 +213,13 @@ def summary(all_rows: list[dict]) -> tuple[list[str], int, int]:
         starts = sorted(float(r.get("benchStartMs", 0)) for r in group)
         missed = sum(int(r.get("missed", 0)) for r in group)
         missed_reps = sum(1 for r in group if int(r.get("missed", 0)) > 0)
-        b1 = all(judge(r)[0] for r in group)
-        b2 = all(judge(r)[1] for r in group)
-        bar1_fail += sum(1 for r in group if not judge(r)[0])
-        bar2_fail += sum(1 for r in group if not judge(r)[1])
+        judged = [judge(r) for r in group]
+        g_b1_fail = sum(1 for ok1, _ in judged if not ok1)
+        g_b2_fail = sum(1 for _, ok2 in judged if not ok2)
+        b1 = g_b1_fail == 0
+        b2 = g_b2_fail == 0
+        bar1_fail += g_b1_fail
+        bar2_fail += g_b2_fail
         turns = sum(int(r.get("longTurns", 0)) for r in group)
         worst_turn = max(float(r.get("longTurnWorstMs", 0)) for r in group)
         # The simulator's Mac's 1-minute load at each row's end (rows from before the app logged it say "?").
@@ -144,15 +241,13 @@ def main() -> int:
     p.add_argument("--expect", default="", help="FIXTURE/SHAPE[,...] the run asked for (tab-zoom-stress.sh: from --only)")
     a = p.parse_args()
     expected = [tuple(e.split("/", 1)) for e in a.expect.split(",") if "/" in e]
-    all_rows = rows(a.source)
+    all_rows, undriven, configs, crashed = collect(a.source)
     if not all_rows:
         print(f"tab-zoom-stress: no TABZOOM_BENCH lines in {a.source}", file=sys.stderr)
         return 2
     lines = [f"TABZOOM_BENCH {json.dumps(r, sort_keys=True)}" for r in all_rows]
     table, bar1_fail, bar2_fail = summary(all_rows)
-    undriven = matched(a.source, UNDRIVEN)
-    short = coverage(all_rows, matched(a.source, CONFIG), expected)
-    crashed = matched(a.source, CRASHED)
+    short = coverage(all_rows, configs, expected)
     driven = not undriven and not short and not crashed
     rates = sorted({int(r.get("maxFPS", 0)) for r in all_rows})
     nominal = sorted({float(r.get("nominalMs", 0)) for r in all_rows})
