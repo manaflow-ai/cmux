@@ -107,9 +107,6 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Answers BEFORE_UNLOAD_DIALOG (token, 1 = Leave).
     let beforeUnloadReply: @convention(c) (Int32, Int32) -> Int32
     let devToolsCall: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
-    /// `cmux_shim_page_call`: a page push as a process message to the renderer, no DevTools envelope (nil on a shim
-    /// without it).
-    let pageCall: (@convention(c) (Int32, UnsafePointer<CChar>?, UnsafeRawPointer?, Int) -> Int32)?
     /// Raw DevTools protocol (`CEFDevToolsRawMessage`): watch a browser's
     /// events, send a message with an id from 2^30 (1 sent, 0 gone, -1 refused).
     let devToolsWatchEvents: @convention(c) (Int32, Int32) -> Void
@@ -409,7 +406,6 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setFocus = try r("cmux_shim_set_focus")
         setZoomLevel = try r("cmux_shim_set_zoom_level")
         setAudioMuted = r.optional("cmux_shim_set_audio_muted")
-        pageCall = r.optional("cmux_shim_page_call")
         setAccessibility = try r("cmux_shim_set_accessibility")
         printPage = try r("cmux_shim_print")
         pageCommand = r.optional("cmux_shim_page_command")
