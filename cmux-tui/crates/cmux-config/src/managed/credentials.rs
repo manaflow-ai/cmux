@@ -2,7 +2,7 @@
 //! the person picks (the vault, a Cloud environment): `DisableAICredentialUpload` refuses these and
 //! leaves every other secret alone.
 
-const NAMES: [&str; 48] = [
+const NAMES: [&str; 51] = [
     "AI_GATEWAY_API_KEY",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -31,8 +31,10 @@ const NAMES: [&str; 48] = [
     "GOOGLE_API_KEY",
     "GOOGLE_GENERATIVE_AI_API_KEY",
     "GROK_API_KEY",
+    "GROK_AUTH",
     "GROK_BUILD_API_KEY",
     "GROK_CODE_XAI_API_KEY",
+    "GROK_DEPLOYMENT_KEY",
     "GROQ_API_KEY",
     "HF_TOKEN",
     "KIMI_API_KEY",
@@ -44,6 +46,7 @@ const NAMES: [&str; 48] = [
     "MUSE_API_KEY",
     "NOUS_API_KEY",
     "OPENAI_API_KEY",
+    "OPENCODE_AUTH_CONTENT",
     "OPENROUTER_API_KEY",
     "PERPLEXITY_API_KEY",
     "PRIME_API_KEY",
