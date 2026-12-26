@@ -3594,7 +3594,8 @@ def test_ci_status_waits_for_platform_workflows() -> None:
     assert 'web_result not in {"success", "skipped"}' in block
 
 
-WEBVIEWS_BUN_JOBS = ("react-apps-check-shard", "diff-sidecar-check")
+# diff-sidecar-check runs pure Rust checks + diff -ru on webviews/src/diff/generated/ and installs no Bun.
+WEBVIEWS_BUN_JOBS = ("react-apps-check-shard",)
 
 
 def _setup_bun_versions(text: str) -> list[str]:
@@ -3626,6 +3627,23 @@ def test_webviews_bun_jobs_match_dev_engines_pin() -> None:
     workflow = WEB_WORKFLOW.read_text(encoding="utf-8")
     for job in WEBVIEWS_BUN_JOBS:
         assert _setup_bun_versions(workflow_job_block(job, WEB_WORKFLOW)) == [manager["version"]], job
+
+
+def test_diff_sidecar_check_uses_sparse_checkout_without_bun() -> None:
+    block = workflow_job_block("diff-sidecar-check", WEB_WORKFLOW)
+    assert "setup-bun" not in block
+    assert "bun install" not in block
+    assert "filter: blob:none" in block
+    assert "sparse-checkout-cone-mode: false" in block
+    for entry in (
+        "/Native/DiffSidecar/",
+        "/cmux-tui/",
+        "/workers/cmux-vm/cli/",
+        "/first-party-apps/cloud/server/",
+        "/webviews/src/diff/generated/",
+        "/scripts/generate-diff-sidecar-types.sh",
+    ):
+        assert f"\n            {entry}\n" in block, entry
 
 
 def test_react_apps_check_keeps_a_stable_aggregate_gate() -> None:
