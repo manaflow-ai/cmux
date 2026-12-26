@@ -30,7 +30,7 @@ import {
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
-import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
+import { BrowserProxy, type BrowserRoute, streamDial, egressAsk } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -287,9 +287,6 @@ export class Bridge {
   private readonly extras: Extras;
   /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
   private readonly browser: BrowserProxy | SharedBrowser;
-  /** Whether the Cloud browser's proxy carries every host of a tab to the machine (browser.ts `egressAsk`). */
-  private readonly egress: Egress;
-  private readonly egressYes = new Set<string>();
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
   /** The cmux account's latest token (sendAccountToken). */
@@ -309,8 +306,8 @@ export class Bridge {
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
     const dial = streamDial(opts);
-    this.egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
-    const own = new BrowserProxy(dial, (line) => this.log(line), undefined, this.egress);
+    const egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
+    const own = new BrowserProxy(dial, (line) => this.log(line), undefined, egress);
     this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
     this.store = new SessionStore(o.statePath);
     this.harnessFile = join(dirname(o.statePath), "harnesses.json");
@@ -834,19 +831,20 @@ export class Bridge {
   /**
    * The route of the chat's Cloud browser (browser.ts): the proxy on this computer that reaches the machine's
    * localhost, for the app's Cloud browser tab. None until the thread has a machine; the first ask starts the
-   * proxy and announces the chat again once it listens.
+   * proxy and announces the chat again once it listens. Session Info must not probe the machine: even
+   * a capability probe wakes it. AgentPaneOpenTabMachine routes every host through the proxy, which
+   * checks support when a browser request needs it.
    */
   private browserRoute(s: Session): (BrowserRoute & { machine: string }) | null {
     const machine = s.thread?.machineId;
     if (!machine) return null;
     const known = this.browser.known(machine, this.browserPort);
-    if (known) return { ...known, machine, ...(this.egressYes.has(machine) ? { egress: true as const } : {}) };
+    if (known) return { ...known, machine };
     if (!this.browserAsked.has(machine)) {
       this.browserAsked.add(machine);
-      void Promise.all([this.browser.route(machine), this.egress(machine)]).then(
-        ([route, egress]) => {
+      void this.browser.route(machine).then(
+        (route) => {
           this.browserPort = route.port;
-          if (egress) this.egressYes.add(machine);
           this.announce(s);
         },
         (e) => this.log(`browser: no proxy: ${(e as Error).message}`),

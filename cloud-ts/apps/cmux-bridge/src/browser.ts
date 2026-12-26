@@ -27,9 +27,8 @@ import { StreamClient, type StreamClientOpts } from "../../../packages/client/sr
 // site as much as localhost, and leaves from the machine. Nothing of the tab goes out from this
 // computer. The proxy passes the host as the tab named it and never resolves it: the machine
 // does, and refuses what a tunnel may not reach (apps/machine/src/ext/net.ts `tunnelTarget`). That
-// needs a control plane that passes the host on (capability `netEgress`); against one that does
-// not, a route says so (`egress` absent), the app keeps only the tab's localhost here, and a
-// request for another host is refused `403` with `X-Cmux-Reason: unsupported`.
+// needs a control plane that passes the host on (capability `netEgress`). The proxy checks this on
+// demand and refuses unsupported non-loopback requests with `403` and `X-Cmux-Reason: unsupported`.
 
 export type BrowserRoute = {
   /** Always 127.0.0.1. */
@@ -39,7 +38,7 @@ export type BrowserRoute = {
   username: string;
   /** The HMAC secret both sides prove; random per bridge run, never sent on the wire again. */
   password: string;
-  /** The proxy carries every host of the tab to the machine, not only its localhost. Absent: localhost only. */
+  /** Legacy hint. The current app sends every host to the proxy even when this is absent. */
   egress?: true;
 };
 
