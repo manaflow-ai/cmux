@@ -1,5 +1,5 @@
 public import Foundation
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextDaemon
 
 /// Which live browser tab of a pane a page-requested tab reuses instead of opening a duplicate
