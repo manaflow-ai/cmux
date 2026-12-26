@@ -38,6 +38,22 @@ SWIFT_SKIPPED_TEST = re.compile(r"^\s*" + SKIP_SYMBOL
 SWIFT_SKIPPED_SUITE = re.compile(r"^\s*" + SKIP_SYMBOL
                                  + r" Suite (?P<name>.+?) (?:skipped|was cancelled)(?:(?::| after [^:]*?:) (?P<reason>.+?)| after .+?)?\.?\s*$")
 
+# A test process that stops partway can still exit 0: the runner's async main calls exit(0) when a test stops the
+# main run loop, and `swift test` then reports success for tests that never finished (2026-12-22, cmux#87856: the
+# 109-test second process of a package ended after 60, behind the first process's passing summary). So every run a
+# log starts needs its own end line. These match anywhere in a line, behind a reporter symbol, because a test that
+# printed text with no newline leaves the next reporter line stuck to it; XCTest's lines have no symbol.
+REPORTER = "(?:^\\s*|[\u200b\ufeff]*[◇✔✘━\U00100000-\U0010FFFD]\\s+)"
+RUN_LINES = (
+    ("Swift Testing", re.compile(REPORTER + r"Test run started\.\s*$"),
+     re.compile(REPORTER + r"Test run with \d+ tests?(?: in \d+ suites?)? (?:passed|failed) after ")),
+    ("XCTest", re.compile(r"Test Suite ['\"](?:All tests|Selected tests)['\"] started at "),
+     re.compile(r"Test Suite ['\"](?:All tests|Selected tests)['\"] (?:passed|failed) at ")),
+)
+TEST_STARTED = re.compile(r"(?:" + REPORTER + r"Test (?!run |case )(?P<swift>.+) started\.|Test Case '(?P<xctest>.+)' started.*)\s*$")
+TEST_ENDED = re.compile(r"^(?: with \d+ test cases?)? (?:passed|failed|skipped|was cancelled)\b")
+OPEN_TESTS_NAMED = 10
+
 
 def skip_report(output: str) -> tuple[int, int, list[str]]:
     """(tests that ran, tests skipped, the skipped suites and the skipped tests by reason). A failed run raises,
@@ -77,12 +93,55 @@ def execution_count(output: str) -> int:
     return count
 
 
+def unfinished_tests(lines: list[str]) -> list[str]:
+    """The tests that started and have no result line, oldest first."""
+    open_tests: list[str] = []
+    for line in lines:
+        started = TEST_STARTED.search(line)
+        if started:
+            open_tests.append(started["swift"] or started["xctest"])
+            continue
+        for name in open_tests:
+            _, found, rest = line.partition(f"Test {name}")
+            if not found:
+                _, found, rest = line.partition(f"Test Case '{name}'")
+            if found and TEST_ENDED.match(rest):
+                open_tests.remove(name)
+                break
+    return open_tests
+
+
+def require_finished_runs(lines: list[str]) -> None:
+    """Raise when a run started and never ended. Runs are counted, not paired by position, so the processes of one log
+    may follow each other or interleave. An end line whose start is missing (a log that keeps only summaries) never
+    makes up for a later run that did not end. A retry is judged on its own log: the lanes overwrite it per attempt."""
+    for library, start, end in RUN_LINES:
+        started = finished = running = 0
+        for line in lines:
+            if end.search(line):
+                finished += 1
+                running = max(0, running - 1)
+            if start.search(line):
+                started += 1
+                running += 1
+        if running:
+            open_tests = unfinished_tests(lines)
+            named = ", ".join(open_tests[:OPEN_TESTS_NAMED])
+            more = f" and {len(open_tests) - OPEN_TESTS_NAMED} more" if len(open_tests) > OPEN_TESTS_NAMED else ""
+            ended = finished or "none (no completed nonzero Swift test execution was recorded)"
+            raise ValueError(
+                f"{library} started {started} test run{'s' if started != 1 else ''} and finished {ended}: a test process"
+                f" ended partway, and its exit status 0 does not mean its tests ran. Started and never finished:"
+                f" {named or 'no test'}{more}")
+
+
 def run_counts(output: str) -> tuple[int, int, int]:
-    """(Swift Testing's summary count, XCTest tests run, XCTest tests skipped) of a log; raises on a failed run.
-    XCTest counts only the summary following the overall completion."""
+    """(Swift Testing's summary count, XCTest tests run, XCTest tests skipped) of a log; raises on a failed run and on
+    one that never finished. XCTest counts only the summary following the overall completion."""
     swift_count = xctest_count = xctest_skipped = 0
     xctest_completed = False
-    for line in ANSI.sub("", output).splitlines():
+    lines = ANSI.sub("", output).splitlines()
+    for line in lines:
         swift = SWIFT_SUMMARY.fullmatch(line)
         if swift:
             if swift[2] == "failed":
@@ -107,6 +166,7 @@ def run_counts(output: str) -> tuple[int, int, int]:
             xctest_completed = False
         elif line.strip():
             xctest_completed = False
+    require_finished_runs(lines)
     return swift_count, xctest_count, xctest_skipped
 
 
