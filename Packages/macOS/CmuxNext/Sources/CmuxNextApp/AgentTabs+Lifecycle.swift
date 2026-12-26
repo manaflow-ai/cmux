@@ -375,10 +375,8 @@ extension AgentTabStore {
         let scoped = tabKey(key, machine: machine)
         let key = scoped.key
         if let view = views.removeValue(forKey: scoped) {
-            // Its machine link is no longer pushed; the last page gone ends that observation.
-            machineLink.forget(view)
-            // An untouched new tab page goes back to the pool (no teardown, no rebuild, R81); a
-            // page of another machine's chat never does (NewTabSparePool.recycle, cx-k21v).
+            view.model.transport.beforePageWork?(); machineLink.forget(view) // thaw frozen page before recycle/teardown; drop machine link
+            // An untouched new tab page goes back to the pool (R81); another machine's never does (cx-k21v).
             if newTabPages[scoped] != nil, recycle?(view) == true {
                 standaloneViews.add(view)
             } else {

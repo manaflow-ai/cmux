@@ -116,10 +116,16 @@ const queued = new WeakMap<Document, Set<Element>>();
 /** Gives the loops under each queued element their exact start time, in one animation frame for every
  * element queued before it: the frame's style is flushed here once, just before the frame does it anyway,
  * instead of once in each row's mount, mid-commit. A hidden page's loops are left to the realign on show. */
+function isSpinnerDocHidden(doc: Document): boolean {
+  if (doc.documentElement?.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return true;
+  if (doc.visibilityState === "hidden") return true;
+  return Object.prototype.hasOwnProperty.call(doc, "hidden") && Boolean(doc.hidden);
+}
+
 function alignQueued(doc: Document): void {
   const elements = queued.get(doc);
   queued.delete(doc);
-  if (!elements || doc.documentElement.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return;
+  if (!elements || isSpinnerDocHidden(doc)) return;
   const now = doc.timeline?.currentTime;
   const origin = doc.defaultView?.performance.timeOrigin;
   if (typeof now !== "number" || typeof origin !== "number") return;
@@ -133,6 +139,8 @@ function alignQueued(doc: Document): void {
 /** Has the loops under `element` take their exact start in the next animation frame (`alignQueued`). */
 function queueAlign(element: Element): void {
   const doc = element.ownerDocument;
+  // A hidden page's loops stay paused; scheduling a rAF here wakes the hidden page only to bail in alignQueued.
+  if (isSpinnerDocHidden(doc)) return;
   const view = doc.defaultView;
   if (!view?.requestAnimationFrame) return;
   let elements = queued.get(doc);
