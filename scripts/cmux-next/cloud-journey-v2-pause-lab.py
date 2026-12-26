@@ -135,6 +135,13 @@ def restore(variant):
             run(f"while {ipt} -D INPUT ! -i lo -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j DROP; do :; done")
 
 
+def silence(seen, connection, wall, boot):
+    """Milliseconds since this connection's last packet, or None at its first. Across a freeze only one of the clocks may
+    have moved on, so the larger step counts."""
+    was, seen[connection] = seen.get(connection), (wall, boot)
+    return None if was is None else round(max(wall - was[0], boot - was[1]) * 1000)
+
+
 def record(variant, seconds, open_at, path):
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(3))
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
@@ -146,7 +153,7 @@ def record(variant, seconds, open_at, path):
         except Exception as e:
             print("prepare:", e, file=sys.stderr)
         os._exit(0)
-    owners, open_now, looked, running = {}, {}, 0.0, agents()
+    owners, open_now, looked, running, seen = {}, {}, 0.0, agents(), {}
     last, gap = collections.deque(maxlen=14), None
     wall, boot = began, up
 
@@ -157,7 +164,8 @@ def record(variant, seconds, open_at, path):
         proto, src, sport, dst, dport, flags, size = p
         mine, theirs, peer = (sport, dport, dst) if out else (dport, sport, src)
         return {"ms": round((at - began) * 1000), "dir": "out" if out else "in", "proto": proto, "port": theirs, "flags": flags, "len": size,
-                "peer": kind(peer) if peer else "", "who": owners.get(mine, "")}
+                "peer": kind(peer) if peer else "", "who": owners.get(mine, ""),
+                "silent_ms": silence(seen, (proto, mine, theirs), at, time.clock_gettime(time.CLOCK_BOOTTIME))}
 
     def close():
         print(json.dumps(gap), file=f, flush=True)

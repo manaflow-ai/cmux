@@ -136,6 +136,17 @@ for a in (["kill", "-s", "USR1", "--kill-who=main", "x"], ["service-watchdogs", 
     expect(said.stdout.toString()).toBe("['real kill -s USR1 --kill-who=main x', 'hangs']\n['real service-watchdogs no']\n");
   });
 
+  test("the packet that ended a sleep says how long its connection had been silent", () => {
+    const g = gap(LAB_LEAD_MS + 1_000, LAB_LEAD_MS + 45_000) as LabGap;
+    const woke = labRound("today", 1, JSON.stringify({ ...g, after: [{ ...g.after[0]!, dir: "in", silent_ms: 46_100 }] }), 200_000);
+    expect(labText([woke])).toContain(", silent 46100 ms before");
+    const said = Bun.spawnSync(["python3", "-c", `import importlib.util, sys
+s = importlib.util.spec_from_file_location("lab", sys.argv[1]); lab = importlib.util.module_from_spec(s); s.loader.exec_module(lab)
+seen = {}
+print([lab.silence(seen, c, w, b) for c, w, b in (("a", 10, 1), ("b", 11, 2), ("a", 56, 3), ("a", 57, 50))])`, path.join(import.meta.dir, "cloud-journey-v2-pause-lab.py")]);
+    expect(said.stdout.toString() + said.stderr.toString()).toBe("[None, None, 46000, 47000]\n");
+  });
+
   test("rounds are 1 to 10", () => {
     expect(parseLabRounds("10")).toBe(10);
     for (const bad of ["", "0", "11", "x"]) expect(() => parseLabRounds(bad)).toThrow("1 to 10");

@@ -38,7 +38,7 @@ export function labOpen(rounds: LabRound[]): Record<string, number> {
   return out;
 }
 
-export type LabPacket = { ms: number; dir: "in" | "out"; proto: string; port: number; flags: string; len: number; peer: string; who: string };
+export type LabPacket = { ms: number; dir: "in" | "out"; proto: string; port: number; flags: string; len: number; peer: string; who: string; /** Since the last packet of the same connection; null at its first one the recorder saw. */ silent_ms?: number | null };
 export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: Record<string, number>; agents?: number; before: LabPacket[]; after: LabPacket[] };
 /** One pause. `gaps`: each sleep that ended before we asked the machine anything, so each is a wake nobody asked for. `asleep`: it slept when we asked. `agents`: the Cloud agents running as it froze; only a pause with exactly one counts. */
 export type LabRound = { variant: LabVariant; round: number; refused?: string; error?: string; slept: boolean; asleep: boolean; agents?: number; gaps: LabGap[]; held?: LabGap };
@@ -62,7 +62,7 @@ export function labRound(variant: LabVariant, round: number, out: string, askedM
   return { variant, round, slept: all.length > 0, asleep: all.some((g) => g.to_ms >= askedMs), agents: all[0]?.agents, gaps: all.filter((g) => g.to_ms < askedMs), held: all.find((g) => g.to_ms >= askedMs) };
 }
 
-const packet = (p: LabPacket) => `${p.dir} ${p.proto}${p.port ? `/${p.port}` : ""}${p.flags ? ` ${p.flags}` : ""} ${p.len} B${p.peer ? ` ${p.peer}` : ""}${p.who ? ` ${p.who}` : ""}`;
+const packet = (p: LabPacket) => `${p.dir} ${p.proto}${p.port ? `/${p.port}` : ""}${p.flags ? ` ${p.flags}` : ""} ${p.len} B${p.peer ? ` ${p.peer}` : ""}${p.who ? ` ${p.who}` : ""}${p.silent_ms != null ? `, silent ${p.silent_ms} ms before` : ""}`;
 
 /** Per variant: pauses that held, wakes nobody asked for, and the first packet after each. */
 export function labText(rounds: LabRound[]): string {
