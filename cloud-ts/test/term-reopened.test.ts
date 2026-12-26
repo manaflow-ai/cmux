@@ -72,3 +72,18 @@ test("the end of a shell that was closed does not end the terminal its person ha
   late[0]!();
   expect([first.exits, second.exits]).toEqual([0, 1]);
 });
+
+test("what is typed while the closed shell still ends goes to the new one, at the size it was given last", async () => {
+  const first = await viewer("t2");
+  // It does not mind the hangup: it is there until the agent kills it.
+  first.type("trap '' HUP; echo pid-$$-\n");
+  await until(() => /pid-\d+-/.test(first.out), "the first shell");
+  const pid = Number(/pid-(\d+)-/.exec(first.out)![1]);
+  app.control.termClose("t2");
+  const second = await viewer("t2");
+  app.control.termResize("t2", 133, 41);
+  second.type("echo pid-$$-; stty size\n");
+  await until(() => /pid-\d+-[^]*41 133/.test(second.out), "what was typed at once");
+  expect(Number(/pid-(\d+)-/.exec(second.out)![1])).not.toBe(pid);
+  expect([alive(pid), first.exits, second.exits]).toEqual([false, 0, 0]);
+});

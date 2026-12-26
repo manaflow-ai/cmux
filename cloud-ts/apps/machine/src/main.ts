@@ -139,6 +139,8 @@ type TermEntry = {
   proc?: ReturnType<typeof Bun.spawn>;
   closing?: boolean;
   again?: TermOpen;
+  /** What was typed for that one, until its shell is there. */
+  early?: Uint8Array[];
   pendingInput?: Uint8Array[];
   pendingResize?: { cols: number; rows: number };
   typed: TypedOnce;
@@ -166,8 +168,8 @@ const TERM_KILL_MS = 3000;
 function meetTyper(t: TermEntry, m: TermOpen) {
   if (m.typed) send({ op: "term.typed", termId: m.termId, w: m.typed.w, at: t.typed.open(m.typed) });
 }
-function openTerm(m: TermOpen) {
-  const t: TermEntry = { pendingInput: [], typed: new TypedOnce(), out: new Ring(TERM_KEEP), shell: crypto.randomUUID().slice(0, 8) };
+function openTerm(m: TermOpen, early: Uint8Array[] = []) {
+  const t: TermEntry = { pendingInput: early, typed: new TypedOnce(), out: new Ring(TERM_KEEP), shell: crypto.randomUUID().slice(0, 8) };
   endedTerms.delete(m.termId);
   terms.set(m.termId, t);
   meetTyper(t, m);
@@ -176,7 +178,7 @@ function openTerm(m: TermOpen) {
     if (terms.get(m.termId) !== t) return;
     if (t.closing) {
       terms.delete(m.termId);
-      if (t.again) openTerm(t.again);
+      if (t.again) openTerm(t.again, t.early);
       return;
     }
     const shell = process.env.SHELL ?? "/bin/sh";
@@ -202,7 +204,7 @@ function openTerm(m: TermOpen) {
     void proc.exited.then((code) => {
       terms.delete(m.termId);
       // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
-      if (t.again) return openTerm(t.again);
+      if (t.again) return openTerm(t.again, t.early);
       // Closed by the control plane, which waits for no answer. Heard late, it would end the terminal opened since.
       if (t.closing) return;
       t.ended = { code, sent: send({ op: "term.exit", termId: m.termId, code }) };
@@ -862,7 +864,7 @@ async function act(m: ToMachine) {
       // Asked twice (the control plane asks again when the link dropped before the first bytes, and a client
       // whose socket closed asks for its terminal again): one shell.
       const had = terms.get(m.termId);
-      if (had?.closing) had.again = m;
+      if (had?.closing) [had.again, had.early] = [m, had.early ?? []];
       else if (had) meetTyper(had, m);
       if (!had) openTerm(m);
       return;
@@ -877,14 +879,17 @@ async function act(m: ToMachine) {
         d = type;
       }
       if (!t) return;
-      if (t.proc) t.proc.terminal?.write(d);
+      // Its shell is ending: this is for the one that comes after it, if it was opened again.
+      if (t.closing) t.early?.push(d);
+      else if (t.proc) t.proc.terminal?.write(d);
       else t.pendingInput?.push(d);
       return;
     }
     case "term.resize": {
       const t = terms.get(m.termId);
       if (!t) return;
-      if (t.proc) t.proc.terminal?.resize(m.cols, m.rows);
+      if (t.closing) t.again &&= { ...t.again, cols: m.cols, rows: m.rows };
+      else if (t.proc) t.proc.terminal?.resize(m.cols, m.rows);
       else t.pendingResize = { cols: m.cols, rows: m.rows };
       return;
     }
