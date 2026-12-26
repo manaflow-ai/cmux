@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { apiFetch } from "./api/http.ts";
+import { watchEvents } from "./events.ts";
 import "./io.css";
+import { HOSTED } from "./mode.ts";
 import type { FsEntry, FsListed } from "@cloud-ts/protocol/ext/index";
 
 // A machine's files: browse, preview, edit a text file, upload (button or drop), download,
@@ -11,7 +14,7 @@ const UPLOAD_SLICE = 32 << 20; // one request per slice, so no single request bo
 const PREVIEW_BYTES = 256 * 1024;
 
 function api(machineId: string, op: string, params: Record<string, string | undefined> = {}) {
-  const q = new URLSearchParams(location.search); // carries ?token= when the page has one
+  const q = new URLSearchParams(HOSTED ? "" : location.search); // the local app: carries ?token= when the page has one
   for (const [k, v] of Object.entries(params)) if (v !== undefined) q.set(k, v);
   return `/v1/machines/${encodeURIComponent(machineId)}/files/${op}?${q}`;
 }
@@ -21,6 +24,18 @@ async function call<T>(r: Promise<Response>): Promise<T> {
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(j.error ?? res.statusText);
   return j;
+}
+
+/** Gives the bytes to the browser to keep. As plain bytes: nothing of a machine may open as a page of this origin. */
+function save(name: string, bytes: Blob) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / (1 << 30)).toFixed(2)} GB`);
@@ -39,7 +54,7 @@ export function Files(p: { machineId: string; path?: string }) {
   const load = useCallback(
     async (path: string) => {
       try {
-        const l = await call<FsListed>(fetch(api(p.machineId, "list", { path })));
+        const l = await call<FsListed>(apiFetch(api(p.machineId, "list", { path })));
         setList(l);
         setError(null);
       } catch (e) {
@@ -50,7 +65,7 @@ export function Files(p: { machineId: string; path?: string }) {
   );
 
   useEffect(() => {
-    void call<FsEntry>(fetch(api(p.machineId, "stat", { path: "~" })))
+    void call<FsEntry>(apiFetch(api(p.machineId, "stat", { path: "~" })))
       .then((e) => setHome(e.path))
       .catch(() => {});
   }, [p.machineId]);
@@ -60,14 +75,21 @@ export function Files(p: { machineId: string; path?: string }) {
     setPreview(null);
     setEdit(null);
     void load(dir);
-    const es = new EventSource(api(p.machineId, "watch", { path: dir }));
     let timer: ReturnType<typeof setTimeout> | null = null;
-    es.onmessage = () => {
+    const changed = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void load(dir), 80);
     };
+    const url = api(p.machineId, "watch", { path: dir });
+    let stop: () => void;
+    if (HOSTED) stop = watchEvents(url, changed);
+    else {
+      const es = new EventSource(url);
+      es.onmessage = changed;
+      stop = () => es.close();
+    }
     return () => {
-      es.close();
+      stop();
       if (timer) clearTimeout(timer);
     };
   }, [p.machineId, dir, load]);
@@ -84,7 +106,7 @@ export function Files(p: { machineId: string; path?: string }) {
     setBusy(null);
     void load(dir);
   };
-  const post = (op: string, body: object) => call(fetch(api(p.machineId, op), { method: "POST", body: JSON.stringify(body) }));
+  const post = (op: string, body: object) => call(apiFetch(api(p.machineId, op), { method: "POST", body: JSON.stringify(body) }));
 
   const upload = (files: File[]) =>
     act("Uploading…", async () => {
@@ -92,7 +114,7 @@ export function Files(p: { machineId: string; path?: string }) {
         const path = `${cwd}/${f.name}`;
         for (let at = 0, first = true; first || at < f.size; at += UPLOAD_SLICE, first = false) {
           setBusy(`Uploading ${f.name}${f.size > UPLOAD_SLICE ? ` ${Math.round((at / f.size) * 100)}%` : ""}…`);
-          await call(fetch(api(p.machineId, "content", { path, append: first ? undefined : "1" }), { method: "PUT", body: f.slice(at, at + UPLOAD_SLICE) }));
+          await call(apiFetch(api(p.machineId, "content", { path, append: first ? undefined : "1" }), { method: "PUT", body: f.slice(at, at + UPLOAD_SLICE) }));
         }
       }
     });
@@ -100,7 +122,7 @@ export function Files(p: { machineId: string; path?: string }) {
   const open = async (e: FsEntry) => {
     if (e.type === "dir" || (e.type === "symlink" && !(await isFile(e)))) return setDir(e.path);
     try {
-      const r = await fetch(api(p.machineId, "content", { path: e.path, length: String(PREVIEW_BYTES) }));
+      const r = await apiFetch(api(p.machineId, "content", { path: e.path, length: String(PREVIEW_BYTES) }));
       if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? r.statusText);
       const bytes = new Uint8Array(await r.arrayBuffer());
       const binary = bytes.subarray(0, 4096).includes(0);
@@ -110,11 +132,23 @@ export function Files(p: { machineId: string; path?: string }) {
       setError((err as Error).message);
     }
   };
+  const download = async (e: FsEntry) => {
+    setBusy(`Downloading ${e.name}…`);
+    try {
+      const r = await apiFetch(api(p.machineId, "content", { path: e.path, download: "1" }));
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? r.statusText);
+      save(e.name, await r.blob());
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    setBusy(null);
+  };
   const saveEdit = () =>
     preview &&
     edit !== null &&
     act("Saving…", async () => {
-      await call(fetch(api(p.machineId, "content", { path: preview.entry.path }), { method: "PUT", body: edit }));
+      await call(apiFetch(api(p.machineId, "content", { path: preview.entry.path }), { method: "PUT", body: edit }));
       setPreview({ ...preview, text: edit });
       setEdit(null);
     });
@@ -123,13 +157,13 @@ export function Files(p: { machineId: string; path?: string }) {
     if (!name) return;
     const path = `${cwd}/${name}`;
     void act("Creating…", async () => {
-      await call(fetch(api(p.machineId, "content", { path }), { method: "PUT", body: "" }));
+      await call(apiFetch(api(p.machineId, "content", { path }), { method: "PUT", body: "" }));
       setPreview({ entry: { name, path, type: "file", size: 0, mtime: Date.now() } as FsEntry, text: "", cut: false, binary: false });
       setEdit("");
     });
   };
   const isFile = (e: FsEntry) =>
-    fetch(api(p.machineId, "content", { path: e.path, length: "0" })).then(
+    apiFetch(api(p.machineId, "content", { path: e.path, length: "0" })).then(
       (r) => r.ok,
       () => false,
     );
@@ -190,7 +224,12 @@ export function Files(p: { machineId: string; path?: string }) {
             <span className="meta">{e.type === "file" ? size(e.size) : ""}</span>
             <span className="meta">{new Date(e.mtime).toLocaleString()}</span>
             <span className="acts">
-              {e.type === "file" && (
+              {e.type === "file" && HOSTED && (
+                <button disabled={!!busy} onClick={() => void download(e)}>
+                  Download
+                </button>
+              )}
+              {e.type === "file" && !HOSTED && (
                 <a href={api(p.machineId, "content", { path: e.path, download: "1" })} download={e.name}>
                   Download
                 </a>

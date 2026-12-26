@@ -9,24 +9,10 @@ import { type Choice, effortChoices, harnessChoices, loadDefaults, modeChoices, 
 import { Composer } from "../composer.tsx";
 import { navigate } from "../router.tsx";
 import { store, useLists } from "../store.ts";
+import { Pick } from "../ui.tsx";
 
 // The landing page: one box and the choices for the run. Sending makes the thread locally and
 // opens the chat view in the same frame; the server's answer and the machine catch up there.
-
-function Pick<T extends string>(p: { label: string; value: T; choices: Choice<T>[]; onChange: (v: T) => void; disabled?: boolean; title?: string }) {
-  return (
-    <label className="pick" title={p.title ?? p.choices.find((c) => c.value === p.value)?.hint}>
-      <span>{p.label}</span>
-      <select value={p.value} disabled={p.disabled} onChange={(e) => p.onChange(e.target.value as T)}>
-        {p.choices.map((c) => (
-          <option key={c.value} value={c.value}>
-            {c.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
 
 const CUSTOM = "__custom__";
 

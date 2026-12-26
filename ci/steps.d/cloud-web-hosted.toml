@@ -1,0 +1,31 @@
+# The cloud-ts web app: its local mode and its hosted build (page policy, saved data, sign-in).
+[step.cloud-web-hosted]
+job = "linux"
+# reads_diff = false: builds and tests the files listed in inputs, whatever the diff is.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 600
+title = "cloud-ts web app (local and hosted)"
+about = "cloud-ts/apps/web: the hosted build fits its page policy, and the web tests of both modes pass"
+needs = ["bun"]
+inputs = [
+  "ci/steps.d/cloud-web-hosted.toml",
+  "cloud-ts/apps/web/**",
+  "cloud-ts/packages/**",
+  "cloud-ts/server/**",
+  "cloud-ts/test/**",
+  "cloud-ts/package.json",
+  "cloud-ts/bun.lock",
+  "cloud-ts/tsconfig.json",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+cd cloud-ts
+flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
+bun test test/web.test.tsx test/web-server.test.ts test/web-features.test.ts test/web-hosted.test.ts
+bun apps/web/scripts/build-hosted.ts
+'''

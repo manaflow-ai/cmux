@@ -23,7 +23,7 @@ export type Item =
   // `q`: the prompt is in the server's queue ("queued"), or left it without a turn of its own
   // yet ("left": dropped, or about to start). Either way it is not in the timeline; the queue
   // strip shows the queued ones, and `turn_start` puts it where its turn begins.
-  | { k: "user"; key: string; ts: number; text: string; attachments: Attachment[]; pending?: boolean; id?: string; q?: "queued" | "left" }
+  | { k: "user"; key: string; ts: number; text: string; attachments: Attachment[]; pending?: boolean; id?: string; q?: "queued" | "left"; by?: string }
   | { k: "text"; key: string; text: string }
   | { k: "thinking"; key: string; text: string }
   // `term`: the terminal output of the call so far (`tool_output` deltas); `exit`: its exit code.
@@ -34,7 +34,7 @@ export type Item =
   // `outcome`: accept, decline or cancel once answered (here, or by a `resolved` event).
   | { k: "question"; key: string; id: string; message: string; fields: QuestionField[]; url?: string; outcome?: string; values?: Record<string, unknown>; stale: boolean }
   | { k: "attachment"; key: string; file: Attachment }
-  | { k: "error"; key: string; message: string }
+  | { k: "error"; key: string; message: string; code?: string }
   | { k: "note"; key: string; text: string }
   | { k: "stop"; key: string; stop: string };
 
@@ -51,10 +51,12 @@ export type Transcript = {
   queue: QueuedPrompt[];
   /** The harness's slash commands, from the latest `commands` event. */
   commands: SlashCommand[];
+  /** Who sent a prompt that is not the chat's creator's, by prompt id (`shared_prompt`). */
+  by: Record<string, string>;
 };
 
 export function emptyTranscript(): Transcript {
-  return { items: [], lastSeq: 0, working: false, tools: new Map(), plan: -1, pendingN: 0, queue: [], commands: [] };
+  return { items: [], lastSeq: 0, working: false, tools: new Map(), plan: -1, pendingN: 0, queue: [], commands: [], by: {} };
 }
 
 type Loose = { t: string } & Record<string, unknown>;
@@ -163,7 +165,7 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       const raw = String(ev.text ?? "");
       const id = str(ev.id);
       const at = items.findIndex((i) => i.k === "user" && i.pending && i.key.endsWith(`:${raw}`));
-      const item: Item = { k: "user", key, ts: e.ts, text, attachments, ...(id ? { id } : {}) };
+      const item: Item = { k: "user", key, ts: e.ts, text, attachments, ...(id ? { id, ...(Object.hasOwn(t.by, id) ? { by: t.by[id] } : {}) } : {}) };
       if (at >= 0) items[at] = { ...item, key: items[at]!.key };
       else items.push(item);
       t.plan = -1;
@@ -309,8 +311,20 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       return true;
     }
     case "error":
-      items.push({ k: "error", key, message: String(ev.message ?? "Error") });
+      items.push({ k: "error", key, message: String(ev.message ?? "Error"), ...(str(ev.code) ? { code: str(ev.code) } : {}) });
       return true;
+    case "raw": {
+      // Which teammate sent a prompt of a shared chat: said beside the prompt, before or after it.
+      const said = (ev.kind === "shared_prompt" && ev.data && typeof ev.data === "object" ? ev.data : {}) as Record<string, unknown>;
+      const prompt = str(said.promptId);
+      const user = str(said.user);
+      if (!prompt || !user) return false;
+      t.by[prompt] = user;
+      const at = items.findIndex((i) => i.k === "user" && i.id === prompt);
+      const it = items[at];
+      if (it?.k === "user") items[at] = { ...it, by: user };
+      return true;
+    }
     default:
       return false;
   }

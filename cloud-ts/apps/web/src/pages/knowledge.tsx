@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { knowledge as api, type KnowledgeItem, type KnowledgeKind } from "../api/features.ts";
 import { invalidate, useResource } from "../api/http.ts";
 import { Markdown } from "../markdown.tsx";
+import { say } from "../mode.ts";
 import { Link, navigate } from "../router.tsx";
 import { ago, Empty, ErrorNote, Field, Loaded, Page, Section, useAction } from "../ui.tsx";
 
@@ -13,7 +14,7 @@ const COPY: Record<KnowledgeKind, { title: string; base: string; one: string; de
     title: "Knowledge",
     base: "/app/knowledge",
     one: "document",
-    description: "Documents every agent of your team reads at the start of a thread: conventions, architecture notes, how to run things.",
+    description: say("Documents every agent of your team reads at the start of a thread: conventions, architecture notes, how to run things.", "Documents your agents read at the start of a chat: conventions, architecture notes, how to run things."),
     namePh: "Deploy runbook",
     descPh: "When to read this (shown to the agent when the document is long)",
     bodyPh: "Write in Markdown.",
@@ -79,7 +80,7 @@ export default function KnowledgePage({ params }: { params: Record<string, strin
                 <div className="table">
                   {d.items.map((i) => (
                     <Link key={i.id} to={`${c.base}/${i.id}`} className={`table-row${i.id === params.id ? " on" : ""}`}>
-                      <span className={`status ${i.enabled ? "ok" : "idle"}`} title={i.enabled ? "Given to new threads" : "Off"}>
+                      <span className={`status ${i.enabled ? "ok" : "idle"}`} title={i.enabled ? say("Given to new threads", "Given to new chats") : "Off"}>
                         <i className="dot" />
                       </span>
                       <span className="grow ellipsis">{i.name}</span>
@@ -127,7 +128,7 @@ export default function KnowledgePage({ params }: { params: Record<string, strin
               </div>
               <label className="check">
                 <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
-                Give to new threads
+                {say("Give to new threads", "Give to new chats")}
               </label>
               <ErrorNote>{save.error}</ErrorNote>
               <div className="row-gap">
@@ -161,14 +162,14 @@ export default function KnowledgePage({ params }: { params: Record<string, strin
               </div>
             </form>
           ) : (
-            <Section title="What a new thread receives" description="This text goes in front of the first message of every new thread, and the files are written to the machine.">
+            <Section title={say("What a new thread receives", "What a new chat receives")} description={say("This text goes in front of the first message of every new thread, and the files are written to the machine.", "This text goes in front of the first message of every new chat, and the files are written to the machine.")}>
               {preview.data?.context ? (
                 <>
                   <pre className="panel pad pre-wrap">{preview.data.context}</pre>
                   <div className="muted small">Files: {preview.data.files.map((f) => `~/${f}`).join(", ")}</div>
                 </>
               ) : (
-                <div className="muted small">{preview.data ? "Nothing is enabled, so new threads start without team knowledge." : ""}</div>
+                <div className="muted small">{preview.data ? say("Nothing is enabled, so new threads start without team knowledge.", "Nothing is on, so new chats start without it.") : ""}</div>
               )}
             </Section>
           )}

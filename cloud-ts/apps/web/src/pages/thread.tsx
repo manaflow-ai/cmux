@@ -7,11 +7,13 @@ import { invalidate, useResource } from "../api/http.ts";
 import { EFFORTS, harnessName, labelOf, MODES } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { diffStat, type FileDiff, rowsOf } from "../diff.ts";
-import { Markdown } from "../markdown.tsx";
+import { Markdown, safeHref } from "../markdown.tsx";
+import { HOSTED, say } from "../mode.ts";
+import { machineWords } from "../refusal.ts";
 import { Link, navigate } from "../router.tsx";
 import { store, useLists, useThreadView } from "../store.ts";
 import { type Attachment, isStarting, type Item, startSteps } from "../transcript.ts";
-import { Dot, Empty, ErrorNote, num, useAction, useSlots } from "../ui.tsx";
+import { Dot, Empty, ErrorNote, num, RefusalNote, useAction, useSlots } from "../ui.tsx";
 
 // The chat view. It paints whatever this browser already has for the thread, subscribes with
 // `since`, and then only the last block re-renders as tokens arrive.
@@ -25,7 +27,9 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
   const slots = useSlots();
   const [panel, setPanel] = useState<"terminal" | "files" | null>(null);
   // The same answer the new-thread page keeps: harness names, and what each one can take.
-  const reported = useResource("harnesses:", () => harnesses.list(), 30_000);
+  // The hosted app asks about this chat's machine only: there, asking about none readies a new one.
+  const about = HOSTED ? thread?.machineId : "";
+  const reported = useResource(about === undefined || about === null ? null : `harnesses:${about}`, () => harnesses.list(about || undefined), 30_000);
   const harness = reported.data?.harnesses.find((h) => h.id === thread?.agent);
 
   // A thread made in this session gets its server id a moment later; the address follows.
@@ -39,7 +43,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
   }, [id, s]);
 
   useEffect(() => {
-    document.title = `${thread?.title ?? "Thread"} · cmux cloud`;
+    document.title = `${thread?.title ?? say("Thread", "Chat")} · ${say("cmux cloud", "cmux")}`;
   }, [thread?.title]);
 
   useEffect(() => setPanel(null), [id]);
@@ -56,8 +60,9 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
     return (
       <div className="page">
         <div className="page-inner">
-          <Empty title="This thread is not here">
-            It may have been deleted, or it belongs to another team. <Link to="/app/threads">All threads</Link>
+          <Empty title={say("This thread is not here", "This chat is not here")}>
+            {say("It may have been deleted, or it belongs to another team.", "It may have been deleted, or it is in another team, or it is private to somebody else.")}{" "}
+            <Link to="/app/threads">{say("All threads", "All chats")}</Link>
           </Empty>
         </div>
       </div>
@@ -69,11 +74,12 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
       <header className="chat-head">
         <div className="chat-title">
           {thread && <Dot status={thread.status} />}
-          <h1 title={thread?.title}>{thread?.title ?? "Thread"}</h1>
+          <h1 title={thread?.title}>{thread?.title ?? say("Thread", "Chat")}</h1>
         </div>
         <div className="chat-meta">
           {thread && (
             <>
+              {slots.Share && <slots.Share key={thread.id} thread={thread} />}
               <span className="tag">{harnessName(reported.data?.harnesses, thread.agent)}</span>
               <ConfigPickers thread={thread} onChange={(patch) => s.configure(id, patch)} />
               {thread.repo && (
@@ -85,7 +91,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
               <ProjectPicker thread={thread} />
               {machine && (
                 <Link className="tag link" to={`/app/machines/${machine.id}`}>
-                  {machine.name} · {machine.state}
+                  {machine.name} · {HOSTED ? machineWords(machine.state) : machine.state}
                 </Link>
               )}
             </>
@@ -116,10 +122,10 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
         footer={
           thread && (
             <div className="chat-foot muted small">
-              {thread.marks.path && <span>start: {thread.marks.path}</span>}
-              {thread.marks.first_text !== undefined && <span>first answer {Math.round(thread.marks.first_text)} ms</span>}
+              {!HOSTED && thread.marks.path && <span>start: {thread.marks.path}</span>}
+              {!HOSTED && thread.marks.first_text !== undefined && <span>first answer {Math.round(thread.marks.first_text)} ms</span>}
               {usageText(thread.usage) && <span className="usage">{usageText(thread.usage)}</span>}
-              {view.loadMs !== undefined && (
+              {!HOSTED && view.loadMs !== undefined && (
                 <span>
                   loaded in {view.loadMs} ms{view.fromCache ? " (shown from this browser first)" : ""}
                 </span>
@@ -170,10 +176,11 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
             ))}
           </div>
         )}
+        {HOSTED && machine?.state === "paused" && <p className="muted small dock-note">The machine is asleep. It wakes when you send a message.</p>}
         <Composer
           placeholder={busy ? "Queue a follow-up, or steer with Cmd/Ctrl+Enter" : "Reply"}
           busy={busy}
-          autoFocus
+          autoFocus={!HOSTED || !matchMedia("(pointer: coarse)").matches}
           draftKey={id.startsWith("local_") ? undefined : id}
           commands={view.commands}
           images={harness?.caps?.images}
@@ -233,11 +240,14 @@ function GithubCard({ thread }: { thread: ThreadInfo }) {
       <div className="small">
         {d.needs === "not_connected"
           ? `Your team has not connected the cmux GitHub App, so the agent cannot push to ${d.repo} or read it if it is private.`
+          : HOSTED
+            ? `The agent cannot use ${d.repo} on GitHub now.`
           : d.needs === "not_configured"
             ? "GitHub App is not set up on this server."
             : `The connected cmux GitHub App cannot reach ${d.repo}.`}
       </div>
-      {d.needs !== "not_configured" && (
+      {HOSTED && <div className="muted small">Connect GitHub in the cmux app on your Mac, under Settings.</div>}
+      {!HOSTED && d.needs !== "not_configured" && (
         <div className="gh-card-primary">
           <Link className="btn sm primary" to="/app/integrations">
             Connect GitHub App
@@ -247,9 +257,9 @@ function GithubCard({ thread }: { thread: ThreadInfo }) {
           </span>
         </div>
       )}
-      <div className="small muted">
+      {!HOSTED && <div className="small muted">
         Or enable the opt-in repo-scoped Mac GitHub proxy (<code>cloud.useMyGitHubLogin</code>) in cmux Settings on your Mac — your GitHub token never leaves your Mac.
-      </div>
+      </div>}
       <ErrorNote>{act.error}</ErrorNote>
     </div>
   );
@@ -313,23 +323,24 @@ function ConfigPickers({ thread, onChange }: { thread: ThreadInfo; onChange: (pa
 
 type OnQuestion = (requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) => void;
 
-function Timeline(p: {
+export function Timeline(p: {
   items: Item[];
   working: boolean;
   thread: ThreadInfo | undefined;
   loading: boolean;
-  onAnswer: (requestId: string, optionId: string) => void;
-  onQuestion: OnQuestion;
+  /** Absent for somebody else's chat: its creator answers. */
+  onAnswer?: (requestId: string, optionId: string) => void;
+  onQuestion?: OnQuestion;
   footer: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const onAnswer = useRef(p.onAnswer);
   onAnswer.current = p.onAnswer;
-  const answer = useMemo(() => (rid: string, oid: string) => onAnswer.current(rid, oid), []);
+  const answer = useMemo(() => (rid: string, oid: string) => onAnswer.current?.(rid, oid), []);
   const onQuestion = useRef(p.onQuestion);
   onQuestion.current = p.onQuestion;
-  const question = useMemo<OnQuestion>(() => (rid, action, content) => onQuestion.current(rid, action, content), []);
+  const question = useMemo<OnQuestion>(() => (rid, action, content) => onQuestion.current?.(rid, action, content), []);
 
   // Follow the stream while the reader is at the bottom; leave them alone once they scroll up.
   useLayoutEffect(() => {
@@ -359,7 +370,7 @@ function Timeline(p: {
       <div className="chat-col">
         {p.loading && <div className="skeleton" aria-busy="true" />}
         {p.items.map((it, i) => (
-          <ItemView key={it.key} item={it} live={p.working && i === p.items.length - 1} onAnswer={answer} onQuestion={question} />
+          <ItemView key={it.key} item={it} live={p.working && i === p.items.length - 1} owned={!!p.onAnswer} onAnswer={answer} onQuestion={question} />
         ))}
         {p.thread && starting && <StartProgress thread={p.thread} />}
         {p.working && !starting && last?.k !== "text" && last?.k !== "thinking" && last?.k !== "permission" && last?.k !== "question" && (
@@ -373,6 +384,8 @@ function Timeline(p: {
   );
 }
 
+const HOSTED_STEPS: Record<string, string> = { thread: "Chat created", machine: "Machine found", link: "Machine running", agent: "Agent started", answer: "First answer" };
+
 function StartProgress({ thread }: { thread: ThreadInfo }) {
   const steps = startSteps(thread, !thread.id.startsWith("local_"));
   return (
@@ -380,8 +393,8 @@ function StartProgress({ thread }: { thread: ThreadInfo }) {
       {steps.map((s) => (
         <li key={s.id} className={s.state}>
           <i className={s.state === "active" ? "pulse" : "dot"} />
-          <span>{s.label}</span>
-          {s.ms !== undefined && s.ms > 0 && <span className="muted small">{s.ms < 10 ? s.ms.toFixed(1) : Math.round(s.ms)} ms</span>}
+          <span>{HOSTED ? HOSTED_STEPS[s.id] : s.label}</span>
+          {!HOSTED && s.ms !== undefined && s.ms > 0 && <span className="muted small">{s.ms < 10 ? s.ms.toFixed(1) : Math.round(s.ms)} ms</span>}
         </li>
       ))}
     </ol>
@@ -424,9 +437,9 @@ function QuestionCard({ item, onQuestion }: { item: Extract<Item, { k: "question
     <div className={`ask${closed ? " closed" : ""}`} role={closed ? undefined : "group"} aria-label="Question">
       <div className="card-label">Question</div>
       {item.message && <div className="ask-title">{item.message}</div>}
-      {item.url && (
+      {item.url && safeHref(item.url) && (
         <p className="small">
-          <a href={item.url} target="_blank" rel="noreferrer noopener">
+          <a href={safeHref(item.url)!} target="_blank" rel="noreferrer noopener">
             {item.url}
           </a>
         </p>
@@ -508,11 +521,21 @@ function FieldInput({ field: f, value, onChange }: { field: QuestionField; value
   );
 }
 
-const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { item: Item; live: boolean; onAnswer: (rid: string, oid: string) => void; onQuestion: OnQuestion }) {
+function SentBy({ id }: { id: string }) {
+  const Person = useSlots().Person;
+  return Person ? (
+    <div className="card-label muted">
+      <Person id={id} />
+    </div>
+  ) : null;
+}
+
+const ItemView = memo(function ItemView({ item, live, owned, onAnswer, onQuestion }: { item: Item; live: boolean; owned: boolean; onAnswer: (rid: string, oid: string) => void; onQuestion: OnQuestion }) {
   switch (item.k) {
     case "user":
       return (
         <div className={`msg user${item.pending ? " pending" : ""}`}>
+          {item.by && <SentBy id={item.by} />}
           {item.attachments.length > 0 && <Attachments files={item.attachments} />}
           {item.text && <div className="user-text">{item.text}</div>}
         </div>
@@ -582,12 +605,14 @@ const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { 
       const closed = item.answered !== undefined || item.stale;
       return (
         <div className={`ask${closed ? " closed" : ""}`} role={closed ? undefined : "group"} aria-label="Permission">
-          <div className="card-label">Needs your approval</div>
+          <div className="card-label">{owned ? "Needs your approval" : "Needs approval"}</div>
           <div className="ask-title">{item.title}</div>
           {!closed && item.diffs?.map((d, i) => <DiffView key={i} diff={d} />)}
           {!closed && !item.diffs?.length && item.input && <pre className="tool-input">{item.input}</pre>}
           {closed ? (
             <div className="muted small">{chosen ? `Answered: ${chosen.label}` : item.answered !== undefined ? "Answered" : "No longer waiting"}</div>
+          ) : !owned ? (
+            <div className="muted small">Waiting for the owner</div>
           ) : (
             <div className="ask-options">
               {item.options.map((o, i) => (
@@ -601,11 +626,21 @@ const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { 
       );
     }
     case "question":
+      if (!owned)
+        return (
+          <div className={`ask${item.outcome || item.stale ? " closed" : ""}`}>
+            <div className="card-label">Question</div>
+            <div className="ask-title">{item.message}</div>
+            <div className="muted small">{item.outcome ? (OUTCOMES[item.outcome] ?? item.outcome) : item.stale ? "No longer waiting" : "Waiting for the owner"}</div>
+          </div>
+        );
       return <QuestionCard item={item} onQuestion={onQuestion} />;
     case "attachment":
       return item.file.url && item.file.mime?.startsWith("image/") ? <img className="attached-image" src={item.file.url} alt={item.file.name} /> : <Attachments files={[item.file]} />;
     case "error":
-      return (
+      return HOSTED ? (
+        <RefusalNote code={item.code} message={item.message} />
+      ) : (
         <div className="note error" role="alert">
           {item.message}
         </div>

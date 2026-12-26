@@ -23,6 +23,8 @@ export type ClientOpts = {
   /** A tagged dev build's data space (`dev:<slug>`): sent as `x-cmux-build-space`, and `?space=` on a socket. */
   space?: string;
   fetch?: typeof fetch;
+  /** How long a dropped live socket waits before it dials again, by the closes since it last said anything. */
+  retryMs?: (closes: number) => number;
 };
 
 /**
@@ -168,6 +170,7 @@ export class LiveSocket {
   private queue: string[] = [];
   private subs = new Map<string, number>(); // threadId -> last seq
   private closed = false;
+  private closes = 0;
   private extWaiters = new Map<string, (m: Ext) => void>();
 
   constructor(
@@ -189,6 +192,7 @@ export class LiveSocket {
       this.onState?.("open");
     };
     ws.onmessage = (e) => {
+      this.closes = 0;
       const m = JSON.parse(String(e.data)) as FromControl;
       // Only advance seq for threads we are still subscribed to: an in-flight frame arriving after
       // `unsub` must not re-subscribe this thread on the next reconnect.
@@ -206,7 +210,7 @@ export class LiveSocket {
     ws.onclose = () => {
       if (this.closed) return;
       this.onState?.("closed");
-      setTimeout(() => this.open(), 300);
+      setTimeout(() => !this.closed && this.open(), this.o.retryMs?.(++this.closes) ?? 300);
     };
   }
 

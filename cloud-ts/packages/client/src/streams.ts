@@ -29,6 +29,8 @@ export type StreamClientOpts = {
   query?: string;
   /** Redial after a drop (default true). */
   reconnect?: boolean;
+  /** How long it waits before it redials, by the closes since the socket last said anything (default 300 ms). */
+  retryMs?: (closes: number) => number;
 };
 
 type ChanHandlers = {
@@ -46,6 +48,7 @@ export class StreamClient {
   private openCbs = new Set<() => void>();
   private readyWaiters: (() => void)[] = [];
   private seq = 0;
+  private closes = 0;
   connected = false;
   closed = false;
 
@@ -68,6 +71,7 @@ export class StreamClient {
       for (const cb of [...this.openCbs]) cb();
     };
     ws.onmessage = (e) => {
+      this.closes = 0;
       if (typeof e.data !== "string") {
         const b = binParse(new Uint8Array(e.data as ArrayBuffer));
         const f = b && streamParse(b.payload);
@@ -107,7 +111,7 @@ export class StreamClient {
           h.close({ error: "disconnected" });
         }
       }
-      if (!this.closed && this.o.reconnect !== false) setTimeout(() => !this.closed && this.dial(), 300);
+      if (!this.closed && this.o.reconnect !== false) setTimeout(() => !this.closed && this.dial(), this.o.retryMs?.(++this.closes) ?? 300);
     };
     ws.onerror = () => {};
   }

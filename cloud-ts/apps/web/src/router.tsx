@@ -39,8 +39,13 @@ export function match(pattern: string, pathname: string): Record<string, string>
     }
     const v = b[i];
     if (v === undefined) return null;
-    if (p.startsWith(":")) params[p.slice(1)] = decodeURIComponent(v);
-    else if (p !== v) return null;
+    if (p.startsWith(":")) {
+      try {
+        params[p.slice(1)] = decodeURIComponent(v);
+      } catch {
+        return null; // an address somebody typed or cut
+      }
+    } else if (p !== v) return null;
   }
   return a.length === b.length ? params : null;
 }

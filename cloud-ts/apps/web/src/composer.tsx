@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PromptPart, SlashCommand } from "@cloud-ts/protocol";
+import { sessionKv } from "./scope.ts";
 
 // The message box, shared by the new-thread page and the chat view. Enter sends (while the
 // agent works, the server queues it behind the turn), Shift+Enter makes a new line,
@@ -35,9 +36,9 @@ export async function readAttachment(f: File): Promise<PromptPart | string> {
 function draft(key: string | undefined, set?: string): string {
   if (!key) return "";
   try {
-    if (set === undefined) return sessionStorage.getItem(`cloud-ts.draft.${key}`) ?? "";
-    if (set) sessionStorage.setItem(`cloud-ts.draft.${key}`, set);
-    else sessionStorage.removeItem(`cloud-ts.draft.${key}`);
+    if (set === undefined) return sessionKv.getItem(`cloud-ts.draft.${key}`) ?? "";
+    if (set) sessionKv.setItem(`cloud-ts.draft.${key}`, set);
+    else sessionKv.removeItem(`cloud-ts.draft.${key}`);
   } catch {}
   return "";
 }
@@ -62,6 +63,8 @@ export function Composer(p: {
   commands?: SlashCommand[];
   /** False when the harness takes no images; they are refused here with a sentence. */
   images?: boolean;
+  /** False where only text can be sent. */
+  attach?: boolean;
   onSend: (text: string, how: "send" | "steer", content: PromptPart[]) => void;
   onStop?: () => void;
   children?: ReactNode;
@@ -95,6 +98,7 @@ export function Composer(p: {
   }
 
   async function add(list: ArrayLike<File>) {
+    if (p.attach === false) return setNote("Only text can be sent here.");
     setNote("");
     for (const f of Array.from(list)) {
       const a = await readAttachment(f);
@@ -198,9 +202,11 @@ export function Composer(p: {
       />
       <div className="composer-bar">
         <div className="composer-opts">
-          <button type="button" className="btn ghost sm" title="Attach images or files" onClick={() => picker.current?.click()}>
-            Attach
-          </button>
+          {p.attach !== false && (
+            <button type="button" className="btn ghost sm" title="Attach images or files" onClick={() => picker.current?.click()}>
+              Attach
+            </button>
+          )}
           <input
             ref={picker}
             type="file"

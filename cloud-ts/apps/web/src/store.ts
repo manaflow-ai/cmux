@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { CreateThreadRequest, Ext, FromControl, MachineInfo, PromptPart, QueuedPrompt, SlashCommand, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, revive, type Transcript } from "./transcript.ts";
+import { type KV } from "./scope.ts";
 
 // The app's live state: one socket for the thread list, the machine list and the open thread's
 // stream (terminals have their own socket: terminal.tsx). Lists and each thread's transcript have separate subscribers, so a
@@ -47,8 +48,6 @@ export type Transport = {
   createThread(req: CreateThreadRequest): Promise<ThreadInfo>;
   lists(): Promise<{ threads: ThreadInfo[]; machines: MachineInfo[] } | { unauthorized: true } | null>;
 };
-
-type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const LISTS_KEY = "cloud-ts.lists";
 const INDEX_KEY = "cloud-ts.t.index";
@@ -458,7 +457,8 @@ export class Store {
       },
       (e: Error) => {
         const t = this.transcript(id);
-        t.items.push({ k: "error", key: "create-error", message: e.message || "The thread could not be created" });
+        const code = (e as { refusal?: { code?: string } }).refusal?.code;
+        t.items.push({ k: "error", key: "create-error", message: e.message || "The thread could not be created", ...(code ? { code } : {}) });
         this.setThread({ ...thread, status: "error" });
         this.touch(id);
       },
@@ -522,13 +522,15 @@ export function store(): Store {
 
 export function useLists(): Lists {
   const s = store();
-  return useSyncExternalStore(s.subscribeLists, () => s.lists);
+  const lists = () => s.lists;
+  return useSyncExternalStore(s.subscribeLists, lists, lists);
 }
 
 export function useThreadView(id: string): ThreadView {
   const s = store();
   return useSyncExternalStore(
     (l) => s.subscribeThread(id, l),
+    () => s.view(id),
     () => s.view(id),
   );
 }

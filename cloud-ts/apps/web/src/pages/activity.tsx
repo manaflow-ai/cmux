@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { type ActivityItem, type ActivityKind, activity as api } from "../api/features.ts";
 import { invalidate, useResource } from "../api/http.ts";
+import { say } from "../mode.ts";
 import { Link } from "../router.tsx";
 import { store } from "../store.ts";
 import { Empty, Loaded, Page } from "../ui.tsx";
@@ -47,12 +48,12 @@ export default function ActivityPage() {
 
   const cursor = next === undefined ? first.data?.nextBefore : next;
   return (
-    <Page title="Activity" description="What your team's agents did: threads started, turns finished, approvals asked for, errors.">
+    <Page title="Activity" description={say("What your team's agents did: threads started, turns finished, approvals asked for, errors.", "What your agents did: chats started, turns finished, approvals asked for, errors.")}>
       <Loaded r={first} what="Activity">
         {(d) => {
           const seen = new Set(d.items.map((i) => i.id));
           const items = [...d.items, ...older.filter((i) => !seen.has(i.id))];
-          if (!items.length) return <Empty title="Nothing yet">Activity appears here as threads run.</Empty>;
+          if (!items.length) return <Empty title="Nothing yet">{say("Activity appears here as threads run.", "Activity appears here as chats run.")}</Empty>;
           return (
             <>
               {groupByDay(items).map((g) => (

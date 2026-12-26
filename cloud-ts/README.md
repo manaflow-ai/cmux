@@ -174,3 +174,7 @@ the machine id, token and control URL: it warms its harnesses, waits for that fi
 `CLOUD_TS_INSTANCE_PROBE` (a command printing the host's instance id) keeps a clone from dialing as its source,
 and `CLOUD_TS_PID_FILE` lets the host signal `SIGUSR1` to close the link before a pause. Real machines:
 `server/control/src/drivers/` (driver, conformance suite), `server/image/` (image build), `server/bench/`.
+
+## Hosted web build
+
+`bun apps/web/scripts/build-hosted.ts [--out DIR]` writes a static directory (default `out/web-hosted`): `index.html` and hashed files under `assets/`. The host serves the page and the `/v1` API from one origin, signs people in at `/auth/sign-in` and keeps the credential in an HttpOnly cookie. The page never holds a token. The build fails if the page would break its content security policy (`CSP` in the script). The local app does not change.

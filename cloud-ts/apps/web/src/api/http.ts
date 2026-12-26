@@ -1,48 +1,54 @@
 import { useEffect, useReducer } from "react";
+import { TEAM_HEADER } from "@cloud-ts/protocol/ext/auth";
+import { HOSTED } from "../mode.ts";
+import { scopeTeam } from "../scope.ts";
+import { setToken, token } from "./credential.ts";
 
 // The web app's HTTP access. Every area (accounts, GitHub, usage, …) has a small typed module
 // beside this one. A route that is not on the server yet answers 404; that becomes
 // `unavailable`, which pages show as a plain "not available on this server" state, so the app
 // works against any mix of merged workstreams.
 
-const TOKEN_KEY = "cloud-ts.token";
+export { setToken, token };
 
-/** The API token: `?token=` once (then kept in this browser), else what was saved before. */
-export function token(): string | null {
-  try {
-    const q = new URLSearchParams(location.search).get("token");
-    if (q) {
-      localStorage.setItem(TOKEN_KEY, q);
-      return q;
-    }
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setToken(t: string | null) {
-  try {
-    if (t) localStorage.setItem(TOKEN_KEY, t);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {}
-}
-
-export type Result<T> = { ok: true; data: T } | { ok: false; status: number; error: string; unavailable: boolean; unauthorized: boolean };
+export type Result<T> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      unavailable: boolean;
+      unauthorized: boolean;
+      /** The refusal's code, when the server named one (refusal.ts). */
+      code?: string;
+    };
 
 let onUnauthorized: (() => void) | null = null;
-export function setUnauthorizedHandler(f: () => void) {
+export function setUnauthorizedHandler(f: (() => void) | null) {
   onUnauthorized = f;
 }
 
-export async function request<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {
-  const headers: Record<string, string> = {};
+/** Who asks: the team for the hosted app, whose cookie says the rest; the saved credential for the local one. */
+function askHeaders(): Record<string, string> {
+  if (HOSTED) {
+    const team = scopeTeam();
+    return team ? { [TEAM_HEADER]: team } : {};
+  }
   const t = token();
-  if (t) headers.authorization = `Bearer ${t}`;
-  if (body !== undefined) headers["content-type"] = "application/json";
+  return t ? { authorization: `Bearer ${t}` } : {};
+}
+
+/** `fetch` for this app's own API. */
+export async function apiFetch(path: string, init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {}): Promise<Response> {
+  const r = await fetch(path, { ...init, headers: { ...init.headers, ...askHeaders() } });
+  if (r.status === 401) onUnauthorized?.();
+  return r;
+}
+
+export async function request<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {
   let r: Response;
   try {
-    r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    r = await apiFetch(path, body === undefined ? { method } : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   } catch (e) {
     return { ok: false, status: 0, error: (e as Error).message || "The server did not answer", unavailable: false, unauthorized: false };
   }
@@ -54,11 +60,11 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     j = undefined;
   }
   if (r.ok && j !== undefined) return { ok: true, data: j as T };
-  const error = (j as { error?: string } | undefined)?.error ?? (text.slice(0, 200) || r.statusText);
-  if (r.status === 401) onUnauthorized?.();
+  const said = j as { error?: string; code?: unknown } | undefined;
+  const error = said?.error ?? (text.slice(0, 200) || r.statusText);
   // A missing route answers plain "not found"; a missing record answers JSON from its feature.
   const unavailable = r.status === 501 || r.status === 405 || (r.status === 404 && (j === undefined || error.startsWith("unknown action")));
-  return { ok: false, status: r.status, error, unavailable, unauthorized: r.status === 401 };
+  return { ok: false, status: r.status, error, unavailable, unauthorized: r.status === 401, ...(typeof said?.code === "string" ? { code: said.code } : {}) };
 }
 
 export const get = <T>(path: string) => request<T>("GET", path);
@@ -98,7 +104,7 @@ export function invalidate(prefix: string) {
   }
 }
 
-export type Resource<T> = { data?: T; error?: string; unavailable: boolean; loading: boolean; reload: () => void };
+export type Resource<T> = { data?: T; error?: string; code?: string; unavailable: boolean; loading: boolean; reload: () => void };
 
 /**
  * Page data by key. A revisit paints the last answer at once and refreshes behind it. The
@@ -124,6 +130,7 @@ export function useResource<T>(key: string | null, loader: () => Promise<Result<
   return {
     data: r?.ok ? r.data : undefined,
     error: r && !r.ok && !r.unavailable ? r.error : undefined,
+    code: r && !r.ok ? r.code : undefined,
     unavailable: !!r && !r.ok && r.unavailable,
     loading: !r,
     reload: () => key && void load(key, loader),

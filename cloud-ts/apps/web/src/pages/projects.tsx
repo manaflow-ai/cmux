@@ -2,6 +2,7 @@ import { useState } from "react";
 import { projects as api } from "../api/features.ts";
 import { invalidate, useResource } from "../api/http.ts";
 import { parseRepo } from "../catalog.ts";
+import { say } from "../mode.ts";
 import { Link, navigate } from "../router.tsx";
 import { useLists } from "../store.ts";
 import { ago, Empty, ErrorNote, Loaded, Page, Section, useAction } from "../ui.tsx";
@@ -46,11 +47,11 @@ export default function ProjectsPage({ params }: { params: Record<string, string
         description={repo || "No repository"}
         actions={
           <Link className="btn primary" to={`/?project=${p.id}${repo ? `&repo=${encodeURIComponent(repo)}` : ""}`}>
-            New thread
+            {say("New thread", "New chat")}
           </Link>
         }
       >
-        <Section title="Threads">{threads.length ? <ThreadTable threads={threads} machines={lists.machines} /> : <Empty title="No threads in this project yet" />}</Section>
+        <Section title={say("Threads", "Chats")}>{threads.length ? <ThreadTable threads={threads} machines={lists.machines} /> : <Empty title={say("No threads in this project yet", "No chats in this project yet")} />}</Section>
         <Section title="Project settings">
           <form
             className="toolbar"
@@ -78,7 +79,7 @@ export default function ProjectsPage({ params }: { params: Record<string, string
                     }
                   }}
                 >
-                  Delete project (threads stay)
+                  {say("Delete project (threads stay)", "Delete project (chats stay)")}
                 </button>
                 <button type="button" className="btn ghost" onClick={() => setConfirm(false)}>
                   Keep
@@ -97,7 +98,7 @@ export default function ProjectsPage({ params }: { params: Record<string, string
   }
 
   return (
-    <Page title="Projects" description="Threads grouped by repository. A thread started in a repository joins its project by itself.">
+    <Page title="Projects" description={say("Threads grouped by repository. A thread started in a repository joins its project by itself.", "Chats grouped by repository. A chat started in a repository joins its project by itself.")}>
       <form
         className="toolbar"
         onSubmit={async (e) => {
@@ -135,14 +136,14 @@ export default function ProjectsPage({ params }: { params: Record<string, string
                   </span>
                   {p.workingCount > 0 && <span className="tag busy">{p.workingCount} working</span>}
                   <span className="muted small cell-agent">
-                    {p.threadCount} thread{p.threadCount === 1 ? "" : "s"}
+                    {p.threadCount} {say("thread", "chat")}{p.threadCount === 1 ? "" : "s"}
                   </span>
                   <span className="muted small cell-time">{ago(p.lastActiveAt)}</span>
                 </Link>
               ))}
             </div>
           ) : (
-            <Empty title="No projects yet">Add a repository above, or start a thread in one.</Empty>
+            <Empty title="No projects yet">{say("Add a repository above, or start a thread in one.", "Add a repository above, or start a chat in one.")}</Empty>
           )
         }
       </Loaded>

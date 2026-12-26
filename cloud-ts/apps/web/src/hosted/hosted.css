@@ -1,0 +1,135 @@
+/* The hosted app, close to cmux on the Mac: its default colors, 28 px rows, rounded controls, the
+ * system font. It comes after app.css and changes that, so the shared pages follow. */
+:root {
+  color-scheme: dark;
+  --bg: #272822;
+  --ink: #fdfff1;
+  --fg: color-mix(in srgb, var(--ink) 88%, var(--bg));
+  --muted: color-mix(in srgb, var(--ink) 55%, var(--bg));
+  --line: color-mix(in srgb, var(--ink) 13%, var(--bg));
+  --surface: color-mix(in srgb, var(--ink) 8%, var(--bg));
+  --lift-2: color-mix(in srgb, var(--ink) 14%, var(--bg));
+  --blue: #1a8bff;
+  --ok: #20c45f;
+  --warn: #f5ba14;
+  --bad: #ff6b61;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --mono: Menlo, ui-monospace, SFMono-Regular, Consolas, monospace;
+  --view-height: 100dvh;
+  --view-top: 0px;
+  font: 13px/1.45 var(--sans);
+  -webkit-text-size-adjust: 100%;
+}
+* { -webkit-tap-highlight-color: transparent; }
+html, body, #root { overflow: hidden; overscroll-behavior: none; }
+body { position: fixed; inset: 0; }
+button { touch-action: manipulation; }
+.icon { display: block; flex: none; }
+.btn { border-radius: 8px; border-color: transparent; background: var(--surface); }
+.btn:hover { background: var(--lift-2); }
+.input, .seg, .table, .panel, .empty, .note, .tool, .plan, .ask, .start, .gh-card, .stats, .md-code, .msg.user, .queued { border-radius: 10px; }
+.input { background: var(--surface); border-color: transparent; }
+.tag { border-radius: 6px; border-color: transparent; background: var(--surface); }
+.tag.select { background: var(--surface); height: 22px; }
+.table, .tool, .panel, .md-code, .seg { overflow: hidden; }
+.msg.user { border: 0; border-radius: 16px; background: var(--lift-2); }
+.composer { border: 0; border-radius: 16px; background: var(--surface); overflow: hidden; }
+.chat-head, .page-head { border-bottom-color: transparent; }
+.chat-title h1 { font-size: 13px; }
+.dock-note { padding: 0 4px 6px; }
+.note.refusal { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; background: var(--surface); border-color: var(--line); }
+.composer-bar > .row-gap { margin-left: auto; }
+.boot { height: 100%; }
+.hosted-card { position: absolute; inset: 0; padding: 16px; }
+
+/* shell */
+.shell.hosted { position: absolute; top: var(--view-top); left: 0; right: 0; height: var(--view-height); grid-template-columns: 207px minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); border-right: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
+.side-bar { height: 40px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+.side-bar .team { flex: 1; min-width: 0; height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; font-weight: 500; text-overflow: ellipsis; }
+.side-bar .team:hover { background: var(--surface); }
+.side-find { width: auto; margin: 0 6px 6px; }
+.hosted .tool:is(button) { width: 28px; height: 28px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--fg); }
+.hosted .tool:is(button):hover { background: var(--surface); }
+.rows { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 5px calc(16px + env(safe-area-inset-bottom)); }
+.rows .row { height: 28px; margin-bottom: 2px; padding: 0 6px; display: flex; align-items: center; gap: 8px; border-radius: 8px; text-decoration: none; }
+.rows .row .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rows .row:active, .rows .row[aria-current="page"] { background: var(--surface); }
+@media (hover: hover) { .rows .row:hover { background: var(--surface); } }
+.side-label { display: flex; justify-content: space-between; gap: 8px; padding: 10px 6px 4px; font-size: 12px; color: var(--muted); }
+.side-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; }
+.main-note { padding: 0 16px; }
+.link-state { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: 90%; padding: 8px 16px; border-radius: 12px; background: var(--lift-2); z-index: 5; }
+.chat-dock { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+
+/* terminals and files */
+.hosted .io-terms { border-top: 0; }
+.hosted .io-tabs { height: 36px; flex: none; padding: 0 6px; border-bottom: 0; overflow-x: auto; scrollbar-width: none; }
+.hosted .io-tabs > button, .hosted .io-tab { height: 28px; display: inline-flex; align-items: center; flex: none; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; }
+.hosted .io-tab.sel { background: var(--lift-2); }
+.hosted .io-tab button { background: none; min-width: 24px; height: 24px; }
+.hosted .io-bar button { border: 0; border-radius: 7px; background: var(--surface); min-height: 26px; }
+.terminal { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.terminal-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.terminal-canvas, .touch-layer { position: absolute; inset: 4px 2px 2px 6px; }
+.touch-layer { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.terminal-field { position: absolute; left: 0; bottom: 0; width: 1px; height: 20px; padding: 0; border: 0; opacity: 0; resize: none; font-size: 16px; }
+.copy-pill { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); height: 36px; padding: 0 18px; border: 0; border-radius: 18px; background: var(--fg); color: var(--bg); font-weight: 600; }
+.terminal-notice { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 92%; display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 10px; background: var(--lift-2); }
+.terminal-notice button { border: 0; background: none; color: var(--blue); white-space: nowrap; }
+.key-bar { height: 42px; flex: none; display: flex; align-items: center; gap: 5px; padding: 0 6px; overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
+.key-bar button { min-width: 36px; height: 32px; flex: none; padding: 0 9px; border: 0; border-radius: 7px; background: var(--surface); }
+.key-bar button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.chevron-down { display: grid; place-items: center; transform: rotate(90deg); }
+
+@media (min-width: 761px) {
+  .hosted .menu-btn.tool { display: none; }
+}
+/* A narrow screen shows one thing: the list, the chat, or its terminal or files. */
+@media (max-width: 760px) {
+  .shell.hosted { grid-template-columns: minmax(0, 1fr); }
+  .hosted .sidebar { position: absolute; inset: 0; z-index: 4; border: 0; display: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  .hosted.menu-open .sidebar { display: flex; }
+  .hosted .menu-btn { display: grid; top: 4px; left: 6px; z-index: 3; }
+  .main-note { padding: 48px 12px 0; }
+  .page-inner, .new-thread-inner { padding: 14px 12px 24px; }
+  .new-thread-inner { padding-top: 56px; }
+  .chat-meta { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .chat-meta > * { flex: none; }
+  .chat-meta > .btn { order: -1; }
+  .chat-dock { padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .chat:has(> .chat-panel) > :is(.chat-scroll, .chat-dock) { display: none; }
+  .chat-panel { flex: 1; min-height: 0; max-height: none; border-top: 0; }
+  .chat-panel .io-terms { height: 100%; }
+  .page .io-terms { height: 60vh; }
+  .props { grid-template-columns: 100px 1fr; }
+  .hosted .io-file { grid-template-columns: minmax(0, 1fr) auto; }
+  .hosted .io-file .meta { display: none; }
+}
+/* A thumb needs more room than a pointer, and iOS zooms into a field with smaller text. */
+@media (pointer: coarse) {
+  .side-bar { height: 48px; }
+  .side-bar .team, .hosted .tool:is(button) { height: 40px; }
+  .hosted .tool:is(button) { width: 40px; }
+  .rows .row { height: 38px; font-size: 15px; }
+  .btn { min-height: 38px; }
+  .btn.sm { min-height: 32px; font-size: 13px; }
+  .tag.select { height: 30px; font-size: 13px; }
+  .pick select, .pick input { min-height: 32px; font-size: 16px; }
+  .input, .composer textarea, .side-bar .team { font-size: 16px; }
+  .hosted .io-tabs { height: 44px; }
+  .hosted .io-tabs > button, .hosted .io-tab { height: 36px; }
+  .hosted .io-file { min-height: 38px; }
+  .hosted .io-file .acts { visibility: visible; }
+}
+
+/* sharing */
+.side-owner { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share { width: min(460px, calc(100vw - 24px)); max-height: calc(var(--view-height) - 48px); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--fg); }
+.share::backdrop { background: rgb(0 0 0 / 45%); }
+.share-body, .share [role="alertdialog"] { display: flex; flex-direction: column; gap: 12px; }
+.share-body { padding: 14px 16px 16px; }
+.share h2 { font-size: 14px; font-weight: 600; }
+.share-row { display: flex; align-items: center; gap: 8px; }
+.share-row .input { width: auto; min-width: 0; }
+@media (max-width: 480px) { .share-row { flex-wrap: wrap; } }
