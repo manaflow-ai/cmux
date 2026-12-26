@@ -26,6 +26,15 @@ import CmuxNextCompat
         claimedGestures.insert(event).inserted
     }
 
+    /// Asks `confirm` (Touch ID or the login password) once: a second ask while one is up, no confirm, or
+    /// a cancel answers no. A protected setting's other way in when no click of the person's backs it.
+    public func confirmOnce(_ confirm: (@MainActor () async -> Bool)?) async -> Bool {
+        guard !confirming, let confirm else { return false }
+        confirming = true
+        defer { confirming = false }
+        return await confirm() && !Task.isCancelled
+    }
+
     public final class WritePermit: Sendable {
         private let state = Mutex<(valid: Bool, claimed: Bool)>((true, false))
 

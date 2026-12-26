@@ -162,14 +162,14 @@ final class SettingsPageProvider: PageProvider {
         case "cmux.settings.set":
             guard let value = params["value"] else { throw PageError.invalidParams("value is required") }
             let descriptor = try descriptor(params)
-            try requirePerson(context, for: descriptor)
+            try await requirePerson(context, for: descriptor)
             return try await mutation(params) { try await self.write(descriptor, value == .null ? nil : value, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
         case "cmux.settings.reset":
             let descriptor = try descriptor(params)
-            try requirePerson(context, for: descriptor)
+            try await requirePerson(context, for: descriptor)
             return try await mutation(params) { try await self.write(descriptor, nil, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
         case "cmux.settings.reset_all":
-            try requirePerson(context) // Reset All rewrites computerUse.* too
+            try await requirePerson(context) // Reset All rewrites the security settings too
             return try await mutation(params) {
                 let before = self.settings.snapshot.root
                 do {
@@ -283,6 +283,7 @@ final class SettingsPageProvider: PageProvider {
             // native cmux picker, so the write is theirs even for a user-only key.
             let descriptor = try descriptor(params)
             guard descriptor.kind == .folderList else { throw PageError.invalidParams("\(descriptor.id) is not a folder list") }
+            try await requirePerson(context, for: descriptor)
             if descriptor.path == ChatSettings.rootsPath, Self.writer(context) != .user {
                 throw PageError.userOnly(SettingUserOnly(key: descriptor.id, writer: Self.writer(context)))
             }
@@ -320,7 +321,7 @@ final class SettingsPageProvider: PageProvider {
             // ([{key, value}]) previews more keys with it as one preview (the whole-app theme preview).
             let edits = try ([params] + (params["also"]?.arrayValue ?? [])).map { edit -> (SettingDescriptor, JSONValue?) in
                 let descriptor = try descriptor(edit)
-                try requirePerson(context, for: descriptor)
+                if descriptor.isProtected { try context.requirePerson(on: PageDescriptor.settings.id, backs: personBacksGesture, refusal: Self.personOnly) } // no Touch ID for a preview
                 if let source = settings.managedSource(for: descriptor) {
                     throw PageError(code: "cmux.settings.managed", message: "\(descriptor.id) is managed", details: source.pageInfo)
                 }
@@ -481,21 +482,17 @@ final class SettingsPageProvider: PageProvider {
         return value
     }
 
-    /// SECURITY (agent_settable): a call from the bundled cmux.settings page (the router admits
-    /// only its trusted frame) is the user's: any interaction with the page, a click, a key or an
-    /// accessibility press (which reaches the page with no AppKit event, so `context.userGesture`
-    /// cannot be required without locking out assistive technology). Posted GUI input cannot be
-    /// told apart from a person's on macOS, so user-only keys are protected on the automation
-    /// paths instead: the CLI, agents, scripts and the control socket's `settings.set` write as
-    /// their origin and are refused. Any other page writes as a page.
+    /// SECURITY (agent_settable): a call from the bundled cmux.settings page (the router admits only its
+    /// trusted frame) is the user's: a click, a key or an accessibility press. A security setting needs more
+    /// first (``requirePerson(_:for:)``). Any other page writes as a page.
     static func writer(_ context: PageCallContext) -> SettingWriter {
         context.page == PageDescriptor.settings.id ? .user : .caller("page")
     }
 
-    /// The person's own click or key here backs `context`: for any row, or for a person-only `descriptor` (``ComputerUseSettings/isPersonOnly(_:)``).
-    func requirePerson(_ context: PageCallContext, for descriptor: SettingDescriptor? = nil) throws {
-        guard descriptor.map({ ComputerUseSettings.isPersonOnly($0.path) }) ?? true else { return }
-        try context.requirePerson(on: PageDescriptor.settings.id, backs: personBacksGesture, refusal: Self.personOnly)
+    /// SECURITY: a security setting (`descriptor` nil: Reset All) needs the person here (``PageCallContext/requirePerson(for:on:backs:refusal:gate:confirm:)``).
+    func requirePerson(_ context: PageCallContext, for descriptor: SettingDescriptor? = nil) async throws {
+        try await context.requirePerson(for: descriptor, on: PageDescriptor.settings.id, backs: personBacksGesture, refusal: Self.personOnly,
+                                        gate: wideningGate, confirm: ownerConfirm.map { owner in { await owner.authenticate(reason: $0) } })
     }
 
     static var personOnly: PageError { PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage) } // an agent's person-only op

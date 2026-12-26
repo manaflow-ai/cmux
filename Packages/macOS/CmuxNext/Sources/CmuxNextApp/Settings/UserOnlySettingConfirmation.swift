@@ -15,9 +15,16 @@ enum UserOnlySettingConfirmation {
                 title: ConfirmationStrings.userOnlySettingTitle(key), body: Self.body(key: key, value: value),
                 button: ConfirmationStrings.userOnlySettingButton)
             // SECURITY: a security setting's confirm counts only from the person's own input (``SettingsSchema/needsPersonHere(_:)``).
-            let personOnly = SettingsSchema.needsPersonHere(CmuxConfigFile.keyPath(from: key))
-            return await ask(prompt, services: services) && (!personOnly || services.personInput.backsNow)
+            let confirmed = await ask(prompt, services: services), personOnly = SettingsSchema.needsPersonHere(CmuxConfigFile.keyPath(from: key))
+            return confirmed && personOnly ? await personHere(SettingsSchema.protectedChangeReason([key]), services) : confirmed
         }
+        settings.personHere = { [weak services] reason in if let services { await personHere(reason, services) } else { false } }
+    }
+
+    /// SECURITY: the person's own click or key makes this choice, else Touch ID or the login password (assistive technology).
+    private static func personHere(_ reason: String, _ services: AppServices) async -> Bool {
+        if services.personInput.backsChoice(NSApp.currentEvent) { return true }
+        return await services.wideningGate.confirmOnce { await LocalDeviceOwnerAuthenticator().authenticate(reason: reason) }
     }
 
     /// Shows `prompt` on the active window and returns whether the person
@@ -48,13 +55,9 @@ enum UserOnlySettingConfirmation {
     /// to). Turning hang reports on also shows the card's privacy summary, because the approval
     /// records this Mac's consent (``HangReportsController/recordUserWrite(defaults:path:value:)``).
     static func body(key: String, value: JSONValue?) -> String {
-        let shown = value ?? Self.defaultValue(key)
+        let shown = value ?? SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: key))?.defaultValue ?? .null
         let text = ConfirmationStrings.userOnlySettingBody(key, shown.compactText)
         guard CmuxConfigFile.keyPath(from: key) == HangReportsSetting.configPath, shown == .bool(true) else { return text }
         return text + "\n\n" + HangReportsStrings.privacySummary
-    }
-
-    static func defaultValue(_ key: String) -> JSONValue {
-        SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: key))?.defaultValue ?? .null
     }
 }

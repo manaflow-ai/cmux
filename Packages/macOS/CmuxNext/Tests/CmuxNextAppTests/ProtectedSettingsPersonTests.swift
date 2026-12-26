@@ -126,4 +126,50 @@ import Testing
         #expect(join.storedValue(in: h.settings.snapshot.root) == nil, "the menu turned \(join.id) on with no click")
         #expect(badges.storedValue(in: h.settings.snapshot.root) == .bool(true))
     }
+
+    /// Each control that can change any setting asks for the person before a security setting, and for no other.
+    @Test func theGenericControlsAskForThePerson() async throws {
+        let h = try await make()
+        defer { try? FileManager.default.removeItem(at: h.directory) }
+        let join = try #require(SettingsSchema.descriptor(for: ["labs", "machineJoin"]))
+        let badges = try #require(SettingsSchema.descriptor(for: CmuxConfigSnapshot.agentBadgesPath))
+        var asked: [String] = []
+        var answer = false
+        h.settings.personHere = { asked.append($0); return answer }
+        await #expect(throws: SettingUserOnly.self) { try await h.settings.commitPreview(join, .bool(true)) }
+        await #expect(throws: SettingUserOnly.self) { try await h.settings.flip(join) }
+        #expect(!h.settings.isOn(join))
+        answer = true
+        try await h.settings.commitPreview(join, .bool(true))
+        #expect(h.settings.isOn(join))
+        answer = false
+        let groups = SettingsSchema.quickToggleGroups(developerTools: true)
+        await #expect(throws: SettingUserOnly.self) { try await h.settings.turnAllOff(in: groups) }
+        #expect(h.settings.isOn(join))
+        #expect(asked.count == 4)
+        #expect(asked.allSatisfy { $0.contains(join.title) }, "\(asked)")
+        try await h.settings.flip(badges)
+        #expect(h.settings.isOn(badges))
+        #expect(asked.count == 4)
+    }
+
+    /// A menu's choice counts by the event AppKit dispatches with it: menu tracking hides it from the monitor.
+    @Test func aMenuChoiceCountsByItsOwnEvent() throws {
+        let now = ProcessInfo.processInfo.systemUptime
+        func event(_ type: NSEvent.EventType, _ time: TimeInterval) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: time, windowNumber: 0,
+                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        }
+        let person = PersonInputLedger(check: { _ in true }), poster = PersonInputLedger(check: { _ in false })
+        #expect(try person.backsChoice(event(.leftMouseUp, now)))
+        #expect(!person.backsChoice(nil))
+        #expect(try !person.backsChoice(event(.leftMouseUp, now - 5)), "an old click")
+        #expect(try !person.backsChoice(event(.mouseMoved, now)), "a move is no choice")
+        #expect(try !poster.backsChoice(event(.leftMouseUp, now)))
+        var byPerson = false
+        let mixed = PersonInputLedger(check: { _ in byPerson })
+        mixed.record(try event(.leftMouseUp, now))
+        byPerson = true
+        #expect(try !mixed.backsChoice(event(.leftMouseUp, now - 0.2)), "someone else's click came after it")
+    }
 }

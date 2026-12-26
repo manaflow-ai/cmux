@@ -195,7 +195,7 @@ enum SettingsHandlers {
             do {
                 let root = try await settings.file.document()
                 if let descriptor {
-                    try await settings.setSetting(descriptor, to: .bool(explicit ?? descriptor.toggledValue(in: root) ?? true), by: writer)
+                    try await settings.setSettingHere(descriptor, to: .bool(explicit ?? descriptor.toggledValue(in: root) ?? true), by: writer)
                 } else {
                     try await settings.set(.bool(explicit ?? !(root.value(at: path)?.boolValue ?? false)), at: path)
                 }

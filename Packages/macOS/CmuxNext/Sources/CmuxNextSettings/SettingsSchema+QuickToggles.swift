@@ -36,7 +36,7 @@ extension SettingsController {
     /// Flips the switch `descriptor` for the person's click, through the one guarded write
     /// (`setSetting`: the managed guard and the schema check).
     public func flip(_ descriptor: SettingDescriptor) async throws {
-        try await setSetting(descriptor, to: .bool(!isOn(descriptor)), by: .user)
+        try await setSettingHere(descriptor, to: .bool(!isOn(descriptor)), by: .user)
     }
 
     /// The switches of `groups` that Turn All Off changes: on, not managed, and off by default.
@@ -48,8 +48,10 @@ extension SettingsController {
     /// the person's value (Leo, 2026-11-15, c-dc594b45e0: "I want people to not accidentally soft lock
     /// themselves and like have good recovery options"). A switch that ships on is left alone.
     public func turnAllOff(in groups: [QuickToggleGroup]) async throws {
+        let targets = turnOffTargets(in: groups)
+        try await requirePersonHere(targets, by: .user)
         var firstFailure: (any Error)?
-        for descriptor in turnOffTargets(in: groups) {
+        for descriptor in targets {
             do { try await setSetting(descriptor, to: .bool(false), by: .user) }
             catch { if firstFailure == nil { firstFailure = error } }
         }

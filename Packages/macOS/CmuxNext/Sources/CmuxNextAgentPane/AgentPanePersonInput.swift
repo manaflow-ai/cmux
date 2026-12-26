@@ -181,6 +181,18 @@ public struct PersonInputCheck: Sendable {
     /// ``backs(_:)`` now: the person's own input is the app's latest, within the last second.
     public var backsNow: Bool { backs(ProcessInfo.processInfo.systemUptime) }
 
+    /// ``backsNow`` for a control that may be a menu: menu tracking hides its events from the monitor, so
+    /// `event`, the one AppKit dispatches with the choice, counts too, by the same check, within the same
+    /// second, and only with no input of anyone else's after it. An Accessibility press comes with no event
+    /// of its own.
+    public func backsChoice(_ event: NSEvent?) -> Bool {
+        if backsNow { return true }
+        guard let event, Self.types.contains(NSEvent.EventTypeMask(type: event.type)), check(event) else { return false }
+        if let last, !last.person, last.uptime >= event.timestamp { return false }
+        let age = ProcessInfo.processInfo.systemUptime - event.timestamp
+        return age >= -0.001 && age <= 1
+    }
+
     public func backs(_ uptime: TimeInterval) -> Bool {
         guard let last, last.person else { return false }
         return last.uptime <= uptime + 0.001 && uptime - last.uptime <= 1

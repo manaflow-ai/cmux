@@ -47,6 +47,9 @@ public final class SettingsController {
     /// The app's native confirmation for a socket write of a user-only key (`cmux settings set
     /// --confirm`): it shows a sheet that names the key and value and needs a real click or key.
     @ObservationIgnored public var userOnlyConfirmation: (@MainActor (String, JSONValue?) async -> Bool)?
+    /// Whether the person at this Mac makes this choice now: their own click or key, else Touch ID or the
+    /// login password, asked with this text. nil refuses (``requirePersonHere(_:by:)``).
+    @ObservationIgnored public var personHere: (@MainActor (String) async -> Bool)?
     /// The Ghostty config files' own `background-blur` (C encoding), before cmux.json's: an
     /// opacity write with Material unset names the material it gives, and an opacity reset drops
     /// only that material (`WindowBackgroundSetting.linkedEdits`). Nil reads as no blur.
