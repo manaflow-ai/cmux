@@ -46,6 +46,7 @@ const CALLER_SESSION_ENV: &[(&str, &str)] = &[
     ("ACPMUX_SESSION_NAME", SENTINEL),
     ("ACPMUX_SESSION_TOKEN", SENTINEL),
     ("ACPMUX_HOST_NONCE", SENTINEL),
+    ("ACPMUX_SESSION_AGENT_NONCE", SENTINEL),
     ("CMUX_AGENT_SESSION", SENTINEL),
     // A terminal Claude's answer to cmux's tools (the `claude` shim): an owner it started must not
     // give every terminal it hosts that answer over the live setting.

@@ -48,6 +48,8 @@ pub(crate) use command::{
 };
 pub use fence::Fence;
 use fence::Writer;
+#[cfg(unix)]
+pub(crate) use process_end::end_scope;
 pub(crate) use process_end::spawn_error;
 #[cfg(unix)]
 use process_end::{KillGroupOnDrop, end_still_running, under_unreaped};
@@ -638,6 +640,14 @@ pub struct ChildAgent {
     /// That `codex app-server` started with the PreToolUse hook that holds each of its tools until
     /// the repository sync is done (`codex_repo_gate.rs`), read from the argv it started with.
     pub(crate) codex_repo_gated: bool,
+    /// What the programs of an agent that runs directly under this daemon are found by once they
+    /// left it (`AGENT_MARK`); none for a hosted one, whose host has its own.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    mark: Option<String>,
+    /// The scope it runs in (`cmux_process::chat_scope`, Linux), read at its first line: by then
+    /// `systemd-run` is the agent. Unset for a hosted one, whose host reads its own.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    scope: std::sync::OnceLock<Option<String>>,
     hosted: Option<Hosted>,
     /// Its cmux MCP server lists every tool (`agent_tools::lists_all_tools`,
     /// decided at its session/new or load), for a fork through it.
@@ -700,6 +710,8 @@ struct Spawned {
     scratch: Option<tempfile::TempDir>,
     child: Option<Child>,
     pid: Option<u32>,
+    /// `ChildAgent::mark`.
+    mark: Option<String>,
     /// The exit event of `child`, opened while it is unreaped.
     exit: Option<leader_exit::LeaderExit>,
     stdin: Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
@@ -767,6 +779,8 @@ impl Spawned {
         crate::cpu_class::start_at_normal(&mut cmd);
         // Never the daemon's OOM protection (`oom_rank.rs`).
         crate::oom_rank::agent_at_exec(&mut cmd);
+        let mark = uuid::Uuid::new_v4().simple().to_string();
+        cmd.env(crate::starter_session_marks::AGENT_MARK, &mark);
         let mut child = cmd.spawn().map_err(|e| spawn_error(&format!("spawn agent {name}"), e))?;
         // Not at a background class another process set on this daemon (`cpu_class.rs`, item 1):
         // the child is held and not reaped, so its pid is its own.
@@ -822,6 +836,7 @@ impl Spawned {
             scratch,
             child: Some(child),
             pid,
+            mark: Some(mark),
             exit,
             stdin: Box::new(stdin),
             stdout: Box::new(stdout),
@@ -849,6 +864,7 @@ impl Spawned {
             scratch: None,
             child: None,
             pid: None,
+            mark: None,
             exit: None,
             stdin: pipes.stdin,
             stdout: pipes.stdout,
@@ -972,6 +988,7 @@ impl ChildAgent {
             scratch,
             child,
             pid,
+            mark,
             exit,
             stdin,
             stdout,
@@ -1015,6 +1032,8 @@ impl ChildAgent {
             pid,
             translator: translator.clone(),
             codex_repo_gated: repo_gated && codex.is_some(),
+            mark,
+            scope: std::sync::OnceLock::new(),
             codex,
             hosted: None,
             all_tools: std::sync::atomic::AtomicBool::new(false),
@@ -1216,6 +1235,9 @@ impl ChildAgent {
                         }
                         _ => break,
                     };
+                    let _ = agent_for_exit
+                        .scope
+                        .get_or_init(|| agent_for_exit.pid.and_then(cmux_process::chat_scope::of));
                     if line.trim().is_empty() {
                         continue;
                     }
@@ -1402,6 +1424,9 @@ impl ChildAgent {
                 }
                 let (agent, pid) = (agent_for_exit.generation, agent_for_exit.pid);
                 let _ = inbound.send(Inbound::Exited { agent, pid, code, host_seq: None }).await;
+                // It ended, by itself or not: so does what it put in the background.
+                #[cfg(unix)]
+                agent_for_exit.end_left().await;
             });
         }
         Ok(agent)
@@ -1508,7 +1533,10 @@ impl ChildAgent {
             let _ = c.start_kill();
         }
         #[cfg(unix)]
-        end_still_running(under).await;
+        {
+            end_still_running(under).await;
+            self.end_left().await;
+        }
     }
 
     /// Reconnect to the same host after the reader stopped, keeping every
