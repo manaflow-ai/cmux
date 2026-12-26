@@ -2938,19 +2938,14 @@ jobs:
         timeout-minutes: 8
         run: scripts/ci/cmux-tui-test-target.sh restore
 
-      # Leo: "if it's slow, it's not good enough. improve the speed." rust-cache ran first on every run and
-      # never counted: it downloaded 1.26 GB, its tar failed on .cargo-home ("Cannot utime: Operation not
-      # permitted", "No cache found"), the bucket restore above set its third-party output aside, and its post
-      # step failed to save ("Unable to reserve cache"): 57-73 s plus 26-33 s of each run (jobs 151058468069,
-      # 151059867526, 151061744997, 2026-12-13). It is now the fallback for a bucket miss only. A partial bucket
-      # save (third-party crates only, no source manifest) counts as a hit too: rust-cache holds only third-party
-      # crates, so after that restore it found nothing ("No cache found") and still cost 66 s plus 93 s (job
-      # 151104840387, 2026-12-13).
+      # rust-cache first wasted a 1.26 GB download (Cannot utime / No cache found), then failed to save
+      # (Unable to reserve cache): 57-73 s + 26-33 s (jobs 151058468069, 151059867526, 151061744997, Dec 13).
+      # Even a partial R2 save already holds third-party crates: fallback wasted 66 s + 93 s (151104840387).
+      # The stable daemon gate uses --profile fast-test; only that profile's fingerprints count as a hit.
       - name: Whether the bucket's target landed
         id: r2-target
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         run: |
-          # The daemon gate in the stable CI overlay builds with --profile fast-test.
           if compgen -G "cmux-tui/target/fast-test/.fingerprint/*" >/dev/null; then
             echo "hit=true" >>"$GITHUB_OUTPUT"
             echo "cmux-tui/target/fast-test holds a cargo build: the rust-cache fallback is skipped"
