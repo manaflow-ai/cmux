@@ -112,10 +112,10 @@ test("collapsing an expanded thread in stream layout does not fire a redundant o
   const firstRow = host.querySelector<HTMLButtonElement>(".forum-thread-row")!;
   act(() => firstRow.click());
   expect(opened).toHaveLength(1);
-  expect(host.querySelector(".forum-reader")).not.toBeNull();
+  expect(host.querySelector(".forum-thread-inline")).not.toBeNull();
 
   // Clicking the already-open row collapses it without re-fetching.
   act(() => firstRow.click());
   expect(opened).toHaveLength(1);
-  expect(host.querySelector(".forum-reader")).toBeNull();
+  expect(host.querySelector(".forum-thread-inline")).toBeNull();
 });

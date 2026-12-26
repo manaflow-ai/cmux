@@ -42,6 +42,8 @@ test("switching target pull requests resets ReviewBox draft text instead of carr
     HTMLElement: dom.window.HTMLElement,
     Element: dom.window.Element,
     Event: dom.window.Event,
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+    cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   for (const key of Object.keys(globals)) saved.set(key, scope[key]);

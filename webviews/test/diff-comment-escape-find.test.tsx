@@ -150,13 +150,15 @@ test("rapid back-to-back goToNext and goToPrevious calls in useDiffFind step thr
       name: "a.ts",
       prevName: "a.ts",
       type: "change",
+      additionLines: ["needle 1\n", "needle 2\n", "needle 3\n"],
+      deletionLines: [],
       hunks: [
         {
           additionStart: 1,
-          additionCount: 3,
+          additionLineIndex: 0,
           deletionStart: 1,
-          deletionCount: 0,
-          hunkContent: [{ type: "change", deletions: [], additions: ["needle 1", "needle 2", "needle 3"] }],
+          deletionLineIndex: 0,
+          hunkContent: [{ type: "change", deletions: 0, additions: 3 }],
         },
       ],
     },
