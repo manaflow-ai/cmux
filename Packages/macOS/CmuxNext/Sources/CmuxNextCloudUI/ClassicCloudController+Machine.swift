@@ -189,7 +189,7 @@ extension ClassicCloudController {
             surface = try await connection.newTab(in: pane.handle).surface
         } else if workspace != nil, let empty = targets.first {
             // The workspace the person chose holds nothing: its first terminal opens in it, not in another workspace.
-            guard let first = try await host.fillWorkspace(empty, session.machineID) else { throw Self.gone }
+            guard let key = empty.key, let first = try await host.fillWorkspace(key, session.machineID) else { throw Self.gone }
             surface = first
         } else {
             _ = try await open(session.machineID, create: true)
