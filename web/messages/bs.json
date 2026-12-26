@@ -5687,6 +5687,7 @@
   },
   "ios": {
     "ctaAppStore": "Preuzmi na App Storeu",
+    "macRequirement": "Na Macu je potreban cmux 2.0.0 ili noviji. Ako je za Mac još uvijek dostupna verzija 0.x, pričekajte verziju 2.0.0 prije uparivanja uređaja.",
     "chiefAlt": "Razgovor s Chiefom o projektima na Macu",
     "workspacesAlt": "Lista radnih prostora s Maca u aplikaciji cmux na iPhoneu",
     "galleryTitle": "Pogledajte cmux za iPhone",

@@ -5692,6 +5692,7 @@
   },
   "ios": {
     "ctaAppStore": "ดาวน์โหลดบน App Store",
+    "macRequirement": "ต้องใช้ cmux 2.0.0 หรือใหม่กว่าบน Mac หากหน้าดาวน์โหลดสำหรับ Mac ยังแสดงเวอร์ชัน 0.x ให้รอเวอร์ชัน 2.0.0 ก่อนจับคู่",
     "chiefAlt": "การสนทนากับ Chief เกี่ยวกับโปรเจกต์บน Mac",
     "workspacesAlt": "รายการพื้นที่ทำงานของ Mac ใน cmux บน iPhone",
     "galleryTitle": "สำรวจ cmux สำหรับ iPhone",

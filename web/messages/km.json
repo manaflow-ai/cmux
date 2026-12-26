@@ -5685,6 +5685,7 @@
   },
   "ios": {
     "ctaAppStore": "ទាញយកនៅលើ App Store",
+    "macRequirement": "Mac របស់អ្នកត្រូវប្រើ cmux កំណែ 2.0.0 ឬថ្មីជាងនេះ។ បើទំព័រទាញយកសម្រាប់ Mac នៅតែបង្ហាញកំណែ 0.x សូមរង់ចាំកំណែ 2.0.0 មុនពេលផ្គូផ្គងឧបករណ៍។",
     "chiefAlt": "ការជជែកជាមួយ Chief អំពីគម្រោងនៅលើ Mac",
     "workspacesAlt": "បញ្ជីកន្លែងធ្វើការរបស់ Mac ក្នុង cmux នៅលើ iPhone",
     "galleryTitle": "ស្វែងយល់ពី cmux សម្រាប់ iPhone",

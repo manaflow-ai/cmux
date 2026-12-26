@@ -5689,6 +5689,7 @@
   },
   "ios": {
     "ctaAppStore": "Télécharger dans l’App Store",
+    "macRequirement": "Votre Mac doit disposer de cmux 2.0.0 ou d’une version ultérieure. Si la version proposée pour Mac est encore en 0.x, attendez la sortie de la version 2.0.0 avant de jumeler vos appareils.",
     "chiefAlt": "Discussion avec Chief sur les projets du Mac",
     "workspacesAlt": "Liste des espaces de travail du Mac dans cmux sur iPhone",
     "galleryTitle": "Aperçu de cmux pour iPhone",
