@@ -110,6 +110,10 @@ nonisolated enum AgentHarnessStrings {
         String(format: text("handlers.agent.harness.stillUpdating", "%@ is still updating. Wait for that update to finish, then try again."), cli)
     }
 
+    static func notOnCloud(_ machine: String) -> String {
+        String(format: text("handlers.agent.harness.updateNotOnCloud", "cmux can't update agents on %@ yet. A machine you create later can have newer versions."), machine)
+    }
+
     static func doctorFailed(_ id: String, step: String, detail: String) -> String {
         String(format: text("handlers.agent.harness.doctorFailed", "%@ failed its check at %@: %@"), id, step, detail)
     }
