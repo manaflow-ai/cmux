@@ -8,7 +8,6 @@ import { DOTENV_LINE_BREAK, parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useScrollEdges } from "../../../ui/scrollEdges";
-import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -201,7 +200,10 @@ export function EnvQuickSection({
       }
     };
     measure();
-    return observeElementResize(el, measure);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [disabled, listing.state, environment?.id]);
 
   // Sync editable rows when the target environment or active directory switches.

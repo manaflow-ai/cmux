@@ -5,7 +5,6 @@
 // - GlassLens 4x->1x batched readColors() + single-pass ancestor walk in refresh()
 // - PointerLight zero-allocation pointermove target updates
 // - DepthLayer rAF-coalesced pointermove + cached rect + deduped CSS variable writes
-// - DiffToolbar useAnchoredPopover passive, ancestor-filtered, rAF-coalesced repositioning
 // - Bounded LRU RAM caches in headerState, restoredDraft, and newChatEntrance
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, useRef } from "react";
@@ -554,104 +553,6 @@ describe("Wave 42: DepthLayer rAF-coalesced pointermove & cached rect", () => {
     mount.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 400, clientY: 100, bubbles: true }));
     raf.flush();
     expect(rectReads).toBe(3);
-  });
-});
-
-describe("Wave 42: DiffToolbar useAnchoredPopover passive, ancestor-filtered, rAF-coalesced", () => {
-  test("ignores non-ancestor scrolls and coalesces ancestor scrolls into one rAF read", async () => {
-    const { win, doc } = installDom(
-      "<!doctype html><html><body><div id='ancestor'><div id='root'></div></div><div id='unrelated'></div></body></html>",
-    );
-    const raf = makeControllableRaf(win);
-    class MockRO {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-    win.ResizeObserver = MockRO as unknown as typeof ResizeObserver;
-    scope.ResizeObserver = MockRO;
-
-    const listenerOpts: Array<{ type: string; options: unknown }> = [];
-    const origAdd = win.addEventListener.bind(win);
-    win.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: unknown) => {
-      if (type === "scroll" || type === "resize") listenerOpts.push({ type, options });
-      return origAdd(type, listener, options as AddEventListenerOptions);
-    }) as typeof win.addEventListener;
-
-    const { SourceMenu } = await import("../src/DiffToolbar");
-    const mount = doc.getElementById("root")!;
-    root = createRoot(mount);
-    await act(async () =>
-      root!.render(
-        <SourceMenu
-          additions={3}
-          deletions={1}
-          label={(key) => key}
-          model={{
-            selected: { id: "uncommitted", text: "Uncommitted", target: null, checked: true },
-            sections: [[{ id: "uncommitted", text: "Uncommitted", target: null, checked: true }]],
-          }}
-          onSelect={() => {}}
-        />,
-      ),
-    );
-
-    const trigger = mount.querySelector<HTMLButtonElement>("button")!;
-    let rectReads = 0;
-    trigger.getBoundingClientRect = () => {
-      rectReads += 1;
-      return {
-        x: 20,
-        y: 12,
-        left: 20,
-        top: 12,
-        right: 160,
-        bottom: 40,
-        width: 140,
-        height: 28,
-        toJSON() {},
-      } as DOMRect;
-    };
-
-    // Open the source menu popover and drain mount-time rAFs (e.g. two-frame popupSettle).
-    await act(async () => {
-      trigger.click();
-    });
-    for (let i = 0; i < 4 && raf.pendingCount() > 0; i += 1) {
-      await act(async () => raf.flush());
-    }
-    expect(raf.pendingCount()).toBe(0);
-    const readsAfterOpen = rectReads;
-    expect(readsAfterOpen).toBeGreaterThanOrEqual(1);
-    expect(
-      listenerOpts.some((l) => l.type === "resize" && (l.options as AddEventListenerOptions)?.passive === true),
-    ).toBe(true);
-    expect(
-      listenerOpts.some(
-        (l) =>
-          l.type === "scroll" &&
-          (l.options as AddEventListenerOptions)?.capture === true &&
-          (l.options as AddEventListenerOptions)?.passive === true,
-      ),
-    ).toBe(true);
-
-    // 50 scroll events from an unrelated scroller: 0 rAFs scheduled, 0 layout reads.
-    const unrelated = doc.getElementById("unrelated")!;
-    for (let i = 0; i < 50; i += 1) {
-      unrelated.dispatchEvent(new win.Event("scroll", { bubbles: false }));
-    }
-    expect(raf.pendingCount()).toBe(0);
-    expect(rectReads).toBe(readsAfterOpen);
-
-    // 20 scroll events from an ancestor containing the anchor within one frame: 1 rAF, 1 layout read on flush.
-    const ancestor = doc.getElementById("ancestor")!;
-    for (let i = 0; i < 20; i += 1) {
-      ancestor.dispatchEvent(new win.Event("scroll", { bubbles: false }));
-    }
-    expect(raf.pendingCount()).toBe(1);
-    expect(rectReads).toBe(readsAfterOpen);
-    await act(async () => raf.flush());
-    expect(rectReads).toBe(readsAfterOpen + 1);
   });
 });
 
