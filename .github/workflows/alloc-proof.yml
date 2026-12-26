@@ -1,0 +1,24 @@
+name: allocator proof (measurement, not for merge)
+on:
+  push:
+    branches: ["lane/allocator-jump-measure"]
+permissions:
+  contents: read
+concurrency:
+  group: allocator-jump
+  cancel-in-progress: true
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [seed-1, seed-2, seed-0]
+    name: alloc ${{ matrix.mode }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - run: bash scripts/measure/alloc_run.sh ${{ matrix.mode }}
