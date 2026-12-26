@@ -3,9 +3,7 @@
 //! and what follows a request that ran (`after`).
 
 use super::hint::MODE_REFUSED;
-use super::{
-    POLICY_REFUSED, asking_modes, control_of, is_cloud_mobile, mode_asks, refused, vm_boundary,
-};
+use super::{POLICY_REFUSED, asking_modes, control_of, is_cloud_mobile, mode_asks, vm_boundary};
 use crate::no_panic::JsonExt;
 use crate::rpc::{RpcError, method};
 use serde_json::Value;
