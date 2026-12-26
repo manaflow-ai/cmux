@@ -100,3 +100,45 @@ async fn a_confirmed_switch_stops_a_prompt_that_is_starting() {
     drop(starting);
     hub.shutdown_all().await;
 }
+
+/// Clearing a chat override (`routeId: None`) on an isolated account home when a different isolated
+/// account is the family default refuses with `route.account_home_mismatch` and carries that
+/// family default in `data.targetRouteId` so callers fork onto it rather than the built-in login.
+#[tokio::test]
+async fn clearing_override_to_isolated_family_default_reports_target_route_id() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, _) = fixture(root.path());
+    let (dir, state) = routes::places(&*hub.config.read().await);
+    let home_a = root.path().join("home-a");
+    let home_b = root.path().join("home-b");
+    std::fs::create_dir_all(&home_a).unwrap();
+    std::fs::create_dir_all(&home_b).unwrap();
+    let mut file_a = routes::RouteFile::default();
+    file_a.kind = routes::RouteKind::DirectSubscription;
+    file_a.families = vec!["codex".into()];
+    file_a.home = Some(home_a.display().to_string());
+    let mut file_b = file_a.clone();
+    file_b.home = Some(home_b.display().to_string());
+    routes::add(dir.as_deref(), "personal", &file_a, false).unwrap();
+    routes::add(dir.as_deref(), "work", &file_b, false).unwrap();
+    routes::set_binding(&state, "family:codex", Some("work")).unwrap();
+
+    let session = hub
+        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
+        .await
+        .unwrap();
+    {
+        let mut meta = session.meta.lock().unwrap();
+        meta.chat_store = Some(home_a.display().to_string());
+    }
+    routes::set_binding(&state, &format!("chat:{}", session.id), Some("personal")).unwrap();
+
+    let err = hub
+        .set_chat_route_stopping_work(&session, None)
+        .await
+        .expect_err("different isolated homes must refuse in-place switch");
+    let data = err.data.expect("mismatch error carries structured data");
+    assert_eq!(data["reason"], "route.account_home_mismatch");
+    assert_eq!(data["targetRouteId"], "work");
+    hub.shutdown_all().await;
+}

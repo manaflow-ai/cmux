@@ -55,7 +55,11 @@ struct AccountSwitchAlert: ViewModifier {
     private func openFork() {
         guard let id = store.takeAccountFork() else { return }
         guard let openSession else {
-            store.clientError = AccountSwitchCopy.continued
+            store.clientError = String(
+                localized: "mobile.agentChat.accountSwitch.continued",
+                defaultValue: "This chat continues in a copy on the new account. Open it from Chats.",
+                bundle: .module
+            )
             return
         }
         Task { await openSession(id, store.summary.harness, store.summary.name) }

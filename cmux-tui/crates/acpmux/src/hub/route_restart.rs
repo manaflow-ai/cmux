@@ -81,3 +81,39 @@ impl Hub {
         true
     }
 }
+
+/// Resolves the inherited route when a chat clears its explicit chat override (`routeId: null`):
+/// workspace binding, else family binding, else global binding.
+pub(in crate::hub) fn inherited_route_id(
+    state: &std::path::Path,
+    meta: &crate::store::SessionMeta,
+    family: &str,
+) -> Option<String> {
+    let bindings = crate::routes::bindings(state);
+    let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str);
+    workspace
+        .and_then(|w| bindings.workspaces.get(w))
+        .or_else(|| bindings.families.get(family))
+        .or(bindings.global.as_ref())
+        .cloned()
+}
+
+/// Converts a route check error, attaching `data.targetRouteId` when the error is
+/// `AccountHomeMismatch` so callers that fall back to `acp.session.fork` know the exact resolved
+/// target route (including when clearing a chat override inherits a workspace/family/global
+/// default rather than the built-in CLI login).
+pub(in crate::hub) fn home_mismatch_route_error(
+    e: &crate::routes::RouteError,
+    target_route_id: Option<&str>,
+) -> RpcError {
+    let mut err = super::route_error(e);
+    if matches!(e, crate::routes::RouteError::AccountHomeMismatch(_))
+        && let Some(obj) = err.data.as_mut().and_then(Value::as_object_mut)
+    {
+        obj.insert(
+            "targetRouteId".into(),
+            target_route_id.map_or(Value::Null, |id| Value::String(id.to_owned())),
+        );
+    }
+    err
+}

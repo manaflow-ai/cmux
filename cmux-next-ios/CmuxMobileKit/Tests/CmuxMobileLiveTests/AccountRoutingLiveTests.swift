@@ -67,9 +67,23 @@ import Testing
         func pickOnMac(_ id: String) { lock.withLock { active = id } }
         let local: Bool
         let forks: Bool
-        init(local: Bool = true, forks: Bool = true) {
+        let familyDefault: String?
+        let defaultMismatch: Bool
+        let defaultMismatchTarget: String?
+        init(
+            local: Bool = true,
+            forks: Bool = true,
+            initialActive: String? = nil,
+            familyDefault: String? = nil,
+            defaultMismatch: Bool = false,
+            defaultMismatchTarget: String? = nil
+        ) {
             self.local = local
             self.forks = forks
+            self.active = initialActive
+            self.familyDefault = familyDefault
+            self.defaultMismatch = defaultMismatch
+            self.defaultMismatchTarget = defaultMismatchTarget
         }
 
         func respond(_ data: Data) -> [Data] {
@@ -91,8 +105,9 @@ import Testing
                 case "_acpmux/route/list":
                     calls.append("list \(session)")
                     let binding = active.map { #"{"routeId":"\#($0)","scope":"chat"}"# } ?? "null"
+                    let bindingsJSON = familyDefault.map { #"{"families":{"claude":"\#($0)"}}"# } ?? "{}"
                     return [reply(#"""
-                    {"family":"claude","active":\#(binding),"routes":[
+                    {"family":"claude","active":\#(binding),"bindings":\#(bindingsJSON),"routes":[
                       {"id":"work","name":"Work","serves":true,"enabled":true,"signedIn":true},
                       {"id":"refused","serves":true,"enabled":true,"signedIn":true},
                       {"id":"apart","serves":true,"enabled":true,"signedIn":true},
@@ -107,7 +122,11 @@ import Testing
                         return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32602,"message":"Route refused"}}"#.utf8)]
                     }
                     if route == "apart" {
-                        return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32602,"message":"Separate account homes","data":{"reason":"route.account_home_mismatch"}}}"#.utf8)]
+                        return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32602,"message":"Separate account homes","data":{"reason":"route.account_home_mismatch","targetRouteId":"apart"}}}"#.utf8)]
+                    }
+                    if route == nil && defaultMismatch {
+                        let targetField = defaultMismatchTarget.map { #","targetRouteId":"\#($0)""# } ?? ""
+                        return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32602,"message":"Separate account homes","data":{"reason":"route.account_home_mismatch"\#(targetField)}}}"#.utf8)]
                     }
                     active = route
                     let routeJSON = route.map { "\"\($0)\"" } ?? "null"
@@ -249,5 +268,33 @@ import Testing
         try await waitUntil("ordinary send") { mac.log.contains("prompt s1 default") }
         #expect(store.accounts.isEmpty)
         #expect(!mac.log.contains("list s1"))
+    }
+
+    @Test func macDefaultForksOntoResolvedInheritedAccountFromDaemon() async throws {
+        let mac = Mac(initialActive: "apart", familyDefault: "work", defaultMismatch: true, defaultMismatchTarget: "work")
+        let (hub, store) = try await open(mac)
+        defer { withExtendedLifetime(hub) {} }
+        try await waitUntil("account choices") { !store.accounts.isEmpty }
+        store.send(prompt: "Start.")
+        try await waitUntil("first message") { store.hasTurns && mac.log.contains("prompt s1 apart") }
+        store.setAccount(nil)
+        store.confirmAccountSwitch()
+        try await waitUntil("forked onto work") { store.accountFork != nil }
+        #expect(store.takeAccountFork() == "s2")
+        #expect(mac.log.contains("fork s1 work live"))
+    }
+
+    @Test func macDefaultForksOntoFamilyDefaultWhenOlderDaemonOmitsTargetRouteId() async throws {
+        let mac = Mac(initialActive: "apart", familyDefault: "work", defaultMismatch: true, defaultMismatchTarget: nil)
+        let (hub, store) = try await open(mac)
+        defer { withExtendedLifetime(hub) {} }
+        try await waitUntil("account choices") { !store.accounts.isEmpty }
+        store.send(prompt: "Start.")
+        try await waitUntil("first message") { store.hasTurns && mac.log.contains("prompt s1 apart") }
+        store.setAccount(nil)
+        store.confirmAccountSwitch()
+        try await waitUntil("forked onto family default") { store.accountFork != nil }
+        #expect(store.takeAccountFork() == "s2")
+        #expect(mac.log.contains("fork s1 work live"))
     }
 }

@@ -30,17 +30,31 @@ extension AcpmuxSessionSource {
         // Only Codex provides an explicit built-in route in routes::find. Clearing
         // an override on any other provider can inherit a workspace, family or global route.
         if family == "codex", let login, case .bool(let signedIn)? = login["signedIn"] {
-            choices.append(.init(id: "codex-login", name: String(localized: "Codex login"),
+            choices.append(.init(id: "codex-login", name: String(localized: "mobile.live.account.codexLogin", defaultValue: "Codex login", bundle: .module),
                                  email: login["email"]?.stringValue, enabled: login["enabled"] == .bool(true),
                                  signedIn: signedIn, active: active == "codex-login" || active == nil))
         }
         if overridden || (active == nil && family != "codex" && !choices.isEmpty) {
-            choices.append(.init(id: nil, name: String(localized: "Mac default"),
+            choices.append(.init(id: nil, name: String(localized: "mobile.live.account.macDefault", defaultValue: "Mac default", bundle: .module),
                                  email: active == nil ? login?["email"]?.stringValue : nil,
                                  active: !overridden))
         }
         // A lone active account offers no action. A lone alternate can still replace
         // a removed or otherwise unlisted route.
         return choices.count == 1 && choices[0].active ? [] : choices
+    }
+
+    /// Fallback inherited default route from `_acpmux/route/list` (`family` binding, else `global`),
+    /// used when clearing a chat override ("Mac default") against an older daemon that does not
+    /// return `error.data.targetRouteId` on `route.account_home_mismatch`.
+    static func parseInheritedDefault(_ reply: JSONValue) -> String? {
+        guard let family = reply["family"]?.stringValue, !family.isEmpty,
+              let bindings = reply["bindings"] else { return nil }
+        let candidate = bindings["families"]?[family]?.stringValue ?? bindings["global"]?.stringValue
+        guard let candidate, !candidate.isEmpty,
+              !["codex-login", "claude-login", "antigravity-login"].contains(candidate) else {
+            return nil
+        }
+        return candidate
     }
 }

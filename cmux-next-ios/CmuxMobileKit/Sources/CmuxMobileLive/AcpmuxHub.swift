@@ -1379,7 +1379,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             await previous?.value
             _ = await pending?.value
             guard let self, !Task.isCancelled, hub.isReady, hub.canListAccounts else {
-                return .refused(String(localized: "The account could not be changed while the Mac was unavailable."))
+                return .refused(String(localized: "mobile.live.accountSwitch.macUnavailable", defaultValue: "The account could not be changed while the Mac was unavailable.", bundle: .module))
             }
             return await self.switchAccount(id, stopWork: stopWork, hub: hub)
         }
@@ -1406,7 +1406,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         var heldPromptReason: String? {
             switch self {
             case .switched: nil
-            case .forked: AccountSwitchCopy.continued
+            case .forked: String(localized: "mobile.live.accountSwitch.continued", defaultValue: "This chat continues in a copy on the new account. Open it from Chats.", bundle: .module)
             case .refused(let reason): reason
             }
         }
@@ -1421,18 +1421,27 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             if stopWork { params["stopWork"] = .bool(true) }
             let reply = try await hub.request("_acpmux/chat/route.set", .object(params))
             guard reply["routeId"] == route else {
-                return .refused(String(localized: "The Mac did not confirm the account change."))
+                return .refused(String(localized: "mobile.live.accountSwitch.unconfirmed", defaultValue: "The Mac did not confirm the account change.", bundle: .module))
             }
             return .switched
         } catch let error as AcpmuxConnection.RPCError where error.reason == "route.account_home_mismatch" {
             // The accounts keep their sessions in separate folders: the chat goes on in a fork, as
-            // on the Mac's pane. Its own turn would keep running behind the fork, so it stops once
-            // the fork exists: a refused fork stops nothing.
+            // on the Mac's pane. When clearing a chat override ("Mac default"), fork onto the
+            // resolved workspace/family/global default rather than always sending `null` (which
+            // forks onto the built-in CLI login). Its own turn stops only once the fork exists.
+            let forkRoute: JSONValue
+            if let id {
+                forkRoute = .string(id)
+            } else if error.hasTargetRouteID {
+                forkRoute = error.targetRouteID.map(JSONValue.string) ?? .null
+            } else {
+                forkRoute = inheritedDefaultRouteID.map(JSONValue.string) ?? .null
+            }
             do {
-                let reply = try await hub.request("acp.session.fork", .object(["sessionId": session, "live": .bool(true), "routeId": route]),
+                let reply = try await hub.request("acp.session.fork", .object(["sessionId": session, "live": .bool(true), "routeId": forkRoute]),
                                                   timeout: .seconds(60))
                 guard let fork = reply["sessionId"]?.stringValue, !fork.isEmpty else {
-                    return .refused(String(localized: "The Mac did not confirm the account change."))
+                    return .refused(String(localized: "mobile.live.accountSwitch.unconfirmed", defaultValue: "The Mac did not confirm the account change.", bundle: .module))
                 }
                 if stopWork { try? await hub.notify("session/cancel", .object(["sessionId": session])) }
                 return .forked(fork)
@@ -2605,6 +2614,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     func linkDown() {
         accountRefreshTask?.cancel()
+        inheritedDefaultRouteID = nil
         if !accountChoices.isEmpty { emit(.accountsAvailable([])) }
         // An attach still waiting on the old connection ends without touching this chat.
         generation += 1
@@ -3117,6 +3127,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         accountRefreshTask = Task { [weak self] in
             let reply = try? await hub.request("_acpmux/route/list", .object(["sessionId": .string(session)]))
             guard !Task.isCancelled, let self else { return }
+            self.inheritedDefaultRouteID = reply.flatMap(Self.parseInheritedDefault)
             let choices = reply.map(Self.parseAccounts) ?? []
             if self.accountChoices != choices { self.emitLocal(.accountsAvailable(choices)) }
         }
@@ -3361,6 +3372,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// The session's models (from attach), for the menu after a pick.
     private var knownModels: [ACPModelInfo] = []
     private var accountChoices: [AgentAccountChoice] = []
+    private var inheritedDefaultRouteID: String?
     private var accountRefreshTask: Task<Void, Never>?
     /// Route picks are ordered. A prompt waits for the latest pick so it cannot start on the
     /// previous account while the Mac is still restarting the chat.

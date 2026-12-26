@@ -142,7 +142,7 @@ struct ChatPickerMenu: View, Equatable {
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(model.loading)
-        .accessibilityLabel(model.loading || model.hasModel ? "Model" : (model.modes.isEmpty && !model.accounts.isEmpty ? "Account" : "Mode"))
+        .accessibilityLabel(model.loading || model.hasModel ? "Model" : (model.modes.isEmpty && !model.accounts.isEmpty ? String(localized: "mobile.agentChat.account.label", defaultValue: "Account", bundle: .module) : "Mode"))
         .accessibilityValue(model.loading ? Text("Loading")
             : Text([model.currentModelName ?? model.currentModelID, model.currentAccountName, model.currentModeName]
                 .compactMap { $0 }.joined(separator: ", ")))
@@ -160,8 +160,11 @@ struct ChatPickerMenu: View, Equatable {
                     set: { if $0 { store.setAccount(account.id) } }
                 )) {
                     Text(verbatim: account.available ? account.name : account.displayName)
-                    if !account.enabled { Text("Turned off") }
-                    else if !account.signedIn { Text("Signed out") }
+                    if !account.enabled {
+                        Text(String(localized: "mobile.agentChat.account.turnedOff", defaultValue: "Turned off", bundle: .module))
+                    } else if !account.signedIn {
+                        Text(String(localized: "mobile.agentChat.account.signedOut", defaultValue: "Signed out", bundle: .module))
+                    }
                     else if let email = account.email, account.displayName != account.name {
                         Text(verbatim: email)
                     }
@@ -169,7 +172,7 @@ struct ChatPickerMenu: View, Equatable {
                 .disabled(!account.available)
             }
         } label: {
-            Text("Account")
+            Text(String(localized: "mobile.agentChat.account.label", defaultValue: "Account", bundle: .module))
             // The submenu pins this header above its rows: at accessibility sizes a long address
             // would leave room for less than one account.
             if !model.largeText, let name = model.currentAccountName { Text(verbatim: name) }

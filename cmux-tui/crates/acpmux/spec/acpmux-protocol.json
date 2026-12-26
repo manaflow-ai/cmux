@@ -4536,6 +4536,7 @@
         },
         "routeId": true,
         "sessionId": true,
+        "stopWork": true,
         "when": true
       },
       "type": "object"

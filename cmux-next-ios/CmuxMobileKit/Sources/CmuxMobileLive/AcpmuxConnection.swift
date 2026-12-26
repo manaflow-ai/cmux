@@ -21,6 +21,12 @@ public actor AcpmuxConnection {
         /// `error.data.cwd`: the folder a refusal is about as acpmux resolved it (links followed),
         /// for a start refused for its folder's trust (`trust.pending`) and a refused trust answer.
         public var cwd: String? = nil
+        /// `error.data.targetRouteId`: when `route.account_home_mismatch` refuses clearing or
+        /// changing a chat route, the exact resolved target route (`nil` for built-in CLI login).
+        public var targetRouteID: String? = nil
+        /// Whether `error.data` explicitly carried `targetRouteId` (distinguishes explicit `null`
+        /// from an older daemon that did not report it).
+        public var hasTargetRouteID: Bool = false
     }
 
     public struct Notification: Sendable {
@@ -374,7 +380,9 @@ public actor AcpmuxConnection {
                     message: error["message"]?.stringValue ?? "error",
                     reason: error["data"]?["reason"]?.stringValue,
                     retryAfterMs: error["data"]?["retryAfterMs"]?.numberValue.map { Int(min(max($0, 0), 60_000)) },
-                    cwd: error["data"]?["cwd"]?.stringValue
+                    cwd: error["data"]?["cwd"]?.stringValue,
+                    targetRouteID: error["data"]?["targetRouteId"]?.stringValue,
+                    hasTargetRouteID: error["data"]?["targetRouteId"] != nil
                 ))
             } else {
                 outcome = .success(value["result"] ?? .null)
