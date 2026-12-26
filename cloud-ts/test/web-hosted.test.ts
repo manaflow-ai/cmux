@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -167,7 +167,7 @@ test("no credential code, no preview link and no route the hosted backend lacks 
 
 // ---------- who asks ----------
 
-test("the team is on every request and socket, and a credential in the address goes nowhere", async () => {
+test("the team and the account are on every request and socket, and a credential in the address goes nowhere", async () => {
   app.session.begin(ANN, "t1", () => {});
   app.streamClient();
   await app.http.get("/v1/capabilities");
@@ -177,10 +177,109 @@ test("the team is on every request and socket, and a credential in the address g
   expect(api.length).toBeGreaterThanOrEqual(4);
   for (const a of api) {
     expect(a.headers["x-cmux-team"]).toBe("t1");
+    expect(a.headers["x-cmux-web-user"]).toBe("user.a");
     expect(a.headers.authorization).toBeUndefined();
   }
-  expect(Socket.all.map((s) => s.url)).toEqual(["wss://cloud.example.test/v1/live?team=t1", "wss://cloud.example.test/v1/live?team=t1"]);
+  expect(Socket.all.map((s) => s.url)).toEqual(["wss://cloud.example.test/v1/live?team=t1&as=user.a", "wss://cloud.example.test/v1/live?team=t1&as=user.a"]);
   expect(everything()).not.toContain("sekret");
+  app.session.end();
+});
+
+test("downloads, uploads, file watches, shares and the client's bytes name the account too", async () => {
+  app.session.begin(ANN, "t1", () => {});
+  await settle();
+  asked = [];
+  await app.http.apiFetch("/v1/machines/m1/files/content?path=a&download=1");
+  await app.http.apiFetch("/v1/machines/m1/files/content?path=a&append=1", { method: "PUT", body: new Blob(["x"]) });
+  const stop = app.watchEvents("/v1/machines/m1/files/watch?path=a", () => {});
+  await app.shares.shareWith("th1", "user_c", "view");
+  await app.shares.stopSharing("th1", "user_c");
+  stop();
+  await new app.CloudClient({ baseUrl: ORIGIN, team: "t1", as: "user.a" }).raw("PUT", "/v1/x", "y");
+  expect(asked).toHaveLength(6);
+  for (const a of asked) expect(a.headers).toMatchObject({ "x-cmux-team": "t1", "x-cmux-web-user": "user.a" });
+  app.session.end();
+});
+
+test("no part of the page asks the API past the functions that name the account", () => {
+  const src = resolve(import.meta.dir, "../apps/web/src");
+  const direct = (readdirSync(src, { recursive: true }) as string[])
+    .filter((f) => /\.tsx?$/.test(f) && /\bfetch\(|new (WebSocket|EventSource|XMLHttpRequest)\b|sendBeacon/.test(readFileSync(join(src, f), "utf8").replace(/\/\/.*|\/\*[^]*?\*\//g, "")))
+    .sort();
+  // account.ts asks /auth only, wasm.ts an asset, session.ts wraps the client's, shares.ts dials with `as`;
+  // files.tsx has the local app's EventSource, and the hosted app reads that stream with watchEvents.
+  expect(direct).toEqual(["api/http.ts", "files.tsx", "hosted/account.ts", "hosted/ghostty/wasm.ts", "hosted/session.ts", "hosted/shares.ts"]);
+  expect(readFileSync(join(src, "files.tsx"), "utf8")).toMatch(/if \(HOSTED\) stop = watchEvents\(url, changed\);\s+else \{\s+const es = new EventSource/);
+});
+
+const OTHER = { error: "Another account is signed in.", code: "cloud_web.other_account" };
+const rechecks = () => asked.filter((a) => a.url === "/auth/me").length;
+
+test("another account's cookie: many refusals ask once who is signed in, start again once, and show nothing", async () => {
+  app.session.begin(ANN, "t1", () => {});
+  await settle();
+  asked = [];
+  reply = (a) => (a.url === "/auth/me" ? Response.json(BEN) : Response.json(OTHER, { status: 409 }));
+  let shown = 0;
+  const heard = () => void shown++;
+  void app.http.get("/v1/projects").then(heard, heard);
+  void app.http.post("/v1/threads/th1/prompt", { text: "x" }).then(heard, heard);
+  const stop = app.watchEvents("/v1/machines/m1/files/watch?path=a", heard);
+  app.store().createThread({ prompt: "hi" });
+  await settle();
+  await settle();
+  expect(rechecks()).toBe(1);
+  expect(went).toEqual(["/"]);
+  expect(shown).toBe(0);
+  expect(asked.filter((a) => a.url.includes("/v1/"))).toHaveLength(4);
+  expect(Socket.all.every((s) => s.readyState === 3)).toBe(true);
+  stop();
+});
+
+test("a refused dial finds the other account, for the live socket, the terminals and a shared chat", async () => {
+  for (const which of ["live", "terminals", "shared"]) {
+    Socket.all = [];
+    went = [];
+    reply = lists;
+    app.session.begin(ANN, "t1", () => {});
+    if (which === "terminals") app.streamClient();
+    const chat = which === "shared" ? new app.shares.SharedChat("shr_1", ORIGIN, () => {}, () => 0) : null;
+    await settle();
+    const dials = Socket.all.length;
+    asked = [];
+    reply = (a) => (a.url === "/auth/me" ? Response.json(BEN) : Response.json(OTHER, { status: 409 }));
+    Socket.all.at(-1)!.onclose?.({ code: 1006 });
+    await settle();
+    await settle();
+    expect([which, rechecks(), went, Socket.all.length]).toEqual([which, 1, ["/"], dials]);
+    chat?.close();
+  }
+});
+
+test("the live socket asks after each refused dial, not only after the first", async () => {
+  app.session.begin(ANN, "t1", () => {});
+  await settle();
+  reply = () => Response.json(ANN);
+  Socket.all[0]!.onclose?.({ code: 1006 });
+  await settle();
+  expect(went).toEqual([]);
+  reply = () => Response.json(BEN);
+  Socket.all[0]!.onclose?.({ code: 1006 });
+  await settle();
+  expect(went).toEqual(["/"]);
+});
+
+test("a refusal that the sign-in does not explain is an answer, not a loop; another 409 asks nothing", async () => {
+  app.session.begin(ANN, "t1", () => {});
+  await settle();
+  asked = [];
+  reply = (a) => (a.url === "/auth/me" ? Response.json(ANN) : Response.json(OTHER, { status: 409 }));
+  expect(await app.http.get("/v1/projects")).toMatchObject({ ok: false, status: 409, code: OTHER.code });
+  expect(asked.map((a) => a.url)).toEqual(["/v1/projects", "/auth/me"]);
+  reply = () => Response.json({ error: "busy", code: "machine.busy" }, { status: 409 });
+  expect(await app.http.get("/v1/projects")).toMatchObject({ ok: false, status: 409, error: "busy" });
+  expect(rechecks()).toBe(1);
+  expect(went).toEqual([]);
   app.session.end();
 });
 
@@ -380,7 +479,7 @@ const openShared = () => {
 
 test("a shared chat is read live, resumes where it was, sends only pings, and is saved nowhere", async () => {
   const { chat, ws } = openShared();
-  expect(ws().url).toBe("wss://cloud.example.test/v1/shared/threads/shr_1/live?since=0&team=t1");
+  expect(ws().url).toBe("wss://cloud.example.test/v1/shared/threads/shr_1/live?since=0&team=t1&as=user.a");
   ws().onopen?.();
   ws().say({ op: "snapshot", threadId: "shr_1", thread: shared("view"), events: [stored(1, { t: "user", text: "hello", id: "p1" }), stored(4, { t: "raw", kind: "shared_prompt", data: { promptId: "p1", user: "user_c" } })] });
   ws().say({ op: "event", threadId: "shr_1", e: stored(6, { t: "text", text: "secret words" }) });
@@ -393,6 +492,7 @@ test("a shared chat is read live, resumes where it was, sends only pings, and is
   await settle();
   expect(ws()).not.toBe(first);
   expect(ws().url).toContain("since=6");
+  expect(ws().url).toContain("as=user.a");
   expect(Socket.all.flatMap((s) => s.sent)).toEqual([]);
   expect(everything()).not.toContain("secret words");
   chat.close();

@@ -1,6 +1,6 @@
 import { CloudClient, type LiveSocket } from "@cloud-ts/client";
 import type { MachineInfo, ThreadInfo } from "@cloud-ts/protocol";
-import { get, setUnauthorizedHandler } from "../api/http.ts";
+import { checked, get, setAccountCheck, setUnauthorizedHandler } from "../api/http.ts";
 import { retryMs } from "../retry.ts";
 import { dropSaved, enterScope, localKv, scopePrefix } from "../scope.ts";
 import { setStore, stopSaving, Store } from "../store.ts";
@@ -44,15 +44,13 @@ export function begin(account: Account, team: string, out: () => void): Actions 
   enterScope({ user, team });
   running = { user, team };
   setUnauthorizedHandler(out);
+  setAccountCheck(() => recheck(out));
   const client = new CloudClient({
     baseUrl: location.origin,
     team,
+    as: user,
     retryMs,
-    fetch: (async (...a: Parameters<typeof fetch>) => {
-      const r = await fetch(...a);
-      if (r.status === 401) out();
-      return r;
-    }) as typeof fetch,
+    fetch: (async (...a: Parameters<typeof fetch>) => checked(await fetch(...a))) as typeof fetch,
   });
   const store: Store = new Store(
     {
@@ -77,9 +75,10 @@ export function begin(account: Account, team: string, out: () => void): Actions 
     (m) => store.receive(m),
     (state) => {
       setLink({ state });
-      // A dropped socket can be the end of the session, and a browser does not say so.
+      // A dropped socket or a refused dial can be the end of the session, or another account's
+      // cookie, and a browser does not say so. The dials wait longer each time, and so does this.
       if (state === "closed") {
-        if (!dropped) void recheck(out);
+        void recheck(out);
         dropped = true;
       } else if (dropped) {
         dropped = false;
@@ -111,14 +110,20 @@ export function begin(account: Account, team: string, out: () => void): Actions 
   };
 }
 
-let checking = false;
-/** Asks again who is signed in: another tab may have signed out, or in as somebody else. */
-export async function recheck(out: () => void): Promise<void> {
-  if (checking || !running) return;
-  checking = true;
+let checking: Promise<boolean> | null = null;
+/**
+ * Asks again who is signed in: another tab may have signed out, or in as somebody else. True when
+ * this page is over. Whoever asks while an answer is on its way gets that answer.
+ */
+export function recheck(out: () => void): Promise<boolean> {
+  if (!running) return Promise.resolve(true);
+  return (checking ??= ask(out).finally(() => (checking = null)));
+}
+async function ask(out: () => void): Promise<boolean> {
+  const mine = running;
   const asked = await askAccount();
-  checking = false;
-  if (!running) return;
+  if (!mine || running !== mine) return true;
   if (asked.k === "out") out();
-  else if (asked.k === "in" && (asked.account.user.id !== running.user || !asked.account.teams.some((t) => t.id === running!.team))) restart("/");
+  else if (asked.k === "in" && (asked.account.user.id !== mine.user || !asked.account.teams.some((t) => t.id === mine.team))) restart("/");
+  return running !== mine;
 }

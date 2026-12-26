@@ -1,7 +1,7 @@
 import type { StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
 import { useCapabilities } from "../api/capabilities.ts";
 import { del, get, invalidate, post, put, type Resource, type Result, useResource } from "../api/http.ts";
-import { scopeTeam } from "../scope.ts";
+import { scopeTeam, scopeUser } from "../scope.ts";
 import { addPending, applyAll, emptyTranscript, type Transcript } from "../transcript.ts";
 import { useSession } from "./state.ts";
 
@@ -102,6 +102,8 @@ export class SharedChat {
     url.searchParams.set("since", String(this.transcript.lastSeq));
     const team = scopeTeam();
     if (team) url.searchParams.set("team", team);
+    const user = scopeUser();
+    if (user) url.searchParams.set("as", user);
     const ws = new WebSocket(url);
     this.ws = ws;
     let opened = false;

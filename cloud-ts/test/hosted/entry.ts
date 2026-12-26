@@ -18,3 +18,5 @@ export { store } from "../../apps/web/src/store.ts";
 export { streamClient } from "../../apps/web/src/terminals.tsx";
 export { loadDefaults, saveDefaults } from "../../apps/web/src/catalog.ts";
 export { SlotsContext } from "../../apps/web/src/ui.tsx";
+export { watchEvents } from "../../apps/web/src/events.ts";
+export { CloudClient } from "@cloud-ts/client";

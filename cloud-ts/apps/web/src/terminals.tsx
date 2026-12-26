@@ -2,9 +2,10 @@ import { type ComponentType, useEffect, useRef, useState } from "react";
 import { TERM_NS, type TermInfo } from "@cloud-ts/protocol/ext/index";
 import { StreamClient, type TermState } from "../../../packages/client/src/streams.ts";
 import "./io.css";
+import { doubtAccount } from "./api/http.ts";
 import { HOSTED } from "./mode.ts";
 import { retryMs } from "./retry.ts";
-import { scopeTeam } from "./scope.ts";
+import { scopeTeam, scopeUser } from "./scope.ts";
 
 // What every terminal of the web app shares, whatever draws it: the page's one byte-stream
 // socket and the tabs over a machine's terminals. The emulators are terminal.tsx (xterm.js) and
@@ -22,7 +23,7 @@ export type TerminalView = {
 let shared: StreamClient | null = null;
 /** One byte-stream socket per page, shared by every terminal on it. */
 export function streamClient(): StreamClient {
-  return (shared ??= new StreamClient(HOSTED ? { baseUrl: location.origin, team: scopeTeam() ?? undefined, retryMs } : { baseUrl: location.origin, query: location.search }));
+  return (shared ??= new StreamClient(HOSTED ? { baseUrl: location.origin, team: scopeTeam() ?? undefined, as: scopeUser() ?? undefined, retryMs, onDrop: doubtAccount } : { baseUrl: location.origin, query: location.search }));
 }
 export function closeStreams(): void {
   shared?.close();

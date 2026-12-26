@@ -25,12 +25,16 @@ export type StreamClientOpts = {
   /** The team to act in and a dev build's data space, as `?team=` and `?space=` (index.ts ClientOpts). */
   team?: string;
   space?: string;
+  /** The account the page was opened for, as `?as=` (index.ts ClientOpts). */
+  as?: string;
   /** Extra query string for the socket URL (a page passes location.search). */
   query?: string;
   /** Redial after a drop (default true). */
   reconnect?: boolean;
   /** How long it waits before it redials, by the closes since the socket last said anything (default 300 ms). */
   retryMs?: (closes: number) => number;
+  /** Told each time the socket closes without `close()`, also when a dial was refused. */
+  onDrop?: () => void;
 };
 
 type ChanHandlers = {
@@ -62,6 +66,7 @@ export class StreamClient {
     if (this.o.token) u.searchParams.set("token", this.o.token);
     if (this.o.team) u.searchParams.set("team", this.o.team);
     if (this.o.space) u.searchParams.set("space", this.o.space);
+    if (this.o.as) u.searchParams.set("as", this.o.as);
     const ws = new WebSocket(u);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
@@ -111,6 +116,7 @@ export class StreamClient {
           h.close({ error: "disconnected" });
         }
       }
+      if (!this.closed) this.o.onDrop?.();
       if (!this.closed && this.o.reconnect !== false) setTimeout(() => !this.closed && this.dial(), this.o.retryMs?.(++this.closes) ?? 300);
     };
     ws.onerror = () => {};

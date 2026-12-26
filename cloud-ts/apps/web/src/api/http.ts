@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "react";
 import { TEAM_HEADER } from "@cloud-ts/protocol/ext/auth";
 import { HOSTED } from "../mode.ts";
-import { scopeTeam } from "../scope.ts";
+import { scopeTeam, scopeUser } from "../scope.ts";
 import { setToken, token } from "./credential.ts";
 
 // The web app's HTTP access. Every area (accounts, GitHub, usage, …) has a small typed module
@@ -28,11 +28,36 @@ export function setUnauthorizedHandler(f: (() => void) | null) {
   onUnauthorized = f;
 }
 
-/** Who asks: the team for the hosted app, whose cookie says the rest; the saved credential for the local one. */
+/** The host's answer when its cookie is not of the account this page was opened for. */
+const OTHER_ACCOUNT = "cloud_web.other_account";
+let askWho: (() => Promise<boolean>) | null = null;
+/** `f` asks who is signed in now. It answers true when this page is over: it starts again, or shows the sign-in. */
+export function setAccountCheck(f: (() => Promise<boolean>) | null) {
+  askWho = f;
+}
+/** A socket was refused or dropped. A browser does not say why, and another account can be the reason. */
+export const doubtAccount = (): void => void askWho?.();
+
+/**
+ * What every answer of the API goes through. A 401 ends the session. Another account's cookie makes
+ * the page ask who is signed in; when that ends the page, the answer never comes, so nothing shows
+ * it as an error and nothing asks again.
+ */
+export async function checked(r: Response): Promise<Response> {
+  if (r.status === 401) onUnauthorized?.();
+  if (HOSTED && r.status === 409 && askWho) {
+    const said = (await r.clone().json().catch(() => null)) as { code?: unknown } | null;
+    if (said?.code === OTHER_ACCOUNT && (await askWho())) return new Promise<never>(() => {});
+  }
+  return r;
+}
+
+/** Who asks: the team and the account for the hosted app, whose cookie says the rest; the saved credential for the local one. */
 function askHeaders(): Record<string, string> {
   if (HOSTED) {
     const team = scopeTeam();
-    return team ? { [TEAM_HEADER]: team } : {};
+    const user = scopeUser();
+    return { ...(team ? { [TEAM_HEADER]: team } : {}), ...(user ? { "x-cmux-web-user": user } : {}) };
   }
   const t = token();
   return t ? { authorization: `Bearer ${t}` } : {};
@@ -40,9 +65,7 @@ function askHeaders(): Record<string, string> {
 
 /** `fetch` for this app's own API. */
 export async function apiFetch(path: string, init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {}): Promise<Response> {
-  const r = await fetch(path, { ...init, headers: { ...init.headers, ...askHeaders() } });
-  if (r.status === 401) onUnauthorized?.();
-  return r;
+  return checked(await fetch(path, { ...init, headers: { ...init.headers, ...askHeaders() } }));
 }
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<Result<T>> {

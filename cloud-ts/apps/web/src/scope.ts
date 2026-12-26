@@ -23,6 +23,8 @@ export function enterScope(s: Scope | null): void {
 }
 /** The team every request and socket of the hosted app names. */
 export const scopeTeam = (): string | null => scope?.team ?? null;
+/** The account this page was opened for. The host refuses a request whose cookie is another's. */
+export const scopeUser = (): string | null => scope?.user ?? null;
 
 function scoped(base: () => Storage): KV {
   const name = (key: string) => (HOSTED ? scope && scopePrefix(scope) + key : key);

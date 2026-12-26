@@ -22,6 +22,11 @@ export type ClientOpts = {
   team?: string;
   /** A tagged dev build's data space (`dev:<slug>`): sent as `x-cmux-build-space`, and `?space=` on a socket. */
   space?: string;
+  /**
+   * The account a page was opened for, where a cookie says who asks: sent as `x-cmux-web-user`, and
+   * `?as=` on a socket. The host refuses it (409) once the cookie is another account's.
+   */
+  as?: string;
   fetch?: typeof fetch;
   /** How long a dropped live socket waits before it dials again, by the closes since it last said anything. */
   retryMs?: (closes: number) => number;
@@ -29,14 +34,15 @@ export type ClientOpts = {
 
 /**
  * The socket URL of `path` with who asks in its query, as a browser cannot set headers on an
- * upgrade: `?token=`, `?team=` and `?space=` (the hosted backend reads exactly these).
+ * upgrade: `?token=`, `?team=`, `?space=` and `?as=` (the hosted backend reads exactly these).
  */
-export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "space">, path = "/v1/live"): URL {
+export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "space" | "as">, path = "/v1/live"): URL {
   // Appended, never resolved: the base may be an origin with a path before `/v1` (the hosted backend's mount).
   const u = new URL(`${o.baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}${path}`);
   if (o.token) u.searchParams.set("token", o.token);
   if (o.team) u.searchParams.set("team", o.team);
   if (o.space) u.searchParams.set("space", o.space);
+  if (o.as) u.searchParams.set("as", o.as);
   return u;
 }
 
@@ -48,6 +54,7 @@ export class CloudClient {
     if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
     if (this.o.team) h["x-cmux-team"] = this.o.team;
     if (this.o.space) h["x-cmux-build-space"] = this.o.space;
+    if (this.o.as) h["x-cmux-web-user"] = this.o.as;
     return h;
   }
 
@@ -71,6 +78,7 @@ export class CloudClient {
     if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
     if (this.o.team) h["x-cmux-team"] = this.o.team;
     if (this.o.space) h["x-cmux-build-space"] = this.o.space;
+    if (this.o.as) h["x-cmux-web-user"] = this.o.as;
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, { method, headers: h, body: body as BodyInit | undefined });
     if (r.ok) return r;
     const j = (await r.json().catch(() => null)) as { error?: string; code?: unknown; details?: unknown } | null;
