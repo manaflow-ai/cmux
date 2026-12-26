@@ -490,6 +490,8 @@ public final class BrowserChromeView: NSView {
     }
 
     public override func layout() {
+        print("PROBE layout in \(frame.size) super \(superview?.bounds.size ?? CGSize(width: -1, height: -1)) \(type(of: superview)) before tb \(toolbar.frame) area \(contentContainer.frame) :: " + Thread.callStackSymbols.dropFirst(1).prefix(16).map { String($0.dropFirst(4).prefix(150)).split(separator: " ").dropFirst(2).prefix(3).joined(separator: " ") }.joined(separator: " < "))
+        defer { print("PROBE layout out tb \(toolbar.frame) area \(contentContainer.frame)") }
         PageOffscreenParking.noteChromeLayout(of: self) // a parked New Tab spare's row laid out: counted where it waits
         applyToolbarLayout()
         super.layout()

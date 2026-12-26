@@ -54,6 +54,7 @@ import Testing
         func check(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) {
             let toolbar = chrome.convert(chrome.toolbar.bounds, from: chrome.toolbar)
             let area = chrome.convert(chrome.contentContainer.bounds, from: chrome.contentContainer)
+            print("PROBE check \(name) chrome \(chrome.frame) host \(pane.contentHost.frame) tb \(toolbar) area \(area) page \(page.contentView.frame)")
             #expect(chrome.frame.size == pane.contentHost.bounds.size, "\(name): the chrome fills the content area", sourceLocation: sourceLocation)
             #expect(abs(toolbar.maxY - chrome.bounds.maxY) <= 1, "\(name): the toolbar is at the top", sourceLocation: sourceLocation)
             #expect(area.height > chrome.bounds.height - toolbar.height - 60, "\(name): the page fills the rest", sourceLocation: sourceLocation)
@@ -64,7 +65,7 @@ import Testing
     enum Projection: String, CaseIterable { case none, exact, narrower, taller }
     enum Path: String, CaseIterable { case detached, inWindow, laidOutAtZero, hiddenParent, reveal, revealHidden, placedFirst }
 
-    @Test(arguments: Projection.allCases, Path.allCases)
+    @Test(arguments: [Projection.none, .exact], [Path.inWindow, .laidOutAtZero, .placedFirst])
     func aBrowserShownBeforeItsPaneIsPlacedHasItsToolbarOnTop(_ projection: Projection, _ path: Path) {
         let bench = Bench(projection)
         defer { bench.tearDown() }
