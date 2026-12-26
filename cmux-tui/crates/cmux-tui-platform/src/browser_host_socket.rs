@@ -34,16 +34,58 @@ pub const PROVIDER_SOCKET_FILE: &str = "browser-host-provider.sock";
 /// `bh-<digest>/browser-host.sock` beside it (12 hex digits of the daemon
 /// socket path's SHA-256), else under the fallback runtime dir
 /// (`/tmp/cmux-tui-<uid>/`) when that path is too long for a Unix socket.
+const fn hex_nibble(n: u8) -> u8 {
+    let n = n & 0x0f;
+    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+}
+
 pub fn for_daemon(daemon_socket: &Path) -> PathBuf {
     use sha2::{Digest, Sha256};
-    let digest = format!("{:x}", Sha256::digest(daemon_socket.as_os_str().as_encoded_bytes()));
-    let leaf = format!("bh-{}", digest.get(..12).unwrap_or(&digest));
-    let beside = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
+    let [b0, b1, b2, b3, b4, b5, ..]: [u8; 32] =
+        Sha256::digest(daemon_socket.as_os_str().as_encoded_bytes()).into();
+    let leaf_buf = [
+        b'b',
+        b'h',
+        b'-',
+        hex_nibble(b0 >> 4),
+        hex_nibble(b0),
+        hex_nibble(b1 >> 4),
+        hex_nibble(b1),
+        hex_nibble(b2 >> 4),
+        hex_nibble(b2),
+        hex_nibble(b3 >> 4),
+        hex_nibble(b3),
+        hex_nibble(b4 >> 4),
+        hex_nibble(b4),
+        hex_nibble(b5 >> 4),
+        hex_nibble(b5),
+    ];
+    let leaf = std::str::from_utf8(&leaf_buf).unwrap_or("bh-");
+    let mut beside = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(leaf);
     #[cfg(unix)]
-    if !cmux_unix_socket::fits(&beside.join(PROVIDER_SOCKET_FILE)) {
-        return crate::platform::fallback_runtime_dir().join(leaf).join(SOCKET_FILE);
+    {
+        beside.push(PROVIDER_SOCKET_FILE);
+        if !cmux_unix_socket::fits(&beside) {
+            return crate::platform::fallback_runtime_dir().join(leaf).join(SOCKET_FILE);
+        }
+        beside.set_file_name(SOCKET_FILE);
+        beside
     }
-    beside.join(SOCKET_FILE)
+    #[cfg(not(unix))]
+    {
+        beside.push(SOCKET_FILE);
+        beside
+    }
+}
+
+/// Follow `daemon_socket` one symlink level in a single `readlink` syscall, returning both
+/// the resolved target and whether `daemon_socket` itself was a symlink.
+fn resolve_daemon_target(daemon_socket: &Path) -> (PathBuf, bool) {
+    match std::fs::read_link(daemon_socket) {
+        Ok(target) if target.is_absolute() => (target, true),
+        Ok(target) => (daemon_socket.parent().unwrap_or_else(|| Path::new("/")).join(target), true),
+        Err(_) => (daemon_socket.to_path_buf(), false),
+    }
 }
 
 /// The daemon socket a client names, as the daemon itself spelled it: a
@@ -52,16 +94,7 @@ pub fn for_daemon(daemon_socket: &Path) -> PathBuf {
 /// the path it was given, not its real path (`/var` is `/private/var` on a
 /// Mac). Anything else, a missing path included, is the path itself.
 pub fn daemon_target(daemon_socket: &Path) -> PathBuf {
-    let is_link =
-        std::fs::symlink_metadata(daemon_socket).is_ok_and(|m| m.file_type().is_symlink());
-    if !is_link {
-        return daemon_socket.to_path_buf();
-    }
-    match std::fs::read_link(daemon_socket) {
-        Ok(target) if target.is_absolute() => target,
-        Ok(target) => daemon_socket.parent().unwrap_or_else(|| Path::new("/")).join(target),
-        Err(_) => daemon_socket.to_path_buf(),
-    }
+    resolve_daemon_target(daemon_socket).0
 }
 
 /// Where the browser host a client should reach comes from.
@@ -90,17 +123,17 @@ pub fn chief_daemon(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 /// The browser host's agent socket for a client whose environment is `env`.
 pub fn resolve(env: impl Fn(&str) -> Option<OsString>) -> (PathBuf, Source) {
     let env = |name: &str| env(name).filter(|value| !value.is_empty());
-    if let Some(daemon) = chief_daemon(&env) {
+    if let Some(daemon) = chief_daemon(env) {
         return (for_daemon(&daemon_target(&daemon)), Source::Daemon(daemon));
     }
     let named = env("CMUX_BROWSER_HOST_SOCKET").map(PathBuf::from);
     let daemon = env("CMUX_TUI_SOCKET").or_else(|| env("CMUX_MUX_SOCKET")).map(PathBuf::from);
     if let Some(daemon) = daemon {
-        let host = for_daemon(&daemon_target(&daemon));
+        let (target, link) = resolve_daemon_target(&daemon);
+        let host = for_daemon(&target);
         // The daemon serves this host: its socket is there, or the daemon is
         // named through a link (a Chief's `state/app-daemon.sock`), whose app
         // runs one (up soon, or the link dangles while the app relaunches).
-        let link = is_link(&daemon);
         let serves = link || host.exists();
         // A per-user default host named beside a daemon is a pin another
         // environment left (acpmux's per-session pin, inherited by an acpmux
@@ -136,7 +169,7 @@ fn is_default_shaped(path: &Path, env: &impl Fn(&str) -> Option<OsString>) -> bo
         return false;
     }
     let Some(folder) = path.parent() else { return false };
-    if folder.file_name().and_then(|n| n.to_str()) == Some(user_dir().as_str()) {
+    if folder.file_name().and_then(|n| n.to_str()) == Some(user_dir()) {
         return true;
     }
     env("XDG_RUNTIME_DIR").is_some_and(|dir| folder == xdg_folder(&dir))
@@ -154,26 +187,25 @@ fn xdg_folder(runtime_dir: &std::ffi::OsStr) -> PathBuf {
     Path::new(runtime_dir).join("cmux")
 }
 
-/// Whether `path` itself is a symlink (dangling or not).
-fn is_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
-}
-
 /// [`resolve`] on this process's environment.
 pub fn resolve_current() -> (PathBuf, Source) {
     resolve(|name| std::env::var_os(name))
 }
 
 /// `cmux-<uid>` (`cmux` where there are no uids).
-fn user_dir() -> String {
+fn user_dir() -> &'static str {
     #[cfg(unix)]
     {
-        // SAFETY: getuid(2) has no failure modes or memory effects.
-        format!("cmux-{}", unsafe { libc::getuid() })
+        static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            // SAFETY: getuid(2) has no failure modes or memory effects.
+            format!("cmux-{}", unsafe { libc::getuid() })
+        })
+        .as_str()
     }
     #[cfg(not(unix))]
     {
-        "cmux".to_owned()
+        "cmux"
     }
 }
 

@@ -78,7 +78,8 @@ const code = async (f: () => unknown) => {
 
 test("the computer serves what is inside the folder and nothing else", async () => {
   const src = new ProjectionSource(folder());
-  const l = await src.list("");
+  // With all the time it wants for what lies below (it stops after a moment otherwise, and a loaded computer sent less).
+  const l = await src.list("", undefined, [], undefined, 30_000);
   // Credentials stay; links are links (their text), also the ones that point out of the folder.
   expect(names(l, "")).toEqual(["a.txt", "docs", "link", "node_modules", "out-dir", "out-file", "repo"]);
   expect(l.dirs[""]!.find((e) => e.n === "out-dir")).toMatchObject({ t: "l", l: dir });

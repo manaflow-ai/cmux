@@ -58,7 +58,7 @@ import Testing
             hoverCorner(root)
             band.layoutSubtreeIfNeeded()
             #expect(root.collapsedBand.isOpen)
-            #expect(band.presence == 1)
+            #expect(band.presence == 1, "\(root.collapsedBand.widths)")
             #expect(band.trail.presence == 0)
             let toggle = try #require(band.slots().frames.first)
             #expect(abs(band.frame.width - (toggle.x + toggle.width)) < 1, "the band is as wide as the toggle's slot")
@@ -116,7 +116,7 @@ import Testing
             let band = root.toolbarBand
             hoverCorner(root)
             band.layoutSubtreeIfNeeded()
-            #expect(band.presence == 1)
+            #expect(band.presence == 1, "\(root.collapsedBand.widths)")
             #expect(band.trail.presence == 1)
             #expect(!band.trail.isHidden && band.trail.alphaValue == 1)
             #expect(abs(band.frame.width - band.slots().width) < 1)

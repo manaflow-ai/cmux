@@ -267,6 +267,20 @@ fn a_harness_that_sets_one_itself_has_it() {
     assert!(seen(&daemon, &[], "given").contains(&"CMUX_TOKEN"));
 }
 
+/// A Cloud image's shell sets the team's model key aside for its `claude` launcher, which reads it
+/// when acpmux starts it.
+#[test]
+fn a_claude_launcher_has_the_teams_model_key() {
+    const KEY: &str = "CMUX_CLAUDE_TEAM_API_KEY";
+    let mut daemon = Daemon::with_env("ownteam", "approve-all", &[(KEY, "made-up")]);
+    daemon.sigterm();
+    harnesses(&daemon);
+    daemon.start();
+    seen(&daemon, &[], "claude");
+    let names = wrote(&daemon, "claude", "names");
+    assert!(names.lines().any(|line| line == KEY), "the launcher has no {KEY}: {names}");
+}
+
 /// Every name of the list, for each family.
 #[test]
 fn every_family_is_started_without_every_name() {

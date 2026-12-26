@@ -98,7 +98,7 @@ final nonisolated class FixChild: @unchecked Sendable {
         process.standardError = FileHandle.nullDevice
     }
 
-    func start() async throws -> FixRunResult {
+    @concurrent func start() async throws -> FixRunResult {
         let pipe = pipe
         return try await withCheckedThrowingContinuation { continuation in
             process.terminationHandler = { finished in

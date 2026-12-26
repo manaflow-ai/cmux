@@ -41,10 +41,9 @@ pub const NOT_FOR_AGENTS: &[&str] = &[
     "CMUX_CLOUD_V2_TOKEN_SEED",
     // Read by the daemon, which posts for its agents.
     "CMUX_FORUM_KEY",
-    // Set per session for the agent of that plan.
+    // Handed to acpmux when a chat starts; acpmux keeps them.
     "CMUX_GROK_PLAN_ACCESS_TOKEN",
     "CMUX_COPILOT_GITHUB_TOKEN",
-    "CMUX_CLAUDE_TEAM_API_KEY",
     // Read by the app, servers and tools.
     "CMUX_GITHUB_CLONE_TOKEN",
     "CMUX_PANE_APP_CREDENTIAL",

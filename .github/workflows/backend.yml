@@ -106,12 +106,16 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Deploy target (promote, rollback and chief-off act on production cmux-api; skills/infra/cloud-api-promote in HQ)"
+        description: "Deploy target (promote, rollback and chief-off act on production cmux-api; skills/infra/cloud-api-promote in HQ; staging-address-* rehearse its undo on staging)"
         type: choice
-        options: [staging, production, promote, rollback, chief-off]
+        options: [staging, production, promote, rollback, chief-off, staging-address-check, staging-address-back, staging-address-front]
         default: staging
       candidate:
         description: "target=promote only: the exact 40-hex feat-cmux-next commit to promote (empty: the newest staging-proven one)"
+        type: string
+        default: ""
+      old_commit:
+        description: "target=staging-address-back only: also put this exact 40-hex commit's API Worker behind the address (empty: move the address alone)"
         type: string
         default: ""
 
@@ -1331,6 +1335,195 @@ jobs:
           set -euo pipefail
           if [ -z "$JWT_PRIVATE_JWK" ]; then echo "::error title=No JWT_PRIVATE_JWK::cmux-next-staging has no JWT_PRIVATE_JWK"; exit 1; fi
           printf '%s' "$JWT_PRIVATE_JWK" | "$WRANGLER" secret put JWT_PRIVATE_JWK --name cmux-platform-staging
+
+  # Whether staging's token may read which Worker holds the address, which the rehearsal below needs: prints yes or no,
+  # never the answer itself, and changes nothing. Not in the deploy queue, where it would replace a waiting deploy.
+  staging-address-check:
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.target == 'staging-address-check') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-has-netem' }} # frozen-label: credentialed job, frozen to today's label
+    timeout-minutes: 10
+    environment: cmux-next-staging
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /scripts/ci/
+            /scripts/cmux-next/release/
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+      - name: May this token read who holds the address
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+        run: bun scripts/cmux-next/release/staging-address.ts readable
+
+  # The undo of a cmux-api promotion, rehearsed on staging (scripts/cmux-next/release/staging-address.ts): `rollback` moves
+  # code, never the public address, which the front Worker holds since #79763. staging-address-back moves staging's
+  # address to the API Worker (and with old_commit puts that commit's code behind it); staging-address-front moves it
+  # forward. With old code behind it, target=staging is the way forward: code first, then the address. The next push's
+  # deploy-staging does the same, so staging cannot stay on the old code.
+  staging-address:
+    if: ${{ (github.event_name == 'workflow_dispatch' && (inputs.target == 'staging-address-back' || inputs.target == 'staging-address-front')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-has-netem' }} # frozen-label: credentialed job, frozen to today's label
+    timeout-minutes: 40
+    environment: cmux-next-staging
+    # deploy-staging's queue: no staging deploy of this workflow runs beside a move. The script also refuses while either
+    # Worker was deployed in the last 10 minutes, which a deploy by hand would show.
+    concurrency:
+      group: cmux-next-deploy-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+    steps:
+      - id: checkout
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
+      # checkout's fetch retries on its own, but its `git checkout` then downloads the sparse tree's blobs from the
+      # promisor remote (filter: blob:none) in one call nothing retries: "Operation too slow ... could not fetch
+      # fc12c33... from promisor remote" failed deploy-development (run 45740936781, job 139645489749) and held
+      # production on an old commit for about 10 hours. A failed checkout is finished here through the
+      # repository's git retry layer: transport failures are tried again (3 tries, 180 s each), refusals are not.
+      - name: Finish the checkout when its blob download dropped (retried)
+        if: steps.checkout.outcome == 'failure'
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify --quiet "${GITHUB_SHA}^{commit}" >/dev/null || [ "$(git config --bool core.sparseCheckout || true)" != true ]; then
+            echo "::error title=checkout::actions/checkout failed before its working-tree step (its fetch spent its own three tries); see that step's error"
+            exit 1
+          fi
+          helper="$RUNNER_TEMP/git_fetch_retry.py"
+          git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 show "$GITHUB_SHA:scripts/ci/git_fetch_retry.py" > "$helper" 2>/dev/null \
+            || curl -fsSL --retry 5 --retry-all-errors --max-time 60 -o "$helper" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/git_fetch_retry.py"
+          if [[ "$GITHUB_REF" == refs/heads/* ]]; then target=(-B "$GITHUB_REF_NAME"); else target=(--detach); fi
+          python3 "$helper" --stop-on-refusal --tries 3 --timeout 180 --backoff 15,30 -- git checkout --progress --force "${target[@]}" "$GITHUB_SHA"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
+      # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
+      # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
+      - name: Fetch feat-cmux-next's history without blobs
+        working-directory: ${{ github.workspace }}
+        run: scripts/ci/fetch_branch_history.sh feat-cmux-next
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
+      - name: Is this runner's own Bun package cache warm
+        id: bun-warm
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          d="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
+          if [[ "${RESTORE_ON_WARM:-}" != 1 && -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+            echo "warm=true" >> "$GITHUB_OUTPUT"
+            echo "$d is already filled from this runner's earlier jobs; the cache archive is not unpacked over it"
+          fi
+        env:
+          RESTORE_ON_WARM: ${{ vars.CI_BUN_CACHE_RESTORE_WARM }}
+      - name: Restore the Bun package cache (the test job saves it)
+        if: steps.bun-warm.outputs.warm != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-backend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/bun.lock', 'scripts/cmux-next/release/bun.lock') }}
+          restore-keys: |
+            bun-backend-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        timeout-minutes: 5
+        with:
+          node-version-file: .node-version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: scripts/cmux-next/release
+      - name: Set up Docker Buildx (wrangler container builds)
+        if: inputs.target == 'staging-address-back' && inputs.old_commit != ''
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+          install: true
+      - name: Check out the old commit's backend
+        id: old
+        if: inputs.target == 'staging-address-back' && inputs.old_commit != ''
+        working-directory: ${{ github.workspace }}
+        env:
+          OLD: ${{ inputs.old_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$OLD" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=staging address::old_commit must be a full commit id"; exit 1; }
+          git merge-base --is-ancestor "$OLD" HEAD || { echo "::error title=staging address::$OLD is not an ancestor of $GITHUB_SHA"; exit 1; }
+          git worktree prune # a stale registration of an earlier job's emptied RUNNER_TEMP
+          git worktree add --no-checkout --detach "$RUNNER_TEMP/old" "$OLD"
+          cd "$RUNNER_TEMP/old"
+          git sparse-checkout set --no-cone /backend/
+          python3 "$GITHUB_WORKSPACE/scripts/ci/git_fetch_retry.py" --stop-on-refusal --tries 3 --timeout 180 --backoff 15,30 -- git checkout --force --detach "$OLD"
+          cd backend && bun install --frozen-lockfile
+          echo "dir=$RUNNER_TEMP/old" >> "$GITHUB_OUTPUT"
+      - name: Move the address back
+        id: back
+        if: inputs.target == 'staging-address-back'
+        timeout-minutes: 15
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OLD: ${{ inputs.old_commit }}
+          OLD_DIR: ${{ steps.old.outputs.dir }}
+        run: |
+          old=(); if [ -n "$OLD" ]; then old=(--old-dir "$OLD_DIR" --old-commit "$OLD"); fi
+          bun ../scripts/cmux-next/release/staging-address.ts back "${old[@]}" --state "$RUNNER_TEMP/staging-address-version"
+      # A move or an upload that broke half way, a cancel and a timeout: the recorded code and then the address again.
+      # When this is red too, run target=staging: it uploads this branch's code and gives the address to the front Worker.
+      - name: Put staging back as it was when that broke
+        if: ${{ always() && inputs.target == 'staging-address-back' && steps.back.outcome != 'success' && steps.back.outcome != 'skipped' }}
+        timeout-minutes: 10
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bun ../scripts/cmux-next/release/staging-address.ts recover --state "$RUNNER_TEMP/staging-address-version"
+      - name: Move the address to the front Worker
+        if: inputs.target == 'staging-address-front'
+        timeout-minutes: 10
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bun ../scripts/cmux-next/release/staging-address.ts front
 
   # console-staging.cmux.dev, after the API it calls. A push deploys it only when its inputs changed since the
   # commit the last successful run of this job had (not the push's BEFORE, so a superseded run's change still

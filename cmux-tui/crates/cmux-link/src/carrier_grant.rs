@@ -49,7 +49,9 @@
 //! further link, also after the session closes. A resume of an admitted session needs no grant: the
 //! daemon re-admits the same Noise key (cmux-remote `grant.rs`).
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -57,7 +59,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-use crate::jws::{valid_jti, valid_keys, verify_signed};
+use crate::jws::{decode_jti, valid_keys, verify_signed};
 use crate::keyset::Keyset;
 use crate::token::{TokenRefusal, TokenRefused, VmKind};
 
@@ -119,14 +121,18 @@ impl CarrierGrant {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Claims {
-    iss: String,
-    aud: String,
+struct Claims<'a> {
+    #[serde(borrow)]
+    iss: Cow<'a, str>,
+    #[serde(borrow)]
+    aud: Cow<'a, str>,
     team: String,
     sub: String,
     svc: Vec<String>,
-    nk: String,
-    jti: String,
+    #[serde(borrow)]
+    nk: Cow<'a, str>,
+    #[serde(borrow)]
+    jti: Cow<'a, str>,
     iat: u64,
     exp: u64,
     #[serde(default, deserialize_with = "present_vm_kind")]
@@ -154,7 +160,6 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 struct Spent {
-    exp: u64,
     noise_key: [u8; 32],
     link_group: [u8; 32],
     presentations: u8,
@@ -165,11 +170,37 @@ struct Spent {
 
 struct State {
     keys: Keyset,
-    spent: BTreeMap<String, Spent>,
+    spent: HashMap<[u8; 16], Spent>,
+    /// Min-heap of `(exp, jti)` for amortized O(1) expiry pruning instead of O(N) map scans.
+    expiry: BinaryHeap<Reverse<(u64, [u8; 16])>>,
+    /// Unsealed spent JTIs per `link_group` so `seal()` is O(1) instead of O(N).
+    by_group: HashMap<[u8; 32], Vec<[u8; 16]>>,
     /// The latest time the clock gave. Time never runs back for the
     /// verifier: a clock stepped backwards after a spent `jti` was purged
     /// must not make that grant valid again.
     high_water: u64,
+}
+
+impl State {
+    fn purge_expired(&mut self, now: u64) {
+        while let Some(&Reverse((exp, jti))) = self.expiry.peek() {
+            if exp > now {
+                break;
+            }
+            self.expiry.pop();
+            if let Some(removed) = self.spent.remove(&jti)
+                && !removed.sealed
+                && let Some(group) = self.by_group.get_mut(&removed.link_group)
+            {
+                if let Some(pos) = group.iter().position(|id| *id == jti) {
+                    group.swap_remove(pos);
+                }
+                if group.is_empty() {
+                    self.by_group.remove(&removed.link_group);
+                }
+            }
+        }
+    }
 }
 
 type Clock = dyn Fn() -> Option<u64> + Send + Sync;
@@ -223,7 +254,13 @@ impl CarrierGrantVerifier {
             issuer,
             machine,
             team,
-            state: Mutex::new(State { keys, spent: BTreeMap::new(), high_water: 0 }),
+            state: Mutex::new(State {
+                keys,
+                spent: HashMap::new(),
+                expiry: BinaryHeap::new(),
+                by_group: HashMap::new(),
+                high_water: 0,
+            }),
             clock: Box::new(clock),
             replay_capacity,
         })
@@ -292,9 +329,9 @@ impl CarrierGrantVerifier {
         state.high_water = state.high_water.max(clock);
         let now = state.high_water;
         let signed = verify_signed(token, GRANT_TYP, &state.keys)?;
-        let c: Claims =
+        let c: Claims<'_> =
             serde_json::from_slice(&signed.claims).map_err(|_| no(Invalid, "claims_malformed"))?;
-        if c.iss != self.issuer {
+        if c.iss.as_ref() != self.issuer {
             return Err(TokenRefusal {
                 kind: Invalid,
                 reason: "issuer",
@@ -305,31 +342,41 @@ impl CarrierGrantVerifier {
                 )),
             });
         }
-        let checks = [
-            (c.aud != self.machine, "audience"),
-            (c.team != self.team, "team"),
-            (!name(&c.sub), "subject"),
-            (c.iat == 0 || c.iat > MAX_SAFE_INTEGER || c.exp > MAX_SAFE_INTEGER, "claims_range"),
-            (c.iat > now, "iat_in_future"),
-            (c.exp <= c.iat || c.exp - c.iat > MAX_GRANT_LIFETIME_SECS, "lifetime"),
-            (!valid_jti(&c.jti), "jti"),
-            (
-                c.chats.as_ref().is_some_and(|chats| {
-                    chats.is_empty()
-                        || chats.len() > MAX_GRANT_CHATS
-                        || !chats.iter().all(|chat| name(chat))
-                }),
-                "chats",
-            ),
-            (c.name.as_deref().is_some_and(|value| !display_name(value)), "name"),
-        ];
-        if let Some(reason) = checks.iter().find_map(|(failed, reason)| failed.then_some(*reason)) {
-            return Err(no(Invalid, reason));
+        if c.aud.as_ref() != self.machine {
+            return Err(no(Invalid, "audience"));
+        }
+        if c.team != self.team {
+            return Err(no(Invalid, "team"));
+        }
+        if !name(&c.sub) {
+            return Err(no(Invalid, "subject"));
+        }
+        if c.iat == 0 || c.iat > MAX_SAFE_INTEGER || c.exp > MAX_SAFE_INTEGER {
+            return Err(no(Invalid, "claims_range"));
+        }
+        if c.iat > now {
+            return Err(no(Invalid, "iat_in_future"));
+        }
+        if c.exp <= c.iat || c.exp - c.iat > MAX_GRANT_LIFETIME_SECS {
+            return Err(no(Invalid, "lifetime"));
+        }
+        let Some(jti_raw) = decode_jti(&c.jti) else {
+            return Err(no(Invalid, "jti"));
+        };
+        if c.chats.as_ref().is_some_and(|chats| {
+            chats.is_empty()
+                || chats.len() > MAX_GRANT_CHATS
+                || !chats.iter().all(|chat| name(chat))
+        }) {
+            return Err(no(Invalid, "chats"));
+        }
+        if c.name.as_deref().is_some_and(|value| !display_name(value)) {
+            return Err(no(Invalid, "name"));
         }
         if c.exp <= now {
             return Err(no(Expired, "token_expired"));
         }
-        if c.nk != noise_key_digest(noise_key) {
+        if !noise_key_matches(noise_key, &c.nk) {
             return Err(no(Invalid, "noise_key"));
         }
         if c.svc.is_empty()
@@ -350,8 +397,8 @@ impl CarrierGrantVerifier {
         if !accept(&grant) {
             return Err(no(Invalid, "no_known_service"));
         }
-        state.spent.retain(|_, spent| spent.exp > now);
-        match state.spent.get_mut(&c.jti) {
+        state.purge_expired(now);
+        match state.spent.get_mut(&jti_raw) {
             Some(spent)
                 if !spent.sealed
                     && spent.noise_key == *noise_key
@@ -366,15 +413,11 @@ impl CarrierGrantVerifier {
                     return Err(TokenRefused::ReplayCapacity.into());
                 }
                 state.spent.insert(
-                    c.jti,
-                    Spent {
-                        exp: grant.expires_at,
-                        noise_key: *noise_key,
-                        link_group,
-                        presentations: 1,
-                        sealed: false,
-                    },
+                    jti_raw,
+                    Spent { noise_key: *noise_key, link_group, presentations: 1, sealed: false },
                 );
+                state.expiry.push(Reverse((grant.expires_at, jti_raw)));
+                state.by_group.entry(link_group).or_default().push(jti_raw);
             }
         }
         Ok(grant)
@@ -385,10 +428,25 @@ impl CarrierGrantVerifier {
     /// and presenting the same grant again opens nothing.
     pub fn seal(&self, link_group: [u8; 32]) {
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for spent in state.spent.values_mut().filter(|spent| spent.link_group == link_group) {
-            spent.sealed = true;
+        if let Some(jtis) = state.by_group.remove(&link_group) {
+            for jti in jtis {
+                if let Some(spent) = state.spent.get_mut(&jti) {
+                    spent.sealed = true;
+                }
+            }
         }
     }
+}
+
+/// Checks `nk == noise_key_digest(noise_key)` using a 43-byte stack buffer (zero heap alloc).
+#[inline]
+fn noise_key_matches(noise_key: &[u8; 32], nk: &str) -> bool {
+    if nk.len() != 43 {
+        return false;
+    }
+    let digest = Sha256::digest(noise_key);
+    let mut encoded = [0u8; 43];
+    URL_SAFE_NO_PAD.encode_slice(digest, &mut encoded) == Ok(43) && nk.as_bytes() == encoded
 }
 
 /// The `nk` claim for a Noise static public key: base64url (no padding) of
@@ -401,16 +459,27 @@ pub fn noise_key_digest(noise_key: &[u8; 32]) -> String {
 /// so a device id built from it parses back unambiguously.
 fn name(value: &str) -> bool {
     (1..=128).contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// A display name: 1 to [`MAX_NAME_CHARS`] characters, none of them a
 /// control or bidirectional formatting character, and not only spaces.
 fn display_name(value: &str) -> bool {
-    let bidi = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    (1..=MAX_NAME_CHARS).contains(&value.chars().count())
-        && !value.chars().any(|c| c.is_control() || bidi(c))
-        && !value.trim().is_empty()
+    let mut count = 0usize;
+    let mut has_non_space = false;
+    for c in value.chars() {
+        count += 1;
+        if count > MAX_NAME_CHARS
+            || c.is_control()
+            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            return false;
+        }
+        if !c.is_whitespace() {
+            has_non_space = true;
+        }
+    }
+    count >= 1 && has_non_space
 }
 
 #[cfg(test)]

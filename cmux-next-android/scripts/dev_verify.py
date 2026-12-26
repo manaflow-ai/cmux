@@ -58,14 +58,27 @@ def validate_junit_path(path: Path | None) -> None:
         raise Problem("Choose a new TEST-*.xml file for --junit.")
 
 
+_TEST_DECL_RE = re.compile(r"(?m)^\s*@Test\s+fun\s+([A-Za-z0-9_]+)\s*\(")
+_INSTR_ERR_RE = re.compile(r"(?m)^INSTRUMENTATION_RESULT: (?:shortMsg|longMsg)=")
+_INSTR_OK_RE = re.compile(r"(?m)^OK \(([0-9]+) tests?\)\s*$")
+_INSTR_FAIL_RE = re.compile(r"(?m)^Tests run: ([0-9]+),\s*Failures: ([0-9]+)\s*$")
+_INSTR_CODE_RE = re.compile(r"(?m)^INSTRUMENTATION_STATUS_CODE: (-?\d+)\s*$")
+_STATUS_PREFIX = "INSTRUMENTATION_STATUS: "
+_STATUS_KEYS = frozenset({"class", "test", "numtests"})
+
+
 def _expected(selection: str) -> set[tuple[str, str]]:
     """Use only names declared in the selected checkout. Never echo names from device output."""
     directory = ANDROID / "app/src/androidTest/java/dev/cmux/android"
     expected = set()
+    owner_methods: dict[str, set[str]] = {}
     for selector in selection.split(","):
         owner, _, method = selector.partition("#")
-        source = (directory / (owner.split(".")[-1] + ".kt")).read_text()
-        methods = set(re.findall(r"(?m)^\s*@Test\s+fun\s+([A-Za-z0-9_]+)\s*\(", source))
+        methods = owner_methods.get(owner)
+        if methods is None:
+            source = (directory / (owner.split(".")[-1] + ".kt")).read_text()
+            methods = set(_TEST_DECL_RE.findall(source))
+            owner_methods[owner] = methods
         if not methods or (method and method not in methods):
             raise Problem("The selected device test has no matching @Test declaration.")
         expected.update((owner, name) for name in ([method] if method else methods))
@@ -77,10 +90,10 @@ def _summary(output: str, ran: int, failed: int) -> bool:
     end = "INSTRUMENTATION_CODE: -1"
     if (not lines or lines[-1] != end or [s for s in lines if s.startswith("INSTRUMENTATION_CODE:")] != [end]
             or "INSTRUMENTATION_FAILED" in output or "INSTRUMENTATION_ABORTED" in output
-            or re.search(r"(?m)^INSTRUMENTATION_RESULT: (?:shortMsg|longMsg)=", output)):
+            or _INSTR_ERR_RE.search(output)):
         return False
-    ok = re.findall(r"(?m)^OK \(([0-9]+) tests?\)\s*$", output)
-    failures = re.findall(r"(?m)^Tests run: ([0-9]+),\s*Failures: ([0-9]+)\s*$", output)
+    ok = _INSTR_OK_RE.findall(output)
+    failures = _INSTR_FAIL_RE.findall(output)
     if failed:
         return not ok and "FAILURES!!!" in lines and failures == [(str(ran), str(failed))]
     return not failures and "FAILURES!!!" not in output and ok == [str(ran)]
@@ -88,7 +101,7 @@ def _summary(output: str, ran: int, failed: int) -> bool:
 
 def instrument_result(output: str) -> dict:
     """adb returns zero even when the instrumentation runner reports an assertion or crash."""
-    codes = Counter(re.findall(r"(?m)^INSTRUMENTATION_STATUS_CODE: (-?\d+)\s*$", output))
+    codes = Counter(_INSTR_CODE_RE.findall(output))
     if (set(codes) - {"0", "1", "-3", "-4"} or not codes["0"]
             or not _summary(output, codes["0"] + codes["-4"], 0)):
         raise Problem("Android instrumentation failed or was incomplete.")
@@ -103,13 +116,16 @@ def _outcomes(output: str, expected: set[tuple[str, str]]) -> dict[tuple[str, st
     results = {}
     active = None
     fields = {}
+    prefix_len = len(_STATUS_PREFIX)
     for line in output.splitlines():
-        field = re.fullmatch(r"INSTRUMENTATION_STATUS: (class|test|numtests)=(.*)", line)
-        if field:
-            if field[1] in fields:
-                break
-            fields[field[1]] = field[2]
-        elif line.startswith("INSTRUMENTATION_STATUS_CODE:"):
+        if line.startswith(_STATUS_PREFIX):
+            key_name, sep, value = line[prefix_len:].partition("=")
+            if sep and key_name in _STATUS_KEYS:
+                if key_name in fields:
+                    break
+                fields[key_name] = value
+                continue
+        if line.startswith("INSTRUMENTATION_STATUS_CODE:"):
             code = line.partition(":")[2].strip()
             key = fields.get("class"), fields.get("test")
             if (key not in expected or key in results or
