@@ -72,8 +72,9 @@ struct BrowserOpenSplitRun {
         if let tab = placement.targetTab { params["target"] = .string("tab:" + tab) }
         // A named workspace names no pane: right of its agent chat when its pane holds one.
         if placement.kind == .workspace { params["beside_chat"] = true }
-        // action.run aims it beside the caller's chat, or at a new column there.
-        if placement.kind.isBesideCaller, let session = request.agentSession {
+        // Keep the author even when a named workspace picked the destination.
+        // The explicit target above wins over beside-caller placement.
+        if placement.kind.isBesideCaller || placement.kind == .workspace, let session = request.agentSession {
             var caller: [String: JSONValue] = ["agent_session": .string(session)]
             if let key = request.callerWorkspace { caller["workspace"] = .string(key) }
             params["caller"] = .object(caller)

@@ -271,6 +271,20 @@ impl ProviderEngine {
                 }
                 let source_store = self.provider.capabilities(&self.engine).contains(&"incognito");
                 let app_store = !source_store && asked.unwrap_or(session_incognito);
+                // The app can group an agent's new tab before its first action (even a
+                // blank tab). Use the same identity as its lease. This is display
+                // metadata only, never a target, profile or permission from JS.
+                if matches!(self.engine.as_str(), "cef" | "webkit")
+                    && !app_store
+                    && asked != Some(true)
+                    && self.lease.origin != "user"
+                    && !self.lease.session.is_empty()
+                {
+                    open.insert(
+                        "callerGroup".into(),
+                        json!({"session": self.lease.session, "label": self.lease.label}),
+                    );
+                }
                 if source_store {
                     if let Some(incognito) = asked {
                         open.insert("incognito".into(), Value::Bool(incognito));

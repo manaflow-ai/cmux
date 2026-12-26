@@ -69,6 +69,17 @@ import Testing
         #expect(DriverParams.duration(milliseconds: 1_499.6) == .milliseconds(1_500))
     }
 
+    @Test func groupMetadataCannotRedirectTheOpen() {
+        let group: DriverJSON = .object(["session": .string("s1"), "label": .string("Review"), "callerWorkspace": .string("other")])
+        let place = AutomationTabPlace(.object(["callerGroup": group, "callerWorkspace": .string("here")]))
+        #expect(place.groupSession == "s1")
+        #expect(place.groupLabel == "Review")
+        #expect(place.workspace == "here")
+        #expect(place.terminal == nil)
+        #expect(AutomationTabPlace(.object([:])).groupSession == nil)
+        #expect(AutomationTabPlace(.object(["callerGroup": .object(["session": .string("")])])).groupSession == nil)
+    }
+
     @Test func tabPlaceReadsWorkspaceAndTerminal() {
         let place = AutomationTabPlace(.object(["callerWorkspace": .string("w1"), "callerTerminal": .string("t1"), "url": .string("")]))
         #expect(place.workspace == "w1")

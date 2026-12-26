@@ -507,7 +507,7 @@ fn a_policy_on_a_provider_session_fails_closed() {
     assert_eq!(calls(&app, "tab.info"), before);
 }
 
-/// Review P1: tabs.open passes only url and background; the app picks
+/// Only the host may supply grouping metadata. The app picks
 /// the profile and workspace.
 #[test]
 fn tabs_open_drops_agent_chosen_profile_and_workspace() {
@@ -515,7 +515,10 @@ fn tabs_open_drops_agent_chosen_profile_and_workspace() {
     let cef = engine(&provider, "cef");
     cef.call(
         "tabs.open",
-        &json!({"url": "https://b.test/", "profile": "signed-in", "workspace": "w2", "focus": true}),
+        &json!({
+            "url": "https://b.test/", "profile": "signed-in", "workspace": "w2", "focus": true,
+            "callerGroup": {"session": "other", "label": "other"}
+        }),
     )
     .unwrap();
     let frames = app.frames.lock().unwrap();
@@ -526,7 +529,10 @@ fn tabs_open_drops_agent_chosen_profile_and_workspace() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(open, json!({"engine": "cef"}));
+    assert_eq!(
+        open,
+        json!({"engine": "cef", "callerGroup": {"session": "s1", "label": "task"}})
+    );
 }
 
 #[test]
@@ -567,7 +573,9 @@ fn a_cef_tabs_open_with_a_url_navigates_the_blank_tab_through_cdp() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(open, json!({"engine": "cef"}), "the app opens a blank Chromium tab");
+    assert!(open.get("url").is_none(), "the app opens a blank Chromium tab");
+    assert_eq!(open["engine"], "cef");
+    assert_eq!(open["callerGroup"]["session"], "s1");
     let navigations: Vec<Value> =
         app.cdp_messages("new").into_iter().filter(|m| m["method"] == "Page.navigate").collect();
     assert_eq!(navigations.len(), 1, "one CDP navigation: {navigations:?}");
@@ -794,7 +802,13 @@ fn a_webkit_tabs_open_passes_the_url_to_the_app() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(open, json!({"url": "https://b.test/page", "engine": "webkit"}));
+    assert_eq!(
+        open,
+        json!({
+            "url": "https://b.test/page", "engine": "webkit",
+            "callerGroup": {"session": "s1", "label": "task"}
+        })
+    );
 }
 
 /// A CEF tab's automation.input names the tab as the app knows it, so

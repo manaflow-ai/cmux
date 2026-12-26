@@ -76,12 +76,25 @@ final class AppBrowserHost {
             guard let services, let provider, let tab = services.locateTab(surface: child),
                   let parent = services.locateTab(surface: opener) else { return }
             provider.reportTabCreated(targetID: tab.id, openerTargetID: parent.id)
+            // A popup can arrive while the opener's first group write is in flight.
+            // Inherit an active session only, never a historical agent mark.
+            if let owner = AgentBrowserGroups.Owner.driving(provider.leases[parent.id]),
+               services.daemon.store.tab(id: parent.id) === parent {
+                services.agentBrowserGroups.offer(tab, to: owner, services: services, newTab: true)
+            }
         }
-        leaseObservation = provider.observeLeases { [cursorLeases, weak services] targetID, lease in
+        leaseObservation = provider.observeLeases { [cursorLeases, weak services, weak provider] targetID, lease in
             // A page an agent holds never freezes or hibernates (smarter hibernation, msg 9103).
             services?.cache.hibernation?.noteLease(targetID, held: lease != nil)
             AgentCursorPresenceColors.shared.leaseChanged(target: targetID, session: lease?.session, terminal: lease?.terminal)
             cursorLeases.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
+            // A linked tab can be listed or observed without taking control of it.
+            if let services, let owner = AgentBrowserGroups.Owner.driving(lease),
+               let tab = services.daemon.store.tab(id: targetID) {
+                services.agentBrowserGroups.offer(tab, to: owner, services: services, newTab: false) { [weak provider] in
+                    provider?.leases[targetID] == lease
+                }
+            }
         }
         inputObservation = provider.observeInputs { [inputBridge, weak services] event in
             // An agent's click, key or typing is a user gesture for the tab's

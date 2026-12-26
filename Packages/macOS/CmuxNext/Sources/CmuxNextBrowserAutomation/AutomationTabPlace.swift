@@ -10,6 +10,9 @@ public nonisolated struct AutomationTabPlace: Sendable, Equatable {
     public var workspace: String?
     /// The caller's terminal id (`term_…`), or nil.
     public var terminal: String?
+    /// Display metadata from the host. Never used for routing or deciding access.
+    public private(set) var groupSession: String?
+    public private(set) var groupLabel: String?
 
     /// A place from its two fields.
     ///
@@ -34,5 +37,10 @@ public nonisolated struct AutomationTabPlace: Sendable, Equatable {
             return
         }
         self.init(workspace: fields["workspace"]?.stringValue, terminal: fields["terminal"]?.stringValue)
+        if case .object(let input) = params, case .object(let group)? = input["callerGroup"],
+           case .string(let session)? = group["session"], !session.isEmpty {
+            groupSession = session
+            if case .string(let label)? = group["label"] { groupLabel = label }
+        }
     }
 }

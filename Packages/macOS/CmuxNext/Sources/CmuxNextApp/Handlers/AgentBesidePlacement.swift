@@ -127,6 +127,15 @@ enum AgentBesidePlacement {
             guard let tab = store.tab(surface: surface) else {
                 return "beside-caller: the new tab did not open"
             }
+            // A move reply can precede the store update. Exclude the source only
+            // when the browser moves out. Docking the chat leaves the browser here.
+            var leavingPane: String?
+            defer {
+                if moved, tab.kind == .browser, daemon === services.daemon {
+                    services.agentBrowserGroups.opened(surface, session: invocation.callerAgentSession,
+                                                        services: services, awayFrom: leavingPane)
+                }
+            }
             if let chatID, let home = services.locateTab(chatID, onMachine: machineID)?.1, home !== anchor,
                services.locateTab(model: tab)?.1 === anchor {
                 // A preceding open already docked this lone chat and left this very diff on its right.
@@ -203,6 +212,15 @@ enum AgentBesidePlacement {
                 guard case .tab(let id) = decision, let id else { return nil }
                 return source?.workspace?.panes[LayoutPaneID(rawValue: id)]
             }()
+            switch decision {
+            case .splitRight:
+                // Splitting the only tab opens a page behind it (TabMoves.splitBehind).
+                if anchor.tabs.count > 1 { leavingPane = anchor.id }
+            case .splitBelow:
+                leavingPane = anchor.id
+            case .tab:
+                if let right = destination ?? source, right.pane !== anchor { leavingPane = anchor.id }
+            }
             moved = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
                 switch decision {
                 case .splitRight:
