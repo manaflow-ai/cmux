@@ -65,6 +65,10 @@ def load():
     assert isinstance(settle["ms"], int) and 0 < settle["ms"] <= 300, settle
     # Never past its end: both control points' progress stays within 0..1.
     assert len(settle["bezier"]) == 4 and all(0 <= value <= 1 for value in settle["bezier"]), settle
+    sweep = data["sweep"]
+    assert set(sweep) == {"ease", "for"}, sweep
+    assert len(sweep["ease"]) == 4 and all(0 <= value <= 1 for value in sweep["ease"]), sweep
+    assert sweep["ease"][0] > 0 and sweep["ease"][2] < 1, "the sweep eases in and out"
     spinner = data["spinner"]
     assert set(spinner) == {"ms", "for"} and isinstance(spinner["ms"], int) and spinner["ms"] >= 600, spinner
     send = data["send"]
@@ -153,6 +157,8 @@ def css_block(data):
     lines.append("  /* A fold or Show more that grows or shrinks decelerates into its new height, never past it. */")
     lines.append("  --cmux-motion-settle: %sms;" % settle_ms)
     lines.append("  --cmux-ease-settle: %s;" % bezier(data, data["settle"]["bezier"]))
+    lines.append("  /* One pass of a shimmer's band: it speeds up, then slows down. */")
+    lines.append("  --cmux-ease-sweep: %s;" % bezier(data, data["sweep"]["ease"]))
     lines.append("  /* A streamed reply's newest words fading in. Unset (initial) follows the host's fade-in,")
     lines.append("     --agent-motion-in, which ui.animationSpeed scales; a look may set its own. */")
     lines.append("  --cmux-motion-stream: initial;")
@@ -245,6 +251,11 @@ export const MOTION_SETTLE = "{settle}";
 /** How long the settle runs (ms, `--cmux-motion-settle`): measured, not a step of the scale. */
 export const MOTION_SETTLE_MS = {settle_ms};
 
+/**
+ * One pass of a shimmer's band (--cmux-ease-sweep): {sweep_for}.
+ */
+export const MOTION_EASE_SWEEP = "{sweep}";
+
 /** One turn of every spinner (ms, `--cmux-spinner-period`); a loop, not a step of the scale. */
 export const SPINNER_PERIOD_MS = {spinner};
 
@@ -263,7 +274,8 @@ export type MotionSpringName = keyof typeof MOTION_SPRINGS;
            src=SOURCE, steps=steps, ease=bezier(data), spring=spring_linear(data),
            spring_for=data["spring"]["for"], spring_step=data["spring"]["step"], spinner=data["spinner"]["ms"],
            settle=bezier(data, data["settle"]["bezier"]), settle_for=data["settle"]["for"],
-           settle_ms=data["settle"]["ms"], springs_for=data["springs"]["for"],
+           settle_ms=data["settle"]["ms"], sweep=bezier(data, data["sweep"]["ease"]), sweep_for=data["sweep"]["for"],
+           springs_for=data["springs"]["for"],
            springs="\n".join('  "%s": {\n    ms: %s,\n    bounce: %g,\n    easing:\n      "%s",\n  },' % (name, ms, bounce, curve)
                               for name, ms, bounce, curve in spring_tokens(data)))
 
@@ -300,6 +312,9 @@ public nonisolated struct MotionScale: Sendable {{
     /// Anything entering eases out: the control points of the curve.
     public static let easeOut: (Float, Float, Float, Float) = ({ease})
 
+    /// One pass of a shimmer's band, speeding up then slowing down: the control points of the curve.
+    public static let sweepEase: (Float, Float, Float, Float) = ({sweep})
+
     /// One turn of every spinner (`MotionLoop.spinner`'s default); a loop, not a step of the scale.
     public static let spinnerPeriod: TimeInterval = {spinner}
 
@@ -322,7 +337,9 @@ public nonisolated struct MotionScale: Sendable {{
     }}
 }}
 """.format(spatial=swift_springs(data, "spatial"), effects=swift_springs(data, "effects"), src=SOURCE, steps=steps, all=", ".join(step["name"] for step in data["steps"]),
-           ceiling=data["steps"][-1]["name"], ease=ease, spinner="%g" % (data["spinner"]["ms"] / 1000))
+           ceiling=data["steps"][-1]["name"], ease=ease,
+           sweep=", ".join("%g" % value for value in data["sweep"]["ease"]),
+           spinner="%g" % (data["spinner"]["ms"] / 1000))
 
 
 # The value line of `motion.loops.spinner` in design-tokens.json, rewritten in place so the rest of
