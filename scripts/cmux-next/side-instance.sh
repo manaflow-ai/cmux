@@ -623,7 +623,7 @@ if commands.strip() and files.strip():
     print("\n".join(sorted(set(copy.findall(commands + "\n" + files)))))' "$root" "$real" "$name")" || return 0
   [[ "$used" == answered* ]] || return 0
   for d in "${found[@]}"; do
-    grep -qxF "${d##*/}" <<<"$used" || echo "$d"
+    grep -qxF "${d##*/}" < <(printf '%s\n' "$used") || echo "$d"
   done
 }
 # Remove them. Each is looked at again right before it goes (another spare may have taken the number since the list: its
