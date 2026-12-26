@@ -45,11 +45,11 @@ import Testing
             let button = try #require(views(in: row).first { $0.accessibilityIdentifier() == "cmux.classicCloud.\(id)" } as? NSButton)
             button.performClick(nil)
         }
-        #expect(sent == [.open, .show("w2")])
+        #expect(sent == [.fold, .show("w2")])
         sent = []
         let menu = row.contextMenu()
         for index in menu.items.indices where !menu.items[index].isSeparatorItem { menu.performActionForItem(at: index) }
-        #expect(sent == [.pin(true), .open, .newWorkspace, .fullClient, .network, .refresh, .rename, .pause, .status, .checkpoint, .fork, .delete])
+        #expect(sent == [.pin(true), .newTerminal, .newWorkspace, .fullClient, .network, .refresh, .rename, .pause, .status, .checkpoint, .fork, .delete])
     }
 
     /// What Classic says the machine can do decides the rest of the menu.
@@ -63,7 +63,7 @@ import Testing
         let row = ClassicCloudMachineRow(machine: machine) { action, _ in sent.append(action) }
         let menu = row.contextMenu()
         for index in menu.items.indices where !menu.items[index].isSeparatorItem && menu.items[index].submenu == nil { menu.performActionForItem(at: index) }
-        #expect(sent == [.pin(true), .move(1), .open, .newWorkspace, .desktop, .fullClient, .network, .keepAgentsUpdated(false), .refresh, .rename, .pause,
+        #expect(sent == [.pin(true), .move(1), .newTerminal, .newWorkspace, .desktop, .fullClient, .network, .keepAgentsUpdated(false), .refresh, .rename, .pause,
                          .restart, .copy("10.40.0.10"), .status, .checkpoint, .fork, .delete])
         let sizes = try #require(menu.items.first { $0.title == ClassicCloudStrings.resize }?.submenu)
         let cpus = try #require(sizes.items.first { $0.title == ClassicCloudStrings.increaseCPU }?.submenu)

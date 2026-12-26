@@ -18,9 +18,9 @@ nonisolated enum ClassicCloudStrings {
     static var empty: String { String(localized: "cloud.classic.empty", defaultValue: "No machines yet", table: "Cloud", bundle: .localizedModule) }
     static var needsPlan: String { String(localized: "cloud.classic.needsPlan", defaultValue: "Cloud v1 needs a paid cmux Classic plan.", table: "Cloud", bundle: .localizedModule) }
     static var gone: String { String(localized: "cloud.classic.gone", defaultValue: "This machine is no longer available.", table: "Cloud", bundle: .localizedModule) }
-    static var deleteBody: String { String(localized: "cloud.classic.deleteBody", defaultValue: "The machine and its files are permanently deleted.", table: "Cloud", bundle: .localizedModule) }
+    static var deleteBody: String { String(localized: "cloud.classic.deleteMachineBody", defaultValue: "This permanently deletes the machine and everything stored on it. This cannot be undone.", table: "Cloud", bundle: .localizedModule) }
     static var unreachableDetail: String { String(localized: "cloud.classic.state.unreachable", defaultValue: "Couldn't connect", table: "Cloud", bundle: .localizedModule) }
-    static func deleteTitle(_ name: String) -> String { String(format: String(localized: "cloud.classic.deleteTitle", defaultValue: "Delete %@?", table: "Cloud", bundle: .localizedModule), name) }
+    static func deleteTitle(_ name: String) -> String { String(format: String(localized: "cloud.classic.deleteMachineTitle", defaultValue: "Delete machine “%@”?", table: "Cloud", bundle: .localizedModule), name) }
 
     static func state(_ state: ClassicCloudMachineSession.State) -> String {
         switch state {

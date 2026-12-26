@@ -109,6 +109,16 @@ nonisolated struct ClassicCloudMachineOrder: Codable, Equatable, Sendable {
         return pinned.contains(id) == pinned.contains(shown[index + step])
     }
 
+    /// Puts `id` in the gap before `index` of `shown`, as near as its own kind allows: pinned machines stay first.
+    mutating func place(_ id: String, before index: Int, in shown: [String]) {
+        guard let from = shown.firstIndex(of: id) else { return }
+        var next = shown
+        next.remove(at: from)
+        let pins = next.count(where: pinned.contains), to = index > from ? index - 1 : index
+        next.insert(id, at: pinned.contains(id) ? min(max(0, to), pins) : min(max(pins, to), next.count))
+        ids = next
+    }
+
     mutating func move(_ id: String, by step: Int, in shown: [String]) {
         guard canMove(id, by: step, in: shown), let index = shown.firstIndex(of: id) else { return }
         ids = shown

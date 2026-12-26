@@ -19,6 +19,8 @@ public final class CloudClassicAppWiring {
     public private(set) var load = Load.idle
     /// The plan's sizes, ceilings and use, as Classic lists them.
     public private(set) var limits: ClassicCloudLimits?
+    /// What the machines' agents used; nil while there is no reading.
+    private(set) var usage: ClassicCloudUsage?
     /// Machines on their way, and those that failed, until retried or dismissed.
     var creates: [ClassicCloudCreate] = []
     /// The person's pins and order of the machines.
@@ -26,6 +28,7 @@ public final class CloudClassicAppWiring {
     /// The machine opened last, New Cloud Workspace's first choice.
     @ObservationIgnored public var lastOpened: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var usageTask: Task<Void, Never>?
     @ObservationIgnored private var planTask: Task<Void, Never>?
     @ObservationIgnored private let planRetry = DemandTimer(owner: "classic-cloud.plan")
     /// `GET /api/billing/plan` as the signed-in person; nil while signed out.
@@ -100,6 +103,7 @@ public final class CloudClassicAppWiring {
                 replace(with: listing.machines)
                 limits = listing.limits
                 load = .loaded
+                readUsage(client, account: scope)
             } catch {
                 guard let self, !Task.isCancelled, account == scope else { return }
                 logger.error("classic machine list failed: \(String(describing: error), privacy: .public)")
@@ -109,6 +113,26 @@ public final class CloudClassicAppWiring {
         refreshTask = task
         return task
     }
+
+    /// The rows do not wait for it: a server that has no reading leaves them saying so.
+    private func readUsage(_ client: CloudClassicVMs, account scope: String) {
+        usageTask?.cancel()
+        // task-owner: this inventory; a newer read, account change or sign-out cancels it.
+        usageTask = Task { [weak self] in
+            let reading = try? await client.usage()
+            guard let self, !Task.isCancelled, account == scope, usage != reading else { return }
+            usage = reading
+        }
+    }
+
+    /// Who may be invited into the active team, for the Invite dialog; nil: no team, or its plan cannot be read.
+    func teamSeats() async -> ClassicCloudInvite.Seats? {
+        guard let id = auth?.activeTeam.id, let detail = try? await auth?.teamDetail(id: id) else { return nil }
+        let limit = detail.billing?.memberLimit
+        return .init(canInvite: detail.viewer.permissions.inviteMembers, limit: limit, open: limit.map { max(0, $0 - (detail.billing?.memberCount ?? 0)) })
+    }
+
+    var activeTeam: (id: String, name: String)? { auth?.activeTeam.team.map { ($0.id, $0.displayName) } }
 
     /// The Classic calls for the account the list was read for; nil once it is gone.
     var vms: CloudClassicVMs? { isClassicEntitled ? client : nil }
@@ -125,12 +149,12 @@ public final class CloudClassicAppWiring {
         planTask?.cancel()
         planTask = nil
         planRetry.cancel()
-        refreshTask?.cancel()
-        refreshTask = nil
+        for task in [refreshTask, usageTask] { task?.cancel() }
+        (refreshTask, usageTask) = (nil, nil)
         account = nil
         lastOpened = nil
         load = .idle
-        limits = nil
+        (limits, usage) = (nil, nil)
         creates = []
         order = .init()
         if isClassicEntitled { isClassicEntitled = false }

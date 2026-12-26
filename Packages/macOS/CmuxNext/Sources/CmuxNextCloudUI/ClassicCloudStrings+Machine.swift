@@ -19,7 +19,7 @@ nonisolated extension ClassicCloudStrings {
     static var copyError: String { String(localized: "cloud.classic.copyError", defaultValue: "Copy Error", table: "Cloud", bundle: .localizedModule) }
     static var copyLink: String { String(localized: "cloud.classic.copyLink", defaultValue: "Copy Link", table: "Cloud", bundle: .localizedModule) }
     static var copyPort: String { String(localized: "cloud.classic.copyPort", defaultValue: "Copy Port", table: "Cloud", bundle: .localizedModule) }
-    static var copyPrivateURL: String { String(localized: "cloud.classic.copyPrivateURL", defaultValue: "Copy Private URL", table: "Cloud", bundle: .localizedModule) }
+    static var copyPrivateURL: String { String(localized: "cloud.classic.copyPrivateAddressURL", defaultValue: "Copy Private Address URL", table: "Cloud", bundle: .localizedModule) }
     static var cpu: String { String(localized: "cloud.classic.cpu", defaultValue: "CPU", table: "Cloud", bundle: .localizedModule) }
     static var creating: String { String(localized: "cloud.classic.creating", defaultValue: "Creating…", table: "Cloud", bundle: .localizedModule) }
     static var defaultImage: String { String(localized: "cloud.classic.defaultImage", defaultValue: "Default image", table: "Cloud", bundle: .localizedModule) }
@@ -57,8 +57,8 @@ nonisolated extension ClassicCloudStrings {
     static var noWorkspaces: String { String(localized: "cloud.classic.noWorkspaces", defaultValue: "No workspaces yet", table: "Cloud", bundle: .localizedModule) }
     static var open: String { String(localized: "cloud.classic.open", defaultValue: "Open", table: "Cloud", bundle: .localizedModule) }
     static var openDesktop: String { String(localized: "cloud.classic.openDesktop", defaultValue: "Open Desktop", table: "Cloud", bundle: .localizedModule) }
-    static var openFullClient: String { String(localized: "cloud.classic.openFullClient", defaultValue: "Open Full Client", table: "Cloud", bundle: .localizedModule) }
-    static var pin: String { String(localized: "cloud.classic.pin", defaultValue: "Pin", table: "Cloud", bundle: .localizedModule) }
+    static var openFullClient: String { String(localized: "cloud.classic.openFullTuiClient", defaultValue: "Open Full cmux-tui Client", table: "Cloud", bundle: .localizedModule) }
+    static var pin: String { String(localized: "cloud.classic.pinMachine", defaultValue: "Pin Machine", table: "Cloud", bundle: .localizedModule) }
     static var poolShortfall: String { String(localized: "cloud.classic.poolShortfall", defaultValue: "This size needs more than your plan's shared pool has free. Pause or delete a machine, or upgrade.", table: "Cloud", bundle: .localizedModule) }
     static var port: String { String(localized: "cloud.classic.port", defaultValue: "Port", table: "Cloud", bundle: .localizedModule) }
     static var portsFailed: String { String(localized: "cloud.classic.portsFailed", defaultValue: "Couldn't discover ports.", table: "Cloud", bundle: .localizedModule) }
@@ -68,7 +68,7 @@ nonisolated extension ClassicCloudStrings {
     static var readingPorts: String { String(localized: "cloud.classic.readingPorts", defaultValue: "Discovering ports…", table: "Cloud", bundle: .localizedModule) }
     static var remove: String { String(localized: "cloud.classic.remove", defaultValue: "Remove", table: "Cloud", bundle: .localizedModule) }
     static var renameMenu: String { String(localized: "cloud.classic.renameMenu", defaultValue: "Rename…", table: "Cloud", bundle: .localizedModule) }
-    static var resize: String { String(localized: "cloud.classic.resize", defaultValue: "Resize", table: "Cloud", bundle: .localizedModule) }
+    static var resize: String { String(localized: "cloud.classic.resizeMachine", defaultValue: "Resize machine", table: "Cloud", bundle: .localizedModule) }
     static var resized: String { String(localized: "cloud.classic.resized", defaultValue: "Machine resized", table: "Cloud", bundle: .localizedModule) }
     static var resizing: String { String(localized: "cloud.classic.resizing", defaultValue: "Resizing…", table: "Cloud", bundle: .localizedModule) }
     static var restart: String { String(localized: "cloud.classic.restart", defaultValue: "Restart Machine", table: "Cloud", bundle: .localizedModule) }
@@ -79,7 +79,7 @@ nonisolated extension ClassicCloudStrings {
     static var startingDisplay: String { String(localized: "cloud.classic.startingDisplay", defaultValue: "Starting display…", table: "Cloud", bundle: .localizedModule) }
     static var status: String { String(localized: "cloud.classic.status", defaultValue: "Status", table: "Cloud", bundle: .localizedModule) }
     static var terminal: String { String(localized: "cloud.classic.terminal", defaultValue: "Terminal", table: "Cloud", bundle: .localizedModule) }
-    static var unpin: String { String(localized: "cloud.classic.unpin", defaultValue: "Unpin", table: "Cloud", bundle: .localizedModule) }
+    static var unpin: String { String(localized: "cloud.classic.unpinMachine", defaultValue: "Unpin Machine", table: "Cloud", bundle: .localizedModule) }
     static var upgrade: String { String(localized: "cloud.classic.upgrade", defaultValue: "Upgrade", table: "Cloud", bundle: .localizedModule) }
 
     static func alreadyListed(_ entry: String) -> String { String(format: String(localized: "cloud.classic.alreadyListed", defaultValue: "“%@” is already listed.", table: "Cloud", bundle: .localizedModule), entry) }
@@ -88,7 +88,7 @@ nonisolated extension ClassicCloudStrings {
     static func forkOf(_ name: String) -> String { String(format: String(localized: "cloud.classic.forkOf", defaultValue: "Fork of %@", table: "Cloud", bundle: .localizedModule), name) }
     static func gigabytes(_ size: String) -> String { String(format: String(localized: "cloud.classic.gigabytes", defaultValue: "%@ GB", table: "Cloud", bundle: .localizedModule), size) }
     static func increaseToCPUs(_ count: Int) -> String { String(format: String(localized: "cloud.classic.increaseToCPUs", defaultValue: "Increase to %d vCPUs", table: "Cloud", bundle: .localizedModule), count) }
-    static func increaseToGB(_ size: Int) -> String { String(format: String(localized: "cloud.classic.increaseToGB", defaultValue: "Increase to %d GB", table: "Cloud", bundle: .localizedModule), size) }
+    static func increaseToGiB(_ size: Int) -> String { String(format: String(localized: "cloud.classic.increaseToGiB", defaultValue: "Increase to %d GiB", table: "Cloud", bundle: .localizedModule), size) }
     static func invalidDomain(_ entry: String) -> String { String(format: String(localized: "cloud.classic.invalidDomain", defaultValue: "“%@” is not a valid domain name.", table: "Cloud", bundle: .localizedModule), entry) }
     static func invalidRange(_ entry: String) -> String { String(format: String(localized: "cloud.classic.invalidRange", defaultValue: "“%@” is not a valid IP range.", table: "Cloud", bundle: .localizedModule), entry) }
     static func networkFor(_ name: String) -> String { String(format: String(localized: "cloud.classic.networkFor", defaultValue: "Network for %@", table: "Cloud", bundle: .localizedModule), name) }

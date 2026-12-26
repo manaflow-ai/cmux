@@ -11,6 +11,8 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         var load: @MainActor () async -> (limits: ClassicCloudLimits?, machines: [ClassicCloudCreateRequest.Source], catalog: ClassicCloudNetworkCatalog?)
         /// Edits the allowlist in its own dialog; nil when it was cancelled.
         var editNetwork: @MainActor (ClassicCloudNetworkPolicy, ClassicCloudNetworkCatalog) async -> ClassicCloudNetworkPolicy?
+        /// Opens a page that says more.
+        var openPage: @MainActor (URL) -> Void
         /// Opens the plans.
         var upgrade: @MainActor () -> Void
     }
@@ -22,7 +24,7 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
     private lazy var sizePopup = Self.popup(ClassicCloudStrings.memory, identifier: "cmux.classicCloud.new.size", target: self, action: #selector(pickSize))
     private lazy var networkPopup = Self.popup(ClassicCloudStrings.network, identifier: "cmux.classicCloud.new.network", target: self, action: #selector(pickNetwork))
     private lazy var editButton = CmuxDialogButtonView(CmuxDialogButton(id: "editNetwork", title: ClassicCloudStrings.editAllowlist, role: .normal), hint: nil, quiet: true, target: self, action: #selector(editNetwork))
-    private lazy var agentsBox = ThemedCheckbox(checkboxWithTitle: ClassicCloudStrings.keepUpdated, target: self, action: #selector(toggleAgents))
+    private lazy var agentsBox = ThemedCheckbox(checkboxWithTitle: ClassicCloudStrings.keepUpdatedShort, target: self, action: #selector(toggleAgents))
     private let noteLabel = ClassicCloudCard.label("", font: Typography.caption, ink: .secondary, lines: 2)
     private let meterLabel = ClassicCloudCard.label("", font: Typography.caption, ink: .secondary)
     private lazy var upgradeButton = CmuxDialogButtonView(CmuxDialogButton(id: "upgrade", title: ClassicCloudStrings.upgrade, role: .normal), hint: nil, quiet: true, target: self, action: #selector(upgradePressed))
@@ -34,7 +36,7 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         nameField.stringValue = form.name
         nameField.delegate = self
         agentsBox.identifier = NSUserInterfaceItemIdentifier("cmux.classicCloud.new.agents")
-        agentsBox.themedToolTip = ClassicCloudStrings.keepUpdatedHelp
+        agentsBox.themedToolTip = ClassicCloudStrings.keepUpdated
         for mode in ClassicCloudNetworkPolicy.Mode.allCases {
             networkPopup.addItem(withTitle: ClassicCloudStrings.networkMode(mode))
             networkPopup.lastItem?.representedObject = mode.rawValue
@@ -43,8 +45,8 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         addRow(ClassicCloudStrings.name, [Self.box(nameField)], fills: true)
         addRow(ClassicCloudStrings.base, [basePopup])
         addRow(ClassicCloudStrings.memory, [sizePopup])
-        addRow(ClassicCloudStrings.network, [networkPopup, editButton])
-        addRow(ClassicCloudStrings.agents, [agentsBox])
+        addRow(ClassicCloudStrings.network, [networkPopup, info(ClassicCloudStrings.isolation, ClassicCloudStrings.isolationHelp, page: "https://cmux.com/docs/cloud-security", open: actions.openPage), editButton])
+        addRow(ClassicCloudStrings.agents, [agentsBox, info(ClassicCloudStrings.agentUpdates, ClassicCloudStrings.agentUpdatesHelp, page: "https://cmux.com/docs/cloud/machines#agent-updates", open: actions.openPage)])
         // Two lines of room always, so a warning moves nothing.
         noteLabel.heightAnchor.constraint(equalToConstant: ceil(NSLayoutManager().defaultLineHeight(for: Typography.caption)) * 2).isActive = true
         add(noteLabel)
@@ -80,6 +82,7 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         networkPopup.selectItem(at: ClassicCloudNetworkPolicy.Mode.allCases.firstIndex(of: form.network.mode) ?? 0)
         sizePopup.isEnabled = !form.isFork
         networkPopup.isEnabled = !form.isFork && isLoaded
+        editButton.title = ClassicCloudStrings.allowlistSummary(form.network)
         editButton.isHidden = form.isFork || !isLoaded || form.network.mode != .allowlist
         agentsBox.isEnabled = !form.isFork
         agentsBox.state = form.keepsAgentsUpdated ? .on : .off

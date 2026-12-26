@@ -94,6 +94,24 @@ public nonisolated struct CloudClassicVMs: Sendable {
         try JSONDecoder().decode(ClassicCloudStats.self, from: await call(["verb": "stats", "id": id], .seconds(30)))
     }
 
+    /// Asks `emails` into team `id`; the addresses that could not be asked.
+    func invite(_ emails: [String], team id: String, asAdmin: Bool) async throws -> [String] {
+        struct Reply: Decodable { var failed: [String] }
+        let args: [String: any Sendable] = ["verb": "invite", "team_id": id, "emails": emails, "role": asAdmin ? "admin" : "member"]
+        return try JSONDecoder().decode(Reply.self, from: await call(args, .seconds(40))).failed
+    }
+
+    /// A link that joins team `id` as a member for 7 days.
+    func inviteLink(team id: String) async throws -> String {
+        struct Reply: Decodable { var url: String }
+        return try JSONDecoder().decode(Reply.self, from: await call(["verb": "invite_link", "team_id": id], .seconds(40))).url
+    }
+
+    /// What each machine's agents used; a server without the reading refuses.
+    public func usage() async throws -> ClassicCloudUsage {
+        try JSONDecoder().decode(ClassicCloudUsage.self, from: await call(["verb": "usage"], .seconds(25)))
+    }
+
     func resize(_ id: String, _ resize: ClassicCloudResize) async throws {
         _ = try await call(["verb": "resize", "id": id, resize.argument.name: resize.argument.value], .seconds(310))
     }

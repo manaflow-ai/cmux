@@ -11,7 +11,14 @@ public nonisolated struct ClassicCloudMachineDetails: Decodable, Equatable, Send
 
     public nonisolated struct Shape: Decodable, Equatable, Sendable { public var vcpus, memoryMb, diskMb: Int? }
 
+    /// Who made the machine, as their team knows them.
+    public nonisolated struct Creator: Decodable, Equatable, Sendable { public var displayName: String? }
+
     public var kind: String?
+    public var image: String?
+    public var createdBy: Creator?
+    /// Milliseconds since 1970.
+    public var createdAt: Double?
     public var address: Address?
     public var capabilities: Capabilities?
     /// `latest` keeps the machine's coding agents up to date, `image` keeps the image's; nil: an older server.
@@ -28,6 +35,14 @@ public nonisolated struct ClassicCloudMachineDetails: Decodable, Equatable, Send
     var canRestart: Bool { capabilities?.restart ?? false }
     /// Without a fork of the provider's own, Classic makes one from a snapshot.
     var canFork: Bool { capabilities?.fork ?? true || canCheckpoint && capabilities?.restore ?? true }
+
+    /// "vm_1 · Desktop · by Ada · 3 hr. ago": the machine's id, what it is, who made it and when.
+    func facts(id: String) -> String {
+        let creator = createdBy?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let age = createdAt.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
+        return [id, isDesktop ? ClassicCloudStrings.kindDesktop : ClassicCloudStrings.kindTerminal, creator.isEmpty ? nil : ClassicCloudStrings.createdBy(creator),
+                age?.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))].compactMap(\.self).joined(separator: " · ")
+    }
 
     var isDesktop: Bool { kind == "desktop" }
     var privateAddress: String? { address?.ipv4 ?? address?.ipv6 }
@@ -101,7 +116,7 @@ nonisolated enum ClassicCloudResize: Equatable, Sendable {
     var title: String {
         switch self {
         case .cpu(let count): ClassicCloudStrings.increaseToCPUs(count)
-        case .memoryGB(let size), .diskGB(let size): ClassicCloudStrings.increaseToGB(size)
+        case .memoryGB(let size), .diskGB(let size): ClassicCloudStrings.increaseToGiB(size)
         }
     }
 
@@ -128,6 +143,25 @@ nonisolated enum ClassicCloudResize: Equatable, Sendable {
         case .cpu: return limits.poolFits(vcpus: target - current, memoryMb: 0)
         case .memoryGB: return limits.poolFits(vcpus: 0, memoryMb: target - current)
         case .diskGB: return true
+        }
+    }
+}
+
+/// What the agents of each machine used over the last days, at their API's prices.
+public nonisolated struct ClassicCloudUsage: Decodable, Equatable, Sendable {
+    public nonisolated struct Machine: Decodable, Equatable, Sendable {
+        public var id: String
+        public var totalTokens, apiEquivalentUsd: Double
+    }
+
+    public var periodDays: Int
+    public var machines: [Machine]
+
+    /// "$1.23 · 41K tokens · 30d", a measured zero included; nil: classic has no reading of the machine.
+    func text(_ id: String) -> String? {
+        machines.first { $0.id == id }.map {
+            ClassicCloudStrings.usage(cost: $0.apiEquivalentUsd.formatted(.currency(code: "USD").presentation(.narrow)),
+                                      tokens: $0.totalTokens.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))), days: periodDays)
         }
     }
 }

@@ -18,12 +18,12 @@ final class ClassicCloudNetworkCard: ClassicCloudCard {
     private let entries = ClassicCloudRowList()
     private let noteLabel = ClassicCloudCard.label("", font: Typography.caption, ink: .secondary, lines: 3)
 
-    init(title: String, policy: ClassicCloudNetworkPolicy, catalog: ClassicCloudNetworkCatalog, applied: ClassicCloudNetworkState.Applied? = nil) {
+    init(title: String, policy: ClassicCloudNetworkPolicy, catalog: ClassicCloudNetworkCatalog, applied: ClassicCloudNetworkState.Applied? = nil, openPage: @escaping (URL) -> Void) {
         (self.policy, self.catalog) = (policy, catalog)
         super.init(title: title, identifier: "cmux.classicCloud.network")
         for mode in ClassicCloudNetworkPolicy.Mode.allCases { modePopup.addItem(withTitle: ClassicCloudStrings.networkMode(mode)) }
         for transport in ["TCP", "UDP"] { transportPopup.addItem(withTitle: transport) }
-        addRow(ClassicCloudStrings.access, [modePopup])
+        addRow(ClassicCloudStrings.access, [modePopup, info(ClassicCloudStrings.isolation, ClassicCloudStrings.isolationHelp, page: "https://cmux.com/docs/cloud-security", open: openPage)])
 
         presetBoxes = catalog.presets.enumerated().map { index, preset in
             let box = ThemedCheckbox(checkboxWithTitle: preset.label, target: self, action: #selector(togglePreset))
@@ -48,7 +48,9 @@ final class ClassicCloudNetworkCard: ClassicCloudCard {
         // Three lines of room always, so a refused entry moves nothing.
         noteLabel.heightAnchor.constraint(equalToConstant: ceil(NSLayoutManager().defaultLineHeight(for: Typography.caption)) * 3).isActive = true
         add(noteLabel)
-        finish(accept: ClassicCloudStrings.save)
+        let state = Self.label(ClassicCloudStrings.networkState(applied?.state) ?? "", font: Typography.caption, ink: applied?.state == "failed" ? .danger : .secondary)
+        finish(accept: ClassicCloudStrings.save, leading: [state])
+        acceptButton?.themedToolTip = ClassicCloudStrings.networkLive
         show(problem: applied?.state == "failed" ? applied?.error ?? ClassicCloudStrings.networkNotApplied : nil)
     }
 

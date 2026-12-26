@@ -7,7 +7,10 @@ final class ClassicCloudDetailsView: NSStackView {
     nonisolated enum Tab: String, CaseIterable, Sendable { case ports, terminals, displays, resources }
 
     nonisolated struct Content: Equatable, Sendable {
-        nonisolated struct Terminal: Identifiable, Equatable, Sendable { let id, name, workspace: String }
+        nonisolated struct Terminal: Identifiable, Equatable, Sendable {
+            let id, name, workspace: String
+            var isDraggable = false
+        }
         nonisolated struct Gauge: Equatable, Sendable { let title, value: String }
 
         var open: Tab?
@@ -35,7 +38,7 @@ final class ClassicCloudDetailsView: NSStackView {
     }
 
     /// The create rows' ids in the open tab.
-    nonisolated static let newTerminal = "new-terminal", newDisplay = "new-display"
+    nonisolated static let newTerminal = "new-terminal", newDisplay = "new-display", close = "close", refreshPorts = "refresh-ports"
 
     var onTab: ((Tab) -> Void)? {
         get { strip.onTab }
@@ -72,24 +75,26 @@ final class ClassicCloudDetailsView: NSStackView {
 
     /// The open tab's rows, or the line that says why there are none.
     static func items(_ content: Content) -> [ClassicCloudRowList.Item] {
-        func line(_ text: String) -> ClassicCloudRowList.Item { .init(id: "line", title: text, indent: indent, isPressable: false, isQuiet: true) }
+        func line(_ text: String, id: String = "line") -> ClassicCloudRowList.Item { .init(id: id, title: text, indent: indent, isPressable: false, isQuiet: true, toolTip: text) }
         func create(_ id: String, _ title: String) -> ClassicCloudRowList.Item {
             .init(id: id, title: title, icon: "plus", indent: indent, identifier: "cmux.classicCloud.\(id)", isQuiet: true)
         }
+        let again = ClassicCloudRowList.Item(id: refreshPorts, title: ClassicCloudStrings.refresh, icon: "arrow.clockwise", indent: indent, identifier: "cmux.classicCloud.\(refreshPorts)")
         switch content.open {
         case nil: return []
         case .ports:
             guard content.ports.isEmpty else {
-                return content.ports.map { .init(id: String($0), title: ":\($0)", icon: "network", indent: indent, identifier: "cmux.classicCloud.port.\($0)") }
+                return content.ports.map { .init(id: String($0), title: ":\($0)", icon: "network", indent: indent, identifier: "cmux.classicCloud.port.\($0)", toolTip: ClassicCloudStrings.openPortHelp) }
             }
             switch content.portsPhase {
             case .idle, .reading: return [line(ClassicCloudStrings.readingPorts)]
-            case .read: return [line(ClassicCloudStrings.noPorts)]
-            case .failed: return [line(ClassicCloudStrings.portsFailed)]
+            case .read: return [line(ClassicCloudStrings.noPorts), line(ClassicCloudStrings.noPortsHelp, id: "help"), again]
+            case .failed: return [line(ClassicCloudStrings.portsFailed), line(ClassicCloudStrings.portsFailedHelp, id: "help"), again]
             }
         case .terminals:
             let rows: [ClassicCloudRowList.Item] = content.terminals.map {
-                .init(id: $0.id, title: $0.name, detail: $0.workspace, icon: "terminal", indent: indent, identifier: "cmux.classicCloud.terminal.\($0.id)")
+                .init(id: $0.id, title: $0.name, detail: $0.workspace, icon: "terminal", indent: indent, identifier: "cmux.classicCloud.terminal.\($0.id)",
+                      buttons: [.init(id: close, label: ClassicCloudStrings.closeTab, symbol: "xmark")], isDraggable: $0.isDraggable)
             }
             return [create(newTerminal, ClassicCloudStrings.newTerminal)] + (rows.isEmpty ? [line(ClassicCloudStrings.noTerminals)] : rows)
         case .displays:

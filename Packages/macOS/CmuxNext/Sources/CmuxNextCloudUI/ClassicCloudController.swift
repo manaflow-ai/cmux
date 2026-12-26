@@ -8,6 +8,9 @@ import CmuxNextDesign
 public import CmuxNextSettings
 import Foundation
 
+/// Where a page of a machine opens: the window's browser, a new tab, or a new pane beside.
+public nonisolated enum ClassicCloudPlace: Sendable { case browser, tab, pane }
+
 /// What a person does with their Classic Cloud machines: the Cloud v1 pane, the sidebar's machine headers and ⌘Y/⇧⌘Y all
 /// run these, so each says and does the same. The App hands only what it alone has (``Host``), for one window.
 @MainActor
@@ -30,24 +33,36 @@ public struct ClassicCloudController {
         public var openURL: (URL) -> Void
         /// Runs a command in a new terminal workspace of this Mac.
         public var runLocally: ((_ command: String, _ name: String) async throws -> Void)?
-        /// The app's own menu of a workspace, and of a tab.
-        public var workspaceMenu: (_ id: String, _ machine: String) -> NSMenu?
-        public var tabMenu: (_ id: String, _ machine: String) -> NSMenu?
         /// A workspace's name as the sidebar shows it.
         public var workspaceName: (WorkspaceModel) -> String
         /// A tab's name as its strip shows it.
         public var tabName: (TabModel) -> String
 
+        /// The active team, for the pane's header.
+        public var team: () -> (name: String?, isSwitching: Bool) = { (nil, false) }
+        /// The team menu, whose Invite and Create Team… run the pane's own dialogs.
+        public var teamMenu: (_ invite: @escaping () -> Void, _ createTeam: @escaping () -> Void) -> NSMenu? = { _, _ in nil }
+        /// Shows the team's members, and makes a team.
+        public var manageTeam: () -> Void = {}
+        public var createTeam: (_ name: String) -> Void = { _ in }
+        /// Runs one of the app's actions on a machine's workspace or tab, as a person's press.
+        public var perform: (ActionID, ActionTargetRef, _ machine: String) -> Void = { _, _, _ in }
+        /// An action's keys as the person set them.
+        public var shortcut: (ActionID) -> String? = { _ in nil }
+        /// The workspace the window shows.
+        public var currentWorkspace: () -> String? = { nil }
+        /// Opens a page in a new tab or a new pane of the window; nil: this window can not, and ``openURL`` does.
+        public var openPage: ((URL, ClassicCloudPlace) -> Void)?
+
         public init(window: @escaping () -> NSWindow?, currentMachine: @escaping () -> String?, show: @escaping (String) -> Void,
                     createWorkspace: @escaping (DaemonService) async throws -> String, errorText: @escaping (any Error) -> String,
                     nextCloudOpen: @escaping () -> Bool, showTab: @escaping (String, String) -> Void = { _, _ in },
                     openURL: @escaping (URL) -> Void = { _ = LinkRouter.shared.open($0) }, runLocally: ((String, String) async throws -> Void)? = nil,
-                    workspaceMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil }, tabMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil },
                     workspaceName: @escaping (WorkspaceModel) -> String = { $0.displayName }, tabName: @escaping (TabModel) -> String = { $0.displayTitle }) {
             (self.window, self.currentMachine, self.show) = (window, currentMachine, show)
             (self.createWorkspace, self.errorText, self.nextCloudOpen) = (createWorkspace, errorText, nextCloudOpen)
             self.tabName = tabName
-            (self.showTab, self.openURL, self.runLocally, self.workspaceMenu, self.tabMenu, self.workspaceName) = (showTab, openURL, runLocally, workspaceMenu, tabMenu, workspaceName)
+            (self.showTab, self.openURL, self.runLocally, self.workspaceName) = (showTab, openURL, runLocally, workspaceName)
         }
     }
 
@@ -122,14 +137,37 @@ public struct ClassicCloudController {
                 return (inventory.limits, sources(), await catalog)
             },
             editNetwork: { policy, catalog in
-                let card = ClassicCloudNetworkCard(title: ClassicCloudStrings.network, policy: policy, catalog: catalog)
+                let card = ClassicCloudNetworkCard(title: ClassicCloudStrings.network, policy: policy, catalog: catalog, openPage: host.openURL)
                 return await card.ask(over: window) ? card.policy : nil
             },
-            upgrade: { Self.plans.map(host.openURL) }))
+            openPage: host.openURL, upgrade: { Self.plans.map(host.openURL) }))
         guard await sheet.ask(over: window) else { return nil }
         if !sheet.form.isFork { UserDefaults.standard.set(sheet.form.keepsAgentsUpdated, forKey: Self.keepsAgentsUpdatedKey) }
         return sheet.form.request
     }
+
+    // MARK: Team
+
+    func invite() async {
+        guard let window = host.window(), let vms = inventory.vms, let team = inventory.activeTeam else { return }
+        let card = ClassicCloudInviteCard(team: team.name, actions: .init(
+            seats: { await inventory.teamSeats() }, send: { try await vms.invite($0, team: team.id, asAdmin: $1) }, link: { try await vms.inviteLink(team: team.id) },
+            copy: copy, errorText: host.errorText, manage: host.manageTeam))
+        _ = await card.ask(over: window)
+    }
+
+    func createTeam() async {
+        guard let window = host.window() else { return }
+        let spec = CmuxDialogSpec(title: ClassicCloudStrings.createTeam, lines: [ClassicCloudStrings.createTeamHelp],
+                                  fields: [.text("name", initial: "", label: ClassicCloudStrings.teamName)],
+                                  buttons: [.cancel(CloudStrings.cancel), CmuxDialogButton(id: "create", title: CloudStrings.createConfirmButton, role: .default)],
+                                  leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.createTeam")
+        let answer = await CmuxDialogCenter.shared.present(spec, in: .window(window))
+        let name = answer.values["name"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if answer.button == "create", !name.isEmpty { host.createTeam(name) }
+    }
+
+    func openPlans() { Self.plans.map(host.openURL) }
 
     private static let plans = URL(string: "https://cmux.com/pricing")
 
@@ -145,17 +183,18 @@ public struct ClassicCloudController {
 
     func rename(_ session: ClassicCloudMachineSession) async {
         guard let window = host.window() else { return }
-        let spec = CmuxDialogSpec(title: ClassicCloudStrings.rename,
-                                  fields: [.text("name", initial: session.name, label: ClassicCloudStrings.name)],
+        let spec = CmuxDialogSpec(title: ClassicCloudStrings.renameTitle(session.name), lines: [ClassicCloudStrings.renameHelp],
+                                  fields: [.text("name", initial: session.name, label: ClassicCloudStrings.label)],
                                   buttons: [.cancel(CloudStrings.cancel), CmuxDialogButton(id: "rename", title: ClassicCloudStrings.rename, role: .default)],
                                   leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.rename")
         let answer = await CmuxDialogCenter.shared.present(spec, in: .window(window))
         let name = answer.values["name"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard answer.button == "rename", !name.isEmpty, name != session.name else { return }
+        guard answer.button == "rename", name != session.name else { return }
         await reporting(session.machineID) {
             guard let vms = inventory.vms else { throw Self.gone }
             try await vms.rename(session.machineID, to: name)
-            session.name = name
+            // Without a label the machine goes by its own name, which the list knows.
+            if name.isEmpty { await inventory.reload()?.value } else { session.name = name }
         }
     }
 

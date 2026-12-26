@@ -19,6 +19,8 @@ final class ClassicCloudTabStrip: NSView {
     static let height: CGFloat = 28
     private static let tabHeight: CGFloat = 20
     var onTab: ((Tab) -> Void)?
+    /// The strip's right-click, on a tab or beside them.
+    var menuOnRightClick: (() -> NSMenu?)?
     private var open: Tab?
     private var counts: [Tab: Int] = [:]
     private var tabs: [(tab: Tab, button: ClassicCloudPressButton, label: NSTextField)] = []
@@ -33,6 +35,7 @@ final class ClassicCloudTabStrip: NSView {
             let button = ClassicCloudPressButton(label: ClassicCloudStrings.tab(tab)), label = NSTextField(labelWithString: "")
             button.translatesAutoresizingMaskIntoConstraints = true
             button.onPress = { [weak self] in self?.onTab?(tab) }
+            button.menuOnRightClick = { [weak self] in self?.menuOnRightClick?() }
             button.setAccessibilityIdentifier("cmux.classicCloud.tab.\(tab.rawValue)")
             label.lineBreakMode = .byTruncatingTail
             button.addSubview(label)
@@ -63,6 +66,8 @@ final class ClassicCloudTabStrip: NSView {
         }
         return text
     }
+
+    override func menu(for event: NSEvent) -> NSMenu? { menuOnRightClick?() }
 
     override func layout() {
         super.layout()

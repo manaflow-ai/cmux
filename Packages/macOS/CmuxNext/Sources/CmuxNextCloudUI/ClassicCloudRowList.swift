@@ -3,7 +3,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// A column of one-line rows under a machine (workspaces and what they hold, ports, terminals, displays, gauges): a
-/// chevron when it opens, an icon, a title, a quiet detail, a click and a right-click menu. Rows are kept by id, so an
+/// chevron when it opens, an icon, a title, a quiet detail, a click, a right-click menu, and buttons under the pointer. Rows are kept by id, so an
 /// update never takes one from under the pointer.
 final class ClassicCloudRowList: NSStackView {
     /// Classic's compact tree: 22 pt rows, 10 pt a level, a 16 pt chevron slot 2 pt before a 16 pt icon slot, 4 pt to the title.
@@ -24,7 +24,18 @@ final class ClassicCloudRowList: NSStackView {
         var isQuiet = false
         /// Whether its chevron is open; nil: it holds nothing.
         var isOpen: Bool?
+        /// The title stands out: the workspace the window shows.
+        var isCurrent = false
+        /// What the pointer reads over it; empty: nothing.
+        var toolTip = ""
+        /// What it offers under the pointer, in order.
+        var buttons: [Button] = []
+        /// Whether it can be pulled into a pane.
+        var isDraggable = false
     }
+
+    /// A small button at a row's end, there while the pointer is over the row. The row's menu has the same verb.
+    nonisolated struct Button: Equatable, Sendable { let id, label, symbol: String }
 
     /// One row: its press target, and its chevron beside it.
     private final class Row: NSView {
@@ -34,6 +45,9 @@ final class ClassicCloudRowList: NSStackView {
         let title = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
         private lazy var iconLeading = icon.leadingAnchor.constraint(equalTo: leadingAnchor)
         private lazy var titleLeading = title.leadingAnchor.constraint(equalTo: leadingAnchor)
+        private let hoverButtons = NSStackView()
+        private var shownButtons: [Button] = []
+        var onButton: ((String) -> Void)?
 
         init() {
             super.init(frame: .zero)
@@ -41,7 +55,11 @@ final class ClassicCloudRowList: NSStackView {
             for label in [title, detail] { label.lineBreakMode = .byTruncatingTail }
             title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             detail.setContentCompressionResistancePriority(.init(200), for: .horizontal)
-            detail.setContentHuggingPriority(.required, for: .horizontal)
+            hoverButtons.spacing = 0
+            hoverButtons.isHidden = true
+            hoverButtons.translatesAutoresizingMaskIntoConstraints = false
+            button.onHover = { [weak self] in self?.pointer(isOver: $0) }
+            buttonsGone = hoverButtons.widthAnchor.constraint(equalToConstant: 0)
             for view in [icon, title, detail] {
                 view.translatesAutoresizingMaskIntoConstraints = false
                 button.addSubview(view)
@@ -49,6 +67,8 @@ final class ClassicCloudRowList: NSStackView {
             chevron.imagePosition = .imageOnly
             addSubview(button)
             addSubview(chevron)
+            addSubview(hoverButtons)
+            buttonsGone?.isActive = true
             NSLayoutConstraint.activate([
                 heightAnchor.constraint(equalToConstant: ClassicCloudRowList.rowHeight),
                 button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space2),
@@ -60,8 +80,11 @@ final class ClassicCloudRowList: NSStackView {
                 chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
                 chevron.widthAnchor.constraint(equalToConstant: ClassicCloudRowList.slot), chevron.heightAnchor.constraint(equalToConstant: ClassicCloudRowList.slot),
                 titleLeading, title.centerYAnchor.constraint(equalTo: centerYAnchor),
-                detail.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: Metrics.space2),
-                detail.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -Metrics.space2),
+                // As in classic, the detail follows the title instead of the far edge.
+                detail.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: Metrics.space2),
+                detail.trailingAnchor.constraint(lessThanOrEqualTo: hoverButtons.leadingAnchor, constant: -Metrics.space1),
+                hoverButtons.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -Metrics.space1),
+                hoverButtons.centerYAnchor.constraint(equalTo: centerYAnchor),
                 detail.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
             ])
         }
@@ -69,7 +92,33 @@ final class ClassicCloudRowList: NSStackView {
         @available(*, unavailable)
         required init?(coder: NSCoder) { nil }
 
+        /// Holds the buttons at no width while the pointer is elsewhere, so a title has the whole row.
+        private var buttonsGone: NSLayoutConstraint?
+
+        private func pointer(isOver: Bool) {
+            let shows = isOver && !shownButtons.isEmpty
+            buttonsGone?.isActive = !shows
+            hoverButtons.isHidden = !shows
+        }
+
+        private func show(_ buttons: [Button]) {
+            guard buttons != shownButtons else { return }
+            shownButtons = buttons
+            hoverButtons.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for button in buttons {
+                let view = ClassicCloudPressButton(label: button.label, image: .icon(symbol: button.symbol, size: 11))
+                view.themedToolTip = button.label
+                view.setAccessibilityIdentifier("cmux.classicCloud.row.\(button.id)")
+                view.onPress = { [weak self] in self?.onButton?(button.id) }
+                hoverButtons.addArrangedSubview(view)
+                NSLayoutConstraint.activate([view.widthAnchor.constraint(equalToConstant: 20), view.heightAnchor.constraint(equalToConstant: 20)])
+            }
+            if buttons.isEmpty { pointer(isOver: false) }
+        }
+
         func show(_ item: Item) {
+            show(item.buttons)
+            button.themedToolTip = item.toolTip.isEmpty ? nil : item.toolTip
             (title.stringValue, detail.stringValue) = (item.title, item.detail)
             icon.image = item.icon.isEmpty ? nil : .icon(symbol: item.icon, size: 14)
             iconLeading.constant = item.indent
@@ -85,7 +134,8 @@ final class ClassicCloudRowList: NSStackView {
         }
 
         func applyColors(_ item: Item) {
-            title.font = Typography.body
+            title.font = item.isCurrent ? Typography.bodyEmphasized : Typography.body
+            for case let view as ClassicCloudPressButton in hoverButtons.arrangedSubviews { view.contentTintColor = Palette.textSecondary }
             title.textColor = item.isQuiet ? Palette.textTertiary : Palette.textPrimary
             detail.font = Typography.caption
             detail.textColor = Palette.textTertiary
@@ -98,6 +148,10 @@ final class ClassicCloudRowList: NSStackView {
     /// A press on a row's chevron.
     var onToggle: ((String) -> Void)?
     var menuFor: ((String) -> NSMenu?)?
+    /// A press on a row's button: the row, then the button.
+    var onButton: ((String, String) -> Void)?
+    /// A row was pulled.
+    var onDrag: ((String, NSEvent, NSView) -> Void)?
     private(set) var items: [Item] = []
     private var rows: [String: Row] = [:]
 
@@ -123,6 +177,7 @@ final class ClassicCloudRowList: NSStackView {
         for (index, item) in next.enumerated() {
             let row = rows[item.id] ?? makeRow(item.id)
             row.show(item)
+            row.button.onDrag = item.isDraggable ? { [weak self, weak row] event in if let row { self?.onDrag?(item.id, event, row) } } : nil
             guard arrangedSubviews.firstIndex(of: row) != index else { continue }
             insertArrangedSubview(row, at: index)
             row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
@@ -134,6 +189,7 @@ final class ClassicCloudRowList: NSStackView {
         let row = Row()
         row.button.onPress = { [weak self] in self?.onPress?(id) }
         row.button.menuOnRightClick = { [weak self] in self?.menuFor?(id) }
+        row.onButton = { [weak self] in self?.onButton?(id, $0) }
         row.chevron.onPress = { [weak self] in self?.onToggle?(id) }
         rows[id] = row
         return row

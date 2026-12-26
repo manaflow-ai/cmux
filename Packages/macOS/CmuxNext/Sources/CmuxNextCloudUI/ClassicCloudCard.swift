@@ -93,8 +93,8 @@ class ClassicCloudCard: NSView {
     }
 
     /// The last row, and the glass around it all: `leading`, then Cancel and the button that accepts.
-    func finish(accept: String, leading: [NSView] = []) {
-        let cancel = CmuxDialogButtonView(standalone: CmuxDialogButton(id: "cancel", title: CloudStrings.cancel, role: .cancel), target: self, action: #selector(cancelPressed))
+    func finish(accept: String, cancel: String = CloudStrings.cancel, leading: [NSView] = []) {
+        let cancel = CmuxDialogButtonView(standalone: CmuxDialogButton(id: "cancel", title: cancel, role: .cancel), target: self, action: #selector(cancelPressed))
         let accept = CmuxDialogButtonView(standalone: CmuxDialogButton(id: "accept", title: accept, role: .default), target: self, action: #selector(acceptPressed))
         acceptButton = accept
         for button in [cancel, accept] {
@@ -143,6 +143,19 @@ class ClassicCloudCard: NSView {
 
     /// Whether the card closes on its accepting button; one with a problem to show answers false.
     func accepts() -> Bool { true }
+
+    /// Closes the card as Cancel does.
+    func close() { end?(false) }
+
+    /// An info circle: its text shows under the pointer, and a press opens the page that says more.
+    func info(_ title: String, _ text: String, page: String, open: @escaping (URL) -> Void) -> NSView {
+        let button = ClassicCloudPressButton(label: title, image: .icon(symbol: "info.circle", size: 13))
+        button.themedToolTip = text
+        button.setAccessibilityHelp(text)
+        button.onPress = { URL(string: page).map(open) }
+        NSLayoutConstraint.activate([button.widthAnchor.constraint(equalToConstant: 20), button.heightAnchor.constraint(equalToConstant: 20)])
+        return button
+    }
 
     @objc private func acceptPressed() { if accepts() { end?(true) } }
     @objc private func cancelPressed() { end?(false) }

@@ -48,16 +48,31 @@ extension ClassicCloudController {
         let make: @MainActor (WorkspaceSpawn, DaemonService?) async throws -> String = { [weak services] in try await Self.live(services).windows.createWorkspace($0, on: $1, into: shown()?.id) }
         let frame: () -> WindowController? = { [weak services] in shown().flatMap { services?.windows.controller(for: $0.id) } }
         let tabName: @MainActor (TabModel) -> String = { [weak services] tab in services.map { TabTitleResolver(services: $0).title(tab) } ?? tab.displayTitle }
-        self.init(inventory: services.machines.classicInventory, host: .init(
+        let registry = services.registry
+        var host = Host(
             window: { frame()?.window }, currentMachine: { shown()?.machineID },
             show: { [weak services] id in shown().map { services?.windows.show(workspaceID: id, in: $0, from: .thisWindow) } },
             createWorkspace: { try await make(WorkspaceSpawn(), $0) }, errorText: { ($0 as? AgentPaneCloudMachines.ClassicRefusal)?.message ?? CloudStrings.errorText($0) },
             nextCloudOpen: { AgentPaneCloudEnvironmentsFlag.cloudReleased }, showTab: { [weak services] in _ = services?.revealTab($0, onMachine: $1) },
             openURL: { [weak services] url in if services.map({ PaneBrowserTabOpener.reveal(url, in: frame(), services: $0) }) != true { LinkRouter.shared.open(url) } },
             runLocally: { [weak services] in _ = try await make(WorkspaceSpawn(name: $1, command: $0), services?.daemon) },
-            workspaceMenu: { id, machine in frame().flatMap { SidebarContextMenus.menu(for: .workspaces([WorkspaceID(id)]), model: $0.sidebar.model, services: $0.services, scope: $0.sidebar.container.themeScope.fullStrength, workspaceMachineID: machine) } },
-            tabMenu: { [weak services] in services?.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: $0), machineID: $1) }, workspaceName: { [weak services] in services?.shownWorkspaceName($0) ?? $0.displayName },
-            tabName: tabName))
+            workspaceName: { [weak services] in services?.shownWorkspaceName($0) ?? $0.displayName }, tabName: tabName)
+        host.team = { [weak services] in (services?.cloud.auth.activeTeam.team?.displayName, services?.cloud.auth.activeTeam.isSwitching == true) }
+        host.teamMenu = { [weak services] invite, create in
+            ProfileMenuBuilder(registry: registry).makeTeamMenu(signedInAs: (services?.cloud.auth.user?.primaryEmail).map(ClassicCloudController.signedInAs),
+                                                                invite: ClassicCloudController.inviteItem(invite), createTeam: ClassicCloudController.createTeamItem(create))
+        }
+        host.manageTeam = { registry.perform("accounts.show") }
+        host.createTeam = { registry.perform("accounts.createTeam", invocation: ActionInvocation(arguments: ["name": .string($0)])) }
+        host.perform = { registry.perform($0, invocation: ActionInvocation(target: $1).onMachine($2)) }
+        host.shortcut = { registry.effectiveShortcut(for: $0)?.displayString }
+        host.currentWorkspace = { shown()?.workspaceID }
+        host.openPage = { url, place in
+            guard let pane = frame()?.focusedPane else { return LinkRouter.shared.open(url) }
+            let splits = place == .pane && PaneBrowserTabOpener(controller: pane).opensInSplit
+            _ = pane.newBrowserTab(url: url, split: splits ? BrowserTabSplitRequest(direction: .right) { _ in } : nil)
+        }
+        self.init(inventory: services.machines.classicInventory, host: host)
     }
 
     /// The sidebar's machines from elsewhere. A Classic VM's header is its entry point, even before its daemon lists a workspace.

@@ -1,6 +1,7 @@
 import AppKit
+import CmuxNextActions
 
-/// A machine's menu and a port's, in classic cmux's order. Each row sends the action its click in the pane would.
+/// The menus of a machine and its rows, in classic cmux's words and order. Each row sends the action its click in the pane would.
 extension ClassicCloudMachineRow {
     func contextMenu() -> NSMenu {
         let menu = NSMenu(), details = machine.details
@@ -10,7 +11,7 @@ extension ClassicCloudMachineRow {
         if machine.moves.down { add(ClassicCloudStrings.moveDown, .move(1), to: menu) }
         menu.addItem(.separator())
 
-        add(ClassicCloudStrings.open, .open, to: menu)
+        add(ClassicCloudStrings.openShell, .newTerminal, to: menu)
         add(ClassicCloudStrings.newWorkspace, .newWorkspace, to: menu)
         if details.isDesktop { add(ClassicCloudStrings.openDesktop, .desktop, to: menu) }
         add(ClassicCloudStrings.openFullClient, .fullClient, to: menu)
@@ -20,7 +21,9 @@ extension ClassicCloudMachineRow {
         add(ClassicCloudStrings.networkMenu, .network, to: menu)
         // Only when the server reports the setting: an older one has no route for it.
         if let updates = details.agentUpdates {
-            add(ClassicCloudStrings.keepAgentsUpdated, .keepAgentsUpdated(updates != "latest"), to: menu).state = updates == "latest" ? .on : .off
+            let item = add(ClassicCloudStrings.keepAgentsUpdated, .keepAgentsUpdated(updates != "latest"), to: menu)
+            item.state = updates == "latest" ? .on : .off
+            item.toolTip = ClassicCloudStrings.agentUpdatesHelp
         }
         add(ClassicCloudStrings.refresh, .refresh, to: menu)
         menu.addItem(.separator())
@@ -60,10 +63,57 @@ extension ClassicCloudMachineRow {
         return item
     }
 
+    func workspaceMenu(_ id: String) -> NSMenu {
+        let menu = NSMenu()
+        add(ClassicCloudStrings.openWorkspace, .show(id), to: menu)
+        add(ClassicCloudStrings.newTerminalHere, .newTerminalIn(id), to: menu)
+        menu.addItem(.separator())
+        add(ClassicCloudStrings.renameMenu, .perform("renameWorkspace", .workspace(id)), to: menu)
+        add(ClassicCloudStrings.copyWorkspaceID, .copy(id), to: menu)
+        menu.addItem(.separator())
+        add(ClassicCloudStrings.closeWorkspace, .perform("closeWorkspace", .workspace(id)), to: menu)
+        return menu
+    }
+
+    func tabMenu(_ id: String) -> NSMenu {
+        let menu = NSMenu()
+        add(ClassicCloudStrings.open, .showTab(id), to: menu)
+        menu.addItem(.separator())
+        add(ClassicCloudStrings.copySurfaceID, .copy(id), to: menu)
+        menu.addItem(.separator())
+        add(ClassicCloudStrings.renameMenu, .perform("renameTab", .tab(id)), to: menu)
+        add(ClassicCloudStrings.closeTab, .perform("closeTab", .tab(id)), to: menu)
+        return menu
+    }
+
+    /// The menu of Ports, Terminals, Displays and Resources, and of the open one's empty rows.
+    func tabsMenu() -> NSMenu {
+        let menu = NSMenu()
+        add(ClassicCloudStrings.newTerminal, .newTerminal, to: menu)
+        if machine.tabs.canStartDisplay, !machine.tabs.isStartingDisplay { add(ClassicCloudStrings.newDisplay, .newDisplay, to: menu) }
+        add(ClassicCloudStrings.refresh, .refreshTabs, to: menu)
+        return menu
+    }
+
+    func displayMenu(_ number: Int) -> NSMenu {
+        let menu = NSMenu()
+        addPlaces(to: menu) { .display(number, $0) }
+        menu.addItem(.separator())
+        add(ClassicCloudStrings.copyLink, .copyDisplayLink(number), to: menu)
+        return menu
+    }
+
+    /// Open, Open in New Tab and Open in New Pane.
+    private func addPlaces(to menu: NSMenu, _ open: (ClassicCloudPlace) -> Action) {
+        add(ClassicCloudStrings.open, open(.browser), to: menu)
+        add(ClassicCloudStrings.openInNewTab, open(.tab), to: menu)
+        add(ClassicCloudStrings.openInNewPane, open(.pane), to: menu)
+    }
+
     func portMenu(_ port: Int) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        add(ClassicCloudStrings.open, .openPort(port), to: menu)
+        addPlaces(to: menu) { .openPort(port, $0) }
         menu.addItem(.separator())
         add(ClassicCloudStrings.copyLink, .copyPortLink(port), to: menu)
         if let address = machine.details.privateAddress {

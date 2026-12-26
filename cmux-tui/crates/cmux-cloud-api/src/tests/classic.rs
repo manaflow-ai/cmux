@@ -25,9 +25,9 @@ fn the_list_reads_api_vm_with_the_stack_session_and_answers_rows_with_stages() {
     assert_eq!(
         answer,
         json!({ "machines": [
-            { "id": "vm_a", "name": "paint", "status": "running", "stage": "ready" },
-            { "id": "vm_b", "name": "old-box", "status": "paused", "stage": "paused" },
-            { "id": "vm_d", "name": "vm_d", "status": "provisioning", "stage": "creating" },
+            { "id": "vm_a", "name": "paint", "status": "running", "stage": "ready", "image": "i" },
+            { "id": "vm_b", "name": "old-box", "status": "paused", "stage": "paused", "image": "i" },
+            { "id": "vm_d", "name": "vm_d", "status": "provisioning", "stage": "creating", "image": "i" },
             { "id": "vm_e", "name": "vm_e", "status": "failed", "stage": "failed" },
         ], "limits": { "planId": "free" }})
     );
@@ -38,6 +38,79 @@ fn the_list_reads_api_vm_with_the_stack_session_and_answers_rows_with_stages() {
     assert_eq!(seen[0].header("x-cmux-team-id").as_deref(), Some("team-1"));
     // Never the Worker's team header: classic reads X-Cmux-Team-Id.
     assert_eq!(seen[0].header("x-cmux-team"), None);
+}
+
+#[test]
+fn the_list_passes_on_the_image_and_who_made_the_machine() {
+    let (origin, _seen) = fake(|_| {
+        ok(r#"{"vms":[{"id":"vm_a","status":"running","image":"noble",
+            "createdBy":{"userId":"u","displayName":"Ada"}}]}"#)
+    });
+    let answer = classic_call(&origin, Auth::Stack, json!({ "verb": "list" })).unwrap();
+    assert_eq!(answer["machines"][0]["image"], json!("noble"));
+    assert_eq!(answer["machines"][0]["createdBy"]["displayName"], json!("Ada"));
+}
+
+#[test]
+fn usage_answers_each_listed_vms_tokens_and_cost() {
+    let (origin, seen) = fake(|_| {
+        ok(
+            r#"{"teamId":"team-1","periodDays":30,"kind":"ready","asOf":"2026-12-26T00:00:00Z","machines":[
+            {"vmId":"row-1","providerVmId":"vm_a","displayName":"paint","totals":{"inputTokens":1,
+             "cachedInputTokens":0,"outputTokens":2,"totalTokens":41000,"apiEquivalentUsd":1.23}},
+            {"vmId":"row-2","providerVmId":null,"displayName":null,"totals":{"totalTokens":5,"apiEquivalentUsd":0}}
+        ]}"#,
+        )
+    });
+    let answer = classic_call(&origin, Auth::Stack, json!({ "verb": "usage" })).unwrap();
+    assert_eq!(
+        answer,
+        json!({ "periodDays": 30, "machines": [
+            { "id": "vm_a", "totalTokens": 41000, "apiEquivalentUsd": 1.23 },
+        ]})
+    );
+    assert_eq!(seen.lock().unwrap()[0].target(), "GET /api/coderouter/vm-usage/team");
+}
+
+#[test]
+fn usage_without_a_reading_names_no_machine() {
+    let answer = json!({ "kind": "unavailable", "periodDays": 30, "machines": [
+        { "providerVmId": "vm_a", "totals": { "totalTokens": 0, "apiEquivalentUsd": 0 } } ] });
+    assert_eq!(classic_api::usage(&answer), json!({ "periodDays": 30, "machines": [] }));
+}
+
+#[test]
+fn an_invite_and_its_link_go_to_the_named_team() {
+    let (origin, seen) = fake(|request| {
+        ok(if request.target().ends_with("/links") {
+            r#"{"link":{"id":"l"},"url":"https://cmux.com/join/t"}"#
+        } else {
+            r#"{"invitations":[],"failed":[{"email":"b@x.io","error":"already_member"}]}"#
+        })
+    });
+    let args = json!({ "verb": "invite", "team_id": "team-1", "role": "admin", "emails": ["a@x.io", "b@x.io"] });
+    assert_eq!(classic_call(&origin, Auth::Stack, args).unwrap(), json!({ "failed": ["b@x.io"] }));
+    let link = json!({ "verb": "invite_link", "team_id": "team-1" });
+    assert_eq!(
+        classic_call(&origin, Auth::Stack, link).unwrap(),
+        json!({ "url": "https://cmux.com/join/t" })
+    );
+    let bad = json!({ "verb": "invite_link", "team_id": "../me" });
+    assert!(classic_call(&origin, Auth::Stack, bad).is_err());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].target(), "POST /api/teams/team-1/invitations");
+    assert_eq!(seen[0].json(), json!({ "emails": ["a@x.io", "b@x.io"], "role": "admin" }));
+    assert_eq!(seen[1].target(), "POST /api/teams/team-1/links");
+    assert_eq!(seen[1].json(), json!({ "expiresInDays": 7, "maxUses": null }));
+}
+
+#[test]
+fn an_empty_name_clears_the_machines_label() {
+    let (origin, seen) = fake(|_| ok("{}"));
+    let args = json!({ "verb": "rename", "id": VM, "name": " " });
+    classic_call(&origin, Auth::Stack, args).unwrap();
+    assert_eq!(seen.lock().unwrap()[0].json(), json!({ "displayName": null }));
 }
 
 #[test]
@@ -242,11 +315,11 @@ fn a_listed_vm_carries_what_its_menu_needs_and_leaves_out_nulls() {
     let vm = json!({ "id": "vm_a", "status": "running", "displayName": "a", "kind": "desktop",
         "address": { "ipv4": "10.0.0.2", "ipv6": null }, "agentUpdates": "latest",
         "capabilities": { "fork": true }, "resources": { "vcpus": 4, "memoryMb": 8192 },
-        "resourceReservation": null, "image": "private" });
+        "resourceReservation": null, "image": "noble", "networkId": "private" });
     assert_eq!(
         classic_api::row(&vm).unwrap(),
         json!({ "id": "vm_a", "name": "a", "status": "running", "stage": "ready",
-            "kind": "desktop", "address": { "ipv4": "10.0.0.2", "ipv6": null },
+            "kind": "desktop", "image": "noble", "address": { "ipv4": "10.0.0.2", "ipv6": null },
             "agentUpdates": "latest", "capabilities": { "fork": true },
             "resources": { "vcpus": 4, "memoryMb": 8192 } })
     );

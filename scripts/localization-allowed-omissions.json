@@ -9635,5 +9635,87 @@
         "reason": "„Optional“ is the German word for this field hint."
       }
     }
+  },
+  "cloud.classic.kindDesktop": {
+    "source": "Desktop",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Desktop"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.kindTerminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "bs": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "da": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "de": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "es": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "fr": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "it": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "nb": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "pl": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "pt-BR": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "tr": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "vi": {
+        "values": [
+          "Terminal"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
   }
 }
