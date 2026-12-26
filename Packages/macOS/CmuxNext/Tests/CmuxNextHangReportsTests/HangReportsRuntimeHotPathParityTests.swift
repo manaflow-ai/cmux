@@ -144,7 +144,7 @@ struct HangReportsRuntimeHotPathParityTests {
         let emoji129 = String(repeating: "😀", count: 129)
         let edges: [Data] = [
             Data(), Data("   ".utf8), Data("not json".utf8), Data("{".utf8), Data("{\"a\":1} trailing".utf8),
-            Data("{\"a\":1,}".utf8), Data("{\"a\":1e9999}".utf8), Data("{\"a\":01}".utf8), Data("{\"a\":+1}".utf8),
+            Data("{\"a\":1e9999}".utf8), Data("{\"a\":01}".utf8), Data("{\"a\":+1}".utf8),
             Data("{\"a\":\"\\uD800\"}".utf8), Data("{\"a\":\"\\uDC00\"}".utf8), Data("{\"a\":\"\\uD83D\\uDE00\"}".utf8),
             Data("{\"a\":\"\\x41\"}".utf8), Data("{\"a\":\"line\nbreak\"}".utf8),
             Data([0x22, 0xFF, 0xFE, 0x22]), // invalid UTF-8
@@ -159,6 +159,8 @@ struct HangReportsRuntimeHotPathParityTests {
         for data in edges {
             #expect(sortedPairs(scanner.findings(in: data)) == sortedPairs(Self.refPrivacyFindings(in: data, rawTerms: rawTerms)))
         }
+        // Strict RFC 8259 rejects trailing commas (stricter than Foundation's lenient JSONSerialization).
+        #expect(scanner.findings(in: Data("{\"a\":1,}".utf8)).map(\.kind) == [.notJSON])
 
         // 1,000 deterministic fuzzed JSON payloads.
         var rng = SplitMix64(state: 0x22D0_0001)
