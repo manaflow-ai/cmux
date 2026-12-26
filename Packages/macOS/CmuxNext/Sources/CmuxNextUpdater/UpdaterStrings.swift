@@ -230,6 +230,11 @@ nonisolated enum UpdaterStrings {
     static var checkFailedDetail: String { text("updater.notice.checkFailedDetail", "Check your connection and try again.") }
     static var noticeDismiss: String { text("updater.notice.dismiss", "Dismiss") }
     // Short notice titles; the version goes in the detail line.
+    static var majorUpgrade: String { text("updater.notice.majorUpgrade", "Major Upgrade") }
+    /// Shown on every major upgrade, so it names nothing one release changed (that belongs in Release Notes).
+    static var majorUpgradeDetail: String {
+        text("updater.notice.majorUpgradeGeneric", "A major version can change defaults, shortcuts and themes. Check Release Notes before updating.")
+    }
     static var noticeAvailable: String { text("updater.notice.available", "Update Available") }
     // The newest build replaces a stale or pulled one (UpdateCard.gettingNewest)
     static var gettingNewest: String { text("updater.notice.gettingNewest", "Getting the Newest Build…") }

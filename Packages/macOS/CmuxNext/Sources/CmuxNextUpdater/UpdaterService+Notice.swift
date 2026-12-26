@@ -13,12 +13,10 @@ extension UpdaterService {
         var shown = card.presentation(version: identity.shortVersion, build: identity.build,
                                       install: card == .installing ? installStatus : nil)
         switch card {
-        case .available, .note(.found):
-            // The found build's short version, date and first changelog lines.
-            if let changelog = foundChangelog {
-                shown.detail = changelog.detail ?? shown.detail
-                shown.lines = changelog.lines
-            }
+        case .available(let version):
+            shown.showOffer(version, over: identity, changelog: foundChangelog, restarts: preferences.oneClickInstall)
+        case .note(.found(let version)):
+            shown.showOffer(version, over: identity, changelog: foundChangelog, restarts: false)
         case .downloading(let transfer), .gettingNewest(let transfer?, pulled: false):
             // The speed and time left under the bytes, in the detail's second line, which the card
             // always keeps: the line fills in after the first second without moving anything.
