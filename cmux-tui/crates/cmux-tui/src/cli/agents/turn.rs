@@ -475,6 +475,15 @@ pub(in crate::cli) fn report(outcome: &Outcome, output: OutputMode) -> i32 {
     }
 }
 
+/// Marks a send's receipt failed, with the chat's own words, which a caller may act on
+/// (`chat_send/cloud_v2.rs`).
+pub(super) fn mark_refused(receipt: &mut Value, delivery: Option<&Value>) {
+    receipt.set("state", json!("failed"));
+    if let Some(error) = delivery.and_then(|delivery| delivery["error"].as_str()) {
+        receipt.set("error", json!(error));
+    }
+}
+
 /// The run against this machine's app and acpmux.
 pub(in crate::cli) fn run(global: &GlobalArgs, begin: &Begin, timeout: Duration) -> i32 {
     run_unless(global, begin, timeout, |_| None)
