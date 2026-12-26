@@ -2026,6 +2026,33 @@ class CountTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
             self.assertNotIn(leak, json.dumps([head, rows]))
 
+    def test_taken_says_how_soon_a_spare_a_chat_took_was_paused_again(self):
+        m, hour = 60_000, 3_600_000
+
+        def line(msg, minute, vm, eid, **more):
+            e = event({"msg": msg, "team": TEAM, "machine": vm, **more})
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + minute * m, eid
+            return e
+        vms = [VM[:-1] + c for c in "1234567"]
+        claims = [line(logs.TAKEN_MSG, i, vm, f"t{i}") for i, vm in enumerate(vms[:5])]
+        # A claim that found no spare names no machine: it took nothing.
+        nothing = event({"msg": logs.TAKEN_MSG, "team": TEAM, "spares": 0})
+        nothing["timestamp"] = self.T0
+        pauses = [line(logs.TAKEN_PAUSED, 0 + 9, vms[0], "p0"),    # 9 minutes after it was taken
+                  line(logs.TAKEN_PAUSED, 1 + 12, vms[1], "p1"),   # 12
+                  line(logs.TAKEN_PAUSED, 2 + 40, vms[2], "p2"),   # 40: its chat was done
+                  line(logs.TAKEN_PAUSED, 2, vms[3], "p3"),        # before it was taken, as a spare
+                  line(logs.TAKEN_PAUSED, 5, vms[5], "p5")]        # never taken
+        read = {logs.TAKEN_MSG: ([*claims, nothing], 1, 0), logs.TAKEN_PAUSED: (pauses, 1, 0)}
+        head, rows = logs.taken_rows(read, self.T0 + hour)
+        self.assertEqual(head, {"taken": 5, "teams": 1, "reads_cut": 0})
+        self.assertEqual([{k: v for k, v in r.items() if k != "hour"} for r in rows],
+                         [{"taken": 5, "paused_10m": 1, "paused_15m": 2, "too_recent": 0}])
+        _, soon = logs.taken_rows(read, self.T0 + 17 * m)
+        self.assertEqual([r["too_recent"] for r in soon], [2])
+        for leak in (TEAM, *vms, logs.base.tag(TEAM), *map(logs.base.tag, vms)):
+            self.assertNotIn(leak, json.dumps([head, rows]))
+
     def test_count_says_how_many_machines_used_up_their_unasked_hour(self):
         used = "cloud.meter.unused_wake_limit"
         self.assertEqual(logs.window_needle([used]), used)

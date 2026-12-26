@@ -32,6 +32,8 @@ whose private-store writer, hashing and typed projection this reuses. On top of 
   within 10 minutes, within a day, later or never, by cause and first day, and the lines of each hour. No id leaves.
 - The id `cause` (needle `cause`) reads one line of the cmux-api beside the chosen platform Worker: why it gives a
   personal team no VM account, as lines and teams by cause and day. No id and no sentence of the line leaves.
+- The id `taken` (needle `taken`) says how many spares chats took in each hour, and how many of them were paused within
+  10 and within 15 minutes of it. No id leaves.
 
   python3 -I cmux-platform-prod-logs.py --from 2026-11-11T13:20:00Z --minutes 30 --from-event "$GITHUB_EVENT_PATH" < token
   python3 -I cmux-platform-prod-logs.py --from ... --service cmux-platform-production --id vm_x --needles "spare" < token
@@ -2706,7 +2708,8 @@ def leave_out(by_needle, teams):
     return kept, sum(len(v[0]) for v in by_needle.values()) - sum(len(v[0]) for v in kept.values())
 
 
-def count_main(args, service, needles, gaps=False, without=frozenset(), after=False, cause=False):
+def count_main(args, service, needles, gaps=False, without=frozenset(), after=False, cause=False,
+               taken=False):
     """`count`: each needle's events over whole days, by UTC day and fixed fields, in one run."""
     raw = args.days if args.days is not None else base.event_input(args.from_event, "days") if args.from_event else ""
     try:
@@ -2738,6 +2741,8 @@ def count_main(args, service, needles, gaps=False, without=frozenset(), after=Fa
         needles = [AFTER_FAILED, AFTER_PLACED, *AFTER_MADE, *AFTER_SEEN]
     if cause:
         needles, service = [CAUSE_MSG], CAUSE_SERVICE[service]
+    if taken:
+        needles = [TAKEN_MSG, TAKEN_PAUSED]
     by_needle = {}
     for needle in needles:
         events, reads, cut = [], 0, 0
@@ -2773,9 +2778,12 @@ def count_main(args, service, needles, gaps=False, without=frozenset(), after=Fa
     elif cause:
         head, rows = cause_rows(by_needle)
         head = {"days": days, **head, "kept_any": bool(rows), "rows_cut": False}
+    elif taken:
+        head, rows = taken_rows(by_needle, now)
+        head = {"days": days, **head, "kept_any": bool(rows), "rows_cut": False}
     else:
         head, rows = count_totals(by_needle, days)
-    kind = GAPS if gaps else AFTER if after else CAUSE if cause else COUNT
+    kind = GAPS if gaps else AFTER if after else CAUSE if cause else TAKEN if taken else COUNT
     started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pointer = base.private_upload(private_token, {
         "service": service, "id_kind": kind, "id": kind, "range_utc": [started, days],
@@ -3007,6 +3015,41 @@ def cause_rows(by_needle):
             "busiest": busiest}
     return head, [{"day": d, "cause": w, "status": st, "lines": n, "teams": len(t)}
                   for (d, w, st), (n, t) in sorted(days.items())]
+
+
+TAKEN = "taken"
+# `taken`: how soon a spare a chat took is paused again, by the hour it was taken. Its person's first message comes in
+# these minutes, so a pause in them is one that person may wait for.
+TAKEN_MSG = "machines.spare.claim"
+TAKEN_PAUSED = "cloud.machine.pausing_told"
+TAKEN_SOON_MS, TAKEN_LATE_MS = 10 * 60_000, 15 * 60_000
+
+
+def taken_rows(by_needle, now):
+    """(header, rows): per hour, the spares taken, how many of them were paused within 10 and within 15 minutes, and how
+    many were taken too recently to say. A machine counts once, from when it was first taken."""
+    taken, paused, teams = {}, {}, set()
+    for needle, (events, _, _) in by_needle.items():
+        for e in events:
+            got, vm = after_event(e), identity_values(e, ID_KEYS["vm"])
+            if got is None or got[2] != needle or not vm or any(v != vm[0] for v in vm) or not isinstance(vm[0], str):
+                continue
+            team, ts, _, _ = got
+            if needle == TAKEN_MSG:
+                taken[vm[0]] = min(taken.get(vm[0], ts), ts)
+                teams.add(team)
+            else:
+                paused.setdefault(vm[0], []).append(ts)
+    hours = {}
+    for machine, ts in taken.items():
+        row = hours.setdefault(_utc(ts, "%Y-%m-%dT%HZ"), {"taken": 0, "paused_10m": 0, "paused_15m": 0, "too_recent": 0})
+        row["taken"] += 1
+        wait = min((p - ts for p in paused.get(machine, ()) if p >= ts), default=None)
+        row["paused_10m"] += wait is not None and wait <= TAKEN_SOON_MS
+        row["paused_15m"] += wait is not None and wait <= TAKEN_LATE_MS
+        row["too_recent"] += (wait is None or wait > TAKEN_LATE_MS) and now - ts < TAKEN_LATE_MS
+    head = {"taken": len(taken), "teams": len(teams), "reads_cut": sum(v[2] for v in by_needle.values())}
+    return head, [{"hour": h, **row} for h, row in sorted(hours.items())]
 
 
 GAPS = "gaps"
@@ -3428,8 +3471,14 @@ def main():
     if any(not base.NEEDLE_OK.match(n) for n in needles):
         sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
     without = without_teams(given(args.without_teams, "without_teams"))
-    if without and ident not in (GAPS, COUNT, AFTER, CAUSE):
-        sys.exit("without_teams: only for `count`, `gaps`, `after` and `cause`")
+    if without and ident not in (GAPS, COUNT, AFTER, CAUSE, TAKEN):
+        sys.exit("without_teams: only for `count`, `gaps`, `after`, `cause` and `taken`")
+    if ident == TAKEN:
+        if service in VM_SERVICES:
+            sys.exit("id: `taken` reads cmux-platform's own lines")
+        if needles != [TAKEN]:
+            sys.exit("needles: `taken` requires the fixed literal `taken`")
+        return count_main(args, service, [], without=without, taken=True)
     if ident == CAUSE:
         if service not in CAUSE_SERVICE:
             sys.exit("id: `cause` reads the cmux-api beside cmux-platform-production or cmux-platform-staging")
