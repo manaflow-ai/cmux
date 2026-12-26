@@ -4,8 +4,9 @@ public import Observation
 /// The native New Tab page's state: the typed text, the selected kind and the dropdown's
 /// highlighted row (``NativeNewTabView`` draws it).
 ///
-/// The rows are computed from the page's snapshot on each change, never stored, so they
-/// cannot go stale. Construct one per page with the page and an action bundle:
+/// The rows are derived from the page's snapshot and cached per `(text, kind, page, chats)`
+/// with a lazy pre-folded index over `(page, chats)` so typing and highlight moves never
+/// re-scan or re-allocate needlessly; every input change invalidates the cache immediately.
 ///
 /// ```swift
 /// let model = NativeNewTabModel(page: page, actions: NativeNewTabActions(submit: { text, kind, search, event in … }))
@@ -13,23 +14,43 @@ public import Observation
 @MainActor @Observable
 public final class NativeNewTabModel {
     /// The page's context: its omnibar lists (open tabs, workspaces, pages, palette actions).
-    public private(set) var page: AgentPaneNewTab
+    public private(set) var page: AgentPaneNewTab {
+        didSet {
+            cachedRows = nil
+            cachedIndex = nil
+        }
+    }
     /// The field's text.
     public var text: String = "" {
         didSet {
             guard text != oldValue else { return }
+            cachedRows = nil
             highlighted = nil
             if !text.isEmpty { used() }
         }
     }
     /// The Terminal | Browser | Agent switch.
-    public var kind: AgentPaneTabKind
+    public var kind: AgentPaneTabKind {
+        didSet {
+            guard kind != oldValue else { return }
+            cachedRows = nil
+        }
+    }
     /// The highlighted row's index in ``rows``; nil is the first row (Return's default).
     public var highlighted: Int?
     /// The device's newest chats (the host's Chats feed): the rows search their titles.
-    public var chats: [AgentPaneDeviceChat] = []
+    public var chats: [AgentPaneDeviceChat] = [] {
+        didSet {
+            cachedRows = nil
+            cachedIndex = nil
+        }
+    }
     @ObservationIgnored private var actions: NativeNewTabActions
     @ObservationIgnored private let ranker: NativeNewTabRanker
+    /// Cached dropdown rows for the current `(text, kind, page, chats)`; cleared on every change.
+    @ObservationIgnored private var cachedRows: [NativeNewTabRow]?
+    /// Lazy pre-folded byte index for the current `(page, chats)`; built on the first non-empty query.
+    @ObservationIgnored private var cachedIndex: NativeNewTabIndex?
     /// Asks for the palette's actions once, at the first keystroke or ``loadPaletteActions()``; they come later
     /// (the host reads them as budgeted background work, ``AgentPaneNewTabActions``), never in the keystroke's turn.
     /// `(wanted, deliver)`: `wanted` says whether the page still waits (false once it is gone), asked when the read starts.
@@ -99,7 +120,38 @@ public final class NativeNewTabModel {
     }
 
     /// The dropdown's rows for the current text and kind.
-    public var rows: [NativeNewTabRow] { ranker.rows(for: text, kind: kind, omnibar: page.omnibar, sources: sources) }
+    public var rows: [NativeNewTabRow] {
+        // Read all observed inputs upfront so `@Observable` always tracks exact dependencies.
+        let text = self.text
+        let kind = self.kind
+        let page = self.page
+        let chats = self.chats
+        if let cachedRows { return cachedRows }
+        let computed: [NativeNewTabRow]
+        if NativeNewTabText.isTrimmedEmpty(text) {
+            computed = ranker.emptyRows(omnibar: page.omnibar)
+        } else {
+            let index: NativeNewTabIndex
+            if let existing = cachedIndex {
+                index = existing
+            } else {
+                let built = NativeNewTabIndex(
+                    omnibar: page.omnibar,
+                    sources: NativeNewTabSources(
+                        chats: chats,
+                        folders: page.projects + page.omnibar.projects,
+                        defaultAgent: page.lastAgent ?? "claude",
+                        home: page.home
+                    )
+                )
+                cachedIndex = built
+                index = built
+            }
+            computed = ranker.rows(for: text, kind: kind, omnibar: page.omnibar, sources: index.sources, index: index)
+        }
+        cachedRows = computed
+        return computed
+    }
 
     /// The chats and the start folders and agents the rows draw from: the page's projects (this
     /// Mac's, most recent first), its last agent and home folder.

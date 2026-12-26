@@ -19,6 +19,25 @@ pub(super) fn web_line(url: Option<&str>, show_token: bool) -> String {
     }
 }
 
+/// The `--json` of `daemon status` and `daemon start`: the daemon's answer, `webUrl` without its
+/// bearer token unless `show_token`. The URL stays a URL; agents and scripts read this JSON for
+/// the build, pid and pressure, and what they print lands in chats and logs.
+pub(super) fn status_json(v: Value, show_token: bool) -> Value {
+    if show_token { v } else { crate::cli::shutdown::without_web_token(v) }
+}
+
+/// The `--json` of `daemon config`: config.json, or the defaults in force when none is written,
+/// without its bearer tokens unless `show_token` ([`config_text_without_tokens`]).
+pub(super) fn config_json(path: &std::path::Path, show_token: bool) -> Result<Value> {
+    let (written, text) = match std::fs::read_to_string(path) {
+        Ok(s) => (true, s),
+        Err(_) => (false, serde_json::to_string(&Config::load()?)?),
+    };
+    let text = if show_token { text } else { config_text_without_tokens(&text) };
+    let config = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+    Ok(json!({"path": path, "written": written, "config": config, "home": home()}))
+}
+
 /// What a hidden token reads as in `daemon config`.
 const HIDDEN_TOKEN: &str = "(token hidden: add --show-token)";
 

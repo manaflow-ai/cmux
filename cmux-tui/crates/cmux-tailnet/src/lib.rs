@@ -9,6 +9,9 @@ mod ffi;
 mod localapi;
 #[cfg(feature = "node")]
 mod node;
+#[cfg(test)]
+#[path = "../../cmux-unix-socket/src/one_test.rs"]
+mod one_test;
 mod types;
 
 #[cfg(feature = "node")]

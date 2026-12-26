@@ -117,6 +117,92 @@ async fn a_held_pipe_comes_through_cuts_whole() {
     .expect("the far side kept a finished pipe");
 }
 
+/// A transport whose far end reads the dialer's hello, answers `said` and is gone.
+async fn answers(said: &'static [u8]) -> DuplexStream {
+    let (near, mut far) = tokio::io::duplex(1024);
+    tokio::spawn(async move {
+        let mut hello = [0u8; HANDSHAKE_BYTES];
+        let _ = far.read_exact(&mut hello).await;
+        let _ = far.write_all(said).await;
+    });
+    near
+}
+
+/// An update of the far daemon ended a pipe's first transport in its handshake, and the caller got
+/// "the resume handshake broke: early eof" for a pipe that had carried nothing.
+#[tokio::test(start_paused = true)]
+async fn a_first_transport_cut_in_its_handshake_is_asked_for_again() {
+    let (near_app, near_local) = tokio::io::duplex(8 * 1024);
+    let (far_app, far_local) = tokio::io::duplex(8 * 1024);
+    let (to_far, to_near) = (pattern(7, 300_000), pattern(8, 200_000));
+    let (near_got, far_got) = (app(near_app, to_far.clone()), app(far_app, to_near.clone()));
+    let carrier = carrier(RESUME_GRACE, far_local, "peer");
+    let mut connects = 0;
+    let connect = || {
+        connects += 1;
+        let (nth, carrier) = (connects, carrier.clone());
+        async move {
+            match nth {
+                1 => Ok(answers(b"").await),
+                // The daemon is on its way back.
+                2 | 3 => Err("nothing listens".to_owned()),
+                _ => carrier.connect().await,
+            }
+        }
+    };
+    let held = tokio::time::timeout(BOUND, hold(near_local, connect, RESUME_GRACE)).await.unwrap();
+    assert_eq!(held, Held::Finished);
+    assert_eq!(connects, 4);
+    assert_eq!(near_got.await.unwrap(), to_near);
+    assert_eq!(far_got.await.unwrap(), to_far);
+}
+
+/// How many transports a pipe that never opens asks for, and how long it takes to say so.
+async fn never_opens(first: Option<&'static [u8]>, then: Option<&'static [u8]>) -> (u32, Duration) {
+    let (_near_app, near_local) = tokio::io::duplex(1024);
+    let (began, mut connects) = (tokio::time::Instant::now(), 0);
+    let connect = || {
+        connects += 1;
+        let said = if connects == 1 { first } else { then };
+        async move {
+            match said {
+                Some(said) => Ok(answers(said).await),
+                None => Err("nothing listens".to_owned()),
+            }
+        }
+    };
+    let held = hold(near_local, connect, RESUME_GRACE).await;
+    assert!(matches!(held, Held::Failed(_)), "{held:?}");
+    (connects, began.elapsed())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pipe_that_cannot_open_says_so_soon() {
+    // No first transport, and an end that speaks something else: the caller hears it at once.
+    assert_eq!(never_opens(None, None).await, (1, Duration::ZERO));
+    assert_eq!(never_opens(Some(&[b'x'; HANDSHAKE_BYTES]), None).await, (1, Duration::ZERO));
+    // An end that hangs up on every hello: one more try.
+    assert_eq!(never_opens(Some(b""), Some(b"")).await, (2, Duration::from_millis(50)));
+    // Gone for good after the first: no longer than a daemon's return takes.
+    let (_, took) = never_opens(Some(b""), None).await;
+    assert!(took >= OPEN_AGAIN && took < OPEN_AGAIN + Duration::from_secs(1), "{took:?}");
+}
+
+/// The ssh ProxyCommand's dial waits for its daemon's answer with no bound of its own.
+#[tokio::test(start_paused = true)]
+async fn a_second_dial_that_hangs_ends_with_the_time_for_a_second_transport() {
+    let (_near_app, near_local) = tokio::io::duplex(1024);
+    let (began, mut connects) = (tokio::time::Instant::now(), 0);
+    let connect = || {
+        connects += 1;
+        let first = connects == 1;
+        async move { if first { Ok(answers(b"").await) } else { std::future::pending().await } }
+    };
+    let held = tokio::time::timeout(RESUME_GRACE, hold(near_local, connect, RESUME_GRACE)).await;
+    assert!(matches!(held, Ok(Held::Failed(_))), "{held:?}");
+    assert_eq!((connects, began.elapsed()), (2, OPEN_AGAIN));
+}
+
 #[tokio::test]
 async fn a_pipe_past_its_grace_is_gone_and_the_hold_says_so() {
     let (_near_app, near_local) = tokio::io::duplex(1024);

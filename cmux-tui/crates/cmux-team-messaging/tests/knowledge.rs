@@ -1,6 +1,6 @@
 //! RFD 0170 phase 2: templates, the RFD reader, thread back-links and search-before-work.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::time::Instant;

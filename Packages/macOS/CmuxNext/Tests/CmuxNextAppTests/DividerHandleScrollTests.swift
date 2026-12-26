@@ -45,7 +45,7 @@ import Testing
     private static func scroll(at point: NSPoint, in window: NSWindow) -> NSEvent? {
         let screen = window.convertPoint(toScreen: point)
         let primary = NSScreen.screens.first?.frame.maxY ?? 0
-        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -12, wheel2: 0, wheel3: 0)
+        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -12, wheel2: 0, wheel3: 0)?.withoutHeldKeys()
         else { return nil }
         cg.location = CGPoint(x: screen.x, y: primary - screen.y)
         return NSEvent(cgEvent: cg)

@@ -280,6 +280,31 @@ class OptOutsTest(unittest.TestCase):
         # added. Through new_red_only.sh it fails only on a line the base lacks.
         exempt = {
             "ci-step-table-land": "the step table itself: a base red there is the pipeline's own break, fixed first",
+            # These stay strict: from 2026-12-20 to 12-25 none of them stopped a pull request. The counts are their runs
+            # in the base tier over those days. One that starts to stop changes for a base red moves to new_red_only.sh.
+            "bundled-helper-rpath-guard": "a host library path left in a shipped helper once stopped nightly signing, so "
+                                          "a red on the base is fixed first; 267 base runs, none red",
+            "cas-replay-tests": "it builds cmux-cas, and its 300 s have no room for a second build on the base; 5 of "
+                                "277 base runs were red, 4 on that limit and one on a disk-usage test",
+            "ci-source-guards-unit": "two guards on small repositories the tests write, not on this tree; 222 base "
+                                     "runs, none red",
+            "cloud-ops-readers-unit": "one script's readers on files the test writes; the comparison with the real "
+                                      "platform is another job; 273 base runs, none red",
+            "cmux-next-notices-unit": "the third-party notices that ship with a release: a wrong one is fixed before it "
+                                      "ships; 274 base runs, none red",
+            "cmux-next-tab-switch-unit": "the tab-switch gate on reports the tests write, with no app and no display; "
+                                         "266 base runs, none red",
+            "ext-prompt-unit": "the extension prompts against the checker people run on them; prompt and checker change "
+                               "together; 266 base runs, none red",
+            "ios-app-store-rules": "each finding is a reason for App Store rejection, so the base may not keep one "
+                                   "either; 3 of 280 base runs were red, all on the 180 s limit",
+            "shell-integration": "one test of the first prompt after an agent ends, in zsh, bash and fish; 355 base "
+                                 "runs, none red",
+            "swift-build-diagnostics-unit": "the readers of Swift build output, on output the tests write; 221 base "
+                                            "runs, none red",
+            "zsh-head-watch": "a macOS test of the zsh HEAD watcher; the base tier is Linux and never runs it, so no "
+                              "base red of it is on record",
+            "zsh-shell-integration-unit": "two regressions of the shipped zsh files; 222 base runs, none red",
         }
         # Each line counts, not only a run that is one line: shell-guards-reading-changes ran its map drift test bare
         # as its first line, and a drift the base had (fixed forward by #76265) failed cmux#75457's land gates.

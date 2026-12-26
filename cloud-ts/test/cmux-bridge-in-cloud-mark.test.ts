@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { type Server, type Socket, createServer } from "node:net";
 import { join } from "node:path";
 import { type CloudClient, CloudError } from "@cloud-ts/client";
+import { claudeProjectDir } from "../packages/client/src/move-git.ts";
 import { AcpmuxSocket } from "../apps/cmux-bridge/src/acpmux.ts";
 import { type MoveDeps, type MoveEntry, MoveRegistry, holdMoved, place, toCloud } from "../apps/cmux-bridge/src/moves.ts";
 
@@ -18,6 +19,11 @@ type Mark = { chatId?: string; threadId?: string; list?: string; move?: string }
 /** A daemon with the chats of `rows`; `held` is what it holds for Cloud. An `old` one knows no marks. */
 function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Record<string, Mark>; cloud?: (path: string) => unknown; asked?: (method: string) => void } = {}) {
   const dir = mkdtempSync("/tmp/cmux-mark-");
+  // A chat moves only with its saved conversation, so each has one in this test's own home.
+  for (const r of rows as { cwd: string; agentSessionId: string }[]) {
+    mkdirSync(claudeProjectDir(dir, r.cwd), { recursive: true });
+    writeFileSync(join(claudeProjectDir(dir, r.cwd), `${r.agentSessionId}.jsonl`), "{}\n");
+  }
   const calls: Call[] = [];
   const held: Record<string, Mark> = { ...o.held };
   const socks = new Set<Socket>();
@@ -25,6 +31,7 @@ function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Reco
     o.asked?.(m.method);
     if (m.method === "initialize") return { _meta: { acpmux: { features: o.old ? ["sessionPause"] : ["sessionPause", "sessionInCloud"] } } };
     if (m.method === "_acpmux/sessions") return { sessions: rows };
+    if (m.method === "_acpmux/session_files") return { files: [] };
     calls.push(m);
     const id = String(m.params.sessionId);
     if (o.old) return { sessionId: id };
@@ -56,7 +63,7 @@ function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Reco
   const registry = new MoveRegistry(join(dir, "moves", "moves.json"));
   const log: string[] = [];
   const client = { call: async (_: string, path: string) => o.cloud?.(path) } as unknown as CloudClient;
-  const deps: MoveDeps = { client, registry, local, hostId: "host", log: (l) => log.push(l) };
+  const deps: MoveDeps = { client, registry, local, home: dir, hostId: "host", log: (l) => log.push(l) };
   ends.push(() => {
     local.close();
     for (const s of socks) s.destroy();

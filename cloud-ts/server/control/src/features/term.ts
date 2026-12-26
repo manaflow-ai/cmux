@@ -28,6 +28,8 @@ async function onClient(client: LiveClient, msg: Ext, ctx: FeatureCtx) {
     const m = ctx.control.getMachine(machineId);
     if (!m || m.state === "deleted" || !visibleTo(client.principal, m.teamId)) throw new Error("no such machine");
     const { termId, cols, rows } = rest as unknown as TermResize;
+    // Kept until the machine links, and no machine is there to say that there is no such terminal.
+    if (typeof termId !== "string" || termId.length > 128 || !Number.isSafeInteger(cols) || !Number.isSafeInteger(rows)) throw new Error("no such terminal");
     ctx.control.sendAwake(machineId, `${TERM_NS} ${termId}`, (link) => link.send({ op: "ext", ns: TERM_NS, type: "resize", body: { termId, cols, rows } }));
     return replyClient(client, msg, { ok: true });
   }

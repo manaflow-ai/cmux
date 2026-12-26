@@ -16,7 +16,7 @@ cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/session_cleanup.rs	
 cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/host_scope.rs	2	remove	cx-t2sqm.4
 cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/adopted_child.rs	1	keep	one held child (the holder's own adopted child), single pid, zombie check
 cmux-tui/crates/cmux-tui-platform/src/platform.rs	9	remove	cx-t2sqm.5 (+3 moved from resource_router/content.rs: descendant pids)
-cmux-tui/crates/cmux-tui-platform/src/process_resources.rs	10	remove	cx-t2sqm.6
+cmux-tui/crates/cmux-tui-platform/src/process_resources.rs	7	remove	cx-t2sqm.6
 cmux-tui/crates/cmux-tui-platform/src/unix_process_scope.rs	9	remove	cx-t2sqm.7
 cmux-tui/crates/cmux-tui/src/bin/cmux-tui-hook/ancestor_route.rs	4	remove	cx-t2sqm.8
 cmux-tui/crates/cmux-tui/src/bin/cmux-tui-hook/tmux_route.rs	1	remove	cx-t2sqm.8
@@ -27,7 +27,7 @@ cmux-tui/crates/cmux-host/src/github_cli.rs	2	keep	this helper's own ancestors o
 cmux-tui/crates/cmux-host/src/linux/procs.rs	2	remove	cx-t2sqm.10
 cmux-tui/crates/cmux-host/src/team_ssh/linux_host.rs	2	remove	cx-t2sqm.10
 cmux-tui/crates/cmux-remote-browser-host/src/smoke.rs	1	remove	cx-t2sqm.10
-cmux-tui/crates/cmux-tui-platform/src/process_identity.rs	2	keep	one pid: forensic log line naming the sender of a received signal
+cmux-tui/crates/cmux-tui-platform/src/process_identity.rs	1	keep	one pid: forensic log line naming the sender of a received signal
 cmux-tui/crates/cmux-tui-platform/src/platform/peer_process.rs	2	keep	peer authentication of one connected socket (LOCAL_PEERPID / SO_PEERCRED): its start time and, for the origin gate, its executable
 cmux-tui/crates/cmux-browser-host/src/egress_listeners.rs	5	keep	security egress guard (loopback listener holders); decision pending in cx-t2sqm
 cmux-tui/crates/cmux-browser-host/src/egress_holders.rs	4	keep	security egress guard (loopback listener holders); decision pending in cx-t2sqm
