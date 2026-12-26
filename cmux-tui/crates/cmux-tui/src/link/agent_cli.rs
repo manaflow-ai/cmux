@@ -88,6 +88,7 @@ mod daemon;
 mod history_later;
 mod preflight;
 mod record;
+mod transfer_rules;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -165,9 +166,6 @@ enum Way {
     Relay,
 }
 
-/// What acpmux's refusal of a bundle file a guarded move does not take says.
-const UNTAKEN_FILE: &str = "is not a file a guarded move takes";
-
 /// A move that failed, as its JSON line reports it.
 struct Failed {
     code: String,
@@ -204,7 +202,7 @@ impl Failed {
     fn call(side: &'static str, error: &CallError) -> Self {
         match error {
             CallError::Refused { message, .. }
-                if side == "target" && message.contains(UNTAKEN_FILE) =>
+                if side == "target" && message.contains(transfer_rules::UNTAKEN_FILE) =>
             {
                 Self::untaken_file(message)
             }
@@ -1306,7 +1304,7 @@ fn up_to_finish(
     }
     let received = target.call("agent-transfer-receive", params, CALL_TIMEOUT);
     clock.lap("receive");
-    let received = received.map_err(target_failed)?;
+    let received = received.map_err(|e| transfer_rules::target_failed(e, &args.to))?;
     let receive_id =
         received["receive_id"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| {
             Failed::bad_answer("the machine's receive named no receive").with_step("receive")
