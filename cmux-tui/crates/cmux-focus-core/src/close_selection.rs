@@ -36,7 +36,7 @@
 //! every window: these relations, the creates a window waits for, and the
 //! window of each relation.
 
-use crate::close_focus::{self, TabRelations};
+use crate::close_focus;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
@@ -120,17 +120,20 @@ impl<T: Eq + Hash + Clone> Openers<T> {
         if old == Some(new) || self.relation.is_empty() {
             return;
         }
-        let members: HashSet<&T> = strip.iter().collect();
-        let old_opener = old.and_then(|old| self.opener_among(old, &members)).cloned();
+        let old_opener = old
+            .and_then(|old| self.relation.get(old))
+            .map(|r| &r.opener)
+            .filter(|op| strip.contains(op))
+            .cloned();
         if let Some(old) = old
             && self.relation.get(old).is_some_and(|relation| relation.kind == OpenerKind::Quick)
         {
             self.relation.remove(old);
         }
-        let new_opener = self.opener_among(new, &members).cloned();
+        let new_opener = self.relation.get(new).map(|r| &r.opener).filter(|op| strip.contains(op));
         if gesture
-            && new_opener != old_opener
-            && new_opener.as_ref() != old
+            && new_opener != old_opener.as_ref()
+            && new_opener != old
             && old_opener.as_ref() != Some(new)
         {
             self.forget_all(strip);
@@ -210,25 +213,6 @@ impl<T: Eq + Hash + Clone> Openers<T> {
         !self.relation.is_empty()
     }
 
-    fn opener_among(&self, item: &T, members: &HashSet<&T>) -> Option<&T> {
-        self.relation
-            .get(item)
-            .map(|relation| &relation.opener)
-            .filter(|opener| members.contains(opener))
-    }
-
-    /// The relations among the items of `strip` (child to opener).
-    fn among(&self, strip: &[T]) -> HashMap<T, T> {
-        if self.relation.is_empty() {
-            return HashMap::new();
-        }
-        let members: HashSet<&T> = strip.iter().collect();
-        strip
-            .iter()
-            .filter_map(|item| Some((item.clone(), self.opener_among(item, &members)?.clone())))
-            .collect()
-    }
-
     /// The tab a pane selects after `selected` closed (R0, R1). `old` is the
     /// strip before the close, `surviving` the tabs left, `shown` the
     /// surviving tabs that are not hidden (a collapsed group's are), `group`
@@ -242,8 +226,23 @@ impl<T: Eq + Hash + Clone> Openers<T> {
         shown: &HashSet<T>,
         group: &HashMap<T, G>,
     ) -> Option<T> {
-        let relations = TabRelations { opener: self.among(old), group: group.clone() };
-        close_focus::tab(selected, old, surviving, shown, &relations)
+        let has_openers = !self.relation.is_empty();
+        let old_members: HashSet<&T> =
+            if has_openers { old.iter().collect() } else { HashSet::new() };
+        close_focus::tab_with_opener(
+            selected,
+            old,
+            surviving,
+            shown,
+            has_openers,
+            |item| {
+                if !old_members.contains(item) {
+                    return None;
+                }
+                self.relation.get(item).map(|r| &r.opener).filter(|op| old_members.contains(op))
+            },
+            group,
+        )
     }
 
     /// The workspace a window shows after `shown` left it (R0, R1). `old` is
@@ -261,20 +260,40 @@ impl<T: Eq + Hash + Clone> Openers<T> {
         orders: &[Vec<T>],
         group: &HashMap<T, G>,
     ) -> Option<T> {
-        let live: HashSet<&T> = surviving.iter().collect();
         let Some(shown) = shown else { return surviving.first().cloned() };
-        if live.contains(shown) {
+        if surviving.contains(shown) {
             return Some(shown.clone());
         }
+        let live: HashSet<&T> = surviving.iter().collect();
         let members: HashSet<&T> = old.iter().collect();
-        let relations = TabRelations { opener: self.among(old), group: group.clone() };
+        let has_openers = !self.relation.is_empty();
+        let opener_of = |item: &T| {
+            if !members.contains(item) {
+                return None;
+            }
+            self.relation.get(item).map(|r| &r.opener).filter(|op| members.contains(op))
+        };
+        let mut rows: Vec<&T> = Vec::new();
         for order in orders.iter().filter(|order| order.contains(shown)) {
-            let rows: Vec<T> =
-                order.iter().filter(|id| *id == shown || members.contains(id)).cloned().collect();
-            let left: Vec<T> = rows.iter().filter(|id| live.contains(id)).cloned().collect();
-            let drawn: HashSet<T> = left.iter().cloned().collect();
-            if !left.is_empty() {
-                return close_focus::tab(Some(shown), &rows, &left, &drawn, &relations);
+            rows.clear();
+            let mut has_live = false;
+            for id in order {
+                if id == shown || members.contains(id) {
+                    if live.contains(id) {
+                        has_live = true;
+                    }
+                    rows.push(id);
+                }
+            }
+            if has_live {
+                return close_focus::tab_in_refs(
+                    shown,
+                    &rows,
+                    &live,
+                    has_openers,
+                    &opener_of,
+                    group,
+                );
             }
         }
         close_focus::neighbor(shown, old, true, |id| live.contains(id))
@@ -287,17 +306,22 @@ impl<T: Eq + Hash + Clone> Openers<T> {
     /// else `opener`. A pinned item never ends the run
     /// (`GetIndexOfLastWebContentsOpenedBy`).
     pub fn slot(&self, opener: &T, order: &[T], pinned: &HashSet<T>) -> T {
-        let relations = close_focus::live_openers(&self.among(order), order);
-        let mut family: HashSet<&T> = HashSet::from([opener]);
+        if self.relation.is_empty() {
+            return opener.clone();
+        }
+        let mut family: HashSet<&T> = HashSet::new();
         let mut last = opener;
         for item in order.iter().skip_while(|item| *item != opener).skip(1) {
-            match relations.get(item) {
-                Some(parent) if family.contains(parent) => {
-                    family.insert(item);
-                    last = item;
-                }
-                _ if pinned.contains(item) => {}
-                _ => break,
+            let in_family = self
+                .relation
+                .get(item)
+                .map(|r| &r.opener)
+                .is_some_and(|parent| parent == opener || family.contains(parent));
+            if in_family {
+                family.insert(item);
+                last = item;
+            } else if !pinned.contains(item) {
+                break;
             }
         }
         last.clone()

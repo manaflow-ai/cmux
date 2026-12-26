@@ -27,6 +27,7 @@ pub mod needs_you;
 pub mod ops;
 pub mod prompt;
 pub mod proof;
+mod scrub_ascii;
 pub mod text;
 pub mod update;
 

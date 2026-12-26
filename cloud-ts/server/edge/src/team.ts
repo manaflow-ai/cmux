@@ -1,8 +1,8 @@
 import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachine, TermSeq } from "@cloud-ts/protocol";
-import { newId, parse } from "@cloud-ts/protocol";
+import { newId, parse, PROTOCOL_VERSION } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
-import { Control, type SentAgain, type Subscriber } from "../../control/src/control.ts";
+import { Control, type SentAgain, type Subscriber, type TermAsk, type ControlOpts } from "../../control/src/control.ts";
 import { Store } from "../../control/src/db.ts";
 import { NoDriver, RemoteDriver } from "../../control/src/drivers/remote.ts";
 import type { MachineDriver } from "../../control/src/drivers/types.ts";
@@ -27,13 +27,19 @@ export type TeamConfig = {
   signIn?: () => string | undefined;
   /** `ControlOpts.onSentAgain`, for a host that counts them: the edge has no `log`. */
   onSentAgain?: (what: SentAgain) => void;
+  /** `ControlOpts.agentBuild`: the agent this host puts on a machine at every wake. */
+  agentBuild?: string;
+  /** `ControlOpts.agentBeside`. */
+  agentBeside?: boolean;
+  /** `ControlOpts.onAgent`. */
+  onAgent?: ControlOpts["onAgent"];
 };
 
 type Link = ReturnType<Control["onMachineOpen"]>;
 type Warm = Partial<Record<AgentKind, number>>;
 
 // What a socket remembers across hibernation (the platform stores it with the socket).
-type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm; takesOnce?: boolean; typesOnce?: boolean };
+type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean };
 type LiveAtt = {
   k: "c";
   /** The socket's name: what features store their per-socket state under (stream channels, standing registrations). */
@@ -41,7 +47,11 @@ type LiveAtt = {
   p: Principal | null;
   all?: boolean;
   subs?: string[];
-  terms?: { termId: string; machineId: string; out?: TermSeq }[];
+  /**
+   * `counts`: its client counts its output (`term.open` with `has`). `ask`: opened without waking its machine
+   * (`wake: false`), which has said nothing of it since.
+   */
+  terms?: { termId: string; machineId: string; out?: TermSeq; ask?: TermAsk; counts?: true }[];
   over?: boolean; // too much to remember: on a wake-up the socket is closed and the client re-subscribes by seq
 };
 /**
@@ -144,10 +154,12 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         // Read when a token is made, by which time the first request has named the team.
         routeTag: () => (this.team ? `${ROUTE_TAG}${this.team}` : ""),
         socketNames: true,
+        ...(env.CLOUD_TS_TERM_HOLD_MS ? { termHoldMs: Number(env.CLOUD_TS_TERM_HOLD_MS) } : {}),
         // A feature's call to this API (the MCP tools) is answered here: the front is never called back through.
         localFetch: (req) => this.fetch(req),
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
         ...(cfg.onSentAgain ? { onSentAgain: cfg.onSentAgain } : {}),
+        ...(cfg.agentBuild ? { agentBuild: cfg.agentBuild, agentBeside: cfg.agentBeside, onAgent: cfg.onAgent } : {}),
       });
       await this.control.init();
       this.compiled = buildRoutes(this.control, this.control.ctx);
@@ -232,7 +244,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         },
       );
       this.links.set(ws, link);
-      if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {}, att.takesOnce, att.typesOnce);
+      if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {}, att.takesOnce, att.typesOnce, att.build, att.makesRoom);
       return link;
     }
 
@@ -357,7 +369,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         const link = this.linkOf(ws, att);
         const msg = parse<FromMachine>(raw);
         if (msg.op === "hello" || msg.op === "warm")
-          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true } : {}) } satisfies MachineAtt);
+          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build, makesRoom: msg.makesRoom === true && msg.version === PROTOCOL_VERSION } : {}) } satisfies MachineAtt);
         this.control.onMachineMessage(att.id, link, msg);
         if (msg.op === "term.data" && msg.seq) this.rememberOut(msg.termId);
       } else {
@@ -388,7 +400,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
           const outs = by.get(sub);
           const att = outs && (ws.deserializeAttachment() as LiveAtt | null);
           if (!att?.terms) continue;
-          ws.serializeAttachment(fitting({ ...att, terms: att.terms.map((t) => (outs!.has(t.termId) ? { ...t, out: outs!.get(t.termId) } : t)) }));
+          ws.serializeAttachment(fitting({ ...att, terms: att.terms.map((t) => (outs!.has(t.termId) ? { ...t, out: outs!.get(t.termId), ask: undefined } : t)) }));
         }
       }, OUT_SAVE_MS);
     }
@@ -404,7 +416,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         if (m.threadId === "*") next = att.all ? null : { ...att, all: true };
         else if (!att.subs?.includes(m.threadId)) next = { ...att, subs: [...(att.subs ?? []), m.threadId] };
       } else if (m.op === "unsub") next = { ...att, subs: att.subs?.filter((id) => id !== m.threadId) };
-      else if (m.op === "term.open") next = { ...att, terms: [...(att.terms ?? []).filter((t) => t.termId !== m.termId), { termId: m.termId, machineId: m.machineId }] };
+      else if (m.op === "term.open") next = { ...att, terms: [...(att.terms ?? []).filter((t) => t.termId !== m.termId), { termId: m.termId, machineId: m.machineId, ...(m.has ? { counts: true as const, ...(m.has[0] ? { out: m.has } : {}) } : {}), ...(m.wake === false ? { ask: { cols: m.cols, rows: m.rows, threadId: m.threadId } } : {}) }] };
       else if (m.op === "term.close") next = { ...att, terms: att.terms?.filter((t) => t.termId !== m.termId) };
       if (!next) return;
       next = fitting(next);

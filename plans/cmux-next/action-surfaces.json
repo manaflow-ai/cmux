@@ -11200,18 +11200,7 @@
         "tabStrip"
       ],
       "default_aliases" : [
-        {
-          "keys" : [
-            {
-              "key" : "l",
-              "modifiers" : [
-                "shift",
-                "cmd"
-              ]
-            }
-          ],
-          "when" : null
-        }
+
       ],
       "default_chord" : null,
       "default_shortcut" : {
@@ -11612,7 +11601,13 @@
 
       ],
       "default_chord" : null,
-      "default_shortcut" : null,
+      "default_shortcut" : {
+        "key" : "l",
+        "modifiers" : [
+          "shift",
+          "cmd"
+        ]
+      },
       "id" : "openBrowser",
       "main_menu" : null,
       "mcp" : "offered",
@@ -55542,6 +55537,52 @@
       "args" : [
         {
           "kind" : "string",
+          "name" : "helper",
+          "required" : true
+        },
+        {
+          "kind" : "target",
+          "name" : "pane",
+          "required" : false,
+          "target_kind" : "pane"
+        },
+        {
+          "kind" : "bool",
+          "name" : "focus",
+          "required" : false
+        }
+      ],
+      "cli" : "offered",
+      "cli_name" : "helper open-named",
+      "context_menu" : "pointerMenuTrim",
+      "context_menus" : [
+
+      ],
+      "default_aliases" : [
+
+      ],
+      "default_chord" : null,
+      "default_shortcut" : null,
+      "id" : "helper.openNamed",
+      "main_menu" : null,
+      "mcp" : "offered",
+      "palette" : "offered",
+      "palette_section" : {
+        "id" : "category.pane",
+        "order" : 102,
+        "title" : "Panes",
+        "title_key" : "category.pane",
+        "title_table" : "Localizable"
+      },
+      "palette_suggested" : null,
+      "title" : "Open Helper…",
+      "title_key" : "action.helper.openNamed",
+      "title_table" : "ActionCatalog"
+    },
+    {
+      "args" : [
+        {
+          "kind" : "string",
           "name" : "path",
           "required" : true
         }
@@ -57777,6 +57818,7 @@
           "enabled_when" : "can_perform",
           "id" : "home.tab",
           "kind" : "action",
+          "label" : "New Chief Tab",
           "order" : 7,
           "visible_when" : {
             "debug_only" : false,
