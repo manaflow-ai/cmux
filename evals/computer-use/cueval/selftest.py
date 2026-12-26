@@ -339,11 +339,47 @@ def main(out_dir: str | None = None) -> int:
            f"an api_retry the agent got past is counted, not pending: {recovered.meta}")
     expect(not is_api_error(None, "DONE", {"api_retries": 2}, 4), "a trial that retried and finished is not api_error")
 
+    # A tool tier that executed no cases must never report success.
+    from contextlib import redirect_stderr
+    from io import StringIO
+    from unittest.mock import patch
+
+    from .__main__ import main as cli_main
+
+    error = StringIO()
+    with (
+        patch.object(tooltier, "run", return_value=[]),
+        patch.object(report, "render") as render,
+        redirect_stderr(error),
+    ):
+        rc = cli_main(["tools", "--arm", "fake", "--out", out])
+    expect(rc == 1 and not render.called and "executed no cases" in error.getvalue(),
+           "empty tool tier fails before rendering a report")
     from .receipt_fixture_test import check_mixed_receipt
     check_mixed_receipt(out, expect)
 
     # Tool tier: clean fake passes every case.
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
+    expect(tooltier.coverage_error(clean) is None, "clean tool tier executed every registered case")
+    if clean:
+        # Even a collection of passing results is invalid if coverage is incomplete.
+        expect(tooltier.coverage_error(clean[::-1]) is None, "case order does not affect coverage")
+        malformed = {
+            "missing": clean[:-1],
+            "duplicate": clean + clean[:1],
+            "unexpected": clean + [{**clean[0], "case": "unexpected_case"}],
+            "wrong case at equal count": clean[:-1] + [{**clean[0], "case": "unexpected_case"}],
+        }
+        for label, rows in malformed.items():
+            error = StringIO()
+            with (
+                patch.object(tooltier, "run", return_value=rows),
+                patch.object(report, "render") as render,
+                redirect_stderr(error),
+            ):
+                rc = cli_main(["tools", "--arm", "fake", "--out", out])
+            expect(rc == 1 and not render.called and "ERROR:" in error.getvalue(),
+                   f"invalid tool-tier coverage fails: {label}")
     for r in clean:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
 

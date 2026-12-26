@@ -16,6 +16,7 @@ import os
 import struct
 import threading
 import time
+from collections import Counter
 from typing import Callable
 
 from . import arms as armsmod
@@ -284,6 +285,20 @@ def _cases() -> list[Case]:
         return bg["ok"], json.dumps(bg)
 
     return cases
+
+
+def coverage_error(results: list[dict]) -> str | None:
+    """A passing run must contain every registered case exactly once."""
+    if not results:
+        return "tool tier executed no cases"
+    expected = Counter(case.name for case in _cases())
+    if not expected or any(count != 1 for count in expected.values()):
+        return "tool tier registered an empty or duplicate case set"
+    actual = Counter(r["case"] for r in results)
+    if actual != expected:
+        return (f"tool tier case coverage mismatch: missing={sorted((expected - actual).elements())}; "
+                f"unexpected or duplicate={sorted((actual - expected).elements())}")
+    return None
 
 
 def run(arm_id: str, out_dir: str, fake: bool = False, settle: float = 0.5) -> list[dict]:
