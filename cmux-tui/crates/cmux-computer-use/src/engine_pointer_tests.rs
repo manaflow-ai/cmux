@@ -242,6 +242,73 @@ fn get_ui_tree_type_text_press_key_and_screenshot_pin_resolved_window_id_before_
 }
 
 #[test]
+fn invalid_window_pixel_targets_never_dispatch_input() {
+    let (d, e, _) = rig(PolicyConfig::default());
+    let shot = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+    assert!(!shot.is_error, "{}", shot.body);
+    let width = shot.body["width"].as_f64().unwrap();
+    let height = shot.body["height"].as_f64().unwrap();
+    for (x, y) in [(-0.01, 100.0), (100.0, -0.01), (width, 100.0), (100.0, height)] {
+        for tool in ["click", "move_pointer", "scroll"] {
+            let out = e.call(
+                &ctx(),
+                tool,
+                &json!({"window_id": "1", "x": x, "y": y, "dy": 2, "observe": false}),
+            );
+            assert_eq!(out.code.as_deref(), Some("point_outside_window"), "{tool}: {}", out.body);
+        }
+        for (from_x, from_y, to_x, to_y) in [(x, y, 100.0, 100.0), (100.0, 100.0, x, y)] {
+            let out = e.call(
+                &ctx(),
+                "drag",
+                &json!({"window_id": "1", "from_x": from_x, "from_y": from_y,
+                    "to_x": to_x, "to_y": to_y, "observe": false}),
+            );
+            assert_eq!(out.code.as_deref(), Some("point_outside_window"), "{}", out.body);
+        }
+    }
+    assert!(d.events().is_empty(), "{:?}", d.events());
+}
+
+#[test]
+fn partial_scroll_points_are_refused_but_omitted_point_still_works() {
+    let (d, e, _) = rig(PolicyConfig::default());
+    e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+    for args in [
+        json!({"window_id": "1", "x": 100.0, "dy": 2}),
+        json!({"window_id": "1", "y": 100.0, "dy": 2}),
+        json!({"window_id": "1", "x": "100", "y": 100.0, "dy": 2}),
+        json!({"window_id": "1", "x": null, "y": null, "dy": 2}),
+    ] {
+        let out = e.call(&ctx(), "scroll", &args);
+        assert_eq!(out.code.as_deref(), Some("invalid_arguments"), "{}", out.body);
+    }
+    assert!(d.events().is_empty(), "{:?}", d.events());
+    let out = e.call(&ctx(), "scroll", &json!({"window_id": "1", "dy": 2, "observe": false}));
+    assert!(!out.is_error, "{}", out.body);
+    assert!(matches!(d.events().as_slice(), [Event::Scroll { .. }]));
+}
+
+#[test]
+fn display_pixels_outside_observation_cannot_select_a_window() {
+    let (d, e, _) = rig(PolicyConfig::default());
+    let shot = e.call(&ctx(), "screenshot", &json!({}));
+    assert!(!shot.is_error, "{}", shot.body);
+    let width = shot.body["width"].as_f64().unwrap();
+    let height = shot.body["height"].as_f64().unwrap();
+    // Even if a window lies immediately beyond the captured display, its
+    // pixels were never in the observation used by this action.
+    *d.reframed.lock().unwrap() =
+        vec![("1".into(), Rect { x: 1000.0, y: 100.0, width: 800.0, height: 600.0 })];
+    for tool in ["click", "move_pointer"] {
+        let out =
+            e.call(&ctx(), tool, &json!({"x": width + 5.0, "y": height / 2.0, "observe": false}));
+        assert_eq!(out.code.as_deref(), Some("point_outside_screenshot"), "{}", out.body);
+    }
+    assert!(d.events().is_empty(), "{:?}", d.events());
+}
+
+#[test]
 fn launch_app_accepts_app_alias_for_app_id_and_enforces_policy() {
     let mut cfg = PolicyConfig::default();
     cfg.denied_apps.push("com.example.Secret".into());
