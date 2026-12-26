@@ -14,8 +14,10 @@
 // - Writes batch in idle time (`requestIdleCallback` / `setTimeout`), never blocking a 16 ms scroll frame.
 // - Reads hydrate L1 in a single batched readonly transaction when a chat or older window arrives.
 
+import type { RowHeight as LayoutHeight } from "../model";
 import type { MdBlock } from "./markdownModel";
 import type { RowHeight } from "./keptLayouts";
+import { heightPasses } from "./heightChanges";
 import { keptPrefix } from "./prefixFlatMap";
 
 export const RENDER_CACHE_SCHEMA = "v1";
@@ -399,13 +401,13 @@ export class TurnRenderCache {
   private lastPut:
     | {
         rows: WeakRef<readonly CacheableRow[]>;
-        heights: WeakRef<WeakMap<object, RowHeight>>;
         width: number;
         scale: number;
         lookKey: string;
         drops: number;
         settledPrefix: number;
         lastTextIndex: number;
+        remeasured?: Set<number>;
       }
     | undefined;
   /// Bounded O(1) cursor for incremental `hydrateRows` passes (WeakRef avoids retaining old snapshots).
@@ -679,7 +681,7 @@ export class TurnRenderCache {
 
   private putSingleRowHeight(
     row: CacheableRow,
-    heights: WeakMap<object, RowHeight>,
+    heights: WeakMap<object, LayoutHeight>,
     width: number,
     scale: number,
     lookKey: string,
@@ -687,12 +689,17 @@ export class TurnRenderCache {
     if (row.streaming) return false;
     if (!row.text) return true;
     const measured = heights.get(row);
-    if (!measured || Math.abs(measured.width - width) > 0.5 || !isValidRowHeight(measured)) return false;
+    if (!measured) return false;
+    // A drag can return to a remembered width without promoting its sample (model.ts heightAt).
+    // withHeight keeps older widths only while edge, scale and open state are shared.
+    const older = measured.width === width ? undefined : measured.older?.find((entry) => entry.width === width);
+    const sample = older ?? measured;
+    if (Math.abs(sample.width - width) > 0.5 || !isValidRowHeight(sample)) return false;
     const cached = this.hashes.get(row);
     if (
       cached !== undefined &&
       cached.putMeasured === measured &&
-      cached.putHeight === measured.height &&
+      cached.putHeight === sample.height &&
       cached.putDrops === this.drops &&
       cached.putWidth === width &&
       cached.putScale === scale &&
@@ -709,14 +716,17 @@ export class TurnRenderCache {
       !existing ||
       existing.kind !== "row" ||
       !isValidRowHeight(existing.payload) ||
-      Math.abs(existing.payload.height - measured.height) >= 0.5
+      Math.abs(existing.payload.height - sample.height) >= 0.5 ||
+      existing.payload.edge !== measured.edge ||
+      (existing.payload.scale ?? 1) !== (measured.scale ?? 1) ||
+      (existing.payload.open ?? "") !== (measured.open ?? "")
     ) {
-      this.putRowHeightWithKey(key, measured);
+      this.putRowHeightWithKey(key, older ? { ...measured, ...older } : measured);
     }
     const entry = this.hashes.get(row);
     if (entry !== undefined) {
       entry.putMeasured = measured;
-      entry.putHeight = measured.height;
+      entry.putHeight = sample.height;
       entry.putDrops = this.drops;
       entry.putWidth = width;
       entry.putScale = scale;
@@ -731,7 +741,7 @@ export class TurnRenderCache {
   /// last finished text row before the tail in case an appended footer changed its edge height.
   putRowHeights(
     rows: readonly CacheableRow[],
-    heights: WeakMap<object, RowHeight>,
+    heights: WeakMap<object, LayoutHeight>,
     width: number,
     scale: number,
     lookKey: string,
@@ -746,7 +756,7 @@ export class TurnRenderCache {
       prev !== undefined &&
       prevRows !== undefined &&
       rows !== prevRows &&
-      prev.heights.deref() === heights &&
+      heightPasses.get(heights) === prev &&
       prev.width === width &&
       prev.scale === scale &&
       prev.lookKey === lookKey &&
@@ -755,12 +765,25 @@ export class TurnRenderCache {
     ) {
       const kept = keptPrefix(prevRows, rows);
       const reusable = Math.min(kept, prev.settledPrefix);
-      if (reusable > 0) {
+      // A rewind into an oversized prefix can expose rows that already left L1.
+      // Refill them as before, including the newly exposed edge.
+      if (reusable > 0 && (kept >= prev.settledPrefix || prev.settledPrefix <= this.l1MaxEntries)) {
         start = reusable;
+        // A resize can return to this width after the reader opens a message.
+        // The row is unchanged, but layoutConversation replaced its measurement.
+        if (prev.remeasured) {
+          for (const index of prev.remeasured) {
+            if (index < reusable) this.putSingleRowHeight(rows[index]!, heights, width, scale, lookKey);
+          }
+        }
         lastTextIndex = prev.lastTextIndex < reusable ? prev.lastTextIndex : -1;
         // A row appended or changed at `kept` can change the edge height of the last finished
         // text row immediately preceding it (e.g. a footer arriving after a reply): re-check it.
-        if (lastTextIndex >= 0 && (kept < rows.length || kept < prevRows.length)) {
+        if (
+          lastTextIndex >= 0 &&
+          !prev.remeasured?.has(lastTextIndex) &&
+          (kept < rows.length || kept < prevRows.length)
+        ) {
           this.putSingleRowHeight(rows[lastTextIndex]!, heights, width, scale, lookKey);
         }
       }
@@ -785,11 +808,13 @@ export class TurnRenderCache {
         prefixSettling = false;
       }
     }
+    // A prefix larger than L1 can evict its own first rows on every pass. They were
+    // already recorded, so keep the cursor for append-only updates. Drops between
+    // passes (e.g. trimming a hidden pane) still invalidate it via the check above.
     this.lastPut =
-      this.drops === dropsBefore
+      this.drops === dropsBefore || settledPrefix > this.l1MaxEntries
         ? {
             rows: new WeakRef(rows),
-            heights: new WeakRef(heights),
             width,
             scale,
             lookKey,
@@ -798,6 +823,8 @@ export class TurnRenderCache {
             lastTextIndex,
           }
         : undefined;
+    if (this.lastPut) heightPasses.set(heights, this.lastPut);
+    else heightPasses.delete(heights);
   }
 
   /// Hydrates L1 from disk in a single batched transaction for any finished rows (both their

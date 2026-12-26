@@ -63,6 +63,7 @@ import type { NextStepAsk } from "./conversation/nextStepAsk";
 import { webSources } from "./conversation/webSourceList";
 import { isRunPart } from "./conversation/runPartId";
 import { keptPrefix, keptSuffix } from "./conversation/prefixFlatMap";
+import { noteRemeasuredHeight } from "./conversation/heightChanges";
 import { LayoutCarry, layoutWork } from "./conversation/layoutCarry";
 import { disclosureRevision } from "./conversation/disclosureStore";
 import { outputTail, stripAnsi } from "./conversation/toolOutputModel";
@@ -4892,7 +4893,10 @@ export function layoutConversation(
         // A row drawing nothing stays 0; a custom renderer's height is its own.
         if (!custom && height > 0) height += statusDelta(row, statusEdge(row, rows[nextDrawn], prev));
         entry = known ? withHeight(kept, width, height, edge, scale, open ?? rowOpenState(sessionId, row)) : undefined;
-        if (entry) known!.set(row, entry);
+        if (entry && known) {
+          known.set(row, entry);
+          if (kept) noteRemeasuredHeight(known, index, width);
+        }
       }
     }
     if (carried)
