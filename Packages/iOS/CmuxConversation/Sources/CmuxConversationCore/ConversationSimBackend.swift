@@ -534,13 +534,16 @@ enum WireDecoding {
         case "tapToLoad": state = .tapToLoad
         default: state = .loaded
         }
+        let pullRequestState = native(raw["pullRequestState"] ?? raw["prState"])
+            .flatMap(ConversationLinkPreview.PullRequestState.init(rawValue:))
         return ConversationLinkPreview(
             url: url,
             title: native(raw["title"]),
             siteName: native(raw["siteName"]),
             image: image(raw["image"]),
             icon: image(raw["icon"]),
-            state: state
+            state: state,
+            pullRequestState: pullRequestState
         )
     }
 
