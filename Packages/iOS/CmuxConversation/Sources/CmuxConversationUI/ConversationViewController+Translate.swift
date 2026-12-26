@@ -169,6 +169,7 @@ extension ConversationViewController {
             if indicatorView.configuration?.title != title { indicatorView.setTitle(title) }
         }
         if wasHidden != indicatorView.isHidden {
+            recentPhotoOffer?.place(above: translationIndicatorReserve)
             view.setNeedsLayout()
         }
     }

@@ -1,0 +1,19 @@
+{
+  "id": "recent-photo-suggestion",
+  "title": "A screenshot or photo just taken shows \"Send photo?\" over Chief's and the agent chat's composers, light and dark: a tap attaches it, X dismisses it for good, it leaves after two minutes, a new photo in the library brings it with full or limited access, and without access nothing shows and nothing asks",
+  "source": [
+    "aziz:2026-12-23"
+  ],
+  "kit": [],
+  "ui": [
+    "RecentPhotoSuggestionUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/RecentPhoto/",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/Debug/DemoRecentPhotoLibrary.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationRecentPhotoOffer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoPhotoSeed.swift",
+    "cmux-next-ios/UITests/RecentPhotoSuggestionUITests.swift"
+  ]
+}

@@ -58,6 +58,10 @@ struct ChatComposer: View {
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var photoItems: [PhotosPickerItem] = []
+    /// "Send photo?" for the photo or screenshot just taken, shared with every other composer.
+    private let recentPhotos = RecentPhotoMonitor.shared
+    /// This composer's place among the monitor's, while it is on screen.
+    @State private var recentPhotosToken: UUID?
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
     @State private var sendCount = 0
@@ -115,6 +119,9 @@ struct ChatComposer: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
             }
             VStack(alignment: .leading, spacing: 8) {
+                if let suggestion = recentPhotos.suggestion {
+                    recentPhotoChip(suggestion).transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottomLeading)))
+                }
                 // Before the first message, the folder the chat starts in (the Mac's composer and
                 // the Workspaces list's inline composer show the same chip); gone once it started.
                 if store.choosesFolder, !collapsed {
@@ -131,6 +138,12 @@ struct ChatComposer: View {
         // accessory row on a 16e, 2026-12-04).
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: slashMatches.count)
         .animation(.cmuxMobileSnappy.unlessReduceMotion, value: attachments)
+        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: recentPhotos.suggestion)
+        .onAppear { if recentPhotosToken == nil { recentPhotosToken = recentPhotos.begin() } }
+        .onDisappear {
+            if let recentPhotosToken { recentPhotos.end(recentPhotosToken) }
+            recentPhotosToken = nil
+        }
         .filePreview($preview)
         // Photos and videos, as the Mac's composer takes both (a video goes with its frames).
         .lazyPhotosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
@@ -871,7 +884,32 @@ struct ChatComposer: View {
     }
 
     private func loadPhoto(_ item: PhotosPickerItem, into id: String) async {
-        guard var data = try? await item.loadTransferable(type: Data.self) else {
+        placePhoto(try? await item.loadTransferable(type: Data.self), into: id)
+    }
+
+    /// The photo just taken, over the card's leading side (``RecentPhotoMonitor``).
+    private func recentPhotoChip(_ suggestion: RecentPhotoMonitor.Suggestion) -> some View {
+        RecentPhotoChip(
+            suggestion: suggestion,
+            title: String(localized: "mobile.agentChat.recentPhoto.title", defaultValue: "Send photo?", bundle: .module),
+            dismissLabel: String(localized: "mobile.agentChat.recentPhoto.dismiss", defaultValue: "Dismiss photo suggestion", bundle: .module),
+            attach: attachRecentPhoto, dismiss: recentPhotos.dismiss
+        )
+        .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue))
+    }
+
+    /// The suggested photo joins the draft as one picked in Photos does. Its bytes are first read here.
+    private func attachRecentPhoto() {
+        guard let photo = recentPhotos.take() else { return }
+        let placeholder = AgentAttachment(kind: .image, name: photo.isScreenshot ? "Screenshot" : "Photo")
+        store.uploads.prepare(id: placeholder.id)
+        attachments.append(placeholder)
+        Task { @MainActor in placePhoto(await recentPhotos.imageData(for: photo), into: placeholder.id) }
+    }
+
+    /// A photo's bytes take their waiting chip's place, or the chip goes with the reason.
+    private func placePhoto(_ read: Data?, into id: String) {
+        guard var data = read else {
             dropPlaceholder(id, error: String(localized: "Couldn't read the photo."))
             return
         }
