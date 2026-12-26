@@ -9,4 +9,7 @@ if m=="owner": r("server/remote_guard/cancel_owner.rs",'''    origin == crate::s
 ''','''    let _ = (origin, auth, params);
     true
 ''')
-if m=="deny": r("hub/permissions.rs",'''PermissionPolicy::DenyAll => pick(&["reject_once", "reject_always"]),''','''PermissionPolicy::DenyAll => pick(&["allow_once", "allow_always"]),''')
+if m=="deny":
+    r("hub/permissions.rs",'''PermissionPolicy::DenyAll => pick(&["reject_once", "reject_always"]),''','''PermissionPolicy::DenyAll => pick(&["allow_once", "allow_always"]),''')
+    r("hub/permissions.rs",'''            let denied = policy == PermissionPolicy::DenyAll
+                || rule ==''','''            let denied = rule ==''')
