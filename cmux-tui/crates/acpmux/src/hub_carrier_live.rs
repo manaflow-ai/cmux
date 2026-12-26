@@ -390,17 +390,25 @@ impl HubCarrier {
     }
 }
 
+fn chance() -> f32 {
+    let mut byte = [0u8; 1];
+    // Without randomness the asks only keep the shorter pace.
+    let _ = getrandom::fill(&mut byte);
+    f32::from(byte[0]) / 255.0
+}
+
 /// Looks at the live circuits after each answer of the platform and every [`LOOK`], until there
-/// are none. The registration asks the platform again before each ticket ends, so an answer
-/// comes by itself; when none came for most of a lapse, this asks.
+/// are none. It asks the platform again every 30 to 60 s ([`HubCarrier::ask_due`]), as the
+/// registration does so only every 200 s: an outage then begins with most of a lapse left.
 async fn watch_circuits(carrier: Weak<HubCarrier>, allowed: Arc<super::peers::Allowed>) {
+    let mut chance = chance();
     loop {
         let look = {
             let Some(carrier) = carrier.upgrade() else { return };
             // A pausing machine makes no call (`pause_quiet.rs`), and judges after it resumed.
             if !crate::pause_quiet::quiet() {
-                let lapse = carrier.timings.lapse;
-                if carrier.oldest_listing() > lapse.mul_f32(0.8) {
+                if carrier.ask_due(carrier.oldest_listing(), chance) {
+                    chance = self::chance();
                     carrier.ask_for_peers().await;
                 }
                 carrier.end_unlisted();

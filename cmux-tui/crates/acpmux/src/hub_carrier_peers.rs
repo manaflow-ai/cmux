@@ -16,6 +16,14 @@ const PEER_REFRESH_WAIT: Duration = Duration::from_secs(5);
 // timeout: under a direct dialer's whole handshake bound (`direct::HANDSHAKE_BOUND`, 2 s), so a slow platform does not push every direct circuit to the relay.
 const LISTED_WAIT: Duration = Duration::from_millis(1_500);
 
+/// The least time between two asks while a machine's circuit is open, as a part of the lapse:
+/// 30 s of its 300 s, and up to [`ASK_SPREAD`] more by chance, so a person's machines do not ask
+/// together. A machine that keeps its links through an outage needs none of it.
+const ASK_EVERY: f32 = 0.1;
+const ASK_SPREAD: f32 = 0.07;
+/// Past this part of the lapse the watch asks at every look.
+const ASK_LATE: f32 = 0.8;
+
 /// How old a listing the platform reuses in an answer may be: 45 s while its registry answers,
 /// 6 min while it does not. A machine the hub's address book dropped stays out this long,
 /// whatever an answer says, unless the book lists it again.
@@ -53,6 +61,8 @@ pub(super) struct Held {
     /// Each with the ask for the last answer that listed it.
     keys: HashMap<[u8; 32], Asked>,
     pub(super) asked: Option<Asked>,
+    /// When the platform was last asked, whatever it answered.
+    tried: Option<Asked>,
     /// The machines the hub's address book listed at its last read ([`HubCarrier::book_lists`]).
     book: Option<HashSet<[u8; 32]>>,
     /// Those a later read no longer listed, and when: removed from the account.
@@ -166,6 +176,20 @@ impl HubCarrier {
         self.ask().await;
     }
 
+    /// Whether the platform is asked now for the open circuits, the oldest of which rests on an
+    /// answer `oldest` ago. `chance` is 0 to 1, drawn again after each ask.
+    pub(super) fn ask_due(&self, oldest: Duration, chance: f32) -> bool {
+        let lapse = self.timings.lapse;
+        let late = oldest > lapse.mul_f32(ASK_LATE);
+        if late && self.lapse().is_some() {
+            return true;
+        }
+        let held = self.allowed.held();
+        let last = [held.asked, held.tried].into_iter().flatten().map(|at| at.age()).min();
+        (late || self.lapse().is_some())
+            && last.is_none_or(|age| age >= lapse.mul_f32(ASK_EVERY + ASK_SPREAD * chance))
+    }
+
     /// Ask the platform for this machine's peers now, for the circuits that are open.
     pub(super) async fn ask_for_peers(&self) {
         let ask = async {
@@ -180,6 +204,7 @@ impl HubCarrier {
 
     async fn ask(&self) {
         let asked = Asked::now();
+        self.allowed.held.write().unwrap_or_else(|e| e.into_inner()).tried = Some(asked);
         match self.tickets.register().await {
             Ok(answer) => {
                 self.allowed.set(&answer, asked);
