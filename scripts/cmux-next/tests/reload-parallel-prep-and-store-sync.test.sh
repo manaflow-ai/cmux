@@ -145,7 +145,7 @@ IFS='|' read -r got_chief _ got_mobile _ got_screen _ < <(printf '%s\n' "$out3" 
 
 # reload_finalize, which every end of the build runs, removes the copies.
 finalize="$(sed -n '/^reload_finalize() {/,/^}/p' "$ROOT/scripts/reload.sh")"
-grep -Fq 'rm -rf "${reload_helper_copies:?}"' <<<"$finalize" || fail "reload_finalize keeps the helper copies"
+grep -F 'rm -rf "${reload_helper_copies:?}"' < <(printf '%s\n' "$finalize") >/dev/null || fail "reload_finalize keeps the helper copies"
 
 # 1c. Failure in one parallel task fails closed, prints logs, and cleans up temp dir.
 mkdir -p "$TMP/prep-tmp2"
