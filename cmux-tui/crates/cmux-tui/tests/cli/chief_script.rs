@@ -374,13 +374,40 @@ fn chief_script_cloud_chats_use_the_clis_own_lease_and_send_as_cli() {
     assert_eq!(rows[0]["unread"], 1);
     assert_eq!(rows[0]["default"], true);
 
+    // This owner drops private reply IDs. A named wait must fail
+    // before posting and cannot consume the next person's answer.
+    let blocked = daemon.chief(&[
+        "send",
+        "private question",
+        "--cloud",
+        "--as",
+        "Basil",
+        "--wait",
+        "--timeout",
+        "1",
+    ]);
+    let why = String::from_utf8_lossy(&blocked.stderr);
+    assert_eq!(blocked.status.code(), Some(2), "{why}");
+    assert!(why.contains("--wait") && why.contains("Cloud"), "{why}");
+    let blocked = daemon.chief(&["-p", "status?", "--cloud", "--from", "Basil", "--timeout", "1"]);
+    let why = String::from_utf8_lossy(&blocked.stderr);
+    assert_eq!(blocked.status.code(), Some(2), "{why}");
+    assert!(why.contains("--no-wait") && why.contains("Cloud"), "{why}");
+    assert!(!cloud.bodies().iter().any(|b| b.to_string().contains("message.send")));
+
+    let posted = daemon.chief(&["-p", "notice", "--cloud", "--from", "Basil", "--no-wait"]);
+    assert_success(&posted);
+    let receipt = String::from_utf8_lossy(&posted.stdout);
+    assert!(receipt.contains("delivered to the Chief (message 4)"), "{receipt}");
+
     // The lease stays on this daemon (no app holds one); a send needs only --cloud.
     let sent = json_of(&daemon.chief(&["send", "hi cloud", "--cloud", "--json"]));
     assert_eq!(sent["seq"], 4, "{sent}");
     assert_eq!(sent["conversation"], CLOUD_CONV);
     let ops: Vec<Value> =
         cloud.bodies().into_iter().filter(|b| b.to_string().contains("message.send")).collect();
-    assert_eq!(ops.len(), 1, "{:?}", cloud.bodies());
+    assert_eq!(ops.len(), 2, "{:?}", cloud.bodies());
+    assert!(ops[0].to_string().contains("agent~Basil~"), "{ops:?}");
     assert_ne!(ops[0]["origin"], "user", "the CLI never speaks with the app's user origin");
 }
 

@@ -19,6 +19,10 @@
 //! leaves Home mid-turn. Replies the Chief posts later (its subagents'
 //! reports) show in Home; with `--wait-agents` a prompt waits for them too.
 //!
+//! An agent's explicit FYI needs only a delivery receipt by default.
+//! A posted receipt confirms Home saved the message, without claiming
+//! that a model read it. The explicit wait option still waits for work.
+//!
 //! Wire: newline-delimited JSON-RPC 2.0, ACP protocol version 1. The prompt
 //! runs on its own thread, so a cancel read on stdin reaches it.
 
@@ -335,14 +339,23 @@ fn forwarder(sender: &Value) -> Option<&'static str> {
 
 /// The chat this adapter serves: the default Chief's, or with `--chief` that
 /// Chief's own conversation.
-fn open_chief(global: &GlobalArgs, options: &Options) -> Result<Session, (i32, String)> {
+fn open_chief(
+    global: &GlobalArgs,
+    options: &Options,
+    post_only: bool,
+) -> Result<Session, (i32, String)> {
     let home = options.chief_home.as_deref();
-    let Some(chief) = options.chief.as_deref() else {
-        return Session::open(global, 0, home, &ChatTarget::default());
-    };
     let mut session = Session::connect(global, home, &ChatTarget::default())?;
-    let conversation = chief_conversation(&mut session, chief)?;
-    session.open_chat(Some(&conversation), 0)?;
+    let conversation = options
+        .chief
+        .as_deref()
+        .map(|chief| chief_conversation(&mut session, chief))
+        .transpose()?;
+    if post_only {
+        session.select(conversation.as_deref())?;
+    } else {
+        session.open_chat(conversation.as_deref(), 0)?;
+    }
     Ok(session)
 }
 
@@ -364,14 +377,17 @@ fn send_back(
     back: AgentSender,
     reply: &str,
 ) -> Result<(), String> {
-    let text = if reply.trim().is_empty() { "(no reply)" } else { reply };
+    // A transport completion is not a new message in the other Chief's Home.
+    if reply.trim().is_empty() {
+        return Ok(());
+    }
     let mut session =
         Session::connect(global, options.chief_home.as_deref(), &ChatTarget::default())
             .map_err(|(_, why)| why)?;
     let conversation = chief_conversation(&mut session, to).map_err(|(_, why)| why)?;
     session.select(Some(&conversation)).map_err(|(_, why)| why)?;
     session.sender = Some(back);
-    session.send(text).map(|_| ()).map_err(|e| e.to_string())
+    session.send(reply).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// The env a stable Chief session names its Chief by (optchat-chief
@@ -411,7 +427,7 @@ fn reply_route(
     own_name: &str,
 ) -> Option<(String, AgentSender)> {
     let to = sender_chief?;
-    if to == own_chief || matches!(sender.class.as_str(), "result" | "fyi") {
+    if to == own_chief || !matches!(sender.class.as_str(), "question" | "block" | "blocker") {
         return None;
     }
     let back = AgentSender::new(
@@ -477,12 +493,14 @@ fn chief_thread(
     let m = messages();
     let mut chief: Option<Session> = None;
     for Job { id, session: session_id, text, generation, sender, sender_chief } in inbox {
+        let fyi = sender.as_ref().is_some_and(|s| s.class == "fyi");
+        let post_only = !options.wait_agents && fyi;
         if chief.is_none() {
             if cmux_tui_core::agent_launch::disabled() {
                 out.error(&id, CHIEF_ERROR, m.agents_disabled);
                 continue;
             }
-            match open_chief(global, options) {
+            match open_chief(global, options, post_only) {
                 Ok(session) => {
                     *cancel.wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(session.tx.clone());
@@ -505,20 +523,44 @@ fn chief_thread(
             Err(error) => {
                 out.error(&id, CHIEF_ERROR, &m.rejected.replace("{reason}", &error.to_string()));
                 // A lost connection opens the chat again at the next prompt.
-                if matches!(error, super::link::LinkError::Transport(_)) {
+                if post_only || matches!(error, super::link::LinkError::Transport(_)) {
                     chief = None;
                 }
                 continue;
             }
         };
+        if post_only {
+            // A busy model can still be working on a different owner's turn.
+            // Never attach the next caller to this notification's stream.
+            chief = None;
+            let _ =
+                cancel.running.compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst);
+            if seq == 0 || message_id.is_empty() {
+                out.error(&id, CHIEF_ERROR, m.lost);
+            } else {
+                let reason = if cancel.cancelled.load(Ordering::SeqCst) == generation {
+                    "cancelled"
+                } else {
+                    "end_turn"
+                };
+                out.result(
+                    &id,
+                    json!({"stopReason":reason,"_meta":{"acpmux":{"delivery":"posted"}}}),
+                );
+            }
+            continue;
+        }
+        let audience = Audience::for_prompt(session.sender.as_ref(), &message_id);
         let watch = Follow {
             seq,
             id: &message_id,
             wait_agents: options.wait_agents,
-            stream: true,
+            // Drafts do not name a recipient. A report can arrive mid-answer.
+            stream: audience == Audience::Person,
+            exact_reply: matches!(audience, Audience::Agent(_)) || fyi,
             timeout_secs: options.timeout_secs,
         };
-        let mut sink = Updates::new(out.clone(), session_id);
+        let mut sink = Updates::new(out.clone(), session_id, audience);
         let cancelled = || cancel.cancelled.load(Ordering::SeqCst) == generation;
         match follow(session, &watch, &mut sink, &cancelled) {
             Ending::Done => {
@@ -547,9 +589,51 @@ fn chief_thread(
     }
 }
 
+/// All ACP sessions share Home. Reading a notification there does not
+/// entitle its sender to the person's answers or in-progress work.
+#[derive(Debug, PartialEq, Eq)]
+enum Audience {
+    Person,
+    Receipt,
+    Agent(String),
+}
+
+impl Audience {
+    fn for_prompt(sender: Option<&AgentSender>, id: &str) -> Self {
+        match sender {
+            None => Self::Person,
+            Some(s)
+                if s.name != UNVERIFIED_SENDER
+                    && matches!(s.class.as_str(), "question" | "block" | "blocker") =>
+            {
+                Self::Agent(id.to_owned())
+            }
+            Some(_) => Self::Receipt,
+        }
+    }
+
+    fn includes(&self, message: &Value) -> bool {
+        // A hidden work marker advances TurnWatch but carries no chat text.
+        if let Some([part]) = message["parts"].as_array().map(Vec::as_slice)
+            && part["type"] == "work"
+            && part["status"] == "done"
+            && part["preview"].is_null()
+        {
+            return false;
+        }
+        match self {
+            Self::Person => true,
+            Self::Receipt => false,
+            Self::Agent(id) => matches!(message["answers"].as_array().map(Vec::as_slice),
+                Some([one]) if one.as_str() == Some(id.as_str())),
+        }
+    }
+}
+
 /// The reply as `session/update` `agent_message_chunk` notifications: the
 /// live draft's new text, then what the posted message adds to it.
 struct Updates {
+    audience: Audience,
     out: Out,
     session: String,
     /// The text of each reply message posted, oldest first.
@@ -560,8 +644,8 @@ struct Updates {
 }
 
 impl Updates {
-    fn new(out: Out, session: String) -> Self {
-        Self { out, session, replies: Vec::new(), streamed: String::new(), wrote: false }
+    fn new(out: Out, session: String, audience: Audience) -> Self {
+        Self { out, session, audience, replies: Vec::new(), streamed: String::new(), wrote: false }
     }
 
     fn chunk(&mut self, text: &str) {
@@ -589,6 +673,11 @@ impl ReplySink for Updates {
     }
 
     fn message(&mut self, message: &Value) {
+        // The owner may receive an unscoped tool post followed by
+        // NO_REPLY. It can finish the wait, never authorize an echo.
+        if !self.audience.includes(message) {
+            return;
+        }
         let text = message_text(message);
         if !text.trim().is_empty() {
             self.replies.push(text.clone());

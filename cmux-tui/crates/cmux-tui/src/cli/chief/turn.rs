@@ -40,14 +40,23 @@ pub(super) struct TurnWatch {
     typing: bool,
     /// The Chief's messages after `seq`, in order.
     pub replies: Vec<Value>,
+    /// Recent full answer batches, pending an explicit overflow receipt.
+    /// Only the person can see a shared reply through that receipt.
+    batches: std::collections::VecDeque<(String, Value)>,
+    owner: bool,
     /// The id of the message sent (E22): set, replies that name what they
     /// answer count only when they answer it.
     id: Option<String>,
+    /// Ignore untargeted tool posts while waiting for a verified question.
+    pub exact_reply: bool,
     /// Wait for the subagents the message started (`--no-wait-agents`
     /// clears it).
     wait_agents: bool,
     /// A reply answered the message.
     answered: bool,
+    /// Newest receipt, even when it was private to somebody else. The
+    /// visible replies alone cannot deduplicate a snapshot after a gap.
+    acknowledged_through: u64,
     /// The last reply that answered it says its subagents still work.
     open: bool,
     /// This turn's reply answered other messages only.
@@ -79,7 +88,13 @@ impl TurnWatch {
     }
 
     /// Watches for the replies that answer message `id` (E22).
-    pub(super) fn answering(mut self, id: &str, wait_agents: bool) -> Self {
+    pub(super) fn answering(
+        mut self,
+        id: &str,
+        wait_agents: bool,
+        sender: Option<&super::AgentSender>,
+    ) -> Self {
+        self.owner = sender.is_none();
         self.id = Some(id.to_owned());
         self.wait_agents = wait_agents;
         self
@@ -113,14 +128,16 @@ impl TurnWatch {
                 if *on {
                     self.foreign = false;
                     self.working |= self.read;
-                } else if self.working && self.answered {
+                } else if self.answered {
+                    // The read cursor can stay behind a skipped report.
+                    // A reply naming our ID already proves delivery.
                     self.answered_turn_ended();
                 } else if self.working && self.foreign {
                     // That turn answered other messages: ours waits for
                     // the next one.
                     self.working = false;
                     self.foreign = false;
-                } else if self.working {
+                } else if self.working && !self.exact_reply {
                     self.ended = true;
                     self.done = !self.replies.is_empty();
                 }
@@ -140,8 +157,10 @@ impl TurnWatch {
                 for message in messages {
                     self.keep_reply(message);
                 }
-                if self.read && typing.contains(&chief) {
-                    self.working = true;
+                // An explicit reply can arrive before the cursor catches
+                // up. Active typing still owns the rest of that answer.
+                if self.typing {
+                    self.working |= self.read || self.answered;
                 } else if self.answered {
                     self.answered_turn_ended();
                 } else if self.read && !self.replies.is_empty() {
@@ -174,12 +193,33 @@ impl TurnWatch {
                 .collect()
         };
         let answers = ids("answers");
+        if (self.exact_reply || (!self.owner && self.id.is_some())) && answers.is_empty() {
+            // The tool post does not answer this question or prove that
+            // the turn belongs to somebody else. Keep waiting for the
+            // matching answer until the caller's timeout or cancellation.
+            return None;
+        }
         if let Some(id) = self.id.as_deref()
             && !answers.is_empty()
         {
             if !answers.contains(&id) {
                 // A reply to other messages: not ours, and its turn does
                 // not end the wait (a late one undoes the typing-off).
+                if self.owner
+                    && !self.exact_reply
+                    && answers.len() == cmux_conversation::MAX_ANSWERS
+                    && let Some(key) = message.get("client_msg_id").and_then(Value::as_str)
+                    && message["parts"]
+                        .as_array()
+                        .is_some_and(|parts| parts.iter().any(|p| p["type"] != "work"))
+                {
+                    let label = receipt_label(key);
+                    self.batches.retain(|(old, _)| *old != label);
+                    if self.batches.len() == 8 {
+                        self.batches.pop_front();
+                    }
+                    self.batches.push_back((label, message.clone()));
+                }
                 self.foreign = true;
                 if self.ended {
                     self.ended = false;
@@ -187,7 +227,33 @@ impl TurnWatch {
                 }
                 return None;
             }
-            self.replies.push(message.clone());
+            if seq <= self.acknowledged_through {
+                return None;
+            }
+            self.acknowledged_through = seq;
+            // An older ID may be acknowledged separately from a full
+            // visible post. Use its own pending bit, never the post's.
+            let linked = if !self.owner || self.exact_reply {
+                None
+            } else {
+                overflow_label(message)
+                    .and_then(|label| self.batches.iter().find(|(k, _)| k == label).map(|(_, m)| m))
+            };
+            let reply = linked.unwrap_or(message);
+            if linked.is_some() && self.replies.iter().any(|m| m.get("seq") == reply.get("seq")) {
+                return None;
+            }
+            // A mixed batch acknowledges the agent's question but does
+            // not authorize sharing the other participants' answers.
+            let visible = self.owner
+                || matches!(
+                    message["answers"].as_array().map(Vec::as_slice),
+                    Some([one]) if one.as_str() == Some(id)
+                );
+            let reply = visible.then(|| reply.clone());
+            if let Some(reply) = &reply {
+                self.replies.push(reply.clone());
+            }
             self.answered = true;
             self.open = self.wait_agents && ids("answers_pending").contains(&id);
             if !self.typing {
@@ -195,7 +261,7 @@ impl TurnWatch {
                 // limit held it): that turn has ended.
                 self.answered_turn_ended();
             }
-            return Some(message.clone());
+            return reply;
         }
         self.replies.push(message.clone());
         if self.ended {
@@ -203,4 +269,24 @@ impl TurnWatch {
         }
         Some(message.clone())
     }
+}
+
+// Matches optchat-chief's bounded_answers. The owner has already
+// authenticated the post and selected this Chief and conversation.
+fn receipt_label(key: &str) -> String {
+    let hash = key
+        .bytes()
+        .fold(0xcbf29ce484222325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+    format!("chief-receipt-{hash:016x}")
+}
+
+fn overflow_label(message: &Value) -> Option<&str> {
+    let [part] = message.get("parts")?.as_array()?.as_slice() else { return None };
+    if part["type"] != "work" || part["status"] != "done" || !part["preview"].is_null() {
+        return None;
+    }
+    let label = part.get("session")?.as_str()?;
+    let index = message.get("client_msg_id")?.as_str()?.strip_prefix(label)?.strip_prefix('-')?;
+    index.parse::<u64>().ok()?;
+    Some(label)
 }
