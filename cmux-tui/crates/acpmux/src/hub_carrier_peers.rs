@@ -1,6 +1,8 @@
 //! Who a circuit to the hub carrier may come from: this person's other live machines, per the
 //! platform's Register answer, asked again when an unlisted key arrives (`HubCarrier::admits`).
 
+use std::time::SystemTime;
+
 use super::*;
 
 /// At most this often a circuit from a key the last Register answer did not list asks the
@@ -10,44 +12,134 @@ const PEER_REFRESH_EVERY: Duration = Duration::from_secs(5);
 /// The longest such an ask is waited for (capped at half the handshake's own bound).
 // timeout: capped at half the handshake's own bound; past it the circuit is refused as before the refresh.
 const PEER_REFRESH_WAIT: Duration = Duration::from_secs(5);
+/// When the platform was asked for an answer: before the ask, so a removal it does not show
+/// happened later. By both clocks, as the monotonic one stands still while a Mac sleeps.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Asked {
+    at: Instant,
+    wall: SystemTime,
+}
 
-impl HubCarrier {
-    /// Whether `key` is one of this person's machines: in the last Register answer's peers,
-    /// or, when it is not, in a fresh answer asked now (at most once per
-    /// [`PEER_REFRESH_EVERY`]). A key the platform still does not list is refused.
-    pub(super) async fn admits(&self, key: &[u8; 32]) -> bool {
-        if self.allowed.read().unwrap_or_else(|e| e.into_inner()).contains(key) {
-            return true;
-        }
-        self.refresh_peers().await;
-        self.allowed.read().unwrap_or_else(|e| e.into_inner()).contains(key)
+impl Asked {
+    pub(super) fn now() -> Self {
+        Self { at: Instant::now(), wall: SystemTime::now() }
     }
 
-    /// Ask the platform for this machine's peers again, unless an ask ran within
-    /// [`PEER_REFRESH_EVERY`]; a circuit that arrives while one runs waits for it.
+    pub(super) fn after(&self, other: &Self) -> bool {
+        self.at > other.at
+    }
+
+    pub(super) fn age(&self) -> Duration {
+        self.at.elapsed().max(self.wall.elapsed().unwrap_or_default())
+    }
+}
+
+/// The keys the platform's last answer lets in, and when it was asked for; none before the first.
+#[derive(Clone, Default)]
+pub(super) struct Held {
+    pub(super) keys: HashSet<[u8; 32]>,
+    pub(super) asked: Option<Asked>,
+}
+
+/// The last answer, and a wake for the watch of the live circuits at each new one.
+#[derive(Default)]
+pub(super) struct Allowed {
+    held: RwLock<Held>,
+    pub(super) changed: tokio::sync::Notify,
+}
+
+impl Allowed {
+    pub(super) fn held(&self) -> std::sync::RwLockReadGuard<'_, Held> {
+        self.held.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Keep the `peers` of an answer asked for at `asked`, unless one asked for later is held.
+    pub(super) fn set(&self, peers: &[String], asked: Asked) {
+        {
+            let mut held = self.held.write().unwrap_or_else(|e| e.into_inner());
+            if held.asked.is_some_and(|last| last.after(&asked)) {
+                return;
+            }
+            *held = Held {
+                keys: peers.iter().filter_map(|k| key_bytes(k)).collect(),
+                asked: Some(asked),
+            };
+        }
+        self.changed.notify_one();
+    }
+
+    pub(super) fn clear(&self) {
+        *self.held.write().unwrap_or_else(|e| e.into_inner()) = Held::default();
+    }
+}
+
+impl HubCarrier {
+    /// The answer that lets a circuit from `key` in, or None: the last one, or when that does
+    /// not list the key, one asked for now (at most once per [`PEER_REFRESH_EVERY`]).
+    pub(super) async fn admits(&self, key: &[u8; 32]) -> Option<Asked> {
+        if !self.allowed.held().keys.contains(key) {
+            let wait = PEER_REFRESH_WAIT.min(self.timings.handshake / 2);
+            // timeout: `wait`, above; the circuit is refused then.
+            if tokio::time::timeout(wait, self.refresh_peers()).await.is_err() {
+                tracing::debug!("hub carrier: asking for peers again took over {wait:?}");
+            }
+        }
+        let held = self.allowed.held();
+        held.asked.filter(|_| held.keys.contains(key))
+    }
+
     async fn refresh_peers(&self) {
         let mut last = self.peer_refresh.lock().await;
         if last.is_some_and(|at| at.elapsed() < PEER_REFRESH_EVERY) {
             return;
         }
         *last = Some(Instant::now());
-        let wait = PEER_REFRESH_WAIT.min(self.timings.handshake / 2);
-        match tokio::time::timeout(wait, self.tickets.register()).await {
-            Ok(Ok(answer)) => {
-                set_allowed(&self.allowed, &answer.peers);
+        self.ask().await;
+    }
+
+    /// Ask the platform for this machine's peers now, for the circuits that are open.
+    pub(super) async fn ask_for_peers(&self) {
+        let ask = async {
+            let _one = self.peer_refresh.lock().await;
+            self.ask().await;
+        };
+        // timeout: `PEER_REFRESH_WAIT`; the watch asks again at its next look.
+        if tokio::time::timeout(PEER_REFRESH_WAIT, ask).await.is_err() {
+            tracing::debug!("hub carrier: asking for peers again took over {PEER_REFRESH_WAIT:?}");
+        }
+    }
+
+    async fn ask(&self) {
+        let asked = Asked::now();
+        match self.tickets.register().await {
+            Ok(answer) => {
+                self.allowed.set(&answer.peers, asked);
                 set_peer_services(&self.peer_services, &answer);
             }
-            Ok(Err(e)) => tracing::debug!("hub carrier: asking for peers again failed: {e}"),
-            Err(_) => tracing::debug!("hub carrier: asking for peers again took over {wait:?}"),
+            Err(e) => tracing::debug!("hub carrier: asking for peers again failed: {e}"),
         }
+    }
+
+    /// How old the platform's last answer may be while it holds a circuit open; None when any age
+    /// does ([`Self::keep_through_outages`]).
+    pub(super) fn lapse(&self) -> Option<Duration> {
+        (!self.outages_kept.load(Ordering::SeqCst)).then_some(self.timings.lapse)
+    }
+
+    /// With `on`, a time the platform does not answer ends no circuit of a machine
+    /// its last answer listed, however long: for a machine nobody sits at, whose circuits are
+    /// the only way to it. A removal the platform does answer with counts as everywhere.
+    pub fn keep_through_outages(&self, on: bool) {
+        self.outages_kept.store(on, Ordering::SeqCst);
     }
 }
 
 /// The keys a circuit may come from: this person's other live machines, per the platform
-/// ([`HubCarrier::admits`]), and the key the handshake proved once it is admitted.
+/// ([`HubCarrier::admits`]), and the key the handshake proved once it is admitted, with the
+/// answer that listed it.
 pub(super) struct PeerKeys {
     pub(super) carrier: Arc<HubCarrier>,
-    pub(super) proved: Mutex<Option<[u8; 32]>>,
+    pub(super) proved: Mutex<Option<([u8; 32], Asked)>>,
 }
 
 #[async_trait]
@@ -60,10 +152,11 @@ impl ServerAuthenticator for PeerKeys {
         if request.mode != AuthKind::Enrolled {
             return Err("the hub carrier takes a machine key only".into());
         }
-        if !self.carrier.admits(&request.device_public_key).await {
+        let Some(listed) = self.carrier.admits(&request.device_public_key).await else {
             return Err("not one of this person's machines".into());
-        }
-        *self.proved.lock().unwrap_or_else(|e| e.into_inner()) = Some(request.device_public_key);
+        };
+        *self.proved.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((request.device_public_key, listed));
         Ok(AuthGrant {
             device_id: public_key_fingerprint(&request.device_public_key),
             daemon_name: DEVICE_NAME.into(),

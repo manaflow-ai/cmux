@@ -28,7 +28,7 @@ impl HubCarrier {
 
     pub(super) async fn serve_once(self: Arc<Self>, websocket: SocketAddr, generation: u64) {
         let allowed = self.allowed.clone();
-        allowed.write().unwrap_or_else(|e| e.into_inner()).clear();
+        allowed.clear();
         let mut wait = Duration::from_secs(1);
         let mut attempts: u64 = 0;
         let mut last_said: Option<tokio::time::Instant> = None;
@@ -37,7 +37,7 @@ impl HubCarrier {
         tracing::info!("hub carrier: asking {} for a register ticket", self.tickets.shown());
         // The first answer names the relay and the slot; each later authentication asks again,
         // which also refreshes the keys let in (a revoked machine is out by the next one).
-        let answer = loop {
+        let (answer, asked) = loop {
             crate::pause_quiet::awake().await;
             if !self.key_current() {
                 tracing::warn!(
@@ -46,12 +46,13 @@ impl HubCarrier {
                 return;
             }
             attempts += 1;
+            let asked = Asked::now();
             let got = tokio::select! {
                 res = self.tickets.register() => res,
                 () = crate::pause_quiet::entered() => continue,
             };
             match got {
-                Ok(answer) => break answer,
+                Ok(answer) => break (answer, asked),
                 Err(e) => {
                     self.set_serve_reason(Some(OfflineReason::CredentialUnavailable));
                     // The first refusal is the start's answer, a warn. The later ones say at info
@@ -92,7 +93,7 @@ impl HubCarrier {
             tracing::warn!("hub carrier off: the hub named no relay");
             return;
         };
-        set_allowed(&allowed, &answer.peers);
+        allowed.set(&answer.peers, asked);
         set_peer_services(&self.peer_services, &answer);
         self.set_punch_pop_stun(&answer.stun);
         // Registered: from here the peers' Connect tickets are kept ready (cut 5), once per carrier.
@@ -190,11 +191,12 @@ impl HubCarrier {
                         if let Some(ticket) = first {
                             return Ok(ticket.to_string());
                         }
+                        let asked = Asked::now();
                         let answer = tickets
                             .register()
                             .await
                             .inspect_err(|e| log_ticket_renewal_failure("Register", e))?;
-                        set_allowed(&allowed, &answer.peers);
+                        allowed.set(&answer.peers, asked);
                         set_peer_services(&services, &answer);
                         Ok::<_, String>(answer.ticket)
                     }
@@ -327,8 +329,9 @@ impl HubCarrier {
                     if let Some(ticket) = first {
                         return Ok(ticket.to_string());
                     }
+                    let asked = Asked::now();
                     let answer = tickets.register().await?;
-                    set_allowed(&allowed, &answer.peers);
+                    allowed.set(&answer.peers, asked);
                     // A platform that stopped placing this relay gives no ticket for it.
                     answer
                         .placed

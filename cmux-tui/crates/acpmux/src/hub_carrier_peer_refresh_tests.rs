@@ -38,7 +38,7 @@ fn carrier(first: &[[u8; 32]]) -> (Arc<HubCarrier>, Arc<Peers>) {
     let peers = Mutex::new(first.iter().map(b64).collect());
     let source = Arc::new(Peers { peers, asks: AtomicU64::new(0) });
     let carrier = HubCarrier::new(source.clone(), [7u8; 32], Timings::default());
-    set_allowed(&carrier.allowed, &source.peers.lock().unwrap());
+    carrier.allowed.set(&source.peers.lock().unwrap(), Asked::now());
     (carrier, source)
 }
 
@@ -46,16 +46,16 @@ fn carrier(first: &[[u8; 32]]) -> (Arc<HubCarrier>, Arc<Peers>) {
 async fn a_machine_that_joined_after_the_register_answer_is_admitted() {
     let (early, late) = ([1u8; 32], [2u8; 32]);
     let (carrier, source) = carrier(&[early]);
-    assert!(carrier.admits(&early).await);
+    assert!(carrier.admits(&early).await.is_some());
     assert_eq!(source.asks.load(Ordering::SeqCst), 0, "a listed key asked the platform");
 
     // The late machine registers: the platform lists it now, this carrier's answer does not.
     source.peers.lock().unwrap().push(b64(&late));
-    assert!(carrier.admits(&late).await, "a machine the platform lists now was refused");
+    assert!(carrier.admits(&late).await.is_some(), "a machine the platform lists now was refused");
     assert_eq!(source.asks.load(Ordering::SeqCst), 1);
     assert_eq!(carrier.registered_peers().len(), 2);
     // Admitted from the refreshed set from then on, with no further ask.
-    assert!(carrier.admits(&late).await);
+    assert!(carrier.admits(&late).await.is_some());
     assert_eq!(source.asks.load(Ordering::SeqCst), 1);
 }
 
@@ -64,9 +64,9 @@ async fn a_key_the_platform_never_lists_is_refused_and_asks_at_most_once_per_int
     let (carrier, source) = carrier(&[[1u8; 32]]);
     let stranger = [9u8; 32];
     for _ in 0..20 {
-        assert!(!carrier.admits(&stranger).await, "an unlisted key was admitted");
+        assert!(carrier.admits(&stranger).await.is_none(), "an unlisted key was admitted");
     }
     let asks = source.asks.load(Ordering::SeqCst);
     assert_eq!(asks, 1, "refused circuits asked the platform each time");
-    assert!(carrier.admits(&[1u8; 32]).await, "the refresh lost a listed key");
+    assert!(carrier.admits(&[1u8; 32]).await.is_some(), "the refresh lost a listed key");
 }

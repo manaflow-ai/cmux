@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How long the close of a circuit this machine ends may take.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
+
 impl Incoming {
     /// The connection to this machine's cmux-tui remote daemon on `port`, as its gate admits.
     pub(super) async fn cmux_tui(
@@ -82,13 +85,26 @@ impl Incoming {
     }
 
     /// The session socket a circuit from `from` (its proven key) may reach, as the session gate
-    /// admits.
+    /// admits, and the circuit's place: it ends once the consent it was admitted on is off.
     pub(super) async fn admit_session(
         &self,
         from: Option<String>,
-    ) -> Result<std::path::PathBuf, ServiceRefusal> {
+    ) -> Result<(std::path::PathBuf, live::SessionPlace), ServiceRefusal> {
         match (self.carrier.session_gate(), from) {
-            (Some(gate), Some(from)) => gate.admit(&from).await,
+            (Some(gate), Some(from)) => {
+                let socket = gate.admit(&from).await?;
+                let place = self.carrier.session_place();
+                // Read again now that the circuit is watched: the consent may have gone off
+                // since `admit` read it (it may start a session after).
+                if !gate.still_admits().await {
+                    return Err(ServiceRefusal::new(
+                        crate::session_service::CONSENT_DECLINED,
+                        "the person on that machine just turned off workspaces from their other \
+                         machines",
+                    ));
+                }
+                Ok((socket, place))
+            }
             (None, _) => Err(ServiceRefusal::new(
                 "service.off",
                 "this machine does not open workspaces for its other machines",
@@ -154,9 +170,13 @@ impl Incoming {
         }
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
         let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());
-        let from = proved
-            .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
-            .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
+        let proved =
+            proved.filter(|(key, _)| public_key_fingerprint(key) == accepted.grant.device_id);
+        let Some((key, listed)) = proved else {
+            let _ = accepted.link.close().await;
+            return;
+        };
+        let from = Some(base64::engine::general_purpose::STANDARD.encode(key));
         if peer != NetworkPeer::Relay {
             // A direct (TCP or iroh) circuit is rare next to the relay's: say each one admitted,
             // with the machine key that proved itself, beside the refused ones above.
@@ -167,7 +187,26 @@ impl Incoming {
                 "hub carrier: a circuit was admitted"
             );
         }
-        let link = accepted.link;
+        let link = self.carrier.seat(Arc::new(accepted.link), key, listed);
+        let seat = link.seat().clone();
+        tokio::select! {
+            biased;
+            why = seat.ended() => {
+                tracing::info!(
+                    target: "audit",
+                    via = %via,
+                    key = %accepted.grant.device_id,
+                    "hub carrier: a live circuit was ended: {why}"
+                );
+                // timeout: the circuit is over either way; a far end that takes no close is dropped.
+                let _ = tokio::time::timeout(CLOSE_WAIT, link.close()).await;
+            }
+            () = self.serve_admitted(link.clone(), from) => {}
+        }
+    }
+
+    /// Serve an admitted circuit until it ends.
+    async fn serve_admitted(self: Arc<Self>, link: live::SeatedLink, from: Option<String>) {
         // The acpmux listener is reached at once, as before services were named: a circuit with
         // no hello may send nothing for a while, and its listener counts it from the start. A
         // session circuit never uses it, so one that fails to connect refuses only the others.
@@ -199,7 +238,7 @@ impl Incoming {
                 return;
             }
             let stats = self.carrier.stats.clone();
-            mux::serve(Box::new(link), self, from, stats).await;
+            mux::serve(link, self, from, stats).await;
             return;
         }
         if named_service(&first) == Some(Ok(CircuitService::MachineCall)) {
@@ -229,15 +268,16 @@ impl Incoming {
             drop(listener);
             let admitted = self.admit_session(from).await;
             let local = match admitted {
-                Ok(socket) => connect_session(&socket).await.map_err(|e| {
-                    ServiceRefusal::new(
+                Ok((socket, place)) => match connect_session(&socket).await {
+                    Ok(local) => Ok((local, place)),
+                    Err(e) => Err(ServiceRefusal::new(
                         "service.unreachable",
                         format!("this machine's cmux-tui session is not running: {e}"),
-                    )
-                }),
+                    )),
+                },
                 Err(refusal) => Err(refusal),
             };
-            let local = match local {
+            let (local, place) = match local {
                 Ok(local) => local,
                 Err(refusal) => {
                     tracing::info!("hub carrier: a session circuit was refused: {refusal}");
@@ -251,7 +291,14 @@ impl Incoming {
                 return;
             }
             self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
-            pump(Box::new(link), local, &self.carrier.stats).await;
+            tokio::select! {
+                biased;
+                () = place.withdrawn() => {
+                    tracing::info!(target: "audit", "hub carrier: a session circuit was ended: its consent is off");
+                    let _ = link.close().await;
+                }
+                () = pump(Box::new(link.clone()), local, &self.carrier.stats) => {}
+            }
             return;
         }
         if named_service(&first) == Some(Ok(CircuitService::Echo)) {

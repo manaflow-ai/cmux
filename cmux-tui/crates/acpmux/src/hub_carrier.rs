@@ -819,12 +819,17 @@ pub struct HubCarrier {
     routes: Mutex<HashMap<String, String>>,
     /// The keys the last Register ticket let in (`peers`): the machines that reach this one
     /// under its current key.
-    allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
+    allowed: Arc<peers::Allowed>,
+    /// The circuits those machines hold open here (`hub_carrier_live.rs`).
+    live: live::Live,
+    /// [`Self::keep_through_outages`].
+    outages_kept: std::sync::atomic::AtomicBool,
     /// The services each of those machines serves, as the last Register ticket named them
     /// (`peer_services`), by key (standard base64). Empty when the ticket named none.
     peer_services: Arc<RwLock<HashMap<String, HashSet<String>>>>,
     /// When a circuit from a key [`Self::allowed`] did not hold last asked the platform for
-    /// this machine's peers again ([`Self::admits`]); held across the ask, so one runs at a time.
+    /// this machine's peers again ([`Self::admits`]); held across every ask, so one runs at a
+    /// time.
     peer_refresh: tokio::sync::Mutex<Option<Instant>>,
     timings: Timings,
     stats: Arc<Stats>,
@@ -897,6 +902,8 @@ impl HubCarrier {
             rekeyed: tokio::sync::Notify::new(),
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
+            live: live::Live::default(),
+            outages_kept: std::sync::atomic::AtomicBool::new(false),
             peer_services: Arc::default(),
             peer_refresh: tokio::sync::Mutex::new(None),
             timings,
@@ -986,9 +993,9 @@ impl HubCarrier {
     /// The keys of the machines the platform's last Register ticket let reach this one
     /// (standard base64, sorted). Empty before the first registration.
     pub fn registered_peers(&self) -> Vec<String> {
-        let allowed = self.allowed.read().unwrap_or_else(|e| e.into_inner());
+        let held = self.allowed.held();
         let mut keys: Vec<String> =
-            allowed.iter().map(|k| base64::engine::general_purpose::STANDARD.encode(k)).collect();
+            held.keys.iter().map(|k| base64::engine::general_purpose::STANDARD.encode(k)).collect();
         keys.sort();
         keys
     }
@@ -1275,11 +1282,6 @@ fn set_peer_services(known: &RwLock<HashMap<String, HashSet<String>>>, answer: &
         .map(|(key, names)| (key.clone(), names.iter().cloned().collect()))
         .collect();
     *known.write().unwrap_or_else(|e| e.into_inner()) = named;
-}
-
-fn set_allowed(allowed: &RwLock<HashSet<[u8; 32]>>, peers: &[String]) {
-    let keys = peers.iter().filter_map(|k| key_bytes(k)).collect();
-    *allowed.write().unwrap_or_else(|e| e.into_inner()) = keys;
 }
 
 /// A 32-byte key in standard or URL-safe base64.
@@ -1578,6 +1580,10 @@ pub async fn start_configured(
     // The lane-gh broker, to the machines the hub names, only once the owner names its socket.
     carrier.set_lane_gh_broker_gate(Arc::new(broker::ConfiguredBrokerGate::new(hub)));
     hub.set_transfer_dial(Arc::new(crate::transfer_service::CarrierDial::new(hub)));
+    // A Mac forgets a machine the platform cannot confirm. A machine joined from another device
+    // and with no screen of its own (a Cloud machine, a server) keeps its links through an outage.
+    let joined = tokio::task::spawn_blocking(crate::machine_record::joined_from_another_device);
+    carrier.keep_through_outages(!cfg!(target_os = "macos") && joined.await.unwrap_or(false));
     hub.hub_carrier.set(carrier.clone());
     carrier.keep_reopening();
     // Off unless `ACPMUX_HUB_HOLD_CIRCUITS` names machines (`hub_carrier_hold.rs`).
@@ -1800,7 +1806,10 @@ mod hedge;
 
 #[path = "hub_carrier_peers.rs"]
 mod peers;
-use peers::PeerKeys;
+use peers::{Asked, PeerKeys};
+
+#[path = "hub_carrier_live.rs"]
+mod live;
 
 /// Which path a kept circuit runs on.
 #[derive(Clone, Copy, Debug)]

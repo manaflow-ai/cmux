@@ -384,8 +384,8 @@ impl Mux {
     }
 
     /// Read the circuit's records until it ends, then close it. `incoming` (the serving side)
-    /// answers each OPEN; `from` is the dialer's key as the handshake proved it.
-    async fn read(self: Arc<Self>, incoming: Option<(Arc<Incoming>, Option<String>)>) {
+    /// answers each OPEN.
+    async fn read(self: Arc<Self>, incoming: Option<Serving>) {
         loop {
             let record = match self.link.receive().await {
                 Ok(Some(record)) => record,
@@ -431,15 +431,21 @@ impl Mux {
                 PONG => {}
                 OPEN => {
                     // Only the dialer opens streams, on odd ids.
-                    let Some((incoming, from)) = incoming.as_ref() else { break };
+                    let Some(Serving { incoming, from, seat }) = incoming.as_ref() else { break };
                     if id % 2 == 0 {
                         break;
                     }
                     let Some((events, credit)) = self.register(id, None) else { break };
                     let mux = self.clone();
-                    let (incoming, from) = (incoming.clone(), from.clone());
+                    let (incoming, from, seat) = (incoming.clone(), from.clone(), seat.clone());
                     scope().spawn_named("hub carrier kept stream (serving)", async move {
-                        mux.serve_open(incoming, from, id, payload, events, credit).await
+                        // An ended circuit ends its streams where they stand: one that waits to
+                        // write to a service here would not hear the circuit close.
+                        tokio::select! {
+                            biased;
+                            _ = seat.ended() => {}
+                            () = mux.serve_open(incoming, from, id, payload, events, credit) => {}
+                        }
                     });
                 }
                 ANSWER => {
@@ -531,16 +537,28 @@ impl Mux {
             }
             Ok(CircuitService::CmuxTuiSession) => {
                 let local = match incoming.admit_session(from).await {
-                    Ok(socket) => connect_session(&socket).await.map_err(|e| {
-                        ServiceRefusal::new(
+                    Ok((socket, place)) => match connect_session(&socket).await {
+                        Ok(local) => Ok((local, place)),
+                        Err(e) => Err(ServiceRefusal::new(
                             "service.unreachable",
                             format!("this machine's cmux-tui session is not running: {e}"),
-                        )
-                    }),
+                        )),
+                    },
                     Err(refusal) => Err(refusal),
                 };
                 match local {
-                    Ok(local) => self.carry_admitted(id, local, events, credit).await,
+                    Ok((local, place)) => tokio::select! {
+                        biased;
+                        () = place.withdrawn() => {
+                            tracing::info!(
+                                target: "audit",
+                                "hub carrier: a session stream was ended: its consent is off"
+                            );
+                            let _ = self.send(RESET, id, &[]).await;
+                            self.remove(id);
+                        }
+                        () = self.clone().carry_admitted(id, local, events, credit) => {}
+                    },
                     Err(refusal) => refuse(refusal).await,
                 }
             }
@@ -987,15 +1005,37 @@ pub(crate) fn start_dialer(
 
 /// Serve a kept circuit whose `mux` hello this machine answered, until it ends.
 pub(crate) async fn serve(
-    link: Box<dyn FrameLink>,
+    link: super::live::SeatedLink,
     incoming: Arc<Incoming>,
     from: Option<String>,
     stats: Arc<Stats>,
 ) {
-    let mux = Mux::new(link, Role::Server, stats);
+    let seat = link.seat().clone();
+    let mux = Mux::new(Box::new(link), Role::Server, stats);
     debug_assert!(mux.role == Role::Server);
     serving(&mux);
-    mux.read(Some((incoming, from))).await;
+    // The caller drops this future to end the circuit; its streams end with it.
+    let _closed = CloseOnDrop(mux.clone());
+    mux.read(Some(Serving { incoming, from, seat })).await;
+}
+
+/// What the serving side of a kept circuit answers each OPEN with: this machine's services, the
+/// dialer's key as the handshake proved it, and the circuit's place.
+struct Serving {
+    incoming: Arc<Incoming>,
+    from: Option<String>,
+    seat: Arc<super::live::Seat>,
+}
+
+struct CloseOnDrop(Arc<Mux>);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        if !self.0.is_closed() {
+            let mux = self.0.clone();
+            scope().spawn_named("hub carrier kept circuit end", async move { mux.close().await });
+        }
+    }
 }
 
 /// The kept circuit to one machine, or why there is none.

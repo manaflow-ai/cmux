@@ -1,0 +1,310 @@
+//! The circuits other machines hold open on this one, and what ends them while they run: the
+//! platform no longer lists the machine, the platform has said nothing for a whole
+//! [`Timings::lapse`], or the consent behind a session circuit went off
+//! (`SessionGate::still_admits`). Every incoming circuit, over the relay, a direct connection or
+//! iroh, holds one [`Seat`] from its handshake to its end ([`HubCarrier::seat`]).
+//!
+//! [`Timings::lapse`]: super::Timings::lapse
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use cmux_remote::link::{FrameLink, LinkError};
+use tokio::sync::watch;
+
+use super::HubCarrier;
+use super::peers::Asked;
+
+/// The longest wait between two looks at the live circuits; an answer of the platform wakes the
+/// watch at once.
+const LOOK: Duration = Duration::from_secs(10);
+
+fn scope() -> &'static cmux_scope::Scope {
+    static SCOPE: std::sync::OnceLock<cmux_scope::Scope> = std::sync::OnceLock::new();
+    SCOPE.get_or_init(|| cmux_scope::Scope::new("hub carrier live circuits"))
+}
+
+/// One live circuit of another machine.
+pub(crate) struct Seat {
+    key: [u8; 32],
+    /// The last answer of the platform that listed the machine.
+    listed: Mutex<Asked>,
+    ended: watch::Sender<Option<&'static str>>,
+}
+
+impl Seat {
+    /// Waits until the circuit must end, and says why.
+    pub(crate) async fn ended(&self) -> &'static str {
+        let mut ended = self.ended.subscribe();
+        loop {
+            if let Some(why) = *ended.borrow_and_update() {
+                return why;
+            }
+            // The sender is this seat's own, so it is there while this waits.
+            if ended.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    fn end(&self, why: &'static str) {
+        self.ended.send_if_modified(|ended| {
+            let first = ended.is_none();
+            ended.get_or_insert(why);
+            first
+        });
+    }
+
+    fn listed(&self) -> Asked {
+        *self.listed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The circuits and session streams open now, and whether each one's watch runs.
+#[derive(Default)]
+pub(super) struct Live {
+    circuits: Mutex<Table<Arc<Seat>>>,
+    sessions: Mutex<Table<watch::Sender<bool>>>,
+}
+
+struct Table<T> {
+    next: u64,
+    rows: HashMap<u64, T>,
+    watched: bool,
+}
+
+impl<T> Default for Table<T> {
+    fn default() -> Self {
+        Self { next: 0, rows: HashMap::new(), watched: false }
+    }
+}
+
+impl<T> Table<T> {
+    /// Adds `row`: its id, and whether a watch must start for the table.
+    fn add(&mut self, row: T) -> (u64, bool) {
+        let id = self.next;
+        self.next += 1;
+        self.rows.insert(id, row);
+        (id, !std::mem::replace(&mut self.watched, true))
+    }
+
+    /// False, and the watch over, once the table is empty.
+    fn still_watched(&mut self) -> bool {
+        self.watched = !self.rows.is_empty();
+        self.watched
+    }
+}
+
+/// A circuit's place in [`Live`], and its link. The place is free once the last copy goes.
+#[derive(Clone)]
+pub(crate) struct SeatedLink {
+    link: Arc<dyn FrameLink>,
+    place: Arc<Place>,
+}
+
+struct Place {
+    carrier: Weak<HubCarrier>,
+    id: u64,
+    seat: Arc<Seat>,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if let Some(carrier) = self.carrier.upgrade() {
+            let mut circuits = carrier.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
+            circuits.rows.remove(&self.id);
+        }
+    }
+}
+
+impl SeatedLink {
+    pub(crate) fn seat(&self) -> &Arc<Seat> {
+        &self.place.seat
+    }
+}
+
+#[async_trait]
+impl FrameLink for SeatedLink {
+    fn description(&self) -> &str {
+        self.link.description()
+    }
+    fn maximum_frame_bytes(&self) -> usize {
+        self.link.maximum_frame_bytes()
+    }
+    fn terminal_control_drain_active(&self) -> bool {
+        self.link.terminal_control_drain_active()
+    }
+    fn frame_version(&self) -> u8 {
+        self.link.frame_version()
+    }
+    fn closed_by(&self) -> Option<String> {
+        self.link.closed_by()
+    }
+    async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
+        self.link.send(frame).await
+    }
+    async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
+        self.link.receive().await
+    }
+    async fn close(&self) -> Result<(), LinkError> {
+        self.link.close().await
+    }
+}
+
+/// A session circuit or stream admitted on this machine's consent, until it drops.
+pub(crate) struct SessionPlace {
+    carrier: Weak<HubCarrier>,
+    id: u64,
+    off: watch::Receiver<bool>,
+}
+
+impl SessionPlace {
+    /// Waits until the consent the circuit was admitted on is off.
+    pub(crate) async fn withdrawn(&self) {
+        let mut off = self.off.clone();
+        if off.wait_for(|off| *off).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+impl Drop for SessionPlace {
+    fn drop(&mut self) {
+        if let Some(carrier) = self.carrier.upgrade() {
+            let mut sessions = carrier.live.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.rows.remove(&self.id);
+        }
+    }
+}
+
+impl HubCarrier {
+    /// The place of a circuit on `link` that the machine with `key` proved itself on, admitted
+    /// on the platform's answer `listed`.
+    pub(super) fn seat(
+        self: &Arc<Self>,
+        link: Arc<dyn FrameLink>,
+        key: [u8; 32],
+        listed: Asked,
+    ) -> SeatedLink {
+        let seat =
+            Arc::new(Seat { key, listed: Mutex::new(listed), ended: watch::channel(None).0 });
+        let (id, watch) = {
+            let mut circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
+            circuits.add(seat.clone())
+        };
+        if watch {
+            scope().spawn_named(
+                "hub carrier live circuits",
+                watch_circuits(Arc::downgrade(self), self.allowed.clone()),
+            );
+        } else {
+            // An answer that came between the admission and this place is looked at now.
+            self.allowed.changed.notify_one();
+        }
+        SeatedLink { link, place: Arc::new(Place { carrier: Arc::downgrade(self), id, seat }) }
+    }
+
+    /// The place of a session circuit the session gate just admitted.
+    pub(super) fn session_place(self: &Arc<Self>) -> SessionPlace {
+        let (sender, off) = watch::channel(false);
+        let mut sessions = self.live.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let (id, watch) = sessions.add(sender);
+        drop(sessions);
+        if watch {
+            scope().spawn_named(
+                "hub carrier session consent",
+                watch_consent(Arc::downgrade(self), self.timings.consent_check),
+            );
+        }
+        SessionPlace { carrier: Arc::downgrade(self), id, off }
+    }
+
+    /// Ends the circuits of each machine a newer answer does not list, and of each one no answer
+    /// listed for a whole lapse.
+    fn end_unlisted(&self) {
+        let circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
+        let held = self.allowed.held();
+        for seat in circuits.rows.values() {
+            let listed = seat.listed();
+            if let Some(asked) = held.asked.filter(|asked| asked.after(&listed)) {
+                if held.keys.contains(&seat.key) {
+                    *seat.listed.lock().unwrap_or_else(|e| e.into_inner()) = asked;
+                } else {
+                    seat.end("the machine is no longer one of this person's");
+                    continue;
+                }
+            }
+            if self.lapse().is_some_and(|lapse| seat.listed().age() > lapse) {
+                seat.end(
+                    "the platform has not said for too long that the machine is this person's",
+                );
+            }
+        }
+    }
+
+    /// The age of the oldest answer a live circuit rests on.
+    fn oldest_listing(&self) -> Duration {
+        let circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
+        circuits.rows.values().map(|seat| seat.listed().age()).max().unwrap_or_default()
+    }
+}
+
+/// Looks at the live circuits after each answer of the platform and every [`LOOK`], until there
+/// are none. The registration asks the platform again before each ticket ends, so an answer
+/// comes by itself; when none came for most of a lapse, this asks.
+async fn watch_circuits(carrier: Weak<HubCarrier>, allowed: Arc<super::peers::Allowed>) {
+    loop {
+        let look = {
+            let Some(carrier) = carrier.upgrade() else { return };
+            // A pausing machine makes no call (`pause_quiet.rs`), and judges after it resumed.
+            if !crate::pause_quiet::quiet() {
+                let lapse = carrier.timings.lapse;
+                if carrier.oldest_listing() > lapse.mul_f32(0.8) {
+                    carrier.ask_for_peers().await;
+                }
+                carrier.end_unlisted();
+            }
+            if !carrier.live.circuits.lock().unwrap_or_else(|e| e.into_inner()).still_watched() {
+                return;
+            }
+            LOOK.min(carrier.timings.lapse / 10)
+        };
+        tokio::select! {
+            () = allowed.changed.notified() => {}
+            () = tokio::time::sleep(look) => {}
+        }
+    }
+}
+
+/// Reads the consent every `every` while a session circuit is open, and ends them all once it is
+/// off.
+async fn watch_consent(carrier: Weak<HubCarrier>, every: Duration) {
+    loop {
+        tokio::time::sleep(every).await;
+        let Some(carrier) = carrier.upgrade() else { return };
+        let open: Vec<u64> = {
+            let mut sessions = carrier.live.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if !sessions.still_watched() {
+                return;
+            }
+            sessions.rows.keys().copied().collect()
+        };
+        let on = match carrier.session_gate() {
+            Some(gate) => gate.still_admits().await,
+            None => false,
+        };
+        if on {
+            continue;
+        }
+        // Only the ones open before the read: a later one was admitted on a later consent.
+        let sessions = carrier.live.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        for id in open {
+            if let Some(session) = sessions.rows.get(&id) {
+                session.send_replace(true);
+            }
+        }
+    }
+}
