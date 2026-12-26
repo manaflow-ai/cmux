@@ -36,6 +36,15 @@ struct AccessoryEdgeFadeTests {
         #expect(AccessoryEdgeFadeScrollView.fadeBandFraction(viewportWidth: 0, fadeWidth: 24) == 0)
     }
 
+    @Test("trailing fade releases over the last band of scroll")
+    func trailingRamp() {
+        #expect(AccessoryEdgeFadeScrollView.trailingEdgeAlpha(remainingOffsetX: 360, fadeWidth: 24) == 0)
+        #expect(abs(AccessoryEdgeFadeScrollView.trailingEdgeAlpha(remainingOffsetX: 6, fadeWidth: 24) - 0.75) < 0.0001)
+        #expect(AccessoryEdgeFadeScrollView.trailingEdgeAlpha(remainingOffsetX: 0, fadeWidth: 24) == 1)
+        // Trailing bounce and content that fits stay fully opaque.
+        #expect(AccessoryEdgeFadeScrollView.trailingEdgeAlpha(remainingOffsetX: -30, fadeWidth: 24) == 1)
+    }
+
     @Test("held glass gets vertical mask overscan")
     func heldGlassMaskOverscan() {
         let rowBounds = CGRect(x: 0, y: 0, width: 240, height: 28)
@@ -46,6 +55,55 @@ struct AccessoryEdgeFadeTests {
         #expect(maskBounds.minY < rowBounds.minY)
         #expect(maskBounds.maxY > rowBounds.maxY)
         #expect(maskBounds.midY == rowBounds.midY)
+    }
+
+    @MainActor
+    @Test("keys running past the trailing edge fade out instead of being cut")
+    func trailingEdgeFadesWhileKeysOverflow() throws {
+        let row = AccessoryEdgeFadeScrollView(frame: CGRect(x: 0, y: 0, width: 240, height: 28))
+        row.contentSize = CGSize(width: 600, height: 28)
+
+        row.contentOffset = .zero
+        row.layoutIfNeeded()
+        #expect(try Self.maskEdgeAlphas(of: row).trailing == 0)
+
+        // A few points short of the end, the fade has partly released.
+        row.contentOffset = CGPoint(x: 600 - 240 - 12, y: 0)
+        row.layoutIfNeeded()
+        let nearEnd = try Self.maskEdgeAlphas(of: row).trailing
+        #expect(abs(nearEnd - 0.5) < 0.0001)
+
+        // At the end the last key renders fully, and so does a row that fits.
+        row.contentOffset = CGPoint(x: 600 - 240, y: 0)
+        row.layoutIfNeeded()
+        #expect(try Self.maskEdgeAlphas(of: row).trailing == 1)
+
+        row.contentOffset = .zero
+        row.contentSize = CGSize(width: 200, height: 28)
+        row.layoutIfNeeded()
+        #expect(try Self.maskEdgeAlphas(of: row).trailing == 1)
+    }
+
+    @MainActor
+    @Test("a narrow row keeps both fades in order")
+    func narrowRowKeepsGradientStopsOrdered() throws {
+        let row = AccessoryEdgeFadeScrollView(frame: CGRect(x: 0, y: 0, width: 30, height: 28))
+        row.contentSize = CGSize(width: 600, height: 28)
+        row.contentOffset = CGPoint(x: 100, y: 0)
+        row.layoutIfNeeded()
+
+        let mask = try #require(row.layer.mask as? CAGradientLayer)
+        let locations = try #require(mask.locations).map(\.doubleValue)
+        #expect(locations == locations.sorted())
+    }
+
+    @MainActor
+    private static func maskEdgeAlphas(of row: AccessoryEdgeFadeScrollView) throws -> (leading: CGFloat, trailing: CGFloat) {
+        let mask = try #require(row.layer.mask as? CAGradientLayer)
+        let colors = try #require(mask.colors as? [CGColor])
+        let first = try #require(colors.first?.alpha)
+        let last = try #require(colors.last?.alpha)
+        return (first, last)
     }
 
     @MainActor

@@ -12769,6 +12769,117 @@ private func mockHostInstanceTag(
     )?.value ?? "dev"
 }
 
+extension cmuxUITests {
+    /// Hiding the phone split sidebar before any workspace is open leaves the
+    /// empty detail; it must still offer the sidebar toggle, or the list and
+    /// every way back to it are gone.
+    @MainActor
+    func testPhoneSplitEmptyDetailKeepsTheSidebarReachable() throws {
+        let app = launchApp(mockData: false, environment: [
+            "CMUX_UITEST_WORKSPACE_DETAIL_DELAYED_TERMINAL": "1",
+            "CMUX_MOBILE_SOAK_OPEN_SELECTED_WORKSPACE": "0",
+            "CMUX_UITEST_SUPPRESS_WHATS_NEW": "1",
+        ])
+        defer { app.terminate() }
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        // The sidebar's Workspaces/Feed/Cloud picker exists only in the
+        // regular-width phone split, independent of the toggle under test.
+        try XCTSkipUnless(
+            app.buttons["MobileSplitSidebarDestinationPicker"].firstMatch.waitForExistence(timeout: 4),
+            "Needs the regular-width phone split layout."
+        )
+        let toggle = app.buttons["MobileSplitSidebarToggle"].firstMatch
+        XCTAssertTrue(waitForHittable(toggle, timeout: 8), "The sidebar offers its toggle")
+        XCTAssertFalse(workspaceTitleElement(in: app).exists, "No workspace may be open yet")
+
+        toggle.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8), "The toggle hides the sidebar")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "phone-split-empty-detail-sidebar-hidden"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let showSidebar = app.buttons["MobileSplitSidebarToggle"].firstMatch
+        XCTAssertTrue(waitForHittable(showSidebar, timeout: 8), "The empty detail must offer the sidebar toggle")
+        showSidebar.tap()
+        XCTAssertTrue(waitForHittable(row, timeout: 8), "The toggle brings the workspace list back")
+    }
+}
+
+extension cmuxUITests {
+    /// The phone split's detail bar, with the sidebar hidden, sits on the
+    /// status items' centre line and stops before the status cluster on the
+    /// unfolded iPhone Duo. The expected numbers are the system's top bar
+    /// region measured on that simulator (iOS 27.2): y 26...70 for a 44 pt
+    /// control, ending at x 525 upright. XCUIDevice orientation does not rotate
+    /// the unfolded Duo simulator, so this measures the posture it is in.
+    @MainActor
+    func testPhoneSplitDetailBarSitsInTheSystemTopBarRegion() throws {
+        let app = launchApp(mockData: false, environment: [
+            "CMUX_UITEST_WORKSPACE_DETAIL_DELAYED_TERMINAL": "1",
+            "CMUX_MOBILE_SOAK_OPEN_SELECTED_WORKSPACE": "1",
+            "CMUX_UITEST_SUPPRESS_WHATS_NEW": "1",
+        ])
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 8))
+        try XCTSkipUnless(
+            Set([window.frame.width, window.frame.height]) == Set([669, 951]),
+            "Needs the unfolded iPhone Duo window (669 x 951 pt); got \(window.frame.size)."
+        )
+        let name = window.frame.height > window.frame.width ? "upright" : "sideways"
+
+        if !workspaceTitleElement(in: app).waitForExistence(timeout: 4) {
+            let row = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'"))
+                .firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            row.tap()
+        }
+        let dropdown = app.buttons["MobileTerminalDropdown"].firstMatch
+        XCTAssertTrue(dropdown.waitForExistence(timeout: 8))
+
+        // The detail bar's destination chevron exists only while the sidebar is hidden.
+        let destinations = app.descendants(matching: .any)["MobileDetailSidebarDestinations"].firstMatch
+        var hidSidebar = false
+        if !destinations.exists {
+            app.buttons["MobileSplitSidebarToggle"].firstMatch.tap()
+            hidSidebar = true
+        }
+        // Hiding the sidebar is remembered across launches; show it again so
+        // later tests start from the default layout.
+        defer {
+            if hidSidebar {
+                app.buttons["MobileSplitSidebarToggle"].firstMatch.tap()
+                _ = destinations.waitForNonExistence(timeout: 4)
+            }
+        }
+        XCTAssertTrue(destinations.waitForExistence(timeout: 8))
+        let toggle = app.buttons["MobileSplitSidebarToggle"].firstMatch
+        XCTAssertTrue(waitForHittable(toggle, timeout: 8))
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "duo-\(name)-sidebar-hidden"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let report = XCTAttachment(string: "window=\(window.frame) toggle=\(toggle.frame) dropdown=\(dropdown.frame)")
+        report.name = "duo-\(name)-frames"
+        report.lifetime = .keepAlways
+        add(report)
+
+        XCTAssertEqual(toggle.frame.midY, 48, accuracy: 1.5, "\(name): sidebar toggle off the status items' centre line")
+        XCTAssertEqual(dropdown.frame.midY, 48, accuracy: 1.5, "\(name): terminal picker off the status items' centre line")
+        if name == "upright" {
+            XCTAssertLessThanOrEqual(dropdown.frame.maxX, 525.5, "upright: terminal picker runs under the status cluster")
+            XCTAssertGreaterThanOrEqual(dropdown.frame.maxX, 517, "upright: trailing controls stop short of the region")
+        }
+        XCTAssertTrue(dropdown.isHittable, "\(name): terminal picker must stay tappable")
+    }
+}
+
 private extension XCUIApplication {
     var isLandscape: Bool {
         let frame = windows.firstMatch.exists ? windows.firstMatch.frame : self.frame
