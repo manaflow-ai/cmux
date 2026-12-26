@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { FromControl, FromMachine, MachineInfo, ToMachine, TypedAt } from "@cloud-ts/protocol";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import type { FromControl, MachineInfo, ToMachine, FromMachine, TypedAt } from "@cloud-ts/protocol";
 import { StreamClient, TermSession } from "../packages/client/src/streams.ts";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
 import type { MachineBoot } from "../server/control/src/drivers/types.ts";
@@ -10,6 +10,10 @@ import { removeDir, tempDir } from "./tmp.ts";
 // A terminal open on a machine its provider paused unasked: the machine's socket stays open and answers nothing,
 // so what was typed went into it and was lost, with no echo and no error. Typed input now asks a quiet link first,
 // as a prompt does, wakes a machine that does not answer, and is delivered in the order it was typed.
+
+// Two of these tests need 4 to 5 s of real time, right at Bun's 5 s: on a busy machine they were cut off. Longer than
+// `until` waits, so a wait that never ends fails as its own.
+setDefaultTimeout(30_000);
 
 /** The local driver, as a provider that pauses unasked would be: it counts its wakes. */
 class SleepyDriver extends LocalDriver {
@@ -40,8 +44,16 @@ const lines: string[] = [];
 /** Everything the plane sent to a machine, with which of its links (in dial order) it went on. */
 const sent: { link: number; msg: ToMachine }[] = [];
 
-/** Records what goes out on every machine link made from now on. */
+/** The named messages a machine has said it has. */
+const heard = new Set<string>();
+
+/** Records what goes out on every machine link made from now on, and what the machine says it has. */
 function record(a: App) {
+  const take = a.control.onMachineMessage.bind(a.control);
+  a.control.onMachineMessage = (id, link, msg) => {
+    if (msg.op === "session.got") heard.add(msg.mid);
+    return take(id, link, msg);
+  };
   const open = a.control.onMachineOpen.bind(a.control);
   let n = 0;
   a.control.onMachineOpen = (id, send, ...rest) => {
@@ -114,7 +126,8 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 let terms = 0;
 
 /** A terminal open on a machine, its shell answering: what it printed, and what the plane sent the machine for it. */
-async function terminal(machineId: string, a: App = app) {
+/** `viewer`: the name its opener numbers under. */
+async function terminal(machineId: string, a: App = app, viewer?: string) {
   const termId = `tw-${++terms}`;
   const t = {
     termId,
@@ -136,7 +149,7 @@ async function terminal(machineId: string, a: App = app) {
       else if (m.op === "error") t.errors.push(m.message);
       else if (m.op === "term.typed") t.typed.push({ w: m.w, at: m.at });
     },
-  });
+  }, undefined, viewer ? { w: viewer, from: 0 } : undefined);
   t.type("echo ready-$((1+1))\n");
   await until(() => t.out.includes("ready-2"));
   return t;
@@ -317,6 +330,8 @@ test("what a person does in a chat on a quiet link (a cancel, an answer) wakes a
   app.control.cancel(t.id);
   expect(ops(fast).map((o) => o.split(":")[1])).toEqual(["session.cancel"]);
   const old = Number(ops(fast)[0]!.split(":")[0]);
+  // The machine has it before it is paused: one it had not heard would go again on the next link, beside the three below.
+  await until(() => sent.slice(fast).some((s) => s.msg.op === "session.cancel" && heard.has(s.msg.mid!)));
 
   await driver.pause(app.control.providerId(t.machineId!)!);
   await Bun.sleep(QUIET + 150);
@@ -522,7 +537,7 @@ async function asleep(id: string) {
 for (const numbered of [true, false])
   test(`typed while the machine sleeps ten minutes: ${numbered ? "numbered input is not typed after the wake" : "a client that numbers nothing gets it typed, as before"}`, async () => {
     const m = await machine();
-    const t = await terminal(m.id);
+    const t = await terminal(m.id, app, numbered ? "v" : undefined);
     const wake = await asleep(m.id);
     const from = sent.length;
     const resumes = driver.resumes;
@@ -551,7 +566,7 @@ test("input its viewer kept for 50 seconds already is too old after 20 more; wha
   // A machine each: one is not woken twice within ten seconds.
   for (const [age, arrives] of [[50_000, false], [0, true]] as const) {
     const m = await machine();
-    const t = await terminal(m.id);
+    const t = await terminal(m.id, app, "v1");
     const wake = await asleep(m.id);
     const from = sent.length;
     const resumes = driver.resumes;
@@ -629,5 +644,25 @@ test("a stream terminal's machine with no link any more: a size with `wake: fals
   expect(app.control.isLinked(m.id)).toBe(true);
   s.write("stty size\n");
   await until(() => out.includes("41 101"));
+  client.close();
+});
+
+test("sizes a client names for a sleeping machine: the newest 64 are kept for its next link, and only of what can be a terminal", async () => {
+  const m = await machine();
+  const client = new StreamClient({ baseUrl: app.url });
+  const link = await app.control.waitLink(m.id);
+  await driver.pause(app.control.providerId(m.id)!);
+  link.close!();
+  await until(() => !app.control.isLinked(m.id));
+  const size = (termId: string, cols: number) => client.ext("term", "resize", { machineId: m.id, termId, cols, rows: 24, wake: false });
+  for (let i = 0; i < 70; i++) await size(`made-up-${i}`, 80);
+  await size("made-up-10", 81); // named again: the newest now
+  await expect(size("x".repeat(129), 80)).rejects.toThrow("no such terminal");
+  await expect(size("t", "80".repeat(1000) as unknown as number)).rejects.toThrow("no such terminal");
+  const from = sent.length;
+  await client.ext("term", "wake", { machineId: m.id });
+  const got = sent.slice(from).flatMap((s) => (s.msg.op === "ext" && s.msg.type === "resize" ? [(s.msg.body as { termId: string }).termId] : []));
+  const kept = Array.from({ length: 64 }, (_, i) => `made-up-${i + 6}`).filter((t) => t !== "made-up-10");
+  expect(got).toEqual([...kept, "made-up-10"]);
   client.close();
 });

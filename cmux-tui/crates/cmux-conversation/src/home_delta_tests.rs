@@ -114,3 +114,75 @@ fn one_change_at_5000_rows_reads_one_row() {
     assert_eq!(changed, vec!["conv_4321".to_owned()]);
     assert!(removed.is_empty());
 }
+
+#[test]
+fn every_row_field_mutation_is_detected() {
+    use crate::ChiefState;
+    let base = row("conv_0", 0);
+    type RowMutator = fn(&mut HomeRow);
+    let mutations: [(&str, RowMutator); 13] = [
+        ("owner", |r| r.owner = "cloud"),
+        ("kind", |r| r.kind = HomeKind::Channel),
+        ("name", |r| r.name.push('!')),
+        ("unread", |r| r.unread = 1),
+        ("activity_at", |r| r.activity_at = "2026-11-21T00:00:00.000Z".into()),
+        ("preview_some", |r| r.preview = Some(String::new())),
+        ("last_author", |r| r.last_author = Some("user_1".into())),
+        ("chief", |r| r.chief = Some("agent_1".into())),
+        ("chief_state", |r| r.chief_state = Some(ChiefState::Working)),
+        ("pinned", |r| r.pinned = true),
+        ("pin_position", |r| r.pin_position = Some(0)),
+        ("marked_unread", |r| r.marked_unread = true),
+        ("muted", |r| r.muted = true),
+    ];
+    for (field, mutate) in mutations {
+        let mut log = HomeChangeLog::new(1000);
+        let mut list = vec![base.clone()];
+        log.observe(&list);
+        let rev = log.revision();
+        if let Some(first) = list.first_mut() {
+            mutate(first);
+        }
+        log.observe(&list);
+        assert_eq!(log.revision(), rev + 1, "field {field} must trigger change");
+        assert_eq!(
+            log.since(rev),
+            HomeDelta::Since { changed: vec!["conv_0".into()], removed: vec![] },
+            "field {field} delta"
+        );
+    }
+}
+
+#[test]
+fn reordered_added_and_removed_rows_match_oracle() {
+    let mut log = HomeChangeLog::new(1000);
+    let mut list = rows(8);
+    log.observe(&list);
+    let rev0 = log.revision();
+    // Reorder without changing content -> zero changes.
+    list.reverse();
+    log.observe(&list);
+    assert_eq!(log.revision(), rev0);
+    assert_eq!(log.since(rev0), HomeDelta::Since { changed: vec![], removed: vec![] });
+
+    // Remove two, mutate one, add one in a single observe.
+    let rev1 = log.revision();
+    list.retain(|r| r.id != "conv_1" && r.id != "conv_6");
+    if let Some(target) = list.iter_mut().find(|r| r.id == "conv_3") {
+        target.unread = 42;
+    }
+    list.push(row("conv_new", 5));
+    log.observe(&list);
+    let HomeDelta::Since { mut changed, mut removed } = log.since(rev1) else {
+        panic!("expected delta");
+    };
+    changed.sort();
+    removed.sort();
+    assert_eq!(changed, vec!["conv_3".to_owned(), "conv_new".to_owned()]);
+    assert_eq!(removed, vec!["conv_1".to_owned(), "conv_6".to_owned()]);
+
+    // Subsequent steady observe sees zero changes.
+    let rev2 = log.revision();
+    log.observe(&list);
+    assert_eq!(log.revision(), rev2);
+}

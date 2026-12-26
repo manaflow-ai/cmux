@@ -14,6 +14,7 @@ timeout = 600
 title = "Benches against nightly baselines (not required)"
 about = "cmux-bench for-paths --checks and --run --baselines --base-ref HEAD^1 (bench-relevance-pr.yml bench)"
 inputs = [
+  "scripts/ci/ensure-bun.sh",
   "ci/steps.d/bench-relevance-pr.toml",
   "webviews/src/**",
   "webviews/bench/**",

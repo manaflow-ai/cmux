@@ -141,24 +141,6 @@ pub fn parse_cloud_backend(raw: Option<&str>) -> Option<&'static str> {
     }
 }
 
-/// Whether `api` targets a production cmux origin (including trailing-dot FQDNs) or fails to parse.
-pub fn is_production_api_origin(raw: &str) -> bool {
-    let Some(raw_host) = reqwest::Url::parse(raw.trim())
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-    else {
-        return true;
-    };
-    let host = raw_host.trim_end_matches('.');
-    host.is_empty()
-        || host == "cmux.com"
-        || host.ends_with(".cmux.com")
-        || matches!(
-            host,
-            "cloud-api.cmux.dev" | "api.cmux.dev" | "vm.cmux.dev" | "platform.cmux.dev"
-        )
-}
-
 pub fn is_cloud_vm_call(call: &str) -> bool {
     call.starts_with("machine.") || call.starts_with("vm.")
 }
@@ -167,19 +149,53 @@ pub fn allows_debug_cloud_backend_override() -> bool {
     cfg!(debug_assertions) || matches!(cmux_build_space::process(), Ok(Some(_)))
 }
 
+/// The backend a machine call names to `api`. Only an address known as development or staging is
+/// told one; production, and any address this build does not know, gets the request without it.
 pub fn effective_cloud_backend_with_gate(
     raw: Option<&str>,
     api: &str,
     call: &str,
     allow_debug_override: bool,
 ) -> Option<&'static str> {
-    (allow_debug_override && is_cloud_vm_call(call) && !is_production_api_origin(api))
+    // The API's address may carry a path prefix, which says nothing about the backend.
+    let known = || {
+        reqwest::Url::parse(api.trim()).is_ok_and(|url| {
+            let origin = url.origin().ascii_serialization();
+            cmux_cloud_environment::is_development_or_staging_origin(&origin)
+        })
+    };
+    (allow_debug_override && is_cloud_vm_call(call) && known())
         .then(|| parse_cloud_backend(raw))
         .flatten()
 }
 
 pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Option<&'static str> {
     effective_cloud_backend_with_gate(raw, api, call, allows_debug_cloud_backend_override())
+}
+
+/// The machine calls with a route on Cloud v3. None yet: a call joins this list with its route.
+const ON_CLOUD_V3: &[&str] = &[];
+
+/// The refusal of a machine call that has no route on Cloud v3, for a development build that chose
+/// v3: without it the call runs on the default backend and nobody is told. None for a build that
+/// chose no backend, and for a released build, which has no such choice.
+pub fn refused_on_cloud_v3(raw: Option<&str>, call: &str) -> Option<Failure> {
+    refused_on_cloud_v3_with_gate(raw, call, allows_debug_cloud_backend_override())
+}
+
+fn refused_on_cloud_v3_with_gate(
+    raw: Option<&str>,
+    call: &str,
+    allow_debug_override: bool,
+) -> Option<Failure> {
+    let chosen = allow_debug_override && parse_cloud_backend(raw) == Some("v3");
+    (chosen && is_cloud_vm_call(call) && !ON_CLOUD_V3.contains(&call)).then(|| {
+        Failure::http(
+            501,
+            Some("cloud.not_available".to_owned()),
+            Some(format!("This is not available on Cloud v3 yet ({call}). Nothing was sent.")),
+        )
+    })
 }
 
 pub(crate) fn diagnostics_from_headers(
@@ -261,6 +277,9 @@ pub async fn perform_with_diagnostics(
     request: &Request,
     tail: Zeroizing<Vec<u8>>,
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
+    if let Some(refusal) = refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.call) {
+        return (Err(refusal), None);
+    }
     // The GitHub App status, repository list and clone token send Authorization alone: their team
     // is in the query or the body. The feature flags send no team: the app's flags are the
     // install's and the person's, never a team's. Connect GitHub names its team in the team header, as every op

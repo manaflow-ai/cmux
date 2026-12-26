@@ -554,4 +554,51 @@ CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-
   --no-fmt --sdk "$ir" > "$tmp/out" 2>&1 || fail "--sdk failed"
 grep -q api-compat-check "$tmp/co-args" || fail "--sdk no longer refreshes the daemon ABI surface"
 
+# Each repair stands alone. From 12-21 to 12-25 `cargo fmt` in cmux-tui failed on a crate outside the workspace and
+# ended the script, so no run landed any repair. Two generators and the formatter fail here: the repairs before,
+# between and after them are made, a failed one's files go back to what they were (an earlier edit included, a new
+# file gone), each is named, and the status is 3.
+alone="$tmp/alone"; alone_gen="$tmp/alone-generated"; alone_bin="$tmp/alone-bin"
+mkdir -p "$alone/cmux-tui/crates/cmux-app-host/tools" "$alone/cmux-tui/crates/cmux-app-host/generated" "$alone/web/scripts" \
+  "$alone/web/data" "$alone/plans/cmux-next" "$alone/scripts" "$alone/webviews/src" "$alone_gen/plans/cmux-next" "$alone_bin"
+printf '[workspace]\nmembers = []\n' > "$alone/cmux-tui/Cargo.toml"
+echo '// generator' > "$alone/web/scripts/export-docs-shortcuts.ts"
+echo '// generator' > "$alone/cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts"
+echo committed > "$alone/web/data/cmux-shortcuts.generated.json"
+echo committed > "$alone/cmux-tui/crates/cmux-app-host/generated/scopes.json"
+echo old > "$alone/plans/cmux-next/actions.md"; echo new > "$alone_gen/plans/cmux-next/actions.md"
+echo 'a  =1' > "$alone/webviews/src/a.ts"
+echo 'echo "fixed: regenerated the bindings"' > "$alone/scripts/ios-ffi-bindings.sh"
+git -C "$alone" init -q && git -C "$alone" add -A && git -C "$alone" -c user.name=t -c user.email=t@t commit -qm alone
+echo 'a = 1' > "$alone/webviews/src/a.ts"
+git -C "$alone" diff --binary > "$tmp/alone.patch"; git -C "$alone" checkout -q -- .
+echo "edited before" > "$alone/web/data/cmux-shortcuts.generated.json"
+cat > "$alone_bin/bun" <<'BUN'
+#!/bin/sh
+case "$1" in
+  *export-docs-shortcuts.ts) echo half > web/data/cmux-shortcuts.generated.json; echo "shortcuts broke" >&2; exit 1 ;;
+  *gen-cmux-global.ts)
+    echo half > cmux-tui/crates/cmux-app-host/generated/scopes.json
+    echo half > cmux-tui/crates/cmux-app-host/generated/new.json
+    echo "app host broke" >&2; exit 1 ;;
+esac
+BUN
+printf '#!/bin/sh\necho "package cmux-app-ffi is not a member of the workspace" >&2\nexit 1\n' > "$alone_bin/cargo"
+chmod +x "$alone_bin/bun" "$alone_bin/cargo"
+alone_status=0
+PATH="$alone_bin:$PATH" bash "$FIX" --generated "$alone_gen" --docs-shortcuts --app-host --webviews-fmt-patch "$tmp/alone.patch" \
+  --ios-ffi "$alone" > "$tmp/out" 2>&1 || alone_status=$?
+[[ "$alone_status" == 3 ]] || fail "failed repairs beside good ones must end with status 3, not $alone_status"
+[[ "$(cat "$alone/plans/cmux-next/actions.md")" == new ]] || fail "the repair before the failed ones is lost"
+[[ "$(cat "$alone/webviews/src/a.ts")" == 'a = 1' ]] || fail "the repair between the failed ones was not made"
+grep -q '^fixed: regenerated the bindings' "$tmp/out" || fail "the repair after the failed formatter did not run"
+[[ "$(cat "$alone/web/data/cmux-shortcuts.generated.json")" == "edited before" ]] || fail "a failed repair must put back what was there before it"
+[[ "$(cat "$alone/cmux-tui/crates/cmux-app-host/generated/scopes.json")" == committed ]] || fail "a failed repair left half of its output"
+[[ ! -e "$alone/cmux-tui/crates/cmux-app-host/generated/new.json" ]] || fail "a failed repair left its new file"
+grep -q '^failed: docs shortcuts: shortcuts broke' "$tmp/out" || fail "the failed docs shortcuts are not named"
+grep -q '^failed: app-host files: app host broke' "$tmp/out" || fail "the failed app-host files are not named"
+grep -q '^failed: cargo fmt in cmux-tui: ' "$tmp/out" || fail "the failed formatter is not named"
+[[ "$(grep -c '^failed: ' "$tmp/out")" == 3 ]] || fail "a repair that worked is named as failed"
+[[ -z "$(git -C "$alone" diff --cached --name-only)" ]] || fail "a repair changed the checkout's index"
+
 echo "base autofix: ok"

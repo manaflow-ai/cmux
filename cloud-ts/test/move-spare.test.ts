@@ -196,7 +196,7 @@ test("a readiness step that fails gives its spare back at once", async () => {
   app.control.ctx.requestMachine = (async () => ({ ok: false, code: "harness_unavailable", message: "not installed" })) as never;
   await expect(c.ready()).rejects.toThrow("not installed");
   app.control.ctx.requestMachine = (async () => Promise.reject(new Error("no answer"))) as never;
-  await expect(c.ready()).rejects.toThrow("no answer");
+  await expect(c.ready()).rejects.toThrow("did not answer");
   app.control.ctx.requestMachine = ask;
   expect(await other()).toEqual({ machineId: spare.id, path: "pool" });
 }, 60_000);
