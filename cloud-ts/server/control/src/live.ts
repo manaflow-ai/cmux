@@ -55,11 +55,11 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       if (!control.mayTakeTerm(m.termId, sub)) return sub.send({ op: "error", message: "terminal id taken" });
       // A chat named with it places the terminal; one the caller may not see places nothing (and says nothing).
       const chat = typeof m.threadId === "string" ? control.getThread(m.threadId) : undefined;
-      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined, typedFrom(m.typed)).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
+      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined, typedFrom(m.typed), m.wake !== false).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
     }
     case "term.input":
       if (!myTerm(m.termId)) return;
-      return control.termInput(m.termId, m.data, typedAt(m.typed));
+      return control.termInput(m.termId, m.data, typedAt(m.typed), m.wake !== false);
     case "term.resize":
       if (!myTerm(m.termId)) return;
       return control.termResize(m.termId, m.cols, m.rows, m.wake !== false);
