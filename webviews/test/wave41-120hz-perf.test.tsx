@@ -51,6 +51,7 @@ const { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded } = await import("../src/agen
 const { customizeRunState, dispatchCustomizeRun, resetCustomizeRunsForTest, subscribeCustomizeRun } =
   await import("../src/agent-session/acpmux/conversation/customizeRun");
 const { fieldGrowth } = await import("../src/agent-session/acpmux/composer/fieldGrowth");
+const { setExperimentSwitches } = await import("../src/experiments/switches");
 
 const savedLocalStorage = scope.localStorage;
 
@@ -75,6 +76,7 @@ function makeMockStorage() {
 
 afterEach(() => {
   scope.localStorage = savedLocalStorage;
+  setExperimentSwitches({});
   clearCloudLastPick();
   forgetAddedRepos();
   resetCustomizeRunsForTest();
@@ -258,10 +260,12 @@ describe("Wave 41: streaming JSON LRU caches, localStorage memoization, shared s
       for (const inst of instances) inst.connect(bridge);
       expect(storageAdds).toBe(1);
 
-      const keptPayload = JSON.stringify({
+      const keptTiers = {
+        state: "ready",
         zdr: { status: "available", models: [{ id: "opus", name: "Opus", provider: "anthropic" }] },
-      });
-      keepCloudIncluded(keptPayload);
+      };
+      const keptPayload = JSON.stringify(keptTiers);
+      keepCloudIncluded(keptTiers);
 
       let parseCalls = 0;
       const origParse = JSON.parse;
@@ -284,6 +288,37 @@ describe("Wave 41: streaming JSON LRU caches, localStorage memoization, shared s
     } finally {
       scope.addEventListener = origAdd;
       scope.removeEventListener = origRemove;
+    }
+  });
+
+  test("CloudInferenceStore lastKept respects live particleInferenceRelease flag flips without re-parsing", () => {
+    const { mock } = makeMockStorage();
+    scope.localStorage = mock;
+    const keptTiers = {
+      state: "ready",
+      zdr: { status: "available", models: [{ id: "opus", name: "Opus", provider: "anthropic" }] },
+    };
+    keepCloudIncluded(keptTiers);
+
+    // 1. Read while release flag is off -> undefined, but raw JSON is parsed and cached.
+    setExperimentSwitches({ particleInferenceRelease: false });
+    const storeOff = new CloudInferenceStore().keepAcrossPages();
+    expect(storeOff.get()).toBeUndefined();
+
+    // 2. Turn flag on and read the exact same JSON -> must return valid tiers with 0 extra JSON.parse calls.
+    setExperimentSwitches({ particleInferenceRelease: true });
+    let parseCalls = 0;
+    const origParse = JSON.parse;
+    JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+      parseCalls += 1;
+      return origParse(...args);
+    }) as typeof JSON.parse;
+    try {
+      const storeOn = new CloudInferenceStore().keepAcrossPages();
+      expect(storeOn.get()?.state).toBe("ready");
+      expect(parseCalls).toBe(0);
+    } finally {
+      JSON.parse = origParse;
     }
   });
 

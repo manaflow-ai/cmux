@@ -737,16 +737,20 @@ function subscribeSharedInferenceStorage(follower: () => void): () => void {
   };
 }
 
-let cachedLastKept: { raw: string; tiers: InferenceTiers | undefined } | undefined;
+let cachedLastKept: { raw: string; parsed: unknown } | undefined;
 
 function lastKept(): InferenceTiers | undefined {
   try {
     const raw = keptCloudIncluded();
     if (raw === null) return undefined;
-    if (cachedLastKept && cachedLastKept.raw === raw) return cachedLastKept.tiers;
-    const tiers = cloudInferenceOf({ "cmux.cloud": { inference: JSON.parse(raw) } });
-    cachedLastKept = { raw, tiers };
-    return tiers;
+    let parsed: unknown;
+    if (cachedLastKept && cachedLastKept.raw === raw) {
+      parsed = cachedLastKept.parsed;
+    } else {
+      parsed = JSON.parse(raw);
+      cachedLastKept = { raw, parsed };
+    }
+    return cloudInferenceOf({ "cmux.cloud": { inference: parsed } });
   } catch {
     return undefined;
   }
