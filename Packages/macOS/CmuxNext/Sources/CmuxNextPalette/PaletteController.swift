@@ -109,7 +109,7 @@ public final class PaletteController {
         configureScopes()
         guard model.navigation.graph.contains(scope) else { return false }
         markOpenStarted()
-        captureContext()
+        captureContext(relativeTo: window)
         model.open(scope: scope, query: query)
         modelReady = .now
         present(relativeTo: window)
@@ -188,12 +188,7 @@ public final class PaletteController {
         for category in ActionCategory.allCases { _ = category.title }
     }
 
-    /// Work of the first open, done ahead of it in steps (the App runs one
-    /// step per idle moment after the first window shows), so the first open
-    /// has its command page ready. The native panel and its views are made by
-    /// `show`, never by this idle warm-up, because AppKit view construction
-    /// can synchronously take the loader lock. Returns false when there is no
-    /// further step.
+    /// Idle warm-up for the first open (never builds AppKit views here to avoid dyld loader-lock contention).
     @discardableResult
     public func prepare(step: Int) -> Bool {
         guard !isVisible else { return false }
@@ -228,7 +223,7 @@ public final class PaletteController {
         anchorView = nil
         configureScopes()
         markOpenStarted()
-        captureContext()
+        captureContext(relativeTo: window)
         model.reset(to: page(for: mode))
         modelReady = .now
         present(relativeTo: window)
@@ -241,7 +236,7 @@ public final class PaletteController {
         anchorView = anchor
         configureScopes()
         markOpenStarted()
-        captureContext()
+        captureContext(relativeTo: window)
         model.reset(to: page)
         modelReady = .now
         present(relativeTo: window)
@@ -258,7 +253,7 @@ public final class PaletteController {
         endStepAside()
         // Without its arguments, an action that opens a scope opens it, as its palette row does.
         if ask == nil, invocation.arguments.isEmpty, let scope = scope(openedBy: id), show(scope: scope, relativeTo: window) { return }
-        captureContext()
+        captureContext(relativeTo: window)
         let flow = PaletteArgumentFlow(registry: registry, descriptor: descriptor, targets: sources.targets,
                                        captured: capturedTargets, preview: sources.argumentPreview,
                                        swatches: sources.argumentSwatches, ask: ask, creators: sources.targetCreators)
@@ -275,10 +270,9 @@ public final class PaletteController {
         present(relativeTo: window)
     }
 
-    /// Captures the focused objects on open. An open palette keeps what it
-    /// captured (its focus overlay hides the content below it).
-    func captureContext() {
-        guard !isVisible else { return }
+    /// Captures focused targets on open, or when reopening moves the palette to another window.
+    func captureContext(relativeTo window: NSWindow? = nil) {
+        if isVisible, (parentResolver.resolve(relativeTo: window) ?? parentWindow) === parentWindow { return }
         capturedTargets = sources.context?() ?? []
     }
 
@@ -306,8 +300,17 @@ public final class PaletteController {
         let panelDone = ContinuousClock.now
         presentationGeneration += 1
         registry.context.insert(.paletteOpen)
+        let size = PaletteLayout.windowSize(model.experiments)
         if isVisible {
-            // Already open: switch pages in place.
+            let nextParent = parent ?? parentWindow
+            if nextParent !== parentWindow {
+                onVisibilityChange?(false, parentWindow)
+                parentWindow = nextParent
+                onVisibilityChange?(true, nextParent)
+                attach(panel, to: nextParent)
+            }
+            let target = frame(for: nextParent, size: size)
+            if target != panel.frame { panel.setFrame(target, display: true) }
             panel.makeKey()
             return
         }
@@ -319,26 +322,15 @@ public final class PaletteController {
             firstShowWork = []
             scheduleAfterFrameCommit { due.forEach { $0() } }
         }
-        // The room (theme) of the window it opens over.
-        (parent?.themeScope ?? .app).adopt(panel)
-        let size = PaletteLayout.windowSize(model.experiments)
+        attach(panel, to: parent)
         panel.setFrame(frame(for: parent, size: size), display: false)
-        if let parent, panel.parent !== parent {
-            panel.parent?.removeChildWindow(panel)
-            parent.addChildWindow(panel, ordered: .above)
-        }
-        // Without the keys while the app is inactive (ActiveAppKeyPanel).
         if panel.alphaValue < 1 { panel.alphaValue = 1 }
         panel.makeKeyAndOrderFront(nil)
         contentView?.focusField()
         contentView?.animateIn()
         if let onPresented {
             let presented = ContinuousClock.now
-            // Timed at the frame commit that first shows the panel: right after Core Animation's commit observer
-            // (CommitBoundary), before the after-frame work of the open (warm-ups, deferred provider loads), which
-            // is not the open's cost. Not the turn's CATransaction completion: that waits for every animation added
-            // after it in the turn (the search field's spinner while a provider loads), so an open was reported
-            // hundreds of ms after its frame, or after a reader gave up on it.
+            // Timed at CommitBoundary (first shown frame), before after-frame warm-ups and spinner animations.
             CommitBoundary().after { _ in
                 let committed = ContinuousClock.now
                 onPresented(PaletteOpenTiming(
@@ -349,14 +341,19 @@ public final class PaletteController {
         }
     }
 
-    /// Shows the palette again over the window it was closed from, on the
-    /// page it closed on (a refused command's notice).
+    private func attach(_ panel: PalettePanel, to parent: NSWindow?) {
+        (parent?.themeScope ?? .app).adopt(panel)
+        if panel.parent !== parent {
+            panel.parent?.removeChildWindow(panel)
+            parent?.addChildWindow(panel, ordered: .above)
+        }
+    }
+
+    /// Shows the palette again over the window it was closed from (e.g. refused command notice).
     private func presentAgain() {
         guard !isVisible else { return }
         steppedAside = nil
         model.didShowAgain()
-        // Without a parent (opened while no window was key or main, as in a
-        // no-activate run) `present` picks the key or main window again.
         present(relativeTo: parentWindow.flatMap { $0.isVisible ? $0 : nil })
     }
 
@@ -389,6 +386,7 @@ public final class PaletteController {
         endStepAside()
         guard isVisible, let panel else { return }
         isVisible = false
+        contentView?.searchBar.discardMarkedText()
         registry.context.remove(.paletteOpen)
         onVisibilityChange?(false, parentWindow)
         model.closeActionsMenu()
@@ -435,6 +433,7 @@ public final class PaletteController {
             return hide(restoringKey: false)
         }
         isVisible = false
+        contentView?.searchBar.discardMarkedText()
         registry.context.remove(.paletteOpen)
         onVisibilityChange?(false, parentWindow)
         model.closeActionsMenu()

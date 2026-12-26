@@ -82,6 +82,7 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             needsLayout = true
         }
         if field.stringValue != query {
+            discardMarkedText()
             field.stringValue = query
             // Keep a caret at the end instead of a selection.
             field.currentEditor()?.selectedRange = NSRange(location: query.utf16.count, length: 0)
@@ -111,6 +112,13 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         spinner.spin(isLoading)
         self.isLoading = isLoading
         needsLayout = true
+    }
+
+    /// Discards active IME marked text so replacing the query or hiding the palette leaves no stale composition.
+    func discardMarkedText() {
+        guard let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() else { return }
+        editor.unmarkText()
+        editor.inputContext?.discardMarkedText()
     }
 
     override func viewDidChangeEffectiveAppearance() {
