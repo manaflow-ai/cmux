@@ -58,6 +58,8 @@ fn hub_with(d: &Path, extra: Value) -> Arc<Hub> {
             "bridge": {"argv": [codex.clone(), "app-server"]},
             "bridge-held": {"argv": [codex.clone(), "app-server"],
                             "env": {"FAKE_CODEX_HOLD_SUGGESTIONS": "1"}},
+            "bridge-asks": {"argv": [codex.clone(), "app-server"],
+                            "env": {"FAKE_CODEX_APPROVALS": "1"}},
             "bridge-placeholder": {"argv": [d.join("missing/codex"), "app-server"]},
             "adapter": {"argv": ["python3", FAKE_AGENT, "codex-acp"], "family": "codex"},
         },
@@ -875,7 +877,7 @@ async fn only_the_owners_own_start_is_ever_wider_than_asking() {
             let created = c.call("session/new", start(policy)).await;
             let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
             let mode = mode_now(&hub, s);
-            assert!(mode == "ask" || mode == "read-only", "{who}, {policy:?}: {mode}");
+            assert_eq!(mode, "ask", "{who}, {policy:?}: {created}");
         }
         // Naming full access is refused, or starts a chat that asks.
         let created = c.call("session/new", start(Some("approve-all"))).await;
@@ -883,6 +885,54 @@ async fn only_the_owners_own_start_is_ever_wider_than_asking() {
             assert_eq!(mode_now(&hub, s), "ask", "{who}, approve-all: {created}");
         } else {
             assert!(created.get("error").is_some(), "{who}, approve-all: {created}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// What the agent said in `id`'s chat so far.
+fn said(hub: &Hub, id: &str) -> String {
+    hub.events(id, 0, 10_000)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "agent_message_chunk")
+        .filter_map(|e| e.msg.pointer("/params/update/content/text").and_then(Value::as_str))
+        .collect()
+}
+
+/// A chat started with deny-all from another connection keeps that policy, and what its agent
+/// asks for is refused: a command, one that only reads, a file edit. Nobody answers here, so a
+/// turn that ends was not waiting for a person.
+#[tokio::test]
+async fn a_deny_all_chat_from_another_connection_refuses_every_request() {
+    let d = dir("deny-all-asks");
+    let hub = hub(&d);
+    let own = Client::new(&hub, Origin::Peer, ConnAuth::PeerToken);
+    let mut for_web = Client::new(&hub, Origin::Peer, ConnAuth::PeerToken);
+    for_web.3 = Some("web");
+    let mut for_device = Client::new(&hub, Origin::Peer, ConnAuth::PeerToken);
+    for_device.3 = Some("device");
+    let web = Client::new(&hub, Origin::Web, ConnAuth::ListenerToken);
+    let (_, device) = Client::paired(&hub, "laptop", false);
+    for (who, mut c) in [
+        ("own machine", own),
+        ("web", web),
+        ("device", device),
+        ("own machine for web", for_web),
+        ("own machine for a device", for_device),
+    ] {
+        let start = json!({"cwd": d.join("work"), "mcpServers": [], "policy": "deny-all",
+            "_meta": {"acpmux": {"harness": "bridge-asks"}}});
+        let created = c.call("session/new", start).await;
+        let s = created["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
+        let policy = hub.resolve(s).unwrap().meta().permission_policy;
+        assert_eq!(policy.as_deref(), Some("deny-all"), "{who}");
+        for ask in ["perm-probe", "perm-probe cat note.txt", "perm-probe edit"] {
+            let before = said(&hub, s).len();
+            let text = json!({"sessionId": s, "prompt": [{"type": "text", "text": ask}]});
+            let r = c.call("session/prompt", text).await;
+            assert_eq!(r["result"]["stopReason"], "end_turn", "{who}, {ask}: {r}");
+            assert_eq!(&said(&hub, s)[before..], "perm-probe decline", "{who}, {ask}");
         }
     }
     let _ = std::fs::remove_dir_all(&d);
