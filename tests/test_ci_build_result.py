@@ -232,14 +232,12 @@ JOBS = {
 }
 
 
-# Not a job's own steps: RFD 0284's lay, and the repair of a reused checkout, which has to come before the lay.
-BEFORE_LOOKUP = ("Repair a reused self-hosted checkout", "Lay ci-stable scripts/ci (RFD 0284)")
-
-
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.jobs = {name: dict(job, steps=[step for step in job["steps"] if step.get("name") not in BEFORE_LOOKUP])
+        self.jobs = {name: dict(job, steps=[step for step in job["steps"]
+                                          if step.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"])
                      for name, job in _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"].items()}
+        # RFD 0284's lay step is not one of a job's own
         self.steps = self.jobs["build"]["steps"]
         self.names = [step.get("name") for step in self.steps]
 

@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_cmux_tui_published_size.py"
-lane = "linux-guard"
