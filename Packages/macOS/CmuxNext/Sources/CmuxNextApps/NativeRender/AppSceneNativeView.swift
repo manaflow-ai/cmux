@@ -203,6 +203,13 @@ final class AppSceneNativeView: NSView {
         }
     }
 
+    /// The root's own scale, rotation and offset count too: a click hits it where it is drawn.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point), let rootView, !rootView.isHidden else { return super.hitTest(point) }
+        if let drawn = rootView.hitDrawn(convert(point, from: superview), in: self) { return drawn }
+        return hit.isDescendant(of: rootView) ? self : hit
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)

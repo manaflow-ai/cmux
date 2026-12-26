@@ -3,7 +3,7 @@ import AppKit
 import CmuxNextTestSupport
 import Testing
 
-/// A click in an app scene reaches the node drawn under the pointer, asked from the host down as AppKit does.
+/// A click in an app scene reaches and taps the node drawn under the pointer, asked from the host down as AppKit does.
 @MainActor @Suite(.serialized, .closesItsWindows) struct AppSceneClickTests {
     private static let rows = 6
 
@@ -64,5 +64,52 @@ import Testing
         #expect(try hit("wide", dx: -20) == "clip", "its frame, where only the container is")
         #expect(try hit("wide", dx: 45) == "list", "cut off by the clip")
         #expect(try hit("list", dy: 190) == nil, "below the list there is nothing")
+    }
+
+    private final class Recorder: AppSceneInteraction {
+        var events: [String] = []
+        func dispatch(node: String, event: String, payload: AppJSON) { events.append("\(node) \(event)") }
+    }
+
+    /// A button moved down in a card moved right, in a page drawn at half its size about its middle.
+    @Test func aPressTapsAButtonInAScaledPage() throws {
+        let model = AppSceneModel(), recorder = Recorder()
+        model.interaction = recorder
+        func size(_ width: Double, _ height: Double) -> AppJSON { ["width": .number(width), "height": .number(height)] }
+        model.apply([.create(id: "page", type: "VStack", props: ["frame": size(200, 200), "scale": 0.5]),
+                     .create(id: "card", type: "VStack", props: ["frame": size(100, 60), "offset": ["x": 20]]),
+                     .create(id: "go", type: "Rectangle", props: ["frame": size(40, 20), "offset": ["y": 10], "onTap": true]),
+                     .children(id: "card", children: ["go"]), .children(id: "page", children: ["card"]), .root(id: "page")])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        let hosting = AppSceneHostingView(model: model, bundleDirectory: nil)
+        hosting.frame = NSRect(x: 0, y: 0, width: 260, height: 400)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        func node(_ id: String) throws -> AppSceneNodeNSView {
+            try #require(views(hosting).lazy.compactMap { $0 as? AppSceneNodeNSView }.first { $0.nodeID == id })
+        }
+        let page = try node("page"), card = try node("card"), go = try node("go"), scene = try #require(page.superview)
+        let inPage = NSPoint(x: card.frame.minX + go.frame.midX + 20, y: card.frame.minY + go.frame.midY + 10)
+        let drawn = scene.convert(NSPoint(x: page.frame.midX + (inPage.x - page.bounds.midX) / 2,
+                                          y: page.frame.midY + (inPage.y - page.bounds.midY) / 2), to: nil)
+        let framed = go.convert(NSPoint(x: go.bounds.midX, y: go.bounds.midY), to: nil)
+        func hit(_ place: NSPoint) throws -> NSView? { hosting.hitTest(try #require(hosting.superview).convert(place, from: nil)) }
+        func event(_ type: NSEvent.EventType, _ place: NSPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+
+        #expect(try hit(drawn) === go, "where it is drawn")
+        #expect(try hit(framed) !== go, "its frame, where nothing of it is drawn")
+        go.mouseDown(with: try event(.leftMouseDown, drawn))
+        go.mouseUp(with: try event(.leftMouseUp, framed))
+        #expect(recorder.events.isEmpty, "let go away from it")
+        go.mouseDown(with: try event(.leftMouseDown, drawn))
+        go.mouseDragged(with: try event(.leftMouseDragged, drawn))
+        go.mouseUp(with: try event(.leftMouseUp, drawn))
+        #expect(recorder.events == ["go tap"])
     }
 }

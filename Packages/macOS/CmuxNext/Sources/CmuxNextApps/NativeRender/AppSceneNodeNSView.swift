@@ -247,12 +247,29 @@ class AppSceneNodeNSView: NSView {
         if clipView == nil || bounds.contains(local) {
             let host = childHost, inHost = host.convert(local, from: self)
             for child in host.subviews.reversed().compactMap({ $0 as? AppSceneNodeNSView }) {
-                if let inFrame = child.framePoint(inHost, in: host), let hit = child.hitTest(inFrame) { return hit }
+                if let hit = child.hitDrawn(inHost, in: host) { return hit }
             }
         }
         // AppKit asks the children again, by frame: one that is drawn elsewhere has no click there.
         guard let hit = super.hitTest(point) else { return nil }
         return sequence(first: hit, next: \.superview).first { $0 is AppSceneNodeNSView } === self ? hit : self
+    }
+
+    /// What a click at `point` of the parent `host` hits, this node taken where it is drawn.
+    func hitDrawn(_ point: NSPoint, in host: NSView) -> NSView? { framePoint(point, in: host).flatMap { hitTest($0) } }
+
+    /// Whether the pointer of `event` is over this node as it is drawn, itself or a node around it moved.
+    private func isUnder(_ event: NSEvent) -> Bool { drawnPoint(event.locationInWindow).map(bounds.contains) ?? false }
+
+    /// The window's `point` in this node's coordinates, by what is drawn there.
+    private func drawnPoint(_ point: NSPoint) -> NSPoint? {
+        guard let host = superview else { return nil }
+        var inHost = host.convert(point, from: nil)
+        if let outer = sequence(first: host, next: \.superview).lazy.compactMap({ $0 as? AppSceneNodeNSView }).first {
+            guard let inOuter = outer.drawnPoint(point) else { return nil }
+            inHost = host.convert(inOuter, from: outer)
+        }
+        return framePoint(inHost, in: host).map { convert($0, from: host) }
     }
 
     /// `point` of the parent `host` with this node's scale, rotation and offset taken out: where its frame has it, nil at
@@ -311,7 +328,7 @@ class AppSceneNodeNSView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard isTappable else { return super.mouseDragged(with: event) }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        let inside = isUnder(event)
         if inside != isPressed {
             isPressed = inside
             pressChanged(inside)
@@ -320,7 +337,7 @@ class AppSceneNodeNSView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard isTappable else { return super.mouseUp(with: event) }
-        let fire = isPressed && bounds.contains(convert(event.locationInWindow, from: nil))
+        let fire = isPressed && isUnder(event)
         isPressed = false
         pressChanged(false)
         if fire { send("tap") }
