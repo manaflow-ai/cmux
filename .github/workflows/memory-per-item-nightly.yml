@@ -79,13 +79,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Take the last good run's build
-        if: ${{ inputs.base_run }}
+        if: true
         continue-on-error: true # gone: today's build runs against itself
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: memory-item-build
           path: ${{ runner.temp }}/before
-          run-id: ${{ inputs.base_run }}
+          run-id: 51901090854
           github-token: ${{ github.token }}
       - name: Measure today's build against it
         env:
