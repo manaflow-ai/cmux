@@ -89,6 +89,31 @@ test("a session start sent into a link that died goes again when the machine lin
   }
 });
 
+test("a hello that was on its way when its link was closed for a newer one does not make it the machine's link again", async () => {
+  const dataDir = tempDir("relink-replaced");
+  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver: idle });
+  try {
+    const c = app.control;
+    const t = c.createThread({ agent: "echo", prompt: "hi" });
+    const machineId = await until(() => c.getThread(t.id)!.machineId);
+    const first = fakeLink(c, machineId);
+    c.onMachineReplaced(machineId, first.link);
+    const second = fakeLink(c, machineId);
+    first.hello();
+    await Bun.sleep(50);
+    expect(first.got).toEqual([]);
+    second.hello();
+    await until(() => second.starts().length === 1);
+    // The closed socket's end, heard last, leaves the newer link alone.
+    first.close();
+    expect(second.got.filter((m) => m.op === "link.seq")).toHaveLength(1);
+    expect(c.getThread(t.id)!.marks.session_sent).toBeDefined();
+  } finally {
+    app.stop();
+    removeDir(dataDir);
+  }
+});
+
 test("the agent runs a start it is sent twice only once: joined while it starts, answered once it runs", async () => {
   const dataDir = tempDir("relink-agent");
   const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [] });

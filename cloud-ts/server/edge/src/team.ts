@@ -330,6 +330,9 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         try {
           old.close(4000, "replaced");
         } catch {}
+        // Nothing sent on it arrives from here on. What comes waits for the next link's hello.
+        const link = this.links.get(old);
+        if (link) this.control.onMachineReplaced(machineId, link);
       }
       const { server, response } = upgradeResponse();
       this.state.acceptWebSocket(server, [tag]);
