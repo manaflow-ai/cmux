@@ -2,8 +2,6 @@
 //! and the readers read them from memory. Nothing of them is written to disk.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-mod common;
-
 use base64::Engine as _;
 use cmux_browser_import::ops::{OpError, call_with};
 use cmux_browser_import::place::{Files, Place};
