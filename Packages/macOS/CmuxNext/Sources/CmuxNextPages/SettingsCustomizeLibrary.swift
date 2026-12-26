@@ -251,10 +251,10 @@ public final class SettingsLooks: PageProvider {
     private let runCLI: SettingsCustomizeLibrary.Runner
 
     public init(cli: @escaping @MainActor () async -> URL?, settingsFile: @escaping @MainActor () -> URL?,
-                runCLI: @escaping SettingsCustomizeLibrary.Runner) {
+                runCLI: @escaping @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)) {
         self.cli = cli
         self.settingsFile = settingsFile
-        self.runCLI = runCLI
+        self.runCLI = { try await runCLI($0, $1, $2) }
     }
 
     /// The app's: the bundled CLI run as a child process.
