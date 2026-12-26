@@ -189,6 +189,9 @@ test.skipIf(!BIN)(
     // AutoCloud by command: set to auto, a sleep notice moves it, a wake notice brings it home.
     expect(await cli("move", "--session", local, "--on", "auto")).toMatchObject({ code: 0, status: "set", policy: "auto", place: "local" });
     expect((await cli("presence", "--state", "sleeping")).actions).toMatchObject([{ action: "move_to_cloud" }]);
+    // The turn made here reaches the Cloud chat's open page on its own, sometimes after the move has answered: a prompt
+    // sent before it is there reads both turns as its answer.
+    await until(() => page.texts("agent_message_chunk").includes("turn 4: home again"));
     expect(await page.prompt(cloud, "while away")).toBe("turn 5: while away");
     expect((await cli("presence", "--state", "awake")).actions).toMatchObject([{ action: "bring_back" }]);
     expect(await page.prompt(local, "awake")).toBe("turn 6: awake");
