@@ -10,10 +10,11 @@ use zeroize::Zeroizing;
 
 use crate::machine_io::{self, Op, Route, RouteChoice};
 use crate::{
-    Auth, CLOUD_BACKEND_REQUEST_HEADER, CLOUD_BACKEND_RESOLVED_HEADER, CLOUD_COHORT_REASON_HEADER,
-    CloudBackendDiagnostics, Request, answer_line, answer_line_with_diagnostics,
-    effective_cloud_backend, effective_cloud_backend_with_gate, is_cloud_vm_call,
-    is_production_api_origin, parse_cloud_backend, perform_with_diagnostics,
+    Auth, CALLS, CLOUD_BACKEND_REQUEST_HEADER, CLOUD_BACKEND_RESOLVED_HEADER,
+    CLOUD_COHORT_REASON_HEADER, CloudBackendDiagnostics, Failure, Request, answer_line,
+    answer_line_with_diagnostics, effective_cloud_backend, effective_cloud_backend_with_gate,
+    is_cloud_vm_call, parse_cloud_backend, perform_with_diagnostics, refused_on_cloud_v3,
+    refused_on_cloud_v3_with_gate,
 };
 
 #[derive(Debug, Clone)]
@@ -114,12 +115,12 @@ fn parse_cloud_backend_accepts_v1_and_v3_and_fails_closed_otherwise() {
 fn cloud_backend_header_is_sent_only_for_valid_overrides_and_diagnostics_are_captured() {
     let (origin, seen) = spawn_fake_server(|req| {
         if req.headers.get(&CLOUD_BACKEND_REQUEST_HEADER.to_ascii_lowercase()).map(String::as_str)
-            == Some("v3")
+            == Some("v1")
         {
             (
                 200,
                 vec![
-                    (CLOUD_BACKEND_RESOLVED_HEADER, "v3"),
+                    (CLOUD_BACKEND_RESOLVED_HEADER, "v1"),
                     (CLOUD_COHORT_REASON_HEADER, "debug_header"),
                 ],
                 r#"{"ok":true}"#.into(),
@@ -148,30 +149,30 @@ fn cloud_backend_header_is_sent_only_for_valid_overrides_and_diagnostics_are_cap
     assert!(bad_res.is_ok());
     assert_eq!(bad_diag, None);
 
-    // Explicit v3 override: sends header and captures resolved backend + cohort reason.
-    let (v3_res, v3_diag) = rt.block_on(perform_with_diagnostics(
-        &test_request(&origin, Some(" V3 ")),
+    // Explicit v1 override: sends header and captures resolved backend + cohort reason.
+    let (v1_res, v1_diag) = rt.block_on(perform_with_diagnostics(
+        &test_request(&origin, Some(" V1 ")),
         Zeroizing::new(vec![]),
     ));
-    assert!(v3_res.is_ok());
+    assert!(v1_res.is_ok());
     assert_eq!(
-        v3_diag,
+        v1_diag,
         Some(CloudBackendDiagnostics {
-            resolved_backend: "v3".into(),
+            resolved_backend: "v1".into(),
             cohort_reason: Some("debug_header".into()),
             status_code: 200,
         })
     );
     let encoded: Value =
-        serde_json::from_str(&answer_line_with_diagnostics(&v3_res, v3_diag.as_ref())).unwrap();
-    assert_eq!(encoded["cloud_backend_diagnostics"]["resolved_backend"], "v3");
+        serde_json::from_str(&answer_line_with_diagnostics(&v1_res, v1_diag.as_ref())).unwrap();
+    assert_eq!(encoded["cloud_backend_diagnostics"]["resolved_backend"], "v1");
     assert_eq!(encoded["cloud_backend_diagnostics"]["cohort_reason"], "debug_header");
 
     let calls = seen.lock().unwrap();
     assert_eq!(calls.len(), 3);
     assert!(!calls[0].headers.contains_key("x-cmux-cloud-backend"));
     assert!(!calls[1].headers.contains_key("x-cmux-cloud-backend"));
-    assert_eq!(calls[2].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v3"));
+    assert_eq!(calls[2].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v1"));
 }
 
 #[test]
@@ -186,11 +187,11 @@ fn machine_io_isolates_429_cooldowns_and_headers_across_backends() {
                     r#"{"ok":false,"error":{"code":"cloud.rate_limited","message":"slow down"}}"#
                         .into(),
                 ),
-                Some("v3") => (
+                Some("v1") => (
                     403,
                     vec![
-                        (CLOUD_BACKEND_RESOLVED_HEADER, "v3"),
-                        (CLOUD_COHORT_REASON_HEADER, "v3_bridge"),
+                        (CLOUD_BACKEND_RESOLVED_HEADER, "v1"),
+                        (CLOUD_COHORT_REASON_HEADER, "v1_bridge"),
                     ],
                     r#"{"ok":false,"error":{"code":"cloud.provider.unsupported","message":"proxy"}}"#
                         .into(),
@@ -199,9 +200,9 @@ fn machine_io_isolates_429_cooldowns_and_headers_across_backends() {
             }
         } else {
             let headers = match backend {
-                Some("v3") => vec![
-                    (CLOUD_BACKEND_RESOLVED_HEADER, "v3"),
-                    (CLOUD_COHORT_REASON_HEADER, "v3_bridge"),
+                Some("v1") => vec![
+                    (CLOUD_BACKEND_RESOLVED_HEADER, "v1"),
+                    (CLOUD_COHORT_REASON_HEADER, "v1_bridge"),
                 ],
                 _ => vec![],
             };
@@ -241,17 +242,17 @@ fn machine_io_isolates_429_cooldowns_and_headers_across_backends() {
     // 2) Second call on default backend honors the cached 429 cooldown (skips mint, goes straight to proxy).
     let (_, _) = rt.block_on(machine_io::perform(&client, &base_req, || 1_005_000));
 
-    // 3) Switching to v3 on the SAME API/team/machine/credential MUST NOT inherit default's 429 cooldown:
-    //    it attempts its own client-session mint with X-Cmux-Cloud-Backend: v3 and records v3 diagnostics.
-    let v3_req = machine_io::Request { cloud_backend: Some("v3".into()), ..base_req };
-    let (route3, ans3) = rt.block_on(machine_io::perform(&client, &v3_req, || 1_006_000));
+    // 3) Switching to v1 on the SAME API/team/machine/credential MUST NOT inherit default's 429 cooldown:
+    //    it attempts its own client-session mint with X-Cmux-Cloud-Backend: v1 and records v1 diagnostics.
+    let v1_req = machine_io::Request { cloud_backend: Some("v1".into()), ..base_req };
+    let (route3, ans3) = rt.block_on(machine_io::perform(&client, &v1_req, || 1_006_000));
     assert_eq!(route3, Route::Proxy);
     assert_eq!(ans3.status, 200);
     assert_eq!(
         ans3.backend_diagnostics,
         Some(CloudBackendDiagnostics {
-            resolved_backend: "v3".into(),
-            cohort_reason: Some("v3_bridge".into()),
+            resolved_backend: "v1".into(),
+            cohort_reason: Some("v1_bridge".into()),
             status_code: 200,
         })
     );
@@ -259,16 +260,16 @@ fn machine_io_isolates_429_cooldowns_and_headers_across_backends() {
     let calls = seen.lock().unwrap();
     // Call 0: default mint (429), Call 1: default proxy,
     // Call 2: default proxy (skipped mint due to 429 cooldown),
-    // Call 3: v3 mint (NOT blocked by default cooldown!), Call 4: v3 proxy.
+    // Call 3: v1 mint (NOT blocked by default cooldown!), Call 4: v1 proxy.
     assert_eq!(calls.len(), 5, "calls: {calls:?}");
     assert!(calls[0].path.ends_with("/client-session"));
     assert!(!calls[0].headers.contains_key("x-cmux-cloud-backend"));
     assert!(calls[1].path.ends_with("/exec"));
     assert!(calls[2].path.ends_with("/exec"));
     assert!(calls[3].path.ends_with("/client-session"));
-    assert_eq!(calls[3].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v3"));
+    assert_eq!(calls[3].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v1"));
     assert!(calls[4].path.ends_with("/exec"));
-    assert_eq!(calls[4].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v3"));
+    assert_eq!(calls[4].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v1"));
 }
 
 /// Production addresses, also with the trailing dots a full name may have.
@@ -316,8 +317,14 @@ fn a_request_to_a_production_address_names_no_backend() {
 
 #[test]
 fn production_origins_and_non_vm_calls_always_drop_cloud_backend() {
-    for prod in PRODUCTION.iter().copied().chain(["not-a-url"]) {
-        assert!(is_production_api_origin(prod), "{prod} must be treated as production");
+    // An address this build does not know is treated like production.
+    let unknown = [
+        "not-a-url",
+        "https://api.standin.invalid",
+        "https://a-new-address.cmux.dev",
+        "https://vm.cmux.dev/a/prefix",
+    ];
+    for prod in PRODUCTION.iter().copied().chain(unknown) {
         assert_eq!(effective_cloud_backend(Some("v3"), prod, "machine.io"), None);
         assert_eq!(effective_cloud_backend(Some("v3"), prod, "vm.scp_endpoint"), None);
     }
@@ -327,9 +334,11 @@ fn production_origins_and_non_vm_calls_always_drop_cloud_backend() {
         "http://localhost:7338",
         "http://[::1]:7338",
         "https://vm-staging.cmux.dev",
-        "https://api.standin.invalid",
+        "https://vm-staging.cmux.dev/a/prefix",
+        "https://cloud-api-staging.cmux.dev",
+        "https://cmux-platform-staging.debussy.workers.dev",
+        "https://cmux-api-preview-12.debussy.workers.dev",
     ] {
-        assert!(!is_production_api_origin(dev), "{dev} should allow Debug dev override");
         assert_eq!(effective_cloud_backend(Some("v3"), dev, "machine.io"), Some("v3"));
         assert_eq!(effective_cloud_backend(Some("v3"), dev, "vm.scp_endpoint"), Some("v3"));
         // Release / Nightly build gate (allow_debug_override = false) fails closed even on dev/staging origins.
@@ -382,7 +391,7 @@ fn direct_machine_io_propagates_minted_and_cached_backend_diagnostics() {
                 let (headers, body) = if path.ends_with("/client-session") {
                     (
                         format!(
-                            "{CLOUD_BACKEND_RESOLVED_HEADER}: v3\r\n{CLOUD_COHORT_REASON_HEADER}: direct_mint\r\n"
+                            "{CLOUD_BACKEND_RESOLVED_HEADER}: v1\r\n{CLOUD_COHORT_REASON_HEADER}: direct_mint\r\n"
                         ),
                         json!({
                             "ok": true,
@@ -433,11 +442,11 @@ fn direct_machine_io_propagates_minted_and_cached_backend_diagnostics() {
         local_only: false,
         max_bytes: None,
         answer_within_ms: None,
-        cloud_backend: Some("v3".into()),
+        cloud_backend: Some("v1".into()),
     };
 
     let expected = Some(CloudBackendDiagnostics {
-        resolved_backend: "v3".into(),
+        resolved_backend: "v1".into(),
         cohort_reason: Some("direct_mint".into()),
         status_code: 200,
     });
@@ -449,4 +458,61 @@ fn direct_machine_io_propagates_minted_and_cached_backend_diagnostics() {
     let (route2, ans2) = rt.block_on(machine_io::perform(&client, &req, || 1_005_000));
     assert_eq!(route2, Route::Direct);
     assert_eq!(ans2.backend_diagnostics, expected);
+}
+
+/// A build that chose v3 is told when a call has no route there, and no backend gets the call:
+/// not the default one of the address it names, and not production.
+#[test]
+fn a_call_without_a_route_on_v3_says_so_and_sends_nothing() {
+    let (origin, seen) = spawn_fake_server(|_| (200, vec![], "{}".into()));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut refused = 0;
+    for call in CALLS.into_iter().filter(|call| is_cloud_vm_call(call)) {
+        for api in [origin.as_str(), "https://cloud-api.cmux.dev"] {
+            let request = Request { call: call.into(), ..test_request(api, Some("v3")) };
+            let (answer, _) =
+                rt.block_on(perform_with_diagnostics(&request, Zeroizing::new(vec![])));
+            let failure = answer.unwrap_err();
+            assert!(matches!(&failure, Failure::Http { status: 501, .. }), "{call}: {failure:?}");
+            let said = failure.to_string();
+            assert!(said.contains("not available on Cloud v3 yet"), "{call}: {said}");
+            assert!(said.contains(call), "{call}: {said}");
+        }
+        refused += 1;
+    }
+    assert_eq!(refused, 25);
+    assert!(seen.lock().unwrap().is_empty());
+
+    // A released build has no such choice, and a build that chose nothing is not asked.
+    assert!(refused_on_cloud_v3_with_gate(Some("v3"), "machine.io", false).is_none());
+    for chosen in [None, Some(""), Some("v1")] {
+        assert!(refused_on_cloud_v3(chosen, "machine.io").is_none(), "{chosen:?}");
+    }
+    assert!(refused_on_cloud_v3(Some("v3"), "owner.handoffs").is_none());
+}
+
+/// The same for one file operation or command on a machine, asked without the daemon.
+#[test]
+fn a_machine_operation_is_refused_on_v3_and_sends_nothing() {
+    let (origin, seen) = spawn_fake_server(|_| (200, vec![], "{}".into()));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let client = machine_io::http_client().unwrap();
+    for op in ["dir", "read", "stat", "write", "mkdir", "remove", "exec"] {
+        for route in ["auto", "proxy"] {
+            let request: machine_io::Request = serde_json::from_value(json!({
+                "api": origin, "credential": "test-token", "machine": "vm_0123456789abcdefghij",
+                "op": op, "route": route, "path": "/home/cmux/a", "data_base64": "YQ==",
+                "command": "echo ok", "cloud_backend": "v3",
+            }))
+            .unwrap();
+            let (ran, answer) = rt.block_on(machine_io::perform(&client, &request, || 1_000_000));
+            // `none` would tell the caller to send the request itself.
+            assert_ne!(ran, Route::None, "{op}");
+            assert_eq!(answer.status, 501, "{op}");
+            assert_eq!(answer.code.as_deref(), Some("cloud.not_available"), "{op}");
+            let said = answer.body["error"]["message"].as_str().unwrap();
+            assert!(said.contains("not available on Cloud v3 yet"), "{op}: {said}");
+        }
+    }
+    assert!(seen.lock().unwrap().is_empty());
 }
