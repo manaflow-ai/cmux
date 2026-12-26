@@ -286,7 +286,7 @@ final class ServerReachService {
             }
             add(reach, connect: fields["connect"] != "false")
             // Its group shows, and says why, before that Mac first answers in this run.
-            if reach.joinedMac != nil { machines.server(reach.machineID)?.daemon.store.rememberSession(record.id) }
+            if reach.joinedMac != nil, let store = machines.server(reach.machineID)?.daemon.store { RememberedSession(record.id).restore(in: store) }
         }
     }
 

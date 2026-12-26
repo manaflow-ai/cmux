@@ -34,41 +34,16 @@ extension AppControl {
             .async("machine.list") { [weak services] call in
                 guard let services else { return .null }
                 if call.params["refresh"]?.boolValue ?? true { await services.joinedMachines.refresh() }
-                return await Self.machineRows(services)
+                return await MachineRowActions.machineRows(services)
             }.withDeadline(.fixed(AddDeviceCard.automationDeadline)),
             .async("device.join_line") { [weak services] call in
                 guard let services else { return .null }
-                return try await Self.joinLine(call.params, services)
+                return try await MachineRowActions.joinLine(call.params, services)
             }.withDeadline(.fixed(AddDeviceCard.automationDeadline)),
             .async("machine.open") { [weak services] call in
                 guard let services else { return .null }
-                return try await Self.openMachine(call.params, services)
+                return try await MachineRowActions.openMachine(call.params, services)
             }.withDeadline(.fixed(AddDeviceCard.automationDeadline)),
         ])
-    }
-
-    @MainActor private static func joinLine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
-        if let refusal = ControlError.policyRefusal("device.join_line", disabled: services.registry.disabledFeatures) { throw refusal }
-        return await services.addDevice.automationJoinLine(params, over: services.windows.active?.window)
-    }
-
-    /// `machine.open {machine}` (an id, `joined:<id>`, a name or a host name): `{machine, name}` once it is
-    /// connected, or why it is not (`consent.required` when that Mac's person has not allowed this one).
-    @MainActor static func openMachine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
-        if let refusal = ControlError.policyRefusal("machine.open", disabled: services.registry.disabledFeatures) { throw refusal }
-        guard let name = params["machine"]?.stringValue, !name.isEmpty else { throw ControlError(code: "invalid_params", message: "machine is required") }
-        switch await MachineRowActions.openMac(name, services: services) {
-        case .success(let id):
-            return .object(["machine": .string(id), "name": .string(services.machines.machineName(id) ?? name)])
-        case .failure(let refusal):
-            throw ControlError(code: refusal.code, message: refusal.message ?? name)
-        }
-    }
-
-    @MainActor private static func machineRows(_ services: AppServices) -> JSONValue {
-        let rows = MachineSectionRow.rows(services.machines, health: services.machineHealth, joined: services.joinedMachines,
-                                          signedIn: services.serverReach.signedIn.joinedByMachine), rules = SidebarBridgeRules()
-        return ["machines": .array(rows.map { $0.automationJSON(linkState: rules.rowLink(connected: $0.isConnected, connecting: $0.isConnecting,
-                                                                                         serverState: $0.serverState?.rawValue)?.rawValue) })]
     }
 }

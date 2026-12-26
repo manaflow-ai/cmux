@@ -1,7 +1,6 @@
 import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextDaemon
-import CmuxNextServer
 import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextSidebarActions
@@ -15,21 +14,7 @@ import CmuxNextSidebarActions
 extension SidebarBridge {
     func handle(_ intent: SidebarIntent) {
         guard let state else { return }; if model.isOnboardingLocked { guard case .select = intent else { return } }
-        switch SidebarDocMirror.decide(intent, macs: services.machines.servers.compactMap { mac in mac.arrangement.map { (mac.machineID, mac.daemon.store, $0) } }) {
-        case .none: break
-        case .fold(let group): return rows.edits.foldShown(group, collapsed: model.group(group)?.isCollapsed != true)
-        case .refuse(let machine):
-            services.registry.refuse(JoinedMachine.arrangedThere(services.machines.machineName(machine) ?? machine))
-            return resync()
-        }
-        // A group's fold is view state: this window shows it now, on that group's rows only, then tells the
-        // document (its owner of record) the value. No round trip and no rebuild (state-ownership-DESIGN.md).
-        if case let .toggleCollapse(.group(group)) = intent, let doc = services.sidebarDoc.activeStore,
-           let shown = model.group(group)?.isCollapsed {
-            rows.edits.foldShown(group, collapsed: !shown)
-            doc.setGroupCollapsed(group.rawValue, !shown) { [weak self] in self?.rows.edits.dropFold(group) }
-            return
-        }
+        if services.sidebarDoc.handleFold(intent, bridge: self) { return }
         // A row still being created: the daemon has no workspace to move yet, so its drop is the create's slot.
         if case let .reorder(ids, position) = intent, !ids.isEmpty, ids.allSatisfy(model.isCreating) {
             if !services.windows.reslotCreates(ids.map(\.rawValue), at: position, in: state.id, sections: model.sections) { resync() }

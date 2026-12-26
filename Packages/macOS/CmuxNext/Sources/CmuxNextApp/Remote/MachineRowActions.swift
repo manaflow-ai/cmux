@@ -2,6 +2,10 @@ import AppKit
 import CmuxNextActions
 public import CmuxNextAgentPane
 import CmuxNextCompat
+import CmuxNextSidebar
+import CmuxNextSettings
+import CmuxNextRemote
+import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextPalette
 public import CmuxNextServer
@@ -42,6 +46,31 @@ extension AcpmuxPersonLine: JoinedDialLine {}
                 guard let daemon = daemon(id) else { return false }
                 return await windows.createWorkspace(on: daemon, into: windows.targetWindow(preferring: windows.active?.state.id)) != nil
             }, isLive: { daemon($0)?.connection != nil })
+    }
+
+    static func joinLine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
+        if let refusal = ControlError.policyRefusal("device.join_line", disabled: services.registry.disabledFeatures) { throw refusal }
+        return await services.addDevice.automationJoinLine(params, over: services.windows.active?.window)
+    }
+
+    /// `machine.open {machine}` (an id, `joined:<id>`, a name or a host name): `{machine, name}` once it is
+    /// connected, or why it is not (`consent.required` when that Mac's person has not allowed this one).
+    static func openMachine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
+        if let refusal = ControlError.policyRefusal("machine.open", disabled: services.registry.disabledFeatures) { throw refusal }
+        guard let name = params["machine"]?.stringValue, !name.isEmpty else { throw ControlError(code: "invalid_params", message: "machine is required") }
+        switch await MachineRowActions.openMac(name, services: services) {
+        case .success(let id):
+            return .object(["machine": .string(id), "name": .string(services.machines.machineName(id) ?? name)])
+        case .failure(let refusal):
+            throw ControlError(code: refusal.code, message: refusal.message ?? name)
+        }
+    }
+
+    static func machineRows(_ services: AppServices) -> JSONValue {
+        let rows = MachineSectionRow.rows(services.machines, health: services.machineHealth, joined: services.joinedMachines,
+                                          signedIn: services.serverReach.signedIn.joinedByMachine), rules = SidebarBridgeRules()
+        return ["machines": .array(rows.map { $0.automationJSON(linkState: rules.rowLink(connected: $0.isConnected, connecting: $0.isConnecting,
+                                                                                         serverState: $0.serverState?.rawValue)?.rawValue) })]
     }
 
     /// Open on one of the person's Macs (its id, row id, name or host name): its real session, as one group in
