@@ -74,7 +74,8 @@ nonisolated extension AcpmuxServerPeer {
     /// - `verifyListener` shares a single-flight / short-TTL scan (250 ms) and forces a fresh rescan
     ///   if a cached snapshot found no listener (so a newly bound daemon is never falsely refused).
     /// - `verifyAccepted` first scans `getpid()` + the verified listener PID(s) LIVE (~0.01 ms) and
-    ///   matches the full TCP 4-tuple; any miss falls back to a fresh post-connect coalesced full scan.
+    ///   matches the full TCP 4-tuple; any miss falls back to a fresh post-connect coalesced full scan,
+    ///   which takes over what was just read, so one check reads no process twice.
     final class TCPSocketScanCache: Sendable {
         static let defaultListenerTTL: Duration = .milliseconds(250)
         private static let maxTrackedPorts = 64
@@ -104,12 +105,12 @@ nonisolated extension AcpmuxServerPeer {
         private let state = Mutex(State())
         let listenerTTL: Duration
         let now: @Sendable () -> ContinuousClock.Instant
-        private let fullScan: @Sendable () -> [TCPSocket]
+        private let fullScan: @Sendable ([pid_t: [TCPSocket]]) -> [TCPSocket]
         private let pidScan: @Sendable (pid_t) -> [TCPSocket]
 
         init(listenerTTL: Duration = TCPSocketScanCache.defaultListenerTTL,
              now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-             fullScan: @escaping @Sendable () -> [TCPSocket] = { AcpmuxServerPeer.tcpSockets() },
+             fullScan: @escaping @Sendable ([pid_t: [TCPSocket]]) -> [TCPSocket] = { AcpmuxServerPeer.tcpSockets(known: $0) },
              pidScan: @escaping @Sendable (pid_t) -> [TCPSocket] = { AcpmuxServerPeer.tcpSockets(of: $0) }) {
             self.listenerTTL = listenerTTL
             self.now = now
@@ -145,14 +146,17 @@ nonisolated extension AcpmuxServerPeer {
         }
 
         /// Returns a snapshot guaranteed to have started at or after `minStartedAt`. Concurrent
-        /// callers waiting for post-connect scans coalesce onto a single fresh scan.
-        @concurrent func freshSnapshot(minStartedAt: ContinuousClock.Instant) async -> [TCPSocket] {
+        /// callers waiting for post-connect scans coalesce onto a single fresh scan. `known`: the
+        /// sockets of the processes the caller read since `minStartedAt`; a scan it leads takes
+        /// them over, and counts as started then.
+        @concurrent func freshSnapshot(minStartedAt: ContinuousClock.Instant,
+                                       known: [pid_t: [TCPSocket]] = [:]) async -> [TCPSocket] {
             for _ in 0..<4 {
-                let snap = await joinOrLeadScan(minStartedAt: minStartedAt)
+                let snap = await joinOrLeadScan(minStartedAt: minStartedAt, known: known)
                 if snap.startedAt >= minStartedAt { return snap.sockets }
             }
-            let startedAt = now()
-            let sockets = fullScan()
+            let startedAt = known.isEmpty ? now() : minStartedAt
+            let sockets = fullScan(known)
             let snap = Snapshot(startedAt: startedAt, completedAt: now(), sockets: sockets)
             state.withLock { state in
                 if state.lastSnapshot.map({ $0.startedAt <= startedAt }) ?? true {
@@ -162,7 +166,8 @@ nonisolated extension AcpmuxServerPeer {
             return sockets
         }
 
-        @concurrent private func joinOrLeadScan(minStartedAt: ContinuousClock.Instant?) async -> Snapshot {
+        @concurrent private func joinOrLeadScan(minStartedAt: ContinuousClock.Instant?,
+                                                known: [pid_t: [TCPSocket]] = [:]) async -> Snapshot {
             await withCheckedContinuation { (continuation: CheckedContinuation<Snapshot, Never>) in
                 let startedAsLeader: ContinuousClock.Instant? = state.withLock { state in
                     if let minStartedAt, let cached = state.lastSnapshot, cached.startedAt >= minStartedAt {
@@ -173,18 +178,19 @@ nonisolated extension AcpmuxServerPeer {
                         state.inFlight?.waiters.append(continuation)
                         return nil
                     }
-                    let startedAt = now()
+                    let startedAt = known.isEmpty ? now() : minStartedAt ?? now()
                     state.inFlight = InFlight(startedAt: startedAt, waiters: [continuation])
                     return startedAt
                 }
                 if let startedAt = startedAsLeader {
-                    _ = completeLeaderScan(startedAt: startedAt)
+                    _ = completeLeaderScan(startedAt: startedAt, known: known)
                 }
             }
         }
 
-        private func completeLeaderScan(startedAt: ContinuousClock.Instant) -> Snapshot {
-            let sockets = fullScan()
+        private func completeLeaderScan(startedAt: ContinuousClock.Instant,
+                                        known: [pid_t: [TCPSocket]] = [:]) -> Snapshot {
+            let sockets = fullScan(known)
             let snap = Snapshot(startedAt: startedAt, completedAt: now(), sockets: sockets)
             let waiters: [CheckedContinuation<Snapshot, Never>] = state.withLock { state in
                 state.lastSnapshot = snap
@@ -245,7 +251,8 @@ nonisolated extension AcpmuxServerPeer {
         let me = getpid()
         if let scanCache {
             let requestedAt = scanCache.now()
-            let ours = scanCache.scanPID(me).filter { $0.established && $0.remotePort == port }
+            var known = [me: scanCache.scanPID(me)]
+            let ours = known[me, default: []].filter { $0.established && $0.remotePort == port }
             guard !ours.isEmpty else {
                 _ = judge([], executable: executable, what: "accepted end on port \(port)")
                 return nil
@@ -257,13 +264,17 @@ nonisolated extension AcpmuxServerPeer {
             candidates.remove(me)
             if !candidates.isEmpty {
                 var candidateSockets: [TCPSocket] = []
-                for pid in candidates { candidateSockets += scanCache.scanPID(pid) }
+                for pid in candidates {
+                    let sockets = scanCache.scanPID(pid)
+                    known[pid] = sockets
+                    candidateSockets += sockets
+                }
                 if let owners = acceptedOwners(for: ours, among: candidateSockets) {
                     return judgeAccepted(owners, port: port, executable: executable)
                 }
             }
             // Fallback: daemon restarted onto a new PID or an unknown process accepted the socket.
-            let all = await scanCache.freshSnapshot(minStartedAt: requestedAt)
+            let all = await scanCache.freshSnapshot(minStartedAt: requestedAt, known: known)
             let freshOurs = all.filter { $0.pid == me && $0.established && $0.remotePort == port }
             let owners = acceptedOwners(for: freshOurs, among: all) ?? []
             guard let match = judgeAccepted(owners, port: port, executable: executable) else { return nil }
@@ -297,8 +308,8 @@ nonisolated extension AcpmuxServerPeer {
         return foreign ? .foreign : .own
     }
 
-    /// This user's processes' TCP sockets (libproc).
-    static func tcpSockets() -> [TCPSocket] {
+    /// This user's processes' TCP sockets (libproc). A process in `known` is not read again.
+    static func tcpSockets(known: [pid_t: [TCPSocket]] = [:]) -> [TCPSocket] {
         let uid = getuid()
         let needed = proc_listpids(UInt32(PROC_UID_ONLY), uid, nil, 0)
         guard needed > 0 else { return [] }
@@ -308,7 +319,7 @@ nonisolated extension AcpmuxServerPeer {
         }
         var out: [TCPSocket] = []
         for pid in pids.prefix(Int(filled) / MemoryLayout<pid_t>.size) where pid > 0 {
-            out += tcpSockets(of: pid)
+            out += known[pid] ?? tcpSockets(of: pid)
         }
         return out
     }
