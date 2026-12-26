@@ -57,6 +57,22 @@ public struct EditionPreference {
     public static func isClassic(displayVersion: String) -> Bool {
         displayVersion.split(separator: ".").first.flatMap { Int($0) } == 0
     }
+
+    /// Classic (0.x) offered a cmux NEXT release (a numbered 1.0 or later): the one upgrade that changes
+    /// what a new tab opens, shortcuts and themes. A nightly's commit hash or an unreadable version is neither.
+    public static func isNextEditionUpgrade(running: String, offered: String) -> Bool {
+        guard let major = offered.split(separator: ".").first.flatMap({ Int($0) }) else { return false }
+        return isClassic(displayVersion: running) && major >= 1
+    }
+
+    /// What the update prompt says before classic installs cmux NEXT, or nil for any other update.
+    /// `running` defaults to this app's version.
+    public static func nextEditionNotice(offered: String, running: String? = nil) -> String? {
+        let running = running ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+        guard isNextEditionUpgrade(running: running, offered: offered) else { return nil }
+        return String(localized: "update.popover.nextEditionNotice",
+                      defaultValue: "This installs cmux NEXT. New tabs may open an agent. For a shell, choose Terminals in Settings → General. Shortcuts and themes may change.")
+    }
 }
 
 public extension UpdateFeedResolver.Channel {
