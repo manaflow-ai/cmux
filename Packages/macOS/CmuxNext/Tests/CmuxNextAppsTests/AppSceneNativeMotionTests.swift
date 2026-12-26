@@ -310,7 +310,15 @@ import Testing
         defer { window.contentView = nil; window.close() }
         let text = try #require(Self.node("t", in: root))
         #expect(text.contentFilters.first?.name == "blur")
-        #expect((text.contentFilters.first as? CIGaussianBlur)?.radius == 4)
+        func radii() -> [Float?] { text.contentFilters.map { ($0.value(forKey: kCIInputRadiusKey) as? NSNumber)?.floatValue } }
+        #expect(radii() == [4])
+        let first = text.contentFilters.first
+        model.apply([.update(id: "t", props: ["text": "softer"])])
+        root.layoutSubtreeIfNeeded()
+        #expect(text.contentFilters.first === first, "an unchanged blur keeps its filter")
+        model.apply([.update(id: "t", props: ["blur": 8])])
+        root.layoutSubtreeIfNeeded()
+        #expect(radii() == [8], "a changed blur replaces it")
         model.apply([.update(id: "t", props: ["blur": .null])])
         root.layoutSubtreeIfNeeded()
         #expect(text.contentFilters.isEmpty)
