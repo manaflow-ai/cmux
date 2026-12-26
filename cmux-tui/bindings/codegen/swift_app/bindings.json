@@ -5680,6 +5680,7 @@
               ]
             },
             "run_state": {
+              "type": "String",
               "doc": [
                 "`running`, `asleep`, `waking` or `failed`, from servers that can put a workspace to sleep.",
                 "Nil on every other server. Kept as sent, so a value this app does not know refuses no list."
