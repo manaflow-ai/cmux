@@ -298,3 +298,18 @@ async fn a_pause_cuts_a_download_and_it_comes_whole_after_body() {
     assert_eq!(store.puts.load(Ordering::SeqCst), 0, "sent back what it got");
     sync.stop().await;
 }
+
+/// The log says an upload was open over a pause, and only then.
+#[tokio::test(start_paused = true)]
+async fn an_upload_open_over_a_pause_is_noticed() {
+    let slow = tokio::time::sleep(Duration::from_secs(50));
+    assert!(!super::pause::over_a_pause(slow).await.1, "a slow upload is no pause");
+
+    let (done, answer) = tokio::sync::oneshot::channel::<()>();
+    let upload = tokio::spawn(super::pause::over_a_pause(answer));
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    // The clock jumps, as it does over a pause.
+    tokio::time::advance(Duration::from_secs(600)).await;
+    done.send(()).unwrap();
+    assert!(upload.await.unwrap().1, "the pause went unnoticed");
+}

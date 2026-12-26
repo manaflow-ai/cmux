@@ -319,7 +319,6 @@ impl Client {
         mtime_ms: Option<u64>,
         author: &str,
     ) -> Result<Wrote> {
-        pause::not_pausing()?;
         let mut request = self
             .request(reqwest::Method::PUT, self.url(scope, "file", path)?)
             .timeout(Duration::from_secs(60))
@@ -329,8 +328,10 @@ impl Client {
         if let Some(mtime) = mtime_ms {
             request = request.header("X-Memory-Mtime", mtime.to_string());
         }
-        let response = request.send().await.context("memory put")?;
-        wrote(response, if_match, "put").await
+        pause::write(async {
+            wrote(request.send().await.context("memory put")?, if_match, "put").await
+        })
+        .await
     }
 
     /// Delete `path` (a tombstone) when the store's version is `if_match`.
@@ -341,19 +342,19 @@ impl Client {
         if_match: u64,
         author: &str,
     ) -> Result<Wrote> {
-        pause::not_pausing()?;
-        let response = self
+        let request = self
             .request(reqwest::Method::DELETE, self.url(scope, "file", path)?)
             .timeout(Duration::from_secs(60))
             .header("If-Match-Version", if_match.to_string())
-            .header("X-Memory-Author", author)
-            .send()
-            .await
-            .context("memory delete")?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(Wrote::Ok { version: if_match });
-        }
-        wrote(response, if_match, "delete").await
+            .header("X-Memory-Author", author);
+        pause::write(async {
+            let response = request.send().await.context("memory delete")?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(Wrote::Ok { version: if_match });
+            }
+            wrote(response, if_match, "delete").await
+        })
+        .await
     }
 
     /// A file's versions, as the store answers them.
