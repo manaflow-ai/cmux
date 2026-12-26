@@ -16,6 +16,9 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The refusal a target-only machine gets, on a circuit and for a hub control or read.
+pub const TARGET_ONLY: &str = "machine.target_only";
+
 /// One session as the address book lists it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

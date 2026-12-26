@@ -361,7 +361,8 @@ Control reception is off unless the target machine's owner adds a hub-stamped se
 ID to `meshRelay.controlFrom` in its own `config.json`, for example
 `[{"daemonId":"inst_example","ops":["start","resume","stop"]}]`. Omitting `ops` allows those
 three operations; an empty list allows none. Claimed names, hosts and session IDs confer no
-authority. An allowed sender still follows the target daemon's existing peer and start-policy
+authority. A Cloud machine, or a server joined as target only, is refused with
+`machine.target_only` whatever the list says. An allowed sender still follows the target daemon's existing peer and start-policy
 rules, including app-only permission checks.
 
 ## Orchestrating agents from scripts
