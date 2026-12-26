@@ -26,6 +26,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Every malloc of a Linux package is mimalloc's, C code's too (crates/cmux-tui/src/one_allocator.rs).
+if [[ "$(uname -s)" == Linux ]] && ! "$BIN" __one-allocator >&2; then
+  echo "the release binary allocates from more than one allocator" >&2
+  exit 1
+fi
+# Ten days of opening and closing terminals, in half a minute, leave the daemon as big as two did.
+if [[ "$(uname -s)" == Linux ]] && ! python3 "$(dirname "${BASH_SOURCE[0]}")/smoke-daemon-memory.py" "$BIN" >&2; then
+  echo "the release daemon keeps memory it is done with" >&2
+  exit 1
+fi
+
 "$BIN" server start \
   --session release-smoke \
   --socket "$RUN_DIR/mux.sock" \

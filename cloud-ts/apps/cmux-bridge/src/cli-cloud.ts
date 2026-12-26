@@ -9,7 +9,7 @@ import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protoc
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
-import { EXIT, OpError, Ops, toOpError } from "../../../packages/client/src/ops.ts";
+import { EXIT, OpError, Ops, TOOL_RESUME_WAIT_S, toOpError } from "../../../packages/client/src/ops.ts";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
 import { optionsFromEnv } from "./config.ts";
@@ -60,7 +60,8 @@ export type CloudOp = {
   /** The array argument that takes every word after `--`. */
   rest?: string;
   kind: "read" | "write" | "destroy";
-  run: (c: CloudContext, a: Json) => Promise<Json>;
+  /** `asTool`: an agent called it as an MCP tool, and may give up on the call after a minute. */
+  run: (c: CloudContext, a: Json, asTool?: boolean) => Promise<Json>;
 };
 
 const s = (description: string, extra: Partial<Prop> = {}): Prop => ({ type: "string", description, ...extra });
@@ -578,7 +579,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     required: ["machine"],
     positional: ["machine"],
     kind: "write",
-    run: (c, a) => c.ops.machineResume({ machine: a.machine as string }),
+    run: (c, a, asTool) => c.ops.machineResume({ machine: a.machine as string, timeout_s: asTool ? TOOL_RESUME_WAIT_S : undefined }),
   },
   {
     tool: "cloud_machine_pause",
@@ -1029,7 +1030,7 @@ export async function handleCloudMcp(c: CloudContext, msg: unknown, all = false)
         if (a === null || typeof a !== "object" || Array.isArray(a)) throw new OpError("usage", "arguments must be an object", EXIT.usage);
         check(op, a);
         // `exit` is the command line's; a failed turn is the chat's news (state: "failed"), not the tool's.
-        const { exit: _exit, ...structured } = (await op.run(c, a)) as Json;
+        const { exit: _exit, ...structured } = (await op.run(c, a, true)) as Json;
         return ok({ content: [{ type: "text", text: JSON.stringify(structured) }], structuredContent: structured });
       } catch (e) {
         const r = refusalOf(e, name);

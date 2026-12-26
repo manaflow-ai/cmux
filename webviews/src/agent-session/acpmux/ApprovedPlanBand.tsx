@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Markdown } from "./conversation/Markdown";
 import { ChevronDown, Close } from "./conversation/icons";
 import { useT } from "./i18n";
@@ -20,30 +20,45 @@ export function ApprovedPlanBand({
   const t = useT();
   const bodyId = useId();
   const key = approvedPlanKey(chat, plan);
-  const [open, setOpen] = useState(initiallyOpen);
+  const [openState, setOpenState] = useState<{ key: string; open: boolean }>(() => ({ key, open: initiallyOpen }));
+  const open = openState.key === key ? openState.open : initiallyOpen;
   const [closedKey, setClosedKey] = useState<string | undefined>(() => (approvedPlanClosed(key) ? key : undefined));
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   if (closedKey === key || approvedPlanClosed(key)) return null;
   const firstLine = plan.markdown.split("\n").find((line) => line.trim() !== "") ?? "";
   const title = firstLine.replace(/^#+\s*/, "").trim();
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape folds the open plan from any focused control inside it.
     <section
       className="ui-glass ui-glass-floats acpmux-stack-material acpmux-approved-plan"
       data-open={open ? "true" : undefined}
       aria-label={t("approvedPlan.label")}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          !open ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        const focused = event.currentTarget.ownerDocument.activeElement;
+        setOpenState({ key, open: false });
+        if (focused && bodyRef.current?.contains(focused)) toggleRef.current?.focus();
+      }}
     >
       <div className="acpmux-approved-plan-head">
         <button
+          ref={toggleRef}
           type="button"
           className="acpmux-approved-plan-toggle"
           aria-expanded={open}
           aria-controls={bodyId}
           aria-label={open ? t("approvedPlan.hide") : t("approvedPlan.show")}
-          onClick={() => setOpen((value) => !value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || !open) return;
-            event.stopPropagation();
-            setOpen(false);
-          }}
+          onClick={() => setOpenState({ key, open: !open })}
         >
           <span className="acpmux-approved-plan-label">{t("approvedPlan.label")}</span>
           {plan.edited && <span className="acpmux-approved-plan-tag">{t("approvedPlan.edited")}</span>}
@@ -64,7 +79,7 @@ export function ApprovedPlanBand({
         </button>
       </div>
       {open && (
-        <div id={bodyId} className="acpmux-approved-plan-body acpmux-permission-plan">
+        <div ref={bodyRef} id={bodyId} className="acpmux-approved-plan-body acpmux-permission-plan">
           <Markdown plainCode>{plan.markdown}</Markdown>
         </div>
       )}

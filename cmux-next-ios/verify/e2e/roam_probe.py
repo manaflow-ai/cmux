@@ -7,7 +7,7 @@ logs network_probe {json} (stall_ms = longest wait for a link pong after the cha
 
 Waits for nobody: it exits when another rig run is active. Quits its Mac app and
 deletes its simulator at the end."""
-import json, os, subprocess, sys, time
+import json, os, shutil, subprocess, sys, time
 CNX = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 sys.path.insert(0, os.path.join(CNX, "verify/e2e"))
 from e2e import ensure_sim, RUNTIMES, mac_windows_on_agent_display  # noqa: E402
@@ -36,10 +36,61 @@ def probe_lines(udid, since):
     return [l for l in r.stdout.splitlines() if "network_probe {" in l]
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _pid_alive(pid):
+    if _subprocess_run_is_real():
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except (OSError, ValueError):
+            return False
+    return subprocess.run(["ps", "-p", str(pid)], capture_output=True, timeout=10).returncode == 0
+
+
+def _pgrep_busy(needle):
+    if sys.platform == "linux" and _subprocess_run_is_real() and shutil.which("pgrep") in ("/usr/bin/pgrep", "/bin/pgrep"):
+        needle_b = needle.encode("utf-8", "surrogateescape")
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                        try:
+                            raw = os.read(fd, 8192)
+                        finally:
+                            os.close(fd)
+                    except OSError:
+                        continue
+                    if raw and needle_b in raw.replace(b"\x00", b" "):
+                        return True
+            return False
+        except OSError:
+            pass
+    return subprocess.run(["pgrep", "-f", needle], capture_output=True, timeout=15).returncode == 0
+
+
 def main():
     from mac import running_rig_apps
-    alive = [a for a in running_rig_apps() if subprocess.run(["ps", "-p", str(a[0])], capture_output=True).returncode == 0]
-    if alive or subprocess.run(["pgrep", "-f", "Python e2e.py --mac-app"], capture_output=True).returncode == 0:
+    alive = [a for a in running_rig_apps() if _pid_alive(a[0])]
+    if alive or _pgrep_busy("Python e2e.py --mac-app"):
         sys.exit(f"rig busy: {alive}")
     mac = Mac(os.path.expanduser("~/cmux-next-ios-e2e/wgroam"), MAC_APP).prepare()
     mac.seed_pairing(names=[SIM])

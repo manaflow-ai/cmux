@@ -216,6 +216,11 @@ impl World {
     }
 }
 
+fn assert_not_offered(check: &Value) {
+    assert_eq!((&check["state"], &check["check_status"]), (&json!("not_applicable"), &json!("ok")));
+    assert_eq!((&check["fix"], &check["recovery"]), (&Value::Null, &Value::Null), "{check}");
+}
+
 /// A Cloud machine driven the way an agent drives it: signed out is the
 /// person's sign-in, a dry run asks nothing, the person declines and then
 /// allows the machine on cmux's card, a rerun makes no second one, the
@@ -227,11 +232,16 @@ fn cmux_setup_cloud_machine_makes_one_with_the_persons_ok_and_never_a_second() {
 
     let check = world.cloud_check();
     assert_eq!(check["task"], "cloud_machine", "{check}");
-    assert_eq!(check["state"], "needs_setup", "{check}");
-    let fix = check["fix"].as_str().expect("status names its fix").to_owned();
-    assert_eq!(fix, "cmux setup cloud-machine");
+    // The app cannot make the machine yet, so neither the status nor the list sends anyone here.
+    assert_not_offered(&check);
+    let list = world.json(&["setup", "list"]);
+    assert!(list["tasks"].as_array().unwrap().iter().all(|t| t["id"] != "cloud_machine"), "{list}");
+    let help = world.run(&["setup", "--help"]);
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("cloud-machine"));
+    let fix = "cmux setup cloud-machine".to_owned();
 
     app.signed_in.store(false, Ordering::SeqCst);
+    assert_not_offered(&world.cloud_check());
     let signed_out = world.follow(&fix);
     assert_eq!(signed_out["state"], "needs_user", "{signed_out}");
     assert_eq!(signed_out["user_action"]["kind"], "sign_in", "{signed_out}");
@@ -284,7 +294,7 @@ fn cmux_setup_cloud_machine_makes_one_with_the_persons_ok_and_never_a_second() {
     // The undo, as the agent's shell runs it: the machine is killed and forgotten.
     world.run_line(&undo);
     assert!(app.machines.lock().unwrap().is_empty());
-    assert_eq!(world.cloud_check()["state"], "needs_setup");
+    assert_not_offered(&world.cloud_check());
     let remade = world.follow(&fix);
     assert_eq!(remade["state"], "changed", "{remade}");
     assert_eq!(remade["machine"]["id"], "vm-3", "{remade}");
@@ -554,7 +564,7 @@ fn cmux_setup_cloud_machine_reads_an_older_state_without_known_creations() {
     app.machines.lock().unwrap().push(json!({"id": "m0", "title": "x", "status": "running"}));
     let row = json!({"id": "earlier", "machine_id": null, "stage": "creating"});
     app.creations.lock().unwrap().push(row);
-    assert_eq!(world.cloud_check()["state"], "needs_setup");
+    assert_not_offered(&world.cloud_check());
     let made = world.json(&["setup", "cloud-machine"]);
     assert_eq!(made["state"], "changed", "{made}");
     assert_eq!(app.create_keys(), [json!("mutation_old")]);

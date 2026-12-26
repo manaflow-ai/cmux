@@ -13,14 +13,18 @@ import argparse
 import hashlib
 import http.client
 import json
+import os
 import re
+import socket
+import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Iterable
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -239,12 +243,13 @@ def _verify_machine_binary_digests(
                     expected_size=expected_size,
                 )
                 continue
-            payload = _read_file(artifact_directory / name, max_bytes=MAX_ARTIFACT_BYTES)
-            if len(payload) != expected_size:
+            actual_size, actual_digest = _file_size_and_sha256(
+                artifact_directory / name, max_bytes=MAX_ARTIFACT_BYTES
+            )
+            if actual_size != expected_size:
                 raise ManifestError(
-                    f"{source} size mismatch for {name}: expected {expected_size}, got {len(payload)}"
+                    f"{source} size mismatch for {name}: expected {expected_size}, got {actual_size}"
                 )
-            actual_digest = hashlib.sha256(payload).hexdigest()
             if actual_digest.lower() != expected_digest.lower():
                 raise ManifestError(
                     f"{source} digest mismatch for {name}: expected {expected_digest}, got {actual_digest}"
@@ -461,10 +466,13 @@ def _read_url_once(
     }
     if offset:
         headers["Range"] = f"bytes={offset}-"
-    request = urllib.request.Request(url, headers=headers)
     started = time.monotonic()
     try:
-        with urlopen(request, timeout=30) as response:
+        if urlopen is _STDLIB_URLOPEN and not _has_proxy_env():
+            ctx = _open_url_keepalive(url, headers, timeout=30)
+        else:
+            ctx = urlopen(urllib.request.Request(url, headers=headers), timeout=30)
+        with ctx as response:
             response_headers = getattr(response, "headers", {})
             if headers_out is not None:
                 headers_out.clear()
@@ -570,12 +578,196 @@ def _verify_remote_binary(
     )
 
 
+_TCP_QUICKACK = getattr(socket, "TCP_QUICKACK", None)
+_SSL_CONTEXT = ssl.create_default_context()
+_HTTP_POOL_LOCAL = threading.local()
+def _close_keepalive_pool() -> None:
+    conns = getattr(_HTTP_POOL_LOCAL, "conns", None)
+    if not conns:
+        return
+    for conn in list(conns.values()):
+        try:
+            conn.close()
+        except OSError:
+            pass
+    conns.clear()
+
+
+_PROXY_ENV_KEYS = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+
+
+def _has_proxy_env() -> bool:
+    return any(os.environ.get(key) for key in _PROXY_ENV_KEYS)
+
+
+def _rearm_quickack(sock: socket.socket | None) -> None:
+    if sock is not None and _TCP_QUICKACK is not None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, _TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
+def _tune_socket(sock: socket.socket | None) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    _rearm_quickack(sock)
+
+
+class _KeepAliveResponse:
+    """Thin wrapper around http.client.HTTPResponse keeping persistent connections open."""
+
+    def __init__(
+        self,
+        key: tuple[str, str, int],
+        conn: http.client.HTTPConnection,
+        resp: http.client.HTTPResponse,
+    ) -> None:
+        self._key = key
+        self._conn = conn
+        self._resp = resp
+        self.status = resp.status
+        self.headers = resp.headers
+        self._closed = False
+
+    def read(self, amt: int | None = None) -> bytes:
+        _rearm_quickack(self._conn.sock)
+        return self._resp.read(amt)
+
+    def read1(self, amt: int = -1) -> bytes:
+        _rearm_quickack(self._conn.sock)
+        return self._resp.read1(amt)
+
+    def __enter__(self) -> _KeepAliveResponse:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        pool: dict[tuple[str, str, int], http.client.HTTPConnection] = getattr(
+            _HTTP_POOL_LOCAL, "conns", {}
+        )
+        can_reuse = (
+            exc_type is None
+            and not self._resp.will_close
+            and self._resp.isclosed()
+        )
+        if not can_reuse:
+            try:
+                self._resp.close()
+            except OSError:
+                pass
+            try:
+                self._conn.close()
+            except OSError:
+                pass
+            if pool.get(self._key) is self._conn:
+                pool.pop(self._key, None)
+
+
+def _open_url_keepalive(url: str, headers: dict[str, str], timeout: float) -> Any:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.hostname:
+        return urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+    port = parts.port or (443 if scheme == "https" else 80)
+    key = (scheme, parts.hostname, port)
+    target = parts.path or "/"
+    if parts.query:
+        target = f"{target}?{parts.query}"
+    conns: dict[tuple[str, str, int], http.client.HTTPConnection] = getattr(
+        _HTTP_POOL_LOCAL, "conns", None
+    )
+    if conns is None:
+        conns = {}
+        _HTTP_POOL_LOCAL.conns = conns
+    req_headers = dict(headers)
+    req_headers.setdefault("Connection", "keep-alive")
+    for attempt in range(2):
+        conn = conns.get(key)
+        reused = conn is not None
+        if conn is None:
+            if scheme == "https":
+                conn = http.client.HTTPSConnection(
+                    parts.hostname, port, timeout=timeout, context=_SSL_CONTEXT
+                )
+            else:
+                conn = http.client.HTTPConnection(parts.hostname, port, timeout=timeout)
+            conns[key] = conn
+        try:
+            if conn.sock is None:
+                conn.connect()
+            _tune_socket(conn.sock)
+            conn.request("GET", target, headers=req_headers)
+            _rearm_quickack(conn.sock)
+            resp = conn.getresponse()
+            _rearm_quickack(conn.sock)
+        except (http.client.HTTPException, OSError):
+            try:
+                conn.close()
+            except OSError:
+                pass
+            conns.pop(key, None)
+            if reused and attempt == 0:
+                continue
+            raise
+        if 300 <= resp.status < 400 and resp.getheader("Location"):
+            try:
+                resp.read()
+            except OSError:
+                pass
+            resp.close()
+            if resp.will_close:
+                conn.close()
+                conns.pop(key, None)
+            return urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+        if resp.status >= 400:
+            resp.read()
+            resp.close()
+            if resp.will_close:
+                conn.close()
+                conns.pop(key, None)
+            raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, None)
+        return _KeepAliveResponse(key, conn, resp)
+    return urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+
+
 def _read_file(path: Path, *, max_bytes: int = MAX_ARTIFACT_BYTES) -> bytes:
     try:
         size = path.stat().st_size
         if size > max_bytes:
             raise ManifestError(f"{path} exceeds the {max_bytes}-byte size limit")
         return path.read_bytes()
+    except ManifestError:
+        raise
+    except OSError as error:
+        raise ManifestError(f"could not read {path}: {error}") from error
+
+
+def _file_size_and_sha256(path: Path, *, max_bytes: int = MAX_ARTIFACT_BYTES) -> tuple[int, str]:
+    try:
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            if size > max_bytes:
+                raise ManifestError(f"{path} exceeds the {max_bytes}-byte size limit")
+            if hasattr(hashlib, "file_digest"):
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+            else:
+                hasher = hashlib.sha256()
+                buf = bytearray(256 * 1024)
+                view = memoryview(buf)
+                while True:
+                    n = handle.readinto(buf)
+                    if not n:
+                        break
+                    hasher.update(view[:n])
+                digest = hasher.hexdigest()
+            return size, digest
     except ManifestError:
         raise
     except OSError as error:
@@ -610,8 +802,7 @@ def _verify_binary_digests(
             )
             continue
         assert artifact_directory is not None
-        payload = _read_file(artifact_directory / artifact)
-        actual = hashlib.sha256(payload).hexdigest()
+        _, actual = _file_size_and_sha256(artifact_directory / artifact)
         if actual.lower() != str(expected).lower():
             raise ManifestError(
                 f"{source} digest mismatch for {artifact}: expected {expected}, got {actual}"
@@ -632,12 +823,12 @@ def _verify_binary_digests(
         expected = reference["sha256"]
         assert isinstance(expected, str)
         if dependency_artifact_directory is not None:
-            payload = _read_file(dependency_artifact_directory / artifact)
+            _, actual = _file_size_and_sha256(dependency_artifact_directory / artifact)
         else:
             url = reference["url"]
             assert isinstance(url, str)
             payload = _read_url(url, max_bytes=MAX_ARTIFACT_BYTES)
-        actual = hashlib.sha256(payload).hexdigest()
+            actual = hashlib.sha256(payload).hexdigest()
         if actual.lower() != expected.lower():
             raise ManifestError(
                 f"{source} cmux-tui dependency digest mismatch for {artifact}: "
@@ -647,7 +838,8 @@ def _verify_binary_digests(
 
 # Keep this name patchable in the unit tests and consistent with the other
 # small network-verification helpers in cmux-tui.
-urlopen = urllib.request.urlopen
+_STDLIB_URLOPEN = urllib.request.urlopen
+urlopen = _STDLIB_URLOPEN
 
 
 def verify_manifest(
