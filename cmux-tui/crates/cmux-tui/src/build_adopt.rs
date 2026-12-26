@@ -18,7 +18,9 @@
 //!
 //! Each adopted home gets `adopted.json` {from, at, by, ...}: present = done,
 //! so a later launch does nothing. Only cmux NEXT adopts; NIGHTLY, DEV,
-//! release, RC and staging never do. The app runs `cmux __adopt-build-homes`
+//! release, RC and staging never do. A build that runs the shared `cmux-app` app daemon session (release, and a
+//! channel build that adopted it) copies the chats its restored tabs name from the homes that hold them
+//! ([`shared_session::adopt`]). The app runs `cmux __adopt-build-homes`
 //! (this module's private mode) before it starts any acpmux daemon or Chief
 //! owner; the CLI adopts the same way where it resolves those homes
 //! (`cmux acp`, `cmux chief`), so both adopt alike whichever runs first.
@@ -28,6 +30,7 @@
 pub(crate) mod acpmux;
 pub(crate) mod chief;
 mod copy;
+pub(crate) mod shared_session;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -265,7 +268,21 @@ pub(crate) fn run(args: &[String]) -> i32 {
         None => identity.map(|i| i.build()).unwrap_or_else(|| BuildIdentity::new(None, None)),
     };
     if !applies(&build) {
-        println!("{}", serde_json::json!({"acpmux": "not-next", "chief": "not-next"}));
+        // A build that runs the shared `cmux-app` session gets the chats its restored tabs name
+        // (shared_session.rs); every other build has nothing to adopt.
+        let mut answer = serde_json::Map::new();
+        answer.insert("acpmux".into(), "not-next".into());
+        answer.insert("chief".into(), "not-next".into());
+        // A DEBUG stand-in names test roots only: it never reads the person's homes.
+        if !debug && shared_session::applies(&build, &user_home) {
+            let home = build.acpmux_home(&user_home);
+            let (outcome, report) =
+                shared_session::adopt(&user_home, &home, exe.as_deref(), "app launch");
+            answer.insert("sessions".into(), outcome.label().into());
+            answer.insert("sessions_copied".into(), report.copied.len().into());
+            answer.insert("sessions_unknown".into(), serde_json::json!(report.unknown));
+        }
+        println!("{}", serde_json::Value::Object(answer));
         return 0;
     }
     let acpmux_home = match env("CMUX_NEXT_ACPMUX_ROOT").filter(|_| debug) {

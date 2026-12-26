@@ -22,11 +22,18 @@ nonisolated struct AcpmuxAdoptionGate: Sendable {
     /// How long one lookup waits for an adoption that may change its home.
     var limit: Duration
 
-    /// cmux NEXT's adoption: only NEXT adopts (every other build's adoption returns at once).
+    /// cmux NEXT's adoption, and the chat copy of a build that runs the shared app session (release; a channel build
+    /// that adopted it): that copy writes the build's own acpmux home on every launch it finds a restored tab's chat
+    /// missing, so that home's first lookup waits for it (a Chief home's `acpmux` never). Every other build's
+    /// adoption returns at once.
     static let live = AcpmuxAdoptionGate(
         mayChange: { home in
-            BuildHomeAdoption.applies(bundleID: Bundle.main.bundleIdentifier, environment: ProcessInfo.processInfo.environment)
-                && AcpmuxAdoptionGate.mayChange(home: home)
+            let bundleID = Bundle.main.bundleIdentifier
+            if BuildHomeAdoption.applies(bundleID: bundleID, environment: ProcessInfo.processInfo.environment) {
+                return AcpmuxAdoptionGate.mayChange(home: home)
+            }
+            return home.lastPathComponent != "acpmux"
+                && BuildHomeAdoption.sharesAppSession(bundleID: bundleID, userHome: FileManager.default.homeDirectoryForCurrentUser)
         },
         untilEnded: { await AcpmuxEnvironment.adoptBuildHomes() },
         limit: .seconds(10))
