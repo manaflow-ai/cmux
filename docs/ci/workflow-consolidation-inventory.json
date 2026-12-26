@@ -221,7 +221,6 @@
         "cloud-vm-image-graduate.yml",
         "cloud-vm-migrate.yml",
         "cloud-wake-echo.yml",
-        "cloudflare-relay.yml",
         "cmux-cloud-cli.yml",
         "cmux-vm-clients.yml",
         "cmux-vm-cloud.yml",
@@ -899,12 +898,6 @@
     },
     {
       "path": ".github/workflows/cloud-wake-echo.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloudflare-relay.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
