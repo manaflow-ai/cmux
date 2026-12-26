@@ -2839,6 +2839,34 @@ describe("recordCheckoutCompletion", () => {
     expect(update).toHaveBeenCalledWith({ clientReadOnlyMetadata: {} });
   });
 
+  test("a personal plan that ends leaves the iOS app of a paid team seat", async () => {
+    const removeTester = mock(async () => undefined);
+    const lapse = async (teamId: string) => {
+      selectResults = [[{ stackUserId: "user_123" }], [{ id: "sub_user" }]];
+      const user = {
+        id: "user_123",
+        primaryEmail: "buyer@example.com",
+        clientReadOnlyMetadata: { cmuxPlan: "pro" },
+        update: mock(async () => undefined),
+        listTeams: async () => [{ id: teamId }],
+      };
+      await applySubscriptionUpdate(userSubscriptionUpdate({ status: "canceled" }) as never, {
+        db: fakeDb() as never,
+        stackApp: { getUser: async () => user } as never,
+        testflight: {
+          isAscConfigured: () => true,
+          removeTester,
+          hasActiveTeamSubscription: async (teamIds) => teamIds.includes("team_paid"),
+        },
+      });
+    };
+
+    await lapse("team_paid");
+    expect(removeTester).not.toHaveBeenCalled();
+    await lapse("team_unpaid");
+    expect(removeTester).toHaveBeenCalledTimes(1);
+  });
+
   test("does not restore Pro metadata while removing recorded TestFlight ownership after a lapse", async () => {
     const metadataWrites: unknown[] = [];
     const update = mock(async (...args: unknown[]) => {

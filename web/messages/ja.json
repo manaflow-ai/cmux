@@ -777,7 +777,7 @@
         "upsellTitle": "クラウドエージェントが必要になったらアップグレードできます。",
         "upsellBody": "個人向けクラウド機能には Pro、チーム全体の一元請求には Team を選択してください。",
         "testflightTitle": "cmux iOSアプリを入手",
-        "testflightBody": "iOSベータは、有効な個人向けProサブスクリプションでTestFlightから利用できます。",
+        "testflightBody": "iOSベータは、有効なProサブスクリプションまたは有料チームのシートがあれば、TestFlightから利用できます。",
         "testflightCta": "iOSベータに参加"
       },
       "pro": {
@@ -1011,14 +1011,14 @@
         "joined": "AppleからTestFlightの招待メールがまもなく届きます。",
         "left": "iOS TestFlightグループから退出しました。",
         "error": "TestFlightを更新できませんでした。しばらくしてから再試行してください。",
-        "ineligible": "iOS TestFlightには有効な個人Proサブスクリプションが必要です。",
+        "ineligible": "iOS TestFlightには、有効なProサブスクリプションまたは有料チームのシートが必要です。",
         "needs_email": "iOS TestFlightに参加する前に、確認済みのメインメールを追加してください。",
         "unavailable": "現在、TestFlight登録は利用できません。",
         "busy": "アカウントへの別の変更を処理中です。しばらくしてから再試行してください。"
       },
       "notEligible": {
         "title": "サブスクリプションが必要です",
-        "body": "iOS TestFlightアクセスは、有効な個人Proサブスクリプションのユーザーが利用できます。"
+        "body": "iOS TestFlightアクセスは、有効なProサブスクリプションまたは有料チームのシートがあれば利用できます。"
       },
       "needsEmail": {
         "title": "確認済みメールが必要です",

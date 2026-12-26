@@ -1,7 +1,7 @@
 import { isAscConfigured } from "../asc/client";
 import { testerGroupStatus } from "../asc/testflight";
 import { captureAscError } from "../errors";
-import { isTestflightEligible } from "./pro";
+import { isTestflightEligible, type TeamSeatUser } from "./pro";
 
 export type DashboardTestflightStatus = {
   readonly enrolled: boolean;
@@ -21,7 +21,7 @@ export type DashboardTestflightResponse = {
  * Entitlement and enrollment for the TestFlight screen, read fresh on every
  * request so a lapsed subscription or a leave action shows at once.
  */
-export async function loadDashboardTestflight(user: {
+export async function loadDashboardTestflight(user: TeamSeatUser & {
   readonly id: string;
   readonly primaryEmail?: string | null;
 }): Promise<DashboardTestflightResponse> {

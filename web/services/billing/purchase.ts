@@ -38,6 +38,8 @@ import {
   type PersonalPlanId,
   type ProMetadataJson,
   TEAM_PLAN_ID,
+  type ActiveTeamSubscriptionQuery,
+  hasPaidTeamSeat,
   isPaidPlanId,
   isPersonalPlanId,
   syncProPlanMetadata,
@@ -142,6 +144,7 @@ export type StackBillingUser = ProBillingClaimUser & {
     clientReadOnlyMetadata?: unknown;
   }): Promise<unknown>;
   listContactChannels?(): Promise<readonly StackBillingContactChannel[]>;
+  listTeams?(): Promise<readonly { readonly id: string }[]>;
 };
 
 /** The slice of a Stack contact channel the purchase email path uses. */
@@ -213,6 +216,7 @@ export type BillingPurchaseDependencies = {
       email: string,
       options?: RemoveTesterOptions,
     ) => Promise<void>;
+    hasActiveTeamSubscription?: ActiveTeamSubscriptionQuery;
     captureAscError?: (
       error: unknown,
       context?: Record<string, string | number | boolean | null | undefined>,
@@ -2402,6 +2406,8 @@ async function removeUserFromTestflightOnLapse(
   if (!configured()) return;
 
   try {
+    // A seat in a paid team includes the iOS app too.
+    if (await hasPaidTeamSeat(user, dependencies.testflight?.hasActiveTeamSubscription)) return;
     await removeProTesterAccess(
       user.primaryEmail,
       metadataAfterPlanLapse,
