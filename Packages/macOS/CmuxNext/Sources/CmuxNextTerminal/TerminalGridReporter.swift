@@ -11,7 +11,7 @@ import GhosttyNextKit
 /// frame waits for no redraw: it shows with its bounds as soon as Ghostty drew it (``TerminalFramePresenter``).
 @MainActor
 final class TerminalGridReporter {
-    private weak var view: TerminalSurfaceView?
+    private(set) weak var view: TerminalSurfaceView?
     /// Its window ends at the next refresh of the view's window (T-KEYS B3: that window's presenter ticks it; RESIZE P0 6:
     /// not at 25 ms); its timer stays the backstop.
     private(set) lazy var coalescer = TerminalGridReportCoalescer(clock: clock, ticks: { [weak self] in
@@ -35,6 +35,9 @@ final class TerminalGridReporter {
 
     /// Whether a drag's grid waits in the coalescer's window.
     var isWaiting: Bool { coalescer.isWaiting }
+    /// A reveal is sizing the view to its predicted frame (``TerminalSurfaceReveal/prepare(_:targetRect:scale:)``): a
+    /// grid reported meanwhile is that prediction, and waits for the reveal's layout like a revealed grid.
+    var preparesReveal = false
     /// The pointer let go (a drag's mouse-up, in its turn): the newest grid goes to the program now, not when the
     /// window or the release's landing ends (the RESIZE OWNER's film of px-col-drag-2, STATUS 15707: the program was
     /// whole only 4 refreshes after its pane rested). Sizes a release spring moves through after this coalesce again.
@@ -53,6 +56,21 @@ final class TerminalGridReporter {
     func now(_ grid: TerminalGridSize) {
         coalescer.reportNow(grid)
     }
+
+    /// A grid at rest: now, in place of a revealed view's grid that waits for its layout, and nothing when the PTY
+    /// has it (``TerminalGridReportCoalescer/reportAtRest(_:)``).
+    func atRest(_ grid: TerminalGridSize) {
+        coalescer.reportAtRest(grid)
+    }
+
+    /// A revealed view's grid of its predicted size: it waits for the view's layout, never at once and never only
+    /// for a refresh (``TerminalGridReportCoalescer/viewRevealed(_:)``).
+    func revealed(_ grid: TerminalGridSize, forced: Bool = false) {
+        coalescer.viewRevealed(grid, forced: forced)
+    }
+
+    /// A revealed view's grid waits for its layout.
+    var waitsForLayout: Bool { coalescer.waitsForLayout }
 
     /// The drag ended (or will not end for this view): the grid that waits goes now.
     func flush() {

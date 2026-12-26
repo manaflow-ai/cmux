@@ -21,7 +21,11 @@ import CmuxNextWakeups
 ///   a backstop, ``flush()``, ``reportNow(_:)``) spends the refresh (``spent``) until the next one.
 /// - So the first grid of a refresh goes even when a newer grid comes later in that refresh; the newer one goes at the
 ///   next refresh. A bounce inside one refresh (34, 35, 34 columns) now reaches the PTY as two resizes; the terminal's
-///   option 1028 (`GHOSTTY_TERMINAL_OPT_PROMPT_REDRAW_WAITS_FOR_SHELL`, #37461) keeps a shell's prompt for it.
+///   option 1028 (`GHOSTTY_TERMINAL_OPT_PROMPT_REDRAW_WAITS_FOR_SHELL`, #37461) keeps a shell's prompt for it. That
+///   holds for sizes that show (a key spring, a drag). A revealed view's grid of its predicted size is not one: it waits
+///   (`waitsForRefresh`) and its layout's grid replaces it (``reportAtRest(_:)``), so a reveal that lands back at the
+///   PTY's grid sends nothing (feedback reveal-resize-bounce: 54x208, 53x205, 54x208 left a program that did not
+///   repaint with stale rows).
 /// - A new grid in a refresh that already sent one, or with no frames running, opens a window; it is not sent at once.
 /// - Each later grid inside that window replaces the waiting one (no timer work: a compare and a store).
 /// - The window ends at the next display refresh of the view's window (its frame ticks), or when its ``DemandTimer``
@@ -53,12 +57,16 @@ final class TerminalGridReportCoalescer {
 
     /// The grid the open window will send when it fires; nil while no window is open.
     private(set) var pending: TerminalGridSize? {
-        didSet { if pending == nil { pendingIsJustShown = false } }
+        didSet { if pending == nil { pendingIsJustShown = false; pendingWaitsForLayout = false; pendingIsForced = false } }
     }
 
     /// The waiting grid is a just-shown view's (``viewSized(_:waitsForRefresh:)``): the next grid of a size that shows
     /// replaces it and goes at once when this refresh sent nothing.
     private var pendingIsJustShown = false
+    /// The waiting grid is a revealed view's predicted grid (``viewRevealed(_:)``): a refresh does not end it.
+    private var pendingWaitsForLayout = false
+    /// The revealed grid replaced a forced report: whatever ends it goes even when the PTY has that grid.
+    private var pendingIsForced = false
 
     /// The last grid handed to `send`; nil before the first send.
     private(set) var lastSent: TerminalGridSize?
@@ -149,6 +157,10 @@ final class TerminalGridReportCoalescer {
             spent = false
             return false
         }
+        // A revealed view's predicted grid waits for its layout, which runs before the window's next commit; a refresh
+        // between the two sent it, and the layout's grid 2 ms later (one reveal in 18 on a dev build). The backstop
+        // still ends it.
+        if pendingWaitsForLayout { return true }
         windowEnded(window, ticking: true)
         return true
     }
@@ -157,6 +169,7 @@ final class TerminalGridReportCoalescer {
     /// nothing is sent.
     func flush() {
         guard let grid = pending else { return }
+        if pendingIsForced { return reportNow(grid) }
         close()
         deliver(grid)
     }
@@ -169,6 +182,42 @@ final class TerminalGridReportCoalescer {
         spendRefresh()
         send(grid)
     }
+
+    /// A grid at rest (a layout pass, not a gesture). While a just-shown grid waits (``viewSized(_:waitsForRefresh:)``,
+    /// a revealed view's grid of its predicted size), `grid` takes its place and goes now unless the PTY already has it:
+    /// a reveal whose predicted grid (53x205) differs from the grid its layout lands at (54x208, the grid the PTY had)
+    /// sends nothing, where two forced reports made the program see 54x208, 53x205, 54x208 in a few ms. A full-screen
+    /// program that reads its size late saw no change, did not repaint, and kept rows the smaller size had moved (an
+    /// attached Claude Code session's stale status rows, feedback reveal-resize-bounce). With no just-shown grid
+    /// waiting it is ``reportNow(_:)``.
+    func reportAtRest(_ grid: TerminalGridSize) {
+        guard pendingIsJustShown, !pendingIsForced else { return reportNow(grid) }
+        close()
+        deliver(grid)
+    }
+
+    /// A revealed view's grid of its predicted size: it waits as a just-shown grid, but only its view's layout
+    /// (``reportAtRest(_:)``), ``flush()`` or the backstop ends it, never a refresh.
+    /// `forced`: the reveal owed a forced report (a new surface, an ownership change while hidden). The predicted grid
+    /// still waits; the grid that ends it (the layout's) goes as that forced report, even when the PTY has it.
+    func viewRevealed(_ grid: TerminalGridSize, forced: Bool = false) {
+        if forced {
+            close()
+            pending = grid
+            pendingIsJustShown = true
+            pendingWaitsForLayout = true
+            pendingIsForced = true
+            window &+= 1
+            armBackstop()
+            ticks()?.tickGridReports(self)
+            return
+        }
+        viewSized(grid, waitsForRefresh: true)
+        pendingWaitsForLayout = pending != nil && pendingIsJustShown
+    }
+
+    /// A just-shown grid waits for its view's layout (``reportAtRest(_:)``) or the next refresh.
+    var waitsForLayout: Bool { pending != nil && pendingIsJustShown }
 
     /// Drops the waiting grid and closes the window: nothing is sent.
     func cancel() {
@@ -203,6 +252,7 @@ final class TerminalGridReportCoalescer {
     /// window finds it closed and sends nothing.
     private func windowEnded(_ ended: UInt64, ticking: Bool = false) {
         guard ended == window, let grid = pending else { return }
+        if pendingIsForced { return reportNow(grid) }
         pending = nil
         window &+= 1
         deliver(grid, ticking: ticking)
