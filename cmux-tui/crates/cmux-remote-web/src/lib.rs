@@ -8,7 +8,10 @@
 //! WebSocket message to `receive` and sends what `nextOutbound` gives until it gives nothing. When
 //! the socket drops it calls `reconnect` and dials again: the same session goes on, and what did
 //! not arrive is sent again.
+//!
+//! A client made with `circuit` speaks to one of the person's own machines instead (`circuit.rs`).
 
+mod circuit;
 mod lanes;
 mod streams;
 
@@ -60,6 +63,8 @@ pub enum ClientState {
     AwaitingWelcome,
     AwaitingReady,
     Established,
+    /// A circuit to an own machine is up: one service, then its bytes.
+    Circuit,
     Closed,
 }
 
@@ -179,6 +184,7 @@ enum HandshakeState {
     AwaitingWelcome(SecureState),
     AwaitingReady(SecureState),
     Established(SecureState),
+    Circuit(SecureState),
     Closed,
 }
 
@@ -206,6 +212,8 @@ pub struct RemoteWebClient {
     control: Option<ControlStream>,
     acpmux: Option<AcpmuxStream>,
     heartbeats: u32,
+    /// Set for a circuit to an own machine, which has no session frames and no resume.
+    circuit: Option<circuit::Circuit>,
 }
 
 impl fmt::Debug for RemoteWebClient {
@@ -235,6 +243,7 @@ impl RemoteWebClient {
             control: None,
             acpmux: None,
             heartbeats: 0,
+            circuit: None,
         })
     }
 
@@ -313,7 +322,11 @@ impl RemoteWebClient {
                 }
                 let hello = ClientHello {
                     device_name: self.config.device_name.clone(),
-                    resume: self.lanes.cursors(),
+                    resume: if self.circuit.is_some() {
+                        BTreeMap::new()
+                    } else {
+                        self.lanes.cursors()
+                    },
                     grant: (!self.registered).then(|| self.config.grant.clone()).flatten(),
                 };
                 let hello_payload = serde_json::to_vec(&hello)?;
@@ -321,6 +334,10 @@ impl RemoteWebClient {
                 let transport =
                     handshake.into_stateless_transport_mode().map_err(RemoteWebError::Noise)?;
                 self.outbound.push_back(message);
+                if self.circuit.is_some() {
+                    // A circuit has one handshake, so the key is not kept past it.
+                    self.config.private_key = [0; 32];
+                }
                 self.state = HandshakeState::AwaitingWelcome(SecureState {
                     transport,
                     send_nonce: 0,
@@ -337,7 +354,18 @@ impl RemoteWebClient {
                         welcome.error.unwrap_or_else(|| "no reason given".into())
                     )));
                 }
-                self.state = HandshakeState::AwaitingReady(secure);
+                self.state = if self.circuit.is_some() {
+                    HandshakeState::Circuit(secure)
+                } else {
+                    HandshakeState::AwaitingReady(secure)
+                };
+                Ok(())
+            }
+            HandshakeState::Circuit(mut secure) => {
+                let record = decrypt_record(&mut secure, message)?;
+                if self.take_circuit_record(record)? {
+                    self.state = HandshakeState::Circuit(secure);
+                }
                 Ok(())
             }
             HandshakeState::AwaitingReady(mut secure) => {
@@ -540,7 +568,11 @@ impl RemoteWebClient {
             invitation_id: None,
             session: self.config.session,
             lane: Lane::Interactive,
-            lanes: Lane::ALL.to_vec(),
+            lanes: if self.circuit.is_some() {
+                vec![Lane::Interactive]
+            } else {
+                Lane::ALL.to_vec()
+            },
             generation: self.generation,
             connection_attempt: self.connection_attempt.to_be_bytes(),
         })
@@ -561,6 +593,7 @@ fn state_for(state: &HandshakeState) -> ClientState {
         HandshakeState::AwaitingWelcome(_) => ClientState::AwaitingWelcome,
         HandshakeState::AwaitingReady(_) => ClientState::AwaitingReady,
         HandshakeState::Established(_) => ClientState::Established,
+        HandshakeState::Circuit(_) => ClientState::Circuit,
         HandshakeState::Closed => ClientState::Closed,
     }
 }
