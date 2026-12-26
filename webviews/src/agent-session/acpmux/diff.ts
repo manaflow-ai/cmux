@@ -8,6 +8,7 @@ import {
 } from "./model";
 import { opensTurn } from "./turnStart";
 import type { DiffEdit, DiffHunk, DiffLine, TurnFile } from "./diffTypes";
+import { EMPTY_STRINGS, extractFirstLines, extractLastLines, trimCommonLineSpans } from "../../diffTextTrim";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -33,61 +34,152 @@ export function splitLines(text: string | undefined | null): string[] {
 
 type Op = { type: "context" | "add" | "del"; text: string };
 
-/// Myers' O(ND) line diff of the lines between a shared prefix and suffix.
-function myers(a: string[], b: string[]): Op[] | undefined {
-  const n = a.length;
-  const m = b.length;
-  const max = Math.min(n + m, MAX_EDIT_STEPS);
-  const offset = max + 1;
-  const v = new Int32Array(2 * max + 3);
-  const trace: Int32Array[] = [];
-  for (let d = 0; d <= max; d += 1) {
-    if (d > 0) trace.push(v.slice(offset - d, offset + d + 1));
-    for (let k = -d; k <= d; k += 2) {
-      let x =
-        k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!) ? v[offset + k + 1]! : v[offset + k - 1]! + 1;
-      let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
-        x += 1;
-        y += 1;
-      }
-      v[offset + k] = x;
-      if (x >= n && y >= m) return backtrack(trace, a, b, d);
-    }
-  }
-  return undefined;
+const OP_CONTEXT = 0;
+const OP_DEL = 1;
+const OP_ADD = 2;
+
+/// Module-level reusable Myers frontier and flat packed trace buffers (bounded RAM).
+/// Avoids per-step `Int32Array.slice` allocations and per-call frontier allocations.
+const MYERS_V_LEN = 2 * MAX_EDIT_STEPS + 3;
+const myersV = new Int32Array(MYERS_V_LEN);
+const TRACE_INITIAL_LEN = 4_096;
+const TRACE_RETAIN_CAP = 65_536;
+let myersTrace = new Int32Array(TRACE_INITIAL_LEN);
+
+/// Lazily intern strings to Int32Array IDs only once Myers exceeds shallow edit depth: sparse edits
+/// (d <= 24) finish in a few dozen native string compares without paying for a Map over all lines,
+/// while deeper edits (d > 24) switch to integer comparisons for the remaining quadratic search.
+const INTERN_AFTER_D = 24;
+const INTERN_MIN_LINES = 64;
+
+type OpcodeScript = { ops: Uint8Array; start: number };
+
+function growTrace(needed: number): void {
+  let nextLen = myersTrace.length;
+  while (nextLen < needed) nextLen <<= 1;
+  const grown = new Int32Array(nextLen);
+  grown.set(myersTrace);
+  myersTrace = grown;
 }
 
-function backtrack(trace: Int32Array[], a: string[], b: string[], steps: number): Op[] {
-  const ops: Op[] = [];
-  let x = a.length;
-  let y = b.length;
+function saveTraceStep(v: Int32Array, offset: number, d: number): void {
+  const base = (d * (d - 1)) >> 1;
+  if (base + d > myersTrace.length) growTrace(base + d);
+  const trace = myersTrace;
+  for (let j = 0, idx = offset - (d - 1); j < d; j += 1, idx += 2) trace[base + j] = v[idx]!;
+}
+
+function backtrackOpcodes(trace: Int32Array, n: number, m: number, steps: number): OpcodeScript {
+  const buf = new Uint8Array(n + m);
+  let pos = n + m;
+  let x = n;
+  let y = m;
   for (let d = steps; d > 0; d -= 1) {
-    const v = trace[d - 1]!;
+    const base = (d * (d - 1)) >> 1;
     const k = x - y;
-    const down = k === -d || (k !== d && v[d + k - 1]! < v[d + k + 1]!);
+    const down = k === -d || (k !== d && trace[base + ((k - 1 + d - 1) >> 1)]! < trace[base + ((k + 1 + d - 1) >> 1)]!);
     const previousK = down ? k + 1 : k - 1;
-    const previousX = v[d + previousK]!;
+    const previousX = trace[base + ((previousK + d - 1) >> 1)]!;
     const previousY = previousX - previousK;
     while (x > previousX && y > previousY) {
       x -= 1;
       y -= 1;
-      ops.push({ type: "context", text: a[x]! });
+      buf[--pos] = OP_CONTEXT;
     }
     if (down) {
       y -= 1;
-      ops.push({ type: "add", text: b[y]! });
+      buf[--pos] = OP_ADD;
     } else {
       x -= 1;
-      ops.push({ type: "del", text: a[x]! });
+      buf[--pos] = OP_DEL;
     }
   }
   while (x > 0 && y > 0) {
     x -= 1;
     y -= 1;
-    ops.push({ type: "context", text: a[x]! });
+    buf[--pos] = OP_CONTEXT;
   }
-  return ops.reverse();
+  return { ops: buf, start: pos };
+}
+
+/// Myers' O(ND) line diff over `a[aStart..aEnd)` and `b[bStart..bEnd)`, returning compact opcodes
+/// with zero per-step `Int32Array.slice` allocations and lazy integer-ID interning for deep edits.
+function myersOpcodes(
+  a: readonly string[],
+  aStart: number,
+  aEnd: number,
+  b: readonly string[],
+  bStart: number,
+  bEnd: number,
+): OpcodeScript | undefined {
+  const n = aEnd - aStart;
+  const m = bEnd - bStart;
+  const max = Math.min(n + m, MAX_EDIT_STEPS);
+  const offset = max + 1;
+  const v = myersV;
+  v[offset + 1] = 0;
+
+  try {
+    const shallowMax = n + m >= INTERN_MIN_LINES && max > INTERN_AFTER_D ? INTERN_AFTER_D : max;
+    for (let d = 0; d <= shallowMax; d += 1) {
+      if (d > 0) saveTraceStep(v, offset, d);
+      for (let k = -d; k <= d; k += 2) {
+        let x =
+          k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!)
+            ? v[offset + k + 1]!
+            : v[offset + k - 1]! + 1;
+        let y = x - k;
+        while (x < n && y < m && a[aStart + x] === b[bStart + y]) {
+          x += 1;
+          y += 1;
+        }
+        v[offset + k] = x;
+        if (x >= n && y >= m) return backtrackOpcodes(myersTrace, n, m, d);
+      }
+    }
+    if (shallowMax >= max) return undefined;
+
+    // Deep edit: intern strings once so the remaining O(D^2) search compares 32-bit integers.
+    const ids = new Map<string, number>();
+    const aIds = new Int32Array(n);
+    const bIds = new Int32Array(m);
+    let nextId = 1;
+    for (let i = 0; i < n; i += 1) {
+      const line = a[aStart + i]!;
+      let id = ids.get(line);
+      if (id === undefined) {
+        id = nextId++;
+        ids.set(line, id);
+      }
+      aIds[i] = id;
+    }
+    for (let j = 0; j < m; j += 1) {
+      const id = ids.get(b[bStart + j]!);
+      bIds[j] = id === undefined ? 0 : id;
+    }
+
+    for (let d = shallowMax + 1; d <= max; d += 1) {
+      saveTraceStep(v, offset, d);
+      for (let k = -d; k <= d; k += 2) {
+        let x =
+          k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!)
+            ? v[offset + k + 1]!
+            : v[offset + k - 1]! + 1;
+        let y = x - k;
+        while (x < n && y < m && aIds[x] === bIds[y]) {
+          x += 1;
+          y += 1;
+        }
+        v[offset + k] = x;
+        if (x >= n && y >= m) return backtrackOpcodes(myersTrace, n, m, d);
+      }
+    }
+    return undefined;
+  } finally {
+    if (myersTrace.length > TRACE_RETAIN_CAP) {
+      myersTrace = new Int32Array(TRACE_INITIAL_LEN);
+    }
+  }
 }
 
 export function diffLines(oldText: string | undefined | null, newText: string | undefined | null): Op[] {
@@ -106,11 +198,24 @@ export function diffLines(oldText: string | undefined | null, newText: string | 
   const bMidEnd = b.length - suffix;
   if (prefix < aMidEnd || prefix < bMidEnd) {
     // With only insertions or only deletions the replacement below is already
-    // the shortest edit script. Avoid building a quadratic trace for it.
+    // the shortest edit script. Avoid running Myers for it.
     const middle =
-      prefix === aMidEnd || prefix === bMidEnd ? undefined : myers(a.slice(prefix, aMidEnd), b.slice(prefix, bMidEnd));
+      prefix === aMidEnd || prefix === bMidEnd ? undefined : myersOpcodes(a, prefix, aMidEnd, b, prefix, bMidEnd);
     if (middle) {
-      for (let i = 0; i < middle.length; i += 1) out.push(middle[i]!);
+      const { ops, start } = middle;
+      let ai = prefix;
+      let bi = prefix;
+      for (let i = start; i < ops.length; i += 1) {
+        const op = ops[i]!;
+        if (op === OP_CONTEXT) {
+          out.push({ type: "context", text: a[ai++]! });
+          bi += 1;
+        } else if (op === OP_DEL) {
+          out.push({ type: "del", text: a[ai++]! });
+        } else {
+          out.push({ type: "add", text: b[bi++]! });
+        }
+      }
     } else {
       for (let i = prefix; i < aMidEnd; i += 1) out.push({ type: "del", text: a[i]! });
       for (let i = prefix; i < bMidEnd; i += 1) out.push({ type: "add", text: b[i]! });
@@ -121,32 +226,222 @@ export function diffLines(oldText: string | undefined | null, newText: string | 
 }
 
 /// Groups a diff into hunks with `CONTEXT_LINES` of context, numbering lines from `firstLine`.
+/// Materializes `DiffLine` objects only for lines inside hunks (skips untouched context runs).
 export function diffHunks(ops: Op[], firstLine = 1, context = CONTEXT_LINES): DiffHunk[] {
   const total = ops.length;
-  const numbered: DiffLine[] = [];
-  let oldLine = firstLine;
-  let newLine = firstLine;
+  const ctx = Math.max(0, context);
   const hunks: DiffHunk[] = [];
   let start = -1;
   let end = -1;
+  const spans: number[] = [];
   for (let i = 0; i < total; i += 1) {
-    const op = ops[i]!;
-    if (op.type === "context") {
-      numbered.push({ type: "context", text: op.text, oldLine: oldLine++, newLine: newLine++ });
+    if (ops[i]!.type === "context") continue;
+    if (start >= 0 && i - ctx <= end + 1) {
+      end = Math.min(total - 1, i + ctx);
     } else {
-      if (op.type === "del") numbered.push({ type: "del", text: op.text, oldLine: oldLine++ });
-      else numbered.push({ type: "add", text: op.text, newLine: newLine++ });
-      if (start >= 0 && i - context <= end + 1) {
-        end = Math.min(total - 1, i + context);
-      } else {
-        if (start >= 0) hunks.push({ lines: numbered.slice(start, end + 1) });
-        start = Math.max(0, i - context);
-        end = Math.min(total - 1, i + context);
-      }
+      if (start >= 0) spans.push(start, end);
+      start = Math.max(0, i - ctx);
+      end = Math.min(total - 1, i + ctx);
     }
   }
-  if (start >= 0) hunks.push({ lines: numbered.slice(start, end + 1) });
+  if (start >= 0) spans.push(start, end);
+  if (spans.length === 0) return hunks;
+
+  let oldLine = firstLine;
+  let newLine = firstLine;
+  let cursor = 0;
+  for (let s = 0; s < spans.length; s += 2) {
+    const hunkStart = spans[s]!;
+    const hunkEnd = spans[s + 1]!;
+    // Every op skipped between hunks is guaranteed to be "context" (advances both line numbers).
+    const skip = hunkStart - cursor;
+    oldLine += skip;
+    newLine += skip;
+    const lines: DiffLine[] = [];
+    for (let i = hunkStart; i <= hunkEnd; i += 1) {
+      const op = ops[i]!;
+      if (op.type === "context") {
+        lines.push({ type: "context", text: op.text, oldLine: oldLine++, newLine: newLine++ });
+      } else if (op.type === "del") {
+        lines.push({ type: "del", text: op.text, oldLine: oldLine++ });
+      } else {
+        lines.push({ type: "add", text: op.text, newLine: newLine++ });
+      }
+    }
+    hunks.push({ lines });
+    cursor = hunkEnd + 1;
+  }
   return hunks;
+}
+
+function emitHunksFromTrimmed(
+  preCtx: readonly string[],
+  aMid: readonly string[],
+  aStart: number,
+  aEnd: number,
+  bMid: readonly string[],
+  bStart: number,
+  bEnd: number,
+  sufCtx: readonly string[],
+  midOldLine: number,
+  midNewLine: number,
+  context: number,
+): DiffHunk[] {
+  const middle = aStart === aEnd || bStart === bEnd ? undefined : myersOpcodes(aMid, aStart, aEnd, bMid, bStart, bEnd);
+
+  let oldLine = midOldLine - preCtx.length;
+  let newLine = midNewLine - preCtx.length;
+  let current: DiffLine[] = [];
+  for (let i = 0; i < preCtx.length; i += 1) {
+    current.push({ type: "context", text: preCtx[i]!, oldLine: oldLine++, newLine: newLine++ });
+  }
+
+  if (!middle) {
+    for (let i = aStart; i < aEnd; i += 1) current.push({ type: "del", text: aMid[i]!, oldLine: oldLine++ });
+    for (let i = bStart; i < bEnd; i += 1) current.push({ type: "add", text: bMid[i]!, newLine: newLine++ });
+    for (let i = 0; i < sufCtx.length; i += 1) {
+      current.push({ type: "context", text: sufCtx[i]!, oldLine: oldLine++, newLine: newLine++ });
+    }
+    return [{ lines: current }];
+  }
+
+  const hunks: DiffHunk[] = [];
+  const { ops, start } = middle;
+  const opsEnd = ops.length;
+  const maxGap = 2 * context;
+  let ai = aStart;
+  let bi = bStart;
+  let idx = start;
+  while (idx < opsEnd) {
+    const op = ops[idx]!;
+    if (op === OP_DEL) {
+      current.push({ type: "del", text: aMid[ai++]!, oldLine: oldLine++ });
+      idx += 1;
+    } else if (op === OP_ADD) {
+      current.push({ type: "add", text: bMid[bi++]!, newLine: newLine++ });
+      idx += 1;
+    } else {
+      let runEnd = idx + 1;
+      while (runEnd < opsEnd && ops[runEnd] === OP_CONTEXT) runEnd += 1;
+      const runLen = runEnd - idx;
+      if (runLen <= maxGap) {
+        for (let r = 0; r < runLen; r += 1) {
+          current.push({ type: "context", text: aMid[ai++]!, oldLine: oldLine++, newLine: newLine++ });
+          bi += 1;
+        }
+      } else {
+        for (let r = 0; r < context; r += 1) {
+          current.push({ type: "context", text: aMid[ai++]!, oldLine: oldLine++, newLine: newLine++ });
+          bi += 1;
+        }
+        hunks.push({ lines: current });
+        const skip = runLen - maxGap;
+        ai += skip;
+        bi += skip;
+        oldLine += skip;
+        newLine += skip;
+        current = [];
+        for (let r = 0; r < context; r += 1) {
+          current.push({ type: "context", text: aMid[ai++]!, oldLine: oldLine++, newLine: newLine++ });
+          bi += 1;
+        }
+      }
+      idx = runEnd;
+    }
+  }
+
+  for (let i = 0; i < sufCtx.length; i += 1) {
+    current.push({ type: "context", text: sufCtx[i]!, oldLine: oldLine++, newLine: newLine++ });
+  }
+  hunks.push({ lines: current });
+  return hunks;
+}
+
+/// Computes unified hunks directly from raw old/new text without splitting unchanged prefix/suffix
+/// lines or materializing `Op[]` / `DiffLine[]` outside hunks. Bit-for-bit identical to
+/// `diffHunks(diffLines(oldText, newText), firstLine, context)`.
+export function diffTextToHunks(
+  oldText: string | undefined | null,
+  newText: string | undefined | null,
+  firstLine = 1,
+  context = CONTEXT_LINES,
+): DiffHunk[] {
+  const aRaw = oldText ?? "";
+  const bRaw = newText ?? "";
+  if (aRaw === bRaw) return [];
+  const ctx = Math.max(0, context);
+
+  if (!aRaw) {
+    const bLines = splitLines(bRaw);
+    if (bLines.length === 0) return [];
+    const lines: DiffLine[] = [];
+    for (let i = 0; i < bLines.length; i += 1) lines.push({ type: "add", text: bLines[i]!, newLine: firstLine + i });
+    return [{ lines }];
+  }
+  if (!bRaw) {
+    const aLines = splitLines(aRaw);
+    if (aLines.length === 0) return [];
+    const lines: DiffLine[] = [];
+    for (let i = 0; i < aLines.length; i += 1) lines.push({ type: "del", text: aLines[i]!, oldLine: firstLine + i });
+    return [{ lines }];
+  }
+
+  // CRLF / bare-CR inputs can equate `\r\n` with `\n`; trim at line level after `splitLines`.
+  if (aRaw.includes("\r") || bRaw.includes("\r")) {
+    const a = splitLines(aRaw);
+    const b = splitLines(bRaw);
+    let prefix = 0;
+    const minLen = a.length < b.length ? a.length : b.length;
+    while (prefix < minLen && a[prefix] === b[prefix]) prefix += 1;
+    let suffix = 0;
+    const maxSuffix = minLen - prefix;
+    while (suffix < maxSuffix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix += 1;
+    const aMidEnd = a.length - suffix;
+    const bMidEnd = b.length - suffix;
+    if (prefix === aMidEnd && prefix === bMidEnd) return [];
+    const preStart = Number.isFinite(ctx) ? Math.max(0, prefix - ctx) : 0;
+    const preCtx = preStart < prefix ? a.slice(preStart, prefix) : EMPTY_STRINGS;
+    const sufEnd = Number.isFinite(ctx) ? Math.min(a.length, aMidEnd + ctx) : a.length;
+    const sufCtx = aMidEnd < sufEnd ? a.slice(aMidEnd, sufEnd) : EMPTY_STRINGS;
+    return emitHunksFromTrimmed(
+      preCtx,
+      a,
+      prefix,
+      aMidEnd,
+      b,
+      prefix,
+      bMidEnd,
+      sufCtx,
+      firstLine + prefix,
+      firstLine + prefix,
+      ctx,
+    );
+  }
+
+  const trimmed = trimCommonLineSpans(aRaw, bRaw, false, true);
+  if (trimmed.identical) return [];
+  const preCtx =
+    trimmed.prefixEndChar >= 0 ? extractLastLines(trimmed.prefixSrc, trimmed.prefixEndChar, ctx) : EMPTY_STRINGS;
+  const sufCtx =
+    trimmed.suffixStartChar >= 0
+      ? extractFirstLines(aRaw, trimmed.suffixStartChar, trimmed.aEnd, ctx).lines
+      : EMPTY_STRINGS;
+  const aMidLines = trimmed.aHasMid ? aRaw.slice(trimmed.aMidStart, trimmed.aMidEnd).split("\n") : EMPTY_STRINGS;
+  const bMidLines = trimmed.bHasMid ? bRaw.slice(trimmed.bMidStart, trimmed.bMidEnd).split("\n") : EMPTY_STRINGS;
+
+  return emitHunksFromTrimmed(
+    preCtx,
+    aMidLines,
+    0,
+    aMidLines.length,
+    bMidLines,
+    0,
+    bMidLines.length,
+    sufCtx,
+    firstLine + trimmed.prefixLineCount,
+    firstLine + trimmed.prefixLineCount,
+    ctx,
+  );
 }
 
 /// The rows of the turn `rowId` belongs to: from its user message up to the next one. A steer goes
@@ -351,15 +646,9 @@ export function toolFiles(tools: readonly Tool[], { known = false }: { known?: b
     const file = list[i]!;
     file.displayPath = file.path.slice(base.length);
     for (let e = 0; e < file.edits.length; e += 1) {
-      const hunks = file.edits[e]!.hunks;
-      for (let h = 0; h < hunks.length; h += 1) {
-        const lines = hunks[h]!.lines;
-        for (let l = 0; l < lines.length; l += 1) {
-          const type = lines[l]!.type;
-          if (type === "add") file.additions += 1;
-          else if (type === "del") file.deletions += 1;
-        }
-      }
+      const counts = editLineCounts(file.edits[e]!);
+      file.additions += counts.additions;
+      file.deletions += counts.deletions;
     }
   }
   return list;
@@ -370,12 +659,32 @@ export function toolFiles(tools: readonly Tool[], { known = false }: { known?: b
 /// was diffed again each time, O(the turn's edits × their lines) per tool call. A change is never
 /// edited in place (a record that changes a call builds a new one), and nothing writes to an edit.
 const editsOf = new WeakMap<AcpmuxFileDiff, DiffEdit>();
+const countsOf = new WeakMap<DiffEdit, { additions: number; deletions: number }>();
+
+function editLineCounts(edit: DiffEdit): { additions: number; deletions: number } {
+  let cached = countsOf.get(edit);
+  if (cached) return cached;
+  let additions = 0;
+  let deletions = 0;
+  const hunks = edit.hunks;
+  for (let h = 0; h < hunks.length; h += 1) {
+    const lines = hunks[h]!.lines;
+    for (let l = 0; l < lines.length; l += 1) {
+      const type = lines[l]!.type;
+      if (type === "add") additions += 1;
+      else if (type === "del") deletions += 1;
+    }
+  }
+  cached = { additions, deletions };
+  countsOf.set(edit, cached);
+  return cached;
+}
 
 function fileEdit(toolId: string, change: AcpmuxFileDiff): DiffEdit {
   const kept = editsOf.get(change);
   if (kept?.toolId === toolId) return kept;
   const numbered = change.oldText == null || change.line !== undefined;
-  const edit = { toolId, hunks: diffHunks(diffLines(change.oldText, change.newText), change.line ?? 1), numbered };
+  const edit = { toolId, hunks: diffTextToHunks(change.oldText, change.newText, change.line ?? 1), numbered };
   editsOf.set(change, edit);
   return edit;
 }

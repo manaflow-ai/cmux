@@ -77,21 +77,24 @@ const KNOWN_KEYS: [&str; 4] =
 pub fn read(repo: &Repo, root: &Path) -> RepoSettings {
     let mut out = RepoSettings::default();
     let mut merged = database_settings(repo, &mut out.notes);
-    let has_toml = root.join(".conductor/settings.toml").is_file();
+    let conductor_dir = root.join(".conductor");
+    let has_conductor_dir = conductor_dir.is_dir();
+    let has_toml = has_conductor_dir && conductor_dir.join("settings.toml").is_file();
     for file in FILES {
         if file == "conductor.json" && has_toml {
             continue;
         }
-        let path = root.join(file);
-        if !path.is_file() {
+        if file.starts_with(".conductor/") && !has_conductor_dir {
             continue;
         }
-        match parse(&path) {
-            Ok(Value::Object(layer)) => {
+        let path = root.join(file);
+        match parse_if_file(&path) {
+            Ok(None) => {}
+            Ok(Some(Value::Object(layer))) => {
                 merge(&mut merged, layer);
                 out.files.push(file.to_string());
             }
-            Ok(_) => {
+            Ok(Some(_)) => {
                 out.notes.push(Note::new("malformed-settings", format!("{file} is not a table")));
             }
             Err(reason) => {
@@ -166,19 +169,31 @@ fn database_settings(repo: &Repo, notes: &mut Vec<Note>) -> Map<String, Value> {
     out
 }
 
-fn parse(path: &Path) -> Result<Value, String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut text = String::new();
+fn parse_if_file(path: &Path) -> Result<Option<Value>, String> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!("larger than {MAX_FILE_BYTES} bytes"));
+    }
+    let mut text = String::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
     file.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
     if text.len() as u64 > MAX_FILE_BYTES {
         return Err(format!("larger than {MAX_FILE_BYTES} bytes"));
     }
-    if path.extension().is_some_and(|ext| ext == "json") {
-        serde_json::from_str(&text).map_err(|e| e.to_string())
+    let parsed = if path.extension().is_some_and(|ext| ext == "json") {
+        serde_json::from_str(&text).map_err(|e| e.to_string())?
     } else {
         let table: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
-        serde_json::to_value(table).map_err(|e| e.to_string())
-    }
+        serde_json::to_value(table).map_err(|e| e.to_string())?
+    };
+    Ok(Some(parsed))
 }
 
 fn merge(base: &mut Map<String, Value>, layer: Map<String, Value>) {
@@ -211,27 +226,46 @@ fn run_scripts(value: Option<&Value>, notes: &mut Vec<Note>) -> Vec<RunScript> {
         notes.push(Note::new("malformed-settings", "scripts.run is neither a command nor a table"));
         return Vec::new();
     };
-    let mut entries: Vec<(&String, &Value)> = table.iter().collect();
-    entries.sort_by_key(|(id, _)| *id);
-    let mut out = Vec::new();
-    for (id, entry) in entries {
+    let mut out = Vec::with_capacity(table.len());
+    let mut push_entry = |id: &String, entry: &Value| {
         let script = entry.get("command").and_then(command).or_else(|| command(entry));
         let Some(script) = script else {
             notes.push(Note::new("malformed-settings", format!("scripts.run.{id} has no command")));
-            continue;
+            return;
         };
         if entry.get("hide").and_then(Value::as_bool) == Some(true) {
-            continue;
+            return;
         }
-        let places = match entry.get("available_in") {
-            Some(Value::String(place)) => vec![place.as_str()],
-            Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
+        let cloud_only = match entry.get("available_in") {
+            Some(Value::String(place)) => place == "cloud",
+            Some(Value::Array(items)) => {
+                let mut any = false;
+                let mut all_cloud = true;
+                for place in items.iter().filter_map(Value::as_str) {
+                    any = true;
+                    if place != "cloud" {
+                        all_cloud = false;
+                        break;
+                    }
+                }
+                any && all_cloud
+            }
+            _ => false,
         };
-        if !places.is_empty() && places.iter().all(|place| *place == "cloud") {
-            continue;
+        if !cloud_only {
+            out.push(RunScript { id: id.clone(), command: script });
         }
-        out.push(RunScript { id: id.clone(), command: script });
+    };
+    if table.keys().is_sorted() {
+        for (id, entry) in table {
+            push_entry(id, entry);
+        }
+    } else {
+        let mut entries: Vec<(&String, &Value)> = table.iter().collect();
+        entries.sort_unstable_by_key(|(id, _)| *id);
+        for (id, entry) in entries {
+            push_entry(id, entry);
+        }
     }
     out
 }
@@ -258,12 +292,17 @@ fn env_names(value: &Value, names: &mut Vec<String>) {
 fn conductor_variables(command: &str, out: &mut Vec<String>) {
     // Text after each `$` or `{` starts with the name it refers to.
     for rest in command.split(['$', '{']).skip(1) {
-        let name: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
-            .collect();
-        if name.strip_prefix("CONDUCTOR_").is_some_and(|tail| !tail.is_empty()) {
-            out.push(name);
+        let Some(after) = rest.strip_prefix("CONDUCTOR_") else {
+            continue;
+        };
+        let tail_len = after
+            .bytes()
+            .take_while(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+            .count();
+        if tail_len > 0
+            && let Some(name) = rest.get(..10 + tail_len)
+        {
+            out.push(name.to_owned());
         }
     }
 }
