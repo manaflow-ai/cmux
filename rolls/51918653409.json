@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51918653409",
+  "recorded_at": "2026-12-26T08:09:56Z",
+  "reason": "cmux-tui c099d868de52 changes the image's cmux-tui (pinned 86afc1cf39e9)",
+  "dry_run": false,
+  "cmux_tui": "c099d868de527569e4ef4beceb74a596d9978216",
+  "fixes": [
+    {
+      "sha": "07b6bb97ff199dcefa95ebf9dca7b392361b92e0",
+      "mergedAt": "2026-12-25T23:35:44-08:00",
+      "subject": "A command run on another machine ends with its own exit code (#89314)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T08:09:56Z",
+    "snapshot_id": "sh-a1e9710567bd4f62965cd3d9803bc717",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51918653409): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "50e42c7211c2b1063dfd8f3a2e3794a03a65133d",
+    "image": "cloud-native-auto-c099d868-51918653409-1",
+    "revision": "ci-51918653409-1",
+    "at": "2026-12-26T08:09:56Z"
+  },
+  "rolled_back": false
+}
