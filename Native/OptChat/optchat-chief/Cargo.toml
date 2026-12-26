@@ -34,6 +34,11 @@ path = "tests/it/main.rs"
 name = "acpmux_ended"
 path = "tests/acpmux_ended.rs"
 
+# calls raw libc::fork() without exec; keep standalone so child cannot inherit sibling test FDs
+[[test]]
+name = "acpmux_leftover_handoff"
+path = "tests/acpmux_leftover_handoff.rs"
+
 # crate-level inner attribute
 [[test]]
 name = "acpmux_peer_moved"

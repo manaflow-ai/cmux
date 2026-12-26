@@ -19,9 +19,6 @@ mod real_python;
 
 #[path = "../acpmux_daemon_switch.rs"]
 mod acpmux_daemon_switch;
-#[cfg(target_os = "linux")]
-#[path = "../acpmux_leftover_handoff.rs"]
-mod acpmux_leftover_handoff;
 #[path = "../acpmux_peer.rs"]
 mod acpmux_peer;
 #[path = "../acpmux_prompt_outcome.rs"]
