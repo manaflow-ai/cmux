@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "newTab.appFailed.hint" : {
+      "comment" : "Agent pane: New Tab notice, after the reason: how to see more and how to go back to cmux's own page. Keep the commands `cmux ext dev` and `cmux settings reset tabs.newTabApp` exactly as written.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "شغّل `cmux ext dev` في مجلده لمعرفة السبب؛ ويُبقي `cmux settings reset tabs.newTabApp` هذه الصفحة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pokrenite `cmux ext dev` u njegovom folderu da vidite zašto; `cmux settings reset tabs.newTabApp` zadržava ovu stranicu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kør `cmux ext dev` i dens mappe for at se hvorfor; `cmux settings reset tabs.newTabApp` beholder denne side."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Führe `cmux ext dev` in seinem Ordner aus, um den Grund zu sehen; `cmux settings reset tabs.newTabApp` behält diese Seite."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run `cmux ext dev` in its folder to see why; `cmux settings reset tabs.newTabApp` keeps this page."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ejecuta `cmux ext dev` en su carpeta para ver por qué; `cmux settings reset tabs.newTabApp` conserva esta página."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Lancez `cmux ext dev` dans son dossier pour voir pourquoi ; `cmux settings reset tabs.newTabApp` garde cette page."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Esegui `cmux ext dev` nella sua cartella per capire perché; `cmux settings reset tabs.newTabApp` mantiene questa pagina."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "フォルダで `cmux ext dev` を実行すると理由がわかります。`cmux settings reset tabs.newTabApp` でこのページのままにできます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ដំណើរការ `cmux ext dev` ក្នុងថតរបស់វា ដើម្បីមើលមូលហេតុ; `cmux settings reset tabs.newTabApp` រក្សាទំព័រនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "폴더에서 `cmux ext dev`를 실행하면 이유를 볼 수 있습니다. `cmux settings reset tabs.newTabApp`을 실행하면 이 페이지를 유지합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kjør `cmux ext dev` i mappen for å se hvorfor; `cmux settings reset tabs.newTabApp` beholder denne siden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Uruchom `cmux ext dev` w jego folderze, aby zobaczyć dlaczego; `cmux settings reset tabs.newTabApp` zachowuje tę stronę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Execute `cmux ext dev` na pasta dele para ver por quê; `cmux settings reset tabs.newTabApp` mantém esta página."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Запустите `cmux ext dev` в его папке, чтобы узнать причину; `cmux settings reset tabs.newTabApp` оставит эту страницу."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เรียก `cmux ext dev` ในโฟลเดอร์เพื่อดูสาเหตุ; `cmux settings reset tabs.newTabApp` จะคงหน้านี้ไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nedenini görmek için klasöründe `cmux ext dev` çalıştırın; `cmux settings reset tabs.newTabApp` bu sayfayı tutar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Запустіть `cmux ext dev` у його теці, щоб побачити причину; `cmux settings reset tabs.newTabApp` залишить цю сторінку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chạy `cmux ext dev` trong thư mục của nó để xem lý do; `cmux settings reset tabs.newTabApp` giữ trang này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在其文件夹中运行 `cmux ext dev` 查看原因；`cmux settings reset tabs.newTabApp` 会保留此页面。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在其資料夾中執行 `cmux ext dev` 查看原因；`cmux settings reset tabs.newTabApp` 會保留此頁面。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
