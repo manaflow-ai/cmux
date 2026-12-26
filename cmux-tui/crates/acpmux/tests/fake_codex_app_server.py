@@ -117,7 +117,7 @@ def _seen(m, params):
     if f and m in ("thread/start", "thread/resume", "turn/start", "thread/settings/update"):
         s = params.get("sandboxPolicy") or params.get("sandbox")
         with open(f, "a") as h:
-            h.write(json.dumps([m, params.get("approvalPolicy"), s.get("type") if isinstance(s, dict) else s]) + "\n")
+            h.write(json.dumps([m, params.get("approvalPolicy"), s.get("type") if isinstance(s, dict) else s, params.get("permissions"), (params.get("config") or {}).get("default_permissions"), params.get("ephemeral"), sorted(k for k in params if k not in ("input",))]) + "\n")
 
 def keep_policy(params):
     thread = params.get("threadId")
