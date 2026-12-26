@@ -1,7 +1,7 @@
 //! `exec {argv, cwd, timeout_ms}`: sandbox profile only (policy.rs refuses it
 //! on a mac hand). The request names the argv and folder; it never sets the
 //! environment, PATH or which binary a name means: the program runs with the
-//! hand's own environment.
+//! hand's own environment, less cmux's own variables (`cmux_process::agent_env`).
 
 use super::HandError;
 use serde_json::{Value, json};
@@ -33,11 +33,8 @@ async fn drain<R: tokio::io::AsyncRead + Unpin>(mut r: R) -> (String, bool) {
     (String::from_utf8_lossy(&buf).into_owned(), cut)
 }
 
-pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result<Value, HandError> {
-    let (program, args) =
-        argv.split_first().ok_or_else(|| HandError::new("exec.bad_argv", "argv is empty"))?;
-    let timeout =
-        Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(MAX_TIMEOUT_MS));
+/// The request's program, not started yet.
+fn command(program: &str, args: &[String], cwd: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
@@ -45,8 +42,20 @@ pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    for name in crate::config::NOT_FOR_AGENTS {
+        cmd.env_remove(name);
+    }
     #[cfg(unix)]
     cmd.process_group(0);
+    cmd
+}
+
+pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result<Value, HandError> {
+    let (program, args) =
+        argv.split_first().ok_or_else(|| HandError::new("exec.bad_argv", "argv is empty"))?;
+    let timeout =
+        Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(MAX_TIMEOUT_MS));
+    let mut cmd = command(program, args, cwd);
     let started = std::time::Instant::now();
     let mut child =
         cmd.spawn().map_err(|e| HandError::new("exec.spawn", format!("{program}: {e}")))?;
@@ -84,4 +93,17 @@ pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result
         "truncated": out_cut || err_cut,
         "ms": started.elapsed().as_millis() as u64,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_program_is_started_without_cmuxs_own_variables() {
+        let cmd = super::command("env", &[], std::path::Path::new("/"));
+        let changed: Vec<_> = cmd.as_std().get_envs().collect();
+        assert_eq!(changed.len(), crate::config::NOT_FOR_AGENTS.len(), "only those");
+        for name in crate::config::NOT_FOR_AGENTS {
+            assert!(changed.contains(&(std::ffi::OsStr::new(name), None)), "{name}");
+        }
+    }
 }

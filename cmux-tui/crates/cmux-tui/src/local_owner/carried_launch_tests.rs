@@ -125,3 +125,12 @@ fn a_bad_color_is_left_out() {
     );
     assert_eq!(launch.flags(), ["--owner-host-bg", "#000000"]);
 }
+
+/// A restart hands the next owner a fixed list of keys, none of them one an agent is started
+/// without.
+#[test]
+fn a_restart_carries_none_of_the_variables_an_agent_is_started_without() {
+    for key in CARRIED_ENV {
+        assert!(!cmux_process::agent_env::NOT_FOR_AGENTS.contains(&key), "{key}");
+    }
+}

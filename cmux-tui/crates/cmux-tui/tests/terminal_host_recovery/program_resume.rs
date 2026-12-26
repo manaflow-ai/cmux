@@ -1308,3 +1308,25 @@ fn a_cursor_session_is_in_the_ledger_and_resumes_with_cursor_agent_resume() {
 
 #[path = "program_resume_model.rs"]
 mod model;
+
+/// A shell the daemon starts anew has that daemon's environment: nothing of the environment an
+/// earlier daemon had comes back with the terminal.
+#[test]
+fn a_restored_shell_has_the_environment_of_the_daemon_that_restores_it() {
+    const NAMES: [&str; 2] = ["CMUX_TOKEN", "FROM_THE_FIRST_DAEMON"];
+    let mut harness = resume_harness("restored-env", None, None);
+    harness.extra_env.extend(NAMES.map(|name| (name.to_string(), "first".to_string())));
+    harness.restart();
+    let pane = new_pane(&harness, "restored-env");
+    let ask = "${CMUX_TOKEN:-none}-${FROM_THE_FIRST_DAEMON:-none}";
+    assert_eq!(shell_value(&harness, pane.surface, "before", ask), "first-first");
+
+    harness.extra_env.retain(|(name, _)| !NAMES.contains(&name.as_str()));
+    harness.restart();
+    // The shell itself goes on across the restart, with its own environment; a lost one is new.
+    kill_pane_shell_and_host(&harness, &pane.terminal_id);
+    wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
+    let surface = new_surface_of(&harness, &pane.terminal_id);
+    wait_for_screen(&harness.socket, surface, "");
+    assert_eq!(shell_value(&harness, surface, "after", ask), "none-none");
+}

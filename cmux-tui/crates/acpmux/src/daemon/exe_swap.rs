@@ -639,6 +639,10 @@ impl Swap for ExeSwap {
         for k in crate::config::inherited_caller_scoped_keys() {
             successor.env_remove(k);
         }
+        // The variables a daemon is started without (`cmux_process::agent_env`).
+        for name in crate::config::not_for_daemon() {
+            successor.env_remove(name);
+        }
         // It follows the owner this daemon follows now (a relaunched app adopted after an update,
         // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
         // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
