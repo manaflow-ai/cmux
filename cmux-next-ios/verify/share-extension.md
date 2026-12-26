@@ -41,25 +41,32 @@ Must work with multi-select."
   `group.$(CMUX_MOBILE_APP_BUNDLE_ID)`. Simulator builds are not signed with groups, so they work.
   A device build gets the group only when its profile grants it (`scripts/sign_device_app.py`
   `with_share_group`); without it the sheet says "Sharing isn't available in this build".
-- Distribution (TestFlight, TestFlightStaging, AppStore, Beta): `CMUX_MOBILE_SHARE_EXTENSION = NO`,
+- cmux (com.cmux.app, the `AppStore` configuration: its TestFlight and App Store builds) ships it. The
+  archive is unsigned; `testflight-build.sh --from-archive` signs the app and the extension with
+  `group.com.cmux.app` and refuses a profile without it.
+- cmux INTERNAL and cmux β (`TestFlight`, `TestFlightStaging`, `Beta`): `CMUX_MOBILE_SHARE_EXTENSION = NO`,
   so the extension is built unsigned and never embedded (`project.yml`, the app target's
-  `EXCLUDED_SOURCE_FILE_NAMES`). `testflight-build.sh` checks exactly the two notification
-  extensions, so these builds are unchanged. Deleting the embedded appex in a build script instead
-  breaks `xcodebuild archive`; `tests/test_ios_embedded_extensions.py` refuses it.
+  `EXCLUDED_SOURCE_FILE_NAMES`). Deleting the embedded appex in a build script instead
+  breaks `xcodebuild archive`; `tests/test_ios_embedded_extensions.py` refuses it, and checks that each
+  configuration embeds exactly the extensions `testflight-build.sh` signs.
 
-### To ship it in cmux (com.cmux.app) and cmux INTERNAL
+### Apple setup (com.cmux.app), and the same for INTERNAL or β
 
-These steps need a person signed in to the Apple Developer account with 2FA:
+App Store Connect's API key cannot make or assign an App Group; a person signed in with 2FA does it once
+(`asc web auth login`, then these, or the Developer portal). Assigning a group invalidates the app's profiles:
 
-1. Register the App Groups `group.com.cmux.app`, `group.dev.cmux.app.internal` (INTERNAL) and
-   `group.com.cmux.app.beta`, and the App IDs `<app>.share` for each, with the App Groups capability
-   on both the app and its `.share` extension.
-2. Create the profiles named in `project.yml` `CMUX_MOBILE_SHARE_EXTENSION_PROFILE`
-   ("cmux App Store CI Share", "cmux Internal Distribution Share", "cmux Beta CI Share"), and
-   regenerate the app's profiles so they carry the group.
-3. Set `CMUX_MOBILE_SHARE_EXTENSION: "YES"` for those configurations, and add a check for
-   `CmuxMobileShareExtension.appex` and its entitlements to `testflight-build.sh` beside the two
-   notification extension checks.
+```bash
+asc web app-groups create --name "cmux" --identifier group.com.cmux.app --confirm
+asc bundle-ids create --identifier com.cmux.app.share --name "cmux Share" --platform IOS
+asc web app-groups assign --group <group resource id> --bundle-id <com.cmux.app resource id> --confirm
+asc web app-groups assign --group <group resource id> --bundle-id <com.cmux.app.share resource id> --confirm
+```
+
+The next build's signer then makes the profiles ("cmux App Store CI" again, and "cmux App Store CI Share"):
+`asc_ensure_signing.py --share-profile`. For INTERNAL or β, also set `CMUX_MOBILE_SHARE_EXTENSION: "YES"` in
+its configuration and give its workflow the share profile, as `ios-cmux-testflight.yml` does.
+The signer is `rc/cnx-ios-builder`'s copy of the workflow and scripts: a change to them reaches a build
+only once that branch has it.
 
 ## Verify
 
