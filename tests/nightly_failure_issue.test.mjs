@@ -421,3 +421,53 @@ test('a real error still throws', async () => {
   gh.rest.issues.listForRepo = async () => { throw httpError(500); };
   await assert.rejects(close({ github: gh, owner, repo, channel: 'nightly', appName: 'a', ref: 'main', sha: sha('a'), runUrl: 'u' }));
 });
+
+// Counts what one publication's close asks GitHub to compare.
+function countCompares(github) {
+  const asked = [];
+  const real = github.rest.repos.compareCommitsWithBasehead;
+  github.rest.repos.compareCommitsWithBasehead = async (args) => { asked.push(args.basehead); return real(args); };
+  return asked;
+}
+
+test('a long incident closes with one compare per failure, not one per failure and publication', async () => {
+  // main: 0 <- 1 <- ... <- 120; every third commit failed, every third published without covering the newest failure.
+  const id = (n) => n.toString(16).padStart(40, '0');
+  const parents = { [id(0)]: [] };
+  for (let n = 1; n <= 120; n += 1) parents[id(n)] = [id(n - 1)];
+  const { github, issues } = fakeGitHub({ parents, branches: { main: id(120) } });
+  await fail(github, id(100));
+  const issue = issues[0];
+  const failed = [];
+  for (let n = 1; n < 100; n += 3) {
+    issue.comments.push(failureMarker(id(n), 'main'), `<!-- cmux-nightly-resolved: sha=${id(n + 1)} ref=main -->`);
+    failed.push(n);
+  }
+  const asked = countCompares(github);
+  assert.deepEqual(await publish(github, id(110)), [issue.number]);
+  assert.equal(issue.state, 'closed');
+  assert.ok(asked.length <= failed.length + 1, `${asked.length} compares for ${failed.length + 1} failures`);
+});
+
+test('an uncovered failure costs one compare per publication at most, and stays open', async () => {
+  const id = (n) => n.toString(16).padStart(40, '0');
+  const parents = { [id(0)]: [] };
+  for (let n = 1; n <= 120; n += 1) parents[id(n)] = [id(n - 1)];
+  const { github, issues } = fakeGitHub({ parents, branches: { main: id(120) } });
+  for (let n = 101; n <= 110; n += 1) await fail(github, id(n));
+  for (let n = 1; n <= 60; n += 1) issues[0].comments.push(`<!-- cmux-nightly-resolved: sha=${id(n)} ref=main -->`);
+  const asked = countCompares(github);
+  assert.deepEqual(await publish(github, id(100)), []);
+  assert.equal(issues[0].state, 'open');
+  // 10 failures against the publication and against main's tip, and each older publication once: not 10 x 61.
+  assert.ok(asked.length <= 10 + 10 + 60, `${asked.length} compares`);
+});
+
+test('a publication on a line the newest one does not include still covers its failure', async () => {
+  // The newest publication is 'c'; 'e' was published from a side of main that a force-push dropped and restored.
+  const parents = { ...MAIN, [sha('e')]: [sha('f')], [sha('f')]: [sha('a')] };
+  const { github, issues } = fakeGitHub({ parents, branches: { main: sha('e') } });
+  await fail(github, sha('f'));
+  issues[0].comments.push(`<!-- cmux-nightly-resolved: sha=${sha('e')} ref=main -->`);
+  assert.deepEqual(await publish(github, sha('c')), [issues[0].number]);
+});

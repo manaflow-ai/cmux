@@ -193,18 +193,67 @@ async function oldestIncident(github, owner, repo, label) {
   return data.filter((issue) => !issue.pull_request).sort((a, b) => a.number - b.number)[0] || null;
 }
 
-async function isCovered(github, owner, repo, failure, resolutions) {
-  for (const published of resolutions) {
-    if (await covers({ github, owner, repo, published, failure })) return true;
+// Compares asked once. `covers` asks for one pair of commits per failure and
+// publication; two commits never change their relation, so an answer is kept.
+// A branch moves, so its answer is kept only for one `uncovered` pass.
+const COMMIT = /^[0-9a-f]{40}$/i;
+function rememberCompares(github) {
+  const pairs = new Map();
+  let branches = new Map();
+  const ask = (args) => {
+    const known = args.basehead.split('...').every((side) => COMMIT.test(side)) ? pairs : branches;
+    if (!known.has(args.basehead)) known.set(args.basehead, github.rest.repos.compareCommitsWithBasehead(args));
+    return known.get(args.basehead);
+  };
+  return {
+    newPass() { branches = new Map(); },
+    github: { rest: { repos: {
+      compareCommitsWithBasehead: ask,
+      getCommit: (args) => github.rest.repos.getCommit(args),
+    } } },
+  };
+}
+
+// The publications worth asking about, newest first: one that a newer
+// publication of the same branch includes covers nothing the newer one does
+// not. An incident that stayed open for a month held 95 failures and 97
+// publications, and asking for every pair (up to 9,215 calls) spent the
+// repository's hourly API quota before it could close.
+async function distinctPublications(github, owner, repo, resolutions) {
+  const kept = [];
+  for (const published of [...resolutions].reverse()) {
+    let included = false;
+    for (const newer of kept) {
+      if (newer.ref !== published.ref) continue;
+      const status = newer.sha.toLowerCase() === published.sha.toLowerCase()
+        ? 'identical' : await compareStatus(github, owner, repo, published.sha, newer.sha);
+      if (status === 'ahead' || status === 'identical') { included = true; break; }
+    }
+    if (!included) kept.push(published);
   }
-  return false;
+  return kept;
 }
 
 // The counting failures that neither a later resolution nor `extra` covers.
-async function uncovered({ github, owner, repo, entries, extra = [] }) {
-  const left = [];
-  for (const entry of entries) {
-    if (!(await isCovered(github, owner, repo, entry.failure, [...entry.later, ...extra]))) left.push(entry.failure);
+// Every entry holds the issue's own resolutions (`activeFailures`), so what is
+// asked grows with the failures plus the publications, not their product.
+async function uncovered({ github, owner, repo, entries, extra = [], compares = rememberCompares(github) }) {
+  compares.newPass();
+  const asked = { github: compares.github, owner, repo };
+  let left = entries.map((entry) => entry.failure);
+  const keepUncovered = async (published) => {
+    const still = [];
+    for (const failure of left) if (!(await covers({ ...asked, published, failure }))) still.push(failure);
+    left = still;
+  };
+  const resolutions = [...(entries[0]?.later ?? []), ...extra];
+  const newest = resolutions.at(-1);
+  if (!newest) return left;
+  await keepUncovered(newest); // most failures: no other publication is asked about
+  if (left.length === 0) return left;
+  for (const published of (await distinctPublications(asked.github, owner, repo, resolutions)).slice(1)) {
+    if (left.length === 0) break;
+    await keepUncovered(published);
   }
   return left;
 }
