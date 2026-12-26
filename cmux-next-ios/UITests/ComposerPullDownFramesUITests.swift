@@ -286,6 +286,8 @@ final class ComposerPullDownFramesUITests: XCTestCase {
         var restEdge: CGFloat
         var tolerance: CGFloat
         var contentRides: Bool
+        /// How far the messages may be from the bar's edge in one frame, against the frame before.
+        var contentTolerance = 0.5
     }
 
     /// One display frame of the trace.
@@ -406,7 +408,7 @@ final class ComposerPullDownFramesUITests: XCTestCase {
                     largestStep = step
                     largestStepAt = String(format: "t=%.3f edge=%.1f->%.1f", frame.t, last.edge, frame.edge)
                 }
-                if geometry.contentRides, moved, !frame.tracking, let ca = frame.ca, let was = last.ca, abs(ca - was) > 0.5 {
+                if geometry.contentRides, moved, !frame.tracking, let ca = frame.ca, let was = last.ca, abs(ca - was) > geometry.contentTolerance {
                     contentBreaks += 1
                     worstContent = max(worstContent, CGFloat(abs(ca - was)))
                 }
@@ -459,7 +461,11 @@ final class ComposerPullDownFramesUITests: XCTestCase {
                     let skippedBefore = index > 1 && frames[index - 1].t - frames[index - 2].t > period * 1.5
                     let before = index > 1 ? (skippedBefore ? abs(edges[index - 1] - edges[index - 2]) : rate(index - 1)) : 0
                     let after = index + 1 < edges.count ? rate(index + 1) : 0
-                    if step > 10, step > 2 * max(before, after) {
+                    // A frame shown late, then one on time: the late one was drawn for an earlier moment, so its
+                    // step is short and the next one long. The two are the bar's speed over the time of both.
+                    let paced = skippedBefore ? abs(edges[index] - edges[index - 2])
+                        / max(1, ((frames[index].t - frames[index - 2].t) / period).rounded()) : step
+                    if step > 10, paced > 10, step > 2 * max(before, after) {
                         jumps += 1
                         jumped.append(String(format: "t=%.3f %.1f->%.1f", frames[index].t, edges[index - 1], edges[index]))
                     }

@@ -55,7 +55,8 @@ public final class MobileKeyboardFrameTracker {
     private var subscribers: [(owner: () -> AnyObject?, handler: @MainActor (CGRect, Change) -> Void)] = []
 
     private nonisolated(unsafe) var tokens: [NSObjectProtocol] = []
-    private nonisolated let notificationCenter: NotificationCenter
+    /// Where this tracker hears the keyboard; a dock on it posts its dismissals there too.
+    nonisolated let notificationCenter: NotificationCenter
 
     /// Creates a tracker subscribed to the keyboard frame notifications.
     /// - Parameters:
