@@ -93,14 +93,6 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     /// The loose workspaces another machine's list holds (`cmux ssh` puts its workspace right below the current one, as
     /// Cmd-N does), by the session they run on: each one's item and the session whose list holds it.
     public private(set) var guests: [String: [Guest]] = [:]
-    public struct Guest: Hashable, Sendable {
-        public var workspaceID: String
-        public var item: String
-        public var list: String
-        /// The item right before it in that list (nil: it is first): a move there changes no row of either machine, so
-        /// the drawn list compares this to know it is behind (`SidebarModel.arrangementIsCurrent`).
-        public var after: String?
-    }
     /// The item that places each workspace (any section).
     public var items: [SidebarDocWorkspaceRef: String] { didSet { placedBySession = Self.placedBySession(items) } }
     /// The workspace ids `items` places, by session id: made with the projection (off the main thread where the
@@ -126,25 +118,6 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     public var groupSorts: [String: SidebarGroupSort] = [:]
     /// The group members pinned inside their group: a sorted group keeps them first.
     public var pinnedInGroup: Set<String> = []
-
-    static func guests(_ machines: [String: [Node]]) -> [String: [Guest]] {
-        var guests: [String: [Guest]] = [:]
-        for (list, nodes) in machines.sorted(by: { $0.key < $1.key }) {
-            var after: String?
-            for node in nodes {
-                switch node {
-                case .workspace(let ref, let item):
-                    if ref.sessionID != list {
-                        guests[ref.sessionID, default: []].append(Guest(workspaceID: ref.workspaceID, item: item, list: list, after: after))
-                    }
-                    after = item
-                case .group(let group): after = group.id
-                case .link(let listed): after = listed.id
-                }
-            }
-        }
-        return guests
-    }
 
     static func placedBySession(_ items: [SidebarDocWorkspaceRef: String]) -> [String: Set<String>] {
         var placed: [String: Set<String>] = [:]

@@ -1,5 +1,33 @@
 /// Loose workspaces that another machine's list holds (`cmux ssh` puts its workspace where Cmd-N would).
 extension SidebarDocProjection {
+    public struct Guest: Hashable, Sendable {
+        public var workspaceID: String
+        public var item: String
+        public var list: String
+        /// The item right before it in that list (nil: it is first): a move there changes no row of either machine, so
+        /// the drawn list compares this to know it is behind (`SidebarModel.arrangementIsCurrent`).
+        public var after: String?
+    }
+
+    static func guests(_ machines: [String: [Node]]) -> [String: [Guest]] {
+        var guests: [String: [Guest]] = [:]
+        for (list, nodes) in machines.sorted(by: { $0.key < $1.key }) {
+            var after: String?
+            for node in nodes {
+                switch node {
+                case .workspace(let ref, let item):
+                    if ref.sessionID != list {
+                        guests[ref.sessionID, default: []].append(Guest(workspaceID: ref.workspaceID, item: item, list: list, after: after))
+                    }
+                    after = item
+                case .group(let group): after = group.id
+                case .link(let listed): after = listed.id
+                }
+            }
+        }
+        return guests
+    }
+
     /// `sections` with each loose workspace row in the machine section whose list holds it (``guests``), last there
     /// (`machineNodes` orders it); one no other list holds any more goes back to its own machine's section. A row the
     /// document does not place (a "Connecting to…" row) stays where it was put.
