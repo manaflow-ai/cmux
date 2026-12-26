@@ -51,6 +51,12 @@ extension DeepLink {
     /// (`_acpmux/resolve`, `opaque_agent_id.rs`) by hashing the chats this Mac and its peers list
     /// under this Mac's key, so it opens only a chat the reader can already reach. Nil for any other
     /// URL, for one that also names a harness or session, and for an `id` written twice.
+    /// The artifact id an artifact link names (`cmux://artifact/<id>` in `cmux`, `linkScheme` or any
+    /// build's scheme, or `https://cmux.com/deeplink/artifact?id=<id>`); Rust `deep_link::artifact_link`.
+    public static func artifactID(_ url: URL, linkScheme: String) -> String? {
+        RustDeepLink.text(["op": "artifactLink", "url": url.absoluteString, "scheme": linkScheme])
+    }
+
     public static func agentReference(_ url: URL, linkScheme: String) -> String? {
         RustDeepLink.text(["op": "agentReference", "url": url.absoluteString, "scheme": linkScheme])
     }
