@@ -28,6 +28,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(debug_assertions)]
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 /// The `_acpmux/shutdown` key that names the side socket.
@@ -583,6 +585,13 @@ const MAX_ACCEPTS: usize = 8192;
 /// A staged listener's bound name alone identifies only its folder. Verify that a
 /// connection to this specific path arrives at the handed descriptor. Bind the client
 /// in the new private staging directory so it can be recognized without writing a byte.
+///
+/// Every end of it is an answer, because this start is the only one that accepts here: the
+/// daemon before it stopped accepting before it gave up the lock, and a keeper only holds. So a
+/// connect refused (or `WouldBlock`) twice with nothing to accept in between met another socket,
+/// a dead one or a full one: a full queue of ours would have yielded a client. And a connect
+/// whose answer does not come in time is in our queue or is not ours: the kernel queues a unix
+/// connection within `connect` itself, and only the runtime's word of it can be late.
 async fn verify_path(
     listener: &UnixListener,
     socket: &Path,
@@ -591,11 +600,13 @@ async fn verify_path(
     let mut early = Vec::new();
     let deadline = tokio::time::Instant::now() + SIDE_WITHIN;
     let mut connected = None;
+    // Kept open until our queue was read: closed, the kernel may abort it before we accept it.
+    let mut unanswered = None;
     let mut busy = None;
     for _ in 0..MAX_ACCEPTS {
         match listener.accept() {
             Ok((stream, address))
-                if connected.is_some()
+                if (connected.is_some() || unanswered.is_some())
                     && address.as_pathname() == Some(probe)
                     && peer_pid(&stream) == Some(std::process::id()) =>
             {
@@ -607,13 +618,22 @@ async fn verify_path(
             }
             // Drain the queue before connecting. A racing dialer can fill it again.
             // Retry a busy probe only if this listener has since yielded another client.
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && connected.is_none() => {
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    && connected.is_none()
+                    && unanswered.is_none() =>
+            {
                 if let Some(e) = busy {
                     return Err(e);
                 }
                 let client = tokio::net::UnixSocket::new_stream()?;
                 client.bind(probe)?;
-                match tokio::time::timeout_at(deadline, client.connect(socket)).await? {
+                let mut connecting = Box::pin(answer_late(client.connect(socket)));
+                let Ok(answer) = tokio::time::timeout_at(deadline, &mut connecting).await else {
+                    unanswered = Some(connecting);
+                    continue;
+                };
+                match answer {
                     Ok(stream) => connected = Some(stream),
                     Err(e)
                         if matches!(
@@ -628,18 +648,40 @@ async fn verify_path(
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
-                ) =>
-            {
-                continue;
-            }
+            // A client that gave up in the queue: it made room there as an accepted one does.
+            Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => busy = None,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e.into()),
         }
     }
     anyhow::bail!("{} is no longer the handed listener", socket.display())
+}
+
+/// The probe's connect. Debug builds only: `ACPMUX_TEST_HANDOVER_PROBE_LATE` makes the call and
+/// then hears no more of it, as in a runtime that is late with the word (the take-over test in
+/// `tests/durable_agents/handoff_gap.rs`). A refusal comes with the call itself, late or not.
+async fn answer_late(
+    connect: impl Future<Output = io::Result<tokio::net::UnixStream>>,
+) -> io::Result<tokio::net::UnixStream> {
+    #[cfg(debug_assertions)]
+    if late_for_test() {
+        let mut connect = std::pin::pin!(connect);
+        let called = std::future::poll_fn(|cx| Poll::Ready(connect.as_mut().poll(cx))).await;
+        if let Poll::Ready(Err(e)) = called {
+            return Err(e);
+        }
+        return std::future::pending().await;
+    }
+    connect.await
+}
+
+#[cfg(debug_assertions)]
+fn late_for_test() -> bool {
+    #[cfg(test)]
+    if tests::LATE.get() {
+        return true;
+    }
+    std::env::var_os("ACPMUX_TEST_HANDOVER_PROBE_LATE").is_some()
 }
 
 /// A same-process exec already has the right kernel peer PID. Across processes the old
