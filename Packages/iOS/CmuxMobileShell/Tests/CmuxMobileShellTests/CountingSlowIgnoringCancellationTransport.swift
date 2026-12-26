@@ -34,6 +34,10 @@ actor CountingSlowIgnoringCancellationTransport: CmxByteTransport {
     /// The session dials from a detached task, so an attempt that already
     /// timed out may not have reached `connect()` yet. Wait for it instead of
     /// reading the count early.
+    ///
+    /// Only for a test whose attempt is certain to dial: an attempt cancelled
+    /// before its dial task exists never calls `connect()` and this never
+    /// returns.
     func waitForConnects(atLeast count: Int) async {
         if connects >= count { return }
         await withCheckedContinuation { continuation in
