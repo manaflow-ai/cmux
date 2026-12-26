@@ -1863,8 +1863,8 @@ async fn only_a_same_person_mesh_start_gets_the_full_access_host_profile() {
     hub.shutdown_all().await;
 }
 
-/// `maxPolicy` caps a relayed start. Even an approve-all daemon grant stays remote unless
-/// the hub-stamped user also matches a sameUser grant (cmux#50026).
+/// Opt out of the VM boundary, which itself makes the start remote. At the same approve-all
+/// cap a daemon grant stays remote and only a matching sameUser grant starts locally (cmux#50026).
 #[tokio::test]
 async fn a_relayed_start_runs_under_the_senders_max_policy() {
     use acpmux::config::PermissionPolicy::{ApproveAll, ApproveEdits};
@@ -1895,7 +1895,8 @@ async fn a_relayed_start_runs_under_the_senders_max_policy() {
         let mut request = message(id, "", Kind::Control);
         request.from.user = Some("person-1".into());
         request.body = json!({"version": 1, "params": {"cwd": cwd, "mcpServers": [],
-            "_meta": {"acpmux": {"harness": "fake", "name": id, "policy": "approve-all"}}}})
+            "_meta": {"acpmux": {"harness": "fake", "name": id, "policy": "approve-all",
+                "vmBoundary": false}}}})
         .to_string();
         let ack = hook.control(&hub, &request).await.unwrap();
         assert_eq!(ack.state, AckState::Delivered, "{id}: {ack:?}");
