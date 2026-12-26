@@ -1,0 +1,17 @@
+name: daemon memory quick look (measurement, not for merge)
+on:
+  push:
+    branches: ["lane/daemon-memory-quick-look"]
+permissions:
+  contents: read
+concurrency:
+  group: daemon-memory-quick
+  cancel-in-progress: true
+jobs:
+  look:
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - run: bash scripts/measure/dm_run.sh
