@@ -46,7 +46,7 @@ object{workspace_revision?:uint64,pane_revision?:uint64,groups?:array<WorkspaceG
 `Workspace`:
 
 ```text
-object{id:Id,key?:string,name:string,group?:string|null,color?:string|null,icon?:string|null,title?:string|null,pinned?:boolean,marked_unread?:boolean,active:boolean,screens:array<Screen>}
+object{id:Id,key?:string,name:string,group?:string|null,color?:string|null,icon?:string|null,title?:string|null,pinned?:boolean,marked_unread?:boolean,run_state?:string,active:boolean,screens:array<Screen>}
 ```
 
 Servers advertising `notification-ack-v1` add `unread_count`, the number of
@@ -63,6 +63,14 @@ is pinned to the top of the sidebar.
 Servers advertising `workspace-keep-awake-v1` add `keep_awake`, true while a
 Mac keeps the workspace awake (Keep Workspace Awake). The daemon's freeing
 timer never parks a kept-awake or pinned workspace's shells.
+
+A server that can put a whole workspace to sleep may add `run_state`: `running`,
+`asleep` (its programs are stopped; attaching to one of its terminals wakes it),
+`waking`, or `failed` (it could not start). The field is optional and needs no
+capability. A client treats a missing or unknown value as "not known" and shows
+nothing for it; listing workspaces never wakes one. `cmux-tui` stops no
+workspace as a whole, so it never sends the field. It is not the task lane a
+person sets (`workspace-status-v1`).
 
 Servers advertising `notification-mark-unread-v1` add `marked_unread`, true
 while the workspace is marked unread by hand. It is independent of

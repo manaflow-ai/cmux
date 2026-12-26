@@ -2422,7 +2422,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "6df6e83db08d798302722a65b4b2d144849cea36e87057c271cec0f90abe4394",
+      "sha256": "6f1379a7184f30646eb542677e0cf5efa2f6c94c7af900212390c17f5c1ed2b1",
       "size": 8835
     },
     {
@@ -3962,8 +3962,8 @@
     },
     {
       "path": "Workspace.java",
-      "sha256": "238ffc063bc8271fd028a3369d7490ce51982651a2a0462e5c7ad5c41d2626fc",
-      "size": 16561
+      "sha256": "2dcf58e8b172a2d78a416bf48526503bb44bd2281863439d83a6c83ad3b3ea4b",
+      "size": 17331
     },
     {
       "path": "WorkspaceAddedEvent.java",
@@ -4021,6 +4021,11 @@
       "size": 6820
     },
     {
+      "path": "WorkspaceRunState.java",
+      "sha256": "5cd285c89b081468373e702b6e51e027cd582e78d6b97c74749065dea5a4bd40",
+      "size": 955
+    },
+    {
       "path": "WsListenRequest.java",
       "sha256": "3c7108f327a1d3b9cce17cfa5753a67febe372b57d22d918d45a5a7e15752f46",
       "size": 2918
@@ -4042,7 +4047,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8",
+  "ir_sha256": "f3ed9aca09c5029313a25528e2c6a0f720c7827567b7ed394075cc0da6715428",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

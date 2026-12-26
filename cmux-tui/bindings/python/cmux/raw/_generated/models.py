@@ -2750,6 +2750,7 @@ class Workspace:
     pinned: Union[bool, MissingType] = field(default=MISSING)
     recovered: Union[bool, MissingType] = field(default=MISSING)
     resource_id: Union[str, None, MissingType] = field(default=MISSING)
+    run_state: Union[Literal['running', 'asleep', 'waking', 'failed'], MissingType] = field(default=MISSING)
     screen_groups: Union[List[ScreenGroupRun], MissingType] = field(default=MISSING)
     short_id: Union[str, MissingType] = field(default=MISSING)
     title: Union[str, None, MissingType] = field(default=MISSING)

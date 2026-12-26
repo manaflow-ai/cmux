@@ -2164,6 +2164,8 @@ export type Workspace = {
   "recovered"?: boolean;
   /** The workspace's public id. */
   "resource_id"?: (string) | null;
+  /** Whether the workspace runs, on servers that can put a workspace to sleep. Absent means unknown. */
+  "run_state"?: "running" | "asleep" | "waking" | "failed";
   /** The workspace's screen group runs. */
   "screen_groups"?: Array<ScreenGroupRun>;
   "screens": Array<Screen>;

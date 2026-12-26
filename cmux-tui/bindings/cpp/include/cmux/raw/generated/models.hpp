@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+inline constexpr std::string_view kProtocolIrSha256 = "f3ed9aca09c5029313a25528e2c6a0f720c7827567b7ed394075cc0da6715428";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -795,6 +795,7 @@ struct TerminalExitOutcomeExit;
 struct TerminalExitOutcomeSignal;
 struct TerminalExitOutcomeUnknown;
 enum class WorkspaceKind;
+enum class WorkspaceRunState;
 struct WorkspaceFirstTabBrowser;
 enum class AttachSurfaceRequestMode;
 enum class BrowserKeyRequestKind;
@@ -6837,6 +6838,13 @@ enum class WorkspaceKind {
     app,
 };
 
+enum class WorkspaceRunState {
+    running,
+    asleep,
+    waking,
+    failed,
+};
+
 struct Workspace {
     bool active{};
     Field<std::string> app{};
@@ -6856,6 +6864,7 @@ struct Workspace {
     std::optional<bool> pinned{};
     std::optional<bool> recovered{};
     Field<std::string> resource_id{};
+    std::optional<WorkspaceRunState> run_state{};
     std::optional<std::vector<ScreenGroupRun>> screen_groups{};
     std::vector<Screen> screens{};
     std::optional<std::string> short_id{};
@@ -11908,6 +11917,12 @@ template <>
 struct Codec<WorkspaceKind> {
     static Result<Json> encode(const WorkspaceKind& value);
     static Result<WorkspaceKind> decode(const Json& value);
+};
+
+template <>
+struct Codec<WorkspaceRunState> {
+    static Result<Json> encode(const WorkspaceRunState& value);
+    static Result<WorkspaceRunState> decode(const Json& value);
 };
 
 template <>
