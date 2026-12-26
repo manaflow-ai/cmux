@@ -1,4 +1,4 @@
 {
-  "agent": "network",
+  "agent": "person",
   "why": "Live background updates download and run new daemon binaries from files.cmux.com."
 }

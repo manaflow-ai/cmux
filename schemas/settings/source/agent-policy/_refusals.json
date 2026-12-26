@@ -15,7 +15,7 @@
     },
     {
       "id": "person",
-      "doc": "Consent, sharing, pairing, the update channel or what agents may do without asking: only the person at this machine changes it. Where a cmux app can prove itself, the daemon takes the change from that app alone, whatever origin another caller declares."
+      "doc": "Consent, sharing, pairing, what runs and with which folders and environment, which machines, networks and servers cmux reaches, where updates come from, or what agents may do without asking: only the person at this machine changes it. Where a cmux app can prove itself, the daemon takes the change from that app alone, whatever origin another caller declares."
     },
     {
       "id": "userOnly",

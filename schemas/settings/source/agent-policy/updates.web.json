@@ -1,4 +1,4 @@
 {
-  "agent": "network",
+  "agent": "person",
   "why": "Web UI updates download and run new page code from files.cmux.com."
 }

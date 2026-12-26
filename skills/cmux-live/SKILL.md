@@ -91,8 +91,8 @@ Swift outside function bodies still needs a build; edits inside them take a live
 
 - `cmux live status` starts with what the app loads its web UI from and why (the cmux Live
   setting, `web-dev.json`, whether its server answers with its token, when it stopped on its own),
-  then the details. The switch is Settings > General > cmux Live, `updates.liveWebReload` (on by default); `cmux settings set updates.liveWebReload true` turns it
-  back on.
+  then the details. The switch is Settings > General > cmux Live, `updates.liveWebReload` (on by default); the person turns it
+  back on there, or answers the question of `cmux settings set updates.liveWebReload true --confirm`; an agent cannot.
 - The dev server's log is in the status output's state folder (`dev-server.log`).
 - cmux loads only a dev server that proves it holds the token `start` wrote; one started some
   other way is ignored. Start it with `cmux live start`, not `bun run dev` by hand.

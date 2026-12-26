@@ -1,4 +1,4 @@
 {
-  "agent": "settable",
-  "why": "Tailnet join preferences are user-controlled and exposed through Settings, CLI and MCP. Authentication keys are entered only for a join action and are never stored here."
+  "agent": "person",
+  "why": "Which tailnet cmux puts this machine and its new Cloud machines on, under which name and tags, and what they serve there: the person decides which network reaches a machine."
 }
