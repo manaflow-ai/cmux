@@ -32,9 +32,10 @@ import {
   useLocalGitHubAccountName,
 } from "./cloudGitHubSync";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
+import { MachineOpFailureRow } from "./MachineOpFailureRow";
 import { CloudModelsCard } from "./ModelsCard";
 import { RowStatus } from "./SettingRow";
-import { MachineOpFailureRow, useMachineOps } from "./useMachineOps";
+import { useMachineOps } from "./useMachineOps";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 

@@ -7,7 +7,7 @@ type Props = { kind: MachineOpKind; name: string };
 async function load() {
   const { installCatalog } = await import("../strings");
   installCatalog((await import("../generated/strings.json")).default);
-  const { MachineOpFailureRow } = await import("./useMachineOps");
+  const { MachineOpFailureRow } = await import("./MachineOpFailureRow");
   const { Button } = await import("../../../ui/Button");
   return function MachineOpFailureGallery({ kind, name }: Props) {
     return (
@@ -40,7 +40,7 @@ export default componentEntry<Props>({
   area: "Settings",
   height: 220,
   widths: { narrow: 520, normal: 760 },
-  covers: ["pages/settings/components/useMachineOps.tsx"],
+  covers: ["pages/settings/components/MachineOpFailureRow.tsx"],
   keywords: ["cloud", "machine", "pause", "error"],
   load,
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),

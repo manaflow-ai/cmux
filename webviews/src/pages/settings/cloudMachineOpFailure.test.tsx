@@ -42,7 +42,7 @@ async function pauseWith(answer: () => Promise<unknown>) {
 test("a Pause that fails says the machine may still be running, and reads the machines again", async () => {
   const shown = await pauseWith(() => Promise.reject(new Error("upstream said no")));
   expect(shown.alert()?.textContent).toBe("Couldn't pause builder. It may still be running.");
-  expect(shown.alert()?.getAttribute("title")).toBe("upstream said no");
+  expect(shown.alert()?.getAttribute("aria-description")).toBe("upstream said no");
   expect(shown.reads()).toBe(1);
   expect(shown.pause.disabled).toBe(false);
 });
