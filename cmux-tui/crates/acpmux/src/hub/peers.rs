@@ -6,6 +6,7 @@ use acpmux_book::index::OriginState;
 use cmux_json::JsonSet as _;
 
 mod changes;
+mod handoff;
 mod resolve;
 pub(super) use changes::CHANGES_PER_HOLD;
 pub(super) use resolve::{RemoteName, remote_closed, remote_match};
@@ -124,12 +125,29 @@ impl Hub {
     /// Starts configured peer dials after the local socket has served its first client. The
     /// daemon's deferred startup uses this gate; in-process hubs may start peers immediately.
     pub(crate) async fn start_saved_peers(&self) {
-        let peers = self.config.read().await.peers.clone();
+        let pending = self
+            .store
+            .peer_cache_dir()
+            .and_then(|dir| dir.parent().map(handoff::take))
+            .unwrap_or_default();
+        let names: Vec<_> = self.config.read().await.peers.keys().cloned().collect();
         let mut started_all = true;
-        for (name, pc) in peers {
-            // A gate released during shutdown cannot start a new tunnel after the existing
-            // peers were stopped. Registration and the shutdown fence share this lock.
-            let start = || crate::peer::lazily(|| self.start_peer(&name, &pc));
+        for name in names {
+            // The socket is already serving. Serialize the check and registration with
+            // reconnect_peer_with (a config reader), one name at a time. An explicit
+            // reconnect that got here first owns its dial, including any token reread.
+            let cfg = self.config.write().await;
+            let Some(pc) = cfg.peers.get(&name) else { continue };
+            let start = || {
+                if self.peer(&name).is_some() {
+                    return;
+                }
+                if pending.contains(&name) {
+                    self.start_peer(&name, pc);
+                } else {
+                    crate::peer::lazily(|| self.start_peer(&name, pc));
+                }
+            };
             if self.before_shutdown(start).is_none() {
                 started_all = false;
                 break;
