@@ -60,6 +60,8 @@ fn enrollment_hash_is_base64url_sha256_without_padding() {
 #[test]
 fn disabled_features_op_reports_a_problem() {
     let out = run("managed.disabled_features", json!({ "value": "mcp" }));
-    assert_eq!(out["features"].as_array().map(Vec::len), Some(6));
+    // Every feature, the unreleased ones included.
+    let every = features::FEATURES.len() + features::GATED_FEATURES.len();
+    assert_eq!(out["features"].as_array().map(Vec::len), Some(every));
     assert!(out["problem"].is_string());
 }

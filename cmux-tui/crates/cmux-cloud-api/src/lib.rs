@@ -183,6 +183,24 @@ pub fn refused_on_cloud_v3(raw: Option<&str>, call: &str) -> Option<Failure> {
     refused_on_cloud_v3_with_gate(raw, call, allows_debug_cloud_backend_override())
 }
 
+/// The refusal of a call that copies files while an administrator turns file transfer off.
+pub fn file_transfer_refused() -> Failure {
+    Failure::http(
+        403,
+        Some("policy.file_transfer_disabled".to_owned()),
+        Some("File transfer is turned off by your organization.".to_owned()),
+    )
+}
+
+/// The refusal of a call that saves an AI provider key while an administrator turns that off.
+pub fn credential_upload_refused() -> Failure {
+    Failure::http(
+        403,
+        Some("policy.credential_upload_disabled".to_owned()),
+        Some("Saving AI provider keys to cmux is turned off by your organization.".to_owned()),
+    )
+}
+
 fn refused_on_cloud_v3_with_gate(
     raw: Option<&str>,
     call: &str,

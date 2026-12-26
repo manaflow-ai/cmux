@@ -3,7 +3,8 @@ public import Foundation
 extension BrowserURLFilter {
     /// A preview hosted inside this tab must honor the same managed URL rules.
     @MainActor public static func blocks(_ url: URL, in tab: WebKitTab) -> Bool {
-        tab.engine?.urlFilter.blocks(url) ?? true
+        guard let engine = tab.engine else { return true }
+        return engine.urlFilter.blocks(url) || engine.stores.managedLocks.origins.blocks(url)
     }
 }
 

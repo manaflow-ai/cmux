@@ -184,6 +184,10 @@ pub(crate) async fn list_with(
     io: &(impl Io + Sync),
     probe: bool,
 ) -> Result<(String, Vec<Candidate>)> {
+    // An administrator's DisableDeviceDiscovery: nothing on the network is looked for or listed.
+    if cmux_config::managed::locked("DisableDeviceDiscovery") {
+        return Ok(("DisabledByOrganization".into(), Vec::new()));
+    }
     let status = io.tailscale()?;
     let reply = io.rpc("_acpmux/peers", json!({})).await?;
     let peers = reply.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();

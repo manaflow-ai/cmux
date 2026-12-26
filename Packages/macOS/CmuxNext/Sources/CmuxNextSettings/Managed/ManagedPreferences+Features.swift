@@ -18,7 +18,7 @@ extension ManagedPreferences {
         let unknown = names.filter { ActionFeature(rawValue: $0) == nil }
         let features = Set(names.compactMap(ActionFeature.init(rawValue:)))
         guard !unknown.isEmpty else { return (features, nil) }
-        let known = ActionFeature.allCases.map(\.rawValue).joined(separator: ", ")
+        let known = ActionFeature.released.map(\.rawValue).joined(separator: ", ")
         return (features, SettingsDiagnostic(
             kind: .invalidValue, path: "DisabledFeatures",
             message: "DisabledFeatures names unknown features \(unknown.joined(separator: ", ")) (known: \(known))"))

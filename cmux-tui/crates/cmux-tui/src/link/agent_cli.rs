@@ -1189,6 +1189,10 @@ fn read_login(
     let read = stdin.take(limit).read_to_end(&mut bytes);
     let unreadable = || refused_login(login::Refusal::Unreadable);
     read.map_err(|_| unreadable())?;
+    // An administrator can keep this computer's AI credentials here: the chat moves without its login.
+    if cmux_config::managed::locked("DisableAICredentialUpload") {
+        return Ok(None);
+    }
     let login = login::read(&bytes).map_err(refused_login)?;
     let selection: Selection = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
     if let Some(binding) = &selection.connection

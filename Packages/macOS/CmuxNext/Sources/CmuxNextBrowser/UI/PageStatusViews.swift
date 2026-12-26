@@ -74,6 +74,7 @@ final class PageStatusViews {
             if let tab = tab() { command.perform(on: tab) }
         }
         view.onProceed = { send(.proceed) }
+        view.offersProceed = { (tab() as? any BrowserCertificateBypassing)?.refusesCertificateBypass != true }
         view.onBack = { send(.goBack) }
         errorViewIfMade = view
         return view

@@ -76,6 +76,7 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
     cloud_preview_start_server: "そのポートでサーバーを起動してから、プレビューコマンドをもう一度実行してください。",
     cloud_preview_invalid_url: "プレビューの結果に有効な HTTPS URL がありません。",
     cloud_team_keys_help: "エージェント（claude または codex）用のチーム共有キーです。オーナーと管理者が\n設定、置き換え、削除できます。チームの Cloud マシンでは各メンバー自身のキーより優先されます。\nset はキーを非表示の入力プロンプト、標準入力または --secret-file から読み取ります。コマンドの引数には指定しません。\nstatus はキーが設定されているかどうかを表示し、キーそのものは表示しません。",
+    cloud_team_keys_managed_off: "AI プロバイダーのキーを cmux に保存する操作は、組織によって無効にされています",
     record: RecordMessages {
         usage: "使い方: cmux {noun} record [--target <ID>] [--seconds <1-60>] [--fps <1-60>] [--out <ファイル.mp4|フォルダ>]\n  アプリ自身の {noun} を表示どおりに録画します。画面収録の許可は不要です: 各フレームはアプリ自身の\n  `cmux {noun} screenshot` です (スクリプトでは常に、ブラウザのページ、チャット、Home は灰色で隠されます)。\n  既定は 5 秒、30 fps、最大 1800 フレーム。--out ファイル.mp4 (.mov、.m4v も可) は ffmpeg があれば\n  動画にします。フォルダを指定した場合や ffmpeg がない場合は、PNG フレームと frames.json (各フレームの ms)\n  を残します。--out がなければ一時フォルダに書き込みます。--json でレポートを表示します。",
         seconds: "--seconds は 1 から 60 までの整数にしてください",

@@ -24,6 +24,9 @@ extension Strings {
     static var certificateWarningNotShown: String {
         String(localized: "browser.certificate.notShown", defaultValue: "No certificate warning is showing on this page.", bundle: .localizedModule)
     }
+    static var certificateProceedManagedOff: String {
+        String(localized: "browser.certificate.proceedManagedOff", defaultValue: "Your organization doesn’t allow going past certificate warnings.", bundle: .localizedModule)
+    }
     static var authRemember: String { String(localized: "browser.auth.remember", defaultValue: "Remember password", bundle: .localizedModule) }
     static var certificateBackToSafety: String {
         String(localized: "browser.certificate.backToSafety", defaultValue: "Back to Safety", bundle: .localizedModule)

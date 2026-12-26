@@ -304,6 +304,15 @@ mod calls {
         }
     }
 
+    /// Whether `call` saves an AI provider key to the team (Settings > Team Keys).
+    fn saves_ai_credential(call: &str, args: &Map<String, Value>) -> bool {
+        let sent = args.get("body_json").and_then(Value::as_str);
+        let parsed = sent.and_then(|text| serde_json::from_str::<Value>(text).ok());
+        let body = args.get("body").or(parsed.as_ref());
+        call == "owner.op"
+            && body.and_then(|b| b.get("op")).and_then(Value::as_str) == Some("team.agent_key.set")
+    }
+
     fn invalid(field: &str, reason: &str) -> ResourceError {
         ResourceError::validation_invalid(Some(field), reason)
     }
@@ -362,6 +371,17 @@ mod calls {
             cloud_backend,
             args,
         };
+        // The scp route copies files to the machine, nothing else.
+        if call == "vm.scp_endpoint" && cmux_config::managed::locked("DisableFileTransfer") {
+            let failure = cmux_cloud_api::file_transfer_refused();
+            return Err(refusal(operation, &request, &failure));
+        }
+        if saves_ai_credential(call, &request.args)
+            && cmux_config::managed::locked("DisableAICredentialUpload")
+        {
+            let failure = cmux_cloud_api::credential_upload_refused();
+            return Err(refusal(operation, &request, &failure));
+        }
         // Before the address decides whether the choice is passed on: a build that chose v3 hears
         // that the call has no route there, whatever the address.
         match cmux_cloud_api::refused_on_cloud_v3(chosen_backend.as_deref(), call) {

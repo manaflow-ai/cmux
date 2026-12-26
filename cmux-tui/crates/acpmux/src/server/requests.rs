@@ -1409,6 +1409,9 @@ async fn dispatch_request_with_identity(
     if let Some(reply) = super::mesh_relay::read::prompt(hub, conn, m, &params).await {
         return reply;
     }
+    if conn.origin.web_class() {
+        crate::hub::managed_transfer::check_allowed(m)?;
+    }
     if matches!(
         m,
         method::MUX_FILE_PUT_BEGIN

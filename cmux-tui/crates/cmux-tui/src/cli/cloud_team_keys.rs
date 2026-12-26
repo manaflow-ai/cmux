@@ -78,6 +78,12 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         println!("{USAGE}\n\n{help}");
         return Some(0);
     }
+    if matches!(command.verb, Verb::Set { .. })
+        && cmux_config::managed::locked("DisableAICredentialUpload")
+    {
+        let why = crate::localization::catalog().app_control.cloud_team_keys_managed_off;
+        return Some(fail("policy.credential_upload_disabled", why, 1));
+    }
     let target = match resolve(&command, |key| std::env::var(key).ok()) {
         Ok(target) => target,
         Err(message) => return Some(fail("usage.invalid", &message, 2)),

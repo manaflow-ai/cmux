@@ -277,6 +277,10 @@ typedef int (*cmux_shim_window_request_fn)(void* ctx,
 // cmux_shim_load_url); cmux_shim_set_focus(id, 1) asks as system inside
 // that call. Return 1 to let the page take focus, 0 to refuse.
 typedef int (*cmux_shim_focus_request_fn)(void* ctx, int browser_id, int source);
+// Main thread, before a main-frame navigation (a redirect included) starts.
+// Return 1 when the organization blocks the page: the navigation is
+// cancelled, and the host shows its own page once this call has returned.
+typedef int (*cmux_shim_page_blocked_fn)(void* ctx, int browser_id, const char* url);
 
 
 // SHA-256 (64 lowercase hex digits) of this header as the shim was built.
@@ -530,6 +534,12 @@ CMUX_SHIM_EXPORT void cmux_shim_stop(int browser_id);
 CMUX_SHIM_EXPORT void cmux_shim_set_focus(int browser_id, int focus);
 // Without a handler every focus request wins (CEF's default).
 CMUX_SHIM_EXPORT void cmux_shim_set_focus_request_handler(cmux_shim_focus_request_fn handler);
+// Set before cmux_shim_initialize. Without a handler no page is blocked.
+CMUX_SHIM_EXPORT void cmux_shim_set_page_blocked_handler(cmux_shim_page_blocked_fn handler);
+// The organization lets nobody past a certificate warning: every certificate
+// error fails its load and the host shows its own warning, whatever
+// cmux_shim_certificate_proceed asked for.
+CMUX_SHIM_EXPORT void cmux_shim_set_certificate_bypass_refused(int refused);
 // Main thread, after the page left a Command or Control key down unhandled
 // (CefKeyboardHandler::OnKeyEvent: no preventDefault). Return 1 when the host
 // ran a shortcut it held back for the page (cmux Find after a page without

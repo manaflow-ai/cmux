@@ -6,7 +6,7 @@ import Foundation
 extension WebKitEngine {
     /// Whether the user proceeded past `host`'s certificate in `profile`.
     func hasCertificateException(_ host: String, profile: BrowserProfileID) -> Bool {
-        certificateExceptions[profile]?.contains(host) ?? false
+        !stores.managedLocks.refusesCertificateBypass && certificateExceptions[profile]?.contains(host) == true
     }
 
     /// Forgets that the user proceeded past `host`'s certificate in

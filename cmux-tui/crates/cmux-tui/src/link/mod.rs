@@ -40,6 +40,9 @@ mod seed_cli;
 /// `socket` serves, as `cmux link seed push --since-last` and then a full push when
 /// there is no previous push. The answer is `link seed push`'s JSON line.
 pub(crate) fn seed_repo(socket: &Path, local: &Path, remote: &str) -> serde_json::Value {
+    if let Some(refusal) = managed::refusal() {
+        return refusal;
+    }
     let pushed = match seed_cli::push_since_last(socket, local, remote) {
         Err(error) if seed_cli::failure_code(&error) == "seed.no_previous" => {
             seed_cli::push(socket, local, remote, None)
@@ -64,6 +67,7 @@ pub(crate) fn live_stop_chat(chat: &str) -> anyhow::Result<bool> {
     sync_cli::live::stop_chat(chat)
 }
 
+mod managed;
 mod spans;
 mod start_chat_cli;
 mod state;
@@ -158,6 +162,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
     // a refusal, and never hides the action from the dispatch below.
     let json = args.first().is_some_and(|arg| arg == "--json");
     let args = if json { args.get(1..).unwrap_or_default() } else { args };
+    if let Some(code) = managed::refused(args) {
+        return code;
+    }
     // `dial` has its own exit codes and always one JSON line on stderr.
     if args.first().map(String::as_str) == Some("dial") {
         return dial_cli::run(&args[1..]);

@@ -26,6 +26,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     ) -> Int32
     /// `cmux_shim_focus_request_fn`: ctx, browser, source -> 1 allow.
     typealias FocusRequestFn = @convention(c) (UnsafeMutableRawPointer?, Int32, Int32) -> Int32
+    typealias PageBlockedFn = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?) -> Int32
 
     let abiIDFn: @convention(c) () -> UnsafePointer<CChar>?
     let load: @convention(c) (UnsafePointer<CChar>?, UnsafeMutablePointer<CChar>?, Int) -> Int32
@@ -184,6 +185,9 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let setWindowRequestHandler: @convention(c) (WindowRequestFn?) -> Void
     /// Chromium's own focus requests go through cmux (`CefFocusHandler`).
     let setFocusRequestHandler: @convention(c) (FocusRequestFn?) -> Void
+    /// The organization's locks (`CEFRuntime+ManagedLocks.swift`): pages it blocks, and no Proceed past a certificate warning.
+    let setPageBlockedHandler: @convention(c) (PageBlockedFn?) -> Void
+    let setCertificateBypassRefused: @convention(c) (Int32) -> Void
     /// Browsers Chromium created outside cmux (fork API 8; -1 before).
     let foreignBrowserCount: @convention(c) () -> Int32
     /// Downloads (`CEFDownloads`): start one with a tab's context, answer
@@ -466,6 +470,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         flushCookieStores = try r("cmux_shim_flush_cookie_stores")
         setWindowRequestHandler = try r("cmux_shim_set_window_request_handler")
         setFocusRequestHandler = try r("cmux_shim_set_focus_request_handler")
+        setPageBlockedHandler = try r("cmux_shim_set_page_blocked_handler")
+        setCertificateBypassRefused = try r("cmux_shim_set_certificate_bypass_refused")
         foreignBrowserCount = try r("cmux_shim_foreign_browser_count")
         downloadURL = try r("cmux_shim_download_url")
         downloadContinue = try r("cmux_shim_download_continue")

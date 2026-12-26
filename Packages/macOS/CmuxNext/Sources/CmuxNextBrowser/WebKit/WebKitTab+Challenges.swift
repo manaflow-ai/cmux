@@ -35,10 +35,12 @@ extension WebKitTab: BrowserCertificateBypassing {
     }
 
     public func proceedPastCertificateError() {
-        guard let url = state.loadError?.failingURL, let host = url.host() else { return }
+        guard !refusesCertificateBypass, let url = state.loadError?.failingURL, let host = url.host() else { return }
         engine?.allowCertificateException(host: host, profile: profileID)
         load(url)
     }
+
+    public var refusesCertificateBypass: Bool { engine?.stores.managedLocks.refusesCertificateBypass == true }
 }
 
 /// Page Info's "Turn on warnings" (WebKitEngine+CertificateWarnings.swift).

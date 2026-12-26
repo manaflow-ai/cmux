@@ -92,6 +92,8 @@ pub(crate) struct AppControlMessages {
     pub cloud_preview_invalid_url: &'static str,
     /// Help for a team's shared agent keys (cli/cloud_team_keys.rs).
     pub cloud_team_keys_help: &'static str,
+    /// `set` while an administrator forces `DisableAICredentialUpload`.
+    pub cloud_team_keys_managed_off: &'static str,
     /// `cmux version` (cli/app/version.rs): the text report's labels.
     pub version: VersionLabels,
     /// `cmux nightly list|install` (cli/app/nightly.rs).
@@ -650,6 +652,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
     cloud_preview_start_server: "Start the server on that port, then run the preview command again.",
     cloud_preview_invalid_url: "The preview result has no valid HTTPS URL.",
     cloud_team_keys_help: "A team's shared key for an agent (claude or codex). Owners and admins set,\nreplace or remove it; it overrides each member's own key on the team's Cloud\nmachines. set reads the key from a hidden prompt, stdin or --secret-file, never a\ncommand argument. status shows whether a key is set, never the key.",
+    cloud_team_keys_managed_off: "saving AI provider keys to cmux is turned off by your organization",
     record: RecordMessages {
         usage: "usage: cmux {noun} record [--target <id>] [--seconds <1-60>] [--fps <1-60>] [--out <file.mp4|folder>]\n  Records the app's own {noun} as it shows, with no Screen Recording permission: the frames are the\n  app's own `cmux {noun} screenshot` (browser pages, chats and Home masked in grey, as for every\n  script). Default 5 seconds at 30 fps, at most 1800 frames. --out FILE.mp4 (or .mov, .m4v) encodes\n  with ffmpeg when it is installed; a folder, or no ffmpeg, keeps the PNG frames and frames.json\n  (each frame's time in ms). With no --out it writes to the temporary folder. --json prints the report.",
         seconds: "--seconds must be a whole number from 1 to 60",

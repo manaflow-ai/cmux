@@ -475,6 +475,7 @@ mod owner_only;
 pub mod pairing;
 pub mod parent_watch;
 pub mod parse_budget;
+mod particle_lock;
 pub mod path_canon;
 pub mod peer;
 pub(crate) use peer::health as peer_health;

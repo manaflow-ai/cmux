@@ -10,6 +10,8 @@ public nonisolated enum AgentPaneFilePutFailure: Error, Equatable, Sendable {
     case unsupported
     /// The peer refused the file as too large (`filePut.tooLarge`); this Mac sets no size limit.
     case tooLarge
+    /// An organization keeps files on this Mac (`policy.fileTransfer`).
+    case turnedOff
     /// No answer, a refusal, or a write that failed on the peer.
     case failed
 
@@ -22,7 +24,8 @@ public nonisolated enum AgentPaneFilePutFailure: Error, Equatable, Sendable {
             self = .unsupported
         } else if let refusal = error as? AcpmuxRPCError {
             self = refusal.isMethodMissing || refusal.name == "filePut.unsupported" ? .unsupported
-                : refusal.name == "filePut.tooLarge" ? .tooLarge : .failed
+                : refusal.name == "filePut.tooLarge" ? .tooLarge
+                : refusal.name == "policy.fileTransfer" ? .turnedOff : .failed
         } else {
             self = .failed
         }

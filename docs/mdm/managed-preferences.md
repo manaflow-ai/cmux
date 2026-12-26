@@ -8,7 +8,7 @@ Chat privacy exceptions: `agents.chats.roots` is the union of user roots and roo
 
 Chat roots must be absolute harness data folders. The root folder, home folder, Desktop, Documents, Downloads, Pictures, Music, Movies, Library/Mobile Documents, Library/CloudStorage, Library/Containers, Library/Group Containers, Library/Mail, Library/Messages, Library/Safari, Library/Calendars and their descendants are refused, as are /Volumes, /Network and /net. Checks are case-insensitive and include symbolic links. Refused roots remain visible with a reason, but are never read or sent to the daemon. The protected list mirrors acpmux protected_folders.rs.
 
-The legacy forced keys `DisableAutoUpdate` and `DisableTelemetry` in `com.cmuxterm.app` keep working.
+Forced keys of a profile written for classic cmux (`com.cmuxterm.app`) keep working: `BrowserAllowLocalFiles`, `BrowserAllowLocalhost`, `BrowserURLAllowlist`, `DisableAICredentialUpload`, `DisableAutoUpdate`, `DisableDeviceDiscovery`, `DisableFileTransfer`, `DisableTelemetry`, `DisableTLSTrustBypass` and `SocketControlMode` as they are; `DisableCloud` adds `cloud` to `DisabledFeatures`, `DisableComputerUse` adds `computerUse`, `DisableCustomSidebars` adds `apps`, `DisableRemoteConnections` adds `remoteHosts` and `cloud`; `DisableRemoteControl`, `DisableIncomingDeviceAccess` and `DisableIrohNetworking` turn `mobile.allowIPhoneConnections` off; `DisableRemoteControl`, `DisableIrohNetworking` and `DisableRemoteConnections` also turn `DisableDeviceDiscovery` on; `DisableEmbeddedBrowser` turns `browser.enabled` off. `DisableAutomationWebhooks` has no effect: automations send no webhooks.
 
 Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, ProfileCreator), `com.manaflow.cmux.json` (Jamf Pro custom schema), `cmux-example.mobileconfig` (any MDM), `com.manaflow.cmux.intune.plist` (Intune preference file).
 
@@ -1026,3 +1026,11 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `DisableTelemetry` | boolean |  |  | Turn off anonymous telemetry, crash reports included, whatever the user chose (also honored in the legacy com.cmuxterm.app domain). |
 | `ComputerUseActsAsPerson` | boolean |  |  | Computer use can act as me: clicks and key presses computer use makes in a chat count as the person's for Send, Retry and Approve, and nothing else. Off by default. Honored only as a forced value from an installed profile; the person can still turn it off until cmux restarts, and every action it lets through is logged. |
 | `HelpersAllowedSources` | string |  | `any`, `developerID` | Force which code-signing sources may run as helpers. developerID requires a Developer ID signature and sealed code. |
+| `BrowserURLAllowlist` | array |  |  | Hosts a browser tab may open: example.com, *.example.com (its subdomains only) or https://example.com:8443. An empty list allows no website. Local servers and files stay available unless the two keys below turn them off. URLBlocklist still applies. |
+| `BrowserAllowLocalhost` | boolean |  |  | false blocks localhost and loopback addresses in browser tabs, even one BrowserURLAllowlist names. |
+| `BrowserAllowLocalFiles` | boolean |  |  | false blocks local files in browser tabs. |
+| `DisableTLSTrustBypass` | boolean |  |  | Offer no way past a certificate warning in browser tabs, and honor no earlier choice to proceed. |
+| `DisableFileTransfer` | boolean |  |  | Refuse files cmux would copy between this Mac and another machine or phone. |
+| `DisableDeviceDiscovery` | boolean |  |  | Do not list the other computers on this Mac's private network as machines to add. A machine added by its address still works. |
+| `DisableAICredentialUpload` | boolean |  |  | Refuse saving this Mac's AI provider keys and sign-ins to cmux. |
+| `SocketControlMode` | string |  | `off`, `cmuxOnly` | Force who may use the automation socket: off, or cmuxOnly for processes cmux started. Any other forced value means off. |

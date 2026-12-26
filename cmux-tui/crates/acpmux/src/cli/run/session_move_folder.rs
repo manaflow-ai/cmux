@@ -40,6 +40,8 @@ pub(super) async fn stage(of: &FolderOf<'_>, chat_name: &str) -> Result<Option<S
     match make(of, chat_name, None, None, true).await {
         Ok(made) => Ok(made.staged),
         Err(e) if crate::server::ssh_carry::not_connected(&format!("{e:#}")) => Err(e),
+        // Freezing the chat would only meet the same policy.
+        Err(e) if e.is::<crate::hub::managed_transfer::Refused>() => Err(e),
         Err(e) => {
             tracing::debug!("move: the folder was not made before the freeze: {e:#}");
             Ok(None)
@@ -82,6 +84,14 @@ async fn make(
         args.cwd.as_deref(),
     )
     .map_err(|e| anyhow!(e))?;
+    // Refused before a branch is pushed for a move that cannot take its uncommitted work.
+    let dirty = matches!(
+        &folder,
+        Folder::Bundle { dirty: true, .. } | Folder::Worktree { dirty: true, .. }
+    );
+    if dirty && args.carries_changes() {
+        crate::hub::managed_transfer::check_copy()?;
+    }
     let mut record = json!({"host": target.name});
     let mut carry = None;
     let mut at = None;
@@ -127,6 +137,7 @@ async fn make(
                     bail!("its branches and tags did not read");
                 }
                 // No origin: the repository goes itself, read after the freeze.
+                crate::hub::managed_transfer::check_copy()?;
                 let read = tokio::task::spawn_blocking({
                     let (top, ssh) = (c.top.clone(), source.ssh().map(str::to_owned));
                     move || read_bundle(ssh.as_deref(), &top)
@@ -159,7 +170,14 @@ async fn make(
         // the chat's folder there as it is, so it goes under the freeze.
         let named = args.cwd.is_some();
         let outside_git = !named || (source.ssh().is_none() && !in_git(cwd).await);
-        if cwd != home && outside_git && !(staging && named) {
+        let copies = cwd != home && outside_git && !(staging && named);
+        // The chat can move to a folder that is there already; its files stay here.
+        let forbidden =
+            if copies && named { crate::hub::managed_transfer::check_copy().err() } else { None };
+        if let Some(why) = &forbidden {
+            eprintln!("move: {why}");
+        }
+        if copies && forbidden.is_none() {
             // Read before the pack: a file that changes after it is a print that no longer matches.
             let print = if prints && !named {
                 let dir = cwd.to_path_buf();
@@ -177,6 +195,7 @@ async fn make(
                     if staging && print.is_none() {
                         bail!("its files did not read");
                     }
+                    crate::hub::managed_transfer::check_copy()?;
                     let read = tokio::task::spawn_blocking({
                         let (dir, ssh) = (cwd.to_path_buf(), source.ssh().map(str::to_owned));
                         move || files::pack_folder(ssh.as_deref(), &dir)
@@ -430,6 +449,7 @@ async fn make(
     if let Some(carry) = carry.filter(|c| {
         !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
     }) {
+        crate::hub::managed_transfer::check_copy()?;
         tokio::task::spawn_blocking({
             let (host, there) = (target.ssh.clone(), there.clone());
             move || apply_carry(&host, &there, &carry)
@@ -462,3 +482,7 @@ async fn in_git(dir: &Path) -> bool {
         // No git here, or no folder: nothing to pack as a plain folder.
         .map_or(true, |s| s.success())
 }
+
+#[cfg(all(test, unix))]
+#[path = "session_move_folder_tests.rs"]
+mod tests;

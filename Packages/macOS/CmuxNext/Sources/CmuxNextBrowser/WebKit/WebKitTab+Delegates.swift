@@ -63,9 +63,11 @@ extension WebKitTab: WKNavigationDelegate {
         if navigationAction.targetFrame?.isMainFrame ?? true, url.isHandedOff(by: .webkit) { emit(.openLocalFile(url)); return decisionHandler(.cancel, preferences) }
         if cancelsFormResubmission(navigationAction, decisionHandler: { decisionHandler(.cancel, preferences) }) { return }
         // The organization's URLBlocklist (Chrome policy) holds for every frame; a main frame shows why.
-        if let engine, engine.urlFilter.blocks(url) {
+        // Its page locks (BrowserOriginPolicy) hold for the page's own address.
+        let isPage = navigationAction.targetFrame?.isMainFrame ?? true
+        if let engine, engine.urlFilter.blocks(url) || (isPage && engine.stores.managedLocks.origins.blocks(url)) {
             decisionHandler(.cancel, preferences)
-            if navigationAction.targetFrame?.isMainFrame ?? true { engine.showBlockedByOrganization(url, in: self) }
+            if isPage { engine.showBlockedByOrganization(url, in: self) }
             return
         }
         applySiteSettings(to: preferences, for: navigationAction)

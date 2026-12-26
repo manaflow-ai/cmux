@@ -433,6 +433,42 @@ async fn copy_accepts_source_and_bridge_paths_with_spaces_and_apostrophes() {
     assert_eq!(std::fs::read_dir(parent).unwrap().count(), 1, "bridge was reclaimed");
 }
 
+/// `DisableFileTransfer`: a chat's lane data stays here. The policy is the process's, so the test
+/// runs itself again with it.
+#[cfg(unix)]
+#[tokio::test]
+async fn lane_data_is_not_copied_while_file_transfer_is_off() {
+    const POLICY: &str = "CMUX_NEXT_MANAGED_PREFS_FILE";
+    const CHILD: &str = "ACPMUX_TEST_POLICY_CHILD";
+    let source = tempfile::tempdir().unwrap();
+    let top = std::fs::canonicalize(source.path()).unwrap();
+    if std::env::var_os(CHILD).is_none() {
+        let policy = top.join("managed");
+        let text = if cfg!(target_os = "macos") {
+            "<plist version=\"1.0\"><dict><key>DisableFileTransfer</key><true/></dict></plist>"
+        } else {
+            r#"{"DisableFileTransfer": true}"#
+        };
+        std::fs::write(&policy, text).unwrap();
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["lane_data_is_not_copied_while_file_transfer_is_off", "--nocapture"])
+            .env(CHILD, "1")
+            .env(POLICY, &policy)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    std::fs::create_dir_all(top.join(".cmux")).unwrap();
+    std::fs::create_dir_all(top.join("r0")).unwrap();
+    std::fs::write(top.join(MANIFEST), r#"["r0"]"#).unwrap();
+    let (_cancel, never) = tokio::sync::watch::channel(false);
+    let copied = precopy_in(None, "", &top, Some(&top.join("stages")), never).await;
+    let refused = copied.err().expect("the copy is refused");
+    assert!(format!("{refused:#}").contains("organization"), "{refused:#}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn precopy_cooperative_cancel_aborts_mid_copy_and_cleans_stage_dir() {
