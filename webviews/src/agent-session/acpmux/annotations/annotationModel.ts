@@ -331,11 +331,12 @@ export function flushAnnotationDrafts() {
   if (!dirty.size) return;
   try {
     const store = storage();
+    if (!store) return;
     // The record's marks stay: a save of this pane's chats must not clear the mark another pane's words-only
     // write put on a chat (its holding pane would take the missing files as removed). Of this pane's own
     // chats the mark stays only on a comment whose bytes this pane does not hold.
     const marked = new Set<string>();
-    const record = parseRecord(store?.getItem(STORAGE_KEY), marked);
+    const record = parseRecord(store.getItem(STORAGE_KEY), marked);
     for (const session of dirty) {
       const annotations = drafts.get(session)?.annotations ?? [];
       for (const item of annotations) {
@@ -345,10 +346,10 @@ export function flushAnnotationDrafts() {
       if (annotations.length) record.set(session, [...annotations]);
       else record.delete(session);
     }
-    dirty.clear();
     if (!record.size) {
-      store?.removeItem(STORAGE_KEY);
+      store.removeItem(STORAGE_KEY);
       lastRaw = null;
+      dirty.clear();
       return;
     }
     const all = [...record.values()].flat();
@@ -383,13 +384,14 @@ export function flushAnnotationDrafts() {
       "}";
     let text = build((item) => dropped.has(item.id));
     try {
-      store?.setItem(STORAGE_KEY, text);
+      store.setItem(STORAGE_KEY, text);
     } catch {
       // Full still (other pages' data share the quota): the words alone, the bytes only live for this page.
       text = build(() => true);
-      store?.setItem(STORAGE_KEY, text);
+      store.setItem(STORAGE_KEY, text);
     }
     lastRaw = text;
+    dirty.clear();
   } catch {
     // Storage full or off, even for the words: the draft still lives for this page.
   }
