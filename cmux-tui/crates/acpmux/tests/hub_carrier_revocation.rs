@@ -42,8 +42,13 @@ struct Platform {
     down: AtomicBool,
     /// The machines the platform names as ones it could not check for this answer.
     unread: Mutex<Vec<String>>,
+    /// The machines the platform states are target only.
+    targets: Mutex<Vec<String>>,
     asked: AtomicUsize,
 }
+
+#[path = "hub_carrier_cases/target_only.rs"]
+mod target_only;
 
 #[async_trait::async_trait]
 impl Tickets for Platform {
@@ -56,6 +61,7 @@ impl Tickets for Platform {
             "relay": self.relay, "slot": self.slot, "ticket": "open-register",
             "expires_at": 0, "peers": self.machines.lock().unwrap().clone(),
             "unread_peers": self.unread.lock().unwrap().clone(),
+            "target_peers": self.targets.lock().unwrap().clone(),
         }))
         .unwrap())
     }
@@ -160,6 +166,7 @@ async fn world(lapse: Duration) -> World {
         machines: Mutex::new(vec![public(&key_a), public(&key_b)]),
         down: AtomicBool::new(false),
         unread: Mutex::default(),
+        targets: Mutex::default(),
         asked: AtomicUsize::new(0),
     });
     let consent = Arc::new(Consent {
@@ -434,6 +441,7 @@ async fn the_circuits_opened_to_a_removed_machine_end_too() {
             machines: Mutex::new(vec![world.b_id.clone()]),
             down: AtomicBool::new(false),
             unread: Mutex::default(),
+            targets: Mutex::default(),
             asked: AtomicUsize::new(0),
         });
         let a = HubCarrier::new(view.clone(), world.key_a, fast(Duration::from_secs(5)));

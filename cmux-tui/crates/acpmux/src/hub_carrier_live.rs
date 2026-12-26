@@ -379,6 +379,10 @@ impl HubCarrier {
                 seat.end("the machine was removed from this person's account");
                 continue;
             }
+            if !seat.dialed && held.targets.holds(&seat.key) {
+                seat.end("the machine is target only");
+                continue;
+            }
             if held.asked.is_some_and(|asked| asked.after(&seat.listed())) {
                 let Some(listed) = held.listed(&seat.key) else {
                     seat.end("the machine is no longer one of this person's");
