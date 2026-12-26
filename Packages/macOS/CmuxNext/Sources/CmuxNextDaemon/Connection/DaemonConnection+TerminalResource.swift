@@ -16,14 +16,15 @@ extension DaemonConnection {
         }, as: ResourceMutationResult<Empty>.self)
     }
 
-    /// Whether anything was typed in the terminal, or a command ran there, as far as its daemon knows (`terminal.get`).
-    public func terminalWasUsed(_ terminal: ResourceID) async throws -> Bool {
+    /// Whether any input reached the terminal since its daemon has it (`terminal.get`, `extra.typed`); nil when the
+    /// daemon does not say.
+    public func terminalWasTyped(_ terminal: ResourceID) async throws -> Bool? {
         struct Reply: Decodable, Sendable { var extra: [String: JSONValue]? }
         let params: [String: JSONValue] = ["terminal": .string(terminal.rawValue)]
         let extra = try await resourceRequest({ id in
             ResourceRequestEnvelope(id: id, operation: "terminal.get", params: params, idempotencyKey: nil)
         }, as: Reply.self).extra
-        return extra?["last_input"] != nil || extra?["last_command"] != nil
+        return extra?["typed"]?.boolValue
     }
 
     /// Cmd-K (`terminal.history.clear`): the terminal's own daemon clears the

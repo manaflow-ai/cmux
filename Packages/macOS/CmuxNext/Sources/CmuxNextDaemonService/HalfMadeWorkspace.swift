@@ -44,14 +44,29 @@ public struct HalfMadeWorkspace {
     /// typed in, nothing running, and no name, color, icon, pin, description or task of theirs. What cannot be read
     /// counts as used, and so does a terminal another daemon process started: only that one knew what was typed.
     /// It also stays when it is all its window holds (`windows`: the workspaces of each).
-    public func closeUntouched(windows: [[String]]) async {
-        guard windows.contains(where: { $0.contains(id) && $0.count > 1 }), let (workspace, key, connection) = await idle(), maker != nil, maker == daemon.identity.map({ String($0.pid) }), workspace.kind == nil, workspace.nameSource == .auto,
-              !workspace.pinned, !workspace.keepAwake, workspace.color == nil, workspace.icon == nil,
-              workspace.workspaceDescription == nil, workspace.taskStatus == nil, workspace.checklist.isEmpty else { return }
+    /// - Returns: Why it stayed; nil when it closed.
+    @discardableResult
+    public func closeUntouched(windows: [[String]]) async -> String? {
+        let kept = await keptReason(windows: windows)
+        if let kept { daemon.logger.info("starting workspace kept: \(kept, privacy: .public)") }
+        return kept
+    }
+
+    private func keptReason(windows: [[String]]) async -> String? {
+        guard windows.contains(where: { $0.contains(id) && $0.count > 1 }) else { return "alone in its window, or in none" }
+        guard let (workspace, key, connection) = await idle() else { return "in use, gone, or the store is behind" }
+        guard let maker, maker == daemon.identity.map({ String($0.pid) }) else { return "another daemon process made it" }
+        guard workspace.kind == nil, workspace.nameSource == .auto, workspace.color == nil, workspace.icon == nil,
+              !workspace.pinned, !workspace.keepAwake, workspace.workspaceDescription == nil, workspace.taskStatus == nil,
+              workspace.checklist.isEmpty else { return "named or marked" }
         let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
-        guard tabs.count == 1, let tab = tabs.first, tab.kind == .pty, let terminal = tab.terminalResourceID,
-              (try? await connection.terminalWasUsed(terminal)) == false else { return }
-        _ = try? await connection.closeWorkspace(key, endTerminals: true)
+        guard tabs.count == 1, let tab = tabs.first, tab.kind == .pty, let terminal = tab.terminalResourceID else {
+            return "not one terminal"
+        }
+        guard let typed = try? await connection.terminalWasTyped(terminal) else { return "the daemon does not say whether anyone typed" }
+        guard !typed else { return "typed in" }
+        do { _ = try await connection.closeWorkspace(key, endTerminals: true) } catch { return "close failed: \(error)" }
+        return nil
     }
 
     /// The workspace by the daemon's state now; nil when something runs in it, it is gone, or the store cannot catch up.

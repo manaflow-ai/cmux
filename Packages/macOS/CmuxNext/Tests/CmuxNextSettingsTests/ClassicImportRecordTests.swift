@@ -40,7 +40,7 @@ import Testing
         /// Classic's own preferences: a Settings window choice and a recorded shortcut.
         func classicPreferences() throws -> UserDefaults {
             let defaults = try channel()
-            defaults.set(true, forKey: "sidebarShowProgress")
+            defaults.set(false, forKey: "sidebarShowProgress")
             defaults.set(try ClassicShortcutsUpgradeTests.stored("e", command: true, option: true, control: true), forKey: "shortcut.toggleSidebar")
             return defaults
         }
@@ -93,7 +93,7 @@ import Testing
         let first = await mac.launch()
         try await importAll(first, mac: mac, channel: nightly, others: [classic])
         #expect(try await first.file.value(at: Self.folder) == .bool(true))
-        #expect(try await first.file.value(at: Self.progress) == .bool(true))
+        #expect(try await first.file.value(at: Self.progress) == .bool(false))
         #expect(try await first.file.value(at: Self.toggle) != nil)
         #expect(try await first.file.value(at: ["layout", "paneBorderColor"]) == .string("#112233"))
         #expect(try await first.file.value(at: ["workspaces", "newPlacement"]) == .string("bottom"))
@@ -218,7 +218,7 @@ import Testing
         try Data(##"{ "sidebar": { "showBranchDirectory": true, "showLog": true }, "paneBorderColor": "#112233" }"##.utf8).write(to: mac.classic)
 
         try await importAll(settings, mac: mac, channel: rc, others: [classic])
-        #expect(try await settings.file.value(at: Self.progress) == .bool(true))
+        #expect(try await settings.file.value(at: Self.progress) == .bool(false))
         #expect(try await settings.file.value(at: Self.toggle) != nil)
         #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "log"]) == .bool(true))
         #expect(try await settings.file.value(at: Self.folder) == nil)

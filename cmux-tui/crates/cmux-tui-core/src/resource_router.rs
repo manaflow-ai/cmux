@@ -453,8 +453,8 @@ fn get_terminal(mux: &Mux, selectors: &ResourceSelectors) -> Result<Value, Resou
     // The snapshot publishes every terminal's pending directory before it
     // reads; this one's is enough. Outside the projection lock, as there:
     // publishing takes the state lock itself.
-    if let Some(surface) = mux.with_state(|state| state.terminal_catalog.get(&terminal_id).cloned())
-    {
+    let surface = mux.with_state(|state| state.terminal_catalog.get(&terminal_id).cloned());
+    if let Some(surface) = &surface {
         surface.publish_pending_directory();
     }
     let mut terminal = mux
@@ -470,6 +470,14 @@ fn get_terminal(mux: &Mux, selectors: &ResourceSelectors) -> Result<Value, Resou
         && let Some(fields) = terminal.as_object_mut()
     {
         fields.insert("output_end_offset".into(), Value::String(end.to_string()));
+    }
+    // Only a get says whether any client's input, a person's keys included,
+    // reached the terminal since this daemon has it: lists compare rows.
+    if let Some(surface) = surface.filter(|surface| surface.kind() == crate::SurfaceKind::Pty)
+        && let Some(fields) = terminal.as_object_mut()
+        && let Some(extra) = fields.entry("extra").or_insert_with(|| json!({})).as_object_mut()
+    {
+        extra.insert("typed".into(), Value::Bool(surface.input_starts() > 0));
     }
     Ok(terminal)
 }

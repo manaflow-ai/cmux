@@ -92,7 +92,11 @@ extension ClassicMigrationTests {
             #expect(await finish(services) > 0, "the resumed restore showed no progress")
             let names = await rows(services, window).filter(Self.order.contains)
             #expect(names == Self.order, "\(names)")
-            #expect(services.daemon.store.workspace(id: start) == nil, "the empty starting workspace stayed")
+            if services.daemon.store.workspace(id: start) != nil {
+                let left = HalfMadeWorkspace(recorded: HalfMadeWorkspace(start, on: services.daemon).recorded, on: services.daemon)
+                let why = await left.closeUntouched(windows: services.windows.registry.value.windows.map(\.ownedIDs))
+                Issue.record("the empty starting workspace stayed: \(why ?? "a second try closed it")")
+            }
             #expect(await !AppOnboardingServices(owner: services.onboarding).migrateClassicAtLaunch(firstWorkspace: nil))
         }
         let ledger = try mac.readLedger()
