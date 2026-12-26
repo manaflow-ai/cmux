@@ -422,6 +422,8 @@ PLATFORM_MSGS = frozenset({
     "mesh.hub.slow",
     "mesh.hub.unavailable",
     "mesh.node.detached",
+    # Mesh.ts: a control message its sender may not send, by `code` and the operation's fixed name (`op`).
+    "mesh.send.refused",
     "native network target",
     "outbox dead letters replayed",
     "outbox delivery failed",
