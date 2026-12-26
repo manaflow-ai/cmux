@@ -120,7 +120,7 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
 
 extension JoinedMachine {
     /// Whether it reported a Mac at join.
-    public var isMac: Bool { ["macos", "darwin"].contains(platform?.lowercased() ?? "") }
+    public nonisolated var isMac: Bool { ["macos", "darwin"].contains(platform?.lowercased() ?? "") }
 
     /// Whether New Workspace on its row dials it over the hub (``SignedInMachineDial``): online, any
     /// platform. A Mac signed in on itself answers with its consent card; a Mac or Linux box joined by a
