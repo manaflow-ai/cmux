@@ -139,11 +139,7 @@ const ollamaApp = [
 ].join("\n");
 const ollamaInstall = withNetworkRetry(
   // l10n-allow: a shell command Install runs, never shown as text
-  [
-    "(",
-    ollamaApp,
-    ")",
-  ].join("\n"),
+  ["(", ollamaApp, ")"].join("\n"),
   { probeUrl: "https://ollama.com" },
 );
 

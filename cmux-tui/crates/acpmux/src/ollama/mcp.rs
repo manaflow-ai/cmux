@@ -2,15 +2,16 @@
 //! over stdio: started with the chat, listed once, called by name.
 
 use anyhow::{Result, anyhow, bail};
+use cmux_process::{Command, OwnedChild, Stdio};
+use cmux_scope::Scope;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::oneshot;
 
 // timeout: a server that does not start in this long is left out of the chat.
@@ -24,7 +25,7 @@ struct Server {
     /// `None` once the server's output ended: nothing answers any more.
     waiting: Waiting,
     next: AtomicU64,
-    _child: Child,
+    _child: OwnedChild,
 }
 
 /// One tool of a server, under the name the model calls it by.
@@ -74,10 +75,10 @@ impl Tool {
 
 /// Starts every stdio server of `servers` (ACP's `mcpServers`) and lists its tools. One that does
 /// not start is left out, said on stderr.
-pub(super) async fn start(servers: &Value, cwd: &Path) -> Vec<Tool> {
+pub(super) async fn start(servers: &Value, cwd: &Path, tasks: &Scope) -> Vec<Tool> {
     let starts = servers.as_array().into_iter().flatten().map(|entry| async move {
         let name = entry["name"].as_str().unwrap_or("mcp");
-        match tokio::time::timeout(START_TIMEOUT, open(name, entry, cwd)).await {
+        match tokio::time::timeout(START_TIMEOUT, open(name, entry, cwd, tasks)).await {
             Ok(Ok(tools)) => tools,
             Ok(Err(error)) => {
                 eprintln!("MCP server {name} did not start: {error}");
@@ -92,7 +93,7 @@ pub(super) async fn start(servers: &Value, cwd: &Path) -> Vec<Tool> {
     futures_util::future::join_all(starts).await.into_iter().flatten().collect()
 }
 
-async fn open(name: &str, entry: &Value, cwd: &Path) -> Result<Vec<Tool>> {
+async fn open(name: &str, entry: &Value, cwd: &Path, tasks: &Scope) -> Result<Vec<Tool>> {
     let program = entry["command"].as_str().ok_or_else(|| anyhow!("it is no stdio server"))?;
     let mut command = Command::new(program);
     command
@@ -100,20 +101,20 @@ async fn open(name: &str, entry: &Value, cwd: &Path) -> Result<Vec<Tool>> {
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .stderr(Stdio::null());
     for pair in entry["env"].as_array().into_iter().flatten() {
         if let (Some(key), Some(value)) = (pair["name"].as_str(), pair["value"].as_str()) {
             command.env(key, value);
         }
     }
-    let mut child = command.spawn()?;
+    let mut child = command.spawn_owned()?;
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("it has no pipes");
     };
+    let (stdin, stdout) = (ChildStdin::from_std(stdin)?, ChildStdout::from_std(stdout)?);
     let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
     let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
-    tokio::spawn({
+    tasks.spawn_named("mcp server answers", {
         let (stdin, waiting) = (Arc::downgrade(&stdin), waiting.clone());
         async move {
             let mut lines = BufReader::new(stdout).lines();

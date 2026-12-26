@@ -2,16 +2,19 @@
 //! `agent.rs` asks the client before each call; nothing here runs unasked.
 
 use anyhow::{Result, anyhow, bail};
+use cmux_process::{Command, Stdio};
 use serde_json::{Value, json};
 use std::io::{BufRead as _, Read as _};
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 const COMMAND_SECONDS: u64 = 120;
 const COMMAND_SECONDS_MAX: u64 = 1800;
+/// How often the wait for a command looks whether its turn was cancelled.
+const CANCEL_LOOK: Duration = Duration::from_millis(100);
 /// The most matches or names one call returns.
 const MAX_HITS: usize = 200;
 const MAX_LINE: usize = 500;
@@ -417,58 +420,65 @@ impl Output {
     }
 }
 
-/// Ends a command's whole process group when dropped: a cancelled turn drops the call, and a
-/// command that ended leaves nothing it started behind.
-struct Group(#[cfg_attr(not(unix), allow(dead_code))] Option<u32>);
+/// Tells the thread that waits for a command to end it: a cancelled turn drops the call.
+struct EndsCommand(Arc<AtomicBool>);
 
-impl Drop for Group {
+impl Drop for EndsCommand {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(id) = self.0.and_then(|id| i32::try_from(id).ok()).filter(|id| *id > 1) {
-            // SAFETY: the group this command was started to lead.
-            unsafe { libc::killpg(id, libc::SIGKILL) };
-        }
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
 async fn run_command(command: &str, cwd: &Path, most: Duration, room: usize) -> Result<String> {
-    #[cfg(unix)]
-    let mut shell = {
-        let mut shell = tokio::process::Command::new("/bin/sh");
-        shell.arg("-c").process_group(0);
-        shell
-    };
-    #[cfg(not(unix))]
-    let mut shell = {
-        let mut shell = tokio::process::Command::new("cmd");
-        shell.arg("/C");
-        shell
-    };
-    shell
-        .arg(command)
+    let (shell, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("/bin/sh", "-c") };
+    // Owned: whatever the command started in its group ends with it, and with this process.
+    let mut child = Command::new(shell)
+        .args([flag, command])
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = shell.spawn().map_err(|e| anyhow!("the command did not start: {e}"))?;
-    let group = Group(child.id());
-    let output = Arc::new(Mutex::new(Output::default()));
-    let readers = [
-        child.stdout.take().map(|pipe| tokio::spawn(collect(pipe, output.clone(), room))),
-        child.stderr.take().map(|pipe| tokio::spawn(collect(pipe, output.clone(), room))),
-    ];
-    let status = tokio::time::timeout(most, child.wait()).await;
-    // What the command left running holds its pipes: end it, then read what is there.
-    drop(group);
-    for reader in readers.into_iter().flatten() {
-        // timeout: a process that left the group can hold the pipe for good.
-        let _ = tokio::time::timeout(Duration::from_secs(2), reader).await;
+        .spawn_owned()
+        .map_err(|e| anyhow!("the command did not start: {e}"))?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        bail!("the command has no pipes");
+    };
+    let stdout = tokio::process::ChildStdout::from_std(stdout)?;
+    let stderr = tokio::process::ChildStderr::from_std(stderr)?;
+    let ended = Arc::new(AtomicBool::new(false));
+    let ends = EndsCommand(ended.clone());
+    let mut waits = tokio::task::spawn_blocking(move || {
+        let deadline = Instant::now() + most;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if child.exited_within(left.min(CANCEL_LOOK))? {
+                return child.wait().map(Some);
+            }
+            if left.is_zero() || ended.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+        }
+    });
+    let output = Mutex::new(Output::default());
+    let mut read = std::pin::pin!(async {
+        tokio::join!(collect(stdout, &output, room), collect(stderr, &output, room))
+    });
+    let mut all_read = false;
+    let status = loop {
+        tokio::select! {
+            status = &mut waits => break status??,
+            _ = &mut read, if !all_read => all_read = true,
+        }
+    };
+    drop(ends);
+    if !all_read {
+        // timeout: a process that left the command's group can hold its pipes for good.
+        let _ = tokio::time::timeout(Duration::from_secs(2), read).await;
     }
     let text = output.lock().unwrap_or_else(PoisonError::into_inner).text();
     let ended = match status {
-        Err(_) => format!("[Ended after {} seconds.]", most.as_secs()),
-        Ok(status) => match status?.code() {
+        None => format!("[Ended after {} seconds.]", most.as_secs()),
+        Some(status) => match status.code() {
             Some(0) if text.trim().is_empty() => "[No output.]".into(),
             Some(0) => return Ok(text),
             Some(code) => format!("[Exit code {code}.]"),
@@ -478,7 +488,7 @@ async fn run_command(command: &str, cwd: &Path, most: Duration, room: usize) -> 
     Ok(if text.trim().is_empty() { ended } else { format!("{}\n{ended}", text.trim_end()) })
 }
 
-async fn collect(mut pipe: impl AsyncRead + Unpin, output: Arc<Mutex<Output>>, room: usize) {
+async fn collect(mut pipe: impl AsyncRead + Unpin, output: &Mutex<Output>, room: usize) {
     let mut buffer = [0; 8192];
     while let Ok(read @ 1..) = pipe.read(&mut buffer).await {
         output.lock().unwrap_or_else(PoisonError::into_inner).push(&buffer[..read], room);

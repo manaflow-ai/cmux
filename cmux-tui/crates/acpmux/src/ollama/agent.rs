@@ -4,11 +4,13 @@
 //! keeps each conversation (`store.rs`), so a chat goes on after a restart.
 
 use anyhow::Result;
+use cmux_scope::Scope;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::sync::{OnceCell, mpsc, oneshot};
 
@@ -18,6 +20,8 @@ use super::store::{Conversation, Message, Store, ToolCall};
 use super::{Model, PROBE_ENV, PROFILE, Survey, mcp, tools, value};
 
 const INVALID: i64 = -32602;
+// timeout: what still runs when the client left; past it the task is aborted.
+const CLOSING: Duration = Duration::from_millis(200);
 /// The most answers one prompt takes: a model that calls tools for ever ends here.
 const MAX_STEPS: usize = 200;
 /// The project instructions the system prompt carries, in bytes.
@@ -32,6 +36,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 struct Agent {
+    tasks: Scope,
     out: mpsc::UnboundedSender<Value>,
     env: BTreeMap<String, String>,
     store: Store,
@@ -76,7 +81,8 @@ enum Done {
 /// Serves ACP on stdin and stdout until stdin closes.
 pub(super) async fn run() -> Result<()> {
     let (out, mut lines_out) = mpsc::unbounded_channel::<Value>();
-    let writer = tokio::spawn(async move {
+    let tasks = Scope::new("ollama agent");
+    tasks.spawn_named("answers", async move {
         let mut stdout = tokio::io::stdout();
         while let Some(message) = lines_out.recv().await {
             let line = format!("{message}\n");
@@ -88,6 +94,7 @@ pub(super) async fn run() -> Result<()> {
     let store = Store::of_home();
     store.prune();
     let agent = Arc::new(Agent {
+        tasks,
         out,
         env: std::env::vars().collect(),
         store,
@@ -100,8 +107,11 @@ pub(super) async fn run() -> Result<()> {
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
         agent.take(message);
     }
-    drop(agent);
-    writer.abort();
+    // The client left: a turn that still runs ends here, and its command with it.
+    let closed = agent.tasks.close(CLOSING).await;
+    if !closed.joined() {
+        tracing::debug!("{closed}");
+    }
     Ok(())
 }
 
@@ -113,7 +123,7 @@ impl Agent {
         match (message["method"].as_str(), id) {
             (Some(method), Some(id)) => {
                 let (agent, method) = (self.clone(), method.to_owned());
-                tokio::spawn(async move {
+                self.tasks.spawn(async move {
                     let answer = match agent.answer(&method, params).await {
                         Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
                         Err((code, said)) => json!({
@@ -337,8 +347,10 @@ impl Agent {
         task: &str,
         messages: &mut Vec<Message>,
     ) -> Result<Stop, Failure> {
-        let servers =
-            session.tools.get_or_init(|| mcp::start(&session.servers, &session.cwd)).await;
+        let servers = session
+            .tools
+            .get_or_init(|| mcp::start(&session.servers, &session.cwd, &self.tasks))
+            .await;
         let system = system_prompt(&session.cwd);
         let mut used = 0;
         for _ in 0..MAX_STEPS {
