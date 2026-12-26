@@ -1,4 +1,5 @@
 internal import CCmuxDaemonConnFFI
+import CmuxNextCompat
 import Foundation
 
 /// The verdict on a daemon's `identify` reply comes from Rust (cmux-daemon-conn-core
@@ -39,9 +40,11 @@ enum HandshakeVerdict {
     private static func call(_ op: String, _ request: [String: Any]) -> [String: Any]? {
         guard let data = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         var out = CmuxDaemonConnBytes()
-        let code: Int32 = data.withUnsafeBytes { raw in
-            op.withCString { name in
-                cmux_daemon_conn_call(name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+        let code: Int32 = bridgeCall("daemon_conn." + op) {
+            data.withUnsafeBytes { raw in
+                op.withCString { name in
+                    cmux_daemon_conn_call(name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+                }
             }
         }
         defer { cmux_daemon_conn_bytes_free(out) }
