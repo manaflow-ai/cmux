@@ -45,8 +45,15 @@ struct ErrorSegmentStore {
         for (_, url) in all {
             try? Self.protectFile(url)
             guard let data = try? Data(contentsOf: url) else { continue }
-            for line in data.split(separator: UInt8(ascii: "\n")) where !line.isEmpty {
-                if let entry = try? decoder.decode(StoredErrorEntry.self, from: Data(line)) { entries.append(entry) }
+            var lineStart = data.startIndex
+            let end = data.endIndex
+            while lineStart < end {
+                let lineEnd = data[lineStart..<end].firstIndex(of: 0x0A) ?? end
+                if lineEnd > lineStart,
+                   let entry = try? decoder.decode(StoredErrorEntry.self, from: data[lineStart..<lineEnd]) {
+                    entries.append(entry)
+                }
+                lineStart = lineEnd < end ? data.index(after: lineEnd) : end
             }
         }
         if let last = all.last {
@@ -115,6 +122,7 @@ struct ErrorSegmentStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var data = Data()
+        data.reserveCapacity(entries.count * 256)
         for entry in entries {
             data.append(try encoder.encode(StoredErrorEntry(entry: entry, redaction: redaction)))
             data.append(UInt8(ascii: "\n"))

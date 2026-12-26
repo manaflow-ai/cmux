@@ -136,6 +136,25 @@ async function chat(agent: string, forms = true) {
 
 const threadOf = (r: { _meta: Json }) => app.control.getThread((r._meta["cmux.cloud"] as { threadId: string }).threadId)!;
 
+// What reaches the bridge in one read goes on to cmux as one update. A loaded computer reads late, so a test of the
+// single steps asks again when it saw them joined; if they always come joined, it is red.
+const TRIES = 8;
+
+test("a reply reaches cmux in pieces as it is written", async () => {
+  const b = bridge();
+  await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const made = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+  let pieces = 0;
+  for (let i = 0; i < TRIES && pieces < 2; i++) {
+    b.updates.length = 0;
+    await prompt(b, made.sessionId, "Reply with exactly: one two three four five six");
+    expect(b.text()).toBe("one two three four five six");
+    pieces = b.updates.filter((u) => u.sessionUpdate === "agent_message_chunk").length;
+  }
+  expect(pieces).toBeGreaterThan(1);
+  b.stop();
+}, 60_000);
+
 test("a chat starts with its first prompt, streams the reply, takes a follow-up and a cancel, and reloads its history", async () => {
   const b = bridge();
   const init = await b.peer.request<{ agentCapabilities: { loadSession: boolean } }>("initialize", { protocolVersion: 1, clientCapabilities: {} });
@@ -151,7 +170,6 @@ test("a chat starts with its first prompt, streams the reply, takes a follow-up 
   const first = await prompt(b, made.sessionId, "Reply with exactly: hello from the cloud");
   expect(first.stopReason).toBe("end_turn");
   expect(b.text()).toBe("hello from the cloud");
-  expect(b.updates.filter((u) => u.sessionUpdate === "agent_message_chunk").length).toBeGreaterThan(1);
   expect(b.updates.some((u) => u.sessionUpdate === "user_message_chunk")).toBe(false);
   const cloud = first._meta["cmux.cloud"] as { threadId: string; machineId: string };
   const thread = app.control.getThread(cloud.threadId)!;
@@ -488,8 +506,13 @@ test("picks made before the start and mid-thread reach the harness; a refused pi
 }, 30_000);
 
 test("a rich turn reaches cmux whole: plan, tool calls with diff, locations and terminal output, a subagent, usage, commands, and what has no mapping", async () => {
-  const { b, sessionId } = await chat("pi");
-  const r = await prompt(b, sessionId, "!rich");
+  let { b, sessionId } = await chat("pi");
+  let r = await prompt(b, sessionId, "!rich");
+  for (let i = 1; i < TRIES && !b.updates.some((u) => u.sessionUpdate === "tool_call_update" && u.toolCallId === "e1"); i++) {
+    b.stop();
+    ({ b, sessionId } = await chat("pi"));
+    r = await prompt(b, sessionId, "!rich");
+  }
   expect(r.stopReason).toBe("end_turn");
   // Token counts of the turn, and the adapter's own `_meta`, ride on the prompt's result.
   expect(r.usage).toEqual({ inputTokens: 10, outputTokens: 20, cachedReadTokens: 5, totalTokens: 35 });

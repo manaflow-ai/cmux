@@ -21,14 +21,14 @@ public final class ChiefProfilePageRelay {
     // The ops the page may send, the gesture fields and the call deadline live in the Rust rules
     // (`chief_brain.profile_relay_route`, cmux-home-rules chief_brain/relay.rs).
 
-    private static var relays: [ObjectIdentifier: ChiefProfilePageRelay] = [:]
+    private(set) static var relays: [ObjectIdentifier: ChiefProfilePageRelay] = [:]
 
     /// The one relay of `owner` (one page relay connection per owner, shared by its pages).
     public static func shared(for owner: ChiefConversationOwner) -> ChiefProfilePageRelay {
         let key = ObjectIdentifier(owner)
-        if let relay = relays[key] { return relay }
-        let relay = ChiefProfilePageRelay(owner: owner)
-        relays[key] = relay
+        if let relay = relays[key], relay.owner === owner { return relay }
+        relays = relays.filter { $0.value.owner != nil }
+        let relay = ChiefProfilePageRelay(owner: owner); relays[key] = relay
         return relay
     }
 

@@ -4,8 +4,6 @@
 //! The search now passes over such a Node to a newer one, and a Node the person names in
 //! `CMUX_MCP_CODE_RUNTIME` that is too old is refused with its version, before any script runs.
 
-#![cfg(unix)]
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

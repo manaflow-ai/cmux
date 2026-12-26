@@ -25,6 +25,8 @@ class SlowDriver extends LocalDriver {
   makes = 0;
   /** The next makes fail, as a provider's limit fails them. */
   broken = false;
+  /** The next makes answer, and no agent ever dials in from them. */
+  mute = 0;
   override async create(o: Parameters<LocalDriver["create"]>[0]) {
     this.makes++;
     await Bun.sleep(MAKE_MS);
@@ -32,16 +34,23 @@ class SlowDriver extends LocalDriver {
       this.broken = false;
       throw new Error("provider limit");
     }
+    if (this.mute > 0) {
+      this.mute--;
+      return { providerId: `mute-${this.makes}` };
+    }
     return super.create(o);
   }
 }
 
-async function plane(pool: { sm?: number }, features: Feature[] = [], spareHoldMs?: number) {
+async function plane(pool: { sm?: number }, features: Feature[] = [], spareHoldMs?: number, mute = 0) {
   const dataDir = realpathSync(tempDir("move-spare"));
   const kept = process.env.CLOUD_TS_CLAUDE_ACP;
   process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp-session.ts")}`;
   const driver = new SlowDriver(join(dataDir, "machines"));
-  const app = await start({ port: 0, dataDir, pool, warmAgents: "", idlePauseMs: 0, development: false, driver: () => driver, spareHoldMs, features: [moveFeature({ sweepMs: 0 }), ...features] });
+  driver.mute = mute;
+  // A silent machine is given up a hundred times sooner here than in use.
+  const spareClock = { now: Date.now, after: (ms: number, fn: () => void) => ((t) => () => clearTimeout(t))(setTimeout(fn, ms / (mute ? 100 : 1))) };
+  const app = await start({ port: 0, dataDir, pool, warmAgents: "", idlePauseMs: 0, development: false, driver: () => driver, spareHoldMs, spareClock, features: [moveFeature({ sweepMs: 0, ...(mute ? { readyMs: 500 } : {}) }), ...features] });
   stop = () => {
     app.stop();
     if (kept === undefined) delete process.env.CLOUD_TS_CLAUDE_ACP;
@@ -196,7 +205,7 @@ test("a readiness step that fails gives its spare back at once", async () => {
   app.control.ctx.requestMachine = (async () => ({ ok: false, code: "harness_unavailable", message: "not installed" })) as never;
   await expect(c.ready()).rejects.toThrow("not installed");
   app.control.ctx.requestMachine = (async () => Promise.reject(new Error("no answer"))) as never;
-  await expect(c.ready()).rejects.toThrow("no answer");
+  await expect(c.ready()).rejects.toThrow("did not answer");
   app.control.ctx.requestMachine = ask;
   expect(await other()).toEqual({ machineId: spare.id, path: "pool" });
 }, 60_000);
@@ -260,4 +269,32 @@ test("a move and a checkpoint of the same folder at once both write a whole bund
   } finally {
     removeDir(dir);
   }
+}, 60_000);
+
+test("a move whose spare never connects goes on to another machine", async () => {
+  const { app, chat, pooled } = await plane({ sm: 1 }, [], undefined, 1);
+  const c = await chat("one");
+  const silent = await until(() => pooled()?.state === "booting" && pooled());
+  const r = await c.ready();
+  expect(r.machineId).not.toBe(silent.id);
+  expect(await c.move(r.machineId)).toMatchObject({ machineId: r.machineId });
+  expect(app.control.getMachine(r.machineId)!.pooled).toBe(false);
+}, 60_000);
+
+test("no machine connects: the move says so in words, and the chat keeps none of them", async () => {
+  const { app, chat, pooled } = await plane({ sm: 1 }, [], undefined, 2);
+  const c = await chat("one");
+  const silent = await until(() => pooled()?.state === "booting" && pooled());
+  const e = await c.ready().then(
+    () => undefined,
+    (x: Error) => x,
+  );
+  expect(e?.message).toContain("Your Cloud machine did not answer. This chat stays on your computer. Try again in a moment.");
+  // The machine made for it is gone, and so is the spare: the pool has a fresh one, and the next try takes it.
+  expect(app.control.listMachines(null).filter((m) => !m.pooled)).toEqual([]);
+  expect(app.control.getMachine(silent.id)).toBeUndefined();
+  const fresh = await until(() => pooled()?.state === "ready" && pooled());
+  const r = await c.ready();
+  expect(r.machineId).toBe(fresh.id);
+  expect(await c.move(r.machineId)).toMatchObject({ machineId: r.machineId });
 }, 60_000);

@@ -7,20 +7,12 @@ use super::*;
 fn clear_history_failure_status_uses_the_selected_locale() {
     const CHILD_ENV: &str = "CMUX_CLEAR_HISTORY_FAILURE_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("app::tests::clear_history_failure_status_uses_the_selected_locale")
+        cmux_unix_socket::runs_one_test(std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("app::tests::session_notices::clear_history_failure_status_uses_the_selected_locale")
             .arg("--exact")
             .arg("--nocapture")
             .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese clear-history failure child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .env("LC_ALL", "ja_JP.UTF-8"));
         return;
     }
 

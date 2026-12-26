@@ -90,10 +90,20 @@ pub(super) fn read(
     } else {
         file_stem(path)
     };
+    static USER_FINDER: std::sync::LazyLock<memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memmem::Finder::new(br#""type":"user.message""#));
+    static ASSISTANT_FINDER: std::sync::LazyLock<memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memmem::Finder::new(br#""type":"assistant.message""#));
+    static TITLE_FINDER: std::sync::LazyLock<memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memmem::Finder::new(br#""type":"session.title_changed""#));
+
     let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
-    let start = session
-        .first_record()?
-        .filter(|record| record.get("type").and_then(Value::as_str) == Some("session.start"));
+    let start: Option<Value> = {
+        let first = session.first_line_bytes()?;
+        serde_json::from_slice(&first).ok()
+    };
+    let start =
+        start.filter(|record| record.get("type").and_then(Value::as_str) == Some("session.start"));
     let data = start.as_ref().and_then(|record| record.get("data"));
     let text = |pointer: &str| {
         data.and_then(|data| data.pointer(pointer))
@@ -113,20 +123,17 @@ pub(super) fn read(
     };
 
     let (from, mut tally) = session.resume_point(prev, &stamp);
-    let user_finder = memmem::Finder::new(br#""type":"user.message""#);
-    let assistant_finder = memmem::Finder::new(br#""type":"assistant.message""#);
-    let title_finder = memmem::Finder::new(br#""type":"session.title_changed""#);
     let offset = session.fold_from(from, |line| {
-        if user_finder.find(line).is_some() {
+        if USER_FINDER.find(line).is_some() {
             tally.messages += 1;
             if tally.first_prompt.is_none()
                 && let Ok(record) = serde_json::from_slice::<Value>(line)
             {
                 tally.first_prompt = record.pointer("/data/content").and_then(prompt_text);
             }
-        } else if assistant_finder.find(line).is_some() {
+        } else if ASSISTANT_FINDER.find(line).is_some() {
             tally.messages += 1;
-        } else if title_finder.find(line).is_some()
+        } else if TITLE_FINDER.find(line).is_some()
             && let Ok(record) = serde_json::from_slice::<Value>(line)
         {
             let title = record.pointer("/data/title").and_then(Value::as_str).and_then(title_line);
