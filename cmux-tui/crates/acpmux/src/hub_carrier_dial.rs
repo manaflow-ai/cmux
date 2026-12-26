@@ -3,6 +3,16 @@
 use super::*;
 
 impl HubCarrier {
+    /// Whether `daemon`'s machine rests ([`crate::far_rest`]).
+    pub(crate) fn far_rest(&self, daemon: &str) -> Arc<crate::far_rest::FarRest> {
+        self.rests.of(daemon)
+    }
+
+    /// The hub's address book as just read: a machine heard since its pause no longer rests.
+    pub(crate) fn far_book(&self, beats: &std::collections::BTreeMap<String, u64>) {
+        self.rests.book(beats);
+    }
+
     /// One live path to `daemon`: a relay circuit with the Noise handshake done, its key pinned
     /// to the platform's `peer_key`, as a byte stream. The caller speaks WebSocket over it.
     pub async fn dial(&self, daemon: &str) -> Result<HubStream, String> {

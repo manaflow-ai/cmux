@@ -1,5 +1,6 @@
 //! Serving this machine's slot: registering on a relay and keeping the registration.
 
+use super::peers::{set_allowed, set_peer_services};
 use super::*;
 
 impl HubCarrier {

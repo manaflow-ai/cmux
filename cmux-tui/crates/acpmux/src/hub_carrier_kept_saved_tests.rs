@@ -69,6 +69,7 @@ async fn a_restarted_carrier_opens_the_kept_circuits_written_before_it() {
         Arc::downgrade(&before.alive),
         Duration::from_secs(30),
         Duration::from_secs(3600),
+        Arc::default(),
     );
     {
         let slot = before.kept.slot("machine-b", CircuitLane::Cheap);

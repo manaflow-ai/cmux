@@ -306,7 +306,8 @@ impl HubCarrier {
         if kept.live.as_ref().is_some_and(|mux| !mux.is_closed()) {
             return Ok(());
         }
-        let (mux, said, stages) = self.open_kept(daemon, lane, super::Path::Iroh).await?;
+        let (mux, said, stages) =
+            self.open_kept(daemon, lane, super::Path::Iroh, crate::far_rest::Opens::Own).await?;
         match tokio::time::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {
                 stages.log(daemon, "iroh");

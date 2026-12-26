@@ -46,6 +46,8 @@ impl Peer {
             #[cfg(test)]
             ssh_mux_override: std::sync::OnceLock::new(),
             wireguard: StdMutex::new(None),
+            #[cfg(test)]
+            far_rest_override: std::sync::OnceLock::new(),
             #[cfg(feature = "hub-carrier")]
             hub_carrier: std::sync::OnceLock::new(),
             link_host: std::sync::OnceLock::new(),
@@ -66,6 +68,7 @@ impl Peer {
             token_paths: StdMutex::new(HashMap::new()),
             replaying: StdMutex::new(HashMap::new()),
             carried: Default::default(),
+            sync_waits: AtomicBool::new(false),
             switched: AtomicBool::new(false),
             restarted: AtomicBool::new(false),
             dual_nonce: uuid::Uuid::now_v7().simple().to_string(),
@@ -765,27 +768,6 @@ impl Peer {
     /// The daemon run the peer named at its last handshake.
     pub fn person_instance(&self) -> Option<String> {
         self.person_instance.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// Set before the peer runs (`Hub::spawn_peer`), from its config or lease. A boundary peer
-    /// is dialed and kept (`peer_demand.rs` `closes_idle`), so a parked one wakes.
-    pub fn set_vm_boundary(&self, on: bool) {
-        self.vm_boundary.store(on, Ordering::SeqCst);
-        self.demand_changed();
-    }
-
-    /// From its config (`Hub::spawn_peer`, a reload): the person's own `group` for this machine.
-    pub fn set_group_override(&self, group: Option<String>) {
-        *self.group_override.lock().unwrap_or_else(|e| e.into_inner()) = group;
-    }
-
-    pub fn group_override(&self) -> Option<String> {
-        self.group_override.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// Whether this caller opts its remote chains on the peer out of the sandbox.
-    pub fn vm_boundary(&self) -> bool {
-        self.vm_boundary.load(Ordering::SeqCst)
     }
 
     /// From its config (`Hub::spawn_peer`, a reload): whether this Mac lends the peer its

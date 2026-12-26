@@ -4,6 +4,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::peers::set_peer_services;
 use super::*;
 
 /// A ticket source that counts its asks and gives none.

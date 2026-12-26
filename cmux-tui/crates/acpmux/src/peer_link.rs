@@ -189,6 +189,10 @@ pub fn frames_heard() -> u64 {
     FRAMES_HEARD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[path = "peer_link_state.rs"]
+mod state;
+pub use state::PeerState;
+
 #[path = "peer_silence_budget.rs"]
 mod silence_budget;
 pub use silence_budget::SilenceBudget;
@@ -734,55 +738,6 @@ pub(crate) mod test_jitter {
     }
 }
 
-/// What `host ls` shows for a peer (`state` in `_acpmux/peers`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PeerState {
-    /// The first attempt of a peer never reached (this run or a saved one).
-    Connecting,
-    /// Ready, and the peer answers.
-    Connected,
-    /// The WebSocket is open but the handshake has not finished, or a ping
-    /// went unanswered: slow, not gone.
-    Degraded,
-    /// Down after it was reached; its last-known sessions stay listed.
-    Reconnecting,
-    /// The daemon announced a restart; reconnect immediately once, keeping its sessions.
-    Restarting,
-    /// Never reached, and attempts failed. Attempts go on.
-    Offline,
-    /// Not dialed on purpose (`peer_demand.rs`): reachable when last linked; use connects it.
-    Idle,
-}
-
-impl PeerState {
-    /// Its `_acpmux/peer_state_changed` `link` (`protocol/peer_state.rs`), unfolded: a restart
-    /// is `restarting` there too. An older app reads `state`, `MachineLink::folded`.
-    pub fn wire(self) -> crate::protocol::peer_state::MachineLink {
-        use crate::protocol::peer_state::MachineLink as W;
-        match self {
-            Self::Connecting => W::Connecting,
-            Self::Connected => W::Connected,
-            Self::Degraded => W::Degraded,
-            Self::Reconnecting => W::Reconnecting,
-            Self::Restarting => W::Restarting,
-            Self::Offline => W::Offline,
-            Self::Idle => W::Idle,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Connecting => "connecting",
-            Self::Connected => "connected",
-            Self::Degraded => "degraded",
-            Self::Reconnecting => "reconnecting",
-            Self::Restarting => "restarting",
-            Self::Offline => "offline",
-            Self::Idle => "idle",
-        }
-    }
-}
-
 /// How recent a hub heartbeat must be to say the machine is up: a few heartbeats
 /// (`mesh_book::PUSHED_FRESH_MS`).
 pub const BEAT_FRESH_MS: u64 = 2 * 60_000;
@@ -823,6 +778,8 @@ pub struct Link {
     restarting: bool,
     /// Left undialed until something uses the peer (`peer_demand.rs`, `Link::idle`).
     pub(crate) idle: bool,
+    /// Its machine is paused, by its own word (`far_rest.rs`), the link open or not.
+    rests: bool,
     open: bool,
     ready: bool,
     overdue: bool,
@@ -851,6 +808,9 @@ impl Link {
     pub fn state(&self) -> PeerState {
         if self.restarting {
             return PeerState::Restarting;
+        }
+        if self.rests {
+            return PeerState::Paused;
         }
         if self.idle && !self.open {
             // Down when it was last linked: offline, and it reconnects on use.
@@ -1018,6 +978,15 @@ impl Link {
         (self.idle, self.restarting, self.open, self.ready, self.overdue) =
             (true, false, false, false, false);
         (self.ready_at, self.opened_at, self.retry_at) = (None, None, None);
+    }
+
+    /// The peer's machine rests, or no longer does.
+    pub(crate) fn rests(&mut self, rests: bool) {
+        self.rests = rests;
+    }
+
+    pub(crate) fn resting(&self) -> bool {
+        self.rests
     }
 
     /// How long the link has been ready, while it is.

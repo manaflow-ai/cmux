@@ -64,6 +64,7 @@ async fn kept(
         Arc::downgrade(&carrier.alive),
         Duration::from_secs(30),
         Duration::from_secs(300),
+        Arc::default(),
     );
     circuit.heard_at(Instant::now().checked_sub(ago).unwrap_or_else(Instant::now));
     carrier.kept.slot(daemon, lane).lock().await.live = Some(circuit.clone());

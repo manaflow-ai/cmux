@@ -137,7 +137,7 @@ pub(super) async fn list(
     // The peers at once, under one deadline: one by one, each with the request budget (600 s),
     // a stalled peer held the list for ten minutes. A peer left out is named, with why.
     let deadline = tokio::time::Instant::now() + PEERS_BUDGET;
-    let peers = hub.connected_peers();
+    let peers = hub.awake_peers();
     let replies = futures::future::join_all(peers.iter().map(|peer| {
         tokio::time::timeout_at(deadline, peer.request(method::MUX_BRIEFS, json!({"limit": 500})))
     }))

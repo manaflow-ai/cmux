@@ -394,6 +394,10 @@ impl Hub {
     async fn warm_reads(&self, peer: &crate::peer::Peer) -> Option<Instant> {
         let warm = &self.peer_snapshots.warm;
         let name = peer.name.as_str();
+        // A read ahead wakes a paused machine for nobody: the rows it needs wait until it is back.
+        if peer.far_resting() {
+            return Some(after(Instant::now(), WARM_EVERY));
+        }
         // `covers` waits for the store's thread. One behind reads nothing this round: the round
         // comes again after the interval.
         let Some(covers) = self.peer_snapshots.covers(name) else {
@@ -418,6 +422,10 @@ impl Hub {
             *later = Some(later.map_or(at, |l| l.min(at)));
         };
         for ask in asks {
+            if peer.far_resting() {
+                again(&mut later);
+                break;
+            }
             // Tried counts as read: a chat the peer refuses waits its interval too.
             let key = (name.to_owned(), ask.mux.clone());
             warm.state().read_at.insert(key, (ask.generation, Instant::now()));

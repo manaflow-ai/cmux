@@ -73,6 +73,7 @@ async fn keep(
         Arc::downgrade(&carrier.alive),
         every,
         idle,
+        Arc::default(),
     );
     let slot = carrier.kept.slot(daemon, CircuitLane::Cheap);
     let mut kept = slot.lock().await;

@@ -134,3 +134,32 @@ fn refused_status(status: u16) -> bool {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_tokens_tests.rs"]
 mod tests;
+
+/// `url` without its `token=` query items, and the first one's value.
+pub fn lift_query_token(url: &str) -> (String, Option<String>) {
+    let (rest, fragment) = url.split_once('#').map_or((url, None), |(r, f)| (r, Some(f)));
+    let Some((base, query)) = rest.split_once('?') else { return (url.to_owned(), None) };
+    let mut token = None;
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|item| match item.strip_prefix("token=") {
+            Some(t) => {
+                if token.is_none() && !t.is_empty() {
+                    token = Some(t.to_owned());
+                }
+                false
+            }
+            None => true,
+        })
+        .collect();
+    let mut out = base.to_owned();
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
+    }
+    if let Some(f) = fragment {
+        out.push('#');
+        out.push_str(f);
+    }
+    (out, token)
+}

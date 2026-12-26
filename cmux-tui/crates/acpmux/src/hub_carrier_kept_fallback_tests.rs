@@ -59,6 +59,7 @@ async fn keep(carrier: &Arc<HubCarrier>, daemon: &str) -> Arc<mux::Mux> {
         Arc::downgrade(&carrier.alive),
         Duration::from_secs(3600),
         Duration::from_secs(3600),
+        Arc::default(),
     );
     let slot = carrier.kept.slot(daemon, CircuitLane::Cheap);
     let mut kept = slot.lock().await;
@@ -97,6 +98,7 @@ async fn the_wait_between_tries_doubles_up_to_its_bound() {
         std::sync::Weak::new(),
         Duration::from_secs(3600),
         Duration::from_secs(3600),
+        Arc::default(),
     );
     circuit.fell_back(Duration::ZERO);
     assert!(circuit.rehome_due());

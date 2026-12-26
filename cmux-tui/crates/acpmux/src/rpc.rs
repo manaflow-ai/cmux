@@ -1289,6 +1289,11 @@ pub mod method {
     /// (`server/machine_routes.rs`): `{machine, count?}` -> `{machine, daemonId, openMs,
     /// roundTripsMs, p50Ms, p95Ms, p99Ms, paths}`. Local socket only.
     pub const MUX_MACHINE_ECHO: &str = "_acpmux/machine_echo";
+    /// Whether one of the person's other machines is paused, by its own word (`far_rest.rs`):
+    /// `{machine}` -> `{resting}`. Asks that machine nothing: any packet wakes it. A client whose
+    /// link runs through this daemon (`cmux remote connect --via-machine`) reads it before it
+    /// sends on its own. Local socket only.
+    pub const MUX_MACHINE_REST: &str = "_acpmux/machine_rest";
     /// Signing in enrolls this machine (`server/machine_enroll.rs`): `{accessToken, hub?, userId?,
     /// buildTag?}` -> `{outcome, relay?}`. Local socket only.
     pub const MUX_MACHINE_ENROLL: &str = "_acpmux/machine_enroll";
@@ -1435,16 +1440,7 @@ mod bounded_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "rpc_line_tests.rs"]
 mod line_tests;
-/// `_meta.acpmux` key: this call waits for the reply and gives it to its caller, so a lane's
-/// report of the turn does not reach the same session again.
-pub(crate) const READS_REPLY_META: &str = "readsReply";
 
-/// `_meta.acpmux` key of a `session/prompt`: how long, in ms, its caller still waits for the
-/// reply (`acpmux run --timeout`). A prompt for a chat on a peer whose link is down waits for the
-/// link that long, not only `PROMPT_LINK_WAIT` (`server/peer_forward/link_wait.rs`
-/// `brief_link_wait`).
-pub(crate) const LINK_WAIT_MS_META: &str = "linkWaitMs";
-
-/// On an acceptance: the receiver's inbox holds the message, and the idle receiver does not wake
-/// for it.
-pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";
+#[path = "rpc_meta.rs"]
+mod meta;
+pub(crate) use meta::{HELD_IN_INBOX, LINK_WAIT_MS_META, READS_REPLY_META};

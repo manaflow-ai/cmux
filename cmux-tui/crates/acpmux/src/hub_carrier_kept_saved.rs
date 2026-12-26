@@ -187,7 +187,7 @@ impl HubCarrier {
         if kept.live.as_ref().is_some_and(|mux| !mux.is_closed()) {
             return false;
         }
-        let why = match self.open_kept(daemon, lane, path).await {
+        let why = match self.open_kept(daemon, lane, path, crate::far_rest::Opens::Own).await {
             Ok((mux, said, _)) => match tokio::time::timeout(self.timings.handshake, said).await {
                 Ok(Ok(Ok(()))) => {
                     self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);

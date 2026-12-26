@@ -263,6 +263,7 @@ pub(crate) async fn dial_link(_socket: &Path, _host: &str) -> Result<BoxDuplex, 
     Err("the cmux link runs on Unix only".to_owned())
 }
 
+pub(super) use super::ping_stamp::{ping_stamp, pong_rtt};
 use super::probe_wake::{doubt_or_check, next_copy};
 
 /// Send `texts` on a probe's WebSocket, each within [`PROBE_EVERY`]; false when one did not go.
@@ -277,24 +278,6 @@ where
         }
     }
     true
-}
-
-/// Ping payload (microseconds since origin) so its pong measures RTT.
-pub(super) fn ping_stamp() -> Vec<u8> {
-    micros_since_origin().to_le_bytes().to_vec()
-}
-
-/// The round trip a pong measured, if it answers a [`ping_stamp`].
-pub(super) fn pong_rtt(payload: &[u8]) -> Option<Duration> {
-    let sent = u64::from_le_bytes(<[u8; 8]>::try_from(payload).ok()?);
-    let now = micros_since_origin();
-    (sent <= now).then(|| Duration::from_micros(now - sent))
-}
-
-fn micros_since_origin() -> u64 {
-    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let origin = ORIGIN.get_or_init(std::time::Instant::now);
-    u64::try_from(origin.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
 impl Peer {
@@ -1088,11 +1071,15 @@ impl Peer {
             // Without a shadow, wake at the exact moment the link's path falls in doubt or when
             // path/capability state changes, instead of polling every DOUBT_CHECK (500 ms).
             let shadow_active = shadow.is_some();
-            let dual_now = !shadow_active && self.dual_wanted(via);
-            let doubt_at = if !shadow_active && !dual_now { self.doubt_ahead(via) } else { None };
+            // Its machine is paused: this connection stays open and sends nothing until it is back.
+            let rests = self.far_resting();
+            let dual_now = !rests && !shadow_active && self.dual_wanted(via);
+            let doubt_at =
+                if !rests && !shadow_active && !dual_now { self.doubt_ahead(via) } else { None };
             tokio::select! {
                 _ = stopped.changed() => break,
-                _ = ping.tick() => {
+                _ = self.far_rest_turned(rests) => {}
+                _ = ping.tick(), if !rests => {
                     // The link took this path: its own pings measure it now.
                     if self.serving() == Some(via) && shadow.is_none() {
                         break;
@@ -1108,7 +1095,7 @@ impl Peer {
                         break;
                     }
                 }
-                () = doubt_or_check(&mut check, &mut paths_changed, shadow_active, dual_now, doubt_at) => {
+                () = doubt_or_check(&mut check, &mut paths_changed, shadow_active, dual_now, doubt_at), if !rests => {
                     let done = shadow.as_mut().is_some_and(|run| self.shadow_done(run));
                     let frames = match shadow.take() {
                         None if self.dual_wanted(via) => {

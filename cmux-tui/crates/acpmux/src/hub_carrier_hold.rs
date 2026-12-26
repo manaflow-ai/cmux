@@ -165,7 +165,9 @@ impl HubCarrier {
         if kept.no_mux_until.is_some_and(|until| Instant::now() < until) {
             return Err("the machine keeps no circuits".into());
         }
-        let (circuit, said, mut stages) = self.open_kept(daemon, lane, Path::Relay).await?;
+        // A warm is for a dial about to be made (a chat that moves).
+        let opens = if hold { crate::far_rest::Opens::Own } else { crate::far_rest::Opens::Use };
+        let (circuit, said, mut stages) = self.open_kept(daemon, lane, Path::Relay, opens).await?;
         let asked = Instant::now();
         match tokio::time::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {

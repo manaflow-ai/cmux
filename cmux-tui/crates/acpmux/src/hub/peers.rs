@@ -6,6 +6,7 @@ use acpmux_book::index::OriginState;
 use cmux_json::JsonSet as _;
 
 mod changes;
+mod linked;
 mod resolve;
 pub(super) use changes::CHANGES_PER_HOLD;
 pub(super) use resolve::{RemoteName, remote_closed, remote_match};
@@ -24,6 +25,8 @@ pub(super) fn peer_origin_state(peer: &crate::peer::Peer) -> OriginState {
             OriginState::Connected
         }
         crate::peer_link::PeerState::Idle => OriginState::Stale,
+        crate::peer_link::PeerState::Paused if peer.link().is_ready() => OriginState::Connected,
+        crate::peer_link::PeerState::Paused => OriginState::Stale,
         _ if peer.outage_ended.load(std::sync::atomic::Ordering::Acquire)
             || peer.link().down_since.is_some_and(|at| {
                 crate::store::now_ms().saturating_sub(at)
@@ -725,15 +728,6 @@ impl Hub {
 
     pub fn peer_by_name(&self, name: &str) -> Option<Arc<crate::peer::Peer>> {
         self.peer(name)
-    }
-
-    pub fn connected_peers(&self) -> Vec<Arc<crate::peer::Peer>> {
-        self.peers
-            .load()
-            .values()
-            .filter(|p| p.connected.load(std::sync::atomic::Ordering::SeqCst))
-            .cloned()
-            .collect()
     }
 
     /// Integration-test stand-in for an older peer (`Peer::forget_session_messages_for_tests`).

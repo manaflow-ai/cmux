@@ -282,6 +282,7 @@ pub(crate) mod vsock_listener;
 /// A test run's own keyring for kept credentials (`tests/support/daemon_env.rs`).
 #[doc(hidden)]
 pub use kept_credential::{TEST_KEYRING_ENV, forget_test_keyring};
+pub(crate) mod far_rest;
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;

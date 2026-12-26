@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::peers::set_allowed;
 use super::*;
 
 /// A Register source whose peers are whatever the test puts in, counting its asks.
