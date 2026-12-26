@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51967358574",
+  "recorded_at": "2026-12-26T15:34:13Z",
+  "reason": "cmux-tui d7d5d1903dc8 changes the image's cmux-tui (pinned 18b3017060f0)",
+  "dry_run": false,
+  "cmux_tui": "d7d5d1903dc8fca2fc5a579ff4182aa166f483cb",
+  "fixes": [
+    {
+      "sha": "bb7b5aa6cfdee9013d136dd6a8e1bcf98ef397ee",
+      "mergedAt": "2026-12-26T15:02:31Z",
+      "subject": "perf(cmux-hop-relay): O(1) dedup bitset, zero-alloc SentRing/RecentRing, word-wide incremental parity, bounded latest map, pinned timer, and single-lookup PoP dispatch (#89795)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T15:34:13Z",
+    "snapshot_id": "sh-64a3be5d51964e01a5bd3a8f2553cc5c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51967358574): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3a45af49cc50ce37aece2a386ef9cd7042eca4c3",
+    "image": "cloud-native-auto-d7d5d190-51967358574-1",
+    "revision": "ci-51967358574-1",
+    "at": "2026-12-26T15:34:13Z"
+  },
+  "rolled_back": false
+}
