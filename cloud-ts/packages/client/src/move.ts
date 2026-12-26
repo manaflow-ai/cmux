@@ -175,6 +175,10 @@ async function resolveLocal(client: CloudClient, target: LocalSession | string, 
 
 /** The transcript of a chat on this computer. */
 export function localTranscript(s: LocalSession, home: string = s.home ?? homedir()): LocalTranscriptFile[] {
+  // A harness can run new chats in Cloud without being able to move an existing session.
+  if (s.agent !== "claude" && s.agent !== "codex") {
+    throw new MoveError("unsupported_harness", "Move to Cloud supports only Claude Code and Codex chats. You can keep using this chat on this computer.");
+  }
   const files = findTranscript(s.agent, home, s.cwd, s.agentSessionId, s.agentHome);
   if (!files.length) throw new MoveError("no_transcript", "This chat's saved conversation wasn't found on this computer, so it can't move to Cloud. The chat is still here.");
   return files;
