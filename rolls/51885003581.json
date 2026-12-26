@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51885003581",
+  "recorded_at": "2026-12-26T02:52:07Z",
+  "reason": "cmux-tui 9e18feee7ea2 changes the image's cmux-tui (pinned 564b2327ae41)",
+  "dry_run": false,
+  "cmux_tui": "9e18feee7ea229d762ba74f1f70cd41767a89790",
+  "fixes": [
+    {
+      "sha": "9e18feee7ea229d762ba74f1f70cd41767a89790",
+      "mergedAt": "2026-12-26T02:15:20Z",
+      "subject": "perf(cmux-holder): zero-copy wire framing & Ring->socket sendmsg, vectored flush coalescing, single-mmap Ring, and lock-amortized HolderLink (#89431)"
+    },
+    {
+      "sha": "7bdc647c2a466fac81848bfdc57a3cfb6d532204",
+      "mergedAt": "2026-12-26T02:06:43Z",
+      "subject": "perf(cmux-app-feed): 5.7x scrub_prefix, 4.2x scrub, 3.3x bridge/proof, 3.0x canonical JSON & streaming SHA-256 (Wave 16C) (#89429)"
+    },
+    {
+      "sha": "5e7ba6df3bbe3d4de116502769d6285928f61d14",
+      "mergedAt": "2026-12-26T02:06:22Z",
+      "subject": "perf(cmux-focus-core): zero-clone close_focus/Openers::slot/successor/selected & borrowed reducer::successor (#89064)"
+    },
+    {
+      "sha": "d7ca606920d36061160d1eaa699016ab5ddb713b",
+      "mergedAt": "2026-12-25T17:59:05-08:00",
+      "subject": "acpmux: pin the macOS remote-chain profile identity #84955 moved (#89387)"
+    },
+    {
+      "sha": "9ea71d0c17200e1fbeddce2663e7e399ae1f6599",
+      "mergedAt": "2026-12-26T01:52:03Z",
+      "subject": "cmux chat --on vm: give the real reason, not \"sign in\" (#89388)"
+    },
+    {
+      "sha": "591923442ec36b7472d418f3f9494fa386b0bdf3",
+      "mergedAt": "2026-12-26T01:51:36Z",
+      "subject": "fix(updater): a new machine outside the rollout share reports held, not failed (#89326)"
+    },
+    {
+      "sha": "dc774a5b62071081aa0202fa4d37754f2249f07a",
+      "mergedAt": "2026-12-26T01:39:08Z",
+      "subject": "chore(next): base autofix at e0e2367c4f3b"
+    },
+    {
+      "sha": "e2982f21c6e54b33bb6c17880831490beb86cba6",
+      "mergedAt": "2026-12-25T17:30:28-08:00",
+      "subject": "cmux-cloud-api: only known development and staging addresses are told a backend (#89290)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T02:52:07Z",
+    "snapshot_id": "sh-dc6db3230c214775af315a48c73747be",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51885003581): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "38a8cc12f30b519e82d16ba556cf639af682faee",
+    "image": "cloud-native-auto-9e18feee-51885003581-1",
+    "revision": "ci-51885003581-1",
+    "at": "2026-12-26T02:52:07Z"
+  },
+  "rolled_back": false
+}
