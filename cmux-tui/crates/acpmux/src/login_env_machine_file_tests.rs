@@ -350,7 +350,9 @@ fn stamp_changes_for_delivery_rotation_and_revocation() {
 /// `DisableAICredentialUpload` knows every provider key the harnesses read.
 #[test]
 fn every_provider_key_is_an_ai_credential_to_the_policy() {
-    for key in super::PROVIDER_KEYS.iter().filter(|key| !key.ends_with("_BASE_URL")) {
+    let logins = crate::agent::foreign_login::LOGIN_ENV_OWNERS.iter().map(|login| login.key);
+    let keys = super::PROVIDER_KEYS.into_iter().chain(logins);
+    for key in keys.filter(|key| key.ends_with("_KEY") || key.ends_with("_TOKEN")) {
         assert!(cmux_config::managed::credentials::is_ai_credential(key), "{key}");
     }
 }
