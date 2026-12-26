@@ -221,13 +221,13 @@ function bridge(local: Local, name: string, env: Record<string, string> = {}, to
       .join("");
   };
   const deps = { client, registry: new MoveRegistry(movePaths(statePath).registry), local, hostId: `host-${name}`, home: localHome };
-  /** What the chat was told unasked of its move (`session_info_update`'s `_meta`), oldest first. */
-  const told = (sessionId: string) =>
+  /** Session Info updates sent to this page, oldest first. */
+  const info = (sessionId: string) =>
     (perSession.get(sessionId) ?? [])
       .filter((u) => u.sessionUpdate === "session_info_update")
-      .map((u) => ((u as { _meta?: Record<string, Meta> })._meta?.["cmux.cloud"] ?? {}) as Meta)
-      .filter((m) => m.move);
-  return { cmux, open, option, moved, told, text, prompt, deps, statePath, disconnect: () => peer.closed() };
+      .map((u) => ((u as { _meta?: Record<string, Meta> })._meta?.["cmux.cloud"] ?? {}) as Meta);
+  const told = (sessionId: string) => info(sessionId).filter((m) => m.move);
+  return { cmux, open, option, moved, info, told, text, prompt, deps, statePath, disconnect: () => peer.closed() };
 }
 
 async function onMachine(threadId: string, ...cmd: string[]): Promise<string> {
@@ -428,6 +428,67 @@ test("a move's start and end are said to the chat unasked, stamped as that move:
   expect(home.moved).toMatchObject({ place: "local" });
   local.close();
 }, 400_000);
+
+test("two chats in one folder reopen separately after one return conflicts and the other succeeds", async () => {
+  const local = new Local();
+  const repo = makeRepo("shared-folder");
+  const first = bridge(local, "shared-bridge");
+  // Only the press asks the bridge. Read the outcome from this page's session_info_update.
+  async function move(page: string, from?: string) {
+    const asked = (await first.option(page, from ? CLOUD.moveFrom : CLOUD.move, from ?? "here")).move!;
+    expect(asked.state).toBe(from ? "moving" : "returning");
+    expect(typeof asked.at).toBe("number");
+    return until(() => first.told(page).find(({ move }) => move?.at === asked.at && move?.to === asked.to && (move?.state === "done" || move?.state === "failed")), 15_000);
+  }
+  async function sendUp(word: string) {
+    const chat = await local.start(repo);
+    expect(await local.say(chat, word)).toBe(`turn 1: ${word}`);
+    const page = await first.open(repo);
+    const up = await move(page, chat);
+    expect(up.move).toMatchObject({ state: "done", to: "cloud" });
+    expect(up.moved).toMatchObject({ local: chat, place: "cloud" });
+    const thread = await client.thread(up.threadId!);
+    const chatId = first.deps.registry.find(chat)!.chatId;
+    expect(thread.machineId).toBeTruthy();
+    return { chat, chatId, page, thread, word };
+  }
+  try {
+    const a = await sendUp("heron");
+    const b = await sendUp("wren");
+    expect(a.thread.id).not.toBe(b.thread.id);
+    expect(a.thread.machineId).not.toBe(b.thread.machineId);
+    const original = readFileSync(join(repo, "a.txt"), "utf8");
+    writeFileSync(join(repo, "a.txt"), "edited here\n");
+    const conflict = await move(a.page);
+    expect(conflict.move).toMatchObject({ state: "failed", to: "local", code: "conflict", files: ["a.txt"] });
+    expect(conflict.moved).toMatchObject({ local: a.chat, place: "cloud" });
+    expect(first.told(b.page).some((m) => m.move!.to === "local")).toBe(false);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("edited here\n");
+    writeFileSync(join(repo, "a.txt"), original);
+    const home = await move(b.page);
+    expect(home.move).toMatchObject({ state: "done", to: "local" });
+    expect(home.moved).toMatchObject({ local: b.chat, place: "local" });
+    first.disconnect();
+
+    const second = bridge(local, "shared-bridge");
+    // Open both pages in reverse order from the same saved state. Only the session id distinguishes them.
+    await Promise.all([b, a].map(({ page }) => second.cmux.request("session/load", { sessionId: page, cwd: repo, mcpServers: [] })));
+    for (const [{ chat, chatId, page, thread, word }, place] of [[a, "cloud"], [b, "local"]] as const) {
+      expect(second.info(page).at(-1)).toMatchObject({ threadId: thread.id, machineId: thread.machineId, moved: { chatId, local: chat, place } });
+      expect(second.text(page, "user_message_chunk")).toBe(word);
+      expect(second.text(page)).toBe(`turn 1: ${word}`);
+    }
+    await expect(second.prompt(b.page, "wrong destination")).rejects.toThrow(/runs on this computer now/);
+    expect(await local.say(b.chat, "home")).toBe("turn 2: home");
+    expect(await second.prompt(a.page, "away")).toBe("turn 2: away");
+    expect(second.text(b.page)).toBe("turn 1: wren");
+    const prompts = (id: string) => app.control.events(id).flatMap(({ ev }) => ev.t === "user" ? [ev.text] : []);
+    expect(prompts(a.thread.id)).toEqual(["heron", "away"]);
+    expect(prompts(b.thread.id)).toEqual(["wren"]);
+  } finally {
+    local.close();
+  }
+}, 120_000);
 
 test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a Cloud chat, and comes home at wake", async () => {
   const local = new Local();
