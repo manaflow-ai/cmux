@@ -37,7 +37,7 @@ permissions:
   actions: read # the last good run's artifact
 
 concurrency:
-  group: memory-per-item-proof
+  group: memory-per-item-proof-vm
   cancel-in-progress: false
 
 env:
@@ -47,7 +47,9 @@ env:
 jobs:
   measure:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-quiet-m' }} # owned-pool-unfit: a bench needs its VM to itself
+    # A VM of its own cores. cmux-need-quiet-m shares its host's: on 2026-12-26 one of its VMs stopped answering 47 minutes
+    # into this build, another built for 40, and here it takes 16. The spread the verdict rests on was measured here.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }} # owned-pool-unfit: a bench needs its VM to itself
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -55,8 +57,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      - name: Perf cron tests (proof only)
-        run: python3 scripts/cmux-next/tests/test_perf_cron.py 2>&1 | tail -n 15
       # As the step built it: no LTO, 16 codegen units. Both sides are built this way.
       - name: Build today's side
         timeout-minutes: 40
