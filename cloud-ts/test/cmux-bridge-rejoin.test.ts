@@ -176,6 +176,24 @@ test("an explicitly bound chat (_meta.acpmux.chatId) rejoins its original thread
   expect(threadOf(await prompt(d, fork.sessionId, [{ type: "text", text: "forked" }]))).not.toBe(threadId);
 });
 
+function replies(b: B) {
+  let text = "";
+  b.peer.onNotify = (name, params) => {
+    const update = params.update as { sessionUpdate: string; content?: { text?: string } };
+    if (name === "session/update" && update.sessionUpdate === "agent_message_chunk") text += update.content?.text ?? "";
+  };
+  return () => text;
+}
+
+function expectTwoTurns(threadId: string) {
+  const events = app.control.events(threadId).map((e) => e.ev);
+  const ids = events.flatMap((e) => e.t === "user" ? [e.id] : []);
+  expect(ids).toHaveLength(2);
+  expect(ids.every(Boolean)).toBe(true);
+  expect(ids[0]).not.toBe(ids[1]);
+  expect(events.flatMap((e) => e.t === "turn_start" ? [e.id] : e.t === "turn_end" ? [e.stop] : [])).toEqual([ids[0], "end_turn", ids[1], "end_turn"]);
+}
+
 // Two bridges opened the same draft before either sent a prompt. One starts it and disconnects.
 // A second start under the same clientRef returns the old thread without delivering the new prompt.
 for (const method of ["session/load", "session/resume"]) {
@@ -195,21 +213,87 @@ for (const method of ["session/load", "session/resume"]) {
     const threads = app.control.listThreads().length;
     // cmux repeats the mode when opening a chat. Saving it must not erase the other bridge's binding.
     if (method === "session/load") await second.peer.request("session/set_mode", { sessionId, modeId: "default" });
-    let reply = "";
-    second.peer.onNotify = (name, params) => {
-      const update = params.update as { sessionUpdate: string; content?: { text?: string } };
-      if (name === "session/update" && update.sessionUpdate === "agent_message_chunk") reply += update.content?.text ?? "";
-    };
+    const reply = replies(second);
     const answer = await prompt(second, sessionId, [{ type: "text", text: "two" }]);
     expect(answer.stopReason).toBe("end_turn");
     expect(threadOf(answer)).toBe(threadId);
-    expect(reply).toBe("echo: two");
+    expect(reply()).toBe("echo: two");
     expect(said(threadId)).toEqual(["one", "two"]);
-    expect(app.control.events(threadId).filter((e) => e.ev.t === "turn_end")).toHaveLength(2);
+    expectTwoTurns(threadId);
     expect(app.control.getThread(threadId)!.machineId).toBe(machineId);
     expect(app.control.listThreads()).toHaveLength(threads);
     const meta = answer._meta["cmux.cloud"] as { terminalArgv: string[] };
     expect(meta.terminalArgv.slice(-4)).toEqual(["--thread", threadId, "--machine", machineId]);
     second.stop();
+  }, 30_000);
+
+  test(`${method}: two bridges sharing a fork continue the fork, never its parent`, async () => {
+    const chatId = `fork-parent-${method}`;
+    const parent = await chatWithATurn(chatId);
+    const a = bridge();
+    const b = bridge();
+    await Promise.all([init(a), init(b)]);
+    const args = { cwd: "/tmp", mcpServers: [] };
+    const { sessionId } = await a.peer.request<{ sessionId: string }>("session/fork", { sessionId: parent.sessionId, ...args });
+    // Even an explicit chat binding cannot redirect a fresh fork to the parent.
+    await b.peer.request(method, { ...args, sessionId, _meta: { acpmux: { chatId } } });
+    const threads = app.control.listThreads().length;
+    const fork = threadOf(await prompt(b, sessionId, [{ type: "text", text: "fork one" }]));
+    expect(fork).not.toBe(parent.threadId);
+    b.stop();
+    const reply = replies(a);
+    const answer = await prompt(a, sessionId, [{ type: "text", text: "fork two" }]);
+    expect(answer.stopReason).toBe("end_turn");
+    expect(threadOf(answer)).toBe(fork);
+    expect(said(fork)).toEqual(["fork one", "fork two"]);
+    expect(reply()).toBe("echo: fork two");
+    expectTwoTurns(fork);
+    expect(said(parent.threadId)).toEqual(["one"]);
+    expect(app.control.getThread(fork)!.machineId).toBe(parent.machineId);
+    expect(app.control.listThreads()).toHaveLength(threads + 1);
+    a.stop();
+  }, 30_000);
+
+  test(`${method}: a prompt queued after joining mid-turn waits for its own answer`, async () => {
+    const a = bridge();
+    const b = bridge();
+    await a.peer.request("initialize", { protocolVersion: 1, clientCapabilities: { elicitation: {} } });
+    await init(b);
+    const args = { cwd: "/tmp", mcpServers: [] };
+    const { sessionId } = await a.peer.request<{ sessionId: string }>("session/new", args);
+    await b.peer.request(method, { sessionId, ...args });
+    const threads = app.control.listThreads().length;
+    // Hold the first turn at an echo question until the machine confirms the second is queued.
+    const asked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    a.peer.onRequest = async (name) => {
+      if (name !== "elicitation/create") throw new Error(name);
+      asked.resolve();
+      await release.promise;
+      return { action: "accept", content: { text: "one" } };
+    };
+    const first = prompt(a, sessionId, [{ type: "text", text: "Ask question: first" }]);
+    await asked.promise;
+    const thread = app.control.listThreads().find((t) => t.clientRef === sessionId)!;
+    const reply = replies(b);
+    const second = prompt(b, sessionId, [{ type: "text", text: "two" }]);
+    const deadline = Date.now() + 5000;
+    while (!app.control.events(thread.id).some(({ ev }) => ev.t === "queue" && ev.items.some((q) => q.text === "two"))) {
+      if (Date.now() >= deadline) throw new Error("second prompt did not queue");
+      await Bun.sleep(5);
+    }
+    release.resolve();
+    const answer = await second;
+    expect(answer.stopReason).toBe("end_turn");
+    expect(threadOf(answer)).toBe(thread.id);
+    expect(said(thread.id)).toEqual(["Ask question: first", "two"]);
+    expectTwoTurns(thread.id);
+    // The bridge streams the conversation, including the other client's answer.
+    expect(reply()).toBe("oneecho: two");
+    expect(threadOf(await first)).toBe(thread.id);
+    expect(app.control.getThread(thread.id)!.machineId).toBe(thread.machineId);
+    expect(app.control.listThreads()).toHaveLength(threads + 1);
+    a.stop();
+    b.stop();
   }, 30_000);
 }
