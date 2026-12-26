@@ -1,45 +1,24 @@
-import "@xterm/xterm/css/xterm.css"; // a chunk loaded later does not bring its styles
 import { type ComponentType, lazy, type LazyExoticComponent, Suspense, useEffect, useMemo, useState } from "react";
 import { startRefusal, useCapabilities } from "../api/capabilities.ts";
 import { Link, match, navigate, usePath } from "../router.tsx";
 import { searchThreads } from "../search.ts";
 import { store, useLists } from "../store.ts";
-import { TerminalTabs, type TerminalView } from "../terminals.tsx";
+import { TerminalTabs } from "../terminals.tsx";
 import { ago, Dot, RefusalNote, type Slots, SlotsContext } from "../ui.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { NewChatPage } from "./new-chat.tsx";
+import { ownOn, useOwnMachines } from "./own/machines.ts";
 import { ShareButton } from "./share-button.tsx";
 import { useMembers, useSharedWithMe, useSharing } from "./shares.ts";
 import { useLink, useSession } from "./state.ts";
+import { View } from "./terminal-view.tsx";
 
 // The hosted app's shell, close to cmux on the Mac: a sidebar of chats and one page beside it. On
 // a narrow screen the sidebar is a page of its own. Only pages the hosted backend serves are here:
 // no accounts, API tokens, team members, environments or integrations.
 
-const Ghostty = lazy(() => import("./ghostty-terminal.tsx").then((m) => ({ default: m.GhosttyView })));
-const Xterm = lazy(() => import("../terminal.tsx").then((m) => ({ default: m.Terminal })));
 const Files = lazy(() => import("../files.tsx").then((m) => ({ default: m.Files })));
 
-let plain = false; // this browser cannot run Ghostty's renderer (no WebGL2, or it did not start)
-function View(p: TerminalView) {
-  const [other, setOther] = useState(plain);
-  return (
-    <Suspense fallback={<div className="io-note">Opening the terminal…</div>}>
-      {other ? (
-        <Xterm {...p} />
-      ) : (
-        <Ghostty
-          {...p}
-          onUnsupported={(error) => {
-            console.warn("Ghostty's renderer did not start; using xterm.js", error);
-            plain = true;
-            setOther(true);
-          }}
-        />
-      )}
-    </Suspense>
-  );
-}
 const SLOTS: Slots = {
   Terminal: (p) => <TerminalTabs machineId={p.machineId} cwd={p.cwd ?? undefined} onClose={p.onClose} View={View} />,
   Files: (p) => (
@@ -63,6 +42,7 @@ const loaders = {
   usage: () => import("../pages/usage.tsx"),
   settings: () => import("./settings.tsx"),
   shared: () => import("./shared-page.tsx"),
+  own: () => import("./own/page.tsx"),
 } satisfies Record<string, () => Promise<{ default: ComponentType<PageProps> }>>;
 type PageName = keyof typeof loaders;
 const pages = Object.fromEntries(Object.entries(loaders).map(([k, l]) => [k, lazy(l as () => Promise<{ default: ComponentType<PageProps> }>)])) as Record<PageName, LazyExoticComponent<ComponentType<PageProps>>>;
@@ -81,6 +61,9 @@ const ROUTES: [string, PageName, Record<string, string>?][] = [
   ["/app/skills", "knowledge", { kind: "skill" }],
   ["/app/skills/:id", "knowledge", { kind: "skill" }],
   ["/app/usage", "usage"],
+  ["/app/own", "own"],
+  ["/app/own/:id", "own"],
+  ["/app/own/:id/:workspace", "own"],
   ["/app/settings", "settings"],
 ];
 const MORE: { to: string; label: string; page: PageName }[] = [
@@ -136,6 +119,30 @@ function SharedWithMe({ path }: { path: string }) {
       ))}
       {shared.data && !threads.length && <div className="side-empty muted">Nothing yet.</div>}
       {(shared.data?.incomplete || shared.error) && <div className="side-empty muted">Some shared chats could not be loaded.</div>}
+    </>
+  );
+}
+
+/** The person's own Macs, when the platform has them on. */
+function OwnMacs({ path }: { path: string }) {
+  const own = useOwnMachines();
+  if (!ownOn(own)) return null;
+  const machines = own.data?.machines ?? [];
+  return (
+    <>
+      <div className="side-label">Own Macs</div>
+      {machines.map((m) => (
+        <Link key={m.machine} to={`/app/own/${m.machine}`} className="row" aria-current={path.startsWith(`/app/own/${m.machine}`) ? "page" : undefined} title={m.name}>
+          <Dot status="ready" />
+          <span className="title">{m.name || m.host || "Mac"}</span>
+        </Link>
+      ))}
+      {!own.data && <div className="side-empty muted">Your Macs could not be read.</div>}
+      {own.data && (
+        <Link to="/app/own" className="row" aria-current={path === "/app/own" ? "page" : undefined}>
+          <span className="title muted">{machines.length ? "Manage" : "No Mac can be reached"}</span>
+        </Link>
+      )}
     </>
   );
 }
@@ -202,6 +209,7 @@ function Sidebar({ path, onLeave }: { path: string; onLeave: () => void }) {
         )}
         {!shown.length && !q && !lists.loaded && <div className="side-empty muted">{link.refused ? "The chats could not be loaded." : "Loading chats…"}</div>}
         <SharedWithMe path={path} />
+        <OwnMacs path={path} />
         <div className="side-label">Cloud</div>
         {MORE.map((i) => (
           <Link key={i.to} to={i.to} className="row" aria-current={path === i.to || path.startsWith(`${i.to}/`) ? "page" : undefined} onPointerEnter={() => void loaders[i.page]()}>

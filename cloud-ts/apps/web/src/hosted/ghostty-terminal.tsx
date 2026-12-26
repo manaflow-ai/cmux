@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { TermSession, type TermState } from "../../../../packages/client/src/streams.ts";
-import { streamClient, type TerminalView } from "../terminals.tsx";
+import { streamClient, type TerminalView, type TermLink, type ViewHandlers } from "../terminals.tsx";
 import { CLICK_UNITS, countClicks, type Clicks } from "./ghostty/clicks.ts";
 import { debounce } from "./ghostty/debounce.ts";
 import { GhosttyTerminal, MOUSE, WHEEL } from "./ghostty/index.ts";
@@ -91,43 +91,49 @@ export function GhosttyView(p: TerminalView & { onUnsupported?: (error: unknown)
       // A replay repeats questions that were answered when they were new. Only output after it gets answers.
       let replayed = now.current.fresh ? 0 : Number.POSITIVE_INFINITY;
       let attached = 0;
-      const session: TermSession = new TermSession(
-        streamClient(),
-        { machineId: p.machineId, termId: p.termId, cols: first?.cols, rows: first?.rows, create: { cwd: p.cwd } },
-        {
-          data: (bytes, done) => {
-            if (dead) return done();
-            const start = session.next - bytes.length;
-            let at = 0;
-            for (const q of scanner.scan(bytes)) {
-              if (start + q.end <= replayed) continue;
-              // Up to the question first: the answer may be where the cursor is.
-              terminal.write(bytes.subarray(at, q.end));
-              at = q.end;
-              const said = answer(q, { cols: terminal.cols, rows: terminal.rows, cursor: terminal.cursor, mode: (m) => terminal.mode(m) }, THEME);
-              if (said) session.write(said);
-            }
-            terminal.write(bytes.subarray(at));
-            // The renderer has the bytes: a hidden page, which draws nothing, must not hold the program up.
-            done();
-          },
-          reset: () => {
-            scanner = new QueryScanner();
-            if (!dead) terminal.reset();
-          },
-          state: (s, detail) => {
-            if (s === "attached" && (attached++ > 0 || !now.current.fresh)) replayed = session.info?.head ?? 0;
-            setState({ s, detail });
-            now.current.onState?.(s);
-          },
+      let asked = first;
+      const handlers: ViewHandlers = {
+        data: (bytes, done) => {
+          if (dead) return done();
+          const start = session.next - bytes.length;
+          let at = 0;
+          for (const q of scanner.scan(bytes)) {
+            if (start + q.end <= replayed) continue;
+            // Up to the question first: the answer may be where the cursor is.
+            terminal.write(bytes.subarray(at, q.end));
+            at = q.end;
+            const said = answer(q, { cols: terminal.cols, rows: terminal.rows, cursor: terminal.cursor, mode: (m) => terminal.mode(m) }, THEME);
+            if (said) session.write(said);
+          }
+          terminal.write(bytes.subarray(at));
+          // The renderer has the bytes: a hidden page, which draws nothing, must not hold the program up.
+          done();
         },
-      );
+        reset: () => {
+          scanner = new QueryScanner();
+          if (!dead) terminal.reset();
+        },
+        state: (s, detail) => {
+          if (s === "attached" && (attached++ > 0 || !now.current.fresh)) replayed = session.info?.head ?? 0;
+          setState({ s, detail });
+          now.current.onState?.(s);
+        },
+        grid: (cols, rows) => {
+          if (!dead) terminal.resize(cols, rows);
+        },
+      };
+      const size = { cols: first?.cols, rows: first?.rows };
+      const session: TermLink = now.current.open
+        ? now.current.open(size, handlers)
+        : new TermSession(streamClient(), { machineId: p.machineId, termId: p.termId, ...size, create: { cwd: p.cwd } }, handlers);
       if (!dead) live.current = { terminal, send: (data) => session.write(data) };
       terminal.setFocus(document.activeElement === field.current);
       const resized = debounce(() => {
         const next = dead ? null : terminal.fit();
-        if (!next || (next.cols === terminal.cols && next.rows === terminal.rows)) return;
-        terminal.resize(next.cols, next.rows);
+        if (!next || (next.cols === asked?.cols && next.rows === asked.rows)) return;
+        asked = next;
+        // Where others view the terminal too, its grid comes back as `grid`.
+        if (!now.current.open) terminal.resize(next.cols, next.rows);
         void session.resize(next.cols, next.rows);
       }, 120);
       report = resized;

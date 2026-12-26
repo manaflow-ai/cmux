@@ -1,0 +1,171 @@
+import { useState } from "react";
+import { Link } from "../../router.tsx";
+import { Dot, Empty, ErrorNote, Page, Section, useAction } from "../../ui.tsx";
+import { useSession } from "../state.ts";
+import { View } from "../terminal-view.tsx";
+import { type MacState, type MacWorkspace, useMac } from "./mac.ts";
+import { addBrowser, forgetBrowser, joinCode, type OwnMachine, ownOn, useDevice, useOwnMachines } from "./machines.ts";
+
+// The person's own Macs: adding this browser, the list, and one Mac's workspaces and terminals.
+
+/** Printable ASCII, because it is shown on every machine of the person. */
+const browserName = () => `Browser on ${navigator.platform || "a computer"}`.replace(/[^ -~]/g, "").slice(0, 64);
+
+export function SetUp({ user }: { user: string }) {
+  const [pasted, setPasted] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  return (
+    <Section title="Add this browser" description="Your Macs accept only devices that you added yourself.">
+      <p>
+        On a Mac that is signed in to cmux, run <code>cmux machine add</code> in a terminal. Paste the line that it prints here.
+      </p>
+      <form
+        className="toolbar"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const code = joinCode(pasted);
+          if (!code) return setError("There is no join code in this text. It starts with cmj_.");
+          setPending(true);
+          setError(await addBrowser(user, code, browserName()));
+          setPending(false);
+          setPasted("");
+        }}
+      >
+        <input className="input grow" value={pasted} onChange={(e) => setPasted(e.target.value)} aria-label="Join code" placeholder="cmj_…" autoComplete="off" spellCheck={false} />
+        <button type="submit" className="btn primary" disabled={pending || !pasted.trim()}>
+          {pending ? "Adding…" : "Add"}
+        </button>
+      </form>
+      <ErrorNote>{error}</ErrorNote>
+    </Section>
+  );
+}
+
+/** What the page says while a Mac is not open. */
+export function macWords(state: MacState): { title: string; text: string } | null {
+  switch (state.k) {
+    case "open":
+      return null;
+    case "connecting":
+      return { title: "Connecting to your Mac", text: "" };
+    case "waiting":
+      return { title: "Waiting for your Mac", text: "You just added this browser. Your Mac accepts it within a minute, and this page opens by itself." };
+    case "no-key":
+      return { title: "This browser is not added", text: "" };
+    case "lost":
+      return { title: "Your Mac does not answer", text: "Check that it is on and that cmux is open. This page tries again by itself." };
+    case "refused":
+      return {
+        title: state.text,
+        text:
+          state.code === "consent_required"
+            ? "Turn them on in cmux on that Mac. This page opens by itself."
+            : state.code === "unknown_browser"
+              ? "Remove this browser from the Own Macs page and add it again."
+              : "This page tries again by itself.",
+      };
+  }
+}
+
+function Terminals({ machine, workspace }: { machine: OwnMachine; workspace: MacWorkspace }) {
+  const link = useMac(machine);
+  const [picked, setPicked] = useState<number | null>(null);
+  const terminals = workspace.terminals;
+  const shown = terminals.find((t) => t.surface === picked) ?? terminals[0];
+  return (
+    <div className="io-terms own-terms">
+      <div className="io-tabs">
+        <Link to={`/app/own/${machine.machine}`} className="btn ghost sm" title="All workspaces">
+          {workspace.name}
+        </Link>
+        {terminals.map((t) => (
+          <button key={t.surface} type="button" className={`io-tab ${t === shown ? "sel" : ""}`} aria-pressed={t === shown} onClick={() => setPicked(t.surface)}>
+            {t.title}
+          </button>
+        ))}
+      </div>
+      {shown ? (
+        <View key={shown.surface} machineId={machine.machine} termId={String(shown.surface)} open={(size, h) => link.view(shown.surface, size, h)} />
+      ) : (
+        <div className="io-note">This workspace has no terminal.</div>
+      )}
+    </div>
+  );
+}
+
+function Mac({ machine, workspace }: { machine: OwnMachine; workspace?: string }) {
+  const link = useMac(machine);
+  const here = workspace === undefined ? undefined : link.workspaces?.find((w) => String(w.id) === workspace);
+  // A terminal that was open stays on the screen while the connection comes back.
+  if (here) return <Terminals machine={machine} workspace={here} />;
+  const said = macWords(link.state);
+  return (
+    <Page title={machine.name || machine.host || "Mac"} description="Your own Mac. What you type here runs on it.">
+      {said ? (
+        <Empty title={said.title}>{link.state.k === "no-key" ? <Link to="/app/own">Add this browser</Link> : said.text}</Empty>
+      ) : link.workspaces?.length ? (
+        <Section title="Workspaces">
+          <div className="table">
+            {link.workspaces.map((w) => (
+              <Link key={w.id} to={`/app/own/${machine.machine}/${w.id}`} className="table-row">
+                <span className="grow ellipsis">{w.name}</span>
+                <span className="muted small">
+                  {w.terminals.length} terminal{w.terminals.length === 1 ? "" : "s"}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </Section>
+      ) : (
+        <Empty title="No workspaces are open on this Mac" />
+      )}
+    </Page>
+  );
+}
+
+function Macs({ machines, user }: { machines: OwnMachine[]; user: string }) {
+  const remove = useAction();
+  return (
+    <Page title="Own Macs" description="The Macs that you signed in to cmux. The connection is encrypted between this browser and the Mac.">
+      {machines.length ? (
+        <div className="table">
+          {machines.map((m) => (
+            <Link key={m.machine} to={`/app/own/${m.machine}`} className="table-row">
+              <Dot status="ready" />
+              <span className="grow ellipsis">{m.name || m.host || "Mac"}</span>
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <Empty title="No Mac can be reached">A Mac is listed while it is on and cmux is open on it.</Empty>
+      )}
+      <Section title="This browser" description="Signing out removes it too.">
+        <button type="button" className="btn" disabled={remove.pending} onClick={() => void forgetBrowser(user)}>
+          Remove this browser
+        </button>
+      </Section>
+    </Page>
+  );
+}
+
+export default function OwnPage({ params }: { params: Record<string, string> }) {
+  const { account } = useSession();
+  const listed = useOwnMachines();
+  const key = useDevice(account.user.id);
+  if (!listed.data || key === undefined)
+    return (
+      <Page title="Own Macs">
+        {listed.loading || (listed.data && key === undefined) ? <div aria-busy="true" /> : <Empty title={ownOn(listed) ? "Your Macs could not be read" : "Own Macs are not available here"}>{ownOn(listed) && listed.error}</Empty>}
+      </Page>
+    );
+  if (key === null)
+    return (
+      <Page title="Own Macs">
+        <SetUp user={account.user.id} />
+      </Page>
+    );
+  const machine = params.id && listed.data.machines.find((m) => m.machine === params.id);
+  if (machine) return <Mac key={machine.machine} machine={machine} workspace={params.workspace} />;
+  return <Macs machines={listed.data.machines} user={account.user.id} />;
+}

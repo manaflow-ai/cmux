@@ -26,6 +26,6 @@ run = '''
 set -euo pipefail
 cd cloud-ts
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-bun test test/web.test.tsx test/web-server.test.ts test/web-features.test.ts test/web-hosted.test.ts
+bun test test/web.test.tsx test/web-server.test.ts test/web-features.test.ts test/web-hosted.test.ts test/web-hosted-own.test.ts
 bun apps/web/scripts/build-hosted.ts
 '''
