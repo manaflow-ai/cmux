@@ -1,0 +1,175 @@
+use super::*;
+use crate::hub::NewRequest;
+use crate::routes;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+fn test_hub(root: &Path) -> (Arc<Hub>, HarnessProfile) {
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut config: crate::config::Config = serde_json::from_value(json!({
+        "store": {"mode": "memory"},
+        "harnesses": {
+            "antigravity": {
+                "argv": ["python3", fake],
+                "family": "antigravity",
+                "env": {"TEST_HARNESS_MARKER": "v1"}
+            }
+        },
+        "defaultHarness": "antigravity",
+    }))
+    .unwrap();
+    config.path = Some(root.join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(root.join("cmux.json"));
+    let profile = config.harnesses["antigravity"].clone();
+    let store = crate::store::open(&config.store, root).unwrap();
+    (Hub::new(config, store), profile)
+}
+
+async fn make_session(hub: &Arc<Hub>, root: &Path, name: &str) -> Arc<Session> {
+    let req = NewRequest {
+        harness: Some("antigravity".into()),
+        cwd: Some(root.to_path_buf()),
+        name: Some(name.into()),
+        ..Default::default()
+    };
+    hub.new_session(req).await.unwrap()
+}
+
+#[tokio::test]
+async fn read_profile_for_launch_env_and_antigravity_homes_hit_cache() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, profile) = test_hub(root.path());
+    let session = make_session(&hub, root.path(), "ag-cache-hit").await;
+    let meta = session.meta();
+    let defaults = BTreeMap::new();
+
+    let first = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 1);
+
+    // Repeated calls via read_profile_for, launch_env, and antigravity_homes_for all reuse the
+    // cached projection instead of re-running spawn_profile_read.
+    for _ in 0..5 {
+        let again = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+        assert_eq!(again, first);
+    }
+    for _ in 0..5 {
+        let (_is_claude, env) = hub.launch_env(&meta).await.unwrap();
+        assert_eq!(env.get("TEST_HARNESS_MARKER").map(String::as_str), Some("v1"));
+    }
+    for _ in 0..5 {
+        let homes = hub.antigravity_homes_for(&session).await;
+        assert!(!homes.is_empty());
+    }
+    assert_eq!(
+        hub.read_profile_builds.load(Ordering::SeqCst),
+        1,
+        "repeated read_profile_for / launch_env / antigravity_homes_for must build once"
+    );
+}
+
+#[tokio::test]
+async fn read_profile_cache_invalidates_on_session_env_route_epoch_and_forget() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, profile) = test_hub(root.path());
+    let session = make_session(&hub, root.path(), "ag-cache-inval").await;
+    let mut meta = session.meta();
+    let defaults = BTreeMap::new();
+
+    let p1 = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 1);
+    assert_eq!(p1.env.get("CUSTOM_KEY"), None);
+
+    // 1. Session env change invalidates immediately.
+    meta.session_env.insert("CUSTOM_KEY".into(), "alpha".into());
+    let p2 = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 2);
+    assert_eq!(p2.env.get("CUSTOM_KEY").map(String::as_str), Some("alpha"));
+
+    // 2. Route binding change invalidates immediately via routes::epoch() / StateStamp.
+    let (routes_dir, state_dir) = routes::places(&*hub.config.read().await);
+    let route = serde_json::from_value(json!({
+        "kind": "direct-subscription",
+        "families": ["antigravity"]
+    }))
+    .unwrap();
+    routes::add(routes_dir.as_deref(), "ag-route-1", &route, false).unwrap();
+    routes::set_binding(&state_dir, &format!("chat:{}", meta.id), Some("ag-route-1")).unwrap();
+    let p3 = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 3);
+    assert_eq!(p3.env.get(crate::routes::NAME_KEY).map(String::as_str), Some("ag-route-1"));
+
+    // 3. Explicit Hub epoch bump (catalog reload / settings watch) invalidates immediately.
+    hub.bump_read_profile_epoch();
+    let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 4);
+
+    // 4. Forgetting the session drops its cache entry (close / eviction path).
+    hub.forget_read_profile(&meta.id);
+    assert_eq!(hub.read_profile_cache.lock().unwrap().len(), 0);
+    let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 5);
+}
+
+#[tokio::test]
+async fn read_profile_cache_stays_bounded_to_max_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, profile) = test_hub(root.path());
+    let base = make_session(&hub, root.path(), "ag-bound").await.meta();
+    let defaults = BTreeMap::new();
+
+    for i in 0..(super::profile::MAX_READ_PROFILE_ENTRIES + 25) {
+        let mut meta = base.clone();
+        meta.id = format!("bounded-session-{i}");
+        let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    }
+    let len = hub.read_profile_cache.lock().unwrap().len();
+    assert_eq!(len, super::profile::MAX_READ_PROFILE_ENTRIES);
+}
+
+#[derive(Clone, Default)]
+struct BufWriter(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for BufWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn read_profile_for_does_not_spam_info_log_while_spawn_profile_for_still_logs() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, profile) = test_hub(root.path());
+    let session = make_session(&hub, root.path(), "ag-log-gate").await;
+    let meta = session.meta();
+    let defaults = BTreeMap::new();
+
+    let buf = BufWriter::default();
+    let writer = buf.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    // Read-only projection (`preparing_launch == false`): must NOT emit the INFO launch line.
+    let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    let after_read = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
+    assert!(
+        !after_read.contains("agent launches with no delivered credential"),
+        "read_profile_for must not log launch INFO line, got: {after_read}"
+    );
+
+    // Actual launch preparation (`preparing_launch == true`): preserves the INFO line.
+    let _ = hub.spawn_profile_for(&meta, &profile, &defaults).await.unwrap();
+    let after_spawn = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
+    assert!(
+        after_spawn.contains("agent launches with no delivered credential"),
+        "spawn_profile_for must keep the INFO launch line, got: {after_spawn}"
+    );
+}

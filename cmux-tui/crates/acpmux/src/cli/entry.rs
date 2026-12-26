@@ -360,6 +360,18 @@ fn runtime_workers(args: &[OsString]) -> Option<usize> {
 /// these futures on the stack the daemon gives them.
 pub const WORKER_STACK_BYTES: usize = 8 << 20;
 
+/// Cap on Tokio's blocking thread pool for small worker-bounded CLI / stdio MCP runtimes.
+const SMALL_MAX_BLOCKING_THREADS: usize = 8;
+
+/// Cap on Tokio's blocking thread pool for the daemon and interactive CLI runtimes.
+/// Every runtime thread reserves `WORKER_STACK_BYTES` (8 MiB); Tokio defaults to 512 blocking
+/// threads, so bursty startup/FS work on a busy Mac spawned >100 blocking threads (~1.1 GB
+/// virtual / ~24 MB resident stack). Bounding to `[16, 32]` preserves ample concurrency for
+/// `on_every_core` (max 8) and concurrent store/transcript/subagent I/O without thread bloat.
+pub(crate) fn daemon_max_blocking_threads(cores: usize) -> usize {
+    cores.saturating_mul(2).clamp(16, 32)
+}
+
 #[cfg(test)]
 fn runtime(args: &[OsString]) -> std::io::Result<tokio::runtime::Runtime> {
     runtime_with(crate::daemon_priority::is_daemon_run(args), runtime_workers(args))
@@ -368,6 +380,14 @@ fn runtime(args: &[OsString]) -> std::io::Result<tokio::runtime::Runtime> {
 fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::runtime::Runtime> {
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.thread_stack_size(WORKER_STACK_BYTES);
+    let max_blocking = if !daemon && workers.is_some() {
+        SMALL_MAX_BLOCKING_THREADS
+    } else {
+        let cores =
+            std::thread::available_parallelism().map(std::num::NonZeroUsize::get).unwrap_or(4);
+        daemon_max_blocking_threads(cores)
+    };
+    builder.max_blocking_threads(max_blocking);
     // The daemon outranks the work it supervises (`daemon_priority.rs`): its nice before any
     // runtime thread starts (they inherit it), and each runtime thread's QoS on macOS.
     if daemon {

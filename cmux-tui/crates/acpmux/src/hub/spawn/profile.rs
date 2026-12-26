@@ -2,6 +2,115 @@
 use super::requirements::require_launch_credential;
 use super::*;
 use cmux_json::JsonSet as _;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// Maximum number of per-session read-only profile projections cached on a [`Hub`].
+pub(super) const MAX_READ_PROFILE_ENTRIES: usize = 512;
+
+/// Upper bound on how long a cached read-only profile projection stays reusable before
+/// recomputing (even if no tracked epoch/stamp moved, e.g. an external in-place edit to a
+/// route file). Explicit epoch/stamp/key checks invalidate immediately on any local change.
+const READ_PROFILE_TTL: Duration = Duration::from_secs(30);
+
+/// All inputs that determine the outcome of `spawn_profile_read(meta, false, false, profile,
+/// defaults_env, None)`. Any change forces a cache miss immediately.
+#[derive(Debug, Clone, PartialEq)]
+struct ReadProfileKey {
+    harness: String,
+    family: Option<String>,
+    cwd: PathBuf,
+    remote_origin: bool,
+    vm_boundary: bool,
+    preset: Option<String>,
+    model_request: Option<String>,
+    credential_connection: Option<String>,
+    credential_withdrawn: bool,
+    session_env: BTreeMap<String, String>,
+    chat_store: Option<PathBuf>,
+    agent_session_id_present: bool,
+    stop_condition: Option<String>,
+    workspace_id: Option<String>,
+    cmux_rules_in_transcript: bool,
+    cmux_preset_prompt: Option<String>,
+    cmux_context: Option<Vec<crate::context_inventory::ContextPart>>,
+    tools: crate::store::ToolInventory,
+    manifest: Option<crate::session_manifest::SessionManifest>,
+    permission_policy: Option<String>,
+    sr2_person: bool,
+    tags: BTreeMap<String, crate::store::Tag>,
+    profile: HarnessProfile,
+    defaults_env: BTreeMap<String, String>,
+    discovered: bool,
+    preset_value: Option<crate::config::Preset>,
+    default_permission_policy: crate::config::PermissionPolicy,
+    routes_dir: Option<PathBuf>,
+    routes_state: PathBuf,
+    hub_epoch: u64,
+    routes_epoch: u64,
+    routes_stamp: crate::routes::StateStamp,
+    settings_stamp: (PathBuf, Option<crate::user_settings::Stamp>),
+}
+
+struct ReadProfileEntry {
+    key: ReadProfileKey,
+    profile: HarnessProfile,
+    built_at: Instant,
+    last_used: Instant,
+}
+
+/// Bounded per-session cache for read-only [`Hub::read_profile_for`] / [`Hub::launch_env`] calls.
+#[derive(Default)]
+pub(in crate::hub) struct ReadProfileCache {
+    entries: HashMap<String, ReadProfileEntry>,
+}
+
+impl ReadProfileCache {
+    fn get(
+        &mut self,
+        session_id: &str,
+        key: &ReadProfileKey,
+        now: Instant,
+    ) -> Option<HarnessProfile> {
+        let entry = self.entries.get_mut(session_id)?;
+        if now.saturating_duration_since(entry.built_at) >= READ_PROFILE_TTL || entry.key != *key {
+            return None;
+        }
+        entry.last_used = now;
+        Some(entry.profile.clone())
+    }
+
+    fn insert(
+        &mut self,
+        session_id: String,
+        key: ReadProfileKey,
+        profile: HarnessProfile,
+        now: Instant,
+    ) {
+        if !self.entries.contains_key(&session_id)
+            && self.entries.len() >= MAX_READ_PROFILE_ENTRIES
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(id, _)| id.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries
+            .insert(session_id, ReadProfileEntry { key, profile, built_at: now, last_used: now });
+    }
+
+    pub(in crate::hub) fn remove(&mut self, session_id: &str) {
+        self.entries.remove(session_id);
+    }
+
+    #[cfg(test)]
+    pub(in crate::hub) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
 
 impl Hub {
     /// `session/new` or `session/load` params for acpmux session `id`'s ACP
@@ -139,6 +248,95 @@ impl Hub {
             .map(|(p, ..)| p)
     }
 
+    /// Invalidates all cached read-only profile projections on this [`Hub`].
+    pub(in crate::hub) fn bump_read_profile_epoch(&self) {
+        self.read_profile_epoch.fetch_add(1, Ordering::Release);
+    }
+
+    /// Drops any cached read-only profile projection for `session_id` (on close/eviction).
+    pub(in crate::hub) fn forget_read_profile(&self, session_id: &str) {
+        self.read_profile_cache.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
+    }
+
+    fn build_read_profile_key(
+        &self,
+        cfg: &crate::config::Config,
+        meta: &SessionMeta,
+        profile: &HarnessProfile,
+        defaults_env: &BTreeMap<String, String>,
+    ) -> ReadProfileKey {
+        let (routes_dir, routes_state) = crate::routes::places(cfg);
+        let routes_stamp = crate::routes::state_stamp(routes_dir.as_deref(), &routes_state);
+        let settings_stamp = crate::user_settings::file_stamp();
+        let preset_value = meta.preset.as_deref().and_then(|name| cfg.presets.get(name).cloned());
+        ReadProfileKey {
+            harness: meta.harness.clone(),
+            family: meta.family.clone(),
+            cwd: meta.cwd.clone(),
+            remote_origin: meta.remote_origin,
+            vm_boundary: meta.vm_boundary,
+            preset: meta.preset.clone(),
+            model_request: meta.model_request.clone(),
+            credential_connection: meta.credential_connection.clone(),
+            credential_withdrawn: meta.credential_withdrawn,
+            session_env: meta.session_env.clone(),
+            chat_store: meta.chat_store.clone(),
+            agent_session_id_present: meta.agent_session_id.is_some(),
+            stop_condition: meta.stop_condition.clone(),
+            workspace_id: meta.workspace_id.clone(),
+            cmux_rules_in_transcript: meta.cmux_rules_in_transcript,
+            cmux_preset_prompt: meta.cmux_preset_prompt.clone(),
+            cmux_context: meta.cmux_context.clone(),
+            tools: meta.tools.clone(),
+            manifest: meta.manifest.clone(),
+            permission_policy: meta.permission_policy.clone(),
+            sr2_person: super::super::host_level::sr2_person(meta),
+            tags: meta.tags.clone(),
+            profile: profile.clone(),
+            defaults_env: defaults_env.clone(),
+            discovered: cfg.discovered.contains(&meta.harness),
+            preset_value,
+            default_permission_policy: cfg.permission_policy,
+            routes_dir,
+            routes_state,
+            hub_epoch: self.read_profile_epoch.load(Ordering::Acquire),
+            routes_epoch: crate::routes::epoch(),
+            routes_stamp,
+            settings_stamp,
+        }
+    }
+
+    async fn read_profile_with_key(
+        &self,
+        meta: &SessionMeta,
+        profile: &HarnessProfile,
+        defaults_env: &BTreeMap<String, String>,
+        key: ReadProfileKey,
+    ) -> Result<HarnessProfile, RpcError> {
+        // Lockdown allowlists always apply immediately, never bypassed by cached reads.
+        crate::lockdown::check_start(&meta.harness, meta.model_request.as_deref())?;
+        let now = Instant::now();
+        if let Some(hit) = self
+            .read_profile_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&meta.id, &key, now)
+        {
+            return Ok(hit);
+        }
+        let (built, ..) =
+            self.spawn_profile_read(meta, false, false, profile, defaults_env, None).await?;
+        #[cfg(test)]
+        self.read_profile_builds.fetch_add(1, Ordering::SeqCst);
+        self.read_profile_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            meta.id.clone(),
+            key,
+            built.clone(),
+            Instant::now(),
+        );
+        Ok(built)
+    }
+
     /// Project the file locations and settings used for saved output.
     /// Never mint a fresh credential or contact an owner app for a read.
     pub(in crate::hub) async fn read_profile_for(
@@ -147,9 +345,11 @@ impl Hub {
         profile: &HarnessProfile,
         defaults_env: &std::collections::BTreeMap<String, String>,
     ) -> Result<HarnessProfile, RpcError> {
-        self.spawn_profile_read(meta, false, false, profile, defaults_env, None)
-            .await
-            .map(|(p, ..)| p)
+        let key = {
+            let cfg = self.config.read().await;
+            self.build_read_profile_key(&cfg, meta, profile, defaults_env)
+        };
+        self.read_profile_with_key(meta, profile, defaults_env, key).await
     }
 
     /// The env `meta`'s agent runs with, as its spawn builds it ([`Self::read_profile_for`]:
@@ -163,12 +363,14 @@ impl Hub {
         &self,
         meta: &SessionMeta,
     ) -> Option<(bool, std::collections::BTreeMap<String, String>)> {
-        let (profile, defaults) = {
+        let (profile, defaults, key) = {
             let cfg = self.config.read().await;
             let profile = crate::hub::resolve::session_profile_for_meta(&cfg, meta).ok()?;
-            (profile, cfg.defaults_for(&meta.harness))
+            let defaults = cfg.defaults_for(&meta.harness);
+            let key = self.build_read_profile_key(&cfg, meta, &profile, &defaults.env);
+            (profile, defaults, key)
         };
-        let p = self.read_profile_for(meta, &profile, &defaults.env).await.ok()?;
+        let p = self.read_profile_with_key(meta, &profile, &defaults.env, key).await.ok()?;
         Some((p.kind == crate::config::HarnessKind::ClaudeStdio, p.env))
     }
 

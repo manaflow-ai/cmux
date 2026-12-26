@@ -153,6 +153,10 @@ impl Hub {
             op_once: Default::default(),
             list_order: Default::default(),
             requests_in_flight: Default::default(),
+            read_profile_epoch: AtomicU64::new(0),
+            read_profile_cache: StdMutex::new(Default::default()),
+            #[cfg(test)]
+            read_profile_builds: AtomicU64::new(0),
             usage_stats,
             usage_answers: Default::default(),
             ledger,

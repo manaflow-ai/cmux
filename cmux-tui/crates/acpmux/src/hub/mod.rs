@@ -1164,6 +1164,13 @@ pub struct Hub {
     /// Client requests every connection serves now, each holding its work slot
     /// (`server/in_flight.rs`, `Hub::requests_in_flight`).
     pub(crate) requests_in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    /// Bumped whenever Hub config, routes, or watched settings change to invalidate
+    /// `read_profile_cache` immediately (`hub/spawn/profile.rs`).
+    read_profile_epoch: AtomicU64,
+    /// Bounded per-session cache for read-only `read_profile_for` / `launch_env` projections.
+    read_profile_cache: StdMutex<spawn::ReadProfileCache>,
+    #[cfg(test)]
+    pub(crate) read_profile_builds: AtomicU64,
     /// Each chat's spend and context as its harness recorded them (`usage_view.rs`).
     pub(crate) usage_stats: usage_view::UsageCache,
     /// `_acpmux/usage`'s last answer, kept by its list position (`usage_answer.rs`).
