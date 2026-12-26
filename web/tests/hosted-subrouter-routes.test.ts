@@ -149,6 +149,26 @@ describe("CodeRouter organization catalog latency", () => {
     expect(hasPermission).not.toHaveBeenCalled();
   });
 
+  test("the team behind a personal Cloud account is in no team list and can't be selected", async () => {
+    const hidden = { id: "team-cloud", displayName: "Personal", clientReadOnlyMetadata: { cmuxVmPersonalTenant: true } };
+    const shown = { id: "team-0", displayName: "Team 0", clientReadOnlyMetadata: { cmuxVmPersonalTenant: "true" } };
+    currentUser = { ...stackUser(), selectedTeam: hidden, listTeams: mock(async () => [hidden, shown]), update: updateUser };
+
+    for (const list of [organizationsRoute.GET, teamsRoute.GET]) {
+      const response = await list(request("/api/subrouter/teams"));
+      expect(response.status).toBe(200);
+      const body = await response.json() as { selectedTeamId: string | null; teams: { id: string }[] };
+      expect(body.teams.map((team) => team.id)).toEqual(["team-0", "user-1"]);
+      expect(body.selectedTeamId).toBeNull();
+    }
+
+    const select = await teamsRoute.PATCH(
+      request("/api/subrouter/teams", { method: "PATCH", body: JSON.stringify({ teamId: "team-cloud" }) }),
+    );
+    expect(select.status).toBe(403);
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
   test("membership catalog remains available when API-key permission lookups fail", async () => {
     const hasPermission = mock(async (): Promise<boolean> => {
       throw new Error("permission service unavailable");

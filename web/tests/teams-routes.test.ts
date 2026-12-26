@@ -1,6 +1,19 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { AuthedUser } from "../services/vms/auth";
-import { ADMIN_ID, MEMBER_ID, MemoryInviteStore, noLock, OUTSIDER_ID, standardTeam, TEAM_ID, type FakeStack } from "./teams-fixture";
+import {
+  ADMIN_GRANTS,
+  ADMIN_ID,
+  MEMBER_GRANTS,
+  MEMBER_ID,
+  MemoryInviteStore,
+  noLock,
+  OUTSIDER_ID,
+  standardTeam,
+  TEAM_ID,
+  type FakeStack,
+} from "./teams-fixture";
+
+const PERSONAL_CLOUD_TEAM_ID = "33333333-3333-4333-8333-333333333333";
 
 let stack: FakeStack = standardTeam();
 let store = new MemoryInviteStore();
@@ -166,6 +179,54 @@ describe("team routes", () => {
     );
     expect(response.status).toBe(409);
     expect((await response.json() as { error: { code: string } }).error.code).toBe("last_admin");
+  });
+
+  test("the team behind a personal Cloud account is no team here: not shown, changed, left or deleted", async () => {
+    for (const [userId, grants] of [[MEMBER_ID, MEMBER_GRANTS], [ADMIN_ID, ADMIN_GRANTS]] as const) {
+      stack.addTeam(PERSONAL_CLOUD_TEAM_ID, "Personal", { cmuxVmPersonalTenant: true })
+        .addMember(PERSONAL_CLOUD_TEAM_ID, userId, grants);
+      stack.calls.length = 0;
+      currentUserId = userId;
+      const path = `/api/teams/${PERSONAL_CLOUD_TEAM_ID}`;
+      const team = params({ teamId: PERSONAL_CLOUD_TEAM_ID });
+      const self = params({ teamId: PERSONAL_CLOUD_TEAM_ID, userId });
+      const answers = [
+        await teamRoute.GET(browserRequest(path), team),
+        await teamRoute.PATCH(browserRequest(path, { method: "PATCH", body: { displayName: "Mine" } }), team),
+        await linksRoute.POST(browserRequest(`${path}/links`, { method: "POST", body: {} }), team),
+        await memberRoute.PATCH(browserRequest(`${path}/members/${userId}`, { method: "PATCH", body: { role: "admin" } }), self),
+        await memberRoute.DELETE(browserRequest(`${path}/members/${userId}`, { method: "DELETE" }), self),
+        await teamRoute.DELETE(browserRequest(path, { method: "DELETE" }), team),
+      ];
+      for (const answer of answers) {
+        expect(answer.status).toBe(403);
+        expect((await answer.json() as { error: { code: string } }).error.code).toBe("team_not_found");
+      }
+      expect([...stack.teams.get(PERSONAL_CLOUD_TEAM_ID)!.members]).toEqual([userId]);
+      expect(stack.calls.filter((call) => !call.startsWith("getTeam:"))).toEqual([]);
+    }
+  });
+
+  test("the owner can't leave the team behind their personal Cloud account", async () => {
+    stack.addTeam(PERSONAL_CLOUD_TEAM_ID, "Personal", { cmuxVmPersonalTenant: true })
+      .addMember(PERSONAL_CLOUD_TEAM_ID, MEMBER_ID, MEMBER_GRANTS);
+    currentUserId = MEMBER_ID;
+    const response = await memberRoute.DELETE(
+      browserRequest(`/api/teams/${PERSONAL_CLOUD_TEAM_ID}/members/${MEMBER_ID}`, { method: "DELETE" }),
+      params({ teamId: PERSONAL_CLOUD_TEAM_ID, userId: MEMBER_ID }),
+    );
+    expect([...stack.teams.get(PERSONAL_CLOUD_TEAM_ID)!.members]).toEqual([MEMBER_ID]);
+    expect(response.status).toBe(403);
+  });
+
+  test("a member still leaves an ordinary team", async () => {
+    currentUserId = MEMBER_ID;
+    const response = await memberRoute.DELETE(
+      browserRequest(`/api/teams/${TEAM_ID}/members/${MEMBER_ID}`, { method: "DELETE" }),
+      params({ teamId: TEAM_ID, userId: MEMBER_ID }),
+    );
+    expect(response.status).toBe(200);
+    expect(stack.teams.get(TEAM_ID)!.members.has(MEMBER_ID)).toBe(false);
   });
 
   test("DELETE refuses a team with an active subscription", async () => {
