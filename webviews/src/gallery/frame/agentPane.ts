@@ -7,6 +7,7 @@
 import type { AgentPaneVariant } from "../format";
 import type { StageContext } from "./context";
 import { installChipHost } from "./chips";
+import { holds } from "./pendingCalls";
 import { installPaneStrings } from "./paneStrings";
 import { resetSummaryCards } from "../../agent-session/acpmux/summary/cardState";
 import { setChatDisplay } from "../../agent-session/acpmux/chatDisplay";
@@ -203,6 +204,12 @@ export async function mountAgentPane(variant: AgentPaneVariant, context: StageCo
         // A stand-in, not the app: the pane's flicker detector (acpmux/flickerLog.ts) stays off.
         standIn: true,
         postMessage: (message: Message) => {
+          // A held call (`pendingCalls`): logged and never answered, so the page stays in the state it
+          // shows while that request is out (a warm reload answers at once and never shows it).
+          if (holds(state, message.method)) {
+            context.log(message.method ?? "?", message.params);
+            return new Promise<never>(() => {});
+          }
           const reply = handle(message);
           const delay = state.nativeDelayMs?.[message.method ?? ""];
           return delay ? new Promise((resolve) => setTimeout(() => resolve(reply), delay)) : Promise.resolve(reply);
@@ -243,7 +250,7 @@ export async function mountAgentPane(variant: AgentPaneVariant, context: StageCo
   // and simulate a network delivery of data we hold. Scenes specifying a handshake, New Tab
   // context or a delayed host still exercise the normal asynchronous startup.
   const initialChat =
-    !state.ready && !state.nativeDelayMs?.ready && !state.native?.["newTab.context"]
+    !state.ready && !state.nativeDelayMs?.ready && !holds(state, "ready") && !state.native?.["newTab.context"]
       ? { snapshot: structuredClone(snapshot), machineName: "This Mac", workflowLabs: state.workflowLabs }
       : undefined;
   if (initialChat) {

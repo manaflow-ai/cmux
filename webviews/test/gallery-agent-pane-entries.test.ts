@@ -98,6 +98,21 @@ await requireBrowserLane("gallery-agent-pane-entries.test.ts", async () => {
     // No header tool draws a box in any state; the open panel's toggle is lit by its ink (Leo 2026-10-25).
     { entry: "header-tools", variant: "plain-icons", play: "error" },
     { entry: "dictation", variant: "hide", play: "steps" },
+    // The chat's loading states hold on their own (ChatLoading.gallery.ts): a held `ready` and a chat still
+    // reading its rows each show the pane's ring when the stage is ready, so a shot pictures them with no
+    // capture-only patch; the loaded chat shows rows and no ring.
+    ...["connecting", "reading"].map((variant): Case => ({
+      entry: "chat-loading",
+      variant,
+      play: "error",
+      shows: has(".acpmux-pane-mark .acpmux-pane-spinner"),
+    })),
+    {
+      entry: "chat-loading",
+      variant: "loaded",
+      shows: async (page) =>
+        (await count(page, ".acpmux-row")) > 0 && (await count(page, ".acpmux-pane-spinner")) === 0,
+    },
     { entry: "harness-health-notice", variant: "dismissed", play: "steps", shows: composerWithoutNotice },
     {
       entry: "harness-health-notice",
