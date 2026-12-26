@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "chatMenu.machineDeletedOn" : {
-      "comment" : "Agent pane chat menu: a row no click runs, under a paused Cloud machine: the day the server deletes it unless it resumes. {date} is a localized date",
+      "comment" : "Agent pane chat menu: a row no click runs, under a Cloud machine with a time to live: the day the server deletes it, running or paused. {date} is a localized date",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deleted on {date} unless resumed"
+            "value" : "Will be deleted on {date}"
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "سيُحذف في {date} ما لم يُستأنف"
+            "state" : "needs_review",
+            "value" : "سيُحذف في {date}"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Briše se {date} ako se ne nastavi"
+            "state" : "needs_review",
+            "value" : "Briše se {date}"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Slettes {date}, medmindre den genoptages"
+            "state" : "needs_review",
+            "value" : "Slettes {date}"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wird am {date} gelöscht, sofern nicht fortgesetzt"
+            "state" : "needs_review",
+            "value" : "Wird am {date} gelöscht"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se eliminará el {date} si no se reanuda"
+            "state" : "needs_review",
+            "value" : "Se eliminará el {date}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Supprimée le {date} sauf reprise"
+            "state" : "needs_review",
+            "value" : "Sera supprimée le {date}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eliminata il {date} se non ripresa"
+            "state" : "needs_review",
+            "value" : "Verrà eliminata il {date}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "再開しなければ {date} に削除されます"
+            "state" : "needs_review",
+            "value" : "{date} に削除されます"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "នឹងត្រូវលុបនៅ {date} លុះត្រាតែបន្ត"
+            "state" : "needs_review",
+            "value" : "នឹងត្រូវលុបនៅ {date}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "재개하지 않으면 {date}에 삭제됩니다"
+            "state" : "needs_review",
+            "value" : "{date}에 삭제됩니다"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Slettes {date} med mindre den fortsetter"
+            "state" : "needs_review",
+            "value" : "Slettes {date}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zostanie usunięta {date}, jeśli nie zostanie wznowiona"
+            "state" : "needs_review",
+            "value" : "Zostanie usunięta {date}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Será excluída em {date} se não for retomada"
+            "state" : "needs_review",
+            "value" : "Será excluída em {date}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Будет удалена {date}, если не возобновить"
+            "state" : "needs_review",
+            "value" : "Будет удалена {date}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "จะถูกลบใน {date} หากไม่ทำงานต่อ"
+            "state" : "needs_review",
+            "value" : "จะถูกลบใน {date}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sürdürülmezse {date} tarihinde silinir"
+            "state" : "needs_review",
+            "value" : "{date} tarihinde silinir"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Буде видалено {date}, якщо не відновити"
+            "state" : "needs_review",
+            "value" : "Буде видалено {date}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sẽ bị xóa vào {date} nếu không tiếp tục"
+            "state" : "needs_review",
+            "value" : "Sẽ bị xóa vào {date}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "若不恢复，将于 {date} 删除"
+            "state" : "needs_review",
+            "value" : "将于 {date} 删除"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "若不恢復，將於 {date} 刪除"
+            "state" : "needs_review",
+            "value" : "將於 {date} 刪除"
           }
         }
       }

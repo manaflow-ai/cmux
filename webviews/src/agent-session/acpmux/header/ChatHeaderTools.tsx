@@ -1066,7 +1066,11 @@ function ChatMenuChildRow({ child }: { child: ChatMenuChild }) {
   const registeredShortcut = useShortcut(child.shortcutAction ?? "");
   const shortcut = menuKeycap(registeredShortcut);
   return (
-    <MenuItem className="acpmux-chat-menu-item" disabled={child.disabled} onSelect={child.onSelect}>
+    <MenuItem
+      className={`acpmux-chat-menu-item${child.note ? " acpmux-chat-menu-note" : ""}${child.destructive ? " ui-menu-item-destructive" : ""}`}
+      disabled={child.disabled}
+      onSelect={child.onSelect}
+    >
       <span className="acpmux-chat-menu-label">{child.label}</span>
       {shortcut && <KeyHint keys={shortcut} className="acpmux-chat-menu-key" />}
     </MenuItem>

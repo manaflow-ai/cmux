@@ -18,7 +18,7 @@ import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
 import type { CloudFolder } from "./sourcePickerModel";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 
-type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+type Call = (method: string, params?: Record<string, unknown>, confirmed?: () => void) => Promise<unknown>;
 
 /// One machine as the bridge lists it (`_meta["cmux.cloud"].machines.machines`).
 export type CloudV2MachineRow = {
@@ -27,6 +27,8 @@ export type CloudV2MachineRow = {
   stage: string;
   size?: { cpu?: number; memoryMb?: number; diskMb?: number };
   folders: string[];
+  /// When the server deletes it (epoch ms), for a machine with a time to live.
+  evictAt?: number;
   /// The title of the chat the machine ran last.
   last?: string;
 };
@@ -63,7 +65,7 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
   if (!releaseFlagOn("cloudRelease")) return [];
   const rows: CloudV2MachineRow[] = [];
   for (const raw of list) {
-    const { id, name, stage, size, folders, last } = (raw ?? {}) as Record<string, unknown>;
+    const { id, name, stage, size, folders, last, evictAt } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     rows.push({
       id,
@@ -73,6 +75,7 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
       folders: Array.isArray(folders)
         ? folders.filter((folder): folder is string => typeof folder === "string" && folder.startsWith("/"))
         : [],
+      ...(typeof evictAt === "number" && evictAt > 0 ? { evictAt } : {}),
       ...(typeof last === "string" && last.trim() ? { last: last.trim() } : {}),
     });
   }
@@ -256,12 +259,17 @@ export function cloudV2MachinesCall(
     return reading;
   };
   const act = async (action: "resume" | "pause" | "delete", id: string) => {
-    const rows = cloudV2MachineRows(((await port.ask(`${action}:${id}`)) as { _meta?: unknown } | undefined)?._meta);
+    const answer = await port.ask(`${action}:${id}`).catch((error: unknown) => {
+      // A lost answer can hide a change that did happen: the next read asks the bridge.
+      last = undefined;
+      throw error;
+    });
+    const rows = cloudV2MachineRows((answer as { _meta?: unknown } | undefined)?._meta);
     if (rows) keep(rows);
     else last = undefined;
     return {};
   };
-  return async (method, params = {}) => {
+  return async (method, params = {}, confirmed) => {
     if (!port.on()) return host(method, params);
     if (method === "cloudMachine.list") {
       // The app's answer carries the account, its teams and the plan; its machines are the current Cloud's.
@@ -287,6 +295,7 @@ export function cloudV2MachinesCall(
     if (method === "cloudMachine.delete") {
       const machine = cloudV2MachineById(id)!;
       if (!(await port.confirmDelete(machine))) return {};
+      confirmed?.();
       return act("delete", id!);
     }
     // A v2 machine has no window of its own to open and no wake to hint: a start on it wakes it (the bridge).

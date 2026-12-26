@@ -251,3 +251,10 @@ test("cloud_prewarm on a backend that makes no standbys answers at once, says no
     b.stop();
   }
 });
+
+test("a machine with a time to live says when it is deleted; one without says nothing", () => {
+  const machine = (id: string, ttlAt?: number | null) =>
+    ({ id, name: id, size: "sm", state: "paused", driver: "local", createdAt: 0, lastActiveAt: 0, pooled: false, ttlAt }) as Parameters<typeof machineRows>[0][number];
+  const rows = machineRows([machine("m_1", 1_800_000_000_000), machine("m_2", null), machine("m_3")], []);
+  expect(rows.map((row) => row.evictAt)).toEqual([1_800_000_000_000, undefined, undefined]);
+});

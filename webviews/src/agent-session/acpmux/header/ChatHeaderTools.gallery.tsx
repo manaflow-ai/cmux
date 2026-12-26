@@ -6,7 +6,7 @@ import type { Play, PlayContext } from "../../../gallery/play";
 import { UPLOADED_AVATAR } from "../../../gallery/fixtures/agentAvatar";
 import { avatarRows } from "./avatarRow";
 import { revokeAccessRows } from "./grantsMenu";
-import { cloudMachineRows } from "../cloudMachineMenu";
+import { cloudMachineMenu, cloudMachineRows } from "../cloudMachineMenu";
 import { translate } from "../i18n";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 import { PanelToggle } from "./PanelToggle";
@@ -426,6 +426,13 @@ const keyboardMenu: Play = async (ctx) => {
 const revokeAccessOpen: Play = async (ctx) => {
   await openMenu(ctx);
   await ctx.focus({ role: "menuitem", name: "Revoke Granted Access" });
+  await ctx.press("ArrowRight");
+  await ctx.waitFor(() => ctx.document.querySelectorAll('[role="menu"]').length === 2);
+};
+
+const cloudMachineOpen: Play = async (ctx) => {
+  await openMenu(ctx);
+  await ctx.focus({ role: "menuitem", name: "Cloud machine" });
   await ctx.press("ArrowRight");
   await ctx.waitFor(() => ctx.document.querySelectorAll('[role="menu"]').length === 2);
 };
@@ -1099,23 +1106,26 @@ export default componentEntry<HeaderToolsProps>({
     },
     "menu-cloud-machine-running": {
       height: 860,
-      note: "A chat on a running Cloud machine (Labs > Preview features): Pause Machine and Delete Machine… sit before the tools rows (cloudMachineMenu.ts).",
+      note: "A chat on a running Cloud machine (Labs > Preview features): Pause Machine and Delete Machine… sit in the Cloud machine row (cloudMachineMenu.ts).",
       props: {
         ...base,
         menu: () =>
           withMachine(
-            cloudMachineRows(
-              { id: "vm_1", name: "dev-vm-2", stage: "ready" },
-              false,
+            cloudMachineMenu(
+              cloudMachineRows(
+                { id: "vm_1", name: "dev-vm-2", stage: "ready" },
+                false,
+                galleryT,
+                noCall,
+                noop,
+                noLive,
+                noStop,
+              ),
               galleryT,
-              noCall,
-              noop,
-              noLive,
-              noStop,
             ),
           ),
       },
-      play: openMenu,
+      play: cloudMachineOpen,
     },
     "menu-cloud-machine-working": {
       height: 860,
@@ -1124,18 +1134,45 @@ export default componentEntry<HeaderToolsProps>({
         ...base,
         menu: () =>
           withMachine(
-            cloudMachineRows(
-              { id: "vm_1", name: "dev-vm-2", stage: "ready" },
-              true,
+            cloudMachineMenu(
+              cloudMachineRows(
+                { id: "vm_1", name: "dev-vm-2", stage: "ready" },
+                true,
+                galleryT,
+                noCall,
+                noop,
+                noLive,
+                noStop,
+              ),
               galleryT,
-              noCall,
-              noop,
-              noLive,
-              noStop,
             ),
           ),
       },
-      play: openMenu,
+      play: cloudMachineOpen,
+    },
+    "menu-cloud-machine-pausing": {
+      height: 860,
+      note: "The machine's pause is under way: one row says so, and nothing is offered twice.",
+      props: {
+        ...base,
+        menu: () => {
+          const draw = () =>
+            cloudMachineRows(
+              { id: "vm_pausing", name: "dev-vm-2", stage: "ready" },
+              false,
+              galleryT,
+              () => new Promise(() => {}),
+              noop,
+              () => ({ session: "s", running: false }),
+              noStop,
+              "s",
+            );
+          const pause = draw().find((row) => row !== "separator" && row.key === "pauseMachine");
+          if (pause && pause !== "separator") pause.onSelect?.();
+          return withMachine(cloudMachineMenu(draw(), galleryT));
+        },
+      },
+      play: cloudMachineOpen,
     },
     "menu-cloud-machine-paused-deletes-soon": {
       height: 900,
@@ -1144,20 +1181,23 @@ export default componentEntry<HeaderToolsProps>({
         ...base,
         menu: () =>
           withMachine(
-            cloudMachineRows(
-              { id: "vm_1", name: "dev-vm-2", stage: "paused", evictAt: GALLERY_NOW + 3 * 24 * 60 * 60 * 1000 },
-              false,
+            cloudMachineMenu(
+              cloudMachineRows(
+                { id: "vm_1", name: "dev-vm-2", stage: "paused", evictAt: GALLERY_NOW + 3 * 24 * 60 * 60 * 1000 },
+                false,
+                galleryT,
+                noCall,
+                noop,
+                noLive,
+                noStop,
+                undefined,
+                GALLERY_NOW,
+              ),
               galleryT,
-              noCall,
-              noop,
-              noLive,
-              noStop,
-              undefined,
-              GALLERY_NOW,
             ),
           ),
       },
-      play: openMenu,
+      play: cloudMachineOpen,
     },
     "menu-cloud-machine-paused-deletes-later": {
       height: 900,
@@ -1166,20 +1206,23 @@ export default componentEntry<HeaderToolsProps>({
         ...base,
         menu: () =>
           withMachine(
-            cloudMachineRows(
-              { id: "vm_1", name: "dev-vm-2", stage: "paused", evictAt: GALLERY_NOW + 24 * 24 * 60 * 60 * 1000 },
-              false,
+            cloudMachineMenu(
+              cloudMachineRows(
+                { id: "vm_1", name: "dev-vm-2", stage: "paused", evictAt: GALLERY_NOW + 24 * 24 * 60 * 60 * 1000 },
+                false,
+                galleryT,
+                noCall,
+                noop,
+                noLive,
+                noStop,
+                undefined,
+                GALLERY_NOW,
+              ),
               galleryT,
-              noCall,
-              noop,
-              noLive,
-              noStop,
-              undefined,
-              GALLERY_NOW,
             ),
           ),
       },
-      play: openMenu,
+      play: cloudMachineOpen,
     },
     "menu-cloud-machine-paused": {
       height: 860,
@@ -1188,18 +1231,21 @@ export default componentEntry<HeaderToolsProps>({
         ...base,
         menu: () =>
           withMachine(
-            cloudMachineRows(
-              { id: "vm_1", name: "dev-vm-2", stage: "paused" },
-              false,
+            cloudMachineMenu(
+              cloudMachineRows(
+                { id: "vm_1", name: "dev-vm-2", stage: "paused" },
+                false,
+                galleryT,
+                noCall,
+                noop,
+                noLive,
+                noStop,
+              ),
               galleryT,
-              noCall,
-              noop,
-              noLive,
-              noStop,
             ),
           ),
       },
-      play: openMenu,
+      play: cloudMachineOpen,
     },
     "keyboard-menu": {
       note: "Enter opens the menu, ArrowDown highlights a row, and Escape returns focus to Chat actions.",
