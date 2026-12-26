@@ -219,6 +219,8 @@ export function useDiffFind(options: UseDiffFindOptions): DiffFindController {
       if (match == null) {
         return;
       }
+      activeIndexRef.current = index;
+      activeMatchRef.current = match;
       setActiveIndex(index);
       scrollToMatch(match);
     },
@@ -227,13 +229,15 @@ export function useDiffFind(options: UseDiffFindOptions): DiffFindController {
 
   const goToNext = useCallback(() => {
     if (matches.length > 0) {
-      goTo((activeIndexRef.current + 1) % matches.length);
+      const current = Math.min(activeIndexRef.current, matches.length - 1);
+      goTo((current + 1) % matches.length);
     }
   }, [goTo, matches.length]);
 
   const goToPrevious = useCallback(() => {
     if (matches.length > 0) {
-      goTo((activeIndexRef.current - 1 + matches.length) % matches.length);
+      const current = Math.min(activeIndexRef.current, matches.length - 1);
+      goTo((current - 1 + matches.length) % matches.length);
     }
   }, [goTo, matches.length]);
 
