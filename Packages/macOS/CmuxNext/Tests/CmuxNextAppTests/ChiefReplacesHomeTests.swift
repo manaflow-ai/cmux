@@ -1,4 +1,5 @@
 import AppKit
+import CmuxHomeCore
 import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
 import CmuxNextDesign
@@ -39,6 +40,41 @@ struct ChiefReplacesHomeTests {
         #expect(row.activity == .waiting, "the top row does not show that the Chief needs the person (\(row.activity))")
         #expect(row.badge == nil, "the top row counts subagents nobody can see under it (cmux#65795: \(String(describing: row.badge)))")
         #expect(row.unreadDot, "another unread chat no longer shows on the top row")
+    }
+
+    /// A renamed Chief reads its own name on the top row, as its chat header does; with no name, the localized "Chief".
+    /// Spaces around a name go, and a blank one is no name. A long name is the row's to truncate, never cut here.
+    @Test(arguments: [(nil, nil), ("   ", nil), ("Buji", "Buji"), ("  Buji  ", "Buji"),
+                      ("Chief of Staff for the Platform and Infrastructure Teams", "Chief of Staff for the Platform and Infrastructure Teams")]
+          as [(String?, String?)])
+    func theTopRowReadsTheChiefsName(name: String?, expected: String?) throws {
+        let shown = ChiefSidebar.shared.status
+        defer { ChiefSidebar.shared.status = shown }
+        ChiefSidebar.shared.status = ChiefSidebar.Status(name: name)
+        let infos = SidebarBridge.itemInfo(for: SidebarLayoutDocument.defaults, registered: { _ in true })
+        let row = try #require(infos[Self.homeItem.id], "the default layout has no top row for the Chief")
+        let title = expected ?? SidebarBuiltIn.home.title
+        #expect(ChiefSidebar.homeTitle(chiefName: name) == title)
+        #expect(row.title == title, "a Chief named \(String(describing: name)) reads \(row.title) on the top row")
+        #expect(row.icon == .home && row.symbol == "house", "a named Chief's row lost Home's house (\(row.symbol))")
+        #expect(row.toolTip.hasPrefix(title), "the row's tooltip \(row.toolTip) does not name the Chief")
+    }
+
+    /// The top row follows the Chief's name live, through the App's own host (`SidebarSectionHandlers.chiefHost`): the
+    /// name the chat header reads (`HomeService.chiefName(of:)`), so a rename shows at once, without a relaunch.
+    @Test func theTopRowFollowsARenameLive() async throws {
+        let services = ChiefSidebarUnreadTests.services()
+        let home = services.home
+        let chief = ChiefSidebarUnreadTests.follow(services)
+        await RapidWorkspaceCreateTests.wait(within: .milliseconds(300)) { chief.status.name != nil }
+        #expect(chief.status.name == nil, "a Chief with no name shows \(String(describing: chief.status.name))")
+        home.chiefRenames.rename(ConversationID("chief"), to: "Buji", record: nil)
+        await RapidWorkspaceCreateTests.wait(within: .seconds(5)) { chief.status.name == "Buji" }
+        #expect(chief.status.name == home.chiefName(of: ConversationID("chief")), "the row's name is not the chat header's")
+        #expect(ChiefSidebar.homeTitle(chiefName: chief.status.name) == "Buji")
+        home.chiefRenames.rename(ConversationID("chief"), to: "Buji Two", record: nil)
+        await RapidWorkspaceCreateTests.wait(within: .seconds(5)) { chief.status.name == "Buji Two" }
+        #expect(chief.status.name == "Buji Two", "a second rename does not reach the row (\(String(describing: chief.status.name)))")
     }
 
     /// Lawrence 2026-11-23 (msg 48175): "get rid of the crown". With no picture, no Chief row draws the icon pack's
