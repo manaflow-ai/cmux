@@ -235,8 +235,8 @@ pub trait ReconnectGroupSource: Send + Sync {
     async fn begin_resolution(&self) {}
 
     /// Called before every redial of the link that carried `generation`. `in_use`: something was
-    /// sent on the session within its [`SleepGate::look`] or since the link dropped, or a caller
-    /// waits on this redial; a session with no gate always counts as in use. `false` is a link
+    /// sent on the session within its [`SleepGate::look`] ([`IN_USE_FOR`] without a gate) or since
+    /// the link dropped, or a caller waits on this redial. `false` is a link
     /// that only rebuilds itself. The redial does not wait for this.
     fn redialing(&self, _generation: u64, _in_use: bool) {}
 
@@ -269,6 +269,9 @@ pub struct StandbyGroup {
     /// (`None`: only after it failed).
     pub race_after: Option<Duration>,
 }
+
+/// How long after the last send a session without a [`SleepGate`] counts as in use.
+const IN_USE_FOR: Duration = Duration::from_secs(10);
 
 /// Whether the machine behind a link is asleep (a person paused it), read
 /// without waking it. A paused Cloud VM is woken by any byte that reaches it,
@@ -1325,7 +1328,9 @@ impl ClientConnection {
         }
         let lost = *self.generation.borrow();
         let recovery_started = Instant::now();
-        let mut in_use = caller_deadline.is_some() || self.idle_look().is_none();
+        let mut in_use = caller_deadline.is_some()
+            || self.last_action_at().elapsed()
+                < self.sleep_gate().map_or(IN_USE_FOR, |gate| gate.look());
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ConnectionError::Closed);
