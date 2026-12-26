@@ -1071,6 +1071,7 @@ impl IdleWatch {
     /// [`WATCH_REST_BOUND`]). Without the hook (a runtime built elsewhere) it does not sleep.
     fn rest(metrics: &tokio::runtime::RuntimeMetrics) {
         if !WATCH_HOOKED.load(Ordering::Relaxed) {
+            eprintln!("DIAG no rest: no unpark was ever seen in this process");
             return;
         }
         let turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1078,6 +1079,7 @@ impl IdleWatch {
         WATCH_RESTING.store(true, Ordering::SeqCst);
         if workers_running(metrics) {
             WATCH_RESTING.store(false, Ordering::SeqCst);
+            eprintln!("DIAG no rest: a worker runs");
             return;
         }
         let _turn = WATCH_REST
@@ -1104,6 +1106,7 @@ pub(crate) fn runtime_unparked() {
         WATCH_HOOKED.store(true, Ordering::Relaxed);
     }
     if WATCH_RESTING.load(Ordering::SeqCst) {
+        eprintln!("DIAG rest ended by an unpark on {:?}", std::thread::current().id());
         let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
         WATCH_RESTING.store(false, Ordering::SeqCst);
         WATCH_REST.1.notify_all();

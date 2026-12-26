@@ -322,8 +322,15 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
         request.extend(pattern(n, 1 << 20));
         let (app, local) = tokio::io::duplex(8 * 1024);
         let answer = tokio::spawn(exchange(app, request.clone()));
-        let held =
-            tokio::spawn(async move { hold(local, || daemons.connect(), RESUME_GRACE).await });
+        let held = tokio::spawn(async move {
+            let since = std::time::Instant::now();
+            let held = hold(local, || daemons.connect(), RESUME_GRACE).await;
+            if held != Held::Finished {
+                let hops = daemons.hops.lock().map_or(0, |h| h.len());
+                eprintln!("DIAG cut on hop {hops} after {} ms", since.elapsed().as_millis());
+            }
+            held
+        });
         calls.push((n, request, answer, held));
     }
     let updates = {
