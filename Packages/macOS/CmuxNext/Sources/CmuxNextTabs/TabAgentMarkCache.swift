@@ -3,9 +3,17 @@ import CmuxAgentBrands
 
 /// Agent brand marks drawn in the tab's tint (the mono style), cached per brand, tint, and scale.
 final class TabAgentMarkCache {
+    private struct Key: Hashable {
+        var brand: String
+        var tint: TabTintKey
+        var size: UInt
+        var scale: UInt
+        var terminal: Bool
+    }
+
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     static let shared = TabAgentMarkCache()
-    private var cache: [String: CGImage] = [:]
+    private var cache: [Key: CGImage] = [:]
 
     /// The mark fills about the symbol's optical size inside the icon square.
     private static let fill: CGFloat = 0.82
@@ -13,8 +21,8 @@ final class TabAgentMarkCache {
     /// `terminal` draws the mark smaller on a soft rounded square of `tint` (a terminal agent's tab).
     func image(brand: String, tint: NSColor, size: CGFloat, scale: CGFloat, terminal: Bool = false) -> CGImage? {
         guard let spec = AgentBrandCatalog.spec(for: AgentBrandID(rawValue: brand))?.variant(forPointSize: Double(size)) else { return nil }
-        let resolved = tint.usingColorSpace(.sRGB) ?? tint
-        let key = "\(brand)|\(resolved.redComponent)|\(resolved.greenComponent)|\(resolved.blueComponent)|\(resolved.alphaComponent)|\(size)|\(scale)|\(terminal)"
+        let (resolved, tintKey) = TabTintKey.resolve(tint)
+        let key = Key(brand: brand, tint: tintKey, size: size.bitPattern, scale: scale.bitPattern, terminal: terminal)
         if let cached = cache[key] { return cached }
         let pixels = Int((size * scale).rounded())
         guard pixels > 0, let context = CGContext(
@@ -35,7 +43,7 @@ final class TabAgentMarkCache {
             style: .mono, dark: false, monoColor: resolved.cgColor, flipped: false
         )
         let image = context.makeImage()
-        if cache.count > 256 { cache.removeAll() }
+        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
         return image
     }

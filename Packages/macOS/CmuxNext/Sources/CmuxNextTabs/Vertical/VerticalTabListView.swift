@@ -67,6 +67,7 @@ public final class VerticalTabListView: NSView {
     private(set) lazy var selectionEscape = VerticalTabSelectionEscape(list: self)
     private var trackingArea: NSTrackingArea?
     private var shadowPathCache = TabShadowPathCache()
+    var drawCache = VerticalTabDrawCache()
     var lastSelectedID: TabID?
     var accessibilityRows: [TabID: TabAccessibilityElement] = [:]
     var accessibilityFramesDirty = false
@@ -157,6 +158,7 @@ public final class VerticalTabListView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        drawCache.clearColors()
         needsDisplay = true
     }
 

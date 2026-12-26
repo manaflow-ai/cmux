@@ -2,13 +2,21 @@ import AppKit
 
 /// Tinted SF Symbol images, cached per name, tint, and scale.
 final class TabSymbolCache {
+    private struct Key: Hashable {
+        var name: String
+        var tint: TabTintKey
+        var pointSize: UInt
+        var size: UInt
+        var scale: UInt
+    }
+
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     static let shared = TabSymbolCache()
-    private var cache: [String: CGImage] = [:]
+    private var cache: [Key: CGImage] = [:]
 
     func image(named name: String, tint: NSColor, pointSize: CGFloat, size: CGFloat, scale: CGFloat) -> CGImage? {
-        let resolved = tint.usingColorSpace(.sRGB) ?? tint
-        let key = "\(name)|\(resolved.redComponent)|\(resolved.greenComponent)|\(resolved.blueComponent)|\(resolved.alphaComponent)|\(pointSize)|\(size)|\(scale)"
+        let (resolved, tintKey) = TabTintKey.resolve(tint)
+        let key = Key(name: name, tint: tintKey, pointSize: pointSize.bitPattern, size: size.bitPattern, scale: scale.bitPattern)
         if let cached = cache[key] { return cached }
         let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
             .applying(NSImage.SymbolConfiguration(paletteColors: [resolved]))
@@ -30,7 +38,7 @@ final class TabSymbolCache {
         symbol.draw(in: CGRect(x: (size - drawSize.width) / 2, y: (size - drawSize.height) / 2, width: drawSize.width, height: drawSize.height))
         NSGraphicsContext.restoreGraphicsState()
         let image = context.makeImage()
-        if cache.count > 256 { cache.removeAll() }
+        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
         return image
     }
