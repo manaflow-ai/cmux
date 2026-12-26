@@ -1,0 +1,533 @@
+diff --git a/cloud-ts/apps/cmux-bridge/src/acpmux.ts b/cloud-ts/apps/cmux-bridge/src/acpmux.ts
+index f04045e59c45..92a1f75875a1 100644
+--- a/cloud-ts/apps/cmux-bridge/src/acpmux.ts
++++ b/cloud-ts/apps/cmux-bridge/src/acpmux.ts
+@@ -1,6 +1,6 @@
+ import { connect } from "node:net";
+ import { homedir } from "node:os";
+-import { join, resolve } from "node:path";
++import { dirname, isAbsolute, join, resolve } from "node:path";
+ import type { AgentKind } from "@cloud-ts/protocol";
+ import { HARNESS_ID } from "./config.ts";
+ 
+@@ -36,6 +36,8 @@ export interface LocalChats {
+   open(cwd: string): Promise<string>;
+   /** The harness's own id of a chat: for a Cloud v2 chat, the id the bridge gave it. */
+   native?(sessionId: string): Promise<string | undefined>;
++  /** The folder the chat's harness was given for its files (CLAUDE_CONFIG_DIR, CODEX_HOME), when the daemon knows it. */
++  agentHome?(sessionId: string): Promise<string | undefined>;
+   close(): void;
+ }
+ 
+@@ -241,6 +243,13 @@ export class AcpmuxSocket implements LocalChats {
+     return sessions.find((x) => x.sessionId === sessionId)?.agentSessionId ?? undefined;
+   }
+ 
++  /** From the daemon's own record of the chat's last start. None from a daemon that has no such record. */
++  async agentHome(sessionId: string): Promise<string | undefined> {
++    const r = await this.request<{ files?: { kind: string; path: string }[] }>("_acpmux/session_files", { sessionId }).catch(() => undefined);
++    const inIt = r?.files?.find((f) => f.kind === "claude_settings" || f.kind === "codex_config")?.path;
++    return inIt && isAbsolute(inIt) ? dirname(inIt) : undefined;
++  }
++
+   async resume(sessionId: string) {
+     await this.request("_acpmux/wake", { sessionId });
+   }
+diff --git a/cloud-ts/apps/cmux-bridge/src/moves.ts b/cloud-ts/apps/cmux-bridge/src/moves.ts
+index e8905eb2dd89..5c3ce50a0734 100644
+--- a/cloud-ts/apps/cmux-bridge/src/moves.ts
++++ b/cloud-ts/apps/cmux-bridge/src/moves.ts
+@@ -4,9 +4,9 @@ import type { CloudClient } from "@cloud-ts/client";
+ import { CloudError } from "@cloud-ts/client";
+ import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
+ import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
+-import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, readyForMove, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
++import { type BringBackResult, type LocalSession, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, localTranscript, moveToCloud, presence, readyForMove, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
+ import { EXIT, OpError } from "../../../packages/client/src/ops.ts";
+-import type { LocalChats } from "./acpmux.ts";
++import type { LocalChat, LocalChats } from "./acpmux.ts";
+ 
+ // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
+ //
+@@ -26,6 +26,8 @@ export type MoveEntry = {
+   cwd: string;
+   /** The local chat in cmux's agent daemon. */
+   local?: string;
++  /** The folder that chat's harness was given for its files, when it moved. */
++  agentHome?: string;
+   /** The bridge's chat (cv2_...) that shows the thread. */
+   session?: string;
+   /** The agent daemon's id of that chat, when the daemon opened it for a move. */
+@@ -186,6 +188,17 @@ export function failureOf(e: unknown): MoveFailure {
+   return { code: "failed", message: e instanceof Error ? e.message : String(e) };
+ }
+ 
++/** The folder of a known chat's harness. The daemon's record of today first: the person may have given it another since. */
++async function agentHomeOf(d: MoveDeps, e: MoveEntry): Promise<string | undefined> {
++  return (e.local ? await d.local.agentHome?.(e.local) : undefined) ?? e.agentHome;
++}
++
++/** The local chat as a move names it, with the folder the daemon recorded for its harness. */
++async function sessionOf(d: MoveDeps, chat: LocalChat): Promise<LocalSession> {
++  const agentHome = await d.local.agentHome?.(chat.sessionId);
++  return { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId, ...(agentHome ? { agentHome } : {}) };
++}
++
+ /**
+  * Move the local chat `sessionId` to Cloud: its harness stops here, the folder and transcript
+  * go up, and the same harness session goes on in a thread. If the upload fails the local
+@@ -193,14 +206,17 @@ export function failureOf(e: unknown): MoveFailure {
+  */
+ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: MovePolicy; interrupt?: boolean; prompt?: string } = {}): Promise<{ entry: MoveEntry; thread: ThreadInfo; skipped: string[] }> {
+   const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
++  const s = await sessionOf(d, chat);
+   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
+-  const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId }, { size: d.size }));
++  // Asked before a machine is taken and before the harness stops: a chat that cannot move goes on here untouched.
++  localTranscript(s);
++  const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, s, { size: d.size }));
+   await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
+   try {
+     const credentials = await runStep(d, "model_login", async () => d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined));
+     const r = await moveToCloud(
+       d.client,
+-      { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId },
++      s,
+       { size: d.size, machineId: ready.machineId, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
+     );
+     if (!r.thread) throw new Error("Cloud stored the chat but started no thread");
+@@ -213,6 +229,7 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
+       agentSessionId: chat.agentSessionId,
+       cwd: chat.cwd,
+       local: sessionId,
++      agentHome: s.agentHome,
+       session: before?.session,
+       threadId: r.thread.id,
+       policy,
+@@ -233,7 +250,8 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
+  * the files) unless `force`, which keeps the old state under a backup ref.
+  */
+ export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean; chat?: MoveChat } = {}): Promise<{ entry: MoveEntry; result: BringBackResult }> {
+-  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt, step: d.step, ...(o.chat ? { chat: o.chat } : {}) });
++  const agentHome = await agentHomeOf(d, entry);
++  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, agentHome, force: o.force, interrupt: o.interrupt, step: d.step, ...(o.chat ? { chat: o.chat } : {}) });
+   const next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
+   // The local harness loads its session again, now with the turns made in Cloud.
+   if (entry.local) await runStep(d, "local_resume", () => d.local.resume(entry.local!)).catch((e) => d.log?.(`resume ${entry.local}: ${(e as Error).message}`));
+@@ -331,9 +349,9 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
+   // auto: here while this computer is awake, in Cloud while it is away.
+   if (!entry) {
+     const chat = await d.local.get(target);
+-    const s = { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId };
++    const s = await sessionOf(d, chat);
+     const r = await registerChat(d.client, s, "auto");
+-    entry = d.registry.put({ chatId: r.chat.id, agent: chat.agent, agentSessionId: chat.agentSessionId, cwd: chat.cwd, local: target, policy: "auto", place: r.chat.place, threadId: r.chat.threadId ?? undefined, updatedAt: 0 });
++    entry = d.registry.put({ chatId: r.chat.id, agent: chat.agent, agentSessionId: chat.agentSessionId, cwd: chat.cwd, local: target, agentHome: s.agentHome, policy: "auto", place: r.chat.place, threadId: r.chat.threadId ?? undefined, updatedAt: 0 });
+     // A copy Cloud can take the chat over from if this computer goes away without a word.
+     await checkpoint(d.client, s, { home: d.home, hostId: d.hostId }).catch((e) => d.log?.(`checkpoint: ${(e as Error).message}`));
+     return out("set", entry);
+@@ -408,7 +426,9 @@ export class AutoCloud {
+         if (!c.working || Date.now() - (this.checkpointed.get(c.entry.chatId) ?? 0) < (this.o.checkpointMs ?? 60_000)) continue;
+         this.checkpointed.set(c.entry.chatId, Date.now());
+         const e = c.entry;
+-        void checkpoint(d.client, { cwd: e.cwd, agent: e.agent, agentSessionId: e.agentSessionId, home: d.home, hostId: d.hostId }, { home: d.home }).catch(() => {});
++        void agentHomeOf(d, e)
++          .then((agentHome) => checkpoint(d.client, { cwd: e.cwd, agent: e.agent, agentSessionId: e.agentSessionId, home: d.home, agentHome, hostId: d.hostId }, { home: d.home }))
++          .catch(() => {});
+       }
+     }
+     return out;
+diff --git a/cloud-ts/packages/client/src/move-git.ts b/cloud-ts/packages/client/src/move-git.ts
+index 90993a4391dc..838fae1dd64b 100644
+--- a/cloud-ts/packages/client/src/move-git.ts
++++ b/cloud-ts/packages/client/src/move-git.ts
+@@ -383,9 +383,14 @@ export async function downloadFile(io: BlobIO, ref: BlobRef, dest: string): Prom
+ 
+ // ---------- transcripts ----------
+ 
+-/** Claude Code keeps a session at <home>/.claude/projects/<cwd, every non-alphanumeric as "-">/<id>.jsonl. */
+-export function claudeProjectDir(home: string, cwd: string) {
+-  return join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
++/** Where `agent` keeps its files: the folder it was given (`own`: CLAUDE_CONFIG_DIR, CODEX_HOME), else its usual one under `home`. */
++export function agentDir(agent: AgentKind, home: string, own?: string): string {
++  return own ?? join(home, agent === "codex" ? ".codex" : ".claude");
++}
++
++/** Claude Code keeps a session at <~/.claude or its own folder>/projects/<cwd, every non-alphanumeric as "-">/<id>.jsonl. */
++export function claudeProjectDir(home: string, cwd: string, own?: string) {
++  return join(agentDir("claude", home, own), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+ }
+ 
+ function walk(dir: string, out: string[] = []): string[] {
+@@ -399,12 +404,12 @@ function walk(dir: string, out: string[] = []): string[] {
+ 
+ export type LocalTranscriptFile = { kind: "session" | "aux"; rel: string; abs: string };
+ 
+-/** The files a harness wrote for a session: its transcript and, for Claude, its side folder. */
+-export function findTranscript(agent: AgentKind, home: string, cwd: string, sessionId: string): LocalTranscriptFile[] {
++/** The files a harness wrote for a session: its transcript and, for Claude, its side folder. Nothing else of its folder. */
++export function findTranscript(agent: AgentKind, home: string, cwd: string, sessionId: string, own?: string): LocalTranscriptFile[] {
+   if (!/^[A-Za-z0-9._-]+$/.test(sessionId)) return [];
+   if (agent === "claude") {
+-    const projects = join(home, ".claude", "projects");
+-    let dir = claudeProjectDir(home, cwd);
++    const projects = join(agentDir(agent, home, own), "projects");
++    let dir = claudeProjectDir(home, cwd, own);
+     if (!existsSync(join(dir, `${sessionId}.jsonl`))) {
+       // The harness may have named the folder from another spelling of the path (a symlink).
+       const hit = existsSync(projects) ? readdirSync(projects).find((d) => existsSync(join(projects, d, `${sessionId}.jsonl`))) : undefined;
+@@ -417,7 +422,7 @@ export function findTranscript(agent: AgentKind, home: string, cwd: string, sess
+     return out;
+   }
+   if (agent === "codex") {
+-    const sessions = join(home, ".codex", "sessions");
++    const sessions = join(agentDir(agent, home, own), "sessions");
+     if (!existsSync(sessions)) return [];
+     return walk(sessions)
+       .filter((p) => p.endsWith(`-${sessionId}.jsonl`))
+@@ -433,8 +438,8 @@ export function findTranscript(agent: AgentKind, home: string, cwd: string, sess
+  * wrote under the given one, so the local Claude resumed the file from before the move and never read the Cloud
+  * copy. A folder that already holds this session wins; else the real path of cwd.
+  */
+-export function claudeRestoreDir(home: string, cwd: string, sessionFile?: string): string {
+-  const projects = join(home, ".claude", "projects");
++export function claudeRestoreDir(home: string, cwd: string, sessionFile?: string, own?: string): string {
++  const projects = join(agentDir("claude", home, own), "projects");
+   if (sessionFile && existsSync(projects)) {
+     const hit = readdirSync(projects).find((d) => existsSync(join(projects, d, sessionFile)));
+     if (hit) return join(projects, hit);
+@@ -445,13 +450,13 @@ export function claudeRestoreDir(home: string, cwd: string, sessionFile?: string
+   } catch {
+     // A folder that is not here yet keeps its given spelling.
+   }
+-  return claudeProjectDir(home, real);
++  return claudeProjectDir(home, real, own);
+ }
+ 
+ /** Where a transcript file belongs for a session that runs in `cwd` under `home`. */
+-export function transcriptDest(agent: AgentKind, home: string, cwd: string, rel: string, sessionFile?: string): string {
++export function transcriptDest(agent: AgentKind, home: string, cwd: string, rel: string, sessionFile?: string, own?: string): string {
+   if (isAbsolute(rel) || rel.split("/").some((p) => p === ".." || p === "")) throw new MoveError("git_failed", `bad transcript path ${rel}`);
+-  return agent === "codex" ? join(home, ".codex", "sessions", rel) : join(claudeRestoreDir(home, cwd, sessionFile), rel);
++  return agent === "codex" ? join(agentDir(agent, home, own), "sessions", rel) : join(claudeRestoreDir(home, cwd, sessionFile, own), rel);
+ }
+ 
+ export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[]): Promise<MoveTranscriptFile[]> {
+@@ -460,12 +465,12 @@ export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[])
+ }
+ 
+ /** Write the transcript where the harness will look. A different file already there is kept as `.before-cloud-copy`. */
+-export async function restoreTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[]): Promise<string[]> {
++export async function restoreTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[], own?: string): Promise<string[]> {
+   const written: string[] = [];
+   // Every file of a Claude session goes in one project folder: the one its .jsonl belongs in.
+   const sessionFile = files.find((f) => f.kind === "session")?.rel;
+   for (const f of files) {
+-    const dest = transcriptDest(agent, home, cwd, f.rel, sessionFile);
++    const dest = transcriptDest(agent, home, cwd, f.rel, sessionFile, own);
+     const parent = dirname(dest);
+     mkdirSync(parent, { recursive: true });
+     // Each restore owns its partial download. Keep it on the destination filesystem for the final rename.
+diff --git a/cloud-ts/packages/client/src/move.ts b/cloud-ts/packages/client/src/move.ts
+index 12e2470f10d7..a562aca145ab 100644
+--- a/cloud-ts/packages/client/src/move.ts
++++ b/cloud-ts/packages/client/src/move.ts
+@@ -28,6 +28,7 @@ import {
+   applySnapshot,
+   downloadFile,
+   findTranscript,
++  type LocalTranscriptFile,
+   haves,
+   makeBundle,
+   markSynced,
+@@ -57,8 +58,10 @@ export type LocalSession = {
+   /** The harness's own session id (Claude Code's session id, Codex's rollout id). */
+   agentSessionId: string;
+   title?: string;
+-  /** Where the harness keeps its files; default the person's home. */
++  /** The home the harness keeps its files under; default the person's. */
+   home?: string;
++  /** The folder the harness was given for its files (CLAUDE_CONFIG_DIR, CODEX_HOME); default its usual one in `home`. */
++  agentHome?: string;
+   /** Names this computer; default its host name. */
+   hostId?: string;
+ };
+@@ -97,6 +100,8 @@ export type BringBackOpts = {
+   step?: MoveStep;
+   cwd?: string;
+   home?: string;
++  /** As `LocalSession.agentHome`: the transcript goes back where the local harness reads it. */
++  agentHome?: string;
+   /** Apply even when the folder changed since the chat left (the old state is kept under a backup ref). */
+   force?: boolean;
+   /** Stop a running turn instead of refusing. */
+@@ -168,6 +173,13 @@ async function resolveLocal(client: CloudClient, target: LocalSession | string,
+   return { chat, s: { cwd: chat.localCwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: o.home, hostId: chat.hostId ?? undefined } };
+ }
+ 
++/** The transcript of a chat on this computer. */
++export function localTranscript(s: LocalSession, home: string = s.home ?? homedir()): LocalTranscriptFile[] {
++  const files = findTranscript(s.agent, home, s.cwd, s.agentSessionId, s.agentHome);
++  if (!files.length) throw new MoveError("no_transcript", "This chat's saved conversation wasn't found on this computer, so it can't move to Cloud. The chat is still here.");
++  return files;
++}
++
+ /**
+  * Move a local chat to Cloud: the branch, the staged and unstaged changes, the untracked files
+  * .gitignore lets through and the harness transcript go up, a machine restores them and
+@@ -182,8 +194,7 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
+   const { chat, s } = await step("register", () => resolveLocal(client, target, o));
+   const home = s.home ?? o.home ?? homedir();
+   const io = blobs(client);
+-  const files = findTranscript(s.agent, home, s.cwd, s.agentSessionId);
+-  if (!files.length) throw new MoveError("no_transcript", `no ${s.agent} transcript for session ${s.agentSessionId} under ${home}`);
++  const files = localTranscript(s, home);
+   // The harness is stopped, so the transcript is final: it goes up while the folder is snapshotted, bundled
+   // and sent (the two share nothing but the connection).
+   const transcriptUp = step("upload_transcript", () => uploadTranscript(io, files));
+@@ -265,7 +276,7 @@ export async function bringBack(client: CloudClient, id: string, o: BringBackOpt
+       let bundle: string | null = null;
+       if (m.git.bundle) await step("download_folder", () => downloadFile(io, m.git.bundle!, (bundle = join(tmp, "in.bundle"))));
+       backupRef = (await step("apply_folder", () => applySnapshot(root, m.git, bundle, { force: o.force }))).backupRef;
+-      transcript = await step("restore_transcript", () => restoreTranscript(io, m.agent, home, cwd, m.transcript));
++      transcript = await step("restore_transcript", () => restoreTranscript(io, m.agent, home, cwd, m.transcript, o.agentHome));
+     } catch (e) {
+       await client.call("POST", `/v1/move/chats/${chat.id}/back/abort`, { transferId: begin.transferId }).catch(() => {});
+       throw e;
+diff --git a/cloud-ts/test/move-own-folder.test.ts b/cloud-ts/test/move-own-folder.test.ts
+new file mode 100644
+index 000000000000..1ab7a086d0f5
+--- /dev/null
++++ b/cloud-ts/test/move-own-folder.test.ts
+@@ -0,0 +1,214 @@
++import { afterAll, beforeAll, expect, test } from "bun:test";
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
++import { createServer } from "node:net";
++import { tmpdir } from "node:os";
++import { join, resolve } from "node:path";
++import type { ChatEvent } from "@cloud-ts/protocol";
++import { newId } from "@cloud-ts/protocol";
++import { AcpmuxSocket, type LocalChat, type LocalChats } from "../apps/cmux-bridge/src/acpmux.ts";
++import { AutoCloud, MoveRegistry, comeBack, place, toCloud } from "../apps/cmux-bridge/src/moves.ts";
++import { AcpHost } from "../apps/machine/src/agents/acp.ts";
++import { CloudClient } from "../packages/client/src/index.ts";
++import { findTranscript, restoreTranscript } from "../packages/client/src/move-git.ts";
++import { start } from "../server/control/src/main.ts";
++import { makeRepo } from "./repo-fixture.ts";
++
++// A person can give a harness its own folder (CLAUDE_CONFIG_DIR, CODEX_HOME). A move takes the chat's transcript from
++// there, and nothing else of it, and Bring Back puts it there.
++
++const tmp = realpathSync(mkdtempSync(join(tmpdir(), "cloud-ts-own-folder-")));
++const home = join(tmp, "home");
++/** The fake harness keeps its files as Claude Code does, here in a folder that is not under the person's home. */
++const ownRoot = join(tmp, "work-account");
++const own = join(ownRoot, ".claude");
++const SIGN_IN = "made-up-sign-in-5d1c";
++let app: Awaited<ReturnType<typeof start>>;
++let client: CloudClient;
++/** What this computer told Cloud. */
++const sent: { path: string; body: string }[] = [];
++const kept = process.env.CLOUD_TS_CLAUDE_ACP;
++
++beforeAll(async () => {
++  process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp-session.ts")}`;
++  app = await start({ port: 0, dataDir: join(tmp, "control"), pool: {}, warmAgents: "", idlePauseMs: 0, development: false, env: { ...process.env, CLOUD_TS_WARM: "" } });
++  const recorded = (async (url: string, init?: RequestInit) => {
++    if (typeof init?.body === "string") sent.push({ path: new URL(url).pathname, body: init.body });
++    return fetch(url, init);
++  }) as typeof fetch;
++  client = new CloudClient({ baseUrl: app.url, fetch: recorded });
++}, 60_000);
++
++afterAll(() => {
++  app.stop();
++  if (kept === undefined) delete process.env.CLOUD_TS_CLAUDE_ACP;
++  else process.env.CLOUD_TS_CLAUDE_ACP = kept;
++  rmSync(tmp, { recursive: true, force: true });
++});
++
++const files = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : []);
++const holding = (dir: string, words: string) => files(dir).filter((f) => readFileSync(f).includes(words));
++
++/** One chat of this computer, whose harness runs with its own folder. */
++class OneChat implements LocalChats {
++  session: { prompt(t: string): Promise<unknown>; close(): void; agentSessionId?: string } | null = null;
++  id = "";
++  working = false;
++  evs: ChatEvent[] = [];
++  constructor(
++    private readonly cwd: string,
++    private folder: string | undefined = own,
++  ) {}
++  private async run(load?: { agentSessionId: string }) {
++    const { session } = await new AcpHost("claude", join(ownRoot, "chats"), { ...process.env, CLOUD_TS_HOME: ownRoot }).start({ sessionId: newId("s"), cwd: this.cwd, load }, (e) => this.evs.push(e));
++    this.session = session as typeof this.session;
++    this.id = session.agentSessionId!;
++  }
++  async say(text: string) {
++    if (!this.session) await this.run(this.id ? { agentSessionId: this.id } : undefined);
++    const n = this.evs.length;
++    await this.session!.prompt(text);
++    return this.evs.slice(n).filter((e) => e.t === "text").map((e) => (e as { text: string }).text).join(""); // prettier-ignore
++  }
++  async get(sessionId: string): Promise<LocalChat> {
++    return { sessionId, harness: "claude", agent: "claude", agentSessionId: this.id, cwd: this.cwd, working: this.working };
++  }
++  async agentHome() {
++    return this.folder;
++  }
++  async stop() {
++    this.session?.close();
++    this.session = null;
++  }
++  async resume() {
++    if (!this.session) await this.run({ agentSessionId: this.id });
++  }
++  async open(): Promise<string> {
++    throw new Error("not in this test");
++  }
++  close() {
++    this.session?.close();
++  }
++}
++
++const deps = (local: LocalChats, name: string) => ({ client, registry: new MoveRegistry(join(tmp, name, "moves.json")), local, hostId: `host-${name}`, home });
++
++test("a chat whose agent has its own folder moves to Cloud and back, and only its own transcript travels", async () => {
++  makeRepo(join(tmp, "src"), "acme", "own");
++  const cwd = join(tmp, "src", "acme", "own");
++  const other = new OneChat(cwd);
++  await other.say("the other chat says ibis");
++  other.close();
++  const chat = new OneChat(cwd);
++  expect(await chat.say("the word is heron")).toBe("turn 1: the word is heron");
++  for (const f of [".credentials.json", "settings.json", join("projects", ".credentials.json")]) writeFileSync(join(own, f), JSON.stringify({ token: SIGN_IN }));
++
++  const d = deps(chat, "round-trip");
++  const { entry, thread } = await toCloud(d, "local_1");
++  expect(entry).toMatchObject({ place: "cloud", agentHome: own });
++  // On the machine the chat is where the agent there looks: the same session goes on.
++  await client.prompt(thread.id, "and now in cloud");
++  await until(() => app.store.events(thread.id).some((e) => e.ev.t === "text" && (e.ev as { text: string }).text.includes("turn 2: and now in cloud")));
++  await until(() => app.control.getThread(thread.id)!.status === "idle");
++  // Everything Cloud holds, its machines' disks with it.
++  expect(holding(join(tmp, "control"), "the word is heron").length).toBeGreaterThan(0);
++  expect(holding(join(tmp, "control"), SIGN_IN)).toEqual([]);
++  expect(holding(join(tmp, "control"), "ibis")).toEqual([]);
++
++  // Where the folder is stays here.
++  for (const call of ["/v1/move/chats", "/ready", "/to-cloud"]) expect(sent.some((s) => s.path.endsWith(call))).toBe(true);
++  expect(sent.filter((s) => s.body.includes(ownRoot) || s.body.includes("agentHome"))).toEqual([]);
++
++  await comeBack(d, entry);
++  expect(await chat.say("home again")).toBe("turn 3: home again");
++  expect(files(home)).toEqual([]);
++  chat.close();
++}, 120_000);
++
++test("AutoCloud's copies of a working chat come from its agent's own folder, and do not say where that is", async () => {
++  const chat = new OneChat(join(tmp, "src", "acme", "own"));
++  await chat.say("the word is wren");
++  chat.working = true;
++  const d = deps(chat, "auto");
++  const copies = () => sent.filter((s) => s.path.endsWith("/to-cloud") && JSON.parse(s.body).activate === false && s.body.includes(chat.id));
++  const set = await place(d, "local_1", "auto");
++  expect(set).toMatchObject({ status: "set", place: "local", policy: "auto" });
++  expect(copies()).toHaveLength(1);
++  // As a chat that was set to auto by an older cmux: nothing is written down of its folder.
++  d.registry.put({ ...d.registry.find("local_1")!, agentHome: undefined });
++  await new AutoCloud(d, { checkpointMs: 0 }).tick("awake");
++  await until(() => copies().length === 2);
++  for (const c of copies()) expect(JSON.parse(c.body).manifest.transcript).toHaveLength(1);
++  expect(holding(join(tmp, "control"), "the word is wren").length).toBeGreaterThan(0);
++  expect(sent.filter((s) => s.body.includes(ownRoot) || s.body.includes("agentHome"))).toEqual([]);
++  expect(chat.session).not.toBeNull();
++  chat.close();
++}, 60_000);
++
++test("a chat whose conversation is not found stays here, running, and takes no machine", async () => {
++  const cwd = join(tmp, "src", "acme", "own");
++  const chat = new OneChat(cwd, join(tmp, "empty-folder"));
++  await chat.say("hello");
++  const machines = app.control.listMachines(null).length;
++  const refused = await toCloud(deps(chat, "missing"), "local_1").then(
++    () => undefined,
++    (e: Error & { code?: string }) => e,
++  );
++  expect(refused?.code).toBe("no_transcript");
++  expect(refused?.message).toBe("This chat's saved conversation wasn't found on this computer, so it can't move to Cloud. The chat is still here.");
++  expect(chat.session).not.toBeNull();
++  expect(app.control.listMachines(null)).toHaveLength(machines);
++  chat.close();
++}, 60_000);
++
++test("Codex's own folder: the chat's rollout goes up alone and comes back into it", async () => {
++  const codex = join(tmp, "codex-work");
++  const id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
++  const rel = `2026/12/26/rollout-2026-12-26T05-00-00-${id}.jsonl`;
++  mkdirSync(join(codex, "sessions/2026/12/26"), { recursive: true });
++  writeFileSync(join(codex, "sessions", rel), "heron\n");
++  writeFileSync(join(codex, "sessions/2026/12/26/rollout-2026-12-26T04-00-00-0199a213-0000-7800-8aa1-bbab2a035a53.jsonl"), "ibis\n");
++  for (const f of ["auth.json", "config.toml", "sessions/auth.json"]) writeFileSync(join(codex, f), SIGN_IN);
++  expect(findTranscript("codex", home, tmp, id)).toEqual([]);
++  expect(findTranscript("codex", home, tmp, id, codex)).toEqual([{ kind: "session", rel, abs: join(codex, "sessions", rel) }]);
++
++  const data = Buffer.from("heron\nfrom cloud\n");
++  const sha = new Bun.CryptoHasher("sha256").update(data).digest("hex");
++  const io = { get: async () => new Uint8Array(data), put: async () => {}, missing: async () => [] };
++  const written = await restoreTranscript(io, "codex", home, tmp, [{ kind: "session", rel, blob: { size: data.length, chunks: [sha] } }] as never, codex);
++  expect(written).toEqual([join(codex, "sessions", rel)]);
++  expect(readFileSync(join(codex, "sessions", rel), "utf8")).toBe("heron\nfrom cloud\n");
++  expect(files(home)).toEqual([]);
++});
++
++test("the folder is the one the agent daemon recorded for the chat", async () => {
++  const path = join("/tmp", `cv2own-${process.pid}.sock`);
++  const answers: Record<string, unknown> = {
++    claude: { result: { files: [{ kind: "claude_config", path: "/w/.claude/.claude.json" }, { kind: "claude_settings", path: "/w/.claude/settings.json" }] } },
++    codex: { result: { files: [{ kind: "codex_config", path: "/w/codex/config.toml" }] } },
++    unknown: { result: { files: [{ kind: "acpmux_events", path: "/w/events" }] } },
++    relative: { result: { files: [{ kind: "codex_config", path: "codex/config.toml" }] } },
++    old: { error: { code: -32601, message: "no such method" } },
++  };
++  const server = createServer((sock) => {
++    let buf = "";
++    sock.on("data", (b) => {
++      buf += b.toString();
++      for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
++        const m = JSON.parse(buf.slice(0, i)) as { id: number; method: string; params: { sessionId: string } };
++        buf = buf.slice(i + 1);
++        sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: m.id, ...(m.method === "_acpmux/session_files" ? (answers[m.params.sessionId] as object) : { result: {} }) })}\n`);
++      }
++    });
++  });
++  await new Promise<void>((r) => server.listen(path, r));
++  const daemon = new AcpmuxSocket(path);
++  expect(await daemon.agentHome("claude")).toBe("/w/.claude");
++  expect(await daemon.agentHome("codex")).toBe("/w/codex");
++  for (const none of ["unknown", "relative", "old"]) expect(await daemon.agentHome(none)).toBeUndefined();
++  daemon.close();
++  server.close();
++});
++
++async function until(f: () => boolean, ms = 60_000) {
++  for (const end = Date.now() + ms; !f(); await Bun.sleep(10)) if (Date.now() > end) throw new Error("timeout");
++}
+diff --git a/scripts/measure/codex-stub-home.py b/scripts/measure/codex-stub-home.py
+index 4cfc2ff33c68..513c6c28f13e 100755
+--- a/scripts/measure/codex-stub-home.py
++++ b/scripts/measure/codex-stub-home.py
+@@ -64,9 +64,9 @@ def is_stub_auth(path: Path) -> bool:
+ 
+ 
+ def pick_home(home: Path, work: Path) -> Path:
+-    """A move reads the Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts findTranscript), not under
+-    a profile's CODEX_HOME, so the stub's Codex goes in $HOME/.codex. A folder holding a real login or config (a
+-    person's Mac) is never touched: the stub gets WORK/codex-home and its moves fail "no codex transcript". The
++    """The stub's Codex goes in $HOME/.codex, Codex's usual folder. One holding a real login or config (a person's
++    Mac) is never touched: the stub gets WORK/codex-home, and a move reads its transcript where the harness's
++    CODEX_HOME says (cloud-ts moves.ts sessionOf). The
+     stub's own sign-in from an earlier run is not a real one: a display user's home persists across runs
+     (cmuxci-gui-01, runs 48453062037 and 48533421420 wrote it), and calling it real sent every later run there to
+     the scratch folder (run 48553792792: "no codex transcript for session ... under /Users/cmuxci-gui-01")."""
