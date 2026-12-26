@@ -497,7 +497,9 @@ class TestTargetSave(unittest.TestCase):
                 GITHUB_REPOSITORY="manaflow-ai/cmux",
                 GITHUB_EVENT_NAME="push",
                 GITHUB_REF="refs/heads/feat-cmux-next",
+                CMUX_TUI_TEST_TARGET_MARK=str(repo / "mark"),
             )
+            (repo / "mark").write_text("    Finished `test` profile [unoptimized + debuginfo] target(s) in 9m 01s\n")
             result = subprocess.run(
                 ["bash", str(ci / TARGET_SCRIPT.name), "save"],
                 env=env, capture_output=True, text=True, timeout=30,
@@ -514,6 +516,36 @@ _FORK_CLASSES.update({
     "TestTargetRestoreTakesTheFullTarget": TestTargetRestoreTakesTheFullTarget,
     "TestTargetSave": TestTargetSave,
 })
+
+
+class SharedBuildMark(unittest.TestCase):
+    """cmux-next-base-linux.yml saves this step's build for later runs, and cmux-tui-test-target.sh saves only a whole
+    one: it reads the step's cargo log. A build cut mid-compile was saved on 2026-12-25 and every leg built on it."""
+
+    def step(self, cargo: str) -> str:
+        import tomllib
+        run = tomllib.loads((ROOT / "ci" / "steps.toml").read_text())["step"]["cmux-next-daemon-tests"]["run"]
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / "cmux-tui").mkdir()
+            (repo / "cmux-tui" / "rust-toolchain.toml").write_text('channel = "1"\n')
+            stubs = {"scripts/ci/cmux-next-daemon-test-packages.sh": "echo -p acpmux --lib", "scripts/ci/cargo-mem-jobs.sh": "echo 1",
+                     "scripts/ci/cmux-tui-test-target.sh": "true", "bin/rustup": "true", "bin/cargo": cargo}
+            for name, body in stubs.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text(f"#!/bin/bash\n{body}\n")
+                (repo / name).chmod(0o755)
+            mark = repo / "mark"
+            env = {**os.environ, "PATH": f"{repo / 'bin'}:{os.environ['PATH']}", "CMUX_TUI_TEST_TARGET_MARK": str(mark)}
+            subprocess.run(["bash", "-c", run], cwd=repo, env=env, capture_output=True, timeout=60)
+            return mark.read_text()
+
+    def test_the_mark_is_the_builds_own_log(self) -> None:
+        finished = "    Finished `test` profile [unoptimized] target(s) in 1s"
+        self.assertIn(finished, self.step(f"echo '{finished}'; echo 'test result: ok. 3 passed'"))
+        cut = self.step("echo '   Compiling acpmux v0.1.0'; kill -KILL $PPID; sleep 1")
+        self.assertIn("Compiling acpmux", cut)
+        self.assertNotIn("Finished", cut)
 
 
 if __name__ == "__main__":

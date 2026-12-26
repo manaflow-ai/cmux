@@ -4730,10 +4730,10 @@ if [ "$plan" = REUSED_ALL ]; then
 fi
 [ -n "$plan" ] || plan="$all_members"
 read -r -a members <<<"$plan"
-# cmux-next-base-linux.yml saves this build for the next base run when this step built here (even one cut at the
-# leg's deadline: every finished crate keeps its fingerprint). The bucket's other save comes from another runner
-# family, so its environment key never matched a base leg: every base run built 626 crates cold at one rustc.
-[ -z "${CMUX_TUI_TEST_TARGET_MARK:-}" ] || : > "$CMUX_TUI_TEST_TARGET_MARK"
+# cmux-next-base-linux.yml saves this build for the next base run when this step built here. The bucket's other save
+# comes from another runner family, so its environment key never matched a base leg: every base run built 626 crates
+# cold at one rustc. The build's own log is the mark, and the save reads in it whether the compile finished: a build cut
+# at the leg's deadline had newer base crates than the crates on top of them, and no big test program (2026-12-25).
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 # The build env cmux-tui-artifacts.yml's feat-cmux-next push job tests with, so its saved target is fresh here: no
@@ -4750,7 +4750,7 @@ unset CMUX_ZIG ZIG
 ../scripts/ci/cmux-tui-test-target.sh restore
 home="$(mktemp -d /tmp/acpmux-home.XXXXXX)"
 export ACPMUX_HOME="$home" ACPMUX_SOCKET=""
-log="$(mktemp /tmp/cmux-next-tests.XXXXXX.txt)"
+log="${CMUX_TUI_TEST_TARGET_MARK:-$(mktemp /tmp/cmux-next-tests.XXXXXX.txt)}"
 echo "cmux_next_ test members: ${members[*]}"
 status=1
 no_matches=0
@@ -4791,7 +4791,8 @@ if [ "$no_matches" -eq 0 ]; then
     [ "$status" -ne 0 ] || python3 ../scripts/ci/crate_results.py post "$crates" || true
   fi
 fi
-rm -rf "$home" "$log" "$crates"
+rm -rf "$home" "$crates"
+[ -n "${CMUX_TUI_TEST_TARGET_MARK:-}" ] || rm -f "$log"
 exit "$status"
 '''
 
