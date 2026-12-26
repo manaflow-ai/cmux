@@ -123,9 +123,9 @@ struct ChatPickerMenu: View, Equatable {
                     value: model.loading ? String(localized: "Loading")
                         : [model.currentModelName ?? model.currentModelID, model.currentModeName].compactMap { $0 }.joined(separator: ", "),
                     identifier: "agentChat.composer.model") { modelUIMenu() }
-                    // Nothing to open until the Mac answered.
-                    .disabled(model.loading)
             }
+            // Nothing to open until the Mac answered.
+            .disabled(model.loading)
             .padding(.vertical, -5)
             // Ahead of the effort chip: at large text sizes the model's name truncates first.
             .layoutPriority(1)

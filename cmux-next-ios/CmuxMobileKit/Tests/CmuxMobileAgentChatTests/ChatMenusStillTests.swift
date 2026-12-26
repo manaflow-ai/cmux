@@ -87,7 +87,7 @@ import UIKit
             collapsible: false)
         let (host, window) = show(composer)
         defer { window.isHidden = true }
-        _ = try picker(in: window)
+        let pill = try picker(in: window)
         let built = MenuBuildProbe.count("chat.picker")
         // Ten turns ending and the next starting: the chat's status and running state flip each time.
         for n in 0 ..< 10 {
@@ -102,6 +102,9 @@ import UIKit
             draft.text.append(letter)
             frames(host, 1)
         }
+        // The button an open menu is anchored to is still the same one.
+        let shown = try picker(in: window)
+        #expect(shown === pill, "ten turns and ten letters replaced the model pill's button")
         #expect(MenuBuildProbe.count("chat.picker") == built,
                 "the model pill's menu was built \(MenuBuildProbe.count("chat.picker") - built) more times over 10 turns and 10 letters")
     }

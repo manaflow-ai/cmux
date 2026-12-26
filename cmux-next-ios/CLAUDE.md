@@ -72,6 +72,7 @@ of `Equatable`. For every menu:
 UIKit menus built in a provider at press time (`UIContextMenuInteraction`, `UIDeferredMenuElement.uncached`)
 are fine; never reassign a shown button's `.menu` on a live update. A menu whose own rows can change
 while it is open (the composer's model picker) takes `StillMenuButton`: SwiftUI's `Menu` has no open state to hold it by.
+Its menu is built at the press only, so its kit test checks that the button stays the same one under churn.
 
 ## An iPhone dev build to hand over: review.sh, only
 
