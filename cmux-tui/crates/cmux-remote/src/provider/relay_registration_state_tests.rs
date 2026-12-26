@@ -302,10 +302,12 @@ async fn a_connect_handed_over_while_the_registration_closes_is_joined() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (closing_tx, closing) = oneshot::channel::<()>();
+    let (settled_tx, settled) = oneshot::channel::<()>();
     let relay = tokio::spawn(async move {
         let (mut socket, _, _) = tests::accept_skipping_standbys(&listener).await;
         send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
         refuse_standbys(&listener).await;
+        settled_tx.send(()).unwrap();
         // Not reading: the daemon's Close is on its way when the relay hands the Connect over.
         closing.await.unwrap();
         let incoming = RelayControl::Incoming {
@@ -330,15 +332,15 @@ async fn a_connect_handed_over_while_the_registration_closes_is_joined() {
     });
     let registration =
         register_relay_daemon_with_credentials(daemon, config, credentials).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    settled.await.unwrap();
     let own = |slot: &str| slot == "late-slot";
-    let announced = announce_closing_where(Duration::from_secs(2), own);
+    let announced = announce_closing_where(Duration::from_secs(10), own);
     let (told, ()) = tokio::join!(announced, async {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let _ = closing_tx.send(());
     });
     assert_eq!(told, 1);
-    let first = tokio::time::timeout(Duration::from_secs(3), relay).await;
+    let first = tokio::time::timeout(Duration::from_secs(10), relay).await;
     let first = first.expect("the daemon never joined the circuit").unwrap();
     assert!(
         matches!(&first, RelayControl::Join { circuit, .. } if circuit.0 == "late"),

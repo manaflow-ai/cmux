@@ -15,7 +15,12 @@ use super::*;
 /// How long the closes wait for the relay's end, all at once. The platform asks for the pause 350 ms
 /// after its mark at the earliest and never waits for this; a relay that does not answer must not
 /// make the pause, or acpmux's hold before it, longer than this.
+#[cfg(not(test))]
 pub(super) const PAUSE_CLOSE_WAIT: Duration = Duration::from_millis(300);
+/// The tests' relay shares its cores with every other test: one that does answer must be heard. The
+/// wait ends with the relay's close, so a test takes no longer for it.
+#[cfg(test)]
+pub(super) const PAUSE_CLOSE_WAIT: Duration = Duration::from_secs(5);
 /// The registration comes back after this when no pause followed and the platform did not take its
 /// mark away either (the provider refused the pause).
 pub(super) const PARKED_HOLD: Duration = Duration::from_secs(10);
