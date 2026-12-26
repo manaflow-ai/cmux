@@ -25,11 +25,11 @@ final class FloatingPaneCardView: NSView {
         var movesBottom: Bool { self == .bottom || self == .bottomLeft || self == .bottomRight }
     }
 
-    enum Phase { case began(Zone), moved, ended }
+    enum Phase { case began(Zone), moved, ended, cancelled }
 
     let pane: PaneID
-    /// A press on the card, its drag and its release.
-    var onDrag: ((Phase, NSEvent) -> Void)?
+    /// A press on the card, its drag and its release (nil event when cancelled).
+    var onDrag: ((Phase, NSEvent?) -> Void)?
     private(set) var look = FloatingPaneLook()
     private(set) var corners = FloatingPaneCorners(uniform: 0)
     /// The ground of the pane's content (a terminal's own background): the card paints it while the look is
@@ -47,7 +47,9 @@ final class FloatingPaneCardView: NSView {
     private let shade = CALayer(), shadeMask = CAShapeLayer()
     private let ground = CAShapeLayer(), tint = CAShapeLayer(), rim = CAShapeLayer(), grip = CALayer()
     /// The zone of the drag in progress: its cursor stays until the release.
-    private var dragZone: Zone?
+    private(set) var dragZone: Zone?
+    private var dragCancelMonitor: Any?
+    private var resignObservers: [NSObjectProtocol] = []
     /// How far the resize reaches, and the band outside the card on each side of this view.
     private(set) var reach = FloatingPaneReach()
     private(set) var outsets = FloatingPaneReach.Outsets()
@@ -110,6 +112,11 @@ final class FloatingPaneCardView: NSView {
         // A change of the order of the screen's views is no move out of the window: a drag keeps its cursor.
         if newWindow !== window { endDragCursor() }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    nonisolated deinit {
+        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
+        MainActor.assumeIsolated { stopCancelWatch() }
     }
 
     /// Puts the card at `card` (the superview's coordinates) with the band of `reach` around it, held inside `area`.
@@ -279,25 +286,68 @@ final class FloatingPaneCardView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !event.modifierFlags.contains(.control) else { return super.mouseDown(with: event) }
         let zone = zone(at: convert(event.locationInWindow, from: nil))
-        if dragZone == nil { window?.disableCursorRects() }
+        if dragZone == nil {
+            window?.disableCursorRects()
+            startCancelWatch()
+        }
         dragZone = zone
         Self.cursor(for: zone, dragging: true).set()
         onDrag?(.began(zone), event)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if let dragZone { Self.cursor(for: dragZone, dragging: true).set() }
+        guard let dragZone else { return }
+        Self.cursor(for: dragZone, dragging: true).set()
         onDrag?(.moved, event)
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard dragZone != nil else { return }
         endDragCursor()
         onDrag?(.ended, event)
     }
 
+    override func cancelOperation(_ sender: Any?) { cancelDrag() }
+
+    /// Cancels an active drag (Escape, focus loss, or leaving the window): restores cursor rects and snaps back.
+    func cancelDrag() {
+        guard dragZone != nil else { return }
+        endDragCursor()
+        onDrag?(.cancelled, nil)
+    }
+
+    private func startCancelWatch() {
+        stopCancelWatch()
+        dragCancelMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.dragZone != nil, event.keyCode == 53 else { return event }
+            self.cancelDrag()
+            return nil
+        }
+        let nc = NotificationCenter.default
+        let appToken = nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancelDrag() }
+        }
+        resignObservers = [appToken]
+        if let window {
+            let winToken = nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancelDrag() }
+            }
+            resignObservers.append(winToken)
+        }
+    }
+
+    private func stopCancelWatch() {
+        if let dragCancelMonitor { NSEvent.removeMonitor(dragCancelMonitor) }
+        dragCancelMonitor = nil
+        for token in resignObservers { NotificationCenter.default.removeObserver(token) }
+        resignObservers = []
+    }
+
     /// The drag's cursor ends: the window's cursor rectangles are on again.
     private func endDragCursor() {
+        stopCancelWatch()
         guard dragZone != nil else { return }
         dragZone = nil
         window?.enableCursorRects()

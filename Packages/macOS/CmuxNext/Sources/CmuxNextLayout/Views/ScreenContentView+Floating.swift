@@ -36,17 +36,18 @@ extension ScreenContentView {
     /// sends the frame once, and only when the drag changed it. A resize is a resize drag of this screen for the
     /// pane contents (`ScreenContentView+ResizeGesture`): they hear its start at the first move that changes the
     /// frame and its end when the release's layout landed. A move changes no size and tells them nothing.
-    func handleFloatingDrag(_ pane: PaneID, _ phase: FloatingPaneCardView.Phase, event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
+    func handleFloatingDrag(_ pane: PaneID, _ phase: FloatingPaneCardView.Phase, event: NSEvent?) {
         switch phase {
         case let .began(zone):
-            guard let card = geometry.floatingCards[pane], bounds.width > 0, bounds.height > 0 else { return }
+            guard let event, let card = geometry.floatingCards[pane], bounds.width > 0, bounds.height > 0 else { return }
+            let point = convert(event.locationInWindow, from: nil)
             context.model.focus(pane, source: .pointer)
             var drag = FloatingPaneDrag(pane: pane, zone: zone, startPoint: point, startCard: card, frame: .zero)
             drag.frame = drag.frame(at: point, in: bounds.size)
             floatState.drag = drag
         case .moved:
-            guard var drag = floatState.drag, drag.pane == pane else { return }
+            guard let event, var drag = floatState.drag, drag.pane == pane else { return }
+            let point = convert(event.locationInWindow, from: nil)
             let frame = drag.frame(at: point, in: bounds.size)
             guard frame != drag.frame else { return }
             drag.frame = frame
@@ -61,6 +62,11 @@ extension ScreenContentView {
             if !drag.moved(in: bounds.size) || !context.model.setFloatingFrame(pane, frame: drag.frame) {
                 reconcile(animated: false, floatsOnly: true)
             }
+        case .cancelled:
+            guard let drag = floatState.drag, drag.pane == pane else { return }
+            floatState.drag = nil
+            resizeGestureReleased()
+            reconcile(animated: false, floatsOnly: true)
         }
     }
 }
