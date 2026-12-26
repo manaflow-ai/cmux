@@ -45,6 +45,9 @@ pub(crate) struct WorkspaceCommitIntent {
     session_id: SessionPublicId,
     /// Rows written after the ledger, before the resource batch.
     extra: Option<ExtraRows>,
+    /// The public value of each terminal that this commit's close leaves running with no view
+    /// ([`Self::leaving_terminals`]).
+    left_running: Vec<Value>,
     /// A commit that adds one workspace and changes nothing else (`workspaces` is then empty):
     /// it runs [`insert`]'s path, whose work does not follow the count of workspaces.
     insert: Option<insert::InsertedWorkspace>,
@@ -110,8 +113,43 @@ impl WorkspaceRegistry {
             stated_workspaces,
             session_id: self.session_id.clone(),
             extra: None,
+            left_running: Vec::new(),
             insert: None,
         })
+    }
+
+    /// [`Self::commit_with_active_workspace`] for a close that ends no terminal: the record
+    /// states each terminal of `left_running` (its public value, with no tab) where it stated
+    /// its delete ([`WorkspaceCommitIntent::leaving_terminals`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn commit_workspace_close_leaving_terminals(
+        &mut self,
+        mutation: &WorkspaceMutation,
+        fingerprint: &Value,
+        expected_generation: Option<&str>,
+        expected_revision: Option<u64>,
+        event_kind: &str,
+        workspace_key: &str,
+        workspaces: &[RegistryWorkspace],
+        active_workspace: Option<&WorkspacePublicId>,
+        result: &Value,
+        left_running: Vec<Value>,
+    ) -> anyhow::Result<RegistryCommit> {
+        let intent = self
+            .prepare_workspace_commit(
+                mutation,
+                fingerprint,
+                expected_generation,
+                expected_revision,
+                event_kind,
+                workspace_key,
+                workspaces,
+                active_workspace,
+                result,
+                true,
+            )?
+            .leaving_terminals(left_running);
+        self.commit_workspace_intent(intent, None)
     }
 
     /// Commit a workspace registry revision: through the journal writer when
@@ -176,6 +214,16 @@ impl WorkspaceCommitIntent {
     #[allow(dead_code)]
     pub(crate) fn with_extra_rows(mut self, extra: OwnedTransactionWrite) -> Self {
         self.extra = Some(ExtraRows(extra));
+        self
+    }
+
+    /// The commit closes a workspace and ends no terminal: each terminal of `left_running` (its
+    /// public value, with no tab) stays in the terminal catalog, running and with no view, and
+    /// the record states it so. The deltas of a removed workspace state a delete for the
+    /// terminal of each removed tab (`normalized_workspace_resource_deltas`), which holds only
+    /// for a terminal that ends with its tab.
+    pub(crate) fn leaving_terminals(mut self, left_running: Vec<Value>) -> Self {
+        self.left_running = left_running;
         self
     }
 
@@ -394,6 +442,7 @@ impl WorkspaceCommitIntent {
                 previous_topology,
                 changed.as_ref(),
             )?;
+            let resource_deltas = state_terminals_left_running(resource_deltas, &self.left_running);
             let resource_deltas = match (stated, changed.as_ref()) {
                 (Some(stated), Some(changed)) => {
                     prune_stated_workspace_upserts(tx, &resource_deltas, stated, changed, keep)?
@@ -532,6 +581,49 @@ pub(super) fn push_focus_move_upserts(
         }
     }
     Ok(())
+}
+
+/// `deltas` with the upsert of each terminal of `left_running` (a public value, with its `id`)
+/// where they state its delete, one time for a terminal that 2 removed tabs showed, and each
+/// change numbered again. A terminal that `deltas` do not delete is not stated.
+fn state_terminals_left_running(deltas: Value, left_running: &[Value]) -> Value {
+    if left_running.is_empty() {
+        return deltas;
+    }
+    let changes = match deltas {
+        Value::Array(changes) => changes,
+        other => return other,
+    };
+    let left = left_running
+        .iter()
+        .filter_map(|value| Some((value.get_str("id")?, value)))
+        .collect::<HashMap<_, _>>();
+    let mut stated = HashSet::new();
+    let mut kept = Vec::with_capacity(changes.len());
+    for change in changes {
+        let deleted = (change.get_str("kind") == Some("delete")
+            && change.get_str("resource") == Some("terminal"))
+        .then(|| change.get_str("id").and_then(|id| left.get_key_value(id)))
+        .flatten();
+        let mut change = match deleted {
+            Some((id, _)) if !stated.insert(*id) => continue,
+            Some((id, value)) => serde_json::json!({
+                "kind":"upsert",
+                "sequence":0,
+                "resource":"terminal",
+                "id":id,
+                "value":value,
+            }),
+            None => change,
+        };
+        if let Some(object) = change.as_object_mut()
+            && object.contains_key("sequence")
+        {
+            object.insert("sequence".into(), Value::from(kept.len()));
+        }
+        kept.push(change);
+    }
+    Value::Array(kept)
 }
 
 /// `deltas` without the workspace upserts whose decorated value `stated` holds already (the public fold:
