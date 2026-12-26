@@ -50,4 +50,20 @@ struct AgentPaneCardPictureBackgroundTests {
         let pixel = try Self.firstPixel(PageImageBackground.laid(page, over: glass))
         #expect((126...129).contains(Int(pixel[3])), "a glass window's own translucency is kept, alpha \(pixel[3])")
     }
+
+    @Test func hasVisibleContentRejectsClearOrFlatCapturesAndAcceptsPaintedUI() throws {
+        let clear = try Self.picture(width: 128, height: 128, rgba: nil)
+        #expect(!PageImageBackground.hasVisibleContent(clear), "an unpainted clear page must not composite as bare wallpaper")
+        let flat = try Self.picture(width: 128, height: 128, rgba: (0.1, 0.1, 0.12, 1))
+        #expect(!PageImageBackground.hasVisibleContent(flat), "a flat solid-color capture has no visible UI")
+
+        // Transparent page with painted transcript lines over clear background: accepted.
+        let context = try #require(CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: Self.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.clear(CGRect(x: 0, y: 0, width: 128, height: 128))
+        context.setFillColor(CGColor(srgbRed: 0.9, green: 0.9, blue: 0.92, alpha: 1))
+        context.fill(CGRect(x: 16, y: 40, width: 96, height: 16))
+        let painted = try #require(context.makeImage())
+        #expect(PageImageBackground.hasVisibleContent(painted), "a clear page with painted transcript content must be accepted")
+    }
 }
