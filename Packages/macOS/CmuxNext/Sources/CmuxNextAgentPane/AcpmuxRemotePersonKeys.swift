@@ -66,6 +66,12 @@ public nonisolated final class AcpmuxSecretKey: @unchecked Sendable { // crash-a
         mac(domain: "acpmux-person-decision-v1", parts: [instance, session, permission, option, nonce])
     }
 
+    /// `personPolicy` of one chat's policy raise over acpmux's challenge (acpmux `policy_proof`,
+    /// `hub/person/policy_grant.rs`).
+    public func policyProof(instance: String, session: String, policy: String, nonce: String) -> String {
+        mac(domain: "acpmux-person-policy-v1", parts: [instance, session, policy, nonce])
+    }
+
     /// What a daemon run that holds this key answers to `_acpmux/person_holds` (acpmux `holds`).
     public func holdsProof(instance: String, nonce: String) -> String {
         mac(domain: "acpmux-person-holds-v1", parts: [instance, nonce])
@@ -158,6 +164,9 @@ public nonisolated final class AcpmuxRemotePersonKeys: Sendable {
     private struct Entry {
         let instance: String
         let key: AcpmuxSecretKey
+        /// A separate, authenticated local grant for Full access on this exact daemon run.
+        /// Key enrollment alone only enables relayed approvals and never widens a chat.
+        let fullAccess: Bool
     }
 
     private let entries = Mutex<[String: Entry]>([:])
@@ -167,7 +176,7 @@ public nonisolated final class AcpmuxRemotePersonKeys: Sendable {
     /// `machine`'s daemon run `instance` holds `key`. A key the machine had before is released
     /// (and so zeroed).
     public func bind(machine: String, instance: String, key: AcpmuxSecretKey) {
-        let old = entries.withLock { $0.updateValue(Entry(instance: instance, key: key), forKey: machine) }
+        let old = entries.withLock { $0.updateValue(Entry(instance: instance, key: key, fullAccess: false), forKey: machine) }
         _ = old
     }
 
@@ -196,5 +205,44 @@ public nonisolated final class AcpmuxRemotePersonKeys: Sendable {
     /// The daemon run of `machine` that holds this app's key.
     public func instance(machine: String) -> String? {
         entries.withLock { $0[machine]?.instance }
+    }
+
+    /// Whether this app has explicitly authenticated a Full access grant for the daemon run
+    /// currently bound to `machine`.
+    public func fullAccess(machine: String) -> Bool {
+        entries.withLock { $0[machine]?.fullAccess == true }
+    }
+
+    /// Records the authenticated grant only when the daemon run is still the one this app keyed.
+    /// A restart or a replacement key clears the grant with `bind`/`drop`.
+    @discardableResult
+    public func grantFullAccess(machine: String, instance: String) -> Bool {
+        entries.withLock { entries in
+            guard let current = entries[machine], current.instance == instance else { return false }
+            entries[machine] = Entry(instance: current.instance, key: current.key, fullAccess: true)
+            return true
+        }
+    }
+
+    /// The proof of a raise of `session` to `policy` over acpmux's challenge (`instance`,
+    /// `nonce`), only while the person granted Full access to that very daemon run: a challenge
+    /// from another run (a restart, another daemon that names this one) or before the grant gets
+    /// none, so this app never signs a raise the person did not consent to.
+    public func policyProof(machine: String, instance: String, session: String, policy: String, nonce: String) -> String? {
+        entries.withLock { entries in
+            guard let entry = entries[machine], entry.fullAccess, entry.instance == instance else { return nil }
+            return entry.key.policyProof(instance: instance, session: session, policy: policy, nonce: nonce)
+        }
+    }
+
+    /// Authenticates locally, keys the machine when needed, and records Full access only for the
+    /// exact daemon run that is still bound here. The app supplies the consent and safe restart
+    /// operations so this state layer never reaches a remote socket or presents its own prompt.
+    public func authenticateAndGrantFullAccess(machine: String, authenticate: @escaping @Sendable () async -> Bool,
+                                               restart: @escaping @Sendable () async -> Bool) async -> Bool {
+        guard await authenticate() else { return false }
+        if instance(machine: machine) == nil, !(await restart()) { return false }
+        guard let instance = instance(machine: machine) else { return false }
+        return grantFullAccess(machine: machine, instance: instance)
     }
 }

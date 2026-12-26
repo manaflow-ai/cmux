@@ -198,6 +198,28 @@ async fn a_unix_socket_client_that_is_not_the_person_needs_the_same_proof() {
     assert_ne!(policy_of(&b, &id).as_deref(), Some(RAISED));
 }
 
+/// cmux#86971: an SSH host's cmux-tui reaches acpmux on this socket and is never the person. A
+/// raise to full access through it counts only with the person's proof over acpmux's own
+/// challenge: a `personInstance` read from status and a chosen key prove nothing.
+#[tokio::test]
+async fn full_access_on_the_unix_socket_needs_the_persons_proof() {
+    let b = hub();
+    b.person.install_spawn_key(B_KEY).unwrap();
+    let id = chat(&b, "grant-full-access").await;
+    let mut daemon = C::open(&b, Origin::Local, ConnAuth::LocalSocket);
+    let full = json!({"sessionId": id, "policy": "approve-all",
+        "_meta": {"acpmux": {"personInstance": b.person.instance(), "requirePersonKey": true}}});
+    let r = daemon.call(method::MUX_SET_POLICY, full).await;
+    let challenge = challenge_of(&r);
+    assert_eq!(challenge["personInstance"], b.person.instance(), "{r}");
+    let r = daemon.call(method::MUX_SET_POLICY, raise(&id, "approve-all", A_KEY, &challenge)).await;
+    assert!(r.get("error").is_some(), "{r}");
+    assert_ne!(policy_of(&b, &id).as_deref(), Some("approve-all"));
+    let r = daemon.call(method::MUX_SET_POLICY, raise(&id, "approve-all", B_KEY, &challenge)).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(policy_of(&b, &id).as_deref(), Some("approve-all"));
+}
+
 /// B's WebSocket listener with a peer token (`server/peer_auth.rs`): its port and the token.
 async fn listen_with_peer_token(b: Arc<Hub>, tag: &str) -> (u16, String) {
     let home = std::env::temp_dir().join(format!("grant-{tag}-{}", std::process::id()));

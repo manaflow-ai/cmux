@@ -454,7 +454,7 @@ extension AgentPaneTransport {
                 // A prompt that goes with its own ticket spends the start's credit too, as one
                 // without a ticket does: the credit never grants a later prompt (#23031).
                 if granted, facts.method == "session/prompt" {
-                    _ = startCredit.take(connection: id, now: gestures.uptime, lifetime: Self.startCreditLifetime)
+                    _ = startCredit.take(connection: id, now: gestures.uptime, lifetime: AgentPaneGestureCredit.startLifetime)
                 }
                 if redeemedQuestion, let credit = questionCredit {
                     guard let before = decisions.context(session: credit.target.sessionID, permission: credit.target.permissionID), before == credit.context,
@@ -484,7 +484,7 @@ extension AgentPaneTransport {
             } else {
                 // The start's credit is spent by the first prompt, whatever grants it.
                 let credit = facts.method == "session/prompt"
-                    && startCredit.take(connection: id, now: gestures.uptime, lifetime: Self.startCreditLifetime) == true
+                    && startCredit.take(connection: id, now: gestures.uptime, lifetime: AgentPaneGestureCredit.startLifetime) == true
                 // A prompt spends the person's gesture however old it is (``AgentPaneUserGestures/consumeForSend()``),
                 // though it needs none: the Send's key press must not pay for the agent's next gated frame.
                 let sent = facts.method == "session/prompt" && gestures.consumeForSend()
@@ -516,7 +516,7 @@ extension AgentPaneTransport {
                 return Self.refuse(.refuse(.gestureRequired, method: facts.method, requestID: facts.pageID), socket: socket)
             }
         }
-        if let refusal = fullAccessRefusal(facts, socket: socket) { return refusal }
+        if let refusal = AgentPaneRemoteApprovals.fullAccessRefusal(facts, socket: socket, transport: self) { return refusal }
         // P2: a config option that is not free needs the native confirmation unless the daemon says the value
         // keeps the session asking. A mode needs only the gesture rule (Lawrence 2026-10-07: no sheet for full access).
         if let setting = facts.setting, setting.asked.needsSheet {
