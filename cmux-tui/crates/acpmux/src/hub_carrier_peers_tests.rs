@@ -115,6 +115,38 @@ fn an_unread_team_lets_no_removed_or_unknown_machine_in() {
     assert_eq!(carrier.registered_peers(), vec![b64(&OTHER)]);
 }
 
+/// A list from before the removal does not renew a removed machine for a later answer that could
+/// not check it, once the time a removal holds is over.
+#[test]
+fn an_old_list_does_not_renew_a_removed_machine_for_a_later_unchecked_answer() {
+    let (carrier, gone) = dropped();
+    carrier.allowed.set(&answer(&[MOVED, OTHER], &[], Some(345)), shifted(gone, 340));
+    assert!(!lists(&carrier), "the old list let it in");
+    for asked in [370, 400] {
+        carrier.allowed.set(&answer(&[OTHER], &[MOVED], Some(0)), shifted(gone, asked));
+        assert!(!lists(&carrier), "unchecked {asked} s after the removal, and let in");
+    }
+}
+
+/// An age that is no whole number of seconds reads as none; the answer still counts.
+#[test]
+fn an_answer_with_a_bad_age_still_counts() {
+    for (age, read) in [
+        (serde_json::json!(-1), None),
+        (serde_json::json!(1.5), None),
+        (serde_json::json!(5.0), None),
+        (serde_json::json!("5"), None),
+        (serde_json::json!(null), None),
+        (serde_json::json!(5), Some(5)),
+    ] {
+        let sent = serde_json::json!({"relay": "relay+do://relay.example", "slot": "s",
+            "ticket": "t", "peers": [b64(&OTHER)], "peers_age_s": age});
+        let answer: CarrierAnswer =
+            serde_json::from_value(sent).unwrap_or_else(|e| panic!("age {age}: {e}"));
+        assert_eq!((answer.peers_age_s, answer.peers.len()), (read, 1), "age {age}");
+    }
+}
+
 /// A machine that keeps its circuits through an outage does not keep one the platform answers
 /// about but cannot check for longer than the lapse. In an outage it does.
 #[tokio::test]
