@@ -94,3 +94,4 @@ jobs:
           set -euo pipefail
           ulimit -n 65536 2>/dev/null || true
           python3 scripts/measure/memory_item_nightly.py --before "$RUNNER_TEMP/before" --after "$RUNNER_TEMP/after" --repeat "$REPEAT"
+# proof: the runner carries another zig
