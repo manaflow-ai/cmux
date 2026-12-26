@@ -106,6 +106,19 @@ class BaseAutofixFinishes(unittest.TestCase):
                     self.assertEqual(done.returncode, red_code, done.stderr)
                     self.assertEqual("cargo fmt in cmux-tui: broke" in done.stdout, status == 3)
 
+    def test_the_exports_wait_reads_with_a_fresh_token(self):
+        # A pool token is up to an hour old when taken, so the 45-minute lookup outlived it (16 of 131, 2026-12-26).
+        steps = {s.get("id"): s for s in DOC["jobs"]["pushed-exports"]["steps"]}
+        self.assertNotIn("read-token-pool", steps["read-token-mint"]["if"])
+        for mint, pool, used in (("fresh", "older", "fresh"), ("", "older", "older"), ("fresh", "", "fresh"), ("", "", "")):
+            with self.subTest(mint=mint, pool=pool), tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "output"
+                subprocess.run(["bash", "-c", steps["read-token"]["run"]], check=True,
+                               env={**os.environ, "MINT": mint, "POOL": pool, "GITHUB_OUTPUT": str(output)})
+                self.assertEqual(output.read_text(), f"token={used}\n")
+        # An App token lives 60 minutes; the step that waits ends before that.
+        self.assertLess(steps["lookup"]["timeout-minutes"], 60)
+
     def test_a_refused_settings_schema_leaves_the_other_repairs(self):
         steps = DOC["jobs"]["autofix"]["steps"]
         gate = next(s for s in steps if s.get("name") == "The daemon parses the regenerated settings schema")
