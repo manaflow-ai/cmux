@@ -130,6 +130,11 @@ pub struct CarrierAnswer {
     /// Register: the machines this one may reach and never lets in (`hub_carrier_target_only.rs`).
     #[serde(default)]
     pub target_peers: Vec<String>,
+    /// Register: how old the list `peers` comes from was, in seconds, rounded up: the platform
+    /// answers from a list it read before, for minutes while its registry does not answer. None
+    /// from a platform that does not say.
+    #[serde(default)]
+    pub peers_age_s: Option<u64>,
     /// Connect: the far machine's join name (`cmux16`), when the platform says
     /// (cmux-platform#1917). It names machines the carrier lends from another team of the
     /// person, which this team's mesh address book never lists ([`Self::peer_host`] too).

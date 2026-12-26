@@ -505,6 +505,22 @@ async fn an_answer_that_could_not_check_a_machine_leaves_its_circuits() {
     assert!(ends(&mut session, Duration::from_secs(4)).await.is_some(), "a removed one stayed");
 }
 
+/// A machine that keeps its circuits through an outage still ends those of one the platform
+/// answers about and cannot check for a whole lapse.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unchecked_machine_is_cut_after_the_lapse_even_where_outages_are_kept() {
+    let world = world(Duration::from_secs(4)).await;
+    world.b.keep_through_outages(true);
+    let a = world.machine(world.key_a);
+    let mut session = world.first(&a, CircuitService::CmuxTuiSession).await;
+    world.platform.down.store(true, Ordering::SeqCst);
+    assert_eq!(ends(&mut session, Duration::from_secs(7)).await, None, "an outage cut it");
+    *world.platform.unread.lock().unwrap() = vec![public(&world.key_a)];
+    world.remove_a();
+    world.platform.down.store(false, Ordering::SeqCst);
+    assert!(ends(&mut session, Duration::from_secs(12)).await.is_some(), "unchecked, and kept");
+}
+
 /// The platform is asked often enough while a circuit is open that an outage shorter than the
 /// lapse, less the time between two asks, cuts no machine, whenever it begins.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -416,3 +416,7 @@ impl ServerAuthenticator for PeerKeys {
         })
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_peers_tests.rs"]
+mod tests;
