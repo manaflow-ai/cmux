@@ -82,6 +82,10 @@ async fn make(
         args.cwd.as_deref(),
     )
     .map_err(|e| anyhow!(e))?;
+    // Another machine's word for the folder is not taken: its files go into a new one
+    // (`files::fresh_folder`), unless the person names one here.
+    let fresh =
+        source.ssh().is_some() && args.cwd.is_none() && !matches!(folder, Folder::Worktree { .. });
     let mut record = json!({"host": target.name});
     let mut carry = None;
     let mut at = None;
@@ -365,8 +369,9 @@ async fn make(
         Some(there) => Ok(Ok(there)),
         None => {
             tokio::task::spawn_blocking({
-                let (host, folder) = (target.ssh.clone(), folder.clone());
+                let (host, mut folder) = (target.ssh.clone(), folder.clone());
                 let named = args.cwd.is_some();
+                let theirs = fresh.then(|| cwd.to_path_buf());
                 let pin = at.as_ref().map(|(r, c, _)| (r.clone(), c.clone()));
                 move || {
                     if let Some(dir) = stale {
@@ -392,7 +397,17 @@ async fn make(
                             Err(e) => eprintln!("move: {e:#}; making its folder again"),
                         }
                     }
-                    match (&folder, bundle) {
+                    let mut only_in = None;
+                    if let Some(theirs) = theirs {
+                        let made = files::fresh_folder(&host, &theirs)?;
+                        only_in = Some(made.clone());
+                        if let Folder::Plain { cwd: at } | Folder::Bundle { top: at, .. } =
+                            &mut folder
+                        {
+                            *at = made;
+                        }
+                    }
+                    let there = match (&folder, bundle) {
                         (Folder::Plain { cwd }, None) if packed.is_some() && named => {
                             files::unpack_into(&host, cwd, packed.as_deref().unwrap_or_default())
                         }
@@ -407,7 +422,12 @@ async fn make(
                             &folder,
                             pin.as_ref().map(|(r, c)| (r.as_str(), c.as_str())),
                         ),
+                    }?;
+                    // Its subfolder may be a link the other machine made.
+                    if only_in.is_some_and(|dir| !Path::new(&there).starts_with(dir)) {
+                        bail!("the chat's subfolder leaves its new folder: pass --cwd");
                     }
+                    Ok(there)
                 }
             })
             .await

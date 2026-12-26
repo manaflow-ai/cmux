@@ -62,6 +62,35 @@ cat >"$b" || exit 1
 tar -xzf "$b" -C "$d" || exit 1
 cd -- "$d" && pwd -P"#;
 
+/// Makes a new folder for a chat read from another machine: its name on stdin, under this
+/// machine's `~/Projects/moved`. Prints its real path.
+pub(crate) const FRESH_SCRIPT: &str = r#"read -r name || exit 2
+case "$name" in ''|.*|-*|*/*) exit 2;; esac
+root="$HOME/Projects/moved"
+mkdir -p -- "$root" && d=$(mktemp -d "$root/$name.XXXXXX") && cd -- "$d" && pwd -P"#;
+
+/// Where [`fresh_folder`] makes them, as a dry run says it.
+pub(crate) const FRESH_ROOT: &str = "~/Projects/moved";
+
+/// The name of the new folder for the chat whose folder was `cwd` on the other machine: its last
+/// part, plain and never hidden.
+fn fresh_name(cwd: &Path) -> String {
+    let last = cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let plain: String =
+        last.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).take(40).collect();
+    match plain.trim_start_matches(['.', '-']) {
+        "" => "chat".to_owned(),
+        name => name.to_owned(),
+    }
+}
+
+/// A new folder on the ssh host `host` (this machine when empty) for a chat whose folder was
+/// `cwd` on another machine. That machine names no folder here: its files would land over what
+/// is there (`~/.config/git`), so they go into a folder that held nothing, or into `--cwd`.
+pub(crate) fn fresh_folder(host: &str, cwd: &Path) -> Result<String> {
+    unpack_with(FRESH_SCRIPT, host, &fresh_name(cwd), &[])
+}
+
 /// What [`pack_folder`] read.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Packed {

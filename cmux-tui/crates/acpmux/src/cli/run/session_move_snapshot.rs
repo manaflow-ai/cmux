@@ -13,7 +13,8 @@
 //!
 //! The chat gets a new id there: nothing on the dead machine is closed or told (it answers
 //! nothing), so when it comes back it still has its own copy, and the two never share an id. The
-//! folder is `--cwd` on the target, else the path the row names.
+//! folder is `--cwd` on the target, else a new one there (`session_move_files.rs`
+//! `fresh_folder`): the row's path is the other machine's word.
 
 use super::*;
 use base64::Engine as _;
@@ -145,10 +146,12 @@ pub(crate) fn bundle_from_snapshot(
     })
 }
 
-/// Pages `bundle` into a receive on `dst` and finishes it there: the chat's summary there.
+/// Pages `bundle` into a receive on `dst` and finishes it there in the folder `cwd`: the chat's
+/// summary there.
 pub(crate) async fn send_bundle(
     dst: &Client,
     bundle: &SnapshotBundle,
+    cwd: &str,
     from: Value,
 ) -> Result<Value> {
     // The copy holds what the other machine said of its chat: it asks and waits there.
@@ -174,7 +177,7 @@ pub(crate) async fn send_bundle(
             }
         }
     }
-    let finish = json!({"receiveId": receive_id, "from": from, "epoch": 0});
+    let finish = json!({"receiveId": receive_id, "from": from, "epoch": 0, "cwd": cwd});
     dst.request("_acpmux/transfer_finish", finish).await
 }
 
@@ -295,7 +298,7 @@ async fn one(
     // The snapshot's records are few and already here: no history link to time (`wire` 0).
     let harness = bundle.manifest["session"]["harness"].as_str().unwrap_or_default();
     let target = targets.lock().await.pick(local, &group, 0, harness, 0).await?;
-    let cwd = bundle.manifest["session"]["cwd"].clone();
+    let cwd = args.cwd.clone().unwrap_or_else(|| format!("a new folder in {}", files::FRESH_ROOT));
     let mut row = json!({"sessionId": qualified, "name": name, "host": target.name, "cwd": cwd,
                          "records": bundle.records, "firstSeq": bundle.first_seq,
                          "whole": bundle.whole, "moved": false, "fromSnapshot": true});
@@ -316,11 +319,23 @@ async fn one(
     };
     let from = json!({"sessionId": qualified, "snapshot": true,
                       "capturedAt": snapshot.get("capturedAt")});
-    let sent = send_bundle(&dst, &bundle, from).await;
+    let sent = async {
+        let cwd = match args.cwd.clone() {
+            Some(cwd) => cwd,
+            None => {
+                let (host, theirs) = (target.ssh.clone(), group.clone());
+                tokio::task::spawn_blocking(move || files::fresh_folder(&host, &theirs)).await??
+            }
+        };
+        let moved = send_bundle(&dst, &bundle, &cwd, from).await?;
+        Ok::<_, anyhow::Error>((cwd, moved))
+    }
+    .await;
     if let Some(forward) = forward {
         forward.close().await;
     }
-    let moved = sent?;
+    let (cwd, moved) = sent?;
+    row["cwd"] = json!(cwd);
     row["moved"] = json!(true);
     row["targetSessionId"] = moved.get("sessionId").cloned().unwrap_or(json!(new_id));
     if let Some(n) = moved.get("name") {

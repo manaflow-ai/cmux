@@ -344,10 +344,17 @@ impl Hub {
         let folder = folder
             .and_then(Value::as_object)
             .ok_or_else(|| RpcError::invalid_params("move: `folder` is required"))?;
+        let outside =
+            |path: &str| pull_error("cwd", format!("{path:?} is not a folder under webRoots here"));
         let path = match folder.get("cwd").and_then(Value::as_str) {
             Some(cwd) => cwd.to_owned(),
             None => {
                 let made = named_folder(folder)?;
+                if let crate::session_move_plan::Folder::Plain { cwd } = &made
+                    && !guard.would_hold(Path::new(cwd)).await
+                {
+                    return Err(outside(cwd));
+                }
                 tokio::task::spawn_blocking(move || {
                     crate::cli::run::session_move::prepare_folder_here(&made)
                 })
@@ -358,7 +365,7 @@ impl Hub {
         };
         match guard.folder(&path).await {
             Some(canonical) => Ok(canonical.to_string_lossy().into_owned()),
-            None => Err(pull_error("cwd", format!("{path:?} is not a folder under webRoots here"))),
+            None => Err(outside(&path)),
         }
     }
 

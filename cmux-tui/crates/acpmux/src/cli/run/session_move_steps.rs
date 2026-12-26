@@ -186,7 +186,11 @@ pub(super) async fn move_steps(
                 target.name
             );
         }
+        let fresh = source.ssh().is_some() && args.cwd.is_none();
         o.cwd = Some(match &planned {
+            Folder::Plain { .. } | Folder::Bundle { .. } if fresh => {
+                format!("a new folder in {}", files::FRESH_ROOT)
+            }
             Folder::Plain { cwd } => cwd.clone(),
             Folder::Worktree { repo, branch, subdir, snapshot: false, .. } => {
                 format!("a worktree of {repo} {branch}{}", sub_text(subdir))

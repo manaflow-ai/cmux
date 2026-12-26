@@ -45,7 +45,7 @@ use std::sync::atomic::Ordering;
 pub const TAG: &str = "acpmux.sessionHold";
 const HELD: &str = "on";
 /// Held as [`HELD`] since a target-only machine moved the chat here (`mesh_target_only.rs`): reading
-/// it does not let it go, only the person's prompt or a release.
+/// it does not let it go, only the person's own prompt or release ([`ends_moved_hold`]).
 pub(super) const HELD_MOVED: &str = "moved";
 const RELEASED: &str = "released";
 /// The fleet hold, in the acpmux home.
@@ -243,6 +243,26 @@ fn tag_of(session: &Session) -> Option<String> {
         .map(|t| t.value.clone())
 }
 
+/// Whether request `m` with `params` would end the hold of a chat another machine wrote
+/// ([`HELD_MOVED`]), or replace it with one a program can end: a release, or a change of its tag.
+pub(super) fn ends_moved_hold(hub: &Hub, m: &str, params: &Value) -> bool {
+    let asks = match m {
+        method::MUX_SESSION_HOLD => params.get("held") == Some(&Value::Bool(false)),
+        method::MUX_TAG => {
+            params.pointer(&format!("/set/{TAG}")).is_some()
+                || params
+                    .get("remove")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.iter().any(|k| k.as_str() == Some(TAG)))
+        }
+        _ => false,
+    };
+    asks && crate::server::session_key(params)
+        .ok()
+        .and_then(|k| hub.resolve(k).ok())
+        .is_some_and(|s| tag_of(&s).as_deref() == Some(HELD_MOVED))
+}
+
 /// Whether a prompt only points at messages already in the inbox: acpmux's inbox notice or digest.
 fn points_at_inbox(provenance: Option<&Value>) -> bool {
     super::inbox::is_notice(provenance) || super::digest::inbox_digest::is_digest(provenance)
@@ -274,6 +294,13 @@ fn terminal_error(session: &Session, stopped: bool) -> RpcError {
         if error.data.as_ref().and_then(|d| d.get("reason")) != Some(&json!("session_held")) {
             return error;
         }
+    }
+    if tag_of(session).as_deref() == Some(HELD_MOVED) {
+        // `session release` cannot end this one either (`ends_moved_hold`).
+        return RpcError::invalid_params(
+            "This chat came from another machine and waits for you, so your message was not sent. To continue it, send a message in the cmux app.",
+        )
+        .with_data(json!({"reason": "session_held", "closing": false, "sessionId": session.id}));
     }
     let state = if stopped { "stopped" } else { "on hold" };
     // People copy the command into a shell: a name a shell would read otherwise gives way to the id.

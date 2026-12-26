@@ -1077,6 +1077,11 @@ impl Hub {
             }
             // The handoff target tag decides which session a handoff adopts; the agent hold tag
             // holds a manager's messages (`agent_hold.rs`), which its manager must not lift.
+            method::MUX_SESSION_HOLD | method::MUX_TAG
+                if super::session_hold::ends_moved_hold(self, m, params) =>
+            {
+                Err(person_required("continuing a chat that came from another machine"))
+            }
             method::MUX_TAG => {
                 let guarded =
                     |k: &str| k == super::handoff::TARGET_TAG || k == super::agent_hold::HOLD_TAG;

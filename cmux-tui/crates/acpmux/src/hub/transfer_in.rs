@@ -737,7 +737,7 @@ impl Hub {
             self.land_on_harness(&bundle, &mut bundle_meta, name).await?;
         }
         if let Some(g) = guard.as_mut() {
-            g.root_at(text("cwd").map_or(bundle_meta.cwd.as_path(), Path::new)).await?;
+            g.root_at(text("cwd")).await?;
         }
         // After the harness is settled: the login must serve the agent the chat lands on.
         if let Some(credential) = &credential {

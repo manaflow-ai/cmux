@@ -31,6 +31,18 @@ async fn a_hub_move_takes_home_only_on_a_vm_host_and_nothing_outside_it() {
     assert_eq!(g.folder(&inner.to_string_lossy()).await, None);
     assert_eq!(g.folder(&home.to_string_lossy()).await, None);
     assert!(g.owner);
+    // Asked before a folder is made: one outside the roots is never made.
+    assert!(g.would_hold(&plain.join("a/b")).await);
+    assert!(g.would_hold(&plain).await);
+    assert!(!g.would_hold(&hidden.join("new")).await);
+    assert!(!g.would_hold(&plain.join("../new")).await);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&hidden, plain.join("link")).unwrap();
+        assert!(!g.would_hold(&plain.join("link/new")).await);
+        std::os::unix::fs::symlink(hidden.join("gone"), plain.join("gone")).unwrap();
+        assert!(!g.would_hold(&plain.join("gone/new")).await);
+    }
     // webRoots and a VM host: both, home once.
     let g = Guard::hub_move(&roots, true).await.unwrap();
     assert_eq!(g.roots.len(), 2);

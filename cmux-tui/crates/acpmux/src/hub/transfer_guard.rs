@@ -292,19 +292,31 @@ impl Guard {
         Guard { control: Control::Peer, roots: Vec::new(), owner, vm_boundary, from_peer: true }
     }
 
-    /// A [`Guard::from_peer`]'s root is the folder the chat works in, which the person's client
-    /// named at the finish; any other guard keeps its own. Refused when it is not here.
-    pub(super) async fn root_at(&mut self, cwd: &Path) -> Result<(), RpcError> {
+    /// A [`Guard::from_peer`]'s root is the folder the person's client named at the finish
+    /// (`cwd`), never the one the chat's file names; any other guard keeps its own. Refused when
+    /// it is not here, and where no root may be ([`checked_folder`]); it may be outside the home
+    /// folder, as the person named it.
+    pub(super) async fn root_at(&mut self, cwd: Option<&str>) -> Result<(), RpcError> {
         if !self.from_peer {
             return Ok(());
         }
-        match spelled(cwd).await.filter(|root| cwd.is_absolute() && root.is_dir()) {
-            Some(root) => self.roots = vec![root],
-            None => {
-                let e = guard_error("cwd", "the chat's folder is not here; pass cwd");
-                return Err(e.with_data(json!({"reason": "cwd_missing", "cwd": cwd})));
-            }
+        let missing = |what: &str| {
+            guard_error("cwd", what).with_data(json!({"reason": "cwd_missing", "cwd": cwd}))
+        };
+        let Some(cwd) = cwd else {
+            return Err(missing("a chat read from another machine lands only in a named folder"));
+        };
+        if !Path::new(cwd).is_absolute() {
+            return Err(missing("the chat's folder is not here; pass cwd"));
         }
+        let root = spelled(Path::new(cwd)).await.filter(|root| root.is_dir());
+        let root = root.ok_or_else(|| missing("the chat's folder is not here; pass cwd"))?;
+        let (home, stores) = home_and_stores().await?;
+        if let Err(why) = checked_folder(&root, &home, &stores) {
+            return Err(guard_error("cwd", format!("{cwd:?} {why}; pass another cwd"))
+                .with_data(json!({"reason": "cwd_refused", "cwd": cwd})));
+        }
+        self.roots = vec![root];
         Ok(())
     }
 
@@ -467,6 +479,12 @@ impl Guard {
         Ok(Some(Guard { control, roots, owner, vm_boundary, from_peer }))
     }
 
+    /// Whether the folder `path`, which may not be there yet, would be under one of the roots:
+    /// asked before it is made, so a refused move leaves no folder behind.
+    pub(super) async fn would_hold(&self, path: &Path) -> bool {
+        spelled_ahead(path).await.is_some_and(|p| self.roots.iter().any(|r| p.starts_with(r)))
+    }
+
     /// The canonical form of `path` when it is a folder under one of the roots.
     pub(super) async fn folder(&self, path: &str) -> Option<PathBuf> {
         if !Path::new(path).is_absolute() {
@@ -476,6 +494,24 @@ impl Guard {
         let inside = canonical.is_dir() && self.roots.iter().any(|r| canonical.starts_with(r));
         inside.then_some(canonical)
     }
+}
+
+/// `path` as it would be spelled once made: its nearest folder that is there, spelled, then the
+/// parts not made yet. None when it has a part that is no plain name.
+async fn spelled_ahead(path: &Path) -> Option<PathBuf> {
+    let plain = |c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_));
+    if !path.is_absolute() || !path.components().all(plain) {
+        return None;
+    }
+    for there in path.ancestors() {
+        // A link to nothing counts as there: `mkdir` would follow it.
+        if std::fs::symlink_metadata(there).is_ok() {
+            let rest = path.strip_prefix(there).ok()?;
+            let base = spelled(there).await?;
+            return Some(if rest.as_os_str().is_empty() { base } else { base.join(rest) });
+        }
+    }
+    None
 }
 
 /// This daemon's home folder and the agent stores no root may hold, as the filesystem spells them.
@@ -508,15 +544,31 @@ async fn checked_root(s: &str, home: &Path, stores: &[PathBuf]) -> Result<PathBu
     if !root.is_dir() {
         return Err("is not a folder");
     }
-    let rel = root.strip_prefix(home).map_err(|_| "is not under the home folder")?;
-    let first = rel.components().next().ok_or("is the home folder")?;
-    if first.as_os_str().to_string_lossy().starts_with('.') {
-        return Err("is in a hidden folder of the home folder");
+    if !root.starts_with(home) {
+        return Err("is not under the home folder");
     }
-    if stores.iter().any(|s| s.starts_with(&root)) {
-        return Err("holds an agent's store or acpmux's home");
-    }
+    checked_folder(&root, home, stores)?;
     Ok(root)
+}
+
+/// Whether another machine's chat may work in `root` (spelled), wherever it is: not the home
+/// folder, a hidden folder of it or `~/Library`, whose files other programs run or read their
+/// settings from, nor a folder that holds an agent's store.
+fn checked_folder(root: &Path, home: &Path, stores: &[PathBuf]) -> Result<(), &'static str> {
+    if let Ok(rel) = root.strip_prefix(home) {
+        let first = rel.components().next().ok_or("is the home folder")?;
+        let first = first.as_os_str().to_string_lossy();
+        if first.starts_with('.') {
+            return Err("is in a hidden folder of the home folder");
+        }
+        if first == "Library" {
+            return Err("is in the Library folder of the home folder");
+        }
+    }
+    if stores.iter().any(|s| s.starts_with(root)) || home.starts_with(root) {
+        return Err("holds the home folder, an agent's store or acpmux's home");
+    }
+    Ok(())
 }
 
 /// Whether a guarded move takes the bundle file `path`: `Some(true)` for an agent store file,
