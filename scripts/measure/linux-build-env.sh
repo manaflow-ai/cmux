@@ -10,7 +10,10 @@ measure_linux_build_env() {
     git -C "$root" submodule update --init --depth 1 ghostty-next || return 1
   # A bare runner (the perf cron's Linux part): the pinned Rust and Zig and the native build tools.
   command -v cargo >/dev/null || (cd "$root" && ./scripts/install-rust-ci.sh) || return 1
-  if ! command -v zig >/dev/null && [ -z "${ZIG:-}${CMUX_ZIG:-}" ]; then
+  # A Zig of another version counts as none: an owned eight-core slot carries one, and ghostty-vt-sys refuses it.
+  local pinned_zig
+  pinned_zig="$(source "$root/scripts/ghostty-zig-version.sh" && GHOSTTY_ZIG_SOURCE=ghostty-next ghostty_minimum_zig_version "$root" 2>/dev/null || true)"
+  if [ -z "${ZIG:-}${CMUX_ZIG:-}" ] && { ! command -v zig >/dev/null || [ "$(zig version)" != "${pinned_zig:-$(zig version)}" ]; }; then
     # The pinned Zig is ghostty-next's (the classic submodule is not checked out). A runner without passwordless
     # sudo gets it under RUNNER_TEMP, published only through GITHUB_ENV: read CMUX_ZIG back from a file of our own.
     local zig_env zig_line
