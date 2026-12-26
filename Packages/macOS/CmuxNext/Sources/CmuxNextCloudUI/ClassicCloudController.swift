@@ -45,8 +45,8 @@ public struct ClassicCloudController {
         /// Shows the team's members, and makes a team.
         public var manageTeam: () -> Void = {}
         public var createTeam: (_ name: String) -> Void = { _ in }
-        /// Runs one of the app's actions on a machine's workspace or tab, as a person's press.
-        public var perform: (ActionID, ActionTargetRef, _ machine: String) -> Void = { _, _, _ in }
+        /// Runs one of the app's actions on a machine's workspace or tab, as a person's press; `name` answers one that asks for it.
+        public var perform: (ActionID, ActionTargetRef, _ name: String?, _ machine: String) -> Void = { _, _, _, _ in }
         /// An action's keys as the person set them.
         public var shortcut: (ActionID) -> String? = { _ in nil }
         /// The workspace the window shows.

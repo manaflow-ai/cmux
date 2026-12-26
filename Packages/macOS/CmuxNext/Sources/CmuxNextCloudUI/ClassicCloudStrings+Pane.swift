@@ -5,6 +5,7 @@ nonisolated extension ClassicCloudStrings {
     static var activeTeam: String { String(localized: "cloud.classic.activeTeam", defaultValue: "Active team", table: "Cloud", bundle: .localizedModule) }
     static var closeTab: String { String(localized: "cloud.classic.closeTab", defaultValue: "Close Tab…", table: "Cloud", bundle: .localizedModule) }
     static var closeWorkspace: String { String(localized: "cloud.classic.closeWorkspace", defaultValue: "Close Workspace…", table: "Cloud", bundle: .localizedModule) }
+    static var clearName: String { String(localized: "cloud.classic.clearName", defaultValue: "Clear", table: "Cloud", bundle: .localizedModule) }
     static var closeConfirm: String { String(localized: "cloud.classic.closeConfirm", defaultValue: "Close", table: "Cloud", bundle: .localizedModule) }
     static var closeWorkspaceOne: String { String(localized: "cloud.classic.closeWorkspaceOne", defaultValue: "Its terminal is killed with it.", table: "Cloud", bundle: .localizedModule) }
     static var closeWorkspaceOther: String { String(localized: "cloud.classic.closeWorkspaceOther", defaultValue: "All its terminals are killed with it.", table: "Cloud", bundle: .localizedModule) }

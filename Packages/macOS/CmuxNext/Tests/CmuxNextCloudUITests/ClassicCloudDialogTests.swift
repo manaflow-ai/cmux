@@ -23,6 +23,18 @@ import Testing
         #expect(spec.buttons.last?.role == .destructive)
     }
 
+    /// Rename asks in the pane's own dialog; only a tab can go back to its own title.
+    @Test func renamingAsksForTheNameAndOnlyATabCanClearIt() {
+        #expect(ClassicCloudController.nameQuestion("zsh", clears: true).buttons.map(\.id).contains(ClassicCloudController.clearButton))
+        #expect(!ClassicCloudController.nameQuestion("api", clears: false).buttons.map(\.id).contains(ClassicCloudController.clearButton))
+        let rename = ClassicCloudController.renameButton
+        #expect(ClassicCloudController.newName(rename, " web ", from: "api") == "web")
+        #expect(ClassicCloudController.newName(rename, "api", from: "api") == nil)
+        #expect(ClassicCloudController.newName(rename, "  ", from: "api") == nil)
+        #expect(ClassicCloudController.newName("cancel", "web", from: "api") == nil)
+        #expect(ClassicCloudController.newName(ClassicCloudController.clearButton, "zsh", from: "zsh") == "")
+    }
+
     /// A link that arrives once Invite is closed copies nothing over what the person copied since.
     @Test(arguments: [false, true]) func aLateInviteLinkIsNotCopied(closed: Bool) async {
         let (asked, ask) = AsyncStream<Void>.makeStream(), (answers, answer) = AsyncStream<Void>.makeStream(), (ends, end) = AsyncStream<Void>.makeStream()

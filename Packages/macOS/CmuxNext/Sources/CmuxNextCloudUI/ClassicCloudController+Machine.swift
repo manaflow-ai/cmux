@@ -96,15 +96,54 @@ extension ClassicCloudController {
     /// The app's own action on a workspace or tab of a machine. A close that ends terminals asks first, as classic did:
     /// the machine's daemon keeps nothing to bring back, so the app has no undo for it.
     private func perform(_ action: ActionID, _ target: ClassicCloudMachineRow.Target, on session: ClassicCloudMachineSession) async {
-        if let question = closeQuestion(action, target, of: session) {
+        var action = action, name: String?
+        if action == "renameWorkspace" || action == "renameTab" {
+            guard let asked = await askName(target, of: session) else { return }
+            // An empty name is Clear's: the tab goes by its own title again.
+            if asked.isEmpty { action = "palette.clearTabName" } else { name = asked }
+        } else if let question = closeQuestion(action, target, of: session) {
             guard let window = host.window() else { return }
             let answer = await CmuxDialogCenter.shared.present(question, in: .window(window))
             guard answer.button == Self.closeButton, inventory.sessions[key: session.machineID] === session else { return }
         }
         switch target {
-        case .workspace(let workspace): host.perform(action, ActionTargetRef(kind: .workspace, id: workspace), session.machineID)
-        case .tab(let tab): host.perform(action, ActionTargetRef(kind: .tab, id: tab), session.machineID)
+        case .workspace(let workspace): host.perform(action, ActionTargetRef(kind: .workspace, id: workspace), name, session.machineID)
+        case .tab(let tab): host.perform(action, ActionTargetRef(kind: .tab, id: tab), name, session.machineID)
         }
+    }
+
+    /// The new name, as classic asked for it: in the pane's own dialog, for a workspace or tab of any machine, shown or not.
+    /// Nil: nothing to change; empty: the tab's own title again.
+    private func askName(_ target: ClassicCloudMachineRow.Target, of session: ClassicCloudMachineSession) async -> String? {
+        guard let window = host.window() else { return nil }
+        let workspaces = Self.workspaces(of: session), current: String, clears: Bool
+        switch target {
+        case .workspace(let id):
+            guard let workspace = workspaces.first(where: { $0.id == id }) else { return nil }
+            (current, clears) = (host.workspaceName(workspace), false)
+        case .tab(let id):
+            guard let tab = workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first(where: { $0.id == id }) else { return nil }
+            (current, clears) = (host.tabName(tab), true)
+        }
+        let answer = await CmuxDialogCenter.shared.present(Self.nameQuestion(current, clears: clears), in: .window(window))
+        guard inventory.sessions[key: session.machineID] === session else { return nil }
+        return Self.newName(answer.button, answer.values["name"]?.text, from: current)
+    }
+
+    static func nameQuestion(_ current: String, clears: Bool) -> CmuxDialogSpec {
+        let clear = clears ? [CmuxDialogButton(id: clearButton, title: ClassicCloudStrings.clearName, role: .normal)] : []
+        return CmuxDialogSpec(title: ClassicCloudStrings.renameTitle(current), fields: [.text("name", initial: current, label: ClassicCloudStrings.name)],
+                              buttons: [.cancel(CloudStrings.cancel)] + clear + [CmuxDialogButton(id: renameButton, title: ClassicCloudStrings.rename, role: .default)],
+                              leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.renameItem")
+    }
+
+    static let renameButton = "rename", clearButton = "clear"
+
+    /// What ``nameQuestion(_:clears:)``'s answer asks for: a blank or unchanged name changes nothing.
+    static func newName(_ button: String?, _ text: String?, from current: String) -> String? {
+        if button == clearButton { return "" }
+        let name = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return button == renameButton && !name.isEmpty && name != current ? name : nil
     }
 
     private func closeQuestion(_ action: ActionID, _ target: ClassicCloudMachineRow.Target, of session: ClassicCloudMachineSession) -> CmuxDialogSpec? {
