@@ -13,6 +13,18 @@ struct Owner {
     backend: Backend,
 }
 
+impl Owner {
+    fn model_helper(&self, cli: &str) -> String {
+        use crate::run_elsewhere::shell_quote;
+        format!(
+            "{} --app-socket {} auth token --expect-api-origin={}",
+            shell_quote(cli),
+            shell_quote(&self.control),
+            shell_quote(self.backend.owner_api())
+        )
+    }
+}
+
 static OWNER: OnceLock<Owner> = OnceLock::new();
 static BINDING: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
 
@@ -128,8 +140,15 @@ async fn backend_at(control: &str) -> Option<Backend> {
     .flatten()
 }
 
+/// Interactive chats can use the recovered route only with the exact command and platform
+/// this daemon derived from the owning app. Never parse a socket or issuer out of a profile.
+pub(crate) fn matches_restored_model(base: &str, helper: &str) -> bool {
+    let Some(owner) = OWNER.get() else { return false };
+    base == crate::byo_endpoint::cmux_models_base(owner.backend.platform())
+        && helper == owner.model_helper(&crate::login_env::cmux_cli().to_string_lossy())
+}
+
 pub(crate) fn restore_model(found: &mut BTreeMap<String, HarnessProfile>) {
-    use crate::run_elsewhere::shell_quote;
     let Some(owner) = OWNER.get() else { return };
     if found.contains_key(CMUX_MODELS_PROFILE) {
         return;
@@ -144,12 +163,7 @@ pub(crate) fn restore_model(found: &mut BTreeMap<String, HarnessProfile>) {
     if let Some(profile) = found.get_mut(CMUX_MODELS_PROFILE)
         && let Some(settings) = profile.argv.last_mut()
     {
-        *settings = crate::byo_endpoint::cmux_models_settings(&format!(
-            "{} --app-socket {} auth token --expect-api-origin={}",
-            shell_quote(&cli),
-            shell_quote(&owner.control),
-            shell_quote(owner.backend.owner_api())
-        ));
+        *settings = crate::byo_endpoint::cmux_models_settings(&owner.model_helper(&cli));
     }
 }
 

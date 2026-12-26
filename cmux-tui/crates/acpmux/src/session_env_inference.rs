@@ -159,9 +159,6 @@ pub(crate) fn apply(
         return Err(unavailable());
     }
     let base = router.ok_or_else(unavailable)?;
-    // Only the pinned endpoint requires a mode. Older routers ignore the header on
-    // /v1/messages and could silently retain a private chat. They must return 404 here.
-    let base = format!("{}/pinned", base.trim().trim_end_matches('/'));
     let headers = format!("x-cmux-inference-mode: {mode}");
     // Claude reads settings files over its environment. Pin the same route in its final
     // inline flag so a saved gateway, personal key or project header cannot override it.
@@ -170,12 +167,21 @@ pub(crate) fn apply(
     let flag: serde_json::Map<String, Value> =
         flag.and_then(|raw| serde_json::from_str(&raw).ok()).ok_or_else(unavailable)?;
     let helper = flag.get("apiKeyHelper").and_then(Value::as_str).ok_or_else(unavailable)?;
+    // An interactive chat after daemon handoff still requires a mode above, even though
+    // the restored endpoint uses the owning app's socket and issuer like a Chief launch.
+    #[cfg(unix)]
+    let owner_bound = owner_bound
+        || (harness == CMUX_MODELS_PROFILE
+            && crate::config::chief_builtins::handoff::matches_restored_model(base, helper));
     let helper = if owner_bound {
         // Preserve the app socket and issuer when switching the mint's purpose.
         format!("{helper} --inference")
     } else {
         inference_helper(helper).ok_or_else(unavailable)?
     };
+    // Only the pinned endpoint requires a mode. Older routers ignore the header on
+    // /v1/messages and could silently retain a private chat. They must return 404 here.
+    let base = format!("{}/pinned", base.trim().trim_end_matches('/'));
     let pair =
         [("ANTHROPIC_BASE_URL".into(), base.clone()), ("ANTHROPIC_API_KEY".into(), String::new())];
     let mut settings = team_settings_map(Some(&flag), &pair, &headers);

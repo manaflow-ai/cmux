@@ -3,7 +3,7 @@ import type { ChipFace } from "./chipFace";
 import type { AcpmuxSnapshot } from "./model";
 import type { Choice, Combo } from "./composerPickerModel";
 import type { QuickMenuExtras } from "./QuickModelMenu";
-import type { QuickSetup, UsedLook } from "./quickModelMenuModel";
+import type { QuickFamily, QuickSetup, UsedLook } from "./quickModelMenuModel";
 import type { SetupPick } from "./harnessSetup";
 import type { PickerProfile } from "./pickerProfiles";
 import type { SessionAuth } from "./sessionAuth";
@@ -24,6 +24,8 @@ export type ModelPickerProps = {
     /// What the entry's models run on when that is no login of the harness's ("Included with your plan").
     accountName?: string;
   })[];
+  /// A status and an action for the cmux tab when there is no runnable entry.
+  cmuxAccess?: QuickFamily;
   harness?: string;
   model?: string;
   /** The model the chip names before the session reports one (harness default or last pick); the menu checks it and its level as running. */

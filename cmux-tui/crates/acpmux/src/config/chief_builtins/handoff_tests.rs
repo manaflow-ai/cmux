@@ -238,6 +238,52 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
                 && settings.contains(Backend::Staging.owner_api()),
             "{settings}"
         );
+        check_interactive_model(model, &control);
     }
     status.await.unwrap();
+}
+
+fn check_interactive_model(model: &crate::config::HarnessProfile, control: &str) {
+    use crate::config::CMUX_MODELS_PROFILE;
+    use crate::session_env::inference;
+    use cmux_cloud_client::backend::Backend;
+    use serde_json::Value;
+
+    let settings: Value = serde_json::from_str(model.argv.last().unwrap()).unwrap();
+    let helper = settings["apiKeyHelper"].as_str().unwrap();
+    assert!(inference::apply(&BTreeMap::new(), CMUX_MODELS_PROFILE, &mut model.clone()).is_err());
+    for mode in ["free", "free_zdr", "zdr"] {
+        let mut launch = model.clone();
+        let env = inference::for_harness(mode, CMUX_MODELS_PROFILE);
+        inference::apply(&env, CMUX_MODELS_PROFILE, &mut launch).unwrap();
+        let pinned: Value = serde_json::from_str(launch.argv.last().unwrap()).unwrap();
+        assert_eq!(pinned["apiKeyHelper"], format!("{helper} --inference"));
+        assert_eq!(
+            launch.env["ANTHROPIC_CUSTOM_HEADERS"],
+            format!("x-cmux-inference-mode: {mode}")
+        );
+        assert_eq!(
+            launch.env["ANTHROPIC_BASE_URL"],
+            format!("{}/pinned", model.env["ANTHROPIC_BASE_URL"])
+        );
+    }
+    let env = inference::for_harness("free", CMUX_MODELS_PROFILE);
+    assert!(inference::apply(&env, "cmux-models", &mut model.clone()).is_err());
+    let (_, args) = helper.split_once(" --app-socket ").unwrap();
+    for changed in [
+        format!("'/other/cmux' --app-socket {args}"),
+        helper.replace(control, "/other.sock"),
+        helper.replace(Backend::Staging.owner_api(), Backend::Production.owner_api()),
+        format!("{helper} --team=other"),
+    ] {
+        let mut launch = model.clone();
+        *launch.argv.last_mut().unwrap() = crate::byo_endpoint::cmux_models_settings(&changed);
+        assert!(inference::apply(&env, CMUX_MODELS_PROFILE, &mut launch).is_err());
+    }
+    let mut other = model.clone();
+    other.env.insert(
+        "ANTHROPIC_BASE_URL".into(),
+        crate::byo_endpoint::cmux_models_base(Backend::Production.platform()),
+    );
+    assert!(inference::apply(&env, CMUX_MODELS_PROFILE, &mut other).is_err());
 }

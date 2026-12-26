@@ -1,5 +1,6 @@
 import { loginTerminal } from "./loginTerminal";
 import { composerPickerEntries } from "./composerPickerEntries";
+import { useCmuxPickerAccess } from "./cmuxPickerAccess";
 import { useLiveSummary, useLiveSummaryValue } from "./liveSummary";
 import { acpmuxPerf } from "./perf";
 import { KeyHint } from "../../ui/KeyHint";
@@ -19,7 +20,6 @@ import { useChatAccounts } from "./chatAccounts";
 import { agentKey } from "../shared/agentKey";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
-import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
 import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
@@ -505,6 +505,12 @@ export function ComposerPickers({
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
         : localCmuxEntries(allEntries);
+  const cmuxAccess = useCmuxPickerAccess(
+    onCloud || v2Chat ? (v2 && cloudOn ? "cloud" : undefined) : onThisMac ? "local" : undefined,
+    allEntries,
+    pickerEntries,
+    catalogRefresh,
+  );
   // Installed launch configurations are separate from route-backed accounts in the model menu; Cloud has none.
   // A Cloud v2 chat has none either: the bridge's own launch profile ("Cloud V2") is no setup the person made.
   const profiles =
@@ -1956,7 +1962,7 @@ export function ComposerPickers({
   // An included chat uses the same cmux mark as its picker tab, even when Claude Code runs it.
   const chipMark = includedShown
     ? INCLUDED_MARK
-    : isCloudV2Chat({ ...(chipHarness ? { harness: chipHarness } : {}) })
+    : isCloudV2Chat(chipHarness ? { harness: chipHarness } : {})
       ? (v2Chip?.mark ?? cloudV2Agent(shown))
       : chipHarness;
   const chipFace = held
@@ -1972,6 +1978,8 @@ export function ComposerPickers({
   const unpickedNewTab = onNewTab && !harness && !hasIncluded && listedNoDefault(snapshot.catalog);
   const picksModel =
     !!cloudServed ||
+    // Even a clean Mac can sign in to cmux here and install the launcher once the account lists a model.
+    (onNewTab && harnessesListed && (hasIncluded || !!cmuxAccess)) ||
     (!unpickedNewTab &&
       (snapshot.catalog.length > 0 ||
         Boolean(harness) ||
@@ -1992,9 +2000,11 @@ export function ComposerPickers({
       ? includedOfferFor(includedAll, cloudV2Agent(targetModel), cloudV2ModelId(targetModel))
       : local
         ? localInferenceOffer(includedAll, targetModel)
-        : includedPick(includedAll, pickerHarness ?? harness ?? "", targetModel).offer ??
-          includedOfferFor(includedAll, harness, targetModel);
-    return offer ? { place: local ? ("local" as const) : ("cloud" as const), agent: offer.agent, model: offer.model } : undefined;
+        : (includedPick(includedAll, pickerHarness ?? harness ?? "", targetModel).offer ??
+          includedOfferFor(includedAll, harness, targetModel));
+    return offer
+      ? { place: local ? ("local" as const) : ("cloud" as const), agent: offer.agent, model: offer.model }
+      : undefined;
   })();
   const applyPick = (
     entry: string | undefined,
@@ -2081,6 +2091,7 @@ export function ComposerPickers({
       {picksModel ? (
         <ModelPicker
           catalog={pickerEntries}
+          {...(cmuxAccess ? { cmuxAccess } : {})}
           {...(inferenceTarget ? { inferenceTarget, inferenceEntry: pickerHarness } : {})}
           {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
           harness={pickerHarness}
