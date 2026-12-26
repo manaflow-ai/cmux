@@ -232,6 +232,6 @@ nonisolated public struct UpdateChangelog: Codable, Equatable, Sendable {
 
     /// "2026-10-10" as a date.
     static func day(_ text: String) -> Date? {
-        UpdaterCivilTime.parseUTCDay(text)
+        UpdaterCivilTime(utcDay: text)?.date
     }
 }

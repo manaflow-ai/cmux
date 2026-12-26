@@ -1,16 +1,17 @@
 import Foundation
 
-/// Single-pass zero-String-allocation ASCII scanners for `P.codeLike` (after `P.brands`),
-/// `P.jargon` + `P.jargonCased` + `P.builderVerb` + `P.timing` + `P.loadingLabel`, plus
-/// cheap byte pre-filters for `P.toolName`, `P.prNumber`, `P.squashRepair`, and `rewritten`.
-nonisolated extension WordingWordScanners {
+/// Single-pass zero-String-allocation ASCII instance scanners on `WordingTokenScan` for
+/// `P.codeLike` (after `P.brands`), `P.jargon` + `P.jargonCased` + `P.builderVerb` + `P.timing`
+/// + `P.loadingLabel`, plus cheap byte pre-filters for `P.toolName`, `P.prNumber`,
+/// `P.squashRepair`, and `rewritten`.
+nonisolated extension WordingTokenScan {
     private static let brandLowerWords: Set<InlineWord> = Set([
         "macos", "ios", "ipados", "icloud", "iphone", "ipad", "github", "youtube",
         "swiftui", "webkit", "javascript", "typescript", "chatgpt", "openai",
     ].map(InlineWord.init))
 
-    static func matchesCodeLikeAfterBrands(_ text: String) -> Bool {
-        let fast: Bool? = FP.withUTF8Bytes(text) { bytes in
+    func matchesCodeLikeAfterBrands() -> Bool {
+        let fast: Bool? = input.withUTF8Bytes { bytes in
             let n = bytes.count
             for i in 0..<n {
                 let b = bytes[i]
@@ -20,8 +21,7 @@ nonisolated extension WordingWordScanners {
             guard let tokens = tokenizeASCII(bytes) else { return nil }
             for tok in tokens {
                 let len = tok.end - tok.start
-                if len >= 3 && len <= 10 && brandLowerWords.contains(tok.word) {
-                    // Only rare brand words (~2%) fall back to preserve exact brand-stripped regex parity.
+                if len >= 3 && len <= 10 && Self.brandLowerWords.contains(tok.word) {
                     return nil
                 }
             }
@@ -30,9 +30,9 @@ nonisolated extension WordingWordScanners {
                 if b == 0x5B && i + 3 < n && bytes[i + 1] == 0x63 && bytes[i + 2] == 0x78 && bytes[i + 3] == 0x2D {
                     return true
                 }
-                if b == 0x7B && i + 2 < n && FP.isASCIIWord(bytes[i + 1]) {
+                if b == 0x7B && i + 2 < n && input.isASCIIWord(bytes[i + 1]) {
                     var k = i + 2
-                    while k < n && FP.isASCIIWord(bytes[k]) { k += 1 }
+                    while k < n && input.isASCIIWord(bytes[k]) { k += 1 }
                     if k < n && bytes[k] == 0x7D { return true }
                 }
             }
@@ -46,19 +46,19 @@ nonisolated extension WordingWordScanners {
                     let next = tokens[idx + 1]
                     if next.start == tok.end + 1 && bytes[tok.end] == 0x2E {
                         let a0 = bytes[tok.start], b0 = bytes[next.start]
-                        if (FP.isASCIIAlpha(a0) || a0 == 0x5F) && (FP.isASCIIAlpha(b0) || b0 == 0x5F) {
+                        if (input.isASCIIAlpha(a0) || a0 == 0x5F) && (input.isASCIIAlpha(b0) || b0 == 0x5F) {
                             return true
                         }
                     }
                     if next.start == tok.end + 1 && bytes[tok.end] == 0x2D {
-                        if next.end - next.start == 2 && bytes[next.start] == 0x76 && FP.isASCIIDigit(bytes[next.start + 1]) {
+                        if next.end - next.start == 2 && bytes[next.start] == 0x76 && input.isASCIIDigit(bytes[next.start + 1]) {
                             return true
                         }
                         if len == 2 && bytes[tok.start] == 0x63 && bytes[tok.start + 1] == 0x78 && next.end - next.start >= 3 {
                             var ok = true
                             for p in next.start..<(next.start + 3) {
                                 let c = bytes[p]
-                                if !((c >= 0x61 && c <= 0x7A) || FP.isASCIIDigit(c)) { ok = false; break }
+                                if !((c >= 0x61 && c <= 0x7A) || input.isASCIIDigit(c)) { ok = false; break }
                             }
                             if ok { return true }
                         }
@@ -89,7 +89,7 @@ nonisolated extension WordingWordScanners {
     }
 
     @inline(__always)
-    private static func isAllUpperASCII(_ bytes: UnsafeBufferPointer<UInt8>, _ tok: Token) -> Bool {
+    private func isAllUpperASCII(_ bytes: UnsafeBufferPointer<UInt8>, _ tok: Token) -> Bool {
         for p in tok.start..<tok.end {
             let b = bytes[p]
             if b < 0x41 || b > 0x5A { return false }
@@ -98,8 +98,8 @@ nonisolated extension WordingWordScanners {
     }
 
     @inline(__always)
-    static func matchesToolName(_ text: String) -> Bool {
-        let hasTwoHyphens: Bool = FP.withUTF8Bytes(text) { bytes in
+    func matchesToolName() -> Bool {
+        let hasTwoHyphens: Bool = input.withUTF8Bytes { bytes in
             var hyphens = 0
             for i in 0..<bytes.count where bytes[i] == 0x2D {
                 hyphens += 1
@@ -111,17 +111,17 @@ nonisolated extension WordingWordScanners {
     }
 
     @inline(__always)
-    static func matchesPrNumber(_ text: String) -> Bool {
+    func matchesPrNumber() -> Bool {
         guard text.utf8.contains(0x23) else { return false }
         return P.prNumber.test(text)
     }
 
     @inline(__always)
-    static func matchesSquashRepair(_ text: String) -> Bool {
-        let hasSquash: Bool = FP.withUTF8Bytes(text) { bytes in
+    func matchesSquashRepair() -> Bool {
+        let hasSquash: Bool = input.withUTF8Bytes { bytes in
             let n = bytes.count
             guard n >= 6 else { return false }
-            for i in 0...(n - 6) where FP.toLowerASCII(bytes[i]) == 0x73 && FP.eqLower(bytes, i, "squash") {
+            for i in 0...(n - 6) where input.toLowerASCII(bytes[i]) == 0x73 && input.eqLower(bytes, i, "squash") {
                 return true
             }
             return false
@@ -184,8 +184,8 @@ nonisolated extension WordingWordScanners {
     private static let wLight = InlineWord("light")
     private static let wLights = InlineWord("lights")
 
-    private static func matchesJargonPrefix(_ bytes: UnsafeBufferPointer<UInt8>, _ tok: Token) -> Bool {
-        switch FP.toLowerASCII(bytes[tok.start]) {
+    private func matchesJargonPrefix(_ bytes: UnsafeBufferPointer<UInt8>, _ tok: Token) -> Bool {
+        switch input.toLowerASCII(bytes[tok.start]) {
         case 0x63: return tokenHasLowerPrefix(bytes, tok, "coalesc")
         case 0x64: return tokenHasLowerPrefix(bytes, tok, "debounc")
         case 0x68: return tokenHasLowerPrefix(bytes, tok, "hydrat") || tokenHasLowerPrefix(bytes, tok, "harness")
@@ -199,27 +199,27 @@ nonisolated extension WordingWordScanners {
         }
     }
 
-    static func matchesJargonSignals(unquoted: String, original: String) -> Bool {
-        if containsLowerASCII(original, "loading") && P.loadingLabel.test(original) {
+    func matchesJargonSignals(original: String) -> Bool {
+        if WordingTokenScan(original).containsLowerASCII("loading") && P.loadingLabel.test(original) {
             return true
         }
-        let fast: Bool? = FP.withUTF8Bytes(unquoted) { bytes in
+        let fast: Bool? = input.withUTF8Bytes { bytes in
             guard let tokens = tokenizeASCII(bytes) else { return nil }
             let count = tokens.count
             if count == 0 { return false }
 
             if tokens[0].start == 0 {
                 let w0 = tokens[0].word
-                if builderSingleVerbs.contains(w0) { return true }
+                if Self.builderSingleVerbs.contains(w0) { return true }
                 if count >= 2 && sepIsSingleSpace(bytes, tokens[0], tokens[1]) {
                     let w1 = tokens[1].word
-                    if (w0 == wFail && w1 == wClosed) || (w0 == wSplit && w1 == wOut) { return true }
+                    if (w0 == Self.wFail && w1 == Self.wClosed) || (w0 == Self.wSplit && w1 == Self.wOut) { return true }
                 }
             }
 
             var hasDigit = false
-            for i in 0..<bytes.count where FP.isASCIIDigit(bytes[i]) { hasDigit = true; break }
-            if hasDigit && P.timing.test(unquoted) { return true }
+            for i in 0..<bytes.count where input.isASCIIDigit(bytes[i]) { hasDigit = true; break }
+            if hasDigit && P.timing.test(text) { return true }
 
             for i in 0..<count {
                 let tok = tokens[i]
@@ -229,18 +229,18 @@ nonisolated extension WordingWordScanners {
                     && bytes[tok.start + 4] == 0x6D && bytes[tok.start + 5] == 0x65 {
                     return true
                 }
-                if jargonSingleWords.contains(w) || matchesJargonPrefix(bytes, tok) { return true }
+                if Self.jargonSingleWords.contains(w) || matchesJargonPrefix(bytes, tok) { return true }
 
                 if i + 1 < count {
                     let t1 = tokens[i + 1]
                     let w1 = t1.word
                     if sepIsSingleSpace(bytes, tok, t1) {
-                        if let seconds = jargonSpaceBigrams[w], seconds.contains(w1) { return true }
-                        if w == wSpare && tokenHasLowerPrefix(bytes, t1, "process") { return true }
+                        if let seconds = Self.jargonSpaceBigrams[w], seconds.contains(w1) { return true }
+                        if w == Self.wSpare && tokenHasLowerPrefix(bytes, t1, "process") { return true }
                     } else if sepIsSingleHyphen(bytes, tok, t1) {
-                        if (w == wKeep && w1 == wAlive)
-                            || (w == wReJ && (w1 == wMap || w1 == wMaps || w1 == wRun || w1 == wRuns))
-                            || (w == wTraffic && (w1 == wLight || w1 == wLights)) {
+                        if (w == Self.wKeep && w1 == Self.wAlive)
+                            || (w == Self.wReJ && (w1 == Self.wMap || w1 == Self.wMaps || w1 == Self.wRun || w1 == Self.wRuns))
+                            || (w == Self.wTraffic && (w1 == Self.wLight || w1 == Self.wLights)) {
                             return true
                         }
                     }
@@ -249,34 +249,34 @@ nonisolated extension WordingWordScanners {
             return false
         }
         if let fast { return fast }
-        return P.jargon.test(unquoted) || P.jargonCased.test(unquoted)
-            || P.builderVerb.test(unquoted) || P.timing.test(unquoted)
+        return P.jargon.test(text) || P.jargonCased.test(text)
+            || P.builderVerb.test(text) || P.timing.test(text)
     }
 
-    static func containsLowerASCII(_ text: String, _ needle: StaticString) -> Bool {
+    func containsLowerASCII(_ needle: StaticString) -> Bool {
         let m = needle.utf8CodeUnitCount
-        return FP.withUTF8Bytes(text) { bytes in
+        return input.withUTF8Bytes { bytes in
             let n = bytes.count
             guard n >= m else { return false }
             let first = needle.utf8Start[0]
-            for i in 0...(n - m) where FP.toLowerASCII(bytes[i]) == first && FP.eqLower(bytes, i, needle) {
+            for i in 0...(n - m) where input.toLowerASCII(bytes[i]) == first && input.eqLower(bytes, i, needle) {
                 return true
             }
             return false
         }
     }
 
-    static func mayRewrite(_ text: String) -> Bool {
-        FP.withUTF8Bytes(text) { bytes in
+    func mayRewrite() -> Bool {
+        input.withUTF8Bytes { bytes in
             let n = bytes.count
-            if n >= 7 && FP.toLowerASCII(bytes[0]) == 0x72 && FP.toLowerASCII(bytes[1]) == 0x65 {
+            if n >= 7 && input.toLowerASCII(bytes[0]) == 0x72 && input.toLowerASCII(bytes[1]) == 0x65 {
                 return true
             }
             for i in 0..<n {
-                let c = FP.toLowerASCII(bytes[i])
-                if c == 0x63 && i + 6 < n && FP.eqLower(bytes, i, "connect") { return true }
-                if c == 0x6F && i + 6 < n && FP.eqLower(bytes, i, "offline") { return true }
-                if c == 0x6C && i + 6 < n && FP.eqLower(bytes, i, "loading") { return true }
+                let c = input.toLowerASCII(bytes[i])
+                if c == 0x63 && i + 6 < n && input.eqLower(bytes, i, "connect") { return true }
+                if c == 0x6F && i + 6 < n && input.eqLower(bytes, i, "offline") { return true }
+                if c == 0x6C && i + 6 < n && input.eqLower(bytes, i, "loading") { return true }
             }
             return false
         }

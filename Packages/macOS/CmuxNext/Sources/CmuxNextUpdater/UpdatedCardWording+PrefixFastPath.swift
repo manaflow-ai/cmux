@@ -1,10 +1,10 @@
 import Foundation
 
-/// Zero-regex ASCII prefix, conventional-commit, label, verb, and past-tense fast paths for `UpdatedCardWording`.
-nonisolated extension WordingFastPath {
+/// Zero-regex ASCII prefix, conventional-commit, label, verb, and past-tense instance operations on `WordingText`.
+nonisolated extension WordingText {
     /// Exact fast path for `P.englishCode` (`^en\b`, case-insensitive).
-    static func isEnglishCode(_ text: String) -> Bool {
-        withUTF8Bytes(text) { bytes in
+    var isEnglishCode: Bool {
+        withUTF8Bytes { bytes in
             let n = bytes.count
             guard n >= 2, toLowerASCII(bytes[0]) == 0x65, toLowerASCII(bytes[1]) == 0x6E else { return false }
             if n == 2 { return true }
@@ -15,8 +15,8 @@ nonisolated extension WordingFastPath {
     }
 
     /// Exact fast path for `P.leadingBrand` / `P.fragmentBrand` (`^(?:macOS|iOS|iPadOS|iCloud|iPhone|iPad)\b`).
-    static func hasLeadingBrand(_ text: String) -> Bool {
-        withUTF8Bytes(text) { bytes in
+    var hasLeadingBrand: Bool {
+        withUTF8Bytes { bytes in
             let n = bytes.count
             guard n >= 3 else { return false }
             let brandLen: Int
@@ -49,8 +49,8 @@ nonisolated extension WordingFastPath {
     }
 
     /// Exact fast path for `P.plainWordStart` (`^[A-Z][a-z]*\s+[^A-Z\s]`).
-    static func isPlainWordStart(_ text: String) -> Bool {
-        let fast: Bool? = withUTF8Bytes(text) { bytes in
+    var isPlainWordStart: Bool {
+        let fast: Bool? = withUTF8Bytes { bytes in
             let n = bytes.count
             guard n >= 3, bytes[0] >= 0x41 && bytes[0] <= 0x5A else { return false }
             var i = 1
@@ -69,8 +69,8 @@ nonisolated extension WordingFastPath {
         return fast ?? P.plainWordStart.test(text)
     }
 
-    static func isMergeRevertBead(_ text: String) -> Bool {
-        withUTF8Bytes(text) { bytes in
+    var isMergeRevertBead: Bool {
+        withUTF8Bytes { bytes in
             let n = bytes.count
             guard n >= 5 else { return false }
             switch toLowerASCII(bytes[0]) {
@@ -82,19 +82,19 @@ nonisolated extension WordingFastPath {
         }
     }
 
-    static func revertedSubject(_ subject: String) -> String? {
-        let text = trimFast(subject)
-        let startsWithRevertQuote: Bool = withUTF8Bytes(text) { bytes in
+    func revertedSubject() -> String? {
+        let clean = trimmed()
+        let startsWithRevertQuote: Bool = WordingText(clean).withUTF8Bytes { bytes in
             bytes.count >= 10 && bytes[0] == 0x52 && bytes[1] == 0x65 && bytes[2] == 0x76
                 && bytes[3] == 0x65 && bytes[4] == 0x72 && bytes[5] == 0x74
                 && bytes[6] == 0x20 && bytes[7] == 0x22
         }
         guard startsWithRevertQuote else { return nil }
-        return P.revert.first(text).flatMap { P.revert.group($0, 1, in: text) }
+        return P.revert.first(clean).flatMap { P.revert.group($0, 1, in: clean) }
     }
 
-    static func leadingVerbGroup(_ text: String) -> UpdatedCardWording.ChangeGroup {
-        let fast: UpdatedCardWording.ChangeGroup? = withUTF8Bytes(text) { bytes in
+    func leadingVerbGroup() -> UpdatedCardWording.ChangeGroup {
+        let fast: UpdatedCardWording.ChangeGroup? = withUTF8Bytes { bytes in
             let n = bytes.count
             guard n >= 3 else { return .changed }
             var end = 0
@@ -134,8 +134,8 @@ nonisolated extension WordingFastPath {
         return .changed
     }
 
-    static func pastTense(_ text: String) -> String {
-        let fast: String? = withUTF8Bytes(text) { bytes in
+    func pastTense() -> String {
+        let fast: String? = withUTF8Bytes { bytes in
             let n = bytes.count
             var end = 0
             while end < n && isASCIIAlpha(bytes[end]) { end += 1 }
@@ -159,18 +159,18 @@ nonisolated extension WordingFastPath {
     }
 
     @inline(__always)
-    static func stripCmuxArea(_ text: String) -> String {
+    func strippingCmuxArea() -> String {
         guard text.utf8.contains(0x3A) else { return text }
-        let mayMatch: Bool = withUTF8Bytes(text) { bytes in
+        let mayMatch: Bool = withUTF8Bytes { bytes in
             bytes.count >= 5 && eqLower(bytes, 0, "cmux")
         }
         return mayMatch ? P.cmuxArea.replacingFirst(in: text) : text
     }
 
     @inline(__always)
-    static func stripAreaPrefix(_ text: String) -> String {
+    func strippingAreaPrefix() -> String {
         guard text.utf8.contains(0x3A) else { return text }
-        let mayMatch: Bool = withUTF8Bytes(text) { bytes in
+        let mayMatch: Bool = withUTF8Bytes { bytes in
             guard bytes.count >= 4 else { return false }
             let c = toLowerASCII(bytes[0])
             return c == 0x63 || c == 0x61 || c == 0x62 || c == 0x67 || c == 0x72 || c == 0x66
@@ -179,17 +179,17 @@ nonisolated extension WordingFastPath {
     }
 
     @inline(__always)
-    static func stripProductLabel(_ text: String) -> String {
+    func strippingProductLabel() -> String {
         guard text.utf8.contains(0x3A) else { return text }
-        let mayMatch: Bool = withUTF8Bytes(text) { bytes in
+        let mayMatch: Bool = withUTF8Bytes { bytes in
             bytes.count >= 9 && eqLower(bytes, 0, "cmux")
         }
         return mayMatch ? P.productLabel.replacingFirst(in: text) : text
     }
 
-    static func matchConventional(_ text: String) -> (type: String, scope: String, rest: String)? {
+    func matchConventional() -> (type: String, scope: String, rest: String)? {
         guard text.utf8.contains(0x3A) else { return nil }
-        let fast: (matched: Bool, type: String, scope: String, rest: String)? = withUTF8Bytes(text) { bytes in
+        let fast: (matched: Bool, type: String, scope: String, rest: String)? = withUTF8Bytes { bytes in
             let n = bytes.count
             for i in 0..<n {
                 let b = bytes[i]
@@ -225,9 +225,9 @@ nonisolated extension WordingFastPath {
         )
     }
 
-    static func matchLabel(_ text: String) -> (area: String, scope: String, rest: String)? {
+    func matchLabel() -> (area: String, scope: String, rest: String)? {
         guard text.utf8.contains(0x3A) else { return nil }
-        let fast: (matched: Bool, area: String, scope: String, rest: String)? = withUTF8Bytes(text) { bytes in
+        let fast: (matched: Bool, area: String, scope: String, rest: String)? = withUTF8Bytes { bytes in
             let n = bytes.count
             for i in 0..<n {
                 let b = bytes[i]

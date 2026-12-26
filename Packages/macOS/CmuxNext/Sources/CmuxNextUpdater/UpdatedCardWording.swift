@@ -39,8 +39,8 @@ nonisolated enum UpdatedCardWording {
 
     /// The area a title (or, first, its subject's area label) names, else nil.
     static func areaOf(_ title: String, label: String? = nil) -> Area? {
-        if let label, !label.isEmpty, let hit = WordingWordScanners.areaOf(label) { return hit }
-        if !title.isEmpty, let hit = WordingWordScanners.areaOf(title) { return hit }
+        if let label, !label.isEmpty, let hit = WordingTokenScan(label).area() { return hit }
+        if !title.isEmpty, let hit = WordingTokenScan(title).area() { return hit }
         return nil
     }
 
@@ -82,12 +82,12 @@ nonisolated enum UpdatedCardWording {
     static func cased(_ text: String, _ change: Change, english: Bool) -> String {
         let lower = lowerFirst(text)
         if let raw = change.raw { return raw.contains(lower) ? lower : text }
-        return english && WordingFastPath.isPlainWordStart(text) ? lower : text
+        return english && WordingText(text).isPlainWordStart ? lower : text
     }
 
     /// The change in full, cased as its phrase `short`, without a closing period.
     static func fullPhrase(_ change: Change, short: String) -> String {
-        let whole = WordingFastPath.stripTrailingDots(trim(change.title))
+        let whole = WordingText(trim(change.title)).strippingTrailingDots()
         let s = String(short.prefix(1)), w = String(whole.prefix(1))
         let lowered = s != w && s == w.lowercased()
         return lowered ? lowerFirst(whole) : whole

@@ -1,37 +1,42 @@
 import Foundation
 
-/// Zero-regex UTF-8 text trimming, normalization, and byte pre-filter fast paths for `UpdatedCardWording`.
-/// Preserves exact ICU `NSRegularExpression` semantics on ASCII inputs and falls back to `P.*` on non-ASCII edge cases.
-nonisolated struct WordingFastPath: Sendable {
-    init() {}
+/// Value-type UTF-8 text wrapper providing zero-regex trimming, normalization, and byte pre-filter
+/// instance operations for `UpdatedCardWording`. Preserves exact ICU `NSRegularExpression` semantics
+/// on ASCII inputs and falls back to `P.*` on non-ASCII edge cases.
+nonisolated struct WordingText: Sendable {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
 
     @inline(__always)
-    static func isASCIIWord(_ b: UInt8) -> Bool {
+    func isASCIIWord(_ b: UInt8) -> Bool {
         (b >= 0x61 && b <= 0x7A) || (b >= 0x41 && b <= 0x5A) || (b >= 0x30 && b <= 0x39) || b == 0x5F
     }
 
     @inline(__always)
-    static func isASCIIAlpha(_ b: UInt8) -> Bool {
+    func isASCIIAlpha(_ b: UInt8) -> Bool {
         (b >= 0x61 && b <= 0x7A) || (b >= 0x41 && b <= 0x5A)
     }
 
     @inline(__always)
-    static func isASCIIDigit(_ b: UInt8) -> Bool {
+    func isASCIIDigit(_ b: UInt8) -> Bool {
         b >= 0x30 && b <= 0x39
     }
 
     @inline(__always)
-    static func isASCIISpace(_ b: UInt8) -> Bool {
+    func isASCIISpace(_ b: UInt8) -> Bool {
         b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x0B || b == 0x0C
     }
 
     @inline(__always)
-    static func toLowerASCII(_ b: UInt8) -> UInt8 {
+    func toLowerASCII(_ b: UInt8) -> UInt8 {
         (b >= 0x41 && b <= 0x5A) ? (b &+ 32) : b
     }
 
     @inline(__always)
-    static func withUTF8Bytes<R>(_ text: String, _ body: (UnsafeBufferPointer<UInt8>) -> R) -> R {
+    func withUTF8Bytes<R>(_ body: (UnsafeBufferPointer<UInt8>) -> R) -> R {
         if let res = text.utf8.withContiguousStorageIfAvailable(body) {
             return res
         }
@@ -40,13 +45,13 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     @inline(__always)
-    static func sliceString(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> String {
+    func sliceString(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> String {
         guard start < end, let base = bytes.baseAddress else { return "" }
         return String(decoding: UnsafeBufferPointer(start: base.advanced(by: start), count: end - start), as: UTF8.self)
     }
 
     @inline(__always)
-    static func eqLower(_ bytes: UnsafeBufferPointer<UInt8>, _ offset: Int, _ literal: StaticString) -> Bool {
+    func eqLower(_ bytes: UnsafeBufferPointer<UInt8>, _ offset: Int, _ literal: StaticString) -> Bool {
         let len = literal.utf8CodeUnitCount
         guard offset + len <= bytes.count else { return false }
         let lit = literal.utf8Start
@@ -55,8 +60,8 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     /// Trims leading and trailing whitespace/newlines without CharacterSet bridging on ASCII.
-    static func trimFast(_ text: String) -> String {
-        let res: String? = withUTF8Bytes(text) { bytes in
+    func trimmed() -> String {
+        let res: String? = withUTF8Bytes { bytes in
             let n = bytes.count
             if n == 0 { return "" }
             var s = 0
@@ -78,8 +83,8 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     /// Exact fast path for `P.trailingDots` (`[\s.]+$`).
-    static func stripTrailingDots(_ text: String) -> String {
-        let fast: String? = withUTF8Bytes(text) { bytes in
+    func strippingTrailingDots() -> String {
+        let fast: String? = withUTF8Bytes { bytes in
             let n = bytes.count
             var e = n
             while e > 0 {
@@ -94,8 +99,8 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     /// Exact fast path for `P.edgeDots` (`^[\s.]+|[\s.]+$`).
-    static func stripEdgeDots(_ text: String) -> String {
-        let fast: String? = withUTF8Bytes(text) { bytes in
+    func strippingEdgeDots() -> String {
+        let fast: String? = withUTF8Bytes { bytes in
             let n = bytes.count
             var s = 0
             while s < n {
@@ -116,12 +121,12 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     /// Exact fast path for `P.edgePunct` (`^[\s:;,—-]+|[\s:;,—-]+$`).
-    static func stripEdgePunct(_ text: String) -> String {
+    func strippingEdgePunct() -> String {
         @inline(__always)
         func isASCIIEdgePunct(_ b: UInt8) -> Bool {
             b == 0x3A || b == 0x3B || b == 0x2C || b == 0x2D || isASCIISpace(b)
         }
-        let fast: String? = withUTF8Bytes(text) { bytes in
+        let fast: String? = withUTF8Bytes { bytes in
             let n = bytes.count
             var s = 0
             while s < n {
@@ -156,8 +161,8 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     /// Exact fast path for `P.endStops` (`[.!…\s]+$`).
-    static func stripEndStops(_ text: String) -> String {
-        let fast: String? = withUTF8Bytes(text) { bytes in
+    func strippingEndStops() -> String {
+        let fast: String? = withUTF8Bytes { bytes in
             let n = bytes.count
             var e = n
             while e > 0 {
@@ -179,8 +184,8 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     /// Exact fast path for `P.outerQuotes` (`^["'“‘«]+|["'”’»]+$`).
-    static func stripOuterQuotes(_ text: String) -> String {
-        let fast: String? = withUTF8Bytes(text) { bytes in
+    func strippingOuterQuotes() -> String {
+        let fast: String? = withUTF8Bytes { bytes in
             let n = bytes.count
             if n == 0 { return text }
             var s = 0
@@ -204,8 +209,8 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     /// Exact fast path for `UpdatedCardWording.withoutWorkCodes(_:)`.
-    static func withoutWorkCodes(_ text: String) -> String {
-        let mayHaveWorkCode: Bool = withUTF8Bytes(text) { bytes in
+    func withoutWorkCodes() -> String {
+        let mayHaveWorkCode: Bool = withUTF8Bytes { bytes in
             let n = bytes.count
             if n >= 2 && bytes[0] == 0x50 && bytes[1] >= 0x30 && bytes[1] <= 0x33 { return true }
             for i in 0..<n {
@@ -218,8 +223,8 @@ nonisolated struct WordingFastPath: Sendable {
             return false
         }
         let afterWorkCodes = mayHaveWorkCode ? P.workCodes.replacingAll(in: text, with: " ") : text
-
-        let fast: String? = withUTF8Bytes(afterWorkCodes) { bytes in
+        let wrapped = WordingText(afterWorkCodes)
+        let fast: String? = wrapped.withUTF8Bytes { bytes in
             let n = bytes.count
             if n == 0 { return "" }
             var needsRewrite = false
@@ -264,18 +269,18 @@ nonisolated struct WordingFastPath: Sendable {
         }
         if let fast { return fast }
         let spaced = P.whitespaceRun.replacingAll(in: afterWorkCodes, with: " ")
-        return trimFast(P.spaceBeforeStop.replacingAll(in: spaced, with: "$1"))
+        return WordingText(P.spaceBeforeStop.replacingAll(in: spaced, with: "$1")).trimmed()
     }
 
     @inline(__always)
-    static func stripRefs(_ text: String) -> String {
+    func strippingRefs() -> String {
         guard text.utf8.contains(0x28) else { return text }
         return P.refs.replacingAll(in: text)
     }
 
     @inline(__always)
-    static func stripPrParen(_ text: String) -> String {
-        let mayMatch: Bool = withUTF8Bytes(text) { bytes in
+    func strippingPrParen() -> String {
+        let mayMatch: Bool = withUTF8Bytes { bytes in
             var hasParen = false
             var hasHash = false
             for i in 0..<bytes.count {
@@ -290,8 +295,8 @@ nonisolated struct WordingFastPath: Sendable {
     }
 
     @inline(__always)
-    static func stripQuoted(_ text: String) -> String {
-        let hasQuote: Bool = withUTF8Bytes(text) { bytes in
+    func strippingQuoted() -> String {
+        let hasQuote: Bool = withUTF8Bytes { bytes in
             for i in 0..<bytes.count {
                 let b = bytes[i]
                 if b == 0x22 { return true }
@@ -302,8 +307,8 @@ nonisolated struct WordingFastPath: Sendable {
         return hasQuote ? P.quoted.replacingAll(in: text) : text
     }
 
-    static func replaceUINames(_ text: String) -> (String, Bool) {
-        let mayMatch: Bool = withUTF8Bytes(text) { bytes in
+    func replacingUINames() -> (String, Bool) {
+        let mayMatch: Bool = withUTF8Bytes { bytes in
             let n = bytes.count
             guard n >= 6 else { return false }
             for i in 0..<(n - 1) {

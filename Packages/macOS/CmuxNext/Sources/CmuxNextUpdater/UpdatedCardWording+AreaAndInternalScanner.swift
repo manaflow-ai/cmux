@@ -1,11 +1,16 @@
 import Foundation
 
-/// Single-pass zero-String-allocation ASCII word-boundary scanners for `UpdatedCardWording.areaOf`
-/// and `P.internalWords` + `P.internalBackend`. Non-ASCII inputs fall back to ICU regexes.
-nonisolated struct WordingWordScanners: Sendable {
-    init() {}
+/// Value-type ASCII word-boundary scanner owning a `WordingText` input and providing single-pass
+/// zero-String-allocation `area()` and `matchesInternalWordsOrBackend()` instance methods.
+/// Non-ASCII inputs fall back to the original ICU regexes.
+nonisolated struct WordingTokenScan: Sendable {
+    let input: WordingText
 
-    typealias FP = WordingFastPath
+    init(_ text: String) {
+        self.input = WordingText(text)
+    }
+
+    var text: String { input.text }
 
     struct Token {
         var start: Int
@@ -44,7 +49,7 @@ nonisolated struct WordingWordScanners: Sendable {
         }
 
         @inline(__always)
-        static func packLower(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> InlineWord {
+        static func packLower(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int, via input: WordingText) -> InlineWord {
             let len = end - start
             if len > 16 { return .overflow }
             var lo: UInt64 = 0
@@ -52,11 +57,11 @@ nonisolated struct WordingWordScanners: Sendable {
             let firstCount = min(len, 8)
             var i = 0
             while i < firstCount {
-                lo |= UInt64(FP.toLowerASCII(bytes[start + i])) << UInt64(i << 3)
+                lo |= UInt64(input.toLowerASCII(bytes[start + i])) << UInt64(i << 3)
                 i += 1
             }
             while i < len {
-                hi |= UInt64(FP.toLowerASCII(bytes[start + i])) << UInt64((i - 8) << 3)
+                hi |= UInt64(input.toLowerASCII(bytes[start + i])) << UInt64((i - 8) << 3)
                 i += 1
             }
             return InlineWord(lo: lo, hi: hi)
@@ -64,24 +69,24 @@ nonisolated struct WordingWordScanners: Sendable {
     }
 
     @inline(__always)
-    static func sepIsSingleSpace(_ bytes: UnsafeBufferPointer<UInt8>, _ a: Token, _ b: Token) -> Bool {
+    func sepIsSingleSpace(_ bytes: UnsafeBufferPointer<UInt8>, _ a: Token, _ b: Token) -> Bool {
         b.start == a.end + 1 && bytes[a.end] == 0x20
     }
 
     @inline(__always)
-    static func sepIsSingleHyphen(_ bytes: UnsafeBufferPointer<UInt8>, _ a: Token, _ b: Token) -> Bool {
+    func sepIsSingleHyphen(_ bytes: UnsafeBufferPointer<UInt8>, _ a: Token, _ b: Token) -> Bool {
         b.start == a.end + 1 && bytes[a.end] == 0x2D
     }
 
     @inline(__always)
-    static func tokenHasLowerPrefix(_ bytes: UnsafeBufferPointer<UInt8>, _ tok: Token, _ prefix: StaticString) -> Bool {
+    func tokenHasLowerPrefix(_ bytes: UnsafeBufferPointer<UInt8>, _ tok: Token, _ prefix: StaticString) -> Bool {
         let len = prefix.utf8CodeUnitCount
         guard tok.end - tok.start >= len else { return false }
-        return FP.eqLower(bytes, tok.start, prefix)
+        return input.eqLower(bytes, tok.start, prefix)
     }
 
     /// Collects `[A-Za-z0-9_]+` tokens with register-packed lowercase `InlineWord`s (zero String allocations).
-    static func tokenizeASCII(_ bytes: UnsafeBufferPointer<UInt8>) -> [Token]? {
+    func tokenizeASCII(_ bytes: UnsafeBufferPointer<UInt8>) -> [Token]? {
         let n = bytes.count
         var tokens: [Token] = []
         tokens.reserveCapacity(min(24, (n >> 2) + 1))
@@ -89,15 +94,15 @@ nonisolated struct WordingWordScanners: Sendable {
         while i < n {
             let b = bytes[i]
             if b >= 0x80 { return nil }
-            if FP.isASCIIWord(b) {
+            if input.isASCIIWord(b) {
                 let start = i
                 i += 1
                 while i < n {
                     let c = bytes[i]
                     if c >= 0x80 { return nil }
-                    if FP.isASCIIWord(c) { i += 1 } else { break }
+                    if input.isASCIIWord(c) { i += 1 } else { break }
                 }
-                tokens.append(Token(start: start, end: i, word: InlineWord.packLower(bytes, start: start, end: i)))
+                tokens.append(Token(start: start, end: i, word: InlineWord.packLower(bytes, start: start, end: i, via: input)))
             } else {
                 i += 1
             }
@@ -144,15 +149,15 @@ nonisolated struct WordingWordScanners: Sendable {
 
     private static let areaByRank: [UpdatedCardWording.Area] = UpdatedCardWording.Area.allCases
 
-    static func areaOf(_ text: String) -> UpdatedCardWording.Area? {
-        let fast: (matched: Bool, rank: Int)? = FP.withUTF8Bytes(text) { bytes in
+    func area() -> UpdatedCardWording.Area? {
+        let fast: (matched: Bool, rank: Int)? = input.withUTF8Bytes { bytes in
             guard let tokens = tokenizeASCII(bytes) else { return nil }
             var best = Int.max
             let count = tokens.count
             for i in 0..<count {
                 let t0 = tokens[i]
                 let w = t0.word
-                if let r = singleAreaWord[w], r < best {
+                if let r = Self.singleAreaWord[w], r < best {
                     best = r
                     if best == 0 { return (true, 0) }
                 }
@@ -160,31 +165,31 @@ nonisolated struct WordingWordScanners: Sendable {
                     let t1 = tokens[i + 1]
                     let w1 = t1.word
                     if sepIsSingleSpace(bytes, t0, t1) {
-                        if w == wWorkspace && (w1 == wGroup || w1 == wGroups) { return (true, 0) }
-                        if 1 < best && w == wNew && w1 == wTab {
+                        if w == Self.wWorkspace && (w1 == Self.wGroup || w1 == Self.wGroups) { return (true, 0) }
+                        if 1 < best && w == Self.wNew && w1 == Self.wTab {
                             best = 1
-                        } else if 11 < best && (((w == wUpdate || w == wUpdated) && w1 == wCard) || (w == wRoll && w1 == wBack)) {
+                        } else if 11 < best && (((w == Self.wUpdate || w == Self.wUpdated) && w1 == Self.wCard) || (w == Self.wRoll && w1 == Self.wBack)) {
                             best = 11
                         }
-                    } else if 4 < best && sepIsSingleHyphen(bytes, t0, t1) && w == wSub && (w1 == wSession || w1 == wSessions) {
+                    } else if 4 < best && sepIsSingleHyphen(bytes, t0, t1) && w == Self.wSub && (w1 == Self.wSession || w1 == Self.wSessions) {
                         best = 4
                     }
                 }
                 if 11 < best && i + 2 < count {
                     let t1 = tokens[i + 1], t2 = tokens[i + 2]
-                    if w == wRestart && t1.word == wTo && t2.word == wUpdate
+                    if w == Self.wRestart && t1.word == Self.wTo && t2.word == Self.wUpdate
                         && sepIsSingleSpace(bytes, t0, t1) && sepIsSingleSpace(bytes, t1, t2) {
                         best = 11
-                    } else if w == wWhat && t1.word == wS && t2.word == wNew
+                    } else if w == Self.wWhat && t1.word == Self.wS && t2.word == Self.wNew
                         && t1.start == t0.end + 1 && bytes[t0.end] == 0x27 && sepIsSingleSpace(bytes, t1, t2) {
                         best = 11
                     }
                 }
             }
-            return best < areaByRank.count ? (true, best) : (false, 0)
+            return best < Self.areaByRank.count ? (true, best) : (false, 0)
         }
         if let fast {
-            return fast.matched ? areaByRank[fast.rank] : nil
+            return fast.matched ? Self.areaByRank[fast.rank] : nil
         }
         return UpdatedCardWording.Area.allCases.first(where: { $0.pattern.test(text) })
     }
@@ -267,15 +272,15 @@ nonisolated struct WordingWordScanners: Sendable {
     private static let wCmux = InlineWord("cmux")
     private static let wNext = InlineWord("next")
 
-    static func matchesInternalWordsOrBackend(_ text: String) -> Bool {
-        let fast: Bool? = FP.withUTF8Bytes(text) { bytes in
+    func matchesInternalWordsOrBackend() -> Bool {
+        let fast: Bool? = input.withUTF8Bytes { bytes in
             guard let tokens = tokenizeASCII(bytes) else { return nil }
             let count = tokens.count
             for i in 0..<count {
                 let t0 = tokens[i]
                 let w = t0.word
-                if internalSingleWords.contains(w) { return true }
-                let c0 = FP.toLowerASCII(bytes[t0.start])
+                if Self.internalSingleWords.contains(w) { return true }
+                let c0 = input.toLowerASCII(bytes[t0.start])
                 if (c0 == 0x63 && tokenHasLowerPrefix(bytes, t0, "capabilit"))
                     || (c0 == 0x70 && tokenHasLowerPrefix(bytes, t0, "publish"))
                     || (c0 == 0x72 && tokenHasLowerPrefix(bytes, t0, "record")) {
@@ -286,18 +291,18 @@ nonisolated struct WordingWordScanners: Sendable {
                     let t1 = tokens[i + 1]
                     let w1 = t1.word
                     if sepIsSingleSpace(bytes, t0, t1) {
-                        if let seconds = internalSpaceBigrams[w], seconds.contains(w1) { return true }
-                        if w == wOsc && t1.end > t1.start {
+                        if let seconds = Self.internalSpaceBigrams[w], seconds.contains(w1) { return true }
+                        if w == Self.wOsc && t1.end > t1.start {
                             var allDigits = true
-                            for p in t1.start..<t1.end where !FP.isASCIIDigit(bytes[p]) { allDigits = false; break }
+                            for p in t1.start..<t1.end where !input.isASCIIDigit(bytes[p]) { allDigits = false; break }
                             if allDigits { return true }
                         }
                     } else if sepIsSingleHyphen(bytes, t0, t1) {
-                        if (w == wRe && w1 == wPin)
-                            || (w == wMove && w1 == wOnly)
-                            || (w == wOptchat && w1 == wChief)
-                            || (w == wRelease && w1 == wNotary)
-                            || (w == wCloud && w1 == w3) {
+                        if (w == Self.wRe && w1 == Self.wPin)
+                            || (w == Self.wMove && w1 == Self.wOnly)
+                            || (w == Self.wOptchat && w1 == Self.wChief)
+                            || (w == Self.wRelease && w1 == Self.wNotary)
+                            || (w == Self.wCloud && w1 == Self.w3) {
                             return true
                         }
                     }
@@ -307,15 +312,15 @@ nonisolated struct WordingWordScanners: Sendable {
                     let t1 = tokens[i + 1], t2 = tokens[i + 2]
                     if sepIsSingleSpace(bytes, t0, t1) && sepIsSingleSpace(bytes, t1, t2) {
                         let w1 = t1.word, w2 = t2.word
-                        if (w == wOn && w1 == wThe && w2 == wWire)
-                            || (w == wFits && w1 == wThe && w2 == wValidator)
-                            || ((w == wValidate || w == wValidates) && w1 == wRelease && w2 == wHeadings)
-                            || (w == wAd && w1 == wHoc && (w2 == wBuild || w2 == wBuilds))
-                            || (w == wCounted && w1 == wAs && w2 == wFailing) {
+                        if (w == Self.wOn && w1 == Self.wThe && w2 == Self.wWire)
+                            || (w == Self.wFits && w1 == Self.wThe && w2 == Self.wValidator)
+                            || ((w == Self.wValidate || w == Self.wValidates) && w1 == Self.wRelease && w2 == Self.wHeadings)
+                            || (w == Self.wAd && w1 == Self.wHoc && (w2 == Self.wBuild || w2 == Self.wBuilds))
+                            || (w == Self.wCounted && w1 == Self.wAs && w2 == Self.wFailing) {
                             return true
                         }
                     } else if sepIsSingleHyphen(bytes, t0, t1) && sepIsSingleHyphen(bytes, t1, t2)
-                        && w == wFeat && t1.word == wCmux && t2.word == wNext {
+                        && w == Self.wFeat && t1.word == Self.wCmux && t2.word == Self.wNext {
                         return true
                     }
                 }

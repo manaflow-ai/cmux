@@ -81,7 +81,7 @@ nonisolated extension UpdatedCardWording {
     /// The summary, or "" when it only repeats the title.
     static func distinctSummary(_ title: String, _ summary: String) -> String {
         func key(_ text: String) -> String {
-            WordingFastPath.stripEndStops(WordingFastPath.stripOuterQuotes(trim(text))).lowercased()
+            WordingText(WordingText(trim(text)).strippingOuterQuotes()).strippingEndStops().lowercased()
         }
         return key(summary) == key(title) ? "" : summary
     }

@@ -175,19 +175,20 @@ import Testing
             "fix: non-ASCII café naïve — em-dash … ellipsis",
         ]
         for s in samples {
+            let scan = WordingTokenScan(s)
             let refArea = UpdatedCardWording.Area.allCases.first { $0.pattern.test(s) }
-            #expect(WordingWordScanners.areaOf(s) == refArea, "areaOf mismatch for \(s)")
+            #expect(scan.area() == refArea, "areaOf mismatch for \(s)")
 
             let refInt = P.internalWords.test(s) || P.internalBackend.test(s)
-            #expect(WordingWordScanners.matchesInternalWordsOrBackend(s) == refInt, "internal mismatch for \(s)")
+            #expect(scan.matchesInternalWordsOrBackend() == refInt, "internal mismatch for \(s)")
 
             let refCode = P.codeLike.test(P.brands.replacingAll(in: s))
-            #expect(WordingWordScanners.matchesCodeLikeAfterBrands(s) == refCode, "codeLike mismatch for \(s)")
+            #expect(scan.matchesCodeLikeAfterBrands() == refCode, "codeLike mismatch for \(s)")
 
             let unquoted = P.quoted.replacingAll(in: s)
             let refJargon = P.jargon.test(unquoted) || P.jargonCased.test(unquoted)
                 || P.builderVerb.test(unquoted) || P.timing.test(unquoted) || P.loadingLabel.test(s)
-            #expect(WordingWordScanners.matchesJargonSignals(unquoted: unquoted, original: s) == refJargon,
+            #expect(WordingTokenScan(unquoted).matchesJargonSignals(original: s) == refJargon,
                     "jargon mismatch for \(s)")
         }
     }
