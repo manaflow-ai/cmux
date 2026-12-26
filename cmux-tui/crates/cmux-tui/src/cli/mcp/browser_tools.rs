@@ -28,9 +28,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) fn catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        serde_json::from_str(&CATALOG_JSON.inflate()).expect("the checked-in catalog")
-    })
+    CATALOG.get_or_init(|| serde_json::from_str(&CATALOG_JSON.inflate()).unwrap_or(Value::Null))
 }
 
 pub(super) struct BrowserTool {
