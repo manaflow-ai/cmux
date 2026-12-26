@@ -732,7 +732,12 @@ class SparseCheckoutImportTests(unittest.TestCase):
     def test_workflows_list_every_imported_ci_module(self) -> None:
         steps = list(non_cone_sparse_steps(ROOT))
         self.assertTrue(steps, "expected at least one non-cone sparse checkout in .github/workflows")
-        misses = find_misses(ROOT)
+        # The committed files, not this checkout's: a CI job lays ci-stable's scripts/ci over it, whose scripts import
+        # modules the committed ones do not, and a job that lays them gets those modules with them.
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = subprocess.run(["git", "archive", "HEAD", ".github", "scripts"], cwd=ROOT, check=True, capture_output=True)
+            subprocess.run(["tar", "-x", "-C", tmp], input=archive.stdout, check=True)
+            misses = find_misses(Path(tmp))
         self.assertEqual(misses, [], "\n" + "\n".join(misses))
 
     def test_workflows_list_every_repo_file_their_tests_read(self) -> None:
