@@ -30,6 +30,8 @@ import { Card } from "./cardModules";
 import { Phase1CustomRow } from "./Phase1Rows";
 import { ScopeOverrides } from "./ScopeOverrides";
 import { ThemeOverrides } from "./ThemeOverrides";
+import { WorkspaceRowPreview } from "./WorkspaceRowPreview";
+import { WORKSPACE_ROW_FIELD_SET } from "./workspaceRowFields";
 import { useFocusAfterDraw, useNearViewport } from "../nearViewport";
 
 /** Rows a category draws in its first frame: more than a tall window shows. */
@@ -139,6 +141,13 @@ export function GroupList({
     const proposed = group as ArrangedGroup;
     const title = proposed.untitled ? "" : shownGroupTitle(text(group.title), pageTitle);
     const help = groupHelp?.[group.key];
+    const showWorkspacePreview =
+      group.key === "sidebar.sidebar-workspaces" &&
+      Boolean(proposed.entries?.some((entry) => entry.kind === "schema" && WORKSPACE_ROW_FIELD_SET.has(entry.row.key)));
+    const visibleEntries =
+      showWorkspacePreview && proposed.entries
+        ? proposed.entries.filter((entry) => !(entry.kind === "schema" && WORKSPACE_ROW_FIELD_SET.has(entry.row.key)))
+        : proposed.entries;
     const section = (
       <section className="group" key={group.key} data-group={group.key}>
         <div>
@@ -152,9 +161,9 @@ export function GroupList({
               <Card card="textSize" focus={null} workspace={null} reveal={false} embedded />
             )}
             {proposed.leadWidget === "backgroundShelf" && <BackgroundShelf focus={focus} />}
-            {proposed.entries
+            {visibleEntries
               ? // visible-only-ok: bounded settings section rows
-                proposed.entries.map((entry) =>
+                visibleEntries.map((entry) =>
                   entry.kind === "custom" ? (
                     <Phase1CustomRow key={entry.key} rowKey={entry.key} />
                   ) : (
@@ -180,6 +189,7 @@ export function GroupList({
                     {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
                   </Fragment>
                 ))}
+            {showWorkspacePreview && <WorkspaceRowPreview focus={focus} />}
           </div>
         </div>
       </section>

@@ -12,6 +12,7 @@ export default settingsPageEntry({
     "pages/settings/editors/TextEditor.tsx",
     "pages/settings/editors/NumberField.tsx",
     "pages/settings/components/AgentHarnesses.tsx",
+    "pages/settings/components/WorkspaceRowPreview.tsx",
   ],
   variants: {
     standard: {
@@ -35,5 +36,10 @@ export default settingsPageEntry({
       note: "Intrinsic number field and slider retain their shared row.",
     },
     tabs: { section: "agents", focus: "agents.add", note: "Registry and Custom panels use shared Tabs." },
+    workspacePreview: {
+      section: "sidebar",
+      focus: "sidebar.workspaceRow.branch",
+      note: "Faithful cmux sidebar workspace row preview paired side-by-side with native metadata switches.",
+    },
   },
 });
