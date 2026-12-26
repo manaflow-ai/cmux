@@ -58,10 +58,7 @@ fn hub(d: &Path) -> Arc<Hub> {
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
-    let hub = Hub::new(cfg, store);
-    // A server, on each machine: a Mac's question is kept in the person's own ~/.acpmux.
-    hub.set_trust_mac(Some(false));
-    hub
+    crate::as_server(Hub::new(cfg, store))
 }
 
 /// The daemon's unix socket, served in this process.

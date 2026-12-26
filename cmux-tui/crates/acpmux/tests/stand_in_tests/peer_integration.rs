@@ -45,10 +45,7 @@ fn config(policy: PermissionPolicy) -> Config {
 
 async fn hub(cfg: Config) -> Arc<Hub> {
     let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-    let hub = Hub::new(cfg, store);
-    // A server, on each machine: a Mac's question is kept in the person's own ~/.acpmux.
-    hub.set_trust_mac(Some(false));
-    hub
+    crate::as_server(Hub::new(cfg, store))
 }
 
 struct C {
@@ -1637,11 +1634,9 @@ async fn forwarded_prompt_replays_events_after_peer_connection_flap() {
 /// The pane's Trust for a chat on a peer (Leo, 2026-10-21: only `cmux setup
 /// trust` on the peer cleared it). The folder is the peer's, so A's app sends
 /// `acp.trust.set` for it and A forwards it without looking for the folder on
-/// its own disk: B checks the folder itself (one B lacks is refused by B) and
+/// its own disk: B, a server, checks the folder itself (one B lacks is refused by B) and
 /// records the answer, and the pane's prompt then goes. A's Web client still
 /// cannot answer, and a set for no peer's session is still checked on A.
-/// B is a server here: a Mac asks the person there instead and records nothing
-/// (`read_grant/trust_ask_tests.rs`).
 #[tokio::test]
 async fn cmux_next_app_trust_answer_is_checked_and_recorded_by_the_owner() {
     let root = std::env::temp_dir().join(format!("api-tp-{}", std::process::id()));
