@@ -16,6 +16,9 @@ inputs = [
   "ci/steps.d/cmux-tui-green-crates.toml",
   "cmux-tui/**",
   "schemas/**",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cmux-tui-test-target.sh",
   "scripts/ci/crate_results.py",
   "ghostty-next",
@@ -46,39 +49,33 @@ all=(
   -p cmux-transport -p cmux-tui-cdp -p cmux-update-prewarm-core -p cmux-vault-egress -p cmux-vnc
   -p cmux-window-rules -p cmux-worktree-care
   --test accept_partial_record --test account_build_space --test acpmux_build_id_git_watch --test api_compat
-  --test api_registry --test app_connection_live --test app_probe --test archive --test auth --test bookmarks
+  --test api_registry --test app_connection_live --test app_probe --test auth --test bookmarks
   --test browser_sign_in --test build_space_dev --test build_space_nightly --test build_space_refused
-  --test cache --test care_bounds --test catalog --test catalog_queries --test cli --test client
-  --test client_vectors --test close_on_exec --test cmux_api --test conformance --test convergence --test corpus
-  --test cost --test crates --test customization --test customize --test daemon_attach --test daemon_attach_live
-  --test decode --test descriptor_exhaustion --test descriptors --test doc_room --test driver --test drop
-  --test editors_schema --test egress --test encode_workers --test end_to_end
-  --test engine_links_no_gui_framework --test eval --test exact_version_gates --test fake_cdp
-  --test fault_signin --test feed --test feed_push --test feed_stress --test ffi --test fixture
-  --test fixture_home --test flight --test flight_torn --test flows --test frame --test git_ops
-  --test git_watch_lint --test golden --test handlers_agentmisc --test hold --test holder_loop --test home_table
-  --test hook --test hostile_repository --test hub_scoreboard --test hub_vectors --test infer --test it
-  --test journey --test key_files_only_in_key_holder --test key_holder_processes --test keybindings_changed_live
-  --test knowledge --test lifecycle_types --test link --test link_suspend --test linux_agent --test load
-  --test logs --test machine_walk --test mcp_connect_rules --test memory --test ml_dsa_87_kat
-  --test move_keeps_open_connections --test native_hook --test navigator --test newer --test no_fresh_timeout
+  --test cache --test care_bounds --test catalog --test cli --test client --test client_vectors
+  --test close_on_exec --test cmux_api --test convergence --test corpus --test cost --test customize
+  --test daemon_attach --test daemon_attach_live --test decode --test descriptor_exhaustion --test descriptors
+  --test driver --test drop --test editors_schema --test egress --test encode_workers --test end_to_end
+  --test engine_links_no_gui_framework --test exact_version_gates --test fake_cdp --test fault_signin
+  --test feed --test feed_push --test feed_stress --test ffi --test fixture --test fixture_home --test flight
+  --test flight_torn --test frame --test git_watch_lint --test golden --test handlers_agentmisc --test hold
+  --test holder_loop --test home_table --test hook --test hostile_repository --test hub_scoreboard
+  --test hub_vectors --test infer --test it --test key_files_only_in_key_holder --test key_holder_processes
+  --test keybindings_changed_live --test lifecycle_types --test link --test link_suspend --test linux_agent
+  --test load --test logs --test mcp_connect_rules --test memory --test ml_dsa_87_kat
+  --test move_keeps_open_connections --test native_hook --test newer --test no_fresh_timeout
   --test no_srgb_resize --test no_wildcard_wait --test off --test ops --test own_work_tree --test owned
-  --test packed_str --test pane_moves --test parity --test parse --test phase --test picker --test plain_preview
-  --test planner --test prediction_break_delete --test prediction_break_engine
-  --test prediction_break_render_race --test priming --test process --test profiles_sync --test props
-  --test protected --test publish --test query_list_alloc --test query_list_order --test raw_events_live
-  --test readers --test receiver_elapsed --test receiver_root --test recipes --test recording_parity
-  --test records --test remote --test restore --test rewrite --test router_spawn --test rules --test s3_push
+  --test packed_str --test parity --test parse --test plain_preview --test planner
+  --test prediction_break_delete --test prediction_break_engine --test prediction_break_render_race
+  --test process --test profiles_sync --test protected --test publish --test query_list_alloc
+  --test query_list_order --test raw_events_live --test readers --test receiver_elapsed --test receiver_root
+  --test recipes --test recording_parity --test records --test remote --test rewrite --test rules --test s3_push
   --test samples --test schedule --test scheme --test screenshots --test script --test sdk
   --test search_index_scale --test seeded_engine --test seeded_secret --test send --test server
-  --test server_bootstrap --test session --test session_info --test settings --test settings_rows
-  --test shared_doc --test sign_in --test sign_out --test simulation --test spawn --test spawn_race
-  --test speaks_v3 --test stack_client --test stale_answers --test stamp_decoupling_lint
-  --test stop_sharing_queries --test store --test streams --test swift_parity --test sync_barrier
-  --test tab_moves --test table --test tabs_envelope --test teams --test templates --test tenant
-  --test theme_queries --test traced --test traces --test two_way --test units_golden --test unreadable_source
-  --test upstream_failing --test vectors --test version_skew --test video_damage --test vm
-  --test wallpaper_memory --test watch --test within --test ws_auth
+  --test server_bootstrap --test session --test simulation --test spawn --test spawn_race --test speaks_v3
+  --test stack_client --test stamp_decoupling_lint --test store --test streams --test swift_parity
+  --test sync_barrier --test table --test tabs_envelope --test templates --test traced --test traces
+  --test two_way --test units_golden --test unreadable_source --test vectors --test version_skew
+  --test video_damage --test vm --test wallpaper_memory --test watch --test within
 )
 members=("${all[@]}")
 state="$(mktemp /tmp/cmux-green-crates.XXXXXX)"

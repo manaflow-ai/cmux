@@ -43,4 +43,20 @@ struct HomeEnsureOwnerWaitTests {
         #expect(wait.step?.generation == 5)
         waiting.cancel()
     }
+
+    @Test func sharedProfilePageRelayPrunesReleasedOwners() {
+        var transient: ChiefConversationOwner? = Self.idleOwner()
+        let firstKey = ObjectIdentifier(transient!)
+        let firstRelay = ChiefProfilePageRelay.shared(for: transient!)
+        #expect(ChiefProfilePageRelay.shared(for: transient!) === firstRelay)
+        #expect(ChiefProfilePageRelay.relays[firstKey] === firstRelay)
+        transient = nil
+
+        let survivor = Self.idleOwner()
+        let survivorKey = ObjectIdentifier(survivor)
+        let survivorRelay = ChiefProfilePageRelay.shared(for: survivor)
+        #expect(ChiefProfilePageRelay.relays[survivorKey] === survivorRelay)
+        #expect(ChiefProfilePageRelay.relays[firstKey] == nil || firstKey == survivorKey)
+        #expect(survivorRelay !== firstRelay)
+    }
 }

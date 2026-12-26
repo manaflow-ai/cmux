@@ -14,7 +14,9 @@
 //! The tables here are the SDK's too: `cmux_extension_sdk::motion` re-exports this module, so a
 //! tool, a test or an agent can check a motion value without running cmux.
 
-use serde_json::{Map, Value, json};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::{Map, Number, Value};
 
 /// The contract's name and major version.
 pub const SCHEMA: &str = "cmux.motion/1";
@@ -89,7 +91,7 @@ impl Motion {
             let duration =
                 finite(fields.get("duration"), "duration")?.ok_or("duration is a number")?;
             let curve = match fields.get("curve") {
-                None | Some(Value::Null) => CURVES[0],
+                None | Some(Value::Null) => CURVES.first().copied().unwrap_or("easeOut"),
                 Some(Value::String(name)) => known(CURVES, name).ok_or_else(|| {
                     format!("unknown curve {name:?} (one of {})", CURVES.join(" "))
                 })?,
@@ -102,12 +104,22 @@ impl Motion {
 
     /// The canonical wire value.
     pub fn to_value(&self) -> Value {
-        match self {
-            Self::Token(name) => json!(name),
+        match *self {
+            Self::Token(name) => Value::String(name.to_owned()),
             Self::Spring { response, damping_fraction } => {
-                json!({"spring": {"response": response, "dampingFraction": damping_fraction}})
+                let mut inner = Map::new();
+                inner.insert("response".to_owned(), f64_value(response));
+                inner.insert("dampingFraction".to_owned(), f64_value(damping_fraction));
+                let mut outer = Map::new();
+                outer.insert("spring".to_owned(), Value::Object(inner));
+                Value::Object(outer)
             }
-            Self::Timed { duration, curve } => json!({"duration": duration, "curve": curve}),
+            Self::Timed { duration, curve } => {
+                let mut map = Map::new();
+                map.insert("duration".to_owned(), f64_value(duration));
+                map.insert("curve".to_owned(), Value::String(curve.to_owned()));
+                Value::Object(map)
+            }
         }
     }
 }
@@ -144,7 +156,11 @@ impl Loop {
 
     /// The canonical wire value.
     pub fn to_value(&self) -> Value {
-        json!({"effect": self.effect, "period": self.period, "amount": self.amount})
+        let mut map = Map::new();
+        map.insert("effect".to_owned(), Value::String(self.effect.to_owned()));
+        map.insert("period".to_owned(), f64_value(self.period));
+        map.insert("amount".to_owned(), f64_value(self.amount));
+        Value::Object(map)
     }
 }
 
@@ -183,8 +199,13 @@ impl Transition {
     /// The canonical wire value: the bare kind without a motion, else `{kind, motion}`.
     pub fn to_value(&self) -> Value {
         match &self.motion {
-            None => json!(self.kind),
-            Some(motion) => json!({"kind": self.kind, "motion": motion.to_value()}),
+            None => Value::String(self.kind.to_owned()),
+            Some(motion) => {
+                let mut map = Map::new();
+                map.insert("kind".to_owned(), Value::String(self.kind.to_owned()));
+                map.insert("motion".to_owned(), motion.to_value());
+                Value::Object(map)
+            }
         }
     }
 }
@@ -211,24 +232,56 @@ pub fn normalize_prop(key: &str, value: &Value) -> Option<Result<Value, String>>
 pub fn sanitize_scene_ops(ops: &mut Value) -> Vec<String> {
     let mut refused = Vec::new();
     let Some(list) = ops.as_array_mut() else { return refused };
+    let mut op_errors: Vec<(&'static str, String)> = Vec::new();
     for op in list {
-        let id = op.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
-        let Some(props) = op.get_mut("props").and_then(Value::as_object_mut) else { continue };
-        for (key, value) in props.iter_mut() {
-            if value.is_null() {
-                continue;
-            }
-            match normalize_prop(key, value) {
-                None => {}
-                Some(Ok(canonical)) => *value = canonical,
-                Some(Err(error)) => {
-                    refused.push(format!("node {id}: {key} refused ({SCHEMA}): {error}"));
-                    *value = Value::Null;
+        let Some(op_map) = op.as_object_mut() else { continue };
+        op_errors.clear();
+        if let Some(props) = op_map.get_mut("props").and_then(Value::as_object_mut) {
+            for (key, value) in props.iter_mut() {
+                if value.is_null() {
+                    continue;
                 }
+                let prop_key = match key.as_str() {
+                    "animation" => "animation",
+                    "loop" => "loop",
+                    "transition" => "transition",
+                    "contentTransition" => "contentTransition",
+                    _ => continue,
+                };
+                // Already-canonical string tokens need no allocation or replacement.
+                match (prop_key, value.as_str()) {
+                    ("animation", Some(name)) if known(MOTION_TOKENS, name).is_some() => continue,
+                    ("transition", Some(name)) if known(TRANSITIONS, name).is_some() => continue,
+                    ("contentTransition", Some(name))
+                        if known(CONTENT_TRANSITIONS, name).is_some() =>
+                    {
+                        continue;
+                    }
+                    _ => {}
+                }
+                if let Some(result) = normalize_prop(prop_key, value) {
+                    match result {
+                        Ok(canonical) => *value = canonical,
+                        Err(error) => {
+                            op_errors.push((prop_key, error));
+                            *value = Value::Null;
+                        }
+                    }
+                }
+            }
+        }
+        if !op_errors.is_empty() {
+            let id = op_map.get("id").and_then(Value::as_str).unwrap_or("?");
+            for (key, error) in op_errors.drain(..) {
+                refused.push(format!("node {id}: {key} refused ({SCHEMA}): {error}"));
             }
         }
     }
     refused
+}
+
+fn f64_value(n: f64) -> Value {
+    Number::from_f64(n).map_or(Value::Null, Value::Number)
 }
 
 fn known(table: &[&'static str], name: &str) -> Option<&'static str> {

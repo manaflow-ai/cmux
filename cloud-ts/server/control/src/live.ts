@@ -1,13 +1,9 @@
-import type { ToControl, TypedAt, TypedFrom } from "@cloud-ts/protocol";
+import type { TermSeq, ToControl, TypedAt, TypedFrom } from "@cloud-ts/protocol";
 import { type Control, type Subscriber, visibleTo } from "./control.ts";
-
-/** Two sockets of one signed-in person in one team (a socket with no principal is nobody's). */
-function samePerson(a: Subscriber["principal"], b: Subscriber["principal"]): boolean {
-  return !!a && !!b && a.kind === b.kind && a.userId === b.userId && a.teamId === b.teamId;
-}
 
 /** A viewer's numbering of what it types, as far as it is one: nothing else of a client's goes along to the machine. */
 const place = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+const termSeq = (s: unknown): TermSeq | undefined => (Array.isArray(s) && typeof s[0] === "string" && s[0].length <= 64 && place(s[1]) ? [s[0], s[1]] : undefined);
 const viewerId = (w: unknown): w is string => typeof w === "string" && w.length > 0 && w.length <= 64;
 function typedFrom(t: TypedFrom | undefined): TypedFrom | undefined {
   if (!t || !viewerId(t.w) || !place(t.from)) return undefined;
@@ -57,15 +53,14 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       if (!mach || !visibleTo(sub.principal, mach.teamId)) return sub.send({ op: "error", message: "no machine" });
       // The same person on another socket takes the terminal over: a client whose socket died opens its terminal
       // again on a new one, often before this side has seen the old socket close.
-      const held = control.termOwner(m.termId);
-      if (held && held !== sub && !samePerson(held.principal, sub.principal)) return sub.send({ op: "error", message: "terminal id taken" });
+      if (!control.mayTakeTerm(m.termId, sub)) return sub.send({ op: "error", message: "terminal id taken" });
       // A chat named with it places the terminal; one the caller may not see places nothing (and says nothing).
       const chat = typeof m.threadId === "string" ? control.getThread(m.threadId) : undefined;
-      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined, typedFrom(m.typed)).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
+      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined, typedFrom(m.typed), m.wake !== false, termSeq(m.has)).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
     }
     case "term.input":
       if (!myTerm(m.termId)) return;
-      return control.termInput(m.termId, m.data, typedAt(m.typed));
+      return control.termInput(m.termId, m.data, typedAt(m.typed), m.wake !== false);
     case "term.resize":
       if (!myTerm(m.termId)) return;
       return control.termResize(m.termId, m.cols, m.rows, m.wake !== false);

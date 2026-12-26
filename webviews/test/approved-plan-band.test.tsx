@@ -120,3 +120,54 @@ test("closed, it stays closed for that approval, in this chat only; a new approv
   expect(host.querySelector(".acpmux-approved-plan")).not.toBeNull();
   act(() => again.unmount());
 });
+
+test("Escape inside the open plan body prevents default, folds the plan, restores focus to toggle, and ignores IME", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  const linkedPlan: ApprovedPlan = {
+    markdown: "## Retry uploads\n\nSee [docs](https://example.com)",
+    edited: false,
+    permissionId: "p-esc",
+  };
+  await act(async () => root.render(<ApprovedPlanBand chat="c1" plan={linkedPlan} />));
+  const toggle = host.querySelector<HTMLButtonElement>(".acpmux-approved-plan-toggle")!;
+  await act(async () => click(toggle));
+  const link = host.querySelector<HTMLAnchorElement>(".acpmux-approved-plan-body a")!;
+  link.focus();
+  expect(dom.window.document.activeElement).toBe(link);
+
+  // IME Escape must not fold the plan.
+  const composingEsc = new dom.window.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+    isComposing: true,
+  });
+  Object.defineProperty(composingEsc, "keyCode", { value: 229 });
+  await act(async () => void link.dispatchEvent(composingEsc));
+  expect(host.querySelector(".acpmux-approved-plan-body")).not.toBeNull();
+  expect(composingEsc.defaultPrevented).toBe(false);
+
+  // Plain Escape prevents default (so document listeners don't also fire), folds, and returns focus to toggle.
+  const esc = new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await act(async () => void link.dispatchEvent(esc));
+  expect(esc.defaultPrevented).toBe(true);
+  expect(host.querySelector(".acpmux-approved-plan-body")).toBeNull();
+  expect(dom.window.document.activeElement).toBe(toggle);
+  act(() => root.unmount());
+});
+
+test("switching chat or plan resets the open state to initiallyOpen", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  await act(async () => root.render(<ApprovedPlanBand chat="c1" plan={plan} />));
+  await act(async () => click(host.querySelector(".acpmux-approved-plan-toggle")!));
+  expect(host.querySelector(".acpmux-approved-plan-body")).not.toBeNull();
+
+  // Switching to another chat starts folded instead of leaking the prior chat's open state.
+  await act(async () => root.render(<ApprovedPlanBand chat="c2" plan={plan} />));
+  expect(host.querySelector(".acpmux-approved-plan-body")).toBeNull();
+  act(() => root.unmount());
+});

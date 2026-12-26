@@ -104,7 +104,8 @@ async fn agent_with_token(hub: &Arc<Hub>, caller: &str, token: &str) -> TestClie
 
 #[tokio::test]
 async fn a_digest_takes_the_agent_messages_and_leaves_the_persons_prompts_ahead_of_it() {
-    let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
+    let env = BTreeMap::from([("FAKE_ECHO_WRAPPERS".to_owned(), "1".to_owned())]);
+    let (hub, mut c) = setup_inbox(PermissionPolicy::ApproveAll, env, BTreeMap::new(), false).await;
     let mut agents = connect(&hub).await;
     let (id, _) = busy(&mut c).await;
     queue(&mut c, prompt(&id, "mine", Some("p-me"))).await;
@@ -177,7 +178,9 @@ async fn a_digest_takes_the_agent_messages_and_leaves_the_persons_prompts_ahead_
 
 #[tokio::test]
 async fn a_digest_steers_once_into_the_running_turn_of_an_agent_that_steers() {
-    let env = BTreeMap::from([("FAKE_CLAUDE_STEER".to_owned(), "1".to_owned())]);
+    let env = BTreeMap::from(
+        ["FAKE_CLAUDE_STEER", "FAKE_ECHO_WRAPPERS"].map(|name| (name.to_owned(), "1".to_owned())),
+    );
     let (hub, mut c) = setup_inbox(PermissionPolicy::ApproveAll, env, BTreeMap::new(), false).await;
     let mut agents = connect(&hub).await;
     let (id, turn) = busy(&mut c).await;
