@@ -722,6 +722,16 @@ fn a_quiet_refusal_is_a_failed_dial_and_the_redial_waits_half_a_second_flat() {
     );
 }
 
+/// A server stops only once the machine has been away longer than it keeps a sleeping chat's
+/// sign-in: nothing starts it again, and a machine back from a pause needs it to mount the folder
+/// again. At six hours an overnight pause left the chat's folder dead for good (2026-12-02).
+#[test]
+fn a_server_outlasts_a_paused_machine_overnight_and_over_a_weekend() {
+    assert!(GIVE_UP_AFTER >= Duration::from_secs(3 * 24 * 60 * 60), "{GIVE_UP_AFTER:?}");
+    // acpmux `kept_credential::TIMEOUT_S`: a week.
+    assert_eq!(GIVE_UP_AFTER, Duration::from_secs(7 * 24 * 60 * 60));
+}
+
 #[test]
 fn the_ready_line_splits_the_gate_into_listing_encoding_and_mount() {
     let timing = ready_timing(21_592, 900, 950, 2_000_000, 2_100, Some(400));
