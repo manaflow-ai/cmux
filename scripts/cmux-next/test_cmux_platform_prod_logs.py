@@ -1992,6 +1992,31 @@ class CountTests(unittest.TestCase):
         # Four machines are too few to follow without telling the hours of one.
         self.assertNotIn("crest", run([f"vm_{n}" for n in range(4)])[2][0])
 
+    def test_gaps_say_what_made_a_machine_and_why_it_was_paused_before_a_packet(self):
+        ids = iter(range(10_000))
+
+        def ev(s, msg, machine, **extra):
+            e = event({"msg": msg, "machine": machine, **extra}, status=200)
+            e["timestamp"] = self.T0 + s * 1000
+            e["$metadata"]["id"] = f"e{next(ids)}"
+            return e
+
+        told, woke, trace = "cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger", "cloud.create.trace"
+        per, rows, _ = logs.gap_rows({
+            told: ([ev(n, told, m) for n, m in enumerate(("vm_spare", "vm_person", "vm_older"))], 1, 0),
+            woke: ([ev(50, woke, "vm_spare", paused_for_ms=45_000, pause_reason="no_report"),
+                    ev(60, woke, "vm_spare", paused_for_ms=45_000, pause_reason="no_report"),
+                    ev(70, woke, "vm_spare", paused_for_ms=45_000, pause_reason="someone's words"),
+                    ev(80, woke, "vm_older", paused_for_ms=45_000, pause_reason="idle")], 1, 0),
+            # The spare's create ran twice, the second time after a claim (the log answers newest first); a machine
+            # that never paused is no row.
+            trace: ([ev(-8, trace, "vm_spare", kind="person"), ev(-9, trace, "vm_spare", kind="spare"),
+                     ev(-7, trace, "vm_person", kind="hello"), ev(-6, trace, "vm_quiet", kind="spare")], 1, 0),
+        }, self.T0)
+        self.assertEqual([(r.get("made"), r.get("why")) for r in rows],
+                         [("spare", {"no_report": 2, "other": 1}), ("other", None), (None, {"idle": 1})])
+        self.assertEqual(per[trace]["events"], 4)
+
     def test_gaps_requires_its_fixed_needle(self):
         for needles in ("", "cloud.machine.pausing_told", "gaps,other"):
             with self.subTest(needles=needles):

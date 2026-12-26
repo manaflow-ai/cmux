@@ -2496,7 +2496,7 @@ def count_main(args, service, needles, gaps=False):
         return fetch(token, service, a, b, needle)
 
     if gaps:
-        needles = list(GAP_KINDS)
+        needles = [*GAP_KINDS, GAP_MADE]
     by_needle = {}
     for needle in needles:
         events, reads, cut = [], 0, 0
@@ -2540,6 +2540,10 @@ GAP_KINDS = {
     "cloud.machine.person_pause_rewoken": "r",
     "cloud provider call failed": "f",
 }
+# What made a machine (`cloud.create.trace`'s kind), read beside the events above: a spare nobody has yet, or a person's.
+GAP_MADE = "cloud.create.trace"
+# Why the platform paused a machine a packet then woke (cmux-platform Cloud.ts IdlePauseReason): fixed words.
+PAUSE_REASONS = frozenset({"idle", "no_report", "room", "turn_sleep", "spend_cap", "pool", "lease"})
 GAPS_EVENTS_PER_ROW = 2500
 CAPACITY_TEXT = re.compile(
     r"capacity|HTTP\s+429|QueueFull|queue[ _-]*full|no[ _-]+room|provider[._ -]+unavailable|"
@@ -2612,6 +2616,19 @@ def gap_told(e):
     heard = {k if k in TOLD_KINDS else "other" for k, n in by.items()
              if isinstance(n, int) and not isinstance(n, bool) and n > 0}
     return heard or {"none"}
+
+
+def gap_made(e):
+    """(machine id, ms, what made it) of a create's trace, or None."""
+    j = base.console_line(e)
+    ids = identity_values(e, ID_KEYS["vm"])
+    if (not isinstance(j, dict) or j.get("msg") != GAP_MADE or not ids or any(v != ids[0] for v in ids[1:])
+            or not isinstance(ids[0], str) or id_kind(ids[0]) != "vm"):
+        return None
+    ts, kind = base.dig(e, "timestamp"), j.get("kind")
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or not math.isfinite(ts) or ts < 0:
+        return None
+    return ids[0], int(ts), kind if isinstance(kind, str) and kind in CREATE_KINDS else "other"
 
 
 def gap_awake(evs, frm):
@@ -2694,8 +2711,9 @@ def gap_hours(timelines, frm, pause_failed=()):
 
 def gap_rows(by_needle, frm=0):
     """(per-needle counts, rows, totals per hour since `frm`). A row is one machine's events in time order, as
-    `<seconds since previous><kind>` tokens, and how many of its pauses each kind of client heard (`told`)."""
-    per, seen, timelines, told, pause_failed = {}, set(), {}, {}, []
+    `<seconds since previous><kind>` tokens, how many of its pauses each kind of client heard (`told`), what made it
+    (`made`, absent when that was before the run) and why it was paused before each packet that woke it (`why`)."""
+    per, seen, timelines, told, pause_failed, made, why = {}, set(), {}, {}, [], {}, {}
     for needle, (events, reads, cut) in by_needle.items():
         kept = 0
         for e in events:
@@ -2704,6 +2722,13 @@ def gap_rows(by_needle, frm=0):
                 if eid in seen:
                     continue
                 seen.add(eid)
+            if needle == GAP_MADE:
+                fact = gap_made(e)
+                if fact:
+                    kept += 1
+                    # A create tried again keeps its first kind: a spare claimed meanwhile was still made as one.
+                    made[fact[0]] = min(made.get(fact[0], fact[1:]), fact[1:])
+                continue
             g = gap_event(e, needle)
             if g is None and gap_pause_failed(e, needle):
                 pause_failed.append(int(e["timestamp"]))
@@ -2711,6 +2736,11 @@ def gap_rows(by_needle, frm=0):
                 continue
             kept += 1
             timelines.setdefault(g[0], []).append((g[1], g[2], g[3]))
+            if g[2] == "i":
+                reason = (base.console_line(e) or {}).get("pause_reason")
+                reason = reason if isinstance(reason, str) and reason in PAUSE_REASONS else "other"
+                counts = why.setdefault(g[0], {})
+                counts[reason] = counts.get(reason, 0) + 1
             if g[2] == "p":
                 heard = told.setdefault(g[0], {})
                 for k in gap_told(e):
@@ -2728,6 +2758,10 @@ def gap_rows(by_needle, frm=0):
             rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW])})
             if part == 0 and told.get(machine):
                 rows[-1]["told"] = dict(sorted(told[machine].items()))
+            if part == 0 and machine in made:
+                rows[-1]["made"] = made[machine][1]
+            if part == 0 and machine in why:
+                rows[-1]["why"] = dict(sorted(why[machine].items()))
     return per, rows, gap_hours(timelines, frm, pause_failed)
 
 
