@@ -235,6 +235,16 @@ jobs:
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      # Before the lay: the key counts uncommitted changes, and the lay changes one of its inputs
+      # (scripts/ci/screen_sharing_helper_release.py).
+      - name: Check that the helper key is the plan's
+        env:
+          KEY: ${{ needs.plan.outputs.helper_key }}
+        run: |
+          set -euo pipefail
+          got="$(scripts/cmux-next/build-screen-sharing-helper.sh --print-key)"
+          [[ "$got" == "$KEY" ]] || { echo "::error::helper key $got is not the plan's $KEY"; exit 1; }
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -245,12 +255,9 @@ jobs:
       # makes "cmux NIGHTLY Screen Sharing.app" (screen_sharing_helper_release.py HELPER_NAMES, in this order).
       - name: Build and bundle the helper
         env:
-          KEY: ${{ needs.plan.outputs.helper_key }}
           CMUX_NEXT_SCREEN_HELPER_ARCHS: arm64
         run: |
           set -euo pipefail
-          got="$(scripts/cmux-next/build-screen-sharing-helper.sh --print-key)"
-          [[ "$got" == "$KEY" ]] || { echo "::error::helper key $got is not the plan's $KEY"; exit 1; }
           bin="$RUNNER_TEMP/cmux-screen-sharing"
           scripts/cmux-next/build-screen-sharing-helper.sh --output "$bin"
           stub="$RUNNER_TEMP/stub" && mkdir -p "$stub"
