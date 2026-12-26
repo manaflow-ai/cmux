@@ -11,6 +11,8 @@ mod agent_chat_reload_key;
 mod app_pane_open;
 #[path = "../catalog_request.rs"]
 mod catalog_request;
+#[path = "../chief_picture_rows.rs"]
+mod chief_picture_rows;
 #[path = "../chief_screen_share_removed.rs"]
 mod chief_screen_share_removed;
 #[path = "../classic_shortcut_parity.rs"]
