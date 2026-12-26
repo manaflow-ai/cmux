@@ -19,12 +19,13 @@
 //! never a document. Names are lower case `[a-z0-9._-]`, at most [`MAX_NAME`] bytes, so a ring
 //! cannot carry a name no reader could have asked for.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 
-use base64::Engine as _;
-use serde::Deserialize;
-use serde_json::Value;
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 use crate::Key;
 
@@ -51,8 +52,7 @@ pub const KEYS: &[(&str, &str)] =
 pub fn trusted_keys() -> Vec<Key> {
     KEYS.iter()
         .filter_map(|(id, b64)| {
-            let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-            let raw: [u8; 32] = raw.try_into().ok()?;
+            let raw = crate::decode_ed25519_key(b64).ok()?;
             Some(((*id).to_owned(), raw))
         })
         .collect()
@@ -103,22 +103,151 @@ impl Ring {
     }
 }
 
+enum RawFlag {
+    Bool(bool),
+    Number(f64),
+    NumberOutOfRange,
+    String(String),
+    Invalid,
+}
+
+impl<'de> Deserialize<'de> for RawFlag {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RawFlagVisitor;
+
+        impl<'de> Visitor<'de> for RawFlagVisitor {
+            type Value = RawFlag;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON value")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(RawFlag::Bool(v))
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(RawFlag::Number(v as f64))
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(RawFlag::Number(v as f64))
+            }
+
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
+                if v.is_finite() { Ok(RawFlag::Number(v)) } else { Ok(RawFlag::NumberOutOfRange) }
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(RawFlag::String(v.to_owned()))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(RawFlag::String(v))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(RawFlag::Invalid)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(RawFlag::Invalid)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(RawFlag::Invalid)
+            }
+        }
+
+        deserializer.deserialize_any(RawFlagVisitor)
+    }
+}
+
+enum RawFlagError {
+    InvalidName,
+    NumberOutOfRange,
+    StringTooLong,
+    InvalidType,
+}
+
+struct RawFlags {
+    good: BTreeMap<String, FlagValue>,
+    bad: BTreeMap<String, RawFlagError>,
+}
+
+impl<'de> Deserialize<'de> for RawFlags {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RawFlagsVisitor;
+
+        impl<'de> Visitor<'de> for RawFlagsVisitor {
+            type Value = RawFlags;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a map of flags")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut good = BTreeMap::new();
+                let mut bad = BTreeMap::new();
+                while let Some((name, raw)) = map.next_entry::<String, RawFlag>()? {
+                    let parsed = if !valid_name(&name) {
+                        Err(RawFlagError::InvalidName)
+                    } else {
+                        match raw {
+                            RawFlag::Bool(value) => Ok(FlagValue::Bool(value)),
+                            RawFlag::Number(value) => Ok(FlagValue::Number(value)),
+                            RawFlag::NumberOutOfRange => Err(RawFlagError::NumberOutOfRange),
+                            RawFlag::String(text) if text.len() <= MAX_STRING => {
+                                Ok(FlagValue::String(text))
+                            }
+                            RawFlag::String(_) => Err(RawFlagError::StringTooLong),
+                            RawFlag::Invalid => Err(RawFlagError::InvalidType),
+                        }
+                    };
+                    match parsed {
+                        Ok(value) => {
+                            if !bad.is_empty() {
+                                bad.remove(&name);
+                            }
+                            good.insert(name, value);
+                        }
+                        Err(err) => {
+                            if !good.is_empty() {
+                                good.remove(&name);
+                            }
+                            bad.insert(name, err);
+                        }
+                    }
+                }
+                Ok(RawFlags { good, bad })
+            }
+        }
+
+        deserializer.deserialize_map(RawFlagsVisitor)
+    }
+}
+
 #[derive(Deserialize)]
-struct Payload {
+struct Payload<'a> {
     schema: u64,
-    purpose: String,
+    #[serde(borrow)]
+    purpose: Cow<'a, str>,
     ring: String,
     seq: u64,
     issued_at: u64,
     expires_at: u64,
-    flags: BTreeMap<String, Value>,
+    flags: RawFlags,
 }
 
 /// A ring or flag name a reader could ask for.
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME
-        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
 }
 
 /// The ring in `body` when a `keys` signature covers it and it is `ring`'s, unexpired at `now`
@@ -147,7 +276,7 @@ pub fn verify_at(
         return Err(format!("the ring file is {} bytes, over {MAX_RING_BYTES}", body.len()));
     }
     let bytes = crate::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)?;
-    let payload: Payload = serde_json::from_slice(&bytes)
+    let payload: Payload<'_> = serde_json::from_slice(&bytes)
         .map_err(|err| format!("the ring payload is not a ring: {err}"))?;
     if payload.purpose != PURPOSE {
         return Err(format!("the payload's purpose is {:?}, not {PURPOSE:?}", payload.purpose));
@@ -172,35 +301,30 @@ pub fn verify_at(
             payload.seq
         ));
     }
-    if payload.flags.len() > MAX_FLAGS {
-        return Err(format!("the ring has {} flags, over {MAX_FLAGS}", payload.flags.len()));
+    let total_flags = payload.flags.good.len() + payload.flags.bad.len();
+    if total_flags > MAX_FLAGS {
+        return Err(format!("the ring has {total_flags} flags, over {MAX_FLAGS}"));
     }
-    let mut flags = BTreeMap::new();
-    for (name, value) in payload.flags {
-        if !valid_name(&name) {
-            return Err(format!("flag name {name:?} is not [a-z0-9._-] of at most {MAX_NAME}"));
-        }
-        let value = match value {
-            Value::Bool(value) => FlagValue::Bool(value),
-            Value::Number(number) => FlagValue::Number(
-                number
-                    .as_f64()
-                    .ok_or_else(|| format!("flag {name}: the number is out of range"))?,
-            ),
-            Value::String(text) if text.len() <= MAX_STRING => FlagValue::String(text),
-            Value::String(_) => {
-                return Err(format!("flag {name}: the string is over {MAX_STRING} bytes"));
+    if let Some((name, err)) = payload.flags.bad.into_iter().next() {
+        return Err(match err {
+            RawFlagError::InvalidName => {
+                format!("flag name {name:?} is not [a-z0-9._-] of at most {MAX_NAME}")
             }
-            _ => return Err(format!("flag {name}: the value is not a bool, number or string")),
-        };
-        flags.insert(name, value);
+            RawFlagError::NumberOutOfRange => format!("flag {name}: the number is out of range"),
+            RawFlagError::StringTooLong => {
+                format!("flag {name}: the string is over {MAX_STRING} bytes")
+            }
+            RawFlagError::InvalidType => {
+                format!("flag {name}: the value is not a bool, number or string")
+            }
+        });
     }
     Ok(Ring {
         ring: payload.ring,
         seq: payload.seq,
         issued_at: payload.issued_at,
         expires_at: payload.expires_at,
-        flags,
+        flags: payload.flags.good,
     })
 }
 

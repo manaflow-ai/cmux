@@ -86,7 +86,7 @@ fn at(on: &str, signed_in: bool) -> Result<Route, Value> {
         Some(on),
         Reads {
             catalog: || Ok(catalog()),
-            signed_in: || signed_in,
+            signed_in: || Ok(signed_in),
             cloud_machines: || Ok(listed()),
             peers: || Ok(peers()),
         },
@@ -309,7 +309,7 @@ fn a_cloud_chat_takes_an_environment_and_auto_is_none() {
     // read, so the VM `--on cloud` alone would pick from yours never matters.
     let reads = |signed_in: bool| Reads {
         catalog: || -> Result<Value, Value> { panic!("no catalog read") },
-        signed_in: move || signed_in,
+        signed_in: move || Ok(signed_in),
         cloud_machines: || -> Result<Value, Value> { panic!("no VM is looked at") },
         peers: unread_peers,
     };
@@ -393,7 +393,7 @@ fn on_vm(listed: Value) -> Result<Route, Value> {
         Some("vm"),
         Reads {
             catalog: || -> Result<Value, Value> { panic!("catalog") },
-            signed_in: || true,
+            signed_in: || Ok(true),
             cloud_machines: || Ok(listed),
             peers: unread_peers,
         },
@@ -406,7 +406,7 @@ fn on_cloud(listed: Value) -> Result<Route, Value> {
         Some("cloud"),
         Reads {
             catalog: || -> Result<Value, Value> { panic!("catalog") },
-            signed_in: || true,
+            signed_in: || Ok(true),
             cloud_machines: || Ok(listed),
             peers: unread_peers,
         },
@@ -479,7 +479,7 @@ fn vm_reuses_my_vm_and_makes_one_only_when_i_have_none() {
         Some("vm:dev"),
         Reads {
             catalog: || -> Result<Value, Value> { panic!("catalog") },
-            signed_in: || true,
+            signed_in: || Ok(true),
             cloud_machines: || Ok(unloaded),
             peers: unread_peers,
         },
@@ -495,7 +495,7 @@ fn vm_reuses_my_vm_and_makes_one_only_when_i_have_none() {
         Some("machine_vm"),
         Reads {
             catalog: || Ok(catalog()),
-            signed_in: || true,
+            signed_in: || Ok(true),
             cloud_machines: || Ok(unloaded),
             peers: unread_peers,
         },
@@ -517,7 +517,7 @@ fn devices_are_checked_against_the_daemons_catalog() {
         catalog: || Ok(catalog()),
         signed_in: || {
             asked.set(true);
-            false
+            Ok(false)
         },
         cloud_machines: || -> Result<Value, Value> { panic!("listed") },
         peers: unread_peers,
@@ -549,7 +549,7 @@ fn the_object_catalog_reads_like_the_daemons_array() {
     for on in ["machine_mac", "dev", "twin", "machine_box", "machine_gone"] {
         let reads = Reads {
             catalog: object,
-            signed_in: || true,
+            signed_in: || Ok(true),
             cloud_machines: || Ok(listed()),
             peers: || Ok(peers()),
         };
@@ -566,7 +566,7 @@ fn a_cloud_device_is_an_existing_cloud_vm() {
             Some("machine_vm"),
             Reads {
                 catalog: || Ok(catalog()),
-                signed_in: || true,
+                signed_in: || Ok(true),
                 cloud_machines: || Ok(listed),
                 peers: unread_peers,
             },
@@ -628,7 +628,7 @@ fn a_chat_here_keeps_the_globals_typed_after_chat() {
 fn a_vm_target_signed_out_says_to_sign_in() {
     let reads = Reads {
         catalog: || -> Result<Value, Value> { panic!("catalog") },
-        signed_in: || false,
+        signed_in: || Ok(false),
         peers: unread_peers,
         cloud_machines: || Ok(json!({"account": {"signed_in": false}, "machines": []})),
     };
@@ -702,7 +702,7 @@ fn on_joined(on: &str, rows: Option<Vec<Value>>) -> Result<Route, Value> {
                 Some(on),
                 Reads {
                     catalog: || Ok(catalog()),
-                    signed_in: || true,
+                    signed_in: || Ok(true),
                     cloud_machines: || Ok(listed()),
                     peers: no_peers,
                 },
@@ -743,7 +743,7 @@ fn a_joined_machine_is_a_chat_target_by_name_or_id() {
                 Some("studio"),
                 Reads {
                     catalog: || Ok(catalog()),
-                    signed_in: || true,
+                    signed_in: || Ok(true),
                     cloud_machines: || Ok(listed()),
                     peers: no_peers,
                 },
@@ -831,7 +831,7 @@ fn a_catalog_device_without_a_route_is_its_joined_machine() {
                 Some("studio"),
                 Reads {
                     catalog,
-                    signed_in: || true,
+                    signed_in: || Ok(true),
                     cloud_machines: || Ok(listed()),
                     peers: no_peers,
                 },
@@ -1138,7 +1138,7 @@ fn a_machine_new_agent_chat_lists_is_a_peer_route() {
         Some("studio"),
         Reads {
             catalog: || Ok(catalog()),
-            signed_in: || true,
+            signed_in: || Ok(true),
             cloud_machines: || Ok(listed()),
             peers: || Err("no acpmux".to_owned()),
         },
@@ -1201,7 +1201,7 @@ fn a_revoked_machine_the_hub_still_lists_is_refused() {
                     Some(on),
                     Reads {
                         catalog: || Ok(catalog()),
-                        signed_in: || true,
+                        signed_in: || Ok(true),
                         cloud_machines: || Ok(listed()),
                         peers: no_peers,
                     },
@@ -1464,7 +1464,7 @@ fn on_laptop(on: &str, rows: impl FnOnce() -> Result<Vec<Value>, String>) -> Res
                 Some(on),
                 Reads {
                     catalog: || Ok(catalog()),
-                    signed_in: || true,
+                    signed_in: || Ok(true),
                     cloud_machines: || Ok(listed()),
                     peers: no_peers,
                 },
@@ -1511,7 +1511,7 @@ fn a_machine_acpmux_reaches_itself_is_a_chat_target() {
                 Some("box"),
                 Reads {
                     catalog: || Ok(catalog()),
-                    signed_in: || true,
+                    signed_in: || Ok(true),
                     cloud_machines: || Ok(listed()),
                     peers: no_peers,
                 },
@@ -1732,7 +1732,7 @@ fn the_line_device_add_prints_finds_the_machine_with_no_cmux_session() {
                     Some(on),
                     Reads {
                         catalog: no_session,
-                        signed_in: || true,
+                        signed_in: || Ok(true),
                         cloud_machines: || Ok(listed()),
                         peers: unread_peers,
                     },
@@ -1779,7 +1779,7 @@ fn a_joined_machine_is_reached_by_the_name_it_joined_with_not_its_host_name() {
                     Some(name),
                     Reads {
                         catalog: || Ok(catalog()),
-                        signed_in: || true,
+                        signed_in: || Ok(true),
                         cloud_machines: || Ok(listed()),
                         peers: || Ok(peers()),
                     },
@@ -1821,7 +1821,7 @@ fn a_machine_the_apps_list_shows_joined_is_a_chat_target_by_the_name_it_joined_w
                     Some(on),
                     Reads {
                         catalog: || Ok(catalog()),
-                        signed_in: || true,
+                        signed_in: || Ok(true),
                         cloud_machines: || Ok(listed()),
                         peers: no_peers,
                     },

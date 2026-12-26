@@ -1,4 +1,4 @@
-import { AGENTS, type Ops, toOpError } from "./ops.ts";
+import { AGENTS, type Ops, TOOL_RESUME_WAIT_S, toOpError } from "./ops.ts";
 
 // cloud-ts as an MCP server: the tool catalog and a transport-neutral JSON-RPC handler.
 // `cloud-ts mcp` (apps/cli) serves it over stdio; the control plane's `mcp` feature serves it
@@ -167,7 +167,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     description: "Resume a paused machine.",
     inputSchema: machineOnly,
     annotations: ann("Resume machine", "write", true),
-    run: (ops, a) => ops.machineResume(a),
+    run: (ops, a) => ops.machineResume({ machine: a.machine, timeout_s: TOOL_RESUME_WAIT_S }),
   },
   {
     name: "machine_delete",

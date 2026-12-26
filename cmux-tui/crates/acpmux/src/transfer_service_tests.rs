@@ -99,28 +99,25 @@ fn every_relay_refusal_marked_retryable_counts_as_capacity_but_an_expired_ticket
 }
 
 /// Every code either relay sends as a capacity refusal counts as one here: the self-hosted relay's
-/// `RelayError::capacity("CODE", ...)` and the Cloudflare relay's `capacity(socket, "CODE", ...)`.
+/// `RelayError::capacity("CODE", ...)`, and the Cloudflare relay's one, named below.
 #[test]
 fn every_relay_capacity_code_counts() {
     let sources = [
         include_str!("../../cmux-relay/src/relay.rs"),
         include_str!("../../cmux-relay/src/relay_inline.rs"),
-        include_str!("../../../relays/cloudflare-do/src/slot.rs"),
     ];
-    let mut found = Vec::new();
+    // The Cloudflare relay's only `slot-` code; its source is in the cmux-platform repo.
+    let mut found = vec!["slot-circuit-capacity".to_string()];
     for source in sources {
-        for marker in ["RelayError::capacity(", "capacity(socket,"] {
-            for (at, _) in source.match_indices(marker) {
-                // A literal code only: the Cloudflare relay's named ones (`standby-capacity` refuses a
-                // daemon's standby socket, `daemon-offline` a machine that is gone) are not a dial's
-                // passing capacity.
-                let Some(code) = source[at + marker.len()..].trim_start().strip_prefix('"') else {
-                    continue;
-                };
-                let code = &code[..code.find('"').unwrap()];
-                if code.starts_with("slot-") {
-                    found.push(code.to_string());
-                }
+        let marker = "RelayError::capacity(";
+        for (at, _) in source.match_indices(marker) {
+            // A literal code only, and only a slot's: a dial's passing capacity.
+            let Some(code) = source[at + marker.len()..].trim_start().strip_prefix('"') else {
+                continue;
+            };
+            let code = &code[..code.find('"').unwrap()];
+            if code.starts_with("slot-") {
+                found.push(code.to_string());
             }
         }
     }

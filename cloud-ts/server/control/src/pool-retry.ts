@@ -29,7 +29,7 @@ export type PoolClock = {
   /** 0 up to 1, for the spread. */
   random(): number;
 };
-const processClock: PoolClock = {
+export const processClock: PoolClock = {
   after(ms, fn) {
     const t = setTimeout(fn, ms) as unknown as { unref?: () => void };
     t.unref?.();

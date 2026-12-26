@@ -11,6 +11,8 @@ on:
       - "cmux-tui/Cargo.*"
       - ".github/workflows/cmux-cloud-cli.yml"
       # Scripts and actions its steps run (as on push).
+      - "scripts/ci/cargo-mem-env.sh"
+      - "scripts/ci/cmux-tui-test-target.sh"
       - ".github/actions/setup-cmux-tui-rust/action.yml"
       - "scripts/ci/warnings_policy.py"
   push:
@@ -23,6 +25,8 @@ on:
       - "cmux-tui/Cargo.*"
       - ".github/workflows/cmux-cloud-cli.yml"
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/cargo-mem-env.sh"
+      - "scripts/ci/cmux-tui-test-target.sh"
       - ".github/actions/setup-cmux-tui-rust/action.yml"
       - "scripts/ci/warnings_policy.py"
   workflow_dispatch:

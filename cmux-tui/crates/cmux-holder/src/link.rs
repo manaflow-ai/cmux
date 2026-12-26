@@ -7,12 +7,13 @@ use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::client::Spawned;
-use crate::wire::{self, In, Kind, Out};
+use crate::wire::{self, In, Kind};
 use crate::{ExitStatus, Listed, SpawnRequest, suspend};
 
 /// Where one terminal's events go. Called on the link's reader thread, in
@@ -156,6 +157,9 @@ impl PendingAdopt {
 pub struct HolderLink {
     writer: Mutex<UnixStream>,
     state: Mutex<State>,
+    /// Bumped under `state` on every `sinks` mutation so `read_loop` can cache
+    /// the hot channel's sink across burst frames without locking `state`.
+    sinks_epoch: AtomicU64,
     /// The holder takes [`Kind::Ack`] (wire version 2).
     credit: bool,
     /// The wire version the holder settled on.
@@ -226,6 +230,7 @@ impl HolderLink {
         let link = Arc::new(Self {
             writer: Mutex::new(stream.try_clone()?),
             state: Mutex::new(State { open: true, ..State::default() }),
+            sinks_epoch: AtomicU64::new(0),
             credit: version >= 2,
             version,
             spawn_timeout,
@@ -286,11 +291,13 @@ impl HolderLink {
                 ));
             }
             state.sinks.insert(chan, sink);
+            self.sinks_epoch.fetch_add(1, Ordering::Release);
             state.spawns.insert(chan, reply);
         }
+        let zero = 0u64.to_le_bytes();
         let sent = self
             .send(Kind::Spawn, chan, &request.encode(), None)
-            .and_then(|()| self.send(Kind::Attach, chan, &Out::default().u64(0).0, None));
+            .and_then(|()| self.send(Kind::Attach, chan, &zero, None));
         let mut timed_out = false;
         let result = sent.and_then(|()| match answered.recv_timeout(self.spawn_timeout) {
             Ok(reply) => reply,
@@ -301,7 +308,9 @@ impl HolderLink {
         });
         if result.is_err() {
             let mut state = self.lock();
-            state.sinks.remove(&chan);
+            if state.sinks.remove(&chan).is_some() {
+                self.sinks_epoch.fetch_add(1, Ordering::Release);
+            }
             state.spawns.remove(&chan);
         }
         if timed_out {
@@ -342,26 +351,33 @@ impl HolderLink {
                 return Err(lost());
             }
             state.sinks.insert(chan, sink);
+            self.sinks_epoch.fetch_add(1, Ordering::Release);
             if let Some(reply) = reply {
                 state.adopts.insert(chan, reply);
             }
         }
+        let pid_b = pid.to_le_bytes();
+        let base_b = base.to_le_bytes();
+        let resume_b = resume.to_le_bytes();
         let sent = match ring.filter(|_| self.takes_rings()) {
             Some(ring) => {
-                let payload =
-                    Out::default().i32(pid).u64(base).bytes(id).u64(resume).bytes(prologue).0;
                 let fds = [master.as_raw_fd(), ring.as_raw_fd()];
-                let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-                let fd = writer.as_raw_fd();
-                wire::send_frame(fd, Kind::Adopt, wire::FLAG_RING, chan, &payload, &fds)
+                self.send_parts(
+                    Kind::Adopt,
+                    wire::FLAG_RING,
+                    chan,
+                    &[&pid_b, &base_b, id, &resume_b, prologue],
+                    &fds,
+                )
             }
             None => {
-                let payload = Out::default().i32(pid).u64(resume).bytes(id).bytes(prologue).0;
-                self.send(Kind::Adopt, chan, &payload, Some(master))
+                let fds = [master.as_raw_fd()];
+                self.send_parts(Kind::Adopt, 0, chan, &[&pid_b, &resume_b, id, prologue], &fds)
             }
         };
-        let attach = Out::default().u64(resume).u64(base).0;
-        if let Err(error) = sent.and_then(|()| self.send(Kind::Attach, chan, &attach, None)) {
+        if let Err(error) =
+            sent.and_then(|()| self.send_parts(Kind::Attach, 0, chan, &[&resume_b, &base_b], &[]))
+        {
             self.lock().adopts.remove(&chan);
             return Err(error);
         }
@@ -371,8 +387,8 @@ impl HolderLink {
     /// Stream a listed terminal's output to `sink` from `from`, after its
     /// prologue if it has one (a restarted daemon re-attaching).
     pub fn attach(&self, chan: u32, from: u64, sink: Arc<dyn TerminalSink>) -> io::Result<()> {
-        let payload = Out::default().u64(from).0;
-        self.attach_flagged(chan, &payload, sink, wire::FLAG_WITH_PROLOGUE)
+        let from_b = from.to_le_bytes();
+        self.attach_flagged(chan, &[&from_b], sink, wire::FLAG_WITH_PROLOGUE)
     }
 
     /// Stream a terminal this daemon already shows to `sink` from `from`
@@ -386,20 +402,24 @@ impl HolderLink {
         (from, parsed): (u64, u64),
         sink: Arc<dyn TerminalSink>,
     ) -> io::Result<()> {
-        let payload = Out::default().u64(from).u64(parsed.min(from)).0;
-        self.attach_flagged(chan, &payload, sink, 0)
+        let from_b = from.to_le_bytes();
+        let parsed_b = parsed.min(from).to_le_bytes();
+        self.attach_flagged(chan, &[&from_b, &parsed_b], sink, 0)
     }
 
     fn attach_flagged(
         &self,
         chan: u32,
-        payload: &[u8],
+        parts: &[&[u8]],
         sink: Arc<dyn TerminalSink>,
         flags: u16,
     ) -> io::Result<()> {
-        self.lock().sinks.insert(chan, sink);
-        let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        wire::send_frame(writer.as_raw_fd(), Kind::Attach, flags, chan, payload, &[])
+        {
+            let mut state = self.lock();
+            state.sinks.insert(chan, sink);
+            self.sinks_epoch.fetch_add(1, Ordering::Release);
+        }
+        self.send_parts(Kind::Attach, flags, chan, parts, &[])
     }
 
     /// Tell the holder the daemon parsed `chan`'s output before `offset`,
@@ -409,7 +429,8 @@ impl HolderLink {
         if !self.credit {
             return Ok(());
         }
-        self.send(Kind::Ack, chan, &Out::default().u64(offset).0, None)
+        let offset_b = offset.to_le_bytes();
+        self.send_parts(Kind::Ack, 0, chan, &[&offset_b], &[])
     }
 
     /// Hand the holder a VT replay of `chan`'s parsed screen at output
@@ -419,7 +440,8 @@ impl HolderLink {
         if self.version < 3 {
             return Ok(());
         }
-        self.send(Kind::Snapshot, chan, &Out::default().u64(base).bytes(replay).0, None)
+        let base_b = base.to_le_bytes();
+        self.send_parts(Kind::Snapshot, 0, chan, &[&base_b, replay], &[])
     }
 
     /// Leave `chan` on purpose (the daemon shuts down and the holder keeps
@@ -467,23 +489,40 @@ impl HolderLink {
     }
 
     pub fn signal(&self, chan: u32, signal: i32) -> io::Result<()> {
-        self.send(Kind::Signal, chan, &Out::default().i32(signal).0, None)
+        let sig_b = signal.to_le_bytes();
+        self.send_parts(Kind::Signal, 0, chan, &[&sig_b], &[])
     }
 
     /// Hang up the terminal; SIGKILL its group after `grace_ms`.
     pub fn close(&self, chan: u32, grace_ms: u32) -> io::Result<()> {
-        self.send(Kind::Close, chan, &Out::default().u32(grace_ms).0, None)
+        let grace_b = grace_ms.to_le_bytes();
+        self.send_parts(Kind::Close, 0, chan, &[&grace_b], &[])
     }
 
     /// Stop routing `chan` (its surface is gone).
     pub fn forget(&self, chan: u32) {
-        self.lock().sinks.remove(&chan);
+        let mut state = self.lock();
+        if state.sinks.remove(&chan).is_some() {
+            self.sinks_epoch.fetch_add(1, Ordering::Release);
+        }
     }
 
     fn send(&self, kind: Kind, chan: u32, payload: &[u8], fd: Option<&OwnedFd>) -> io::Result<()> {
-        let fds: Vec<_> = fd.map(AsRawFd::as_raw_fd).into_iter().collect();
+        let raw_fd = fd.map(AsRawFd::as_raw_fd);
+        let fds = raw_fd.as_slice();
+        self.send_parts(kind, 0, chan, &[payload], fds)
+    }
+
+    fn send_parts(
+        &self,
+        kind: Kind,
+        flags: u16,
+        chan: u32,
+        parts: &[&[u8]],
+        fds: &[std::os::fd::RawFd],
+    ) -> io::Result<()> {
         let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        wire::send_frame(writer.as_raw_fd(), kind, 0, chan, payload, &fds)
+        wire::send_frame_parts(writer.as_raw_fd(), kind, flags, chan, parts, fds)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -520,164 +559,197 @@ fn read_loop(
     // does not acknowledge itself.
     let mut acked: HashMap<u32, u64> = HashMap::new();
     loop {
-        loop {
-            let mut frame = match reader.next_frame() {
-                Ok(Some(frame)) => frame,
-                Ok(None) => break,
-                Err(_) => return ending,
-            };
-            let Some(link) = link.upgrade() else { return ending };
-            let chan = frame.chan;
-            let mut input = In(&frame.payload);
-            match Kind::from_u16(frame.kind) {
-                Some(Kind::Spawned) => {
-                    let mut fds = std::mem::take(&mut frame.fds).into_iter();
-                    let reply = match (input.i32(), fds.next()) {
-                        (Ok(pid), Some(master)) => Ok(Spawned { pid, master, ring: fds.next() }),
-                        _ => Err(io::Error::other("malformed SPAWNED")),
-                    };
-                    let waiter = link.lock().spawns.remove(&chan);
-                    match waiter {
-                        Some(waiter) => {
-                            let _ = waiter.try_send(reply);
-                        }
-                        // The spawn gave up waiting: nobody owns this
-                        // terminal, so it ends (its dups close here).
-                        None => {
-                            drop(reply);
-                            let _ = link.close(chan, UNOWNED_CLOSE_GRACE_MS);
-                        }
-                    }
-                }
-                Some(Kind::Error) => {
-                    let request = input.u16().unwrap_or_default();
-                    let rest = input.rest();
-                    let code = In(rest).u16().unwrap_or_default();
-                    let message =
-                        String::from_utf8_lossy(rest.get(2..).unwrap_or_default()).into_owned();
-                    let refused = Kind::from_u16(request);
-                    if chan == 0
-                        && refused == Some(Kind::Hello)
-                        && code == crate::holder::error_code::SUPERSEDED
-                    {
-                        ending = LinkEnd::Superseded;
-                    } else if chan == 0 && request == wire::STREAM_FAULT {
-                        ending = LinkEnd::Fault(code);
-                    } else if chan != 0
-                        && matches!(refused, Some(Kind::Spawn | Kind::Attach | Kind::Adopt))
-                    {
-                        // The holder will not start or stream this terminal:
-                        // the spawn waiting for it fails (a typed NotStarted:
-                        // nothing ran) and its sink stops being routed, an
-                        // adoption waiting for its answer fails, else the sink
-                        // hears the refusal (errors of other requests leave
-                        // the stream as it is). All leave under one lock: the
-                        // ATTACH right behind a refused SPAWN is refused too,
-                        // and finds nothing, and the spawn's own cleanup finds
-                        // nothing left to remove.
-                        let (waiter, adoption, sink) = {
-                            let mut state = link.lock();
-                            let waiter = if refused == Some(Kind::Spawn) {
-                                state.spawns.remove(&chan)
-                            } else {
-                                None
-                            };
-                            let adoption = if refused == Some(Kind::Adopt) {
-                                state.adopts.remove(&chan)
-                            } else {
-                                None
-                            };
-                            (waiter, adoption, state.sinks.remove(&chan))
+        if let Some(link) = link.upgrade() {
+            let mut cached_sink: Option<(u64, u32, Arc<dyn TerminalSink>)> = None;
+            loop {
+                let mut frame = match reader.next_frame_ref() {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => break,
+                    Err(_) => return ending,
+                };
+                let chan = frame.chan;
+                let mut input = In(frame.payload);
+                match Kind::from_u16(frame.kind) {
+                    Some(Kind::Spawned) => {
+                        let mut fds = std::mem::take(&mut frame.fds).into_iter();
+                        let reply = match (input.i32(), fds.next()) {
+                            (Ok(pid), Some(master)) => {
+                                Ok(Spawned { pid, master, ring: fds.next() })
+                            }
+                            _ => Err(io::Error::other("malformed SPAWNED")),
                         };
-                        if waiter.is_some() || sink.is_some() {
-                            acked.remove(&chan);
+                        let waiter = link.lock().spawns.remove(&chan);
+                        match waiter {
+                            Some(waiter) => {
+                                let _ = waiter.try_send(reply);
+                            }
+                            // The spawn gave up waiting: nobody owns this
+                            // terminal, so it ends (its dups close here).
+                            None => {
+                                drop(reply);
+                                let _ = link.close(chan, UNOWNED_CLOSE_GRACE_MS);
+                            }
                         }
-                        if let Some(waiter) = waiter {
-                            let pty_exhausted = code == crate::error_code::PTY_EXHAUSTED
-                                || (code == crate::error_code::SPAWN_FAILED
-                                    && legacy_pty_exhausted_message(&message));
-                            let _ = waiter.try_send(Err(io::Error::other(NotStarted {
-                                message,
-                                pty_exhausted,
-                            })));
+                    }
+                    Some(Kind::Error) => {
+                        let request = input.u16().unwrap_or_default();
+                        let rest = input.rest();
+                        let code = In(rest).u16().unwrap_or_default();
+                        let message =
+                            String::from_utf8_lossy(rest.get(2..).unwrap_or_default()).into_owned();
+                        let refused = Kind::from_u16(request);
+                        if chan == 0
+                            && refused == Some(Kind::Hello)
+                            && code == crate::holder::error_code::SUPERSEDED
+                        {
+                            ending = LinkEnd::Superseded;
+                        } else if chan == 0 && request == wire::STREAM_FAULT {
+                            ending = LinkEnd::Fault(code);
+                        } else if chan != 0
+                            && matches!(refused, Some(Kind::Spawn | Kind::Attach | Kind::Adopt))
+                        {
+                            // The holder will not start or stream this terminal:
+                            // the spawn waiting for it fails (a typed NotStarted:
+                            // nothing ran) and its sink stops being routed, an
+                            // adoption waiting for its answer fails, else the sink
+                            // hears the refusal (errors of other requests leave
+                            // the stream as it is). All leave under one lock: the
+                            // ATTACH right behind a refused SPAWN is refused too,
+                            // and finds nothing, and the spawn's own cleanup finds
+                            // nothing left to remove.
+                            let (waiter, adoption, sink) = {
+                                let mut state = link.lock();
+                                let waiter = if refused == Some(Kind::Spawn) {
+                                    state.spawns.remove(&chan)
+                                } else {
+                                    None
+                                };
+                                let adoption = if refused == Some(Kind::Adopt) {
+                                    state.adopts.remove(&chan)
+                                } else {
+                                    None
+                                };
+                                let sink = state.sinks.remove(&chan);
+                                if sink.is_some() {
+                                    link.sinks_epoch.fetch_add(1, Ordering::Release);
+                                }
+                                (waiter, adoption, sink)
+                            };
+                            if waiter.is_some() || sink.is_some() {
+                                acked.remove(&chan);
+                            }
+                            if let Some(waiter) = waiter {
+                                let pty_exhausted = code == crate::error_code::PTY_EXHAUSTED
+                                    || (code == crate::error_code::SPAWN_FAILED
+                                        && legacy_pty_exhausted_message(&message));
+                                let _ = waiter.try_send(Err(io::Error::other(NotStarted {
+                                    message,
+                                    pty_exhausted,
+                                })));
+                            } else {
+                                if let Some(adoption) = adoption {
+                                    let _ =
+                                        adoption.try_send(Err(io::Error::other(message.clone())));
+                                }
+                                if let Some(sink) = sink {
+                                    sink.refused(&message);
+                                }
+                            }
+                        }
+                    }
+                    Some(Kind::Adopted) => {
+                        let segment = std::mem::take(&mut frame.fds).into_iter().next();
+                        // The ring the holder writes: `oldest`, then `end`. Before
+                        // the answer goes to its waiter and before any DATA of
+                        // the channel (the holder queues ADOPTED ahead of them).
+                        let _oldest = input.u64();
+                        if let Ok(end) = input.u64()
+                            && let Some(sink) = link.lock().sinks.get(&chan).cloned()
+                        {
+                            sink.adopted(end);
+                        }
+                        if let Some(waiter) = link.lock().adopts.remove(&chan) {
+                            let _ = waiter.try_send(Ok(segment));
+                        }
+                    }
+                    Some(Kind::Data) => {
+                        let Ok(offset) = input.u64() else { continue };
+                        let epoch = link.sinks_epoch.load(Ordering::Acquire);
+                        let sink = match cached_sink.as_ref() {
+                            Some((ce, cc, sink)) if *ce == epoch && *cc == chan => Some(sink),
+                            _ => {
+                                let (fresh_epoch, found) = {
+                                    let state = link.lock();
+                                    (
+                                        link.sinks_epoch.load(Ordering::Relaxed),
+                                        state.sinks.get(&chan).cloned(),
+                                    )
+                                };
+                                cached_sink = found.map(|s| (fresh_epoch, chan, s));
+                                cached_sink.as_ref().map(|(_, _, s)| s)
+                            }
+                        };
+                        let Some(sink) = sink else {
+                            // Nobody parses this terminal (its surface is gone,
+                            // or its spawn gave up waiting): its output is
+                            // consumed here, so the holder never holds the
+                            // shell behind credit nobody would give, and the
+                            // terminal can end and be forgotten.
+                            if frame.flags & wire::FLAG_PROLOGUE == 0 {
+                                let _ = link.ack(chan, offset + input.rest().len() as u64);
+                            }
+                            continue;
+                        };
+                        if frame.flags & wire::FLAG_PROLOGUE != 0 {
+                            sink.prologue(offset, input.rest());
                         } else {
-                            if let Some(adoption) = adoption {
-                                let _ = adoption.try_send(Err(io::Error::other(message.clone())));
-                            }
-                            if let Some(sink) = sink {
-                                sink.refused(&message);
-                            }
-                        }
-                    }
-                }
-                Some(Kind::Adopted) => {
-                    let segment = std::mem::take(&mut frame.fds).into_iter().next();
-                    // The ring the holder writes: `oldest`, then `end`. Before
-                    // the answer goes to its waiter and before any DATA of
-                    // the channel (the holder queues ADOPTED ahead of them).
-                    let _oldest = input.u64();
-                    if let Ok(end) = input.u64()
-                        && let Some(sink) = link.lock().sinks.get(&chan).cloned()
-                    {
-                        sink.adopted(end);
-                    }
-                    if let Some(waiter) = link.lock().adopts.remove(&chan) {
-                        let _ = waiter.try_send(Ok(segment));
-                    }
-                }
-                Some(Kind::Data) => {
-                    let Ok(offset) = input.u64() else { continue };
-                    let sink = link.lock().sinks.get(&chan).cloned();
-                    let Some(sink) = sink else {
-                        // Nobody parses this terminal (its surface is gone,
-                        // or its spawn gave up waiting): its output is
-                        // consumed here, so the holder never holds the
-                        // shell behind credit nobody would give, and the
-                        // terminal can end and be forgotten.
-                        if frame.flags & wire::FLAG_PROLOGUE == 0 {
-                            let _ = link.ack(chan, offset + input.rest().len() as u64);
-                        }
-                        continue;
-                    };
-                    if frame.flags & wire::FLAG_PROLOGUE != 0 {
-                        sink.prologue(offset, input.rest());
-                    } else {
-                        let bytes = input.rest();
-                        sink.data(offset, bytes);
-                        let through = offset + bytes.len() as u64;
-                        if !sink.acks_itself() {
-                            let last = acked.entry(chan).or_insert(offset);
-                            if through >= *last + wire::ACK_EVERY {
-                                *last = through;
-                                let _ = link.ack(chan, through);
+                            let bytes = input.rest();
+                            sink.data(offset, bytes);
+                            let through = offset + bytes.len() as u64;
+                            if !sink.acks_itself() {
+                                let last = acked.entry(chan).or_insert(offset);
+                                if through >= *last + wire::ACK_EVERY {
+                                    *last = through;
+                                    let _ = link.ack(chan, through);
+                                }
                             }
                         }
                     }
-                }
-                Some(Kind::Gap) => {
-                    if let (Ok(requested), Ok(oldest)) = (input.u64(), input.u64())
-                        && let Some(sink) = link.lock().sinks.get(&chan).cloned()
-                    {
-                        sink.gap(requested, oldest);
+                    Some(Kind::Gap) => {
+                        if let (Ok(requested), Ok(oldest)) = (input.u64(), input.u64())
+                            && let Some(sink) = link.lock().sinks.get(&chan).cloned()
+                        {
+                            sink.gap(requested, oldest);
+                        }
                     }
-                }
-                Some(Kind::SuspendNotice) => {
-                    if let Ok(nonce) = suspend::decode_quiesced(&frame.payload)
-                        && let Some(waiter) = link.lock().quiesces.remove(&nonce)
-                    {
-                        let _ = waiter.try_send(());
+                    Some(Kind::SuspendNotice) => {
+                        if let Ok(nonce) = suspend::decode_quiesced(frame.payload)
+                            && let Some(waiter) = link.lock().quiesces.remove(&nonce)
+                        {
+                            let _ = waiter.try_send(());
+                        }
                     }
-                }
-                Some(Kind::Exit) => {
-                    if let (Ok(kind), Ok(code), Ok(end)) = (input.u8(), input.i32(), input.u64())
-                        && let Some(sink) = link.lock().sinks.remove(&chan)
-                    {
-                        acked.remove(&chan);
-                        sink.exit(ExitStatus::decode(kind, code), end);
+                    Some(Kind::Exit) => {
+                        if let (Ok(kind), Ok(code), Ok(end)) =
+                            (input.u8(), input.i32(), input.u64())
+                            && let Some(sink) = {
+                                let mut state = link.lock();
+                                let removed = state.sinks.remove(&chan);
+                                if removed.is_some() {
+                                    link.sinks_epoch.fetch_add(1, Ordering::Release);
+                                }
+                                removed
+                            }
+                        {
+                            acked.remove(&chan);
+                            sink.exit(ExitStatus::decode(kind, code), end);
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
+        } else {
+            return ending;
         }
         match reader.fill(stream.as_raw_fd()) {
             Ok(true) => {}

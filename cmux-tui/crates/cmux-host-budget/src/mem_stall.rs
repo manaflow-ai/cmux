@@ -85,19 +85,58 @@ pub enum Source {
     Vmstat,
 }
 
+fn parse_psi_line(line: &str) -> Option<Avgs> {
+    let mut avg10: Option<f64> = None;
+    let mut avg60: Option<f64> = None;
+    let mut avg300: Option<f64> = None;
+    for w in line.split_whitespace().skip(1) {
+        let Some(rest) = w.strip_prefix("avg") else { continue };
+        if avg10.is_none()
+            && let Some(val) = rest.strip_prefix("10=")
+            && let Ok(v) = val.parse::<f64>()
+            && v.is_finite()
+            && (0.0..=100.0).contains(&v)
+        {
+            avg10 = Some(v);
+        } else if avg60.is_none()
+            && let Some(val) = rest.strip_prefix("60=")
+            && let Ok(v) = val.parse::<f64>()
+            && v.is_finite()
+            && (0.0..=100.0).contains(&v)
+        {
+            avg60 = Some(v);
+        } else if avg300.is_none()
+            && let Some(val) = rest.strip_prefix("300=")
+            && let Ok(v) = val.parse::<f64>()
+            && v.is_finite()
+            && (0.0..=100.0).contains(&v)
+        {
+            avg300 = Some(v);
+        }
+        if avg10.is_some() && avg60.is_some() && avg300.is_some() {
+            break;
+        }
+    }
+    Some(Avgs { avg10: avg10?, avg60: avg60?, avg300: avg300? })
+}
+
 /// `/proc/pressure/memory` as a [`MemStall`] (`Source::Psi`): its `some` and `full` lines' avg10,
 /// avg60 and avg300, already percent. None when either line is missing or malformed.
 pub fn parse_psi(text: &str, covered_secs: u64) -> Option<MemStall> {
-    let line = |kind: &str| -> Option<Avgs> {
-        let l = text.lines().find(|l| l.split_whitespace().next() == Some(kind))?;
-        let get = |key: &str| -> Option<f64> {
-            l.split_whitespace()
-                .find_map(|w| w.strip_prefix(key)?.strip_prefix('=')?.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
-        };
-        Some(Avgs { avg10: get("avg10")?, avg60: get("avg60")?, avg300: get("avg300")? })
-    };
-    Some(MemStall { source: Source::Psi, some: line("some")?, full: line("full")?, covered_secs })
+    let mut some: Option<Avgs> = None;
+    let mut full: Option<Avgs> = None;
+    for l in text.lines() {
+        let first = l.split_whitespace().next();
+        if some.is_none() && first == Some("some") {
+            some = Some(parse_psi_line(l)?);
+        } else if full.is_none() && first == Some("full") {
+            full = Some(parse_psi_line(l)?);
+        }
+        if some.is_some() && full.is_some() {
+            break;
+        }
+    }
+    Some(MemStall { source: Source::Psi, some: some?, full: full?, covered_secs })
 }
 
 /// The pure estimator: feed it `(when, counters)` readings; read [`StallAverages::get`].
@@ -167,11 +206,17 @@ pub fn start_global() {
         });
         if first {
             let started = std::thread::Builder::new().name("cmux-mem-stall".into()).spawn(|| {
+                use std::io::Read as _;
                 let t0 = Instant::now();
+                let mut psi_buf = [0u8; 512];
+                let mut vmstat_buf: Vec<u8> = Vec::new();
                 loop {
-                    let psi = std::fs::read_to_string("/proc/pressure/memory")
+                    let psi = std::fs::File::open("/proc/pressure/memory")
                         .ok()
-                        .and_then(|s| parse_psi(&s, t0.elapsed().as_secs()));
+                        .and_then(|mut f| f.read(&mut psi_buf).ok())
+                        .and_then(|n| psi_buf.get(..n))
+                        .and_then(|b| std::str::from_utf8(b).ok())
+                        .and_then(|s| parse_psi(s, t0.elapsed().as_secs()));
                     if let Some(psi) = psi {
                         if let Some(g) = GLOBAL.get() {
                             g.lock().unwrap_or_else(PoisonError::into_inner).push_psi(psi);
@@ -179,16 +224,22 @@ pub fn start_global() {
                         std::thread::sleep(INTERVAL);
                         continue;
                     }
-                    let read = std::fs::read_to_string("/proc/vmstat").ok();
-                    if let Some(r) = read.as_deref().and_then(crate::parse_vmstat_reclaim) {
-                        if let Some(g) = GLOBAL.get() {
-                            g.lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .push(Instant::now(), r);
+                    let ok = std::fs::File::open("/proc/vmstat").ok().and_then(|mut f| {
+                        vmstat_buf.clear();
+                        if vmstat_buf.capacity() < 24 * 1024 {
+                            vmstat_buf.reserve(24 * 1024 - vmstat_buf.capacity());
                         }
-                    } else if read.is_none() {
+                        f.read_to_end(&mut vmstat_buf).ok()
+                    });
+                    if ok.is_none() {
                         // No `/proc/vmstat`: nothing will ever be read here.
                         return;
+                    }
+                    if let Ok(text) = std::str::from_utf8(&vmstat_buf)
+                        && let Some(r) = crate::parse_vmstat_reclaim(text)
+                        && let Some(g) = GLOBAL.get()
+                    {
+                        g.lock().unwrap_or_else(PoisonError::into_inner).push(Instant::now(), r);
                     }
                     std::thread::sleep(INTERVAL);
                 }

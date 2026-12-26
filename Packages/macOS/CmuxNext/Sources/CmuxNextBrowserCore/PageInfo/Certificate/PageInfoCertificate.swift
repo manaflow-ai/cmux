@@ -11,9 +11,20 @@ public nonisolated struct CertificateName: Hashable, Sendable {
 
     public init(attributes: [CertificateAttribute]) {
         self.attributes = attributes
-        commonName = attributes.last { $0.oid == "2.5.4.3" }?.value
-        organization = attributes.last { $0.oid == "2.5.4.10" }?.value
-        organizationalUnit = attributes.last { $0.oid == "2.5.4.11" }?.value
+        var cn: String?
+        var org: String?
+        var ou: String?
+        for attr in attributes {
+            switch attr.oid {
+            case "2.5.4.3": cn = attr.value
+            case "2.5.4.10": org = attr.value
+            case "2.5.4.11": ou = attr.value
+            default: break
+            }
+        }
+        commonName = cn
+        organization = org
+        organizationalUnit = ou
     }
 
     /// RFC 4514-style one-line form, most significant first ("CN = x, O = y").
@@ -56,6 +67,9 @@ public nonisolated struct PageInfoCertificate: Hashable, Sendable {
     /// DER of SubjectPublicKeyInfo.
     public var subjectPublicKeyInfo: Data
 
+    private static let lowerHexTable: [UInt8] = Array("0123456789abcdef".utf8)
+    private static let upperHexTable: [UInt8] = Array("0123456789ABCDEF".utf8)
+
     public init(der: Data) throws {
         self.der = der
         var outer = DERReader(der)
@@ -72,7 +86,7 @@ public nonisolated struct PageInfoCertificate: Hashable, Sendable {
             tbs.removeFirst()
         }
         guard tbs.count >= 6 else { throw DERError.unexpected("tbsCertificate") }
-        serialNumber = tbs[0].content.map { String(format: "%02X", $0) }.joined(separator: ":")
+        serialNumber = Self.colonSeparatedUpperHex(tbs[0].content)
         signatureAlgorithm = Self.algorithmName(try parts[1].children().first?.objectIdentifier)
         issuer = try Self.name(tbs[2])
         let validity = try tbs[3].children()
@@ -97,8 +111,40 @@ public nonisolated struct PageInfoCertificate: Hashable, Sendable {
         return "-----BEGIN CERTIFICATE-----\n\(body)\n-----END CERTIFICATE-----\n"
     }
 
-    private static func hex(_ digest: some Sequence<UInt8>) -> String {
-        digest.map { String(format: "%02x", $0) }.joined()
+    package static func hex(_ digest: some ContiguousBytes) -> String {
+        digest.withUnsafeBytes { raw in
+            let count = raw.count
+            guard count > 0 else { return "" }
+            return String(unsafeUninitializedCapacity: count * 2) { buf in
+                for i in 0..<count {
+                    let byte = raw[i]
+                    buf[i * 2] = lowerHexTable[Int(byte >> 4)]
+                    buf[i * 2 + 1] = lowerHexTable[Int(byte & 0x0F)]
+                }
+                return count * 2
+            }
+        }
+    }
+
+    package static func colonSeparatedUpperHex(_ data: Data) -> String {
+        let count = data.count
+        guard count > 0 else { return "" }
+        return data.withUnsafeBytes { raw in
+            String(unsafeUninitializedCapacity: count * 3 - 1) { buf in
+                var idx = 0
+                for i in 0..<count {
+                    if i > 0 {
+                        buf[idx] = 0x3A // :
+                        idx += 1
+                    }
+                    let byte = raw[i]
+                    buf[idx] = upperHexTable[Int(byte >> 4)]
+                    buf[idx + 1] = upperHexTable[Int(byte & 0x0F)]
+                    idx += 2
+                }
+                return idx
+            }
+        }
     }
 
     private static func name(_ element: DERElement) throws -> CertificateName {

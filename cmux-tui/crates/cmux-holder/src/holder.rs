@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::ring::Ring;
-use crate::wire::{self, Frame, In, Kind, Out};
+use crate::wire::{self, FrameRef, In, Kind, Out};
 use crate::{ExitStatus, Listed, SpawnRequest, pty};
 
 /// Output kept per terminal for a daemon that reconnects.
@@ -98,69 +98,7 @@ struct Starting {
     link: u64,
 }
 
-/// Queued frame with fds shared with its terminal, open until it starts.
-struct OutFrame {
-    chan: u32,
-    bytes: Vec<u8>,
-    fds: Vec<Arc<OwnedFd>>,
-    /// Bytes of it the socket already took.
-    written: usize,
-}
-
-/// The authenticated daemon link.
-struct Link {
-    /// This link among every link the holder had (counting from 1).
-    id: u64,
-    stream: UnixStream,
-    reader: wire::Reader,
-    /// The daemon acknowledges what it parsed (wire version 2).
-    credit: bool,
-    /// Ring segments ([`wire::FLAG_RING`]).
-    rings: bool,
-    /// The wire version the link settled on.
-    version: u16,
-    /// The frame the socket took part of: it finishes first.
-    current: Option<OutFrame>,
-    /// Small frames, written before `bulk`.
-    urgent: VecDeque<OutFrame>,
-    bulk: VecDeque<OutFrame>,
-    /// Per-channel bulk count; small frames queue behind their own.
-    bulk_per_chan: HashMap<u32, usize>,
-    /// Bytes queued and not yet written.
-    out_bytes: usize,
-}
-
-impl Link {
-    fn push(&mut self, chan: u32, bytes: Vec<u8>, fds: Vec<Arc<OwnedFd>>) {
-        self.out_bytes += bytes.len();
-        let urgent = bytes.len() <= URGENT_FRAME_BYTES && !self.bulk_per_chan.contains_key(&chan);
-        let frame = OutFrame { chan, bytes, fds, written: 0 };
-        if urgent {
-            self.urgent.push_back(frame);
-        } else {
-            *self.bulk_per_chan.entry(chan).or_default() += 1;
-            self.bulk.push_back(frame);
-        }
-    }
-
-    fn next(&mut self) -> Option<OutFrame> {
-        if let Some(frame) = self.urgent.pop_front() {
-            return Some(frame);
-        }
-        let frame = self.bulk.pop_front()?;
-        if let Some(count) = self.bulk_per_chan.get_mut(&frame.chan) {
-            *count -= 1;
-            if *count == 0 {
-                self.bulk_per_chan.remove(&frame.chan);
-            }
-        }
-        Some(frame)
-    }
-
-    fn has_output(&self) -> bool {
-        self.current.is_some() || !self.urgent.is_empty() || !self.bulk.is_empty()
-    }
-}
+use link_io::Link;
 
 /// A link ended while its daemon can hear why: superseded (ERROR SUPERSEDED, so two daemons
 /// don't trade the holder), or unreadable (ERROR on [`wire::STREAM_FAULT`]: no descriptors or
@@ -317,9 +255,11 @@ pub struct Holder {
     /// [`UNADOPTABLE_GRACE`], or shorter for a test.
     unadoptable_grace: Duration,
     sigchld: OwnedFd,
-    /// The holder reached its login session's services when it started
-    /// ([`session_services_reachable`]).
     session_services: bool,
+    poll_fds: Vec<libc::pollfd>,
+    poll_starts: Vec<u32>,
+    poll_chans: Vec<u32>,
+    pump_ready: Vec<u32>,
 }
 
 /// Unadoptable orphan's grace (token file gone/foreign). CI deletes
@@ -516,6 +456,10 @@ impl Holder {
             unadoptable_grace: UNADOPTABLE_GRACE,
             sigchld,
             session_services: session_services_reachable(),
+            poll_fds: Vec::new(),
+            poll_starts: Vec::new(),
+            poll_chans: Vec::new(),
+            pump_ready: Vec::new(),
         })
     }
 
@@ -572,10 +516,10 @@ impl Holder {
     /// One `poll` and the work it reports.
     fn turn(&mut self) -> io::Result<()> {
         let listening = if self.accept_stalled { 0 } else { libc::POLLIN };
-        let mut fds = vec![
-            pollfd(self.listener.as_raw_fd(), listening),
-            pollfd(self.sigchld.as_raw_fd(), libc::POLLIN),
-        ];
+        let mut fds = std::mem::take(&mut self.poll_fds);
+        fds.clear();
+        fds.push(pollfd(self.listener.as_raw_fd(), listening));
+        fds.push(pollfd(self.sigchld.as_raw_fd(), libc::POLLIN));
         let link_at = self.link.as_ref().map(|link| {
             let mut events = libc::POLLIN;
             if link.has_output() || self.unsent_output(link.credit) {
@@ -595,7 +539,8 @@ impl Holder {
         }
         let pending_count = self.pending.len();
         let first_start = fds.len();
-        let mut starts = Vec::new();
+        let mut starts = std::mem::take(&mut self.poll_starts);
+        starts.clear();
         for (chan, terminal) in &self.terminals {
             if let Some(starting) = &terminal.starting {
                 fds.push(pollfd(starting.start.fd(), libc::POLLIN));
@@ -603,9 +548,8 @@ impl Holder {
             }
         }
         let first_terminal = fds.len();
-        // EOF terminals stay out (POLLHUP forever); so do full ones with no
-        // input to write.
-        let mut chans = Vec::new();
+        let mut chans = std::mem::take(&mut self.poll_chans);
+        chans.clear();
         for (chan, terminal) in &self.terminals {
             if terminal.eof {
                 continue;
@@ -630,13 +574,15 @@ impl Holder {
         let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
         if ready < 0 {
             let error = io::Error::last_os_error();
+            self.poll_fds = fds;
+            self.poll_starts = starts;
+            self.poll_chans = chans;
             return if error.kind() == io::ErrorKind::Interrupted { Ok(()) } else { Err(error) };
         }
         let revents = |index: usize| fds.get(index).map_or(0, |fd| fd.revents);
         if revents(1) != 0 {
             self.reap();
         }
-        // Backward: swap_remove moves only handled ones.
         for index in (0..retiring_count).rev() {
             if revents(first_retiring + index) != 0
                 && self.retiring.get_mut(index).is_some_and(Retiring::write)
@@ -644,7 +590,6 @@ impl Holder {
                 self.retiring.swap_remove(index);
             }
         }
-        // A reaped child's pipe still holds its report.
         for (index, chan) in starts.iter().enumerate() {
             let reaped = self.terminals.get(chan).is_some_and(|terminal| terminal.status.is_some());
             if revents(first_start + index) != 0 || reaped {
@@ -669,7 +614,6 @@ impl Holder {
         {
             self.break_link(why);
         }
-        // Backward: swap_remove moves only handled ones.
         for index in (0..pending_count).rev() {
             if revents(first_pending + index) != 0 {
                 self.read_pending(index);
@@ -677,7 +621,11 @@ impl Holder {
         }
         let now = Instant::now();
         self.pending.retain(|pending| pending.deadline > now);
-        if revents(0) & libc::POLLIN != 0 {
+        let listen_ready = revents(0) & libc::POLLIN != 0;
+        self.poll_fds = fds;
+        self.poll_starts = starts;
+        self.poll_chans = chans;
+        if listen_ready {
             self.accept();
         }
         self.kill_overdue();
@@ -999,56 +947,68 @@ impl Holder {
 
     /// Error: why the link ends.
     fn drain_link_frames(&mut self) -> Result<(), LinkBreak> {
+        let Some(mut reader) = self.link.as_mut().map(|link| std::mem::take(&mut link.reader))
+        else {
+            return Ok(());
+        };
+        let mut status = Ok(());
         loop {
-            let Some(link) = self.link.as_mut() else { return Ok(()) };
-            let frame = match link.reader.next_frame() {
+            let frame = match reader.next_frame_ref() {
                 Ok(Some(frame)) => frame,
-                Ok(None) => return Ok(()),
-                Err(error) => return Err(LinkBreak::of(&error)),
+                Ok(None) => break,
+                Err(error) => {
+                    status = Err(LinkBreak::of(&error));
+                    break;
+                }
             };
-            self.handle(frame)?;
+            if let Err(why) = self.handle(frame) {
+                status = Err(why);
+                break;
+            }
         }
+        if let Some(link) = self.link.as_mut() {
+            link.reader = reader;
+        }
+        status
     }
 
     /// An error ends the link.
-    fn handle(&mut self, frame: Frame) -> Result<(), LinkBreak> {
+    fn handle(&mut self, frame: FrameRef<'_>) -> Result<(), LinkBreak> {
         let (raw_kind, chan) = (frame.kind, frame.chan);
         let result = match Kind::from_u16(raw_kind) {
-            // The link authenticated once, as a pending connection.
             Some(Kind::Hello) => {
                 let message = "a HELLO on an authenticated link".to_string();
                 return Err(LinkBreak::Fault(wire::Fault::Malformed, message));
             }
-            Some(Kind::Spawn) => self.spawn(frame.chan, &frame.payload),
+            Some(Kind::Spawn) => self.spawn(frame.chan, frame.payload),
             Some(Kind::Adopt) => self.adopt(frame),
-            Some(Kind::Attach) => self.attach(frame.chan, frame.flags, &frame.payload),
+            Some(Kind::Attach) => self.attach(frame.chan, frame.flags, frame.payload),
             Some(Kind::Write) => self.terminal(frame.chan).map(|terminal| {
-                terminal.input.extend(&frame.payload);
+                terminal.input.extend(frame.payload);
             }),
-            Some(Kind::Resize) => self.resize(frame.chan, &frame.payload),
-            Some(Kind::Signal) => self.signal(frame.chan, &frame.payload),
-            Some(Kind::Close) => self.close(frame.chan, &frame.payload),
-            Some(Kind::Snapshot) => self.snapshot(frame.chan, &frame.payload),
+            Some(Kind::Resize) => self.resize(frame.chan, frame.payload),
+            Some(Kind::Signal) => self.signal(frame.chan, frame.payload),
+            Some(Kind::Close) => self.close(frame.chan, frame.payload),
+            Some(Kind::Snapshot) => self.snapshot(frame.chan, frame.payload),
             Some(Kind::Detach) => self.terminal(frame.chan).map(|terminal| {
                 terminal.sent = None;
                 terminal.held = None;
                 terminal.exit_sent = false;
             }),
             Some(Kind::Ack) => {
-                // An ACK for a terminal already forgotten is no error.
                 if let (Ok(offset), Some(terminal)) =
-                    (In(&frame.payload).u64(), self.terminals.get_mut(&frame.chan))
+                    (In(frame.payload).u64(), self.terminals.get_mut(&frame.chan))
                 {
                     terminal.acked = terminal.acked.max(offset);
                 }
                 Ok(())
             }
             Some(Kind::Ping) => {
-                self.queue(Kind::Pong, 0, &frame.payload, Vec::new());
+                self.queue(Kind::Pong, 0, frame.payload, Vec::new());
                 Ok(())
             }
-            Some(Kind::SuspendNotice) => self.suspend_notice(&frame.payload),
-            Some(Kind::Resumed) => self.resumed(&frame.payload),
+            Some(Kind::SuspendNotice) => self.suspend_notice(frame.payload),
+            Some(Kind::Resumed) => self.resumed(frame.payload),
             _ => Err((error_code::UNKNOWN_KIND, "unknown kind".to_string())),
         };
         if let Err((code, message)) = result {
@@ -1176,11 +1136,11 @@ impl Holder {
         }
     }
 
-    fn adopt(&mut self, mut frame: Frame) -> Result<(), (u16, String)> {
+    fn adopt(&mut self, mut frame: FrameRef<'_>) -> Result<(), (u16, String)> {
         if frame.chan == 0 || self.terminals.contains_key(&frame.chan) {
             return Err((error_code::CHAN_IN_USE, format!("channel {} is in use", frame.chan)));
         }
-        let mut input = In(&frame.payload);
+        let mut input = In(frame.payload);
         let parsed = (input.i32(), input.u64(), input.array::<16>());
         let (Ok(pid), Ok(base), Ok(id)) = parsed else {
             return Err((error_code::BAD_PAYLOAD, "short adopt".to_string()));
@@ -1434,10 +1394,23 @@ impl Holder {
     fn write_terminal(&mut self, chan: u32) {
         let Some(terminal) = self.terminals.get_mut(&chan) else { return };
         while !terminal.input.is_empty() {
-            let (head, _) = terminal.input.as_slices();
-            // SAFETY: writes from a live slice.
-            let n = unsafe {
-                libc::write(terminal.master.as_raw_fd(), head.as_ptr().cast(), head.len())
+            let (head, tail) = terminal.input.as_slices();
+            let fd = terminal.master.as_raw_fd();
+            // SAFETY: writes from live slices of `terminal.input`.
+            let n = if tail.is_empty() {
+                unsafe { libc::write(fd, head.as_ptr().cast(), head.len()) }
+            } else {
+                let iovs = [
+                    libc::iovec {
+                        iov_base: head.as_ptr() as *mut libc::c_void,
+                        iov_len: head.len(),
+                    },
+                    libc::iovec {
+                        iov_base: tail.as_ptr() as *mut libc::c_void,
+                        iov_len: tail.len(),
+                    },
+                ];
+                unsafe { libc::writev(fd, iovs.as_ptr(), 2) }
             };
             if n > 0 {
                 terminal.input.drain(..n as usize);
@@ -1506,13 +1479,18 @@ impl Holder {
     fn pump(&mut self) {
         let Some(link) = self.link.as_mut() else { return };
         let credit = link.credit;
-        let ready: Vec<u32> = self
-            .terminals
-            .iter()
-            .filter(|(_, terminal)| terminal.sendable(credit))
-            .map(|(chan, _)| *chan)
-            .collect();
+        let mut ready = std::mem::take(&mut self.pump_ready);
+        ready.clear();
+        for (chan, terminal) in &self.terminals {
+            if terminal.sendable(credit) {
+                ready.push(*chan);
+            }
+        }
+        let mut lost = false;
         if !ready.is_empty() {
+            // Single ready terminal: send directly from the ring with zero copy.
+            // Multiple ready terminals: queue so `Link::flush` coalesces them into one `sendmsg`.
+            let direct = ready.len() == 1;
             let mut budget = LINK_QUEUE_BYTES.saturating_sub(link.out_bytes);
             let share = (budget / ready.len()).max(MIN_SHARE);
             let first = ready.iter().position(|chan| *chan >= self.pump_cursor).unwrap_or(0);
@@ -1520,14 +1498,24 @@ impl Holder {
             if let Some(chan) = after.first() {
                 self.pump_cursor = chan.wrapping_add(1);
             }
-            for chan in after.iter().chain(before) {
+            'pump: for chan in after.iter().chain(before) {
                 let Some(terminal) = self.terminals.get_mut(chan) else { continue };
                 let Some(mut sent) = terminal.sent else { continue };
-                // Ring-dropped unsent bytes become a GAP.
                 let oldest = terminal.ring.oldest();
                 if sent < oldest {
-                    let gap = Out::default().u64(sent).u64(oldest).0;
-                    link.push(*chan, wire::encode(Kind::Gap, *chan, &gap), Vec::new());
+                    let parts = [&sent.to_le_bytes()[..], &oldest.to_le_bytes()[..]];
+                    if direct {
+                        if !link.send_or_queue_parts(*chan, Kind::Gap, &parts) {
+                            lost = true;
+                            break;
+                        }
+                    } else {
+                        link.push(
+                            *chan,
+                            wire::encode_parts(Kind::Gap, 0, *chan, &parts),
+                            Vec::new(),
+                        );
+                    }
                     sent = oldest;
                 }
                 let limit = terminal.send_limit(credit).min(terminal.ring.end());
@@ -1540,9 +1528,19 @@ impl Holder {
                         break;
                     }
                     let offset = from.to_le_bytes();
-                    let frame =
-                        wire::encode_parts(Kind::Data, 0, *chan, &[&offset[..], head, tail]);
-                    link.push(*chan, frame, Vec::new());
+                    let parts = [&offset[..], head, tail];
+                    if direct {
+                        if !link.send_or_queue_parts(*chan, Kind::Data, &parts) {
+                            lost = true;
+                            break 'pump;
+                        }
+                    } else {
+                        link.push(
+                            *chan,
+                            wire::encode_parts(Kind::Data, 0, *chan, &parts),
+                            Vec::new(),
+                        );
+                    }
                     allowed -= len;
                     budget = budget.saturating_sub(len);
                     sent = from + len as u64;
@@ -1550,13 +1548,26 @@ impl Holder {
                 terminal.sent = Some(sent);
                 if sent >= terminal.ring.end() && !terminal.exit_sent && terminal.ended() {
                     let (kind, code) = terminal.status.unwrap_or(ExitStatus::Unobserved).encode();
-                    let payload = Out::default().u8(kind).i32(code).u64(terminal.ring.end()).0;
-                    link.push(*chan, wire::encode(Kind::Exit, *chan, &payload), Vec::new());
+                    let end_b = terminal.ring.end().to_le_bytes();
+                    let parts = [&[kind][..], &code.to_le_bytes()[..], &end_b[..]];
+                    if direct {
+                        if !link.send_or_queue_parts(*chan, Kind::Exit, &parts) {
+                            lost = true;
+                            break;
+                        }
+                    } else {
+                        link.push(
+                            *chan,
+                            wire::encode_parts(Kind::Exit, 0, *chan, &parts),
+                            Vec::new(),
+                        );
+                    }
                     terminal.exit_sent = true;
                 }
             }
         }
-        if !self.flush_link() {
+        self.pump_ready = ready;
+        if lost || !self.flush_link() {
             self.drop_link(LinkDrop::Lost);
         }
     }
@@ -1581,35 +1592,7 @@ impl Holder {
 
     /// Write until would-block: partial frame, small, bulk. False: lost.
     fn flush_link(&mut self) -> bool {
-        let Some(link) = self.link.as_mut() else { return true };
-        loop {
-            if link.current.is_none() {
-                link.current = link.next();
-            }
-            let Some(frame) = link.current.as_mut() else { return true };
-            // The descriptors go with the frame's first byte.
-            let fds: Vec<RawFd> = if frame.written == 0 {
-                frame.fds.iter().map(|fd| fd.as_raw_fd()).collect()
-            } else {
-                Vec::new()
-            };
-            let rest = frame.bytes.get(frame.written..).unwrap_or_default();
-            match wire::send_with_fds(link.stream.as_raw_fd(), rest, &fds) {
-                Ok(n) => {
-                    if n > 0 {
-                        frame.fds.clear();
-                    }
-                    frame.written += n;
-                    link.out_bytes -= n;
-                    if frame.written < frame.bytes.len() {
-                        return true;
-                    }
-                    link.current = None;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return true,
-                Err(_) => return false,
-            }
-        }
+        self.link.as_mut().is_none_or(Link::flush)
     }
 }
 
@@ -1784,6 +1767,9 @@ fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
     } == 0;
     ok.then_some(cred.uid)
 }
+
+#[path = "holder_link.rs"]
+mod link_io;
 
 #[path = "holder_suspend.rs"]
 mod suspend_frames;

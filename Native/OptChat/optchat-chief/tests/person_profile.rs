@@ -5,7 +5,6 @@
 //! profile heads the user's part of every turn's system prompt (the cached
 //! prefix: read once per host start). Checked at the binary's boundary: the
 //! session directory's AGENTS.md, the system text a turn session reads.
-#![cfg(unix)]
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};

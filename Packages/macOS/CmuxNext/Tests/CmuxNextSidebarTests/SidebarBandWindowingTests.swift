@@ -32,7 +32,7 @@ struct SidebarBandWindowingTests {
         _ = meter.take()
         _ = SidebarRegionView.layout(of: content, width: 260, meter: meter)
         let again = meter.take().rowsLaidOut
-        content.infos[ids[count / 2]]?.title = "Renamed chip"
+        content.infos[ids[count / 2]]?.title = "Renamed chip of \(count)" // its own text: widths are kept by text, across both cases
         _ = SidebarRegionView.layout(of: content, width: 260, meter: meter)
         let changed = meter.take().rowsLaidOut
         print("label-measures n=\(count) again=\(again) oneChanged=\(changed)")

@@ -35,7 +35,194 @@
 //! `testdata/pressure-digest-v1.json` pins both to the same digests.
 
 use crate::shadow::ShadowInputs;
-use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+/// Streaming byte/UTF-8 sink shared by canonical digest writers (zero intermediate DOM/String).
+pub(crate) trait CanonicalSink {
+    fn push_str(&mut self, s: &str);
+    fn push_byte(&mut self, b: u8);
+}
+
+impl CanonicalSink for String {
+    #[inline]
+    fn push_str(&mut self, s: &str) {
+        String::push_str(self, s);
+    }
+
+    #[inline]
+    fn push_byte(&mut self, b: u8) {
+        self.push(char::from(b));
+    }
+}
+
+/// Streaming 64-bit FNV-1a hasher implementing [`CanonicalSink`].
+pub(crate) struct Fnv1a(u64);
+
+impl Fnv1a {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    #[inline]
+    pub(crate) fn finish_digest(self) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = String::with_capacity(24);
+        out.push_str("fnv1a64:");
+        let mut shift = 60u32;
+        loop {
+            let nibble = ((self.0 >> shift) & 0xf) as usize;
+            if let Some(&b) = HEX.get(nibble) {
+                out.push(char::from(b));
+            }
+            if shift == 0 {
+                break;
+            }
+            shift -= 4;
+        }
+        out
+    }
+}
+
+impl CanonicalSink for Fnv1a {
+    #[inline]
+    fn push_str(&mut self, s: &str) {
+        let mut h = self.0;
+        for &b in s.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn push_byte(&mut self, b: u8) {
+        self.0 ^= u64::from(b);
+        self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+struct StackFmt {
+    buf: [u8; 64],
+    len: usize,
+}
+
+impl StackFmt {
+    fn new() -> Self {
+        Self { buf: [0u8; 64], len: 0 }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        std::str::from_utf8(self.buf.get(..self.len)?).ok()
+    }
+}
+
+impl std::fmt::Write for StackFmt {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        let end = self.len.checked_add(bytes.len()).ok_or(std::fmt::Error)?;
+        let dst = self.buf.get_mut(self.len..end).ok_or(std::fmt::Error)?;
+        dst.copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// Writes a `u64` in base-10 ASCII with zero heap allocations.
+#[inline]
+pub(crate) fn write_u64(mut n: u64, out: &mut impl CanonicalSink) {
+    if n == 0 {
+        out.push_byte(b'0');
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    while n > 0 && i > 0 {
+        i -= 1;
+        if let Some(slot) = buf.get_mut(i) {
+            *slot = b'0' + (n % 10) as u8;
+        }
+        n /= 10;
+    }
+    if let Some(digits) = buf.get(i..)
+        && let Ok(s) = std::str::from_utf8(digits)
+    {
+        out.push_str(s);
+    }
+}
+
+/// Writes `{v:.prec$}` with trailing zeros and decimal point dropped (`-0` -> `0`),
+/// stack-buffered for all ordinary magnitudes.
+#[inline]
+pub(crate) fn write_fixed_decimals(v: f64, prec: usize, out: &mut impl CanonicalSink) {
+    let mut stack = StackFmt::new();
+    if write!(&mut stack, "{v:.prec$}").is_ok()
+        && let Some(raw) = stack.as_str()
+    {
+        let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
+        out.push_str(if trimmed == "-0" { "0" } else { trimmed });
+        return;
+    }
+    let owned = format!("{v:.prec$}");
+    let trimmed = owned.trim_end_matches('0').trim_end_matches('.');
+    out.push_str(if trimmed == "-0" { "0" } else { trimmed });
+}
+
+/// Writes `s` as a JSON string identical to `serde_json::to_string`, with a fast zero-escape path.
+#[inline]
+pub(crate) fn write_json_str(s: &str, out: &mut impl CanonicalSink) {
+    out.push_byte(b'"');
+    if !s.as_bytes().iter().any(|&b| b < 0x20 || b == b'"' || b == b'\\') {
+        out.push_str(s);
+        out.push_byte(b'"');
+        return;
+    }
+    write_json_escaped_chars(s.chars(), out);
+    out.push_byte(b'"');
+}
+
+fn write_json_escaped_chars(chars: impl Iterator<Item = char>, out: &mut impl CanonicalSink) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut utf8 = [0u8; 4];
+    for ch in chars {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let b = c as usize;
+                out.push_str("\\u00");
+                if let Some(&hi) = HEX.get((b >> 4) & 0xf) {
+                    out.push_byte(hi);
+                }
+                if let Some(&lo) = HEX.get(b & 0xf) {
+                    out.push_byte(lo);
+                }
+            }
+            c => out.push_str(c.encode_utf8(&mut utf8)),
+        }
+    }
+}
+
+fn write_json_host_short(host: &str, out: &mut impl CanonicalSink) {
+    let short = host.trim().split('.').next().unwrap_or_default();
+    out.push_byte(b'"');
+    if !short
+        .as_bytes()
+        .iter()
+        .any(|&b| b < 0x20 || b == b'"' || b == b'\\' || b.is_ascii_uppercase())
+    {
+        out.push_str(short);
+        out.push_byte(b'"');
+        return;
+    }
+    write_json_escaped_chars(short.chars().map(|c| c.to_ascii_lowercase()), out);
+    out.push_byte(b'"');
+}
 
 /// A host name as both logs carry it: trimmed, up to its first dot, ASCII
 /// letters lowercased, so a full DNS name and the short name read the same.
@@ -44,52 +231,67 @@ pub fn host_short(host: &str) -> String {
     host.split('.').next().unwrap_or_default().to_ascii_lowercase()
 }
 
-/// The canonical text [`pressure_digest`] hashes (module docs).
-pub fn canonical_pressure(inputs: &ShadowInputs) -> String {
-    let mut members: BTreeMap<&str, String> = BTreeMap::new();
-    let string = |s: &str| serde_json::to_string(s).unwrap_or_default();
-    members.insert("host", string(&host_short(&inputs.host)));
-    if let Some(cores) = inputs.cores.filter(|c| *c > 0) {
-        members.insert("cores", cores.to_string());
-    }
-    for (key, value) in [
-        ("load1", inputs.load1),
-        ("psi_cpu_some_avg10", inputs.psi_cpu_some_avg10),
-        ("available_fraction", inputs.available_fraction),
-        ("swap_growth_mb_per_min", inputs.swap_growth_mb_per_min),
-    ] {
-        if let Some(v) = value.filter(|v| v.is_finite()) {
-            members.insert(key, three_decimals(v));
+fn write_canonical_pressure<S: CanonicalSink>(inputs: &ShadowInputs, out: &mut S) {
+    out.push_byte(b'{');
+    let mut first = true;
+    let mut sep = |out: &mut S, key: &str| {
+        if !first {
+            out.push_byte(b',');
         }
+        first = false;
+        out.push_str(key);
+    };
+    // Exact alphabetical key order:
+    // available_fraction, cores, host, load1, mem_pressure,
+    // psi_cpu_some_avg10, swap_growth_mb_per_min, swap_used_fraction
+    if let Some(v) = inputs.available_fraction.filter(|v| v.is_finite()) {
+        sep(out, "\"available_fraction\":");
+        write_fixed_decimals(v, 3, out);
+    }
+    if let Some(cores) = inputs.cores.filter(|c| *c > 0) {
+        sep(out, "\"cores\":");
+        write_u64(u64::from(cores), out);
+    }
+    sep(out, "\"host\":");
+    write_json_host_short(&inputs.host, out);
+    if let Some(v) = inputs.load1.filter(|v| v.is_finite()) {
+        sep(out, "\"load1\":");
+        write_fixed_decimals(v, 3, out);
     }
     if let Some(p) = inputs.mem_pressure.as_deref().filter(|p| *p != "unknown") {
-        members.insert("mem_pressure", string(p));
+        sep(out, "\"mem_pressure\":");
+        write_json_str(p, out);
+    }
+    if let Some(v) = inputs.psi_cpu_some_avg10.filter(|v| v.is_finite()) {
+        sep(out, "\"psi_cpu_some_avg10\":");
+        write_fixed_decimals(v, 3, out);
+    }
+    if let Some(v) = inputs.swap_growth_mb_per_min.filter(|v| v.is_finite()) {
+        sep(out, "\"swap_growth_mb_per_min\":");
+        write_fixed_decimals(v, 3, out);
     }
     if let (Some(used), Some(total)) = (inputs.swap_used_bytes, inputs.swap_total_bytes)
         && total > 0
     {
+        sep(out, "\"swap_used_fraction\":");
         let fraction = (used as f64 / total as f64).clamp(0.0, 1.0);
-        members.insert("swap_used_fraction", three_decimals(fraction));
+        write_fixed_decimals(fraction, 3, out);
     }
-    let body: Vec<String> = members.iter().map(|(k, v)| format!("{}:{v}", string(k))).collect();
-    format!("{{{}}}", body.join(","))
+    out.push_byte(b'}');
+}
+
+/// The canonical text [`pressure_digest`] hashes (module docs).
+pub fn canonical_pressure(inputs: &ShadowInputs) -> String {
+    let mut out = String::with_capacity(192);
+    write_canonical_pressure(inputs, &mut out);
+    out
 }
 
 /// FNV-1a 64 over [`canonical_pressure`] (module docs).
 pub fn pressure_digest(inputs: &ShadowInputs) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in canonical_pressure(inputs).bytes() {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("fnv1a64:{hash:016x}")
-}
-
-/// `{:.3}` with trailing zeros and point dropped; `-0` reads `0`.
-fn three_decimals(v: f64) -> String {
-    let text = format!("{v:.3}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text == "-0" { "0".to_owned() } else { text.to_owned() }
+    let mut h = Fnv1a::new();
+    write_canonical_pressure(inputs, &mut h);
+    h.finish_digest()
 }
 
 #[cfg(test)]

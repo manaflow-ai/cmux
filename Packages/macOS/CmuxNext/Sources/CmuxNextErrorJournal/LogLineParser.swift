@@ -7,33 +7,47 @@ struct LogLineParser {
     let file: String
 
     // Constant patterns (ErrorJournalTests); were one ever to fail to compile, its rule finds
-    // nothing rather than crash the journal.
-    private static let ansi = try? NSRegularExpression(pattern: #"\x1b\[[0-9;]*[A-Za-z]"#)
-    private static let level = try? NSRegularExpression(pattern: #"\b(WARN|WARNING|ERROR|FATAL|CRITICAL)\b"#)
-    private static let panic = try? NSRegularExpression(pattern: #"panicked at ([^\s:]+:\d+)(?::\d+)?:?\s*(.*)$"#)
-    private static let timestamp = try? NSRegularExpression(pattern: #"^\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)"#)
+    // nothing rather than crash the journal. Retained as Unicode/edge-case fallback.
+    static let ansi = try? NSRegularExpression(pattern: #"\x1b\[[0-9;]*[A-Za-z]"#)
+    static let level = try? NSRegularExpression(pattern: #"\b(WARN|WARNING|ERROR|FATAL|CRITICAL)\b"#)
+    static let panic = try? NSRegularExpression(pattern: #"panicked at ([^\s:]+:\d+)(?::\d+)?:?\s*(.*)$"#)
+    static let timestamp = try? NSRegularExpression(pattern: #"^\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)"#)
 
-    private static let fractionalISO8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-    private static let plainISO8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+    static let fractionalISO8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    static let plainISO8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+    static let messageTrimSet = CharacterSet(charactersIn: " :]-\t")
 
     func events(in text: String) -> [ErrorEvent] {
+        var copy = text
+        let result: [ErrorEvent]? = copy.withUTF8 { bytes in
+            parseEvents(bytes: bytes)
+        }
+        return result ?? eventsSlowPath(in: text)
+    }
+
+    // MARK: - Reference Slow Path (Parity & Fallback)
+
+    func eventsSlowPath(in text: String) -> [ErrorEvent] {
         var events: [ErrorEvent] = []
         var cursor = text.utf8.startIndex
         var atEnd = false
 
-        while let rawLine = Self.nextLine(in: text, cursor: &cursor, atEnd: &atEnd) {
+        while let rawLine = Self.nextLineSlow(in: text, cursor: &cursor, atEnd: &atEnd) {
             let cleanedSub: Substring
             var ownedLine: String?
             if rawLine.utf8.contains(0x1B) {
-                let stripped = Self.stripANSI(rawLine)
+                let stripped = Self.stripANSISlow(rawLine)
                 ownedLine = stripped
                 cleanedSub = stripped[...]
             } else {
                 cleanedSub = rawLine
             }
 
-            let mayPanic = Self.utf8Contains(cleanedSub.utf8, "panicked at ")
-            let mayLevel = Self.mayContainLevel(cleanedSub.utf8)
+            let mayPanic = Self.utf8ContainsSlow(cleanedSub.utf8, "panicked at ")
+            let mayLevel = Self.utf8ContainsSlow(cleanedSub.utf8, "WARN")
+                || Self.utf8ContainsSlow(cleanedSub.utf8, "ERROR")
+                || Self.utf8ContainsSlow(cleanedSub.utf8, "FATAL")
+                || Self.utf8ContainsSlow(cleanedSub.utf8, "CRITICAL")
             guard mayPanic || mayLevel else { continue }
 
             let line = ownedLine ?? String(cleanedSub)
@@ -42,10 +56,10 @@ struct LogLineParser {
                let match = Self.panic?.firstMatch(in: line, range: range),
                let frameRange = Range(match.range(at: 1), in: line),
                let restRange = Range(match.range(at: 2), in: line) {
-                let date = Self.date(in: line, range: range) ?? Date()
+                let date = Self.dateSlowPath(in: line, range: range) ?? Date()
                 var message = String(line[restRange]).trimmingCharacters(in: .whitespaces)
-                if message.isEmpty, let continuation = Self.nextLine(in: text, cursor: &cursor, atEnd: &atEnd) {
-                    let stripped = continuation.utf8.contains(0x1B) ? Self.stripANSI(continuation) : String(continuation)
+                if message.isEmpty, let continuation = Self.nextLineSlow(in: text, cursor: &cursor, atEnd: &atEnd) {
+                    let stripped = continuation.utf8.contains(0x1B) ? Self.stripANSISlow(continuation) : String(continuation)
                     message = stripped.trimmingCharacters(in: .whitespaces)
                 }
                 events.append(ErrorEvent(source: source, level: .fault, message: "panic: \(message)",
@@ -55,7 +69,7 @@ struct LogLineParser {
             guard mayLevel,
                   let match = Self.level?.firstMatch(in: line, range: range),
                   let levelRange = Range(match.range(at: 1), in: line) else { continue }
-            let date = Self.date(in: line, range: range) ?? Date()
+            let date = Self.dateSlowPath(in: line, range: range) ?? Date()
             let word = line[levelRange]
             let level: ErrorLevel = switch word {
             case "WARN", "WARNING": .warning
@@ -69,9 +83,7 @@ struct LogLineParser {
         return events
     }
 
-    private static let messageTrimSet = CharacterSet(charactersIn: " :]-\t")
-
-    private static func date(in line: String, range: NSRange) -> Date? {
+    static func dateSlowPath(in line: String, range: NSRange) -> Date? {
         guard let match = timestamp?.firstMatch(in: line, range: range),
               let matchRange = Range(match.range(at: 1), in: line) else { return nil }
         let slice = line[matchRange]
@@ -82,15 +94,12 @@ struct LogLineParser {
         return try? plainISO8601.parse(value)
     }
 
-    private static func stripANSI(_ raw: Substring) -> String {
+    private static func stripANSISlow(_ raw: Substring) -> String {
         let line = String(raw)
         return ansi?.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "") ?? line
     }
 
-    /// Scans the next `\n`-delimited line directly in UTF-8 without grapheme breaking,
-    /// preserving Swift `String.split(separator: "\n", omittingEmptySubsequences: false)` semantics
-    /// (including keeping `\r\n` intact as a single grapheme cluster).
-    private static func nextLine(in text: String, cursor: inout String.Index, atEnd: inout Bool) -> Substring? {
+    private static func nextLineSlow(in text: String, cursor: inout String.Index, atEnd: inout Bool) -> Substring? {
         guard !atEnd else { return nil }
         let utf8 = text.utf8
         let start = cursor
@@ -110,35 +119,11 @@ struct LogLineParser {
         return text[start..<utf8.endIndex]
     }
 
-    private static func mayContainLevel(_ bytes: Substring.UTF8View) -> Bool {
-        utf8Contains(bytes, "WARN")
-            || utf8Contains(bytes, "ERROR")
-            || utf8Contains(bytes, "FATAL")
-            || utf8Contains(bytes, "CRITICAL")
-    }
-
-    private static func utf8Contains(_ haystack: Substring.UTF8View, _ needle: StaticString) -> Bool {
+    private static func utf8ContainsSlow(_ haystack: Substring.UTF8View, _ needle: StaticString) -> Bool {
         let needleLength = needle.utf8CodeUnitCount
         guard haystack.count >= needleLength else { return false }
         return needle.withUTF8Buffer { needleBuffer in
             let first = needleBuffer[0]
-            if let hit = haystack.withContiguousStorageIfAvailable({ hayBuffer -> Bool in
-                let limit = hayBuffer.count - needleLength
-                var index = 0
-                while index <= limit {
-                    if hayBuffer[index] == first {
-                        var offset = 1
-                        while offset < needleLength && hayBuffer[index + offset] == needleBuffer[offset] {
-                            offset += 1
-                        }
-                        if offset == needleLength { return true }
-                    }
-                    index += 1
-                }
-                return false
-            }) {
-                return hit
-            }
             var index = haystack.startIndex
             let end = haystack.endIndex
             while index < end {

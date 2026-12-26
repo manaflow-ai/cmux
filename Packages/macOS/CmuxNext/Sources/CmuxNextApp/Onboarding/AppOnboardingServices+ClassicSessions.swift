@@ -95,7 +95,7 @@ extension AppOnboardingServices {
         } catch {
             // Close the half-made workspace now, unless the person already runs something in it. The next launch makes it again.
             if let half, let ready = try? await connected(daemon) { await HalfMadeWorkspace(half, on: ready).closeUnlessUsed() }
-            for case .terminal(_, let replay?) in node.tabs { try? FileManager.default.removeItem(atPath: replay) }
+            let replays = node.tabs.compactMap { if case .terminal(_, let r?) = $0 { r } else { nil } }; Task.detached(priority: .utility) { replays.forEach { try? FileManager.checked.removeItem(atPath: $0) } }
             logger.error("classic session import failed: \(String(describing: error), privacy: .public)")
             throw error
         }

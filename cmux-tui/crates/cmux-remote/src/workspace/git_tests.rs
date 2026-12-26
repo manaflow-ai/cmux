@@ -165,21 +165,15 @@ async fn status_ignores_repository_selecting_environment() {
     let (decoy, _decoy_root) = git_root().await;
     std::fs::write(target.path().join("target-only.txt"), "target\n").unwrap();
     std::fs::write(decoy.path().join("decoy-only.txt"), "decoy\n").unwrap();
-    let output = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
-        .arg("workspace::git::tests::status_ignores_repository_selecting_environment")
-        .arg("--nocapture")
-        .env(CHILD, "1")
-        .env(ROOT, target.path())
-        .env("GIT_DIR", decoy.path().join(".git"))
-        .env("GIT_WORK_TREE", decoy.path())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "isolated Git environment test failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    cmux_unix_socket::runs_one_test(
+        Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("workspace::git::tests::status_ignores_repository_selecting_environment")
+            .arg("--nocapture")
+            .env(CHILD, "1")
+            .env(ROOT, target.path())
+            .env("GIT_DIR", decoy.path().join(".git"))
+            .env("GIT_WORK_TREE", decoy.path()),
     );
 }
 

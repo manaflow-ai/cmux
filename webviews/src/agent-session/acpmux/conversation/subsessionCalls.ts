@@ -55,14 +55,22 @@ export type SubsessionCall =
 
 /// A row's doing line while its session waits on a question, with the question's first prompt.
 const QUESTION_DOING = /^Waiting for the user to answer, in the app: (.+)$/s;
+const STARTED_SUBSESSION_RE = /^(?:Started|Created) sub-session (.*?) \(sessionId ([^,\s)]+)/;
+const QUEUED_POS_RE = /^Queued behind its running turn \(position (\d+)/;
+const SUBSESSIONS_PREFIX = "subsessions_";
+const WS_RE = /\s/;
 
-/// The server's name as a harness names it (`cmux-subsessions`, or with an underscore).
-const SERVER = /^cmux[-_]subsessions$/;
+type KeptSubsession = Pick<Tool, "status" | "output"> & {
+  call: McpCall;
+  result: SubsessionCall | undefined;
+};
+const subsessionCache = new WeakMap<Tool, KeptSubsession>();
 
 /// The server's tool `call` runs: its own name, or the cmux server's `subsessions_<tool>` for it.
 function subsessionTool(call: McpCall): string | undefined {
-  if (SERVER.test(call.server)) return call.tool;
-  if (call.server === "cmux" && call.tool.startsWith("subsessions_")) return call.tool.slice("subsessions_".length);
+  if (call.server === "cmux-subsessions" || call.server === "cmux_subsessions") return call.tool;
+  if (call.server === "cmux" && call.tool.startsWith(SUBSESSIONS_PREFIX))
+    return call.tool.slice(SUBSESSIONS_PREFIX.length);
   return undefined;
 }
 
@@ -71,7 +79,17 @@ function subsessionTool(call: McpCall): string | undefined {
 export function subsessionCall(tool: Tool, call: McpCall | undefined = mcpCall(tool)): SubsessionCall | undefined {
   const name = call && subsessionTool(call);
   if (!name || tool.status === "failed") return undefined;
-  const args = isRecord(call!.args) ? call!.args : {};
+  const kept = subsessionCache.get(tool);
+  if (kept && kept.call === call && kept.status === tool.status && kept.output === tool.output) {
+    return kept.result;
+  }
+  const parsed = readSubsessionCall(tool, call!, name);
+  subsessionCache.set(tool, { call: call!, status: tool.status, output: tool.output, result: parsed });
+  return parsed;
+}
+
+function readSubsessionCall(tool: Tool, call: McpCall, name: string): SubsessionCall | undefined {
+  const args = isRecord(call.args) ? call.args : {};
   const running = tool.status === "pending" || tool.status === "in_progress";
   const result = running ? undefined : resultOf(tool.output);
   switch (name) {
@@ -85,11 +103,18 @@ export function subsessionCall(tool: Tool, call: McpCall | undefined = mcpCall(t
       if (running)
         return { tool: "start", running, ...(askedName && { name: askedName }), ...asked, ...(harness && { harness }) };
       // "Started sub-session tests (sessionId 0199…, depth 1). …", or "Created …" when it waits for a run slot.
-      const said = /^(?:Started|Created) sub-session (.*?) \(sessionId ([^,\s)]+)/.exec(result?.text ?? "");
+      const said = result?.text ? STARTED_SUBSESSION_RE.exec(result.text) : null;
       const sessionId = text(result?.value?.sessionId) ?? said?.[2];
       if (!sessionId) return undefined;
-      const name = text(result?.value?.shortName) ?? text(result?.value?.name) ?? text(said?.[1]) ?? askedName;
-      return { tool: "start", running, sessionId, ...(name && { name }), ...asked, ...(harness && { harness }) };
+      const resolvedName = text(result?.value?.shortName) ?? text(result?.value?.name) ?? text(said?.[1]) ?? askedName;
+      return {
+        tool: "start",
+        running,
+        sessionId,
+        ...(resolvedName && { name: resolvedName }),
+        ...asked,
+        ...(harness && { harness }),
+      };
     }
     case "send_message": {
       const sessionId = text(args.sessionId);
@@ -108,27 +133,29 @@ export function subsessionCall(tool: Tool, call: McpCall | undefined = mcpCall(t
       if (result?.text.trim() === "None of your sub-sessions is running.") return none;
       const rows = result?.value?.sessions;
       if (!Array.isArray(rows)) return undefined;
-      const sessions = rows.filter(isRecord).flatMap((row): SubsessionReply[] => {
+      const sessions: SubsessionReply[] = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        if (!isRecord(row)) return undefined;
         const id = text(row.sessionId);
-        if (!id) return [];
-        const name = text(row.shortName) ?? text(row.name);
-        const reply = text(typeof row.lastReply === "string" ? row.lastReply.trim() : undefined);
+        if (!id) return undefined;
         const state = rowState(row);
-        if (!state) return [];
+        if (!state) return undefined;
+        const rowName = text(row.shortName) ?? text(row.name);
+        const reply = text(row.lastReply);
         // A question's first prompt is in the row's doing line (subsession_send.rs `doing`).
         const asked = typeof row.doing === "string" ? QUESTION_DOING.exec(row.doing)?.[1] : undefined;
         const waiting =
           state === "input" ? sessionWaiting({ waitingOn: row.waitingOn, waitingPrompt: asked }) : undefined;
         const harness = text(row.harness);
-        const more = {
-          ...(waiting && { waiting }),
-          ...(harness && { harness }),
-          ...(row.waitsForSlot === true && { slot: true as const }),
-        };
-        return [{ sessionId: id, ...(name && { name }), state, ...(reply && { reply }), ...more }];
-      });
-      // A row it cannot read (no id, no state) is not left out: the generic row shows what came back.
-      if (sessions.length !== rows.length) return undefined;
+        const entry: SubsessionReply = { sessionId: id, state };
+        if (rowName) entry.name = rowName;
+        if (reply) entry.reply = reply;
+        if (waiting) entry.waiting = waiting;
+        if (harness) entry.harness = harness;
+        if (row.waitsForSlot === true) entry.slot = true;
+        sessions.push(entry);
+      }
       return { tool: kind, running, timedOut: result!.value!.timedOut === true, sessions };
     }
     default:
@@ -174,7 +201,7 @@ function deliveryOf(result: { value?: Record<string, unknown>; text: string }): 
   // The text alone (subsession_mcp.rs `sent_text`).
   const said = result.text.trim();
   if (said.startsWith("Delivered into its running turn")) return { kind: "next_step" };
-  const queued = /^Queued behind its running turn \(position (\d+)/.exec(said);
+  const queued = QUEUED_POS_RE.exec(said);
   if (queued) return { kind: "queued", position: Number(queued[1]) };
   if (said.startsWith("Sent: it started a turn")) return { kind: "started" };
   if (said.startsWith("Queued: it starts a turn with it once a run slot frees")) return { kind: "slot" };
@@ -186,31 +213,56 @@ function deliveryOf(result: { value?: Record<string, unknown>; text: string }): 
 /// the whole MCP result (`{content, structuredContent}`, perhaps under `result`).
 function resultOf(output: string | undefined): { value?: Record<string, unknown>; text: string } | undefined {
   if (!output) return undefined;
-  const whole = parseJSON(output);
-  if (isRecord(whole)) {
+  const whole = parseJSONObject(output);
+  if (whole !== undefined) {
     const result = isRecord(whole.result) ? whole.result : whole;
     const content = Array.isArray(result.content) ? result.content : undefined;
-    const said = content
-      ?.filter((block) => isRecord(block) && block.type === "text")
-      .map((block) => String((block as { text?: unknown }).text ?? ""))
-      .join("\n");
+    let said: string | undefined;
+    if (content) {
+      let textCount = 0;
+      let firstText = "";
+      let parts: string[] | undefined;
+      for (let i = 0; i < content.length; i += 1) {
+        const block = content[i];
+        if (isRecord(block) && block.type === "text") {
+          const piece = String((block as { text?: unknown }).text ?? "");
+          if (textCount === 0) firstText = piece;
+          else if (textCount === 1) parts = [firstText, piece];
+          else parts!.push(piece);
+          textCount += 1;
+        }
+      }
+      said = textCount === 0 ? "" : textCount === 1 ? firstText : parts!.join("\n");
+    }
     if (isRecord(result.structuredContent)) return { value: result.structuredContent, text: said ?? "" };
     if (said !== undefined) return resultOf(said) ?? { text: said };
     return { value: result, text: output };
   }
   // "Still running after 45 s; …\n{…}".
   const brace = output.indexOf("\n{");
-  const after = brace >= 0 ? parseJSON(output.slice(brace + 1)) : undefined;
-  return isRecord(after) ? { value: after, text: output } : { text: output };
+  const after = brace >= 0 ? parseJSONObject(output.slice(brace + 1)) : undefined;
+  return after !== undefined ? { value: after, text: output } : { text: output };
 }
 
 function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
 }
 
-function parseJSON(text: string): unknown {
+function parseJSONObject(src: string): Record<string, unknown> | undefined {
+  let i = 0;
+  const len = src.length;
+  while (i < len) {
+    const c = src.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12) i += 1;
+    else if (c >= 160 && WS_RE.test(src[i]!)) i += 1;
+    else break;
+  }
+  if (i >= len || src.charCodeAt(i) !== 123 /* { */) return undefined;
   try {
-    return JSON.parse(text);
+    const parsed: unknown = JSON.parse(src);
+    return isRecord(parsed) ? parsed : undefined;
   } catch {
     return undefined;
   }

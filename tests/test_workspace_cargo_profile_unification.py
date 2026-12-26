@@ -15,7 +15,6 @@ STANDALONE_WORKSPACES = (
     "cmux-tui/crates/cmux-remote-browser-host/Cargo.toml",
     "Native/DiffSidecar/Cargo.toml",
     "first-party-apps/cloud/server/Cargo.toml",
-    "cmux-tui/relays/cloudflare-do/Cargo.toml",
     "services/iroh-relay-minter/Cargo.toml",
 )
 

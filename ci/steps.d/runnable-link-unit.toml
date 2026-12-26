@@ -16,6 +16,7 @@ inputs = [
   "scripts/cmux-next/runnable-link.test.ts",
   "scripts/cmux-next/cloud-*.ts",
   "scripts/cmux-next/claude-login-pool.ts",
+  "scripts/cmux-next/resume-slo-provider.ts",
   "scripts/ci/ensure-bun.sh",
   ".github/workflows/runnable-link.yml",
 ]

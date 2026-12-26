@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use cmux_remote::ssh_bootstrap::{BootstrapOutcome, SshBootstrapConfig, SshBootstrapper};
 use cmux_remote_protocol::REMOTE_PROTOCOL_VERSION;
 use sha2::{Digest, Sha256};
