@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NotRun, outcomeLines, refusedByVmQuota, stateOf } from "../../scripts/smoke-outcome.ts";
 
-const smokeText = Object.values(import.meta.glob("../../scripts/smoke.ts", { query: "?raw", import: "default", eager: true }))[0] as string;
+const smokeText = String(Object.values(import.meta.glob("../../scripts/smoke.ts", { query: "?raw", import: "default", eager: true }))[0]);
 // The answer production gave on every run read back (job 160529972931).
 const refusal = { status: 429, body: { message: "This team already has its limit of 20 VMs; delete one first", retryAfterSeconds: 60, budget: "vms", _tag: "QuotaExceeded" } };
 
