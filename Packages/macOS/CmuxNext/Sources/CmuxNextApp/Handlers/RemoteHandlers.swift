@@ -67,7 +67,7 @@ enum RemoteHandlers {
             let direction: SplitDirection?
             switch WindowRules().terminalHere(direction: invocation["direction"]?.stringValue, sameMachine: daemon === home, cwd: cwd != nil) {
             case .newSurface?:
-                registry.perform("newSurface", invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.id)).onMachine(home.machineID))
+                registry.perform("newSurface", invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.id), origin: invocation.origin, focusRequested: invocation.focusRequested).onMachine(home.machineID).stayingInWorkspace())
                 return
             case .open(let split)?: direction = split == "right" ? .right : split == "down" ? .down : nil
             case .splitRightOrDown?, nil: throw ActionFailure(message: RemoteStrings.splitRightOrDown)

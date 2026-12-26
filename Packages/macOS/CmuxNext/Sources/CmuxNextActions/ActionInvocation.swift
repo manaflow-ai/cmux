@@ -95,6 +95,14 @@ public nonisolated struct ActionInvocation: Sendable, Hashable {
     /// A split that opens a terminal even where a person's split opens the New Tab page (the chat
     /// header's Terminal, cx-00n1). In-app only: the control socket never sets it.
     public var opensTerminal = false
+    /// An action's key binding ran this (``RegistryKeyBindings/run(_:keyContext:target:)`` or a
+    /// Ghostty keybind): a key press on its shortcut, not a click, a menu item or a palette row.
+    /// In-app only: the control socket never sets it.
+    public var byShortcut = false
+    /// A run whose terminal must stay in the current workspace/pane (`newTab.*` actions and
+    /// `remote.openTerminalHere`) rather than redirecting via `newTerminal.opensWorkspace`.
+    /// In-app only: the control socket never sets it.
+    public var staysInWorkspace = false
     /// A run the sidebar sends for one of its rows (a row's close button or speaker, a middle-click,
     /// Delete on the selection): each row by itself, never widened to the selection. In-app only.
     public var closesRowOnly = false
@@ -182,6 +190,20 @@ public nonisolated struct ActionInvocation: Sendable, Hashable {
     public func confirmed() -> ActionInvocation {
         var copy = self
         copy.arguments[ActionArgument.confirmName] = .bool(true)
+        return copy
+    }
+
+    /// This invocation marked as triggered by a keyboard shortcut (`byShortcut = true`).
+    public func fromShortcut() -> ActionInvocation {
+        var copy = self
+        copy.byShortcut = true
+        return copy
+    }
+
+    /// This invocation marked to stay in the current workspace/pane (`staysInWorkspace = true`).
+    public func stayingInWorkspace() -> ActionInvocation {
+        var copy = self
+        copy.staysInWorkspace = true
         return copy
     }
 
