@@ -2,7 +2,7 @@ import { timing } from "./timing.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
+import { type AgentKind, newId, type MachineInfo, type MachineSize } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
@@ -141,6 +141,19 @@ async function send(c: CloudContext, a: Json): Promise<Json> {
   return c.ops.chatSend({ thread, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
 }
 
+// Recheck by id after preparing the start. A name or prefix may now belong to another machine.
+// A thread can be accepted before placement finishes, so a missing machine must fail before submission.
+async function selectedMachine(c: CloudContext, id: string): Promise<MachineInfo> {
+  const reply = await c.client.call<{ machine: MachineInfo }>("GET", `/v1/machines/${encodeURIComponent(id)}`).catch((e) => {
+    if (e instanceof CloudError && !e.refusal && !e.noRoute && (e.status === 404 || e.status === 410)) return undefined;
+    throw e;
+  });
+  if (reply?.machine?.id !== id || reply.machine.state === "deleted") {
+    throw new OpError("machine.not_found", `no machine ${id}`, EXIT.notFound);
+  }
+  return reply.machine;
+}
+
 async function startChat(c: CloudContext, a: Json): Promise<Json> {
   const folderArg = str(a, "folder");
   const repo = str(a, "repo");
@@ -162,15 +175,13 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   // while the plan is asked, not after it: nothing of it is sent before the plan says yes.
   const github = a.github_login !== false ? t.span("cli.github_login", () => new GithubLogin(c.client, c.env, c.log).startFieldsSoon()) : undefined;
   github?.catch(() => {});
-  const machine = await t.span("cli.admit", async () => {
+  const machineId = await t.span("cli.admit", async () => {
     const picked = machineSel ? await c.ops.machine(machineSel) : undefined;
     await admit(c, picked ? { machineId: picked.id } : { size });
-    return picked;
+    return picked?.id;
   });
 
-  // Carry the admitted id into the thread request. Resolving the name again after preparing the folder
-  // could send the prompt to a different machine that now has that name.
-  const extra: Json = { clientRef: newId("cli"), ...(machine ? { machineId: machine.id } : {}) };
+  const extra: Json = { clientRef: newId("cli") };
   // This computer's GitHub login rides to the machine as it does from the composer (`gh auth status` works there).
   if (github) Object.assign(extra, await github);
   else {
@@ -218,6 +229,16 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
       throw e;
     }
     extra.folder = folder.field;
+  }
+  let machine: MachineInfo | undefined;
+  if (machineId) {
+    try {
+      machine = await selectedMachine(c, machineId);
+    } catch (e) {
+      folder?.discard();
+      throw e;
+    }
+    extra.machineId = machine.id;
   }
   let sent: Promise<void> | undefined;
   const tStart = performance.now();

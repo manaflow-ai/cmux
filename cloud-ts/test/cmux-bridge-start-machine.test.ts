@@ -29,7 +29,8 @@ async function run(url: string, dir: string, mcp: boolean, wait: boolean, machin
     stdout: "pipe",
     stderr: "inherit",
   });
-  const output = await new Response(proc.stdout).json() as Record<string, any>;
+  type Answer = { code?: string; error?: { code: string }; thread_id?: string };
+  const output = await new Response(proc.stdout).json() as Answer & { result: { structuredContent: Answer; isError?: boolean } };
   const code = await proc.exited;
   return { code, result: mcp ? output.result.structuredContent : output, isError: mcp ? output.result.isError === true : code !== 0 };
 }
@@ -65,6 +66,7 @@ for (const mcp of [false, true]) for (const wait of [false, true]) for (const go
     };
     const app = await start({
       port: 0, dataDir: dir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, apiToken: "fixture",
+      env: { CLOUD_TS_DRIVER: "local" },
       features: FEATURES.map((f) => f === plans ? change : f),
     });
     try {
@@ -78,7 +80,7 @@ for (const mcp of [false, true]) for (const wait of [false, true]) for (const go
       if (gone) {
         expect(answer.isError).toBe(true);
         expect(answer.code).toBe(mcp ? 0 : 5);
-        expect(mcp ? answer.result.error.code : answer.result.code).toBe("machine.not_found");
+        expect(mcp ? answer.result.error?.code : answer.result.code).toBe("machine.not_found");
         expect(app.control.listThreads()).toHaveLength(0);
         return;
       }
@@ -86,7 +88,7 @@ for (const mcp of [false, true]) for (const wait of [false, true]) for (const go
       expect(answer.isError).toBe(false);
       expect(answer.result).toMatchObject({ machine_name: "renamed", new_machine: false, sent: true });
       if (wait) expect(answer.result).toMatchObject({ machine_id: original, state: "ended", reply: "echo: one" });
-      const id = answer.result.thread_id;
+      const id = answer.result.thread_id!;
       const settled = await new Ops(client).chatState({ thread: id, wait_s: 30 });
       expect(settled).toMatchObject({ machine_id: original, state: "ended", reply: "echo: one" });
       expect(app.control.listThreads()).toHaveLength(1);
@@ -99,8 +101,14 @@ for (const mcp of [false, true]) for (const wait of [false, true]) for (const go
 }
 
 // Check the HTTP request sequence, including a server refusing the POST after a successful exact-id read.
-for (const selected of [false, true]) {
-  test(selected ? "a late start refusal never retries on a namesake" : "an unselected start still leaves placement to Cloud", async () => {
+const cases = {
+  unselected: "a start with no machine leaves placement to Cloud",
+  lost: "a late start refusal never retries on a namesake",
+  mismatch: "a read that returns a different machine stops the start",
+};
+for (const [scenario, title] of Object.entries(cases)) {
+  const selected = scenario !== "unselected";
+  test(title, async () => {
     const dir = tempDir("start-requests");
     const calls: string[] = [];
     const admissions: unknown[] = [];
@@ -112,7 +120,9 @@ for (const selected of [false, true]) {
         const call = req.method + " " + new URL(req.url).pathname;
         calls.push(call);
         if (call === "GET /v1/machines") return Response.json({ machines: [{ id: "m_original", name: "studio" }] });
-        if (call === "GET /v1/machines/m_original") return Response.json({ machine: { id: "m_original", name: "renamed" } });
+        if (call === "GET /v1/machines/m_original") {
+          return Response.json({ machine: { id: scenario === "mismatch" ? "m_other" : "m_original", name: "renamed" } });
+        }
         if (call === "POST /v1/plan/admit") {
           admissions.push(await req.json());
           return Response.json({});
@@ -127,6 +137,12 @@ for (const selected of [false, true]) {
     });
     try {
       const answer = await run(server.url.origin, dir, false, false, selected ? "studio" : undefined);
+      if (scenario === "mismatch") {
+        expect(answer.code).toBe(5);
+        expect(starts).toHaveLength(0);
+        expect(calls).toEqual(["GET /v1/machines", "POST /v1/plan/admit", "GET /v1/machines/m_original"]);
+        return;
+      }
       expect(starts).toHaveLength(1);
       if (selected) {
         expect(answer.code).toBe(5);
