@@ -48,6 +48,9 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
         // (files_lister.rs).
         #[cfg(unix)]
         Some(crate::files_lister::MODE) => Some(crate::files_lister::run()),
+        // Whether C code allocates where Rust does (one_allocator.rs), which the release smoke asks.
+        #[cfg(target_os = "linux")]
+        Some(crate::one_allocator::MODE) => Some(crate::one_allocator::run()),
         // A tagged DEV build's reaper: ends the build's helpers once its app exits
         // (dev_reaper.rs, issue 55842).
         #[cfg(unix)]

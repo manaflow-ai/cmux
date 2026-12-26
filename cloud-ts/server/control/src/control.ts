@@ -30,6 +30,7 @@ import { type NamedMessage, Unheard } from "./unheard.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
+type LinkWaiter = { res: (l: Link) => void; rej: (e: Error) => void };
 type Link = {
   send(m: ToMachine): void;
   sendBin?(frame: Uint8Array): void;
@@ -180,14 +181,18 @@ export type Machine = MachineInfo & { providerId: string; token: string; ownerId
 /** How long a spare is held for a chat that asked about it: a move's upload, and no longer if none follows. */
 const SPARE_HOLD_MS = 3 * 60_000;
 /**
- * How long whoever waits for a spare waits, before another machine is taken: for its agent to dial in once it exists,
- * and, for one still being made, for its making. Production, the day to 2026-12-26: an agent dialed in within 2.3 s of
- * its machine's making (p95 of 27 cold starts) and 2.9 s of a wake (p95 of 20), so one silent for 10 s is not merely
- * slow. A machine is made within 19 s (p95) and the spare's making began before the ask, so past 20 s a new one is
- * sooner. Both waits and a new machine's making fit in the minute a move waits.
+ * When a spare is given up and another machine taken: when its agent has not dialed in this long after it was made (or
+ * asked for, if it was made before), and when its making has gone on for longer than a making does. That one counts
+ * from its start, not from the ask: a spare the pool began a few seconds before is nearly always done sooner than a new
+ * machine would be, and one long past its time is not waited for at all.
+ *
+ * Production, the day to 2026-12-26 06:07Z: an agent dialed in within 2.3 s of its machine's making (p95 of 27 cold
+ * starts) and 2.9 s of a wake (p95 of 20). A making is the provider's create (p95 18.6 s of 27 cold, 30.3 s of 19 on
+ * their own machine) and the agent's install (p95 2.8 s of those 19; the other groups' p95 is a stalled download, fixed
+ * at 04:06Z that day): 33 s, and some room. Three starts in staging waited up to 23.2 s for a spare being made.
  */
 export const SPARE_LINK_MS = 10_000;
-export const SPARE_MAKE_MS = 20_000;
+export const SPARE_MAKE_MS = 40_000;
 /** How long a wake may go without its agent's link or its provider's answer. Five times the
  * slowest wake seen in use, and as long as the link was waited for before. */
 const WAKE_LIMIT_MS = 60_000;
@@ -336,7 +341,7 @@ export class Control {
   private links = new Map<string, Link>();
   /** Each machine's harnesses as it last reported them, kept while it sleeps (its link gone) until it is deleted. */
   private lastHarnesses = new Map<string, HarnessInfo[]>();
-  private linkWaiters = new Map<string, { res: (l: Link) => void; rej: (e: Error) => void }[]>();
+  private linkWaiters = new Map<string, LinkWaiter[]>();
   /**
    * The last numbered session message taken from each machine (see LinkSeq). Also in SQL (`link_seq`): a plane
    * that restarted while a machine's link was down still knows what it has, so the agent sends the rest again
@@ -549,7 +554,7 @@ export class Control {
     this.machines.set(m.id, m);
     this.setMachine(m, {});
     let answered!: () => void;
-    this.making.set(m.id, new Promise<void>((res) => (answered = res)));
+    this.making.set(m.id, { since: this.spareClock.now(), done: new Promise<void>((res) => (answered = res)) });
     let providerId: string;
     try {
       ({ providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot, owner: this.ownerOf(m) }));
@@ -969,7 +974,7 @@ export class Control {
    * A failed resume before any hello rejects; one after it is the caller's to handle.
    */
   private async helloOrResume(machineId: string, resuming: Promise<void>): Promise<"linked" | "resumed"> {
-    let waiter!: { res: (l: Link) => void; rej: (e: Error) => void };
+    let waiter!: LinkWaiter;
     const hello = new Promise<"linked">((res) => (waiter = { res: () => res("linked"), rej: () => {} }));
     const arr = this.linkWaiters.get(machineId) ?? [];
     arr.push(waiter);
@@ -977,10 +982,14 @@ export class Control {
     try {
       return await Promise.race([resuming.then(() => "resumed" as const), hello]);
     } finally {
-      const left = this.linkWaiters.get(machineId)?.filter((x) => x !== waiter);
-      if (left?.length) this.linkWaiters.set(machineId, left);
-      else if (left) this.linkWaiters.delete(machineId);
+      this.dropLinkWaiter(machineId, waiter);
     }
+  }
+
+  private dropLinkWaiter(machineId: string, waiter: LinkWaiter) {
+    const left = this.linkWaiters.get(machineId)?.filter((x) => x !== waiter);
+    if (left?.length) this.linkWaiters.set(machineId, left);
+    else if (left) this.linkWaiters.delete(machineId);
   }
 
   // ---------- resume samples ----------
@@ -1179,8 +1188,8 @@ export class Control {
     }
   }
 
-  /** Machines whose provider create is in flight in this life of the plane (`createMachine`). */
-  private making = new Map<string, Promise<void>>();
+  /** Machines whose provider create is in flight in this life of the plane (`createMachine`), and since when. */
+  private making = new Map<string, { since: number; done: Promise<void> }>();
   /** Spares that did not dial in for whoever waited: each is being deleted (`giveUp`), and nobody else is given one. */
   private silent = new Set<string>();
   /** Those of them whose provider create is still in flight: deleted when it answers. */
@@ -1266,22 +1275,26 @@ export class Control {
     const from = this.spareClock.now();
     let drop = () => {};
     const over = (ms: number) => new Promise<undefined>((res) => (drop = this.spareClock.after(ms, () => res(undefined))));
-    const linked = this.startLink(m.id);
+    const waiting = new AbortController();
+    const linked = this.startLink(m.id, waiting.signal);
     linked.catch(() => {});
     let why: string;
     try {
       const making = this.making.get(m.id);
-      const made = making ? await Promise.race([linked.then(() => true), making.then(() => true), over(SPARE_MAKE_MS)]) : true;
+      const left = making ? Math.max(0, making.since + SPARE_MAKE_MS - from) : 0;
+      const made = making ? await Promise.race([linked.then(() => true), making.done.then(() => true), over(left)]) : true;
       drop();
       const link = made && (await Promise.race([linked, over(SPARE_LINK_MS)]));
       if (link) return link;
       this.o.onSpareSilent?.({ for: by, waited_ms: this.spareClock.now() - from });
-      why = made ? `did not connect in ${SPARE_LINK_MS / 1000} s` : `was not made in ${SPARE_MAKE_MS / 1000} s`;
+      why = made ? `did not connect in ${SPARE_LINK_MS / 1000} s` : `was not made ${SPARE_MAKE_MS / 1000} s after it was begun`;
     } catch (e) {
       why = `was not to be had (${((e as Error).cause as Error | undefined)?.message ?? (e as Error).message})`;
     } finally {
       drop();
     }
+    // Deletion can wait on the provider. This placement no longer needs a hello, but other callers still might.
+    waiting.abort();
     this.placing.delete(m.id);
     if (this.machines.get(m.id) === m) this.silent.add(m.id);
     this.log(`spare ${m.id} ${why}: another machine is taken`);
@@ -1454,6 +1467,10 @@ export class Control {
   }
 
   waitLink(machineId: string): Promise<Link> {
+    return this.linkOrWait(machineId);
+  }
+
+  private linkOrWait(machineId: string, signal?: AbortSignal): Promise<Link> {
     const l = this.links.get(machineId);
     if (l) return this.linkQuiet(machineId, l) ? this.probed(machineId, l) : Promise.resolve(l);
     // A machine that is gone never dials in: whoever asks is told so, and does not wait for ever.
@@ -1463,8 +1480,13 @@ export class Control {
     this.wakeUnlinked(machineId);
     return new Promise((res, rej) => {
       const arr = this.linkWaiters.get(machineId) ?? [];
-      arr.push({ res, rej });
+      const waiter = { res, rej };
+      arr.push(waiter);
       this.linkWaiters.set(machineId, arr);
+      signal?.addEventListener("abort", () => {
+        this.dropLinkWaiter(machineId, waiter);
+        rej(signal.reason);
+      }, { once: true });
     });
   }
 
@@ -1633,7 +1655,7 @@ export class Control {
         if (!owner) return;
         // The machine has met this viewer now. One that has not, when the terminal is asked for again, has a new shell.
         if (owner.reopen?.op === "term.open" && owner.reopen.typed?.w === msg.w && msg.at !== null) owner.reopen.typed.known = true;
-        owner.sub.send(msg);
+        owner.sub.send({ ...msg, repeats: true });
         return;
       }
       case "term.have":
@@ -2048,14 +2070,19 @@ export class Control {
         // The silent one was taken from the pool for this chat and has nothing on it: it goes.
         const silent = m;
         if (t.status === "error") return this.giveUp(silent);
+        const other = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null, by, true);
+        // Its own machine starts as any start's does, with none claimed until it is made: a host that ends a start whose
+        // machine is late counts from there. Once at most, since a machine of its own is the last one it gets.
+        if (!other) delete t.marks.machine_claimed;
         this.setThread(t, { machineId: null });
         this.giveUp(silent);
-        const other = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null, by, true);
         m = other ?? (await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null }));
         if ((t.status as ThreadInfo["status"]) === "error") return this.giveUp(m);
         if (!other) t.marks.path = "cold";
         this.setThread(t, { machineId: m.id });
-        if (!other) break;
+        if (other) continue;
+        this.mark(t.id, "machine_claimed");
+        break;
       }
     }
     link ??= await this.startLink(m.id);
@@ -2132,10 +2159,10 @@ export class Control {
   }
 
   /** `waitLink` for a new thread's start: a wake it asks for is the start's own time, not a resume sample. */
-  private async startLink(machineId: string): Promise<Link> {
+  private async startLink(machineId: string, signal?: AbortSignal): Promise<Link> {
     this.placing.add(machineId);
     try {
-      return await this.waitLink(machineId);
+      return await this.linkOrWait(machineId, signal);
     } finally {
       this.placing.delete(machineId);
     }
@@ -2719,6 +2746,13 @@ export class Control {
    */
   termInput(termId: string, data: string, typed?: TypedAt, wake = true) {
     const o = wake ? undefined : this.termOwners.get(termId);
+    if (o && !o.queue && typed) {
+      // Sent again, and nobody typed it now: only a machine that is awake gets it. Nothing is kept for later: its viewer
+      // sends it once more, as long as it may still be typed.
+      const l = this.links.get(o.machineId);
+      if (l && !o.behind && this.machines.get(o.machineId)?.state !== "paused" && !this.linkQuiet(o.machineId, l)) this.termDeliver(o, l, [{ op: "term.input", termId, data, typed }]);
+      return;
+    }
     if (o && !o.queue) return this.sendAwake(o.machineId, `keys ${termId}`, (link) => this.termOwners.get(termId) === o && this.termDeliver(o, link, [{ op: "term.input", termId, data }]));
     if (!typed) return this.termSend(termId, { op: "term.input", termId, data }, data.length);
     this.termSend(termId, { op: "term.input", termId, data, typed }, data.length, Date.now() - typed.age);
