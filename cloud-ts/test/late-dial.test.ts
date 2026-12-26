@@ -34,7 +34,9 @@ async function asleep() {
       return p.seen;
     },
   } as unknown as MachineDriver;
-  const c = (control = new Control({ store: new Store(new BunSql(":memory:"), { syncAppend: true }), driver, controlUrl: () => "ws://plane/v1/machine", pool: {}, warmAgents: "", idlePauseMs: 0, features: [] }));
+  const store = new Store(new BunSql(":memory:"), { syncAppend: true });
+  const plane = () => (control = new Control({ store, driver, controlUrl: () => "ws://plane/v1/machine", pool: {}, warmAgents: "", idlePauseMs: 0, features: [] }));
+  const c = plane();
   const m = await c.createMachine({ size: "sm", name: "m" });
   const dial = () => {
     const sent: string[] = [];
@@ -48,7 +50,7 @@ async function asleep() {
   await c.pauseMachine(m.id);
   c.onMachineClose(m.id, first.link);
   expect(c.getMachine(m.id)?.state).toBe("paused");
-  return Object.assign(p, { c, id: m.id, dial, state: () => c.getMachine(m.id)?.state });
+  return Object.assign(p, { c, plane, id: m.id, dial, state: () => c.getMachine(m.id)?.state });
 }
 
 test("a dial begun before the pause does not make a sleeping machine ready, and nothing is sent to it", async () => {
@@ -109,4 +111,59 @@ test("a connection that ends while the provider is asked is not taken", async ()
   await settled();
   expect(p.state()).toBe("paused");
   expect(p.c.isLinked(p.id)).toBe(false);
+});
+
+// The provider's answer can take seconds (STATE_READ_MS). Whoever asks for the machine must not wait for it.
+const never = new Promise<void>(() => {});
+
+test("a wake that was asked for does not wait for the provider's word on a held connection", async () => {
+  const p = await asleep();
+  p.hold = never;
+  const late = p.dial();
+  await settled();
+  expect(p.state()).toBe("paused");
+  await p.c.resumeMachine(p.id);
+  expect(p.state()).toBe("ready");
+  expect(late.sent).toContain("link.seq");
+});
+
+test("a dial that comes during a wake that was asked for asks the provider nothing", async () => {
+  const p = await asleep();
+  p.hold = never;
+  const woken = p.c.resumeMachine(p.id);
+  const back = p.dial();
+  await woken;
+  expect(p.state()).toBe("ready");
+  expect(back.sent).toContain("link.seq");
+  expect(p.asks).toBe(0);
+});
+
+test("the plane restarts while it holds a connection that stays open: the next wake uses it", async () => {
+  const p = await asleep();
+  p.dial();
+  await settled();
+  p.c.shutdown();
+  const c = p.plane();
+  // As the edge does it with a socket that said hello before the restart.
+  c.adoptLink(p.id, c.onMachineOpen(p.id, () => {}), {});
+  await settled();
+  expect(c.getMachine(p.id)?.state).toBe("paused");
+  await c.resumeMachine(p.id);
+  expect(c.getMachine(p.id)?.state).toBe("ready");
+  expect(c.isLinked(p.id)).toBe(true);
+});
+
+test("the plane restarts and the held connection is gone: the agent's next dial links the woken machine", async () => {
+  const p = await asleep();
+  p.dial();
+  await settled();
+  p.c.shutdown();
+  const c = p.plane();
+  const woken = c.resumeMachine(p.id);
+  await settled();
+  expect(c.isLinked(p.id)).toBe(false);
+  c.onMachineMessage(p.id, c.onMachineOpen(p.id, () => {}), { op: "hello", machineId: p.id, version: 1, warm: {} });
+  await woken;
+  expect(c.getMachine(p.id)?.state).toBe("ready");
+  expect(p.asks).toBe(1);
 });
