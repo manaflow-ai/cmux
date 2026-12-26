@@ -14,7 +14,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, rowElement } = await import("./testing");
+const { click, renderPage, rowElement } = await import("./testing");
 
 const LIMIT = 60;
 const here = import.meta.dir;
@@ -72,4 +72,13 @@ test("every schema summary fits 60 characters in every language", () => {
     }
   }
   expect(long).toEqual([]);
+});
+
+test("each switch that removes the person's own files says when, and where they go", async () => {
+  page = await renderPage({ path: "/settings/general" });
+  await click(page.container.querySelector<HTMLElement>('[data-phase1-action="local-storage"]')!);
+  const line = (key: string) =>
+    document.querySelector(`[role="dialog"] [data-row-key="${key}"] .row-help`)?.textContent ?? "";
+  expect(line("worktrees.cleanOldTranscripts")).toBe("Moved to ~/.cmux/worktree-archive after 90 days unused.");
+  expect(line("worktrees.cleanUnusedVMs")).toBe("Moved to ~/.cmux/worktree-archive after 30 days unused.");
 });

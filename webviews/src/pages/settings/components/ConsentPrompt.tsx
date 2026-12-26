@@ -3,7 +3,8 @@ import type { SchemaRow } from "../schema";
 import { t, text } from "../strings";
 
 /**
- * Toggles that send something off the person's machines: the page shows the row's `help` (its consent
+ * Toggles that send something off the person's machines, or move the person's own chats and virtual
+ * machines away (`worktrees.cleanOldTranscripts`, `worktrees.cleanUnusedVMs`): the page shows the row's `help` (its consent
  * text, from schemas/settings/source) with Turn On and Cancel before it writes `true`. Turning one off
  * never asks. `diagnostics.shareInstallCounts` is the person's install counts choice, which the platform
  * reports to their Cloud machines as `usage_sharing` (cmuxterm-hq plans/cloud/images-per-user.md).
@@ -13,6 +14,8 @@ import { t, text } from "../strings";
 export const CONSENT_ROWS: ReadonlySet<string> = new Set([
   "diagnostics.shareInstallCounts",
   "app.sendAnonymousTelemetry",
+  "worktrees.cleanOldTranscripts",
+  "worktrees.cleanUnusedVMs",
 ]);
 
 export function asksConsent(row: SchemaRow): boolean {

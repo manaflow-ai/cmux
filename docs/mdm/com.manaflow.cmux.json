@@ -8863,6 +8863,18 @@
       "title" : "Clean Up Build Caches",
       "type" : "boolean"
     },
+    "worktrees.cleanOldTranscripts" : {
+      "default" : false,
+      "description" : "Moves Claude and Codex chats unused for 90 days to ~/.cmux/worktree-archive/transcripts, compressed. cmux never empties that folder; you can delete it yourself.",
+      "title" : "Clean Up Old Transcripts",
+      "type" : "boolean"
+    },
+    "worktrees.cleanUnusedVMs" : {
+      "default" : false,
+      "description" : "Moves stopped Tart and Lume virtual machines unused for 30 days to ~/.cmux/worktree-archive/vms, compressed. cmux never empties that folder; you can delete it yourself.",
+      "title" : "Clean Up Unused Virtual Machines",
+      "type" : "boolean"
+    },
     "worktrees.location" : {
       "default" : "~/.cmux/worktrees",
       "description" : "Where cmux makes worktrees for local chats, forks and lanes, one folder per project.",

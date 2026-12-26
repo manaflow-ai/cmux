@@ -655,6 +655,16 @@ fn care_an_archive_git_has_everything_of_goes_after_its_keep_time() {
     let _slot = merge_tree_slot();
     let (base, main) = repository("expire");
     let store = Store::open(base.join("store")).unwrap();
+    // A person's archived chats and virtual machines have no keep time: Settings says they were
+    // moved here, not that they go later (settings.worktrees.cleanOldTranscripts.summary).
+    let persons = [
+        store.dir.join("transcripts/claude-transcripts/project/chat.jsonl.gz"),
+        store.dir.join("vms/tart-vms/machine.tar.gz"),
+    ];
+    for file in &persons {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        write(file, "the person's own");
+    }
     let manifest = archived_15_days_ago(&store, &main, Some("feat/j"), "wt-j", |wt| {
         write(&wt.join("src/lib.txt"), "j\n");
         git(wt, &["commit", "-qam", "j"]);
@@ -664,6 +674,8 @@ fn care_an_archive_git_has_everything_of_goes_after_its_keep_time() {
     };
     assert!(expire(1).unwrap().is_empty());
     assert_eq!(expire(15).unwrap(), vec![manifest.id.clone()]);
+    assert!(expire(100_000).unwrap().is_empty());
+    assert!(persons.iter().all(|file| file.exists()));
     assert!(store.list().is_empty());
     assert!(!manifest.bundle.as_ref().unwrap().exists());
     assert!(git(&main, &["for-each-ref", "refs/cmux/archive"]).is_empty());

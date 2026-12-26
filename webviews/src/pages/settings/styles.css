@@ -3367,6 +3367,9 @@ button.menu-disclosure {
   margin: 0;
 }
 
+/* A consent prompt's text is what the person agrees to: all of it shows, in a dialog too, where the
+   page's own wrapping (.settings .row-help) does not reach. */
+[data-consent-prompt] > .row-help,
 .group-header .row-help,
 .models .row[data-models-row] .row-help,
 .models-form .row-help,
