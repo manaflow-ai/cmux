@@ -41,7 +41,7 @@ pub(crate) trait Quiets: Send + Sync {
 
 struct State {
     quiet: watch::Sender<bool>,
-    since: Mutex<Option<Instant>>,
+    since: Mutex<Option<tokio::time::Instant>>,
     pools: Mutex<Vec<Weak<dyn Quiets>>>,
 }
 
@@ -75,7 +75,8 @@ pub(crate) fn enter() -> usize {
         "pause_quiet::enter quiets the whole test process: run the test in a process of its own (pause_quiet::tests::isolated)"
     );
     let state = state();
-    *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+    *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(tokio::time::Instant::now());
     let was = state.quiet.send_replace(true);
     let pools: Vec<_> = {
         let mut pools = state.pools.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -105,7 +106,7 @@ pub(crate) fn quiet() -> bool {
     *state().quiet.borrow()
 }
 
-#[cfg(all(test, feature = "hub-carrier"))]
+#[cfg(all(test, any(feature = "hub-carrier", acpmux_tests_rest)))]
 pub(crate) fn end_for_test() {
     let state = state();
     *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -122,6 +123,68 @@ pub(crate) async fn entered() {
 pub(crate) async fn awake() {
     let mut quiet = state().quiet.subscribe();
     let _ = quiet.wait_for(|quiet| !*quiet).await;
+}
+
+/// `call`'s answer, asked only while the machine is awake: a pause drops the open call, and it is
+/// asked again after. Only for a call that may be asked twice.
+pub(crate) async fn while_awake<T, F: std::future::Future<Output = T>>(call: impl Fn() -> F) -> T {
+    loop {
+        awake().await;
+        tokio::select! {
+            () = entered() => {}
+            answer = call() => return answer,
+        }
+    }
+}
+
+/// How long after the announcement a report the hub reads as "still here" waits for the pause. The
+/// platform pauses within 35 s of it at the slowest; a machine it never paused must be heard again
+/// before the hub gives it up.
+pub(crate) const REPORT_HELD: Duration = Duration::from_secs(60);
+
+/// Waits out a pause, at most until [`REPORT_HELD`] after its announcement.
+async fn report_may_go() {
+    let since = *state().since.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let left = REPORT_HELD.saturating_sub(since.map_or(REPORT_HELD, |since| since.elapsed()));
+    tokio::select! {
+        () = awake() => {}
+        () = tokio::time::sleep(left), if quiet() => {}
+    }
+}
+
+/// `call`'s answer, for a report that must not stop for good: as [`while_awake`], and asked again
+/// [`REPORT_HELD`] after an announcement no pause followed. Every announcement drops it, also one
+/// made while the machine still waits for the pause of the last.
+pub(crate) async fn report<T, F: std::future::Future<Output = T>>(call: impl Fn() -> F) -> T {
+    loop {
+        let mut quiet = state().quiet.subscribe();
+        report_may_go().await;
+        if quiet.has_changed().unwrap_or(false) && *quiet.borrow_and_update() {
+            continue;
+        }
+        let announced =
+            async { while quiet.changed().await.is_ok() && !*quiet.borrow_and_update() {} };
+        tokio::select! {
+            () = announced => {}
+            answer = call() => return answer,
+        }
+    }
+}
+
+/// The time to the next [`report`]: `wait`, or as soon as the machine is back from a pause.
+pub(crate) async fn until_next_report(wait: Duration) {
+    let pause = async {
+        if !quiet() {
+            entered().await;
+            report_may_go().await;
+        } else {
+            awake().await;
+        }
+    };
+    tokio::select! {
+        () = tokio::time::sleep(wait) => {}
+        () = pause => {}
+    }
 }
 
 /// Waits out a pause: true once the machine is awake (at once when not quiet), false when
@@ -244,8 +307,146 @@ pub(crate) mod tests {
         tokio::time::timeout(S(1), waiter).await.unwrap().unwrap();
         assert_eq!(pool.0.load(std::sync::atomic::Ordering::SeqCst), 1);
         // The bound passed: the next look ends the quiet.
-        *state().since.lock().unwrap() = Instant::now().checked_sub(QUIET_BOUND);
+        *state().since.lock().unwrap() = tokio::time::Instant::now().checked_sub(QUIET_BOUND);
         tokio::time::timeout(S(5), awake()).await.unwrap();
         assert!(!quiet());
+    }
+
+    /// A loop as the capacity report's, on virtual time: when each report went. The first
+    /// `held_open` of them are never answered.
+    fn reports(
+        held_open: usize,
+    ) -> (tokio::sync::mpsc::UnboundedReceiver<tokio::time::Instant>, tokio::task::JoinHandle<()>)
+    {
+        tokio::time::pause();
+        let (sent, went) = tokio::sync::mpsc::unbounded_channel();
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let loops = tokio::spawn(async move {
+            loop {
+                report(|| async {
+                    sent.send(tokio::time::Instant::now()).unwrap();
+                    if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < held_open {
+                        std::future::pending::<()>().await;
+                    }
+                })
+                .await;
+                until_next_report(S(40)).await;
+            }
+        });
+        (went, loops)
+    }
+
+    #[test]
+    fn a_report_goes_again_when_no_pause_follows() {
+        isolated(
+            module_path!(),
+            "a_report_goes_again_when_no_pause_follows",
+            a_report_goes_again_when_no_pause_follows_body,
+        );
+    }
+
+    async fn a_report_goes_again_when_no_pause_follows_body() {
+        let (mut went, loops) = reports(0);
+        let start = went.recv().await.unwrap();
+        // Announced 39 s after a report: the worst case for the hub.
+        tokio::time::sleep(S(39)).await;
+        enter();
+        let next = went.recv().await.unwrap() - start;
+        assert!(next >= S(98) && next < S(101), "a report {next:?} after the last");
+        // Still announced: it keeps its pace.
+        let after = went.recv().await.unwrap() - start - next;
+        assert_eq!(after.as_secs(), 40, "the one after it");
+        loops.abort();
+    }
+
+    #[test]
+    fn a_second_announcement_drops_the_report_too() {
+        isolated(
+            module_path!(),
+            "a_second_announcement_drops_the_report_too",
+            a_second_announcement_drops_the_report_too_body,
+        );
+    }
+
+    async fn a_second_announcement_drops_the_report_too_body() {
+        // No pause followed the first announcement: a report goes 60 s after it, and is open when
+        // the platform tries again.
+        let (mut went, loops) = reports(1);
+        enter();
+        went.recv().await.unwrap();
+        tokio::time::sleep(S(1)).await;
+        enter();
+        let again = tokio::time::Instant::now();
+        let next = tokio::time::timeout(S(300), went.recv()).await.expect("never asked again");
+        assert_eq!(
+            (next.unwrap() - again).as_secs(),
+            60,
+            "dropped, and asked again after a hold of its own"
+        );
+        loops.abort();
+    }
+
+    #[test]
+    fn a_report_goes_as_soon_as_the_machine_is_back() {
+        isolated(
+            module_path!(),
+            "a_report_goes_as_soon_as_the_machine_is_back",
+            a_report_goes_as_soon_as_the_machine_is_back_body,
+        );
+    }
+
+    async fn a_report_goes_as_soon_as_the_machine_is_back_body() {
+        // The first report is open at the announcement, the second waits its turn at the next one.
+        let (mut went, loops) = reports(1);
+        went.recv().await.unwrap();
+        for _ in 0..2 {
+            enter();
+            tokio::time::sleep(S(5)).await;
+            assert!(went.try_recv().is_err(), "a report between the announcement and the pause");
+            let back = tokio::time::Instant::now();
+            end_for_test();
+            assert_eq!((went.recv().await.unwrap() - back).as_secs(), 0, "at once when it is back");
+            tokio::time::sleep(S(1)).await;
+        }
+        loops.abort();
+    }
+
+    #[test]
+    fn a_pause_drops_a_repeated_call_and_none_starts_before_the_resume() {
+        isolated(
+            module_path!(),
+            "a_pause_drops_a_repeated_call_and_none_starts_before_the_resume",
+            a_pause_drops_a_repeated_call_and_none_starts_before_the_resume_body,
+        );
+    }
+
+    async fn a_pause_drops_a_repeated_call_and_none_starts_before_the_resume_body() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let (asked, open) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        struct Open<'a>(&'a AtomicUsize);
+        impl Drop for Open<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, SeqCst);
+            }
+        }
+        // The first call is never answered; the one after the resume is.
+        let call = while_awake(|| async {
+            open.fetch_add(1, SeqCst);
+            let _open = Open(&open);
+            if asked.fetch_add(1, SeqCst) == 0 {
+                std::future::pending::<()>().await;
+            }
+            7
+        });
+        let pause = async {
+            tokio::task::yield_now().await;
+            assert_eq!((asked.load(SeqCst), open.load(SeqCst)), (1, 1));
+            enter();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!((asked.load(SeqCst), open.load(SeqCst)), (1, 0), "open or asked again");
+            end_for_test();
+        };
+        let (answer, ()) = tokio::join!(call, pause);
+        assert_eq!((answer, asked.load(SeqCst)), (7, 2));
     }
 }

@@ -20,6 +20,9 @@ pub mod client;
 pub mod engine;
 pub mod link;
 pub mod merge;
+mod pause;
+#[cfg(all(test, acpmux_tests_rest))]
+mod pause_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 

@@ -658,7 +658,7 @@ async fn capacity_reports(
             return;
         };
         let wait = tokio::select! {
-            r = client.capacity(&report) => match r {
+            r = crate::pause_quiet::report(|| client.capacity(&report)) => match r {
                 Ok(()) => {
                     if std::mem::take(&mut failing) | std::mem::take(&mut refused) {
                         tracing::info!("joined capacity: the hub takes reports again");
@@ -686,7 +686,7 @@ async fn capacity_reports(
             () = ended(&mut stop, &hub) => break,
         };
         tokio::select! {
-            () = tokio::time::sleep(wait) => {}
+            () = crate::pause_quiet::until_next_report(wait) => {}
             () = ended(&mut stop, &hub) => break,
         }
     }
