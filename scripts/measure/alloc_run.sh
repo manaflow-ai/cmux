@@ -15,9 +15,14 @@ build() { # name, extra
   for f in acpmux cmux-tui; do cp "$T/$n/$f" "$T/s"; strip "$T/s" 2>/dev/null; echo "ALLOC-SIZE $n $f stripped=$(stat -c %s "$T/s")"; done
   echo "ALLOC-BUILD $n seconds=$((SECONDS-t))"
 }
-published() { python3 - "$T/shipped" <<'P'
-import sys; sys.path.insert(0,"scripts/measure"); import memory_item_nightly as m; from pathlib import Path
-m.fetch("5c6407da879afa95e938837b316496268a277dfe", Path(sys.argv[1]))
+published() { python3 - "$T/shipped" "$PUB" <<'P' || exit 1
+import hashlib, json, os, sys, urllib.request
+into, sha = sys.argv[1:3]; base = f"https://files.cmux.com/cmux-tui/{sha}/"
+get = lambda name: urllib.request.urlopen(urllib.request.Request(base + name, headers={"User-Agent": "memory-item-nightly/1"}), timeout=120).read()
+sums = json.loads(get("manifest.json"))["binaries"]; os.makedirs(into)
+for name, local in {"cmux-tui-acpmux": "acpmux", "cmux-tui": "cmux-tui", "cmux-tui-host": "cmux-tui-host"}.items():
+    name += "-x86_64-unknown-linux-musl"; body = get(name); assert hashlib.sha256(body).hexdigest() == sums[name], name
+    open(f"{into}/{local}", "wb").write(body); os.chmod(f"{into}/{local}", 0o755); print("ALLOC-SIZE shipped", local, len(body))
 P
 }
 jemalloc_build() { # the lock gains two crates, so --locked goes
@@ -50,6 +55,8 @@ P
 }
 case "$mode" in
   long-musl) published; items shipped long --counts 50,100,200 --days 10 ;;
+  40d-shipped) published; items shipped long --counts 100 --days 40 ;;
+  40d-nothp) published; wrap nothp shipped MIMALLOC_ALLOW_THP=0; items nothp long --counts 100 --days 40 ;;
   thp-short) published; wrap nothp shipped MIMALLOC_ALLOW_THP=0
     for r in 1 2 3 4 5 6; do for a in shipped nothp; do items "$a" "r$r" --counts 100 --days 1 --open-probe 32; done; done ;;
   thp-long) published; wrap nothp shipped MIMALLOC_ALLOW_THP=0; for a in nothp shipped; do items "$a" long --counts 50,100,200 --days 10; done ;;
