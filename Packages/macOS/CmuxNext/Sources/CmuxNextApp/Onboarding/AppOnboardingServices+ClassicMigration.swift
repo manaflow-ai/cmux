@@ -85,12 +85,12 @@ extension AppOnboardingServices {
             notice = said
             retry = !outcome.failures.isEmpty || outcome.summary.leftSSH
         } catch {
-            owner.classicRestoreProgress.finish(nil, failure: ClassicImportStrings.failed, summarize: ClassicImportStrings.notice)
+            notice = ClassicImportStrings.failure(error); retry = true
+            owner.classicRestoreProgress.finish(nil, failure: notice, summarize: ClassicImportStrings.notice)
             services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
             if !FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults).classicRestorePending {
                 guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
             }
-            notice = ClassicImportStrings.failed
         }
         owner.classicImportNotice = notice
         guard !owner.classicRestoreProgress.waitingForWelcome, !services.environment.noActivate else { return done }
@@ -199,7 +199,7 @@ extension AppOnboardingServices {
         let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
             settingsImported: settingsError == nil, observed: probe.observed, progress: progress)
-        if let settingsError { throw settingsError }
+        if let settingsError { throw restored.failures.isEmpty ? ClassicSettingsNotImported(settingsError) : settingsError }
         return restored
     }
 

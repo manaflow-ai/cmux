@@ -333,7 +333,7 @@ extension AppOnboardingServices {
     func makeClassicGroups(_ groups: [ClassicMigrationPlan.Group], client: ClassicImportClient) async -> [String: WorkspaceGroupID] {
         var made: [String: WorkspaceGroupID] = [:]
         let local = services.machines.local
-        guard let connection = local.connection, local.store.servesStateResources else { return [:] }
+        guard let connection = local.connection, local.store.servesStateResources, connection.supportsProfiles else { return [:] }
         for group in groups {
             if let existing = group.existing {
                 made[group.classic.id] = WorkspaceGroupID(rawValue: existing)
@@ -341,14 +341,9 @@ extension AppOnboardingServices {
             }
             do {
                 let name = SidebarGroup.named(group.classic.name)
-                var id = GroupID.make().rawValue
-                if connection.supportsProfiles { // recorded before it is made, as a workspace
-                    try await client.record(.group(classic: group.classic.id, next: id))
-                    _ = try await connection.createPersonalGroup(name: name, id: WorkspaceGroupID(rawValue: id), room: .defaultProfile, color: group.classic.color, index: Int(Int32.max))
-                } else {
-                    id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color, index: Int(Int32.max)).id
-                    try await client.record(.group(classic: group.classic.id, next: id))
-                }
+                let id = GroupID.make().rawValue
+                try await client.record(.group(classic: group.classic.id, next: id)) // before it is made, as a workspace
+                try await connection.createPersonalGroup(name: name, id: WorkspaceGroupID(rawValue: id), room: .defaultProfile, color: group.classic.color, index: Int(Int32.max))
                 made[group.classic.id] = WorkspaceGroupID(rawValue: id)
                 try await connection.state.restoreGroupLook(id, collapsed: group.classic.collapsed,
                                                             icon: local.supports(DaemonCapability.workspaceGroupIcon.rawValue) ? group.classic.icon : nil,

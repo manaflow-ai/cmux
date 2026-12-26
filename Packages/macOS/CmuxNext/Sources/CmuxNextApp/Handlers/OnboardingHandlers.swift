@@ -143,8 +143,8 @@ enum OnboardingHandlers {
             ClassicImportStrings.toast(notice, in: window)
             return summary
         } catch {
-            services.onboarding.classicImportNotice = ClassicImportStrings.failed
-            ClassicImportStrings.toast(ClassicImportStrings.failed, in: window)
+            services.onboarding.classicImportNotice = ClassicImportStrings.failure(error)
+            ClassicImportStrings.toast(ClassicImportStrings.failure(error), in: window)
             throw error
         }
     }
@@ -187,6 +187,8 @@ enum ClassicImportStrings {
     static var nothingSaved: String { String(localized: "classicImport.toast.none", defaultValue: "Classic cmux has no saved workspaces to import.", bundle: .module.inAppLanguage) }
     static var settingsComplete: String { String(localized: "classicImport.toast.settingsComplete", defaultValue: "Classic settings import complete.", bundle: .module.inAppLanguage) }
     static var failed: String { String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t import workspaces from classic cmux.", bundle: .module.inAppLanguage) }
+    /// `failed`, or only the settings when the workspaces came over.
+    static func failure(_ error: any Error) -> String { error is ClassicSettingsNotImported ? ImportSuggestionStrings.offerFailed("cmux Classic") : failed }
     static var cloudVMsStay: String {
         String(localized: "classicImport.toast.cloudVMsStay",
                defaultValue: "Cloud VM workspaces stay in classic cmux; cmux-next can’t open them yet.", bundle: .module.inAppLanguage)
