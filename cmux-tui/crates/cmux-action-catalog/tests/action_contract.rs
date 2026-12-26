@@ -42,3 +42,15 @@ fn palette_internal_rows_are_the_ones_that_require_an_open_palette() {
         assert_eq!(internal, action.requires.contains(&"paletteOpen"), "{}", action.id);
     }
 }
+
+/// `ActionSurfaceParityTests.everyActionDeclaresEverySurface`, for the right-click menus: every action
+/// names the menus it is in or says why it is in none. #84082 added `appPane.open` without either, and
+/// only the Swift suite, which runs after the merge, said so.
+#[test]
+fn every_action_names_its_context_menu_or_says_why_not() {
+    let undeclared: Vec<&str> = cmux_action_catalog::actions()
+        .filter(|action| action.surface_plan.context_menu().is_none())
+        .map(|action| action.id)
+        .collect();
+    assert!(undeclared.is_empty(), "no context menu and no context_menu_exemption: {undeclared:?}");
+}

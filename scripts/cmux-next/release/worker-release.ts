@@ -42,7 +42,8 @@
  * seconds to reach every location.
  */
 import { execFileSync, spawnSync } from "node:child_process"
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
 
 export interface Route {
@@ -169,21 +170,26 @@ export const guardDecision = (s: {
 
 const SHA = /^[0-9a-f]{40}$/
 
-/** The commit a Worker's health answer names, or undefined. Three tries. */
-const servingCommit = async (url: string, wait: number): Promise<string | undefined> => {
-  for (let i = 0; i < 3; i++) {
+/** The commit a Worker's health answer names, or undefined. Ten tries, about a minute: a few seconds without an answer
+ * stopped a production deploy (job 160518497612). `failed` gets each try's reason. */
+const servingCommit = async (url: string, wait: number, failed: (reason: string) => void): Promise<string | undefined> => {
+  for (let i = 0; i < 10; i++) {
     if (i > 0) await Bun.sleep(wait)
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { "cache-control": "no-cache" } })
       const sha = r.headers.get("x-cmux-commit") ?? ""
       if (r.ok && SHA.test(sha)) return sha
-    } catch {}
+      failed(r.ok ? "the health answer names no commit" : `the health answer is HTTP ${r.status}`)
+    } catch (e) {
+      failed(`no health answer: ${e instanceof Error ? (e as Error & { code?: string }).code ?? e.name : "unknown error"}`)
+    }
   }
   return undefined
 }
 
-/** GitHub's compare status of BASE...HEAD, or undefined. Three tries; page 2 leaves the changed files out. */
-const compareCommits = async (base: string, head: string, wait: number): Promise<Relation | undefined> => {
+/** GitHub's compare status of BASE...HEAD, or undefined. Three tries; page 2 leaves the changed files out. `failed` gets
+ * each try's reason, so a spent quota does not read like an unknown commit. */
+const compareCommits = async (base: string, head: string, wait: number, failed: (reason: string) => void): Promise<Relation | undefined> => {
   const api = process.env.GITHUB_API_URL || "https://api.github.com"
   const token = process.env.GITHUB_TOKEN
   for (let i = 0; i < 3; i++) {
@@ -193,12 +199,59 @@ const compareCommits = async (base: string, head: string, wait: number): Promise
         signal: AbortSignal.timeout(20_000),
         headers: { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       })
-      if (!r.ok) continue
+      if (!r.ok) {
+        const quota = r.status === 429 || r.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(await r.text().catch(() => ""))
+        failed(`HTTP ${r.status}, ${quota ? "API quota spent" : "not the quota"}`)
+        continue
+      }
       const status = ((await r.json()) as { status?: string }).status
       if (status === "ahead" || status === "behind" || status === "identical" || status === "diverged") return status
-    } catch {}
+      failed("no status in the answer")
+    } catch (error) {
+      failed((error as Error).name)
+    }
   }
   return undefined
+}
+
+/** How far back the git reading goes. A commit older than this reads as unrelated, which stops the deploy. */
+const HISTORY_DAYS = 60
+
+/**
+ * The same two facts from git, for when the compare API does not answer: a fetch does not draw on the API quota that
+ * every job of the repository shares (2026-12-26: it was spent, and three cmux-vm deploys in a row stopped). Commits
+ * only, in a repository of its own that is removed again, so the job's checkout stays as it is. Undefined when the
+ * fetch fails; history cut off at HISTORY_DAYS can only hide an ancestor, never invent one.
+ */
+export const relationsFromGit = (branch: string, candidate: string, serving: string | undefined, wait: number, failed: (reason: string) => void): { toBranch: Relation; relation: Relation | undefined } | undefined => {
+  const cwd = mkdtempSync(join(tmpdir(), "deploy-guard-"))
+  const token = process.env.GITHUB_TOKEN
+  const auth: Record<string, string> = token
+    ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` }
+    : {}
+  const git = (...args: Array<string>) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" })
+  const isAncestor = (older: string, newer: string) => {
+    const status = git("merge-base", "--is-ancestor", older, newer).status
+    if (status !== 0 && status !== 1) throw new Error(`git merge-base exited ${status}`)
+    return status === 0
+  }
+  const relate = (base: string, head: string): Relation => (base === head ? "identical" : isAncestor(base, head) ? "ahead" : isAncestor(head, base) ? "behind" : "diverged")
+  try {
+    execFileSync("git", ["init", "--quiet", cwd], { stdio: ["ignore", "ignore", "pipe"] })
+    const from = `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${process.env.GITHUB_REPOSITORY}`
+    gitFetchRetrying(
+      cwd,
+      ["--quiet", "--no-tags", "--filter=tree:0", `--shallow-since=${HISTORY_DAYS} days ago`, from, `+refs/heads/${branch}:refs/guard/tip`, candidate, ...(serving ? [serving] : [])],
+      { tries: 2, timeoutSeconds: 120, backoff: String(Math.ceil(wait / 1000 - 0.5)), env: { ...process.env, ...auth } },
+    )
+    const tip = execFileSync("git", ["-C", cwd, "rev-parse", "--verify", "refs/guard/tip^{commit}"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+    return { toBranch: relate(candidate, tip), relation: serving ? relate(serving, candidate) : undefined }
+  } catch (error) {
+    failed(`git: ${(error as Error).message.split("\n")[0]!.slice(0, 300)}`)
+    return undefined
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
 }
 
 export const currentVersion = (statusJson: string): string | undefined => {
@@ -340,17 +393,17 @@ export const GIT_FETCH_RETRY = join(import.meta.dir, "../../ci/git_fetch_retry.p
  * 30 minutes); a refusal (no such ref, authentication) is not. A single fetch here once failed a deploy on
  * "Operation too slow". Throws with the helper's last line, which names the tries spent and git's reason.
  */
-export const gitFetchRetrying = (cwd: string, args: ReadonlyArray<string>, opts: { readonly tries?: number; readonly timeoutSeconds?: number; readonly backoff?: string } = {}) => {
+export const gitFetchRetrying = (cwd: string, args: ReadonlyArray<string>, opts: { readonly tries?: number; readonly timeoutSeconds?: number; readonly backoff?: string; readonly env?: NodeJS.ProcessEnv } = {}) => {
   const top = execFileSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
   const run = spawnSync(
     "python3",
     [GIT_FETCH_RETRY, "--stop-on-refusal", "--tries", String(opts.tries ?? 3), "--timeout", String(opts.timeoutSeconds ?? 180), "--backoff", opts.backoff ?? "10,30", "--repo", top, "--", "git", "-C", cwd, "fetch", ...args],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 << 20 },
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 << 20, env: opts.env ?? process.env },
   )
   if (run.status === 0) return
   if ((run.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
     // No python3 on this runner: one plain fetch, as before the helper.
-    execFileSync("git", ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", "-C", cwd, "fetch", ...args], { stdio: ["ignore", "inherit", "inherit"] })
+    execFileSync("git", ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", "-C", cwd, "fetch", ...args], { stdio: ["ignore", "inherit", "inherit"], env: opts.env ?? process.env })
     return
   }
   const lines = `${run.stdout ?? ""}`.split("\n").map((l) => l.trim()).filter(Boolean)
@@ -420,24 +473,33 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO, serv
       return 0
     }
     const wait = Number(value("--interval-ms") ?? 5000)
-    const toBranch = await compareCommits(candidate, branch, wait)
-    const serving = await servingCommit(url, wait)
-    const relation = serving ? await compareCommits(serving, candidate, wait) : undefined
+    const tries = new Set<string>()
+    const failed = (reason: string) => void tries.add(reason)
+    let toBranch = await compareCommits(candidate, branch, wait, failed)
+    const health = new Set<string>()
+    const serving = await servingCommit(url, wait, (reason) => void health.add(reason))
+    let source = serving ? "" : ` (${[...health].join("; ")})`
+    let relation = serving && toBranch ? await compareCommits(serving, candidate, wait, failed) : undefined
+    if (toBranch === undefined || (serving && relation === undefined)) {
+      const read = relationsFromGit(branch, candidate, serving, wait, failed)
+      if (read) ({ toBranch, relation } = read)
+      source += ` (GitHub's compare did not answer: ${[...tries].join("; ")}${read ? "; history read from git" : ""})`
+    }
     const onBranch = toBranch === undefined ? undefined : toBranch === "ahead" || toBranch === "identical"
     const decision = guardDecision({ candidate, branch, onBranch, serving, relation })
     if (decision.deploy) {
-      io.log(`deploy guard: ${decision.reason}`)
+      io.log(`deploy guard: ${decision.reason}${source}`)
       return 0
     }
     // A reason never lets in a commit that is not on the branch.
     const why = (value("--older-reason") ?? "").replace(/\s+/g, " ").trim()
     if (why && onBranch) {
-      io.log(`::warning title=Deploy guard overridden (${worker})::${decision.reason}; deployed anyway, reason given: ${why}`)
+      io.log(`::warning title=Deploy guard overridden (${worker})::${decision.reason}${source}; deployed anyway, reason given: ${why}`)
       return 0
     }
     // log, not error: error prefixes the line, and GitHub reads an annotation only at a line's start.
     const next = onBranch ? " If it must ship, dispatch the deploy with older_reason." : ""
-    io.log(`::error title=Deploy stopped (${worker})::${decision.reason}. Nothing was uploaded.${next}`)
+    io.log(`::error title=Deploy stopped (${worker})::${decision.reason}${source}. Nothing was uploaded.${next}`)
     return 1
   }
   if (command === "previous") {

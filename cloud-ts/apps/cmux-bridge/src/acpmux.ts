@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { AgentKind } from "@cloud-ts/protocol";
 import { HARNESS_ID } from "./config.ts";
 
@@ -36,6 +36,8 @@ export interface LocalChats {
   open(cwd: string): Promise<string>;
   /** The harness's own id of a chat: for a Cloud v2 chat, the id the bridge gave it. */
   native?(sessionId: string): Promise<string | undefined>;
+  /** The folder the chat's harness was given for its files (CLAUDE_CONFIG_DIR, CODEX_HOME), when the daemon knows it. */
+  agentHome?(sessionId: string): Promise<string | undefined>;
   close(): void;
 }
 
@@ -239,6 +241,13 @@ export class AcpmuxSocket implements LocalChats {
   async native(sessionId: string): Promise<string | undefined> {
     const sessions = await this.sessions();
     return sessions.find((x) => x.sessionId === sessionId)?.agentSessionId ?? undefined;
+  }
+
+  /** From the daemon's own record of the chat's last start. None from a daemon that has no such record. */
+  async agentHome(sessionId: string): Promise<string | undefined> {
+    const r = await this.request<{ files?: { kind: string; path: string }[] }>("_acpmux/session_files", { sessionId }).catch(() => undefined);
+    const inIt = r?.files?.find((f) => f.kind === "claude_settings" || f.kind === "codex_config")?.path;
+    return inIt && isAbsolute(inIt) ? dirname(inIt) : undefined;
   }
 
   async resume(sessionId: string) {
