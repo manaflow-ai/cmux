@@ -24,6 +24,8 @@ const INVALID: i64 = -32602;
 const CLOSING: Duration = Duration::from_millis(200);
 /// The most answers one prompt takes: a model that calls tools for ever ends here.
 const MAX_STEPS: usize = 200;
+/// How many empty answers in one prompt end it.
+const EMPTY_ANSWERS: usize = 3;
 /// The project instructions the system prompt carries, in bytes.
 const MAX_INSTRUCTIONS: usize = 16 * 1024;
 /// Tokens are counted by the model; before it has, a token is about this many bytes.
@@ -353,6 +355,7 @@ impl Agent {
             .await;
         let system = system_prompt(&session.cwd);
         let mut used = 0;
+        let mut empty = 0;
         for _ in 0..MAX_STEPS {
             let picks = lock(&session.picks).clone();
             if picks.model.is_empty() {
@@ -392,16 +395,22 @@ impl Agent {
                 if ended.cut_short {
                     return Ok("max_tokens");
                 }
-                if answer.content.is_empty() {
-                    return Err((
-                        INTERNAL,
-                        format!(
-                            "{} ended with no answer. Try again, or pick a larger model.",
-                            picks.model
-                        ),
-                    ));
+                if !answer.content.is_empty() {
+                    return Ok("end_turn");
                 }
-                return Ok("end_turn");
+                // Small models do this at times, and asking again changes nothing else.
+                empty += 1;
+                if empty < EMPTY_ANSWERS {
+                    messages.pop();
+                    continue;
+                }
+                return Err((
+                    INTERNAL,
+                    format!(
+                        "{} gave no answer {EMPTY_ANSWERS} times. A larger model may do better.",
+                        picks.model
+                    ),
+                ));
             }
             // A result fills at most a quarter of the context, all of them at most about half.
             let share = ability.window * BYTES_PER_TOKEN / 4 / (calls.len() as u64).div_ceil(2);

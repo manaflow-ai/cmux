@@ -13,8 +13,8 @@ use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// A fake Ollama: a prompt that is JSON is the tool call the model makes, "wait" never ends, and
-/// anything else is answered. A cloud model's reviewer decides by the fake's `decision`.
+/// A fake Ollama: a prompt that is JSON is the tool call the model makes, "wait" never ends,
+/// "silence" gets an empty answer, "hesitate" gets two of them first, and anything else is answered. A cloud model's reviewer decides by the fake's `decision`.
 struct Fake {
     base: String,
     /// The bodies `/api/chat` got.
@@ -44,8 +44,10 @@ fn fake(decision: Value) -> Fake {
                         "model_info": {"x.context_length": 40960},
                     })
                 } else if line.starts_with("POST /api/chat ") {
-                    seen.lock().unwrap().push(body.clone());
-                    chat(&body, &decision)
+                    let mut seen = seen.lock().unwrap();
+                    seen.push(body.clone());
+                    let same = seen.iter().filter(|b| b["messages"] == body["messages"]).count();
+                    chat(&body, &decision, same)
                 } else {
                     json!({})
                 };
@@ -81,7 +83,8 @@ fn request(stream: &std::net::TcpStream) -> (String, Value) {
     (first, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
-fn chat(body: &Value, decision: &Value) -> Value {
+/// The answer to `body`, which was asked `same` times by now.
+fn chat(body: &Value, decision: &Value, same: usize) -> Value {
     let call = |name: &str, arguments: &Value| {
         json!({"message": {"role": "assistant", "content": "",
             "tool_calls": [{"function": {"name": name, "arguments": arguments}}]},
@@ -94,6 +97,10 @@ fn chat(body: &Value, decision: &Value) -> Value {
     let said = last["content"].as_str().unwrap();
     if said == "wait" {
         return json!({"message": {"role": "assistant", "content": "Thinking"}, "done": false});
+    }
+    if said == "silence" || (said == "hesitate" && same < 3) {
+        return json!({"message": {"role": "assistant", "content": ""},
+            "done": true, "done_reason": "stop"});
     }
     if last["role"] == "user"
         && let Ok(asked) = serde_json::from_str::<Value>(said)
@@ -297,6 +304,26 @@ fn a_chat_resumes_in_a_new_process() {
             agent.ask("session/resume", json!({"sessionId": id, "cwd": "/", "mcpServers": []}));
         assert!(agent.until(id, "allow").0["error"].is_object());
     }
+}
+
+/// An empty answer is asked for again unasked, a bounded number of times.
+#[test]
+fn an_empty_answer_is_asked_for_again() {
+    let ollama = fake(allow());
+    let home = tempfile::tempdir().unwrap();
+    let mut agent = Agent::start(&ollama, home.path());
+    let (chat, _) = agent.new_chat();
+    let (stop, updates) = agent.prompt(&chat, "hesitate", "allow");
+    assert_eq!(stop, "end_turn");
+    assert!(updates.iter().any(|u| u["content"]["text"] == "Heard hesitate"));
+
+    let before = ollama.chats.lock().unwrap().len();
+    let prompt = json!([{"type": "text", "text": "silence"}]);
+    let id = agent.ask("session/prompt", json!({"sessionId": chat, "prompt": prompt}));
+    let (answer, _) = agent.until(id, "allow");
+    assert!(answer["error"]["message"].as_str().unwrap().contains("no answer 3 times"));
+    assert_eq!(ollama.chats.lock().unwrap().len() - before, 3);
+    assert_eq!(agent.prompt(&chat, "still there?", "allow").0, "end_turn");
 }
 
 /// A cancel ends the turn at once, also inside a command, whose processes end with it; the chat
