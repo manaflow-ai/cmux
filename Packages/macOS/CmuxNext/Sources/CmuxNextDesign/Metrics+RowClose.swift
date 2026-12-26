@@ -57,8 +57,8 @@ public extension Metrics {
         let atDefaults = CGFloat.iconRowSize(forLabelPointSize: baseTitle)
         let kindGlyph = CGFloat.iconRowSize(forLabelPointSize: baseTitle + sections.textSize.textStep)
         if let side = densityToken("sidebarIconColumn") {
-            let iconBox = side + (isComfortable ? space2 : 0) + sections.textSize.glyphStep
-            let column = max(isComfortable ? LayoutGrid.iconBoxComfortable : LayoutGrid.iconBox, iconBox)
+            // A density's own icon column has no grid minimum, as the row's (`SidebarStyle.iconColumnOverride`).
+            let column = side + (isComfortable ? space2 : 0) + sections.textSize.glyphStep
             let faviconSide = (kindGlyph * (column / max(1, side))).rounded()
             let ink = densityToken("sidebarGlyphInk") ?? tabIconSize * 11 / 16
             return (ink * faviconSide / max(1, atDefaults) * 2).rounded() / 2

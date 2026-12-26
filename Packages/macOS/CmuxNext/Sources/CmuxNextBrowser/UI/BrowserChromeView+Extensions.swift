@@ -145,7 +145,7 @@ extension BrowserChromeView {
             syncToolbarChromeTheme(animated: false)
             updateColors()
             renderPrompt()
-            if frame.size != .zero, toolbar.frame.size == .zero { layoutSubtreeIfNeeded() } // sized before it had a window
+            if frame.size != .zero, toolbar.frame.size == .zero { layoutOnceItsPaneHasASize() } // sized before it had a window
         }
         headerBandReattachIfInstalled()
         syncPageOverlays()
