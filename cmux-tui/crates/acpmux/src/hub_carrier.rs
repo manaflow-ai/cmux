@@ -1257,21 +1257,6 @@ where
     let _ = link.close().await;
 }
 
-/// Keep the services the Register answer named for each machine (none when it named none).
-fn set_peer_services(known: &RwLock<HashMap<String, HashSet<String>>>, answer: &CarrierAnswer) {
-    let named = answer
-        .peer_services
-        .iter()
-        .map(|(key, names)| (key.clone(), names.iter().cloned().collect()))
-        .collect();
-    *known.write().unwrap_or_else(|e| e.into_inner()) = named;
-}
-
-fn set_allowed(allowed: &RwLock<HashSet<[u8; 32]>>, peers: &[String]) {
-    let keys = peers.iter().filter_map(|k| key_bytes(k)).collect();
-    *allowed.write().unwrap_or_else(|e| e.into_inner()) = keys;
-}
-
 /// A 32-byte key in standard or URL-safe base64.
 fn key_bytes(text: &str) -> Option<[u8; 32]> {
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};

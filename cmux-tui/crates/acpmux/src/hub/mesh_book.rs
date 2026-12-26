@@ -11,6 +11,9 @@ use crate::mesh::{AddressBook, BookSession, RoleClaim};
 use acpmux_book::index::OriginState;
 use std::collections::BTreeMap;
 
+mod beats;
+pub(crate) use beats::beats;
+
 /// The most hub rows kept: a person's machines list far fewer, and the list stays bounded.
 const MAX_BOOK_ROWS: usize = 2048;
 
@@ -302,34 +305,6 @@ pub(crate) fn mine(
     (hosts, sessions)
 }
 
-/// Each of this person's machines the book lists, ssh peers included, with its newest heartbeat.
-pub(crate) fn beats(
-    book: &AddressBook,
-    own_user: &str,
-    own_daemon: Option<&str>,
-) -> BTreeMap<String, u64> {
-    let mut out = BTreeMap::new();
-    for d in book.daemons.iter().filter(|d| is_mine(d, own_user, own_daemon, &|_| false)) {
-        let seen = out.entry(d.host.clone()).or_insert(0);
-        *seen = (*seen).max(d.last_seen_at);
-    }
-    out
-}
-
-/// Each of this person's machines the book lists, by its node key, with its last heartbeat (ms).
-#[cfg(feature = "hub-carrier")]
-fn beats_by_key(
-    book: &AddressBook,
-    own_user: &str,
-    own_daemon: Option<&str>,
-) -> BTreeMap<String, u64> {
-    book.daemons
-        .iter()
-        .filter(|d| !d.daemon_id.is_empty() && is_mine(d, own_user, own_daemon, &|_| false))
-        .map(|d| (d.daemon_id.clone(), d.last_seen_at))
-        .collect()
-}
-
 /// How old a pushed reading may be and still stand in for a pull: a few heartbeats.
 pub(crate) const PUSHED_FRESH_MS: u64 = 2 * 60_000;
 
@@ -468,7 +443,7 @@ impl Hub {
         #[cfg(feature = "hub-carrier")]
         {
             if let Some(carrier) = self.hub_carrier.get() {
-                carrier.far_book(&beats_by_key(&book, own_user, own_daemon));
+                carrier.far_book(&beats::beats_by_key(&book, own_user, own_daemon));
             }
             self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &|_| false));
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());

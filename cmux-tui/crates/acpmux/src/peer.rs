@@ -30,6 +30,8 @@ mod dual;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
+#[path = "peer_ping_stamp.rs"]
+mod ping_stamp;
 #[path = "peer_probe_wake.rs"]
 mod probe_wake;
 pub(crate) use carriers::paired_install;
@@ -63,25 +65,29 @@ pub(crate) mod network;
 mod ssh_errors;
 #[path = "peer_tokens.rs"]
 mod tokens;
+pub use tokens::lift_query_token;
 #[path = "peer_wanted.rs"]
 mod wanted;
 pub use demand::DIAL_AT_START_ENV;
 pub(crate) use demand::{lazily, saved};
 use wanted::BackoffWait;
 pub use wanted::{WAKE_ENV, WakeHook};
+#[path = "peer_config_words.rs"]
+mod config_words;
 #[path = "peer_controls.rs"]
 mod controls;
 #[path = "peer_list_read.rs"]
 mod list_read;
+#[path = "peer_replies.rs"]
+mod replies;
 #[path = "peer_runtime.rs"]
 mod runtime;
 #[path = "peer_runtime_io.rs"]
 mod runtime_io;
 #[path = "peer_runtime_requests.rs"]
 pub(crate) mod runtime_requests;
-pub(crate) use runtime_io::{
-    ATTACH_RETRY_AFTER, attach_failure_class, lends_over, page_max_seq, refuses_attach, replayable,
-};
+pub(crate) use replies::{attach_failure_class, page_max_seq, refuses_attach, replayable};
+pub(crate) use runtime_io::{ATTACH_RETRY_AFTER, lends_over};
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_features_tests.rs"]
@@ -1283,35 +1289,6 @@ impl Drop for ForgetPending {
             });
         }
     }
-}
-
-/// `url` without its `token=` query items, and the first one's value.
-pub fn lift_query_token(url: &str) -> (String, Option<String>) {
-    let (rest, fragment) = url.split_once('#').map_or((url, None), |(r, f)| (r, Some(f)));
-    let Some((base, query)) = rest.split_once('?') else { return (url.to_owned(), None) };
-    let mut token = None;
-    let kept: Vec<&str> = query
-        .split('&')
-        .filter(|item| match item.strip_prefix("token=") {
-            Some(t) => {
-                if token.is_none() && !t.is_empty() {
-                    token = Some(t.to_owned());
-                }
-                false
-            }
-            None => true,
-        })
-        .collect();
-    let mut out = base.to_owned();
-    if !kept.is_empty() {
-        out.push('?');
-        out.push_str(&kept.join("&"));
-    }
-    if let Some(f) = fragment {
-        out.push('#');
-        out.push_str(f);
-    }
-    (out, token)
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

@@ -263,6 +263,7 @@ pub(crate) async fn dial_link(_socket: &Path, _host: &str) -> Result<BoxDuplex, 
     Err("the cmux link runs on Unix only".to_owned())
 }
 
+pub(super) use super::ping_stamp::{ping_stamp, pong_rtt};
 use super::probe_wake::{doubt_or_check, next_copy};
 
 /// Send `texts` on a probe's WebSocket, each within [`PROBE_EVERY`]; false when one did not go.
@@ -277,24 +278,6 @@ where
         }
     }
     true
-}
-
-/// Ping payload (microseconds since origin) so its pong measures RTT.
-pub(super) fn ping_stamp() -> Vec<u8> {
-    micros_since_origin().to_le_bytes().to_vec()
-}
-
-/// The round trip a pong measured, if it answers a [`ping_stamp`].
-pub(super) fn pong_rtt(payload: &[u8]) -> Option<Duration> {
-    let sent = u64::from_le_bytes(<[u8; 8]>::try_from(payload).ok()?);
-    let now = micros_since_origin();
-    (sent <= now).then(|| Duration::from_micros(now - sent))
-}
-
-fn micros_since_origin() -> u64 {
-    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let origin = ORIGIN.get_or_init(std::time::Instant::now);
-    u64::try_from(origin.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
 impl Peer {

@@ -6,6 +6,7 @@ use acpmux_book::index::OriginState;
 use cmux_json::JsonSet as _;
 
 mod changes;
+mod linked;
 mod resolve;
 pub(super) use changes::CHANGES_PER_HOLD;
 pub(super) use resolve::{RemoteName, remote_closed, remote_match};
@@ -727,21 +728,6 @@ impl Hub {
 
     pub fn peer_by_name(&self, name: &str) -> Option<Arc<crate::peer::Peer>> {
         self.peer(name)
-    }
-
-    pub fn connected_peers(&self) -> Vec<Arc<crate::peer::Peer>> {
-        self.peers
-            .load()
-            .values()
-            .filter(|p| p.connected.load(std::sync::atomic::Ordering::SeqCst))
-            .cloned()
-            .collect()
-    }
-
-    /// [`Self::connected_peers`] but the paused ones: what a list over every machine asks. One
-    /// asked anyway would wake each machine a person paused.
-    pub(crate) fn awake_peers(&self) -> Vec<Arc<crate::peer::Peer>> {
-        self.connected_peers().into_iter().filter(|peer| !peer.far_resting()).collect()
     }
 
     /// Integration-test stand-in for an older peer (`Peer::forget_session_messages_for_tests`).
