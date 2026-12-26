@@ -20,6 +20,10 @@ import {
   fallbackImage,
   withFallback,
   bootedImage,
+  bootedGreen,
+  nextImage,
+  provenImages,
+  type RollRecord,
   locate,
   modeOf,
   outcomeOf,
@@ -457,6 +461,65 @@ describe("auto-roll rollback", () => {
     expect(locate(result.text, "production").images).toEqual([]);
   });
 
+  // Three rolls, newest first: 503 (bad), 502 (never judged), 501 and 500 (green in production).
+  const listed = () => ["500", "501", "502", "503"].reduce((t, run) => approve(t, entry(run)).text, wrangler);
+  const id = (run: string) => entry(run).id;
+  const green = (run: string, at = "2026-12-26T08:00:00Z"): RollRecord => ({ production: { green: true, boot_image: id(run), smoke_done_at: at } });
+  const order = (text: string, env: "production" | "staging") => {
+    const autos = locate(text, env).images.map((i) => i.id).filter((i) => i.startsWith(AUTO_PREFIX));
+    return env === "production" ? autos : autos.reverse();
+  };
+  const provenIn = (text: string, records: Record<string, RollRecord>, pins: string[] = []) => provenImages(text, pins, (run) => records[run]);
+
+  test("a rollback puts the newest proven image first, past one that was never judged, in both environments", () => {
+    const text = listed();
+    const result = rollback(text, id("503"), [], provenIn(text, { "501": green("501"), "500": green("500"), "502": { production: { green: false } } }));
+    expect(result).toMatchObject({ rolledBack: true, nowFirst: id("501") });
+    expect(result.warning).toBeUndefined();
+    expect(order(result.text, "production")).toEqual([id("501"), id("500"), id("502")]);
+    expect(order(result.text, "staging")).toEqual([id("501"), id("500"), id("502")]);
+    expect(bootedImage(result.text, "production")).toBe(id("501"));
+    expect(bootedImage(result.text, "staging")).toBe(id("501"));
+    expect(bootDrift(result.text).every((d) => d.ok)).toBe(true);
+    expect(skeleton(result.text)).toBe(skeleton(text));
+  });
+
+  test("a proven image that fails is not tried again: the next proven one goes first, the failed one last", () => {
+    const text = listed();
+    const records = { "501": green("501"), "500": green("500") };
+    const back = rollback(text, id("503"), [], provenIn(text, records)).text;
+    const next = nextImage(back, id("501"), provenIn(back, records));
+    expect(next).toMatchObject({ moved: true, nowFirst: id("500") });
+    expect(next.warning).toBeUndefined();
+    expect(bootedImage(next.text, "staging")).toBe(id("500"));
+    expect(locate(next.text, "production").images.at(-1)!.id).toBe(id("501"));
+    // Its record remembers the failure, so the next rollback does not take it for proven either.
+    const later = { ...records, "501": { ...green("501"), rollback_boots: { "9": { image: id("501"), ok: false, at: "2026-12-26T09:00:00Z" } } } };
+    expect(bootedGreen(later["501"], id("501"))).toBe(false);
+    expect(provenIn(next.text, later, [id("501")]).has(id("501"))).toBe(false);
+    // A newer green boot counts again.
+    expect(bootedGreen({ rollback_boots: { "9": { image: id("501"), ok: false, at: "2026-12-26T09:00:00Z" }, "10": { image: id("501"), ok: true, at: "2026-12-26T10:00:00Z" } } }, id("501"))).toBe(true);
+    // Someone else's roll is first by now: nothing moves.
+    expect(nextImage(approve(back, entry("504")).text, id("501"), provenIn(back, records)).moved).toBe(false);
+  });
+
+  test("with no proven roll left the fallback image boots, and an unproven one only when that is gone too, with a warning", () => {
+    const text = listed();
+    expect(rollback(text, id("503"), [], provenIn(text, {})).nowFirst).toBe(FALLBACK.id);
+    const bare = withoutFallback(text);
+    const result = rollback(bare, id("503"), [], provenIn(bare, {}));
+    expect(result.nowFirst).toBe(id("502"));
+    expect(result.warning).toContain(id("502"));
+    // cmux-platform's pin moves only to a proven image: it counts when no record can be read.
+    expect(rollback(bare, id("503"), [id("500")], provenIn(bare, {}, [id("500")]))).toMatchObject({ nowFirst: id("500") });
+  });
+
+  test("a rollback behind a newer first image leaves the order alone", () => {
+    const text = listed();
+    const result = rollback(text, id("502"), [], provenIn(text, { "500": green("500") }));
+    expect(order(result.text, "production")).toEqual([id("503"), id("501"), id("500")]);
+  });
+
   test("never rolls back a hand-approved image", () => {
     const first = locate(wrangler, "production").images[0]!.id;
     const result = rollback(wrangler, first);
@@ -599,6 +662,23 @@ describe("auto-roll settle", () => {
     expect(settle(back({ deploy: "cancelled", product: "", attempt: ROLLBACK_DEPLOYS })).outcome).toBe("rollback_failed");
   });
 
+  test("a rollback whose image failed its create asks for the next image; one that tried none is sent again", () => {
+    const newer = entry("501").id;
+    const red = back({ product: "failure", bootImage: "", attempt: 1 });
+    const failed = { judged: { image: red.deployedFirst, ok: false } };
+    expect(settle(red)).toMatchObject({ outcome: "next", nextAttempt: 2, ...failed });
+    expect(settle({ ...red, attempt: ROLLBACK_DEPLOYS })).toMatchObject({ outcome: "rollback_failed", ...failed });
+    // The image was never tried, or a newer roll is first by now, or there is no other image.
+    const untried = settle({ ...red, createUnavailable: true });
+    expect(untried.outcome).toBe("retry");
+    expect(untried.judged).toBeUndefined();
+    expect(settle({ ...red, deploy: "failure" }).outcome).toBe("retry");
+    expect(settle({ ...red, smokeRan: false }).outcome).toBe("retry");
+    expect(settle({ ...red, tipFirst: newer }).outcome).toBe("retry");
+    expect(settle({ ...red, tipCount: 1 }).outcome).toBe("retry");
+    expect(settle(back({})).judged).toEqual({ image: back({}).deployedFirst, ok: true });
+  });
+
   test("a staging-only rollback with no production image is verified by the deployed lists, not a production boot", () => {
     // Production lists nothing (it boots its pin), so no create boots a "first entry".
     const none = { deployedFirst: "", tipFirst: "", bootImage: "", product: "" };
@@ -659,14 +739,24 @@ describe("auto-roll workflows", () => {
     for (const input of ["image_rollback", "image_roll_run", "image_rollback_attempt"]) expect(vm.on.workflow_dispatch.inputs).toHaveProperty(input);
   });
 
+  test("a rollback's next image lands as a rollback commit that carries its attempt, and is recorded", () => {
+    const steps = settleJob.steps;
+    const push = steps.find((s) => s.id === "rollback")!;
+    expect(push.if).toContain('["rollback","next"]');
+    expect(push.run).toContain('echo "cmux-vm: image rollback ${IMAGE}, next image');
+    expect(push.run).toContain('echo "Image-Roll-Attempt: ${NEXT}"');
+    expect(steps.find((s) => s.id === "roll")!.run).toContain("s/^Image-Roll-Attempt:");
+    expect(steps.find((s) => s.name === "Record the production smoke and any rollback")!.run).toContain('[ "$OUTCOME" = next ] && [ "$ROLLBACK" != pushed ]');
+  });
+
   test("settle takes its outcome from auto-roll.ts settle, with no cancelled shortcut", () => {
     expect(stepOf(settleJob, "deploy-mode").run).toContain("cmux-platform owns deploy and settle");
     expect(stepOf(settleJob, "roll").if).toBe("steps.deploy-mode.outputs.enabled == 'true'");
     const read = stepOf(settleJob, "roll").run!;
     expect(read).toContain("auto-roll.ts settle");
     expect(read).not.toMatch(/cancelled/);
-    expect(stepOf(settleJob, "rollback").if).toBe("steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'");
-    expect(stepOf(settleJob, "push-token").if).toBe("steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'");
+    expect(stepOf(settleJob, "rollback").if).toBe("steps.deploy-mode.outputs.enabled == 'true' && contains(fromJSON('[\"rollback\",\"next\"]'), steps.roll.outputs.outcome)");
+    expect(stepOf(settleJob, "push-token").if).toBe("steps.deploy-mode.outputs.enabled == 'true' && contains(fromJSON('[\"rollback\",\"next\"]'), steps.roll.outputs.outcome)");
     const retry = stepOf(settleJob, "retry");
     expect(retry.if).toBe("steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'retry'");
     expect(retry.run).toContain("-f action=deploy-production");
@@ -1282,6 +1372,47 @@ describe("auto-roll scripts", () => {
       expect(pinnedNow).toBe(newer);
     }), 60_000);
 
+  test("the push script reads the roll records and lands the proven image, then the next one when that fails", () =>
+    withDir(async (dir) => {
+      const src = path.join(dir, "src");
+      for (const file of ["images/cmux-vm/auto-roll.ts", "images/cmux-vm/fallback-image.json", "images/cmux-vm/image-roll-push.sh"]) {
+        mkdirSync(path.dirname(path.join(src, file)), { recursive: true });
+        copyFileSync(path.join(repoRoot, file), path.join(src, file));
+      }
+      const list = path.join(src, "workers/cmux-vm/wrangler.jsonc");
+      mkdirSync(path.dirname(list), { recursive: true });
+      const id = (run: string) => entry(run).id;
+      writeFileSync(list, ["600", "601", "602", "603"].reduce((t, run) => approve(t, entry(run)).text, wrangler));
+      await git(dir, "init", "-q", "--bare", "remote.git");
+      await git(dir, "init", "-q", "-b", "feat-cmux-next", src);
+      await git(src, "add", ".");
+      await git(src, "commit", "-q", "-m", "the rolls");
+      await git(src, "remote", "add", "origin", path.join(dir, "remote.git"));
+      await git(src, "push", "-q", "origin", "feat-cmux-next");
+      // 603 is bad, 602 was never judged, 601 and 600 booted green.
+      const records = path.join(dir, "records");
+      mkdirSync(path.join(records, "rolls"), { recursive: true });
+      for (const [run, green] of [["600", true], ["601", true], ["602", false]] as const)
+        writeFileSync(path.join(records, `rolls/${run}.json`), JSON.stringify({ production: { green, boot_image: id(run), smoke_done_at: "2026-12-26T08:00:00Z" } }));
+      await git(dir, "init", "-q", "-b", "cloud-image-rolls", records);
+      await git(records, "add", ".");
+      await git(records, "commit", "-q", "-m", "records");
+      await git(records, "push", "-q", path.join(dir, "remote.git"), "cloud-image-rolls");
+      const temp = path.join(dir, "runner-temp");
+      mkdirSync(temp);
+      writeFileSync(path.join(temp, "message.txt"), "cmux-vm: image rollback test\n");
+      const push = async (...args: string[]) => {
+        const out = await runChildOk("bash", ["images/cmux-vm/image-roll-push.sh", ...args, "--message-file", path.join(temp, "message.txt")], {
+          cwd: src, env: { ...gitEnv, TOKEN: "unused", RUNNER_TEMP: temp, GITHUB_OUTPUT: path.join(temp, "output") },
+        });
+        const pushed = (await git(path.join(dir, "remote.git"), "show", "feat-cmux-next:workers/cmux-vm/wrangler.jsonc")).stdout;
+        return { last: out.stdout.trim().split("\n").at(-1)!, first: bootedImage(pushed, "production"), staging: bootedImage(pushed, "staging") };
+      };
+      expect(await push("rollback", "--image", id("603"))).toEqual({ last: expect.stringMatching(/^pushed /), first: id("601"), staging: id("601") });
+      expect(await push("next", "--image", id("601"))).toEqual({ last: expect.stringMatching(/^pushed /), first: id("600"), staging: id("600") });
+      expect((await push("next", "--image", id("601"))).last).toMatch(/^nothing .* is no longer production's first image/);
+    }), 60_000);
+
   // Roll 44956612935 (2026-11-21): the checkout's single full-history fetch got an HTTP 408 and promote failed; a
   // retried blobless fetch after a shallow checkout gives the never-older check the same history.
   test("the promote job fetches full history for the never-older check, with retries", () => {
@@ -1304,7 +1435,7 @@ describe("auto-roll scripts", () => {
     type Step = { name?: string; id?: string; if?: string; uses?: string; run?: string; with?: Record<string, unknown> };
     const load = (name: string) => YAML.parse(readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8")) as { jobs: Record<string, { steps: Step[] }> };
     const jobs: Array<[string, Step[]]> = [["cloud-vm-image-roll.yml promote", load("cloud-vm-image-roll.yml").jobs["promote"]!.steps]];
-    for (const [name, job] of Object.entries(load("cmux-vm.yml").jobs)) if (job.steps?.some((s) => s.run?.includes("image-roll-push.sh rollback"))) jobs.push([`cmux-vm.yml ${name}`, job.steps]);
+    for (const [name, job] of Object.entries(load("cmux-vm.yml").jobs)) if (job.steps?.some((s) => s.run?.includes('image-roll-push.sh "$action"'))) jobs.push([`cmux-vm.yml ${name}`, job.steps]);
     expect(jobs.length).toBeGreaterThanOrEqual(2);
     for (const [name, steps] of jobs) {
       const pins = steps.findIndex((s) => s.uses?.startsWith("actions/checkout@") && s.with?.repository === "manaflow-ai/cmux-platform" && s.with?.path === "cmux-platform-pins");
@@ -1312,7 +1443,7 @@ describe("auto-roll scripts", () => {
       expect({ name, hasPinsCheckout: pins > -1 }).toEqual({ name, hasPinsCheckout: true });
       const step = steps[pins]!;
       expect(String(step.with?.["sparse-checkout"]).split("\n").map((l) => l.trim())).toContain("wrangler.jsonc");
-      const push = steps.findIndex((s) => /image-roll-push\.sh (roll|rollback)/.test(s.run ?? ""));
+      const push = steps.findIndex((s) => /image-roll-push\.sh (roll|"\$action")/.test(s.run ?? ""));
       expect({ name, pushAfterPins: push > pins }).toEqual({ name, pushAfterPins: true });
       expect({ name, run: steps[push]!.run }).toMatchObject({ name, run: expect.stringContaining('--platform-wrangler "$GITHUB_WORKSPACE/cmux-platform-pins/wrangler.jsonc"') });
       // The pins are read whenever the push runs: the checkout's condition is the push step's, or none.

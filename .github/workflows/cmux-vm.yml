@@ -1451,7 +1451,12 @@ jobs:
             run="$(sed -n 's/^Image-Roll-Run: \([0-9]\{1,20\}\)$/\1/p' <<< "$MESSAGE" | tail -1)"
             image="$(sed -n 's/^Image-Roll-Image: \(cloud-native-auto-[a-z0-9-]\{1,44\}\)$/\1/p' <<< "$MESSAGE" | tail -1)"
             kind=roll attempt=1
-            if [[ "$MESSAGE" == "cmux-vm: image rollback "* ]]; then kind=rollback; fi
+            if [[ "$MESSAGE" == "cmux-vm: image rollback "* ]]; then
+              kind=rollback
+              # A rollback whose image failed lands the next one with its attempt, so the bound holds across commits.
+              n="$(sed -n 's/^Image-Roll-Attempt: \([1-9][0-9]\{0,1\}\)$/\1/p' <<< "$MESSAGE" | tail -1)"
+              attempt="${n:-1}"
+            fi
           else
             run="$IN_RUN" image="$IN_IMAGE" kind=rollback attempt="$IN_ATTEMPT"
             if [ "$IN_REDEPLOY" = true ]; then kind=roll; fi
@@ -1469,10 +1474,11 @@ jobs:
           cat "$RUNNER_TEMP/settle.json"
           outcome="$(jq -r .outcome "$RUNNER_TEMP/settle.json")"
           { echo "outcome=$outcome"; echo "next=$(jq -r .nextAttempt "$RUNNER_TEMP/settle.json")"; } >> "$GITHUB_OUTPUT"
+          { echo "judged=$(jq -r '.judged.image // empty' "$RUNNER_TEMP/settle.json")"; echo "judged_ok=$(jq -r '.judged.ok // false' "$RUNNER_TEMP/settle.json")"; } >> "$GITHUB_OUTPUT"
           echo "Image ${kind} ${run} (${image}): ${outcome}. $(jq -r .reason "$RUNNER_TEMP/settle.json")." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mint the push token
         id: push-token
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
+        if: steps.deploy-mode.outputs.enabled == 'true' && contains(fromJSON('["rollback","next"]'), steps.roll.outputs.outcome)
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
@@ -1485,7 +1491,7 @@ jobs:
       # 44852142963's mint answered 404, 2026-11-20). Read-only, cmux-platform alone.
       - name: Mint the cmux-platform read token (its image pins)
         id: pins-token
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
+        if: steps.deploy-mode.outputs.enabled == 'true' && contains(fromJSON('["rollback","next"]'), steps.roll.outputs.outcome)
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
@@ -1494,7 +1500,7 @@ jobs:
           repositories: cmux-platform
           permission-contents: read
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
+        if: steps.deploy-mode.outputs.enabled == 'true' && contains(fromJSON('["rollback","next"]'), steps.roll.outputs.outcome)
         with:
           repository: manaflow-ai/cmux-platform
           ref: refs/heads/main
@@ -1508,25 +1514,39 @@ jobs:
             .github/actions/ci-infra-lay
       - name: Roll the image back
         id: rollback
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
+        if: steps.deploy-mode.outputs.enabled == 'true' && contains(fromJSON('["rollback","next"]'), steps.roll.outputs.outcome)
         env:
           TOKEN: ${{ steps.push-token.outputs.token }}
           IMAGE: ${{ steps.roll.outputs.image }}
           ROLL: ${{ steps.roll.outputs.run }}
+          OUTCOME: ${{ steps.roll.outputs.outcome }}
+          FAILED: ${{ steps.roll.outputs.judged }}
+          NEXT: ${{ steps.roll.outputs.next }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          # rollback takes the roll's image out; next moves the image that rollback booted behind the others.
+          action=rollback target="$IMAGE"
+          if [ "$OUTCOME" = next ]; then action=next target="$FAILED"; fi
           {
-            echo "cmux-vm: image rollback ${IMAGE} (production deploy or smoke red on ${GITHUB_SHA:0:12})"
-            echo
-            echo "The production deploy or the product create on ${IMAGE} was not green in ${RUN_URL}; the image leaves"
-            echo "VM_BOOT_IMAGES and the entry before it boots again."
+            if [ "$action" = next ]; then
+              echo "cmux-vm: image rollback ${IMAGE}, next image (${FAILED} failed too on ${GITHUB_SHA:0:12})"
+              echo
+              echo "The product create on ${FAILED}, which the rollback of ${IMAGE} put first, failed in ${RUN_URL}; the next"
+              echo "proven image of VM_BOOT_IMAGES boots."
+            else
+              echo "cmux-vm: image rollback ${IMAGE} (production deploy or smoke red on ${GITHUB_SHA:0:12})"
+              echo
+              echo "The production deploy or the product create on ${IMAGE} was not green in ${RUN_URL}; the image leaves"
+              echo "VM_BOOT_IMAGES and the newest proven entry boots."
+            fi
             echo
             echo "Image-Roll-Run: ${ROLL}"
             echo "Image-Roll-Image: ${IMAGE}"
             echo "Image-Roll-Rollback-Of: ${GITHUB_SHA}"
+            if [ "$action" = next ]; then echo "Image-Roll-Attempt: ${NEXT}"; fi
           } > "$RUNNER_TEMP/message.txt"
-          images/cmux-vm/image-roll-push.sh rollback --image "$IMAGE" --message-file "$RUNNER_TEMP/message.txt" \
+          images/cmux-vm/image-roll-push.sh "$action" --image "$target" --message-file "$RUNNER_TEMP/message.txt" \
             --platform-wrangler "$GITHUB_WORKSPACE/cmux-platform-pins/wrangler.jsonc" | tee "$RUNNER_TEMP/rollback.out"
           tail -1 "$RUNNER_TEMP/rollback.out" | sed 's/^/Rollback: /' >> "$GITHUB_STEP_SUMMARY"
       # The roll's last write: a green roll moves cmux-platform's fallback pin (its root wrangler.jsonc
@@ -1673,12 +1693,16 @@ jobs:
           ROLLBACK: ${{ steps.rollback.outputs.result }}
           ROLLBACK_SHA: ${{ steps.rollback.outputs.sha }}
           RETRY: ${{ steps.retry.outcome }}
+          JUDGED: ${{ steps.roll.outputs.judged }}
+          JUDGED_OK: ${{ steps.roll.outputs.judged_ok }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           # A retry whose dispatch failed leaves nothing to verify the rollback: as loud as rollback_failed.
           if [ "$OUTCOME" = retry ] && [ "$RETRY" != success ]; then OUTCOME=rollback_failed; fi
+          # So does a next image whose commit did not land: no deploy follows.
+          if [ "$OUTCOME" = next ] && [ "$ROLLBACK" != pushed ]; then OUTCOME=rollback_failed; fi
           seen="deploy ${DEPLOY:-none}, product smoke ${PRODUCT:-not run}, booted ${BOOT:-nothing}"
           if [ "$KIND" = roll ]; then
             jq -n --arg now "$now" --arg run "$RUN_URL" --arg commit "$GITHUB_SHA" --arg deploy "$DEPLOY" --arg product "${PRODUCT:-}" \
@@ -1697,11 +1721,18 @@ jobs:
           else
             jq -n --arg now "$now" --arg run "$RUN_URL" --arg commit "$GITHUB_SHA" --arg deploy "$DEPLOY" --arg product "${PRODUCT:-}" \
               --arg boot "${BOOT:-}" --arg outcome "$OUTCOME" --arg attempt "$ATTEMPT" \
-              '{rollback: {result: (if $outcome == "retry" then "retrying" else $outcome end),
+              '{rollback: {result: (if $outcome == "retry" or $outcome == "next" then "retrying" else $outcome end),
                   deploys: {($attempt): {commit: $commit, run: $run, deploy: $deploy, product_smoke: (if $product == "" then "not-run" else $product end), boot_image: $boot, at: $now}}},
                 rollback_failed: ($outcome == "rollback_failed")}' \
               | bash images/cmux-vm/image-roll-record.sh "$ROLL" || echo "::warning title=Image roll record::the record was not written"
-            case "$OUTCOME" in verified|retry) exit 0 ;; esac
+            # What the create showed about the image it was to boot, in that image's own record: a later rollback reads it.
+            judged_run="$(sed -n 's/^cloud-native-auto-[a-z0-9-]*-\([0-9]\{1,20\}\)-[0-9]*$/\1/p' <<< "$JUDGED")"
+            if [ -n "$judged_run" ]; then
+              jq -n --arg id "$GITHUB_RUN_ID" --arg image "$JUDGED" --argjson ok "$JUDGED_OK" --arg at "$now" \
+                '{rollback_boots: {($id): {image: $image, ok: $ok, at: $at}}}' \
+                | bash images/cmux-vm/image-roll-record.sh "$judged_run" || echo "::warning title=Image roll record::what ${JUDGED} showed was not written"
+            fi
+            case "$OUTCOME" in verified|retry|next) exit 0 ;; esac
             what="the rollback of ${IMAGE} is not verified after production deploy ${ATTEMPT} (${seen}); production may still boot it: rollback_failed"
           fi
           echo "::error title=Cloud VM image roll::${what}"

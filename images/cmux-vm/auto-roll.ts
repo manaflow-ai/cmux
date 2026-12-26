@@ -26,10 +26,13 @@
 //   bun images/cmux-vm/auto-roll.ts widen [--hold <reason>] [--dry-run] [--wrangler <path>]
 //     Steps production's first entry's rolloutPct to the next of 1/10/50/100 (the field is dropped at 100); a
 //     --hold reason, or a first entry with no rolloutPct, changes nothing. Prints JSON: widened, image, from, to, reason.
-//   bun images/cmux-vm/auto-roll.ts rollback --image <id> [--wrangler <path>] [--platform-wrangler <path>]
+//   bun images/cmux-vm/auto-roll.ts rollback --image <id> [--wrangler <path>] [--platform-wrangler <path>] [--records-ref <ref>]
 //     (refuses an image cmux-platform pins)
-//     Removes an auto-rolled image from both lists wherever it is, so it can never be first again (when it was
-//     first, the entry before it boots again). Prints what it did; never removes a hand-approved image.
+//     Removes an auto-rolled image from both lists wherever it is, so it can never be first again. When it was
+//     first, the newest proven image boots (provenFirst below; --records-ref: the fetched cloud-image-rolls branch);
+//     an unproven one only when none is left, with a warning. Prints what it did; never removes a hand-approved image.
+//   bun images/cmux-vm/auto-roll.ts next --image <id> [--wrangler <path>] [--platform-wrangler <path>] [--records-ref <ref>]
+//     The image a rollback put first failed too: moves it behind every other one, so the next proven image boots.
 //   bun images/cmux-vm/auto-roll.ts settle --kind roll|rollback --image <id> --deploy <result> --product <outcome> [--smoke-ran <gate output>] [--worker-deploy <step outcome>]
 //       --boot-image <id> --deployed-wrangler <path> [--wrangler <tip path>] [--attempt <n>]
 //     What cmux-vm.yml's image-roll-settle does after a roll or rollback commit's production deploy and smoke
@@ -348,12 +351,61 @@ export function approve(text: string, entry: BootImage, keep: readonly string[] 
   return { text: out, previousFirst: prod[0]?.id ?? "", large: listLarge };
 }
 
+/** One roll's record (rolls/<run id>.json on the branch cloud-image-rolls), as far as it says whether its image boots. */
+export type RollRecord = {
+  production?: { green?: boolean; boot_image?: string; smoke_done_at?: string };
+  /** What a rollback's settle saw of this image as production's first, by run id (cmux-vm.yml image-roll-settle). */
+  rollback_boots?: Record<string, { image?: string; ok?: boolean; at?: string }>;
+};
+
+/** Whether the newest thing its record says about `id` is that production booted it. No record is no proof. */
+export function bootedGreen(record: RollRecord | undefined, id: string): boolean {
+  const seen = Object.values(record?.rollback_boots ?? {}).filter((b) => b.image === id).map((b) => ({ ok: b.ok === true, at: b.at ?? "" }));
+  if (record?.production?.green === true && record.production.boot_image === id) seen.push({ ok: true, at: record.production.smoke_done_at ?? "" });
+  return seen.sort((a, b) => (a.at < b.at ? -1 : 1)).at(-1)?.ok ?? false;
+}
+
+/** The roll run an auto-rolled image's id names, "" for a hand-approved one. */
+export const rollRunOf = (id: string): string => (id.startsWith(AUTO_PREFIX) ? (/-([0-9]{1,20})-[0-9]+$/u.exec(id)?.[1] ?? "") : "");
+
+/**
+ * The listed images production has booted green: by their roll's record, and cmux-platform's pins (its pin moves only to a
+ * proven image) unless a newer record says it failed. The fallback image counts too. Another hand-approved entry does
+ * not: the old ones no longer connect (FALLBACK_FILE).
+ */
+export function provenImages(text: string, pins: readonly string[], record: (run: string) => RollRecord | undefined): Set<string> {
+  const listed = new Set((["production", "staging"] as const).flatMap((env) => locate(text, env).images.map((i) => i.id)));
+  const proven = new Set<string>([fallbackImage().id]);
+  for (const id of listed) {
+    const run = rollRunOf(id);
+    const known = run === "" ? undefined : record(run);
+    const failed = Object.values(known?.rollback_boots ?? {}).some((b) => b.image === id && b.ok === false);
+    if (bootedGreen(known, id) || (pins.includes(id) && !failed)) proven.add(id);
+  }
+  return proven;
+}
+
+/** `images` with the proven ones where the environment boots, each group in its old order (newest first), `failed` last. */
+export function provenFirst(images: BootImage[], env: Env, proven: ReadonlySet<string>, failed = ""): BootImage[] {
+  const newestFirst = BOOT_ENTRY[env] === "first";
+  const ordered = newestFirst ? images : [...images].reverse();
+  const rank = (i: BootImage) => (i.id === failed ? 2 : proven.has(i.id) ? 0 : 1);
+  const out = [0, 1, 2].flatMap((r) => ordered.filter((i) => rank(i) === r));
+  return newestFirst ? out : out.reverse();
+}
+
+const unprovenWarning = (id: string) => `no listed image is proven: ${id} boots next and has never booted green in production`;
+
 /**
  * Takes a failed auto-rolled image out of both lists, first or not. A failed image a newer roll sits above stays
  * second only until that newer roll is rolled back, and would then boot again with no check; removing it wherever
  * it is means it can never come back.
+ *
+ * When it was first, what boots next goes live before any create has tried it there. So the newest proven image goes
+ * first, past images whose own roll was never judged (settle's `unjudged`, a cancelled run); an unproven one only when no
+ * proven one is left, with a warning. Behind a newer first image the order stays: that roll's own settle judges it.
  */
-export function rollback(text: string, id: string, keep: readonly string[] = []): { text: string; rolledBack: boolean; reason: string; nowFirst: string } {
+export function rollback(text: string, id: string, keep: readonly string[] = [], proven?: ReadonlySet<string>): { text: string; rolledBack: boolean; reason: string; nowFirst: string; warning?: string } {
   const prod = locate(text, "production").images;
   const first = prod[0]?.id ?? "";
   if (!id.startsWith(AUTO_PREFIX)) return { text, rolledBack: false, reason: `${id} is not an auto-rolled image`, nowFirst: first };
@@ -361,13 +413,34 @@ export function rollback(text: string, id: string, keep: readonly string[] = [])
   const staging = locate(text, "staging").images;
   const inProd = prod.some((i) => i.id === id);
   if (!inProd && !staging.some((i) => i.id === id)) return { text, rolledBack: false, reason: `${id} is in neither list`, nowFirst: first };
-  const nextProd = prod.filter((i) => i.id !== id);
+  const reorder = first === id && proven !== undefined;
+  const without = (env: Env, images: BootImage[]) => {
+    const left = images.filter((i) => i.id !== id);
+    return reorder ? provenFirst(left, env, proven) : left;
+  };
+  const nextProd = without("production", prod);
   if (inProd && nextProd.length === 0) return { text, rolledBack: false, reason: `${id} is production's only image`, nowFirst: first };
   let out = inProd ? replaceList(text, "production", nextProd) : text;
-  if (staging.some((i) => i.id === id)) out = replaceList(out, "staging", staging.filter((i) => i.id !== id));
+  if (reorder || staging.some((i) => i.id === id)) out = replaceList(out, "staging", without("staging", staging));
   const nowFirst = nextProd[0]?.id ?? "";
   if (!nowFirst) return { text: out, rolledBack: true, reason: `${id} removed from staging; production lists no image and boots its pin`, nowFirst };
-  return { text: out, rolledBack: true, reason: first === id ? `${id} removed; ${nowFirst} boots again` : `${id} removed; ${nowFirst} stays first`, nowFirst };
+  const warning = reorder && !proven.has(nowFirst) ? { warning: unprovenWarning(nowFirst) } : {};
+  return { text: out, rolledBack: true, reason: first === id ? `${id} removed; ${nowFirst} boots again` : `${id} removed; ${nowFirst} stays first`, nowFirst, ...warning };
+}
+
+/**
+ * The image a rollback put first failed its create too: every other image goes before it, the proven ones first. It stays
+ * listed (cmux-platform may pin it, and one red create of an image that was green can be the provider's), as the last choice.
+ */
+export function nextImage(text: string, failed: string, proven: ReadonlySet<string>): { text: string; moved: boolean; reason: string; nowFirst: string; warning?: string } {
+  const prod = locate(text, "production").images;
+  const first = prod[0]?.id ?? "";
+  if (first !== failed) return { text, moved: false, reason: `${failed} is no longer production's first image (${first || "none"} is)`, nowFirst: first };
+  if (prod.length < 2) return { text, moved: false, reason: `${failed} is production's only image`, nowFirst: first };
+  const next = provenFirst(prod, "production", proven, failed);
+  const nowFirst = next[0]!.id;
+  const out = replaceList(replaceList(text, "production", next), "staging", provenFirst(locate(text, "staging").images, "staging", proven, failed));
+  return { text: out, moved: true, reason: `${failed} failed; ${nowFirst} boots next`, nowFirst, ...(proven.has(nowFirst) ? {} : { warning: unprovenWarning(nowFirst) }) };
 }
 
 /**
@@ -504,6 +577,8 @@ export type SettleInput = {
   tipFirst: string;
   /** Whether the image is in either VM_BOOT_IMAGES list at the feat-cmux-next tip now. */
   tipHas: boolean;
+  /** How many images production's list has at the tip. Absent counts as more than one. */
+  tipCount?: number;
   /** Whether the image is in production's list in the deployed commit. */
   deployedHas: boolean;
   /** Whether the image is in staging's list in the deployed commit. */
@@ -511,8 +586,14 @@ export type SettleInput = {
   /** Rollback only: which production deploy of the rollback this was, 1 for the rollback commit's own. */
   attempt: number;
 };
-export type SettleOutcome = "green" | "superseded" | "unjudged" | "rollback" | "verified" | "retry" | "rollback_failed";
-export type Settle = { outcome: SettleOutcome; reason: string; nextAttempt: number };
+export type SettleOutcome = "green" | "superseded" | "unjudged" | "rollback" | "verified" | "retry" | "next" | "rollback_failed";
+export type Settle = {
+  outcome: SettleOutcome;
+  reason: string;
+  nextAttempt: number;
+  /** A rollback only: what this deploy's create says about the image it was to boot, kept in that image's own record. */
+  judged?: { image: string; ok: boolean };
+};
 
 /**
  * A roll: green only when the deploy and the product create are green and the create booted this image. A deploy
@@ -527,8 +608,10 @@ export type Settle = { outcome: SettleOutcome; reason: string; nextAttempt: numb
  * timeout, and the image may be live.
  *
  * A rollback: verified when its deploy and product create are green, the deployed production list no longer has
- * the rolled-back image and the create booted the deployed first entry. Otherwise the deploy is retried until ROLLBACK_DEPLOYS, then rollback_failed.
- * A rollback's settle never lands another rollback commit, so a rollback cannot loop.
+ * the rolled-back image and the create booted the deployed first entry. When the create failed on that image, the next
+ * deploy is of the next proven image (`next`: a commit that moves the failed one back), never of the same one again. A
+ * deploy that tried no image (it failed or never ran, the smoke never started, the provider answered 503) is sent again
+ * as it is. ROLLBACK_DEPLOYS deploys in all, then rollback_failed: every commit carries its attempt, so it cannot loop.
  */
 export function settle(s: SettleInput): Settle {
   const done = (outcome: SettleOutcome, reason: string, nextAttempt = 0): Settle => ({ outcome, reason, nextAttempt });
@@ -567,13 +650,18 @@ export function settle(s: SettleInput): Settle {
     return done("rollback", `${s.image} is not proven in production (${seen})`);
   }
   if (smokeGreen && !s.deployedHas && s.deployedFirst !== "" && s.bootImage === s.deployedFirst)
-    return done("verified", `rollback of ${s.image}: ${s.deployedFirst} boots in production again (${seen})`);
+    return { ...done("verified", `rollback of ${s.image}: ${s.deployedFirst} boots in production again (${seen})`), judged: { image: s.deployedFirst, ok: true } };
   // Production lists no image (it boots the platform's pin) and the rollback only took the image out of staging:
   // no production create can boot a "first entry", so the deployed lists are the proof. A failed deploy still retries.
   if (s.deploy === "success" && s.deployedFirst === "" && !s.deployedHas && !s.deployedStagingHas)
     return done("verified", `rollback of ${s.image}: gone from both lists in the deployed commit; production lists no image and boots its pin (${seen})`);
-  if (s.attempt < ROLLBACK_DEPLOYS) return done("retry", `rollback of ${s.image} not verified on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} (${seen}); deploying again`, s.attempt + 1);
-  return done("rollback_failed", `rollback of ${s.image} not verified after ${ROLLBACK_DEPLOYS} production deploys (${seen}); production may still boot it`);
+  const failed = s.deploy === "success" && s.product === "failure" && s.smokeRan !== false && s.createUnavailable !== true
+    && !s.deployedHas && s.deployedFirst !== "" && (s.bootImage === "" || s.bootImage === s.deployedFirst);
+  const judged = failed ? { judged: { image: s.deployedFirst, ok: false } } : {};
+  if (failed && s.attempt < ROLLBACK_DEPLOYS && s.tipFirst === s.deployedFirst && (s.tipCount ?? 2) > 1)
+    return { ...done("next", `rollback of ${s.image}: ${s.deployedFirst} failed on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} too (${seen}); the next proven image goes first`, s.attempt + 1), ...judged };
+  if (s.attempt < ROLLBACK_DEPLOYS) return { ...done("retry", `rollback of ${s.image} not verified on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} (${seen}); deploying again`, s.attempt + 1), ...judged };
+  return { ...done("rollback_failed", `rollback of ${s.image} not verified after ${ROLLBACK_DEPLOYS} production deploys (${seen}); production's first is ${s.deployedFirst || "none"}`), ...judged };
 }
 
 // ---- plan ----
@@ -919,6 +1007,19 @@ function pinsFrom(rest: string[]): string[] {
   return pins;
 }
 
+/** Reads one roll's record at `ref` (the branch cloud-image-rolls, fetched); none for "", a missing or an unread one. */
+function recordReader(ref: string): (run: string) => RollRecord | undefined {
+  return (run) => {
+    const shown = ref === "" ? undefined : git(["show", `${ref}:rolls/${run}.json`]);
+    if (shown?.status !== 0) return undefined;
+    try {
+      return JSON.parse(shown.stdout) as RollRecord;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   const wrangler = arg(rest, "--wrangler", DEFAULT_WRANGLER);
@@ -971,11 +1072,13 @@ async function main(argv: string[]): Promise<number> {
     console.log(JSON.stringify({ image: { id: entry.id, revision: entry.revision, snapshotId: entry.snapshotId }, previousFirst, large, rolloutPct: rolloutPct ?? 100 }, null, 2));
     return 0;
   }
-  if (command === "rollback") {
+  if (command === "rollback" || command === "next") {
     const before = readFileSync(wrangler, "utf8");
-    const result = rollback(before, arg(rest, "--image"), pinsFrom(rest));
-    if (result.rolledBack) writeFileSync(wrangler, result.text);
-    console.log(JSON.stringify({ rolledBack: result.rolledBack, reason: result.reason, nowFirst: result.nowFirst }, null, 2));
+    const pins = pinsFrom(rest);
+    const proven = provenImages(before, pins, recordReader(arg(rest, "--records-ref", "")));
+    const { text, ...said } = command === "rollback" ? rollback(before, arg(rest, "--image"), pins, proven) : nextImage(before, arg(rest, "--image"), proven);
+    if (text !== before) writeFileSync(wrangler, text);
+    console.log(JSON.stringify(said, null, 2));
     return 0;
   }
   if (command === "widen") {
@@ -1013,6 +1116,7 @@ async function main(argv: string[]): Promise<number> {
       deployedFirst: deployed.prod[0] ?? "",
       tipFirst: tip.prod[0] ?? "",
       tipHas: tip.prod.includes(image) || tip.staging.includes(image),
+      tipCount: tip.prod.length,
       deployedHas: deployed.prod.includes(image),
       deployedStagingHas: deployed.staging.includes(image),
       attempt,
@@ -1048,7 +1152,7 @@ async function main(argv: string[]): Promise<number> {
     if (!skew.ok) console.error(`skew: ${skew.why}`);
     return skew.ok ? 0 : 1;
   }
-  console.error("usage: auto-roll.ts plan|approve|widen|rollback|settle|check|skew ... (see the header)");
+  console.error("usage: auto-roll.ts plan|approve|widen|rollback|next|settle|check|skew ... (see the header)");
   return 2;
 }
 
