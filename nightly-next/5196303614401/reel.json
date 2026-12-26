@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "build": "5196303614401",
+  "notes": "notes/5196303614401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89580,
+      "title": "perf(webviews): wave 41 streaming JSON LRU caches, localStorage memoization, shared CloudInferenceStore listener, and scoped fieldGrowth observer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89580/hv-d098beb349b9-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89587,
+      "title": "fix(acpmux): fix steer queue open lock/live focus, hat questions async race/IME, subagent stop scoping, and checkpoint copy reset",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89587/hv-7502d48ff36e-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89577,
+      "title": "perf(webviews): cut agent-pane draft_set, process/list, and hidden-tab events IPC storms",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89577/hv-c286826d4766-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89669,
+      "title": "ci: check daemon test profile before skipping fallback cargo cache",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89777,
+      "title": "CI: check one worker list before skipping the iPhone viewer evaluation",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89779,
+      "title": "fix(cloud-ts): require a confirmed test pass before clearing a failure on retry",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89778,
+      "title": "cmux-tui: Check public ID prefixes in the Rust selector module",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    }
+  ]
+}
