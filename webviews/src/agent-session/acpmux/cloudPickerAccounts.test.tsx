@@ -8,9 +8,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { heldFork } from "./forkHold";
+import { OnNewTab } from "./newTabComposer";
 import { setNativeHost } from "./native";
 import { takeHandedCloudStart } from "./commandPlace";
-import { CLOUD_TEAM_CHANGE_EVENT } from "./cloudMachines";
+import { CLOUD_TEAM_CHANGE_EVENT, setCloudMachinesForTestAccount } from "./cloudMachines";
+import { setExperimentSwitches } from "../../experiments/switches";
 import type { InferenceTiers } from "./inferenceConsent";
 import type { AcpmuxSnapshot } from "./model";
 import type { CloudServed } from "./cloudServed";
@@ -547,5 +549,166 @@ test.each([
       cloudInference.closeConsent();
     });
     cloudInference.clearDraftModes();
+  }
+});
+
+test.each(["legacy", "missing", "cloud", "signed out", "off", "peer", "remote", "custom", "offline"])(
+  "the cmux rail tab is independent of launch eligibility (%s)",
+  async (scenario) => {
+    root = createRoot(installDom());
+    const cloud = scenario === "cloud";
+    const local = {
+      id: "cmux",
+      name: "cmux",
+      endpoint: true as const,
+      requiresInferenceMode: scenario !== "custom",
+      models: [{ id: "stale", name: "Stale discovery model" }],
+    };
+    const launcher = scenario === "missing" ? [] : cloud ? [V2] : [local];
+    const snapshot: AcpmuxSnapshot = {
+      ...chat(cloud),
+      catalog: [
+        ...CATALOG,
+        { id: "antigravity", name: "Antigravity", models: MODELS },
+        { id: "opencode", name: "OpenCode", models: MODELS },
+        { id: "particle", name: "Particle-1", family: "opencode", models: [{ id: "custom" }] },
+        ...launcher,
+      ],
+      ...(scenario === "peer" || scenario === "remote" ? { origin: scenario } : {}),
+      summary: { sessionId: cloud ? "" : "running", harness: "claude", model: "opus", turnCount: cloud ? 0 : 2 },
+    };
+    const calls: unknown[] = [];
+    const reads: string[] = [];
+    setNativeHost(async (method, params) => {
+      if (method === "action.run") calls.push(params.id);
+    });
+    try {
+      setCloudMachinesForTestAccount(scenario === "signed out" ? false : undefined);
+      cloudInference.hear({
+        "cmux.cloud": {
+          inference:
+            scenario === "legacy"
+              ? { ...INCLUDED, offer: INCLUDED.offer.map(({ inference_mode: _mode, ...row }) => row) }
+              : { state: "unavailable" },
+        },
+      });
+      if (scenario === "off") setExperimentSwitches({ particleInferenceRelease: false });
+      cloudInference.connect({
+        ticket: async () => {
+          throw new Error("No consent from a rail action");
+        },
+        ask: async (value) => {
+          reads.push(value);
+          if (scenario === "offline") throw new Error("offline");
+          return { "cmux.cloud": { inference: sharedStatus(false) } };
+        },
+      });
+      await act(async () => {
+        root!.render(
+          <ComposerPickers
+            snapshot={snapshot}
+            harnessesListed
+            showPlan
+            fork={!cloud}
+            onModel={(id) => {
+              calls.push(id);
+            }}
+            onHarness={(id) => {
+              calls.push(id);
+            }}
+            onMode={() => undefined}
+            onEffort={() => undefined}
+          />,
+        );
+      });
+      const click = async (node: HTMLElement | undefined | null) => {
+        expect(node).toBeTruthy();
+        await act(async () => {
+          node!.click();
+        });
+      };
+      await click(document.querySelector<HTMLElement>(".acpmux-model-name"));
+      const managed = () =>
+        [...document.querySelectorAll<HTMLElement>('[role="tab"]')].filter(
+          (tab) => tab.querySelector('[data-agent="cmux"]') && tab.getAttribute("aria-label") === "cmux",
+        );
+      if (["off", "peer", "remote", "custom"].includes(scenario)) {
+        expect(document.querySelector('[role="tab"][title*="cmux · Unavailable"]')).toBeNull();
+        if (scenario === "custom") {
+          const own = document.querySelector<HTMLElement>('[data-tab-key="cmux"]');
+          await click(own);
+          expect(document.body.textContent).toContain("Stale discovery model");
+        } else expect(managed()).toHaveLength(0);
+        return;
+      }
+      expect(managed()).toHaveLength(1);
+      const tab = managed()[0]!;
+      if (!cloud) {
+        const keys = [...document.querySelectorAll<HTMLElement>("[data-tab-key]")].map((el) => el.dataset.tabKey);
+        expect(keys.indexOf("cmux")).toBe(keys.indexOf("gemini") + 1);
+        expect(keys.indexOf("cmux")).toBeLessThan(keys.indexOf("opencode"));
+      }
+      await click(tab);
+      expect(document.querySelector('[role="option"]')).toBeNull();
+      expect(document.body.textContent).not.toContain("Stale discovery model");
+      const signIn = scenario === "signed out";
+      await click(
+        [...document.querySelectorAll<HTMLElement>('[role="button"],button')].find(
+          (el) => el.textContent?.trim() === (signIn ? "Sign in to cmux" : "Refresh models"),
+        ),
+      );
+      expect(calls).toEqual(signIn ? ["palette.auth.signIn"] : []);
+      expect(reads).toEqual(signIn ? [] : ["status"]);
+      expect(cloudInference.consent()).toBeUndefined();
+      if (scenario === "offline") {
+        expect(document.body.textContent).toContain("Couldn’t refresh models");
+        expect(document.querySelector('[role="option"]')).toBeNull();
+      }
+      if (scenario === "legacy" || cloud) {
+        expect(managed()).toHaveLength(1);
+        expect(managed()[0]!.getAttribute("aria-selected")).toBe("true");
+        expect(
+          [...document.querySelectorAll('[role="option"]')].some((row) => row.textContent?.includes("Particle-1")),
+        ).toBe(true);
+      }
+    } finally {
+      cloudInference.connect(undefined);
+      setNativeHost(undefined);
+      await teardown();
+      setExperimentSwitches({});
+      setCloudMachinesForTestAccount(undefined);
+    }
+  },
+);
+
+test("a clean Mac with no default can discover cmux before installing an agent", async () => {
+  root = createRoot(installDom());
+  setCloudMachinesForTestAccount(false);
+  cloudInference.hear({ "cmux.cloud": { inference: { state: "unavailable" } } });
+  try {
+    await act(async () => {
+      root!.render(
+        <OnNewTab.Provider value={true}>
+          <ComposerPickers
+            snapshot={{ ...chat(false), catalog: [], summary: { sessionId: "", turnCount: 0 } }}
+            harnessesListed
+            showPlan
+            onModel={() => undefined}
+            onMode={() => undefined}
+            onEffort={() => undefined}
+            onAddAgent={() => undefined}
+          />
+        </OnNewTab.Provider>,
+      );
+    });
+    await act(async () => {
+      document.querySelector<HTMLElement>(".acpmux-model .acpmux-picker-button")!.click();
+    });
+    expect(document.querySelector('[role="tab"][aria-label="cmux"] [data-agent="cmux"]')).toBeTruthy();
+    expect(document.body.textContent).toContain("Sign in to cmux");
+    expect(document.querySelector('[role="option"]')).toBeNull();
+  } finally {
+    await teardown();
+    setCloudMachinesForTestAccount(undefined);
   }
 });

@@ -746,6 +746,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const draftMode = useCloudInferenceDraft(props.inferenceTarget);
   const {
     catalog,
+    cmuxAccess,
     harness,
     label,
     chip,
@@ -937,11 +938,10 @@ export function ModelPicker(given: ModelPickerProps) {
   const fastText = t("picker.fastOn");
   const unavailableText = t("picker.unavailable");
   const notInstalledText = t("harnesses.notInstalled");
-  const statusTexts = {
-    notInstalled: notInstalledText,
-    unavailable: unavailableText,
-    checking: t("harnesses.checking"),
-  };
+  const statusTexts = useMemo(
+    () => ({ notInstalled: notInstalledText, unavailable: unavailableText, checking: t("harnesses.checking") }),
+    [notInstalledText, unavailableText, t],
+  );
   const signInNoteFor = useCallback(
     (entry: HarnessChoice) =>
       cloudNeedsConnection(entry)
@@ -1076,7 +1076,25 @@ export function ModelPicker(given: ModelPickerProps) {
       harnesses.find((entry) => props.profiles?.[entry.id]?.some((profile) => profile.id === held.harness)))
     : undefined;
   // Folder profiles supply models and trust/enable state but are never harness choices or rail tabs.
-  const railHarnesses = useMemo(() => harnesses.filter((entry) => !entry.folder), [harnesses]);
+  const accessTab = useMemo<HarnessChoice | undefined>(
+    () =>
+      cmuxAccess && {
+        id: cmuxAccess.id,
+        ids: [cmuxAccess.id],
+        name: cmuxAccess.name,
+        mark: cmuxAccess.mark,
+        accountName: cmuxAccess.accountName,
+        models: [],
+        pickable: true,
+        unavailable: cmuxAccess.note,
+      },
+    [cmuxAccess],
+  );
+  const railHarnesses = useMemo(() => {
+    const rail = harnesses.filter((entry) => !entry.folder);
+    if (accessTab) rail.push(accessTab);
+    return rail;
+  }, [harnesses, accessTab]);
   // A started chat offers no Add harness… row: it adds none to the chat.
   const onAddAgent = props.harnessFixed || cloudServed ? undefined : addAgent;
   const navigableHarnesses = useMemo(
@@ -1104,7 +1122,9 @@ export function ModelPicker(given: ModelPickerProps) {
   const starredView = selectedHarness === STARRED;
   const selected = starredView
     ? undefined
-    : (harnesses.find((entry) => entry.ids.includes(selectedHarness ?? "")) ?? current);
+    : accessTab && selectedHarness === accessTab.id
+      ? accessTab
+      : (harnesses.find((entry) => entry.ids.includes(selectedHarness ?? "")) ?? current);
   const selectedSetup = selected && !cloudServed ? props.setups?.[selected.acpmuxHarness ?? selected.id] : undefined;
   const fastLocked = Boolean(
     (selected && cloudDisconnected(selected)) || (currentEntry && cloudDisconnected(currentEntry)),
@@ -1847,6 +1867,7 @@ export function ModelPicker(given: ModelPickerProps) {
     const visibleRail = filterFork
       ? rail.filter((family) => takes(family.id) || family.notInstalled === true || family.unavailable === true)
       : rail;
+    if (cmuxAccess) visibleRail.push(cmuxAccess);
     // Deduplicate Starred across routes of the same family (and harnesses sharing a model id),
     // preferring the chat's running harness, then each family tab's lead route, while keeping rail order.
     const tabs = familyTabs(visibleRail);
@@ -1886,6 +1907,7 @@ export function ModelPicker(given: ModelPickerProps) {
   }, [
     modelsNeeded,
     quick,
+    cmuxAccess,
     cloudServed,
     pickerStyle,
     harnessFixed,
@@ -1914,7 +1936,7 @@ export function ModelPicker(given: ModelPickerProps) {
     props.profiles,
     signedOut,
     claudeConnect,
-    unavailableText,
+    statusTexts,
     catalog,
     catalogRefresh,
     refreshCatalog,
@@ -2672,7 +2694,7 @@ export function ModelPicker(given: ModelPickerProps) {
                     }}
                     // Hover only warms the harness; models show on click or arrow key (Leo 2026-10-11: a list that
                     // swaps under the pointer picks the wrong row).
-                    onPointerEnter={() => onHarnessHint?.(entry.acpmuxHarness ?? entry.id)}
+                    onPointerEnter={() => entry !== accessTab && onHarnessHint?.(entry.acpmuxHarness ?? entry.id)}
                     onClick={() => {
                       if (enableProfile(entry)) return;
                       showTab(entry.id, index, true);
@@ -2886,7 +2908,22 @@ export function ModelPicker(given: ModelPickerProps) {
                     ))}
                   </output>
                 )}
-                {selected && !searching && !starredView && missingHere(selected) ? (
+                {selected && selected === accessTab && cmuxAccess && !searching ? (
+                  <>
+                    <div className={emptyNote}>{cmuxAccess.note}</div>
+                    <Button
+                      bare
+                      type="button"
+                      className={modelRow}
+                      onClick={() => {
+                        if (!cmuxAccess.logInKeepsOpen) close();
+                        cmuxAccess.logIn?.();
+                      }}
+                    >
+                      {cmuxAccess.logInLabel}
+                    </Button>
+                  </>
+                ) : selected && !searching && !starredView && missingHere(selected) ? (
                   <>
                     <div className={emptyNote}>
                       {t("harnesses.notInstalledNamed", {
@@ -3044,7 +3081,11 @@ export function ModelPicker(given: ModelPickerProps) {
                         model.id === props.inferenceTarget?.model &&
                         owner?.id === props.inferenceEntry &&
                         !!(model.prepaidZdr || model.creditsRequired);
-                      const checked = paidDraft ? false : held ? model.id === held.model && !!owner?.ids.includes(held.harness) : ran;
+                      const checked = paidDraft
+                        ? false
+                        : held
+                          ? model.id === held.model && !!owner?.ids.includes(held.harness)
+                          : ran;
                       const favorite = favorites.has(model.id);
                       return (
                         <ModelRow
