@@ -284,7 +284,7 @@ public struct WorkspacesList: View {
             .background { WorkspacesToolbarHost(host: self) }
             // New Workspace and new task: the compose button and the inline composer beside it above
             // the tab bar (one line, the button's height), and the room the rows leave under them.
-            .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
+            .modifier(ComposeRowRoom())
             .overlay { WorkspaceComposeHost(host: self) }
             // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox
             // (every workspace), so it is its own view, re-run by a Mac update instead of this page.
@@ -1543,7 +1543,7 @@ public struct WorkspacesList: View {
     /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
     /// the target Mac, and the other ways to start in its panel, drawn from `model` (a snapshot of
     /// `composeModel()`, `WorkspaceComposeHost`). `presented` tells the snapshot the panel opened or closed.
-    func composeButton(_ model: WorkspaceComposeModel, presented: @escaping (Bool) -> Void) -> some View {
+    func composeButton(_ model: WorkspaceComposeModel, row: ComposeRowLayout, presented: @escaping (Bool) -> Void) -> some View {
         let target = model.target
         return WorkspaceComposeButton(
             creator: creator, target: target, showsMacPicker: model.showsMacPicker, sameNames: model.sameNames,
@@ -1554,7 +1554,8 @@ public struct WorkspacesList: View {
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
             browsesFolders: model.browsesFolders,
             unavailable: { newWorkspaceUnavailable() },
-            presented: presented
+            presented: presented,
+            row: row
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
@@ -1562,8 +1563,8 @@ public struct WorkspacesList: View {
     }
 
     /// New task, inline (`InlineTaskComposer`): the composer bar beside the compose button.
-    func inlineComposer(composeOpen: Bool, expanded: Binding<Bool>) -> some View {
-        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded) { ws in
+    func inlineComposer(composeOpen: Bool, row: ComposeRowLayout, expanded: Binding<Bool>) -> some View {
+        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, row: row, expanded: expanded) { ws in
             openWorkspace(ws, status: .working)
         }
     }

@@ -50,6 +50,8 @@ struct ShellTabs: View {
     @Environment(AppStore.self) private var store: AppStore?
     @Environment(BillingModel.self) private var billing: BillingModel?
     @Environment(\.cmuxMobileToastSlot) private var toastSlot
+    /// The bar's Search button's frame, for the Workspaces compose button.
+    @State private var searchButton = SearchButtonPlace()
 
     var body: some View {
         ShellTabBar(
@@ -58,11 +60,13 @@ struct ShellTabs: View {
             selected: shell.tab,
             badges: [.chief: shell.tabBadges.chief, .workspaces: shell.tabBadges.workspaces, .feed: shell.tabBadges.feed],
             icons: icons,
-            page: { [store, billing, toastSlot] tab in
+            searchButton: searchButton,
+            page: { [store, billing, toastSlot, searchButton] tab in
                 AnyView(ShellTabPage(shell: shell, tab: tab)
                     .environment(store)
                     .environment(billing)
                     .environment(\.cmuxMobileToastSlot, toastSlot)
+                    .environment(\.cmuxMobileSearchButton, searchButton)
                     .cmuxMobileTint())
             })
         .ignoresSafeArea()
@@ -159,11 +163,12 @@ private struct ShellTabBar: UIViewControllerRepresentable {
     let selected: RootTab
     let badges: [RootTab: Int]
     let icons: [RootTab: ShellTabIcon]
+    let searchButton: SearchButtonPlace
     /// A tab's page, built once, the first time the tab shows.
     let page: @MainActor (RootTab) -> AnyView
 
     func makeUIViewController(context: Context) -> ShellTabBarController {
-        ShellTabBarController(page: { tab in UIHostingController(rootView: page(tab)) })
+        ShellTabBarController(searchButton: searchButton, page: { tab in UIHostingController(rootView: page(tab)) })
     }
 
     func updateUIViewController(_ controller: ShellTabBarController, context: Context) {
@@ -190,6 +195,8 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
     /// How many pages are pushed on a tab's stack.
     var depth: @MainActor (RootTab) -> Int = { _ in 0 }
     var searchTapped: @MainActor () -> Void = {}
+    /// Told where the bar draws Search, whenever that changes.
+    private let searchButton: SearchButtonPlace
     private let page: @MainActor (RootTab) -> UIViewController
     private var made: [RootTab: UITab] = [:]
     /// Each tab's glyph as last drawn, and its two images (``ShellTabImages``).
@@ -198,7 +205,8 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
     /// The selected tab's ``depth`` when the last touch came down on the bar.
     private var depthAtPress: Int?
 
-    init(page: @escaping @MainActor (RootTab) -> UIViewController) {
+    init(searchButton: SearchButtonPlace = SearchButtonPlace(), page: @escaping @MainActor (RootTab) -> UIViewController) {
+        self.searchButton = searchButton
         self.page = page
         super.init(nibName: nil, bundle: nil)
         delegate = self
@@ -221,6 +229,18 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
             guard let self, let tab = self.selectedTab, let root = self.root(of: tab) else { return }
             self.depthAtPress = self.depth(root)
         })
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        reportSearchButton()
+    }
+
+    /// Where the bar draws Search now. A hidden bar (a page pushed over the list) keeps the last
+    /// place, so the compose button is where it was when the bar comes back.
+    private func reportSearchButton() {
+        guard let window = view.window, !isTabBarHidden, let search = made[.search] else { return }
+        searchButton.report(search.frame(in: window))
     }
 
     /// The bar's tabs in order, the selected one, the badges and the glyphs, as the shell has them now.
