@@ -225,7 +225,11 @@ export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boole
 async function hold(d: MoveDeps, entry: MoveEntry): Promise<void> {
   if (!entry.local || !entry.threadId || !d.local.inCloud) return;
   try {
-    if (await d.local.inCloud(entry.local, { chatId: entry.chatId, threadId: entry.threadId })) d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), held: true });
+    if (!(await d.local.inCloud(entry.local, { chatId: entry.chatId, threadId: entry.threadId }))) return;
+    const now = d.registry.find(entry.chatId) ?? entry;
+    // Another process brought it home meanwhile: the hold came too late, so it is taken back.
+    if (now.place === "local") await d.local.resume(entry.local);
+    d.registry.put({ ...now, held: now.place === "cloud" });
   } catch (e) {
     d.log?.(`hold ${entry.local}: ${(e as Error).message}`);
   }
@@ -253,7 +257,8 @@ export async function holdMoved(d: MoveDeps): Promise<void> {
       );
     } else if (e.place === "cloud" && e.threadId && !e.held && d.local.inCloud) {
       const chat = await d.local.get(e.local).catch(() => undefined);
-      if (!chat) continue;
+      const now = d.registry.find(e.chatId);
+      if (!chat || now?.place !== "cloud" || now.threadId !== e.threadId) continue;
       if (chat.working || (chat.lastTurnAt ?? 0) > e.updatedAt) d.log?.(`${e.local} was used here after its move: not held for Cloud`);
       else await hold(d, e);
     }
@@ -268,8 +273,16 @@ async function heldEntry(d: MoveDeps, target: string, o: { force?: boolean }): P
     await d.local.resume(target, o);
     return "freed";
   }
-  const [here, { chat }] = [await d.local.get(target), await getChat(d.client, at.chatId)];
-  return d.registry.put({ chatId: at.chatId, agent: here.agent, agentSessionId: here.agentSessionId, cwd: here.cwd, local: target, threadId: at.threadId, policy: chat.policy, place: "cloud", held: true, updatedAt: 0 });
+  const here = await d.local.get(target);
+  const entry: MoveEntry = { chatId: at.chatId, agent: here.agent, agentSessionId: here.agentSessionId, cwd: here.cwd, local: target, threadId: at.threadId, policy: "here", place: "cloud", held: true, updatedAt: 0 };
+  try {
+    return d.registry.put({ ...entry, policy: (await getChat(d.client, at.chatId)).chat.policy });
+  } catch (e) {
+    // Neither the list nor Cloud has it: the copy here is all there is, and nothing else would ever let it go.
+    if (!unknownInCloud(e)) throw e;
+    await homeWithoutCloud(d, entry, o);
+    return "freed";
+  }
 }
 
 /** Cloud does not know the chat: not a server that lacks the route. */

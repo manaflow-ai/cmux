@@ -16,12 +16,13 @@ type Call = { method: string; params: Record<string, unknown> };
 type Mark = { chatId?: string; threadId?: string } | null;
 
 /** A daemon with the chats of `rows`; `held` is what it holds for Cloud. An `old` one knows no marks. */
-function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Record<string, Mark>; cloud?: (path: string) => unknown } = {}) {
+function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Record<string, Mark>; cloud?: (path: string) => unknown; asked?: (method: string) => void } = {}) {
   const dir = mkdtempSync("/tmp/cmux-mark-");
   const calls: Call[] = [];
   const held: Record<string, Mark> = { ...o.held };
   const socks = new Set<Socket>();
   const answer = (m: Call): unknown => {
+    o.asked?.(m.method);
     if (m.method === "initialize") return { _meta: { acpmux: { features: o.old ? ["sessionPause"] : ["sessionPause", "sessionInCloud"] } } };
     if (m.method === "_acpmux/sessions") return { sessions: rows };
     calls.push(m);
@@ -157,4 +158,29 @@ test("a chat that was never in Cloud is not woken by asking for it back", async 
   const d = daemon([row("s1")]);
   await expect(place(d.deps, "s1", "local")).rejects.toThrow("this chat has not been in Cloud");
   expect(d.calls.every((c) => c.params.fromCloud === "ask")).toBe(true);
+});
+
+test("a chat that neither the list nor Cloud has any more comes back with --force, and without it says why", async () => {
+  const cloud = () => Promise.reject(new CloudError(404, "gone", false, { code: "not_found" }));
+  const d = daemon([row("s1")], { held: { s1: { chatId: "mv_s1", threadId: "th_s1" } }, cloud });
+  await expect(place(d.deps, "s1", "local")).rejects.toThrow("--force");
+  expect(d.held.s1).toEqual({ chatId: "mv_s1", threadId: "th_s1" });
+  expect(await place(d.deps, "s1", "local", { force: true })).toMatchObject({ status: "moved", place: "local", local: "s1" });
+  expect(d.held.s1).toBeNull();
+  // A Cloud that does not answer is no "gone".
+  const down = daemon([row("s1")], { held: { s1: { chatId: "mv_s1", threadId: "th_s1" } }, cloud: () => Promise.reject(new CloudError(503, "down", true)) });
+  await expect(place(down.deps, "s1", "local", { force: true })).rejects.toThrow("down");
+  expect(down.held.s1).not.toBeNull();
+});
+
+test("a chat brought home while the bridge starts is not held again", async () => {
+  // Home before the start's look at the chat ended, and home only once the daemon was already told to hold it.
+  for (const at of ["_acpmux/sessions", "_acpmux/pause"]) {
+    const home = () => d.registry.put(entry("s1", { place: "local", held: false }));
+    const d: ReturnType<typeof daemon> = daemon([row("s1")], { asked: (method) => void (method === at && home()) });
+    d.registry.put(entry("s1"));
+    await holdMoved(d.deps);
+    expect(d.held.s1 ?? null).toBeNull();
+    expect(d.registry.find("s1")).toMatchObject({ place: "local", held: false });
+  }
 });

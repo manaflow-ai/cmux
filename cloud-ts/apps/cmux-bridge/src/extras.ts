@@ -137,7 +137,7 @@ export class Extras {
     };
     this.auto = new AutoCloud(this.deps, { lockPath: paths.lock, renewMs: Number(env.CMUX_CLOUD_V2_AUTO_RENEW_MS) || undefined });
     if (env.CMUX_CLOUD_V2_AUTO !== "off") this.auto.run();
-    if (this.registry.all().length) void holdMoved(this.deps);
+    void holdMoved(this.deps);
   }
 
   private localChats(): LocalChats {
