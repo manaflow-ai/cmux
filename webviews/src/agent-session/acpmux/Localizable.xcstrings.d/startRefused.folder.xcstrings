@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.folder" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". The folder is missing on the machine, or is no folder an agent can work in.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لا يمكن للجهاز استخدام هذا المجلد. اختر مجلدًا آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Uređaj ne može koristiti tu mapu. Odaberite drugu mapu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Maskinen kan ikke bruge den mappe. Vælg en anden mappe."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Rechner kann diesen Ordner nicht verwenden. Wähle einen anderen Ordner."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The machine can't use that folder. Pick another folder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La máquina no puede usar esa carpeta. Elige otra carpeta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La machine ne peut pas utiliser ce dossier. Choisissez un autre dossier."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La macchina non può usare quella cartella. Scegli un'altra cartella."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "マシンはそのフォルダを使用できません。別のフォルダを選んでください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ម៉ាស៊ីនមិនអាចប្រើថតនោះបានទេ។ ជ្រើសថតផ្សេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "컴퓨터에서 해당 폴더를 사용할 수 없습니다. 다른 폴더를 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Maskinen kan ikke bruke den mappen. Velg en annen mappe."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Maszyna nie może użyć tego folderu. Wybierz inny folder."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A máquina não pode usar essa pasta. Escolha outra pasta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Машина не может использовать эту папку. Выберите другую папку."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เครื่องใช้โฟลเดอร์นั้นไม่ได้ เลือกโฟลเดอร์อื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Makine o klasörü kullanamıyor. Başka bir klasör seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Машина не може використати цю папку. Виберіть іншу папку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Máy không thể dùng thư mục đó. Hãy chọn thư mục khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "该机器无法使用此文件夹。请选择其他文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "該機器無法使用此資料夾。請選擇其他資料夾。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -96,7 +96,7 @@ import { openPicker } from "../pickerOpeners";
 import type { CloudChatIdentity } from "../cloudChatRecovery";
 import { type PastTurn, readPastTurns } from "../pastChatModel";
 import { uploadForSend } from "../sendUploads";
-import { isStartSuperseded, startFailureNotice } from "../startFailure";
+import { isStartSuperseded, peerStartFailureText, startFailureNotice } from "../startFailure";
 import { translate } from "../i18n";
 import {
   computerUseGate,
@@ -2121,10 +2121,8 @@ export function paneSnapshotEffect({
           }).catch((error: unknown) => {
             // The handshake succeeded. A rejected folder/model is a creation failure on this connection,
             // not a reason to reconnect and repeat session/new forever.
-            console.warn("agent pane: the new chat on the machine did not start", error);
-            if (!cancelled && directClient.current === client)
-              // retry-prompt-ok: starting a chat again makes a new session.
-              client.notice(knownRefusalText(error) ?? translate("chat.newFailed"));
+            const line = peerStartFailureText(translate, error);
+            if (!cancelled && directClient.current === client) client.notice(line);
           });
         } else if (harness && hasPrompt) {
           void harnessSwitch.switchTo(harness, seeded.cwd, {

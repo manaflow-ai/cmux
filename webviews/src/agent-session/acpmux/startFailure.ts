@@ -4,6 +4,7 @@ import { isRawDaemonText, peerLinkFailure, peerLinkLine } from "./hostLine";
 import { knownRefusalText, startErrorMessage } from "./transportErrors";
 import type { Translate } from "./i18n";
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
+import { refusedReason, refusedText, unnamedRefusedText } from "./startRefusedText";
 import {
   CMUX_ROUTER_HARNESS,
   HARNESS_MISSING,
@@ -126,7 +127,9 @@ export function startFailureCode(error: unknown): string | undefined {
   // A start HarnessSwitch already failed hands back its code.
   if (typeof typed?.startCode === "string") return typed.startCode;
   if (typed?.interrupted === true) return START_CONNECTION_LOST;
-  return typeof typed?.code === "string" ? typed.code : undefined;
+  // acpmux answers with a numeric code and names the refusal in `reason`: one with its own sentence
+  // (startRefusedText.ts) is the card's code.
+  return typeof typed?.code === "string" ? typed.code : refusedReason(error);
 }
 
 /// Logs a failed start (`console.error` reaches the unified log, ConsoleErrorCapture), with the chat
@@ -176,11 +179,14 @@ export function startFailureNotice(t: Translate, harness: string | undefined, er
   // A peer chat whose machine is down names the machine, as its sends do.
   const peer = peerLinkFailure(error);
   if (peer) return peerLinkLine(peer, t);
+  // A refusal that starting again does not change says what the person can do, whatever the agent.
+  const refused = refusedText(t, code);
+  if (refused) return refused;
   const known = knownRefusalText(error, "transport.intentInvalidStart");
   if (!harness) {
     const reason = known ?? plainReason(startErrorMessage(error));
     // retry-prompt-ok: a start that failed for its own reason; Retry starts again.
-    return reason ? t("switch.failedUnnamed", { reason }) : t("chat.newFailed");
+    return reason ? t("switch.failedUnnamed", { reason }) : (unnamedRefusedText(t, error) ?? t("chat.newFailed"));
   }
   const name = agentName(harness);
   const view = startFailureView(t, {
@@ -195,7 +201,25 @@ export function startFailureNotice(t: Translate, harness: string | undefined, er
   return reason ? t("switch.failed", { agent: name, reason }) : view.sentence;
 }
 
+/// The line for a new chat that did not start on another machine, and its cause in the log: the
+/// machine that is down, the pane's or the host's own sentence, what the person can do about a refusal
+/// that stays (startRefusedText.ts), else the general one.
+export function peerStartFailureText(t: Translate, error: unknown): string {
+  logStartFailure("agent", undefined, startFailureCause(error));
+  const known = knownRefusalText(error);
+  if (known) return known;
+  // The host words another machine's typed refusal in the app's language (AgentRemoteStartRefusal).
+  const code = startFailureCode(error);
+  if (code?.startsWith("agent_session.") && error instanceof Error && error.message) return error.message;
+  const peer = peerLinkFailure(error);
+  // retry-prompt-ok: starting a chat again makes a new session.
+  return peer ? peerLinkLine(peer, t) : (unnamedRefusedText(t, error) ?? t("chat.newFailed"));
+}
+
 function startFailureSentence(t: Translate, switching: StartFailure): StartFailureView {
+  // The code and acpmux's words are the `cause`, which startFailureView puts under Details.
+  const refused = refusedText(t, switching.code);
+  if (refused) return { sentence: refused };
   if (switching.code && SERVICE_UNREACHABLE.has(switching.code))
     // Not shown by SwitchNotice: the pane restarts on its own (startFailureClearsByItself).
     // newtab/StartFailure still shows it.

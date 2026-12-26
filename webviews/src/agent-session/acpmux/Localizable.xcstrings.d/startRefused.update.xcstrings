@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.update" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". The machine runs an older cmux that cannot take this start.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "إصدار cmux على ذلك الجهاز قديم جدًا لهذه المحادثة. حدّث cmux هناك ثم ابدأ المحادثة مجددًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux na tom uređaju je prestar za ovaj chat. Ažurirajte cmux tamo, zatim ponovo pokrenite chat."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux på den maskine er for gammel til chatten. Opdater cmux der, og start så chatten igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux auf diesem Rechner ist zu alt für diesen Chat. Aktualisiere cmux dort und starte dann den Chat erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux on that machine is too old for this chat. Update cmux there, then start the chat again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux en esa máquina es demasiado antiguo para este chat. Actualiza cmux allí y vuelve a iniciar el chat."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux sur cette machine est trop ancien pour cette conversation. Mettez-y cmux à jour, puis redémarrez la conversation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux su quella macchina è troppo vecchio per questa chat. Aggiorna cmux lì, poi avvia di nuovo la chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "そのマシンの cmux はこのチャットには古すぎます。そこで cmux を更新してから、チャットを開始し直してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux នៅលើម៉ាស៊ីននោះចាស់ពេកសម្រាប់ការជជែកនេះ។ ធ្វើបច្ចុប្បន្នភាព cmux នៅទីនោះ រួចចាប់ផ្តើមការជជែកម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "해당 컴퓨터의 cmux가 너무 오래되어 이 채팅을 시작할 수 없습니다. 그곳에서 cmux를 업데이트한 다음 채팅을 다시 시작하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux på den maskinen er for gammel for chatten. Oppdater cmux der, og start chatten på nytt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux na tej maszynie jest za stary dla tego czatu. Zaktualizuj tam cmux, a potem ponownie uruchom czat."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O cmux nessa máquina é antigo demais para este chat. Atualize o cmux lá e inicie o chat de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux на той машине слишком старый для этого чата. Обновите там cmux, затем начните чат снова."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux บนเครื่องนั้นเก่าเกินไปสำหรับแชทนี้ อัปเดต cmux ที่นั่น แล้วเริ่มแชทใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O makinedeki cmux bu sohbet için çok eski. Orada cmux'u güncelleyin, sonra sohbeti yeniden başlatın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux на тій машині застарий для цього чату. Оновіть там cmux, потім почніть чат знову."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux trên máy đó quá cũ cho cuộc trò chuyện này. Hãy cập nhật cmux ở đó rồi bắt đầu lại cuộc trò chuyện."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "该机器上的 cmux 版本过旧，无法启动此对话。请在那里更新 cmux，然后重新启动对话。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "該機器上的 cmux 版本過舊，無法啟動此對話。請在那裡更新 cmux，然後重新啟動對話。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
