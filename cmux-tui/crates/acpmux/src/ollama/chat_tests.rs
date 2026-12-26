@@ -79,3 +79,31 @@ fn a_refusal_is_told_in_plain_words() {
         "{message}"
     );
 }
+
+/// A busy server is asked again without the person; one that refuses for good is asked once.
+#[tokio::test]
+async fn a_busy_server_is_asked_again() {
+    use std::io::{Read as _, Write as _};
+    for (statuses, asked, answered) in
+        [(&["503 Busy", "200 OK"][..], 2, true), (&["404 None"][..], 1, false)]
+    {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for status in statuses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+                )
+                .unwrap();
+            }
+            statuses.len()
+        });
+        let route = Route::new(&Survey { base, ..survey(true) }, None, "small:1b");
+        let sent = route.post("/api/chat", &json!({}), None).unwrap().send().await;
+        assert_eq!(sent.is_ok(), answered);
+        assert_eq!(server.join().unwrap(), asked);
+    }
+}

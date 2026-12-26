@@ -25,7 +25,11 @@ const ON: &str = "thinking";
 // timeout: silence, not length: a large model loads from disk for minutes before its first word.
 const SILENCE: Duration = Duration::from_secs(15 * 60);
 
-const UNREADABLE: &str = "Ollama sent an answer that cannot be read. Try again.";
+/// The waits before a busy server (502, 503) is asked again; after the last the person is told.
+const BUSY_WAITS: [Duration; 3] =
+    [Duration::from_millis(500), Duration::from_secs(2), Duration::from_secs(5)];
+const UNSENT: &str = "The request to Ollama could not be made.";
+const UNREADABLE: &str = "Ollama sent an answer that cannot be read.";
 
 /// Where a model runs, and its name there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,8 +60,7 @@ impl Route {
     }
 
     fn post(&self, path: &str, body: &Value, bound: Option<Duration>) -> Result<Post, Failure> {
-        let failed =
-            |_: reqwest::Error| (INTERNAL, "The request to Ollama could not be made.".into());
+        let failed = |_: reqwest::Error| (INTERNAL, UNSENT.to_owned());
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut client = crate::happy_dial::http_client()
             .read_timeout(SILENCE)
@@ -122,7 +125,7 @@ impl Route {
             let chunk = response
                 .chunk()
                 .await
-                .map_err(|_| (INTERNAL, "Ollama stopped answering. Try again.".to_owned()))?;
+                .map_err(|_| (INTERNAL, "Ollama stopped answering part way.".to_owned()))?;
             let last = chunk.is_none();
             held.extend_from_slice(&chunk.unwrap_or_default());
             let whole = if last {
@@ -193,10 +196,10 @@ impl Route {
                 )
             }
             Some(413) => "This message is too large for Ollama. Send less at once.".into(),
-            Some(429) => "Ollama's usage limit is reached. Try again later, or pick a model on \
-                          your own machine."
-                .into(),
-            Some(502 | 503) => "Ollama is busy or cannot be reached. Try again.".into(),
+            Some(429) => {
+                "Ollama's usage limit is reached. The models on your own machine have none.".into()
+            }
+            Some(502 | 503) => "Ollama is busy or cannot be reached.".into(),
             _ if said.contains("memory") => format!(
                 "{model} needs more memory than the machine it runs on has free. Pick a smaller \
                  model."
@@ -204,7 +207,7 @@ impl Route {
             _ if said.contains("not support tools") => {
                 format!("{model} cannot use tools, which this agent needs. Pick another model.")
             }
-            _ => format!("Ollama could not run {model}. Try again, or pick another model."),
+            _ => format!("Ollama could not run {model}. Another model may work."),
         };
         (INTERNAL, tell)
     }
@@ -216,18 +219,31 @@ struct Post {
 }
 
 impl Post {
+    /// Asks again by itself while the server says it is busy, which ran nothing yet.
     async fn send(self) -> Result<reqwest::Response, Failure> {
-        let response = self
-            .request
-            .send()
-            .await
-            .map_err(|_| (INTERNAL, format!("No Ollama answers at {}.", self.route.base)))?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
+        let mut waits = BUSY_WAITS.iter();
+        loop {
+            let again = self.request.try_clone();
+            let request = again.ok_or_else(|| (INTERNAL, UNSENT.to_owned()))?;
+            let response = request
+                .send()
+                .await
+                .map_err(|_| (INTERNAL, format!("No Ollama answers at {}.", self.route.base)))?;
+            let status = response.status().as_u16();
+            if response.status().is_success() {
+                return Ok(response);
+            }
+            if matches!(status, 502 | 503)
+                && let Some(wait) = waits.next()
+            {
+                // Chats refused together do not all come back at once.
+                tokio::time::sleep(wait.mul_f64(1.0 + crate::peer_link::jitter() / 2.0)).await;
+                continue;
+            }
+            let said = response.json::<Value>().await.unwrap_or_default();
+            let said = said["error"].as_str().unwrap_or_default();
+            return Err(self.route.refused(Some(status), said));
         }
-        let said = response.json::<Value>().await.unwrap_or_default();
-        Err(self.route.refused(Some(status.as_u16()), said["error"].as_str().unwrap_or_default()))
     }
 }
 
