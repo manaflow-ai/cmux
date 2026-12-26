@@ -210,7 +210,7 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     }
 
     /// Every Chief home's agent tab host starts with it: `chief:<home id>`.
-    public static let tabHostPrefix = "chief:"
+    public static let tabHostPrefix: String = chiefHomeTabHostPrefix
 
     private struct PathRequest: Encodable { let path: String }
 
@@ -286,7 +286,7 @@ package nonisolated struct ChiefHomeRules: Sendable {
         let data = try JSONSerialization.data(withJSONObject: request)
         let reply = try HomeRules.callJSON("chief_home." + name, String(decoding: data, as: UTF8.self))
         do {
-            return try JSONDecoder().decode(Out.self, from: Data(reply.utf8))
+            return try JSONCoders.decode(Out.self, from: Data(reply.utf8))
         } catch {
             throw HomeRulesError(op: "chief_home." + name, code: .decode, detail: String(describing: error))
         }

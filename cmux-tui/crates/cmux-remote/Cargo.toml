@@ -144,6 +144,11 @@ path = "tests/lane_setup_latency.rs"
 name = "machine_scale_stress_e2e"
 path = "tests/machine_scale_stress_e2e.rs"
 
+# crate-level inner attribute; a measurement (scripts/measure/mux-bridge-output-linux.sh)
+[[test]]
+name = "mux_bridge_output_bench"
+path = "tests/mux_bridge_output_bench.rs"
+
 # mutates process env/cwd; crate-level inner attribute
 [[test]]
 name = "no_dead_view_mux_e2e"

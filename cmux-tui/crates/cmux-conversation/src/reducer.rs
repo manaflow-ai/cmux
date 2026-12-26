@@ -199,7 +199,11 @@ pub fn create(request: &CreateRequest<'_>) -> Result<ConversationHead, Reject> {
     }
     for (index, participant) in request.participants.iter().enumerate() {
         validate_participant(participant)?;
-        if request.participants[..index].iter().any(|earlier| earlier.id == participant.id) {
+        if request
+            .participants
+            .get(..index)
+            .is_some_and(|prev| prev.iter().any(|earlier| earlier.id == participant.id))
+        {
             return Err(Reject::DuplicateParticipant);
         }
     }
@@ -545,7 +549,9 @@ fn require_participant(head: &ConversationHead, actor: &str) -> Result<(), Rejec
 /// reply may answer a message the owner already trimmed.
 fn validate_answers(answers: &[String], pending: &[String]) -> Result<(), Reject> {
     let distinct = |ids: &[String]| {
-        ids.iter().enumerate().all(|(i, id)| valid_token(id) && !ids[..i].contains(id))
+        ids.iter()
+            .enumerate()
+            .all(|(i, id)| valid_token(id) && ids.get(..i).is_none_or(|prev| !prev.contains(id)))
     };
     if answers.len() > crate::MAX_ANSWERS
         || !distinct(answers)

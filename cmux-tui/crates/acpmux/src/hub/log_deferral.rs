@@ -20,7 +20,7 @@ impl Hub {
         at: Option<u64>,
         stored_only: bool,
         notify: bool,
-    ) -> (EventRecord, bool) {
+    ) -> (Arc<EventRecord>, bool) {
         // A record that opens a turn while another is open ends that one first
         // (`turn_terminal.rs`): every turn the log opens ends in one `turn_result`.
         if dir == "mux" {
@@ -202,7 +202,7 @@ impl Hub {
                 true,
             );
             if !stored {
-                let mut refused = vec![(kind, record.msg)];
+                let mut refused = vec![(kind, Arc::unwrap_or_clone(record).msg)];
                 refused.extend(late);
                 let mut deferral = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner());
                 deferral.retry(refused);

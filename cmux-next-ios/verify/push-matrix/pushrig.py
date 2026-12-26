@@ -53,8 +53,35 @@ def tap_pgid():
         return None
 
 
+def _tail_lines(path, count):
+    if count <= 0:
+        return ""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            pos = f.tell()
+            if pos == 0:
+                return ""
+            need = count + 1
+            chunks = []
+            nl = 0
+            while pos > 0 and nl < need:
+                step = min(16384, pos)
+                pos -= step
+                f.seek(pos)
+                data = f.read(step)
+                chunks.append(data)
+                nl += data.count(b"\n")
+    except OSError:
+        return ""
+    buf = b"".join(reversed(chunks))
+    lines = buf.splitlines(keepends=True)
+    return b"".join(lines[-count:]).decode("utf-8", "replace")
+
+
 def mac():
-    src = glob.glob(os.path.join(ROOT, "mac-src", "*.app"))[0]
+    with os.scandir(os.path.join(ROOT, "mac-src")) as it:
+        src = next(e.path for e in it if e.name.endswith(".app"))
     m = Mac(RIG, src)
     m.launch_env = {
         "CMUX_NEXT_MOBILE_API_URL": f"http://127.0.0.1:{TAP_PORT}",
@@ -117,10 +144,14 @@ def main():
         sys.exit(r.returncode)
     elif cmd == "tail-log":
         path = os.path.join(m.hostd_state, "cmux-mobile-host.log")
-        n = args[0] if args else "40"
-        sys.stdout.write(subprocess.run(["tail", "-n", n, path], capture_output=True, text=True).stdout)
+        n = int(args[0]) if args else 40
+        sys.stdout.write(_tail_lines(path, n))
     elif cmd == "captured":
-        sys.stdout.write(open(CAPTURE).read() if os.path.exists(CAPTURE) else "")
+        try:
+            with open(CAPTURE) as f:
+                sys.stdout.write(f.read())
+        except FileNotFoundError:
+            pass
     elif cmd == "device-id":
         print(m.device_id() or "")
     elif cmd == "status":

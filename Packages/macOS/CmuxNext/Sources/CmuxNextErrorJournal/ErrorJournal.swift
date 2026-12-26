@@ -69,10 +69,13 @@ public actor ErrorJournal {
         guard !opened else { return }
         opened = true
         // The newest line per fingerprint wins (lines come oldest first); only winners are redacted.
+        let loadedLines = store.load()
         var newest: [String: StoredErrorEntry] = [:]
+        newest.reserveCapacity(loadedLines.count)
         var stale = false
-        for line in store.load() {
-            if line.redaction != redactor.rulesDigest { stale = true }
+        let digest = redactor.rulesDigest
+        for line in loadedLines {
+            if line.redaction != digest { stale = true }
             newest[line.entry.fingerprint] = line
         }
         guard stale else {
@@ -80,8 +83,9 @@ public actor ErrorJournal {
             return
         }
         var latestByOriginalFingerprint: [String: ErrorEntry] = [:]
+        latestByOriginalFingerprint.reserveCapacity(newest.count)
         for (originalFingerprint, line) in newest {
-            guard line.redaction != redactor.rulesDigest else {
+            guard line.redaction != digest else {
                 latestByOriginalFingerprint[originalFingerprint] = line.entry
                 continue
             }
@@ -104,6 +108,7 @@ public actor ErrorJournal {
             latestByOriginalFingerprint[originalFingerprint] = entry
         }
         var loaded: [String: ErrorEntry] = [:]
+        loaded.reserveCapacity(latestByOriginalFingerprint.count)
         for originalFingerprint in latestByOriginalFingerprint.keys.sorted() {
             guard let entry = latestByOriginalFingerprint[originalFingerprint] else { continue }
             loaded[entry.fingerprint] = Self.mergeLoaded(loaded[entry.fingerprint], with: entry)
@@ -157,12 +162,7 @@ public actor ErrorJournal {
     /// The entries `query` selects, in its order.
     public func entries(_ query: ErrorQuery = ErrorQuery()) -> [ErrorEntry] {
         openIfNeeded()
-        let matching = table.values.filter(query.matches)
-        let sorted: [ErrorEntry] = switch query.order {
-        case .recent: matching.sorted { ($0.lastMs, $0.count) > ($1.lastMs, $1.count) }
-        case .count: matching.sorted { ($0.count, $0.lastMs) > ($1.count, $1.lastMs) }
-        }
-        return Array(sorted.prefix(max(0, query.limit)))
+        return ErrorQuery.Prepared(query).select(from: table.values)
     }
 
     /// Distinct fingerprints kept.
@@ -260,30 +260,29 @@ public actor ErrorJournal {
     // MARK: - Folding
 
     private func fold(_ event: ErrorEvent) {
-        var event = event
-        let template = normalizer.template(redactor.redact(event.message))
+        let redactedMessage = redactor.redact(event.message)
+        let template = normalizer.template(redactedMessage)
         let topFrame = event.topFrame.map { redactor.redact($0).utf8Prefix(256) }
         var fingerprint = ErrorFingerprint(source: event.source, template: template, topFrame: topFrame).hex
         var templateText = template
         if table[fingerprint] == nil, !admitNew(source: event.source, at: event.date) {
             templateText = "too many distinct errors from \(event.source)"
-            event.topFrame = nil
             fingerprint = ErrorFingerprint(source: event.source, template: templateText, topFrame: nil).hex
         }
         let ms = Int64((event.date.timeIntervalSince1970 * 1000).rounded())
-        let sample = redactor.redact(event.message).utf8Prefix(limits.maxMessageBytes)
-        let context = boundedContext(event.context)
         if var entry = table[fingerprint] {
             entry.count &+= 1
             entry.level = max(entry.level, event.level)
             if ms >= entry.lastMs {
                 entry.lastMs = ms
-                entry.sample = sample
-                entry.context = context
+                entry.sample = redactedMessage.utf8Prefix(limits.maxMessageBytes)
+                entry.context = boundedContext(event.context)
             }
             entry.firstMs = min(entry.firstMs, ms)
             table[fingerprint] = entry
         } else {
+            let sample = redactedMessage.utf8Prefix(limits.maxMessageBytes)
+            let context = boundedContext(event.context)
             table[fingerprint] = ErrorEntry(fingerprint: fingerprint, source: event.source, level: event.level,
                                             template: templateText, sample: sample,
                                             topFrame: topFrame,
@@ -303,7 +302,13 @@ public actor ErrorJournal {
     }
 
     private func boundedContext(_ context: [String: String]) -> [String: String] {
+        if context.isEmpty { return [:] }
+        if context.count == 1, let (key, value) = context.first {
+            guard limits.maxContextKeys > 0 else { return [:] }
+            return [key.utf8Prefix(64): redactor.redact(value).utf8Prefix(limits.maxContextValueBytes)]
+        }
         var kept: [String: String] = [:]
+        kept.reserveCapacity(min(context.count, limits.maxContextKeys))
         for key in context.keys.sorted().prefix(limits.maxContextKeys) {
             kept[key.utf8Prefix(64)] = redactor.redact(context[key] ?? "").utf8Prefix(limits.maxContextValueBytes)
         }
