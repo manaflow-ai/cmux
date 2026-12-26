@@ -5,11 +5,12 @@ Its memory is kept, so a recorder that runs over the pause holds both sides of i
 clock, and the first ones after it. Headers only: direction, ports, TCP flags, payload length. A peer is named by kind, never
 by address. One JSON line per gap goes to the output file.
 
-  python3 lab.py VARIANT SECONDS OPEN_AT OUT     variants: today, settled, cut, dialing, unheard. OPEN_AT: when `cut` and `dialing` let connections through again
+  python3 lab.py VARIANT SECONDS OPEN_AT OUT     variants: today, settled, cut, dialing, unheard, hung. OPEN_AT: when `cut` and `dialing` let connections through again
 """
 import collections, glob, ipaddress, json, os, re, select, socket, struct, subprocess, sys, time
 
 MARK = "/run/cmux-pausing"
+STAND_IN = "/usr/local/bin/systemctl"
 DIAL_AT = 7.0  # the pause is asked for 8 s after the start
 CLOUDFLARE = [ipaddress.ip_network(n) for n in ("104.16.0.0/12", "162.158.0.0/15", "172.64.0.0/13", "188.114.96.0/20", "2606:4700::/32")]
 FLAGS = ((1, "F"), (2, "S"), (4, "R"), (8, "P"), (16, "A"))
@@ -95,6 +96,13 @@ def quiet():
             f"XDG_RUNTIME_DIR={d} setpriv --reuid={uid} --regid=$(id -g {uid}) --init-groups timeout 2 $b daemon watchdog-hold --json")
 
 
+def stand_in(said):
+    """The announcement's signal to the agent (`systemctl kill -s USR1`) does `said` instead; everything else is systemctl's."""
+    with open(STAND_IN, "x") as f:
+        f.write(f'#!/bin/sh\nif [ "$1 $2 $3" = "kill -s USR1" ]; then {said}; fi\nexec /usr/bin/systemctl "$@"\n')
+    os.chmod(STAND_IN, 0o755)
+
+
 def prepare(variant):
     if variant in ("settled", "cut"):
         quiet()
@@ -112,9 +120,10 @@ def prepare(variant):
     if variant == "unheard" and not os.path.isdir(MARK):
         # The announcement gets lost: the mark cannot be written, and the signal is not sent.
         run(f"mkdir -p /run/lab-mark && touch -d @1000 /run/lab-mark && rm -f {MARK} && mv -T /run/lab-mark {MARK}")
-        with open("/usr/local/bin/systemctl", "x") as f:
-            f.write('#!/bin/sh\n[ "$1 $2 $3" = "kill -s USR1" ] && exit 1\nexec /usr/bin/systemctl "$@"\n')
-        os.chmod("/usr/local/bin/systemctl", 0o755)
+        stand_in("exit 1")
+    if variant == "hung" and not os.path.exists(STAND_IN):
+        # The agent is told at once, and only then does the announcement hang.
+        stand_in('/usr/bin/systemctl "$@"; sleep 35; exit 0')
 
 
 def restore(variant):

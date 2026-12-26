@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { LAB_HOLD_MS, LAB_VARIANTS, type LabGap, type LabVariant, labRound, labText, parseLabRounds, v2PauseLab } from "./cloud-journey-v2-pause-lab";
+import { LAB_HOLD_MS, LAB_LEAD_MS, LAB_VARIANTS, labHoldMs, type LabGap, type LabVariant, labRound, labText, parseLabRounds, v2PauseLab } from "./cloud-journey-v2-pause-lab";
 import { V2_PREFIX, type V2Call } from "./cloud-journey-v2-start";
 
 const gap = (from_ms: number, to_ms: number, who = "cmux-host"): LabGap => ({
@@ -28,7 +28,7 @@ function plane(wakes: Partial<Record<string, number[]>>, refuse = new Set<string
     if (what === "pause") return (pauses[v] = (pauses[v] ?? 0) + 1), refuse.has(v) ? { status: 402, body: { code: "cloud.machine.not_running" } } : { status: 200, body: {} };
     if (what === "exec" && body.cmd[2].startsWith("sleep 1.5")) {
       let from = 9_000;
-      const lines = [...(wakes[v] ?? []), LAB_HOLD_MS + 9_500].map((to) => { const g = gap(from, to); from = to + 1_500; return JSON.stringify(g); });
+      const lines = [...(wakes[v] ?? []), labHoldMs(v as LabVariant) + 9_500].map((to) => { const g = gap(from, to); from = to + 1_500; return JSON.stringify(g); });
       return { status: 200, body: { code: 0, stdout: `${refuse.has(v) ? "" : lines.join("\n")}\n`, stderr: "" } };
     }
     return { status: method === "GET" ? 404 : 200, body: { code: 0, stdout: "", stderr: "" } };
@@ -48,7 +48,7 @@ describe("the pause lab", () => {
     const r = labRound("today", 1, `${out}\nnot a line\n`, 98_200);
     expect(r.gaps.map((g) => g.slept_ms)).toEqual([1_314]);
     expect(r.asleep).toBe(true);
-    expect(labText([r])).toBe('today: 1 of 1 pauses ended by themselves, 1 wakes (first wake after 1314 ms: in tcp/443 FA 0 B cloudflare cmux-host); open at the freeze: {"cmux-host ESTAB":1}');
+    expect(labText([r])).toBe('today: 1 of 1 pauses ended by themselves, 1 wakes (first wake after 1314 ms: in tcp/443 FA 0 B cloudflare cmux-host); froze 1000 to 1000 ms after it was asked; open at the freeze: {"cmux-host ESTAB":1}');
   });
   test("a machine that never slept is no pause that held", () => {
     expect(labText([labRound("cut", 1, "", 98_200)])).toBe("cut: 0 of 0 pauses ended by themselves, 0 wakes, 1 rounds without a pause; open at the freeze: {}");
@@ -56,7 +56,7 @@ describe("the pause lab", () => {
   test("each variant has a machine of its own, and each machine is deleted, also after a refused pause", async () => {
     const p = plane({}, new Set(["cut"]));
     const rounds = await v2PauseLab(p.call, { rounds: 3, name: "lab", variants: LAB_VARIANTS, recorder: Buffer.from("x"), now: () => 0, pause: async () => {} });
-    expect(p.pauses).toEqual({ today: 3, settled: 3, cut: 3, dialing: 3, unheard: 3 });
+    expect(p.pauses).toEqual({ today: 3, settled: 3, cut: 3, dialing: 3, unheard: 3, hung: 3 });
     expect(p.deleted.sort()).toEqual([...LAB_VARIANTS].sort());
     expect(rounds.filter((r) => r.refused).map((r) => [r.variant, r.refused])).toEqual([1, 2, 3].map(() => ["cut", 'HTTP 402 "cloud.machine.not_running"']));
   });
@@ -117,6 +117,24 @@ print(lab.agents())`, path.join(import.meta.dir, "cloud-journey-v2-pause-lab.py"
     await Promise.all(two.map((p) => p.exited));
     expect(count()).toBe(before);
   }, 20_000);
+
+  test("a pause says how long after its request the machine froze", () => {
+    const round = (from: number) => labRound("hung", 1, JSON.stringify(gap(from, from + 200_000)), 100_000);
+    expect(labText([round(LAB_LEAD_MS + 35_400), round(LAB_LEAD_MS + 1_900)])).toContain("froze 1900 to 35400 ms after it was asked");
+  });
+
+  test("hung: the agent hears the signal, then the announcement hangs; any other request is systemctl's own", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "pause-lab-hung-"));
+    const said = Bun.spawnSync(["python3", "-c", `import importlib.util, subprocess, sys
+s = importlib.util.spec_from_file_location("lab", sys.argv[1]); lab = importlib.util.module_from_spec(s); s.loader.exec_module(lab)
+lab.STAND_IN = sys.argv[2] + "/systemctl"
+lab.prepare("hung"); lab.prepare("hung")
+s = open(lab.STAND_IN).read(); assert "sleep 35" in s
+open(lab.STAND_IN, "w").write(s.replace("/usr/bin/systemctl", "echo real").replace("sleep 35", "echo hangs"))
+for a in (["kill", "-s", "USR1", "--kill-who=main", "x"], ["service-watchdogs", "no"]): print(subprocess.run([lab.STAND_IN, *a], capture_output=True, text=True).stdout.split("\\n")[:-1])`, path.join(import.meta.dir, "cloud-journey-v2-pause-lab.py"), dir]);
+    expect(said.stderr.toString()).toBe("");
+    expect(said.stdout.toString()).toBe("['real kill -s USR1 --kill-who=main x', 'hangs']\n['real service-watchdogs no']\n");
+  });
 
   test("rounds are 1 to 10", () => {
     expect(parseLabRounds("10")).toBe(10);
