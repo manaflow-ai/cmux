@@ -353,6 +353,7 @@ impl HubCarrier {
 pub(super) struct PeerKeys {
     pub(super) carrier: Arc<HubCarrier>,
     pub(super) proved: Mutex<Option<([u8; 32], Asked)>>,
+    pub(super) knock: knocks::Knock,
 }
 
 #[async_trait]
@@ -364,6 +365,10 @@ impl ServerAuthenticator for PeerKeys {
     async fn authorize(&self, request: AuthRequest) -> Result<AuthGrant, String> {
         if request.mode != AuthKind::Enrolled {
             return Err("the hub carrier takes a machine key only".into());
+        }
+        let room = self.carrier.room(&request.device_public_key);
+        if !self.knock.proved(request.device_public_key, room) {
+            return Err("the machine opened more circuits than it may hold here".into());
         }
         let Some(listed) = self.carrier.admits(&request.device_public_key).await else {
             return Err("not one of this person's machines".into());

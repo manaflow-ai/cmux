@@ -102,13 +102,20 @@ impl Seat {
 pub(super) struct Live {
     /// The carrier this is of, for the watches and the places.
     carrier: Weak<HubCarrier>,
+    /// The ones not seated yet.
+    pub(super) knocks: Arc<super::knocks::Knocks>,
     circuits: Mutex<Table<Arc<Seat>>>,
     sessions: Mutex<Table<watch::Sender<bool>>>,
 }
 
 impl Live {
     pub(super) fn new(carrier: Weak<HubCarrier>) -> Self {
-        Self { carrier, circuits: Mutex::default(), sessions: Mutex::default() }
+        Self {
+            carrier,
+            knocks: Arc::default(),
+            circuits: Mutex::default(),
+            sessions: Mutex::default(),
+        }
     }
 }
 
@@ -278,6 +285,13 @@ impl HubCarrier {
             circuits.add(seat.clone())
         };
         Ok(self.placed(link, id, seat, watch))
+    }
+
+    /// How many more circuits the machine with `key` may hold here.
+    pub(super) fn room(&self, key: &[u8; 32]) -> usize {
+        let circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
+        let held = circuits.rows.values().filter(|seat| !seat.dialed && seat.key == *key).count();
+        CIRCUITS_PER_MACHINE.saturating_sub(held)
     }
 
     /// The link of a circuit this machine just opened to `daemon`, with its place: it ends once

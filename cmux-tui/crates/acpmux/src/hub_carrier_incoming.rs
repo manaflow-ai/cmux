@@ -4,6 +4,8 @@ use super::*;
 
 /// How long the close of a circuit this machine ends may take.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// How long a circuit past its machine's limit has to read why: a round trip.
+const REFUSE_WAIT: Duration = Duration::from_secs(1);
 
 impl Incoming {
     /// The connection to this machine's cmux-tui remote daemon on `port`, as its gate admits.
@@ -153,19 +155,39 @@ impl Incoming {
         // every refused, timed-out or admitted circuit's line carries it. Fire 62, 2026-12-06:
         // about a thousand scanner connections to *:47791 were refused, and no log said from where.
         let via = link.description().to_owned();
-        let keys = PeerKeys { carrier: self.carrier.clone(), proved: Mutex::new(None) };
+        let keys = PeerKeys {
+            carrier: self.carrier.clone(),
+            proved: Mutex::new(None),
+            knock: self.carrier.live.knocks.knock(peer == NetworkPeer::Relay),
+        };
         let identity = self.carrier.identity();
-        let accepted = tokio::time::timeout(
-            self.carrier.timings.handshake,
-            accept_secure_link(link, &identity, &keys, InboundAuthEvidence::Network(peer)),
-        )
+        // timeout: the handshake's own bound; dropped past it.
+        let accepted = tokio::time::timeout(self.carrier.timings.handshake, async {
+            tokio::select! {
+                accepted = accept_secure_link(
+                    link,
+                    &identity,
+                    &keys,
+                    InboundAuthEvidence::Network(peer),
+                ) => Some(accepted),
+                () = keys.knock.over() => None,
+            }
+        })
         .await;
         let accepted = match accepted {
-            Ok(Ok(accepted)) => accepted,
+            Ok(Some(Ok(accepted))) => accepted,
             // Both are said at info: the dialer sees only "link closed during handshake", so
             // this line is the one place a refused move's real reason shows (session-move-gcp,
             // 2026-11-30 19:09Z).
-            Ok(Err(e)) => {
+            Ok(None) => {
+                tracing::info!(
+                    peer = ?peer,
+                    via = %via,
+                    "hub carrier: a circuit that proved no key made room for newer ones"
+                );
+                return;
+            }
+            Ok(Some(Err(e))) => {
                 tracing::info!(peer = ?peer, via = %via, "hub carrier: a circuit was refused: {e}");
                 if matches!(peer, NetworkPeer::Relay)
                     && super::slot_faults::is_slot_fault(&e.to_string())
@@ -221,6 +243,8 @@ impl Incoming {
                 return;
             }
         };
+        // Seated: it no longer counts as waiting.
+        drop(keys);
         let seat = link.seat().clone();
         tokio::select! {
             biased;
@@ -238,23 +262,22 @@ impl Incoming {
         }
     }
 
-    /// Answer a circuit past its machine's limit, once it says what it is for: one that asks for
-    /// no service by name expects no answer and only closes.
+    /// End a circuit past its machine's limit. It is told why without a wait for what it is for;
+    /// then it has one round trip, as its own hello may still be on the way.
     async fn refuse_busy(&self, link: Arc<dyn FrameLink>) {
+        let refusal = ServiceRefusal::new(
+            "service.busy",
+            "this machine holds as many circuits from the asking machine as it takes",
+        );
         let refuse = async {
-            if let Ok(Some(first)) = link.receive().await
-                && (named_service(&first).is_some() || mux::is_mux_hello(&first))
-            {
-                let refusal = ServiceRefusal::new(
-                    "service.busy",
-                    "this machine holds as many circuits from the asking machine as it takes",
-                );
-                let _ = link.send(service_answer(&Err(refusal))).await;
+            if link.send(service_answer(&Err(refusal))).await.is_ok() {
+                let _ = link.receive().await;
             }
-            let _ = link.close().await;
         };
-        // timeout: a refused circuit holds nothing here past the handshake's own bound.
-        let _ = tokio::time::timeout(self.carrier.timings.handshake, refuse).await;
+        // timeout: `REFUSE_WAIT`, then the close's own bound.
+        let _ = tokio::time::timeout(REFUSE_WAIT, refuse).await;
+        // timeout: a far end that takes no close is dropped.
+        let _ = tokio::time::timeout(CLOSE_WAIT, link.close()).await;
     }
 
     /// Serve an admitted circuit until it ends.

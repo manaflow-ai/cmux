@@ -1778,6 +1778,8 @@ mod saved;
 #[path = "hub_carrier_kept_hedge.rs"]
 mod hedge;
 
+#[path = "hub_carrier_knocks.rs"]
+mod knocks;
 #[path = "hub_carrier_peers.rs"]
 mod peers;
 use peers::{Asked, PeerKeys};
