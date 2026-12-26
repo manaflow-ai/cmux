@@ -33,9 +33,12 @@ import Testing
         let plan = try limits(#"{"memoryOptionsMb":[4096,8192],"lockedMemoryOptionsMb":[32768],"memoryUpgradePlansByMb":{"32768":"max"}}"#)
         var form = ClassicCloudMachineForm(name: " box ", limits: plan, machines: [.init(id: "a", name: "old")])
         #expect(form.sizes == [4096, 8192] && form.lockedSizes == [32768] && form.memoryMb == 8192)
-        #expect(!form.pick(memoryMb: 32768) && form.memoryMb == 8192 && form.upgradePlan == "max")
+        // `#expect` takes no mutating call, so each one's answer is read first.
+        let pickedLocked = form.pick(memoryMb: 32768)
+        #expect(!pickedLocked && form.memoryMb == 8192 && form.upgradePlan == "max")
         #expect(form.title(memoryMb: 32768).contains("Max"))
-        #expect(form.pick(memoryMb: 4096))
+        let picked = form.pick(memoryMb: 4096)
+        #expect(picked)
         #expect(form.request == .init(name: "box", memoryMb: 4096, keepsAgentsUpdated: true))
         // A fork keeps its source's size, network and agents, so it asks for none.
         form.source = form.machines.first
@@ -58,11 +61,16 @@ import Testing
 
     @Test func networkRulesTakeOnlyExactNamesAndRealRanges() {
         var policy = ClassicCloudNetworkPolicy()
-        #expect(policy.add(domain: "https://API.example.com/v1") == nil && policy.domains == ["api.example.com"])
-        #expect(policy.add(domain: "api.example.com") != nil && policy.add(domain: "*.example.com") != nil && policy.add(domain: "local") != nil)
-        #expect(policy.add(range: "203.0.113.0/24", port: "443", transport: "tcp") == nil)
-        #expect(policy.add(range: "2001:db8::/32", port: "", transport: "tcp") == nil)
-        #expect(policy.add(range: "203.0.113.0/33", port: "", transport: "tcp") != nil && policy.add(range: "10.0.0.1", port: "70000", transport: "tcp") != nil)
+        let taken = policy.add(domain: "https://API.example.com/v1")
+        #expect(taken == nil && policy.domains == ["api.example.com"])
+        for refused in ["api.example.com", "*.example.com", "local"] {
+            let refusal = policy.add(domain: refused)
+            #expect(refusal != nil, "\(refused)")
+        }
+        for (range, port, isTaken) in [("203.0.113.0/24", "443", true), ("2001:db8::/32", "", true), ("203.0.113.0/33", "", false), ("10.0.0.1", "70000", false)] {
+            let refusal = policy.add(range: range, port: port, transport: "tcp")
+            #expect((refusal == nil) == isTaken, "\(range)")
+        }
         #expect(policy.ranges.map(\.title) == ["203.0.113.0/24 · TCP 443", "2001:db8::/32"])
     }
 
