@@ -8,6 +8,9 @@
  *   bun migrate-mysql.ts --lint --base <git rev>     also check the history against that revision (append-only)
  *   bun migrate-mysql.ts --branch staging --phase expand   apply only the pending files before the first
  *                                                    contract file (CI: before the Worker deploy); --phase all after it
+ *   bun migrate-mysql.ts --url-env V --phase all --settle-seconds 360
+ *                                                    waits that long before a pending contract file, and not at all
+ *                                                    without one (CI: straight after the Worker's smoke)
  *   bun migrate-mysql.ts --gate-release --staging-url-env S --release-url-env R
  *                                                    staging first: refuse a production deploy request unless staging
  *                                                    ran every file and the release branch schema equals staging
@@ -114,6 +117,32 @@ export const apply = async (
   return { applied, pending: pending.slice(now.length).map((m) => m.name) }
 }
 
+/**
+ * `--phase all` straight after a deploy: what comes before the first contract file at once, the rest `settleMs` later.
+ * A Worker's health check passes while running Durable Objects may still be on the version before it, and that one still
+ * uses what a contract file takes away. Without a pending contract file nothing waits. Each part has its own connection.
+ */
+export const applyAfterDeploy = async (
+  open: () => Promise<mysql.Connection>,
+  migrations: ReadonlyArray<Migration>,
+  settleMs: number,
+  settle: (ms: number, pending: ReadonlyArray<string>) => Promise<void>
+): Promise<{ applied: Array<string>; pending: Array<string> }> => {
+  const run = async (phase: "expand" | "all") => {
+    const conn = await open()
+    try {
+      return await apply(conn, migrations, false, phase)
+    } finally {
+      await conn.end()
+    }
+  }
+  const first = await run("expand")
+  if (first.pending.length === 0) return first
+  await settle(settleMs, first.pending)
+  const rest = await run("all")
+  return { applied: [...first.applied, ...rest.applied], pending: rest.pending }
+}
+
 /** The files of drizzle-mysql at a git revision: file name to content. */
 const filesAt = (rev: string): Record<string, string> => {
   const git = (...a: Array<string>) => execFileSync("git", ["-C", import.meta.dirname, ...a], { encoding: "utf8" })
@@ -178,9 +207,22 @@ if (import.meta.main) {
     console.error("--phase must be expand or all")
     process.exit(2)
   }
+  const settleSeconds = process.argv.includes("--settle-seconds") ? Number(arg("--settle-seconds")) : undefined
+  if (settleSeconds !== undefined && (!Number.isInteger(settleSeconds) || settleSeconds < 1 || phase !== "all" || process.argv.includes("--verify"))) {
+    console.error("--settle-seconds takes a whole number of seconds, with --phase all and without --verify")
+    process.exit(2)
+  }
   if (!urlEnv && branch !== "development" && branch !== "staging") {
     console.error("usage: --branch development|staging, or --url-env VAR (main uses PlanetScale deploy requests)")
     process.exit(2)
+  }
+  if (settleSeconds !== undefined) {
+    const result = await applyAfterDeploy(() => connect(urlEnv), migrations, settleSeconds * 1000, async (ms, pending) => {
+      console.log(`waiting ${ms / 1000} s before the contract phase, for the version before this one to be gone: ${pending.join(", ")}`)
+      await new Promise((done) => setTimeout(done, ms))
+    })
+    console.log(result.applied.length > 0 ? `applied: ${result.applied.join(", ")}` : "up to date")
+    process.exit(0)
   }
   const conn = await connect(urlEnv)
   try {
