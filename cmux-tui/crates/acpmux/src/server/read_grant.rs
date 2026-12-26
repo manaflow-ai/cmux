@@ -11,6 +11,8 @@
 //! (it asks for Touch ID or the login password before an Allow); revoking only narrows, so any
 //! local, non-web caller may (`cmux mac revoke`).
 
+pub(super) mod trust_ask;
+
 use serde_json::{Value, json};
 
 use super::{Conn, Origin};
@@ -34,7 +36,7 @@ pub(super) async fn dispatch(
         return Some(Err(refused));
     }
     if m == method::MUX_READ_GRANT_ANSWER
-        && let Some(reply) = super::trust_ask::answer(hub, params).await
+        && let Some(reply) = trust_ask::answer(hub, params).await
     {
         return Some(reply);
     }

@@ -101,7 +101,6 @@ mod fanout_encode_tests;
 mod fanout_row_tests;
 mod prompt_carry;
 mod read_grant;
-mod trust_ask;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
 #[path = "ephemeral_restart_tests.rs"]

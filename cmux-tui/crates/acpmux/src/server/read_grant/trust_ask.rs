@@ -17,14 +17,14 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::{Conn, Origin};
 use crate::hub::Hub;
 use crate::machine_files::{new_id, read_grants_path, with_store};
 use crate::machine_read_grant::load_store;
 use crate::rpc::{RpcError, method};
+use crate::server::{Conn, Origin, trust_gate};
 
 /// `_acpmux/trust_ask`; `None` for every other method.
-pub(super) async fn dispatch(
+pub(in crate::server) async fn dispatch(
     hub: &Arc<Hub>,
     conn: &Conn,
     m: &str,
@@ -63,7 +63,7 @@ async fn ask(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
     cmux_agent_pane_policy::home_rule::judge(&folder, home.as_deref(), true)
         .map_err(|refused| RpcError::invalid_params(refused.message()))?;
-    let read = super::trust_gate::answer(hub, method::ACP_TRUST_GET, params).await?;
+    let read = trust_gate::answer(hub, method::ACP_TRUST_GET, params).await?;
     if read.get("level").and_then(Value::as_str) == Some("trusted") {
         return Ok(json!({"asked": false}));
     }
@@ -73,7 +73,10 @@ async fn ask(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
 
 /// The person's answer when it is one to a trust ask; `None` for every other ask. The connection
 /// is already known to be the person's (`read_grant.rs`).
-pub(super) async fn answer(hub: &Arc<Hub>, params: &Value) -> Option<Result<Value, RpcError>> {
+pub(in crate::server) async fn answer(
+    hub: &Arc<Hub>,
+    params: &Value,
+) -> Option<Result<Value, RpcError>> {
     let id = params.get("id").and_then(Value::as_str)?.to_owned();
     let allow = params.get("allow").and_then(Value::as_bool)?;
     let path = read_grants_path()?;
@@ -81,7 +84,7 @@ pub(super) async fn answer(hub: &Arc<Hub>, params: &Value) -> Option<Result<Valu
     if allow {
         // The trust first: an ask whose trust did not save stays on the card.
         let trust = json!({"cwd": ask.folder, "level": "trusted"});
-        if let Err(e) = super::trust_gate::answer(hub, method::ACP_TRUST_SET, &trust).await {
+        if let Err(e) = trust_gate::answer(hub, method::ACP_TRUST_SET, &trust).await {
             return Some(Err(e));
         }
     }
@@ -89,7 +92,7 @@ pub(super) async fn answer(hub: &Arc<Hub>, params: &Value) -> Option<Result<Valu
 }
 
 /// Ends the folder's ask after a trust answer given here.
-pub(super) async fn settle(params: &Value) {
+pub(in crate::server) async fn settle(params: &Value) {
     let Some(folder) = folder(params).filter(|folder| waits(folder)) else { return };
     let ended = store(move |store, _| store.trust_asks.retain(|ask| ask.folder != folder)).await;
     if let Err(e) = ended {

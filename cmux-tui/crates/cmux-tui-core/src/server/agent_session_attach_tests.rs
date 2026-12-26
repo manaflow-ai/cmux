@@ -333,15 +333,7 @@ fn serve(
         let _ = frames.send(frame.clone());
         let id = frame["id"].clone();
         let params = &frame["params"];
-        let method = frame["method"].as_str();
-        let old = match method {
-            Some("_acpmux/agent_login/recover_start" | "_acpmux/agent_login/recover_finish") => {
-                !fixture.scoped_claude_login
-            }
-            Some("_acpmux/trust_ask") => fixture.trust_ask.is_none(),
-            _ => false,
-        };
-        if old {
+        if fixture.lacks(frame["method"].as_str()) {
             let reply = json!({"jsonrpc":"2.0","id":id,"error":{
                 "code":-32601,"message":"method not found"
             }});

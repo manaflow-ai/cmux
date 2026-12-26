@@ -220,7 +220,7 @@ pub enum AskKind {
     /// A call touched credentials or startup files (the hand's policy asks the owner): the card
     /// offers to allow that one call, once.
     Owner,
-    /// The app on another computer wants a chat's folder here trusted (`server/trust_ask.rs`):
+    /// The app on another computer wants a chat's folder here trusted (`read_grant/trust_ask.rs`):
     /// the card's Allow records that trust. Kept apart, in [`Store::trust_asks`].
     Trust,
 }
@@ -405,7 +405,7 @@ impl Store {
                 });
                 Ok(Some(self.add_grant(made, now)))
             }
-            // Never in `asks`: `server/trust_ask.rs` takes its answer.
+            // Never in `asks`: `read_grant/trust_ask.rs` takes its answer.
             AskKind::Trust => {
                 self.asks.remove(at);
                 Ok(None)

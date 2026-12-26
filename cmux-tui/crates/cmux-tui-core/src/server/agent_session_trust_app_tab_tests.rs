@@ -13,6 +13,19 @@ use std::time::Duration;
 
 const APP: &str = "install:mac-app-1";
 
+impl Fixture {
+    /// Whether this fake is an acpmux from before `method`.
+    pub(in crate::server) fn lacks(&self, method: Option<&str>) -> bool {
+        match method {
+            Some("_acpmux/agent_login/recover_start" | "_acpmux/agent_login/recover_finish") => {
+                !self.scoped_claude_login
+            }
+            Some("_acpmux/trust_ask") => self.trust_ask.is_none(),
+            _ => false,
+        }
+    }
+}
+
 struct Mac {
     mux: Arc<Mux>,
     fake: FakeAcpmux,
