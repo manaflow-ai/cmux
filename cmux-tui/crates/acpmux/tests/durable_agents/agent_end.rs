@@ -142,3 +142,41 @@ async fn an_idle_hosted_agent_is_terminated_and_the_session_resumes() {
     let events = daemon.events(&session);
     assert!(events.iter().any(|e| e["kind"] == "resumed"), "the session did not resume");
 }
+
+#[tokio::test]
+async fn mark_probe_close() {
+    let fake = json!({"argv": ["python3", FAKE]});
+    let (daemon, mut rpc) = proven_daemon("probe", fake, &[(HOSTS, "0")]).await;
+    let session = new_session(&daemon).await;
+    let (one, agent) = leave(&daemon, &mut rpc, &session, "leave-running", "one").await;
+    let _ends = Ends(vec![one]);
+    let show = |pid: i64| {
+        let o = std::process::Command::new("ps")
+            .args(["-Eww", "-o", "uid=,pid=,ppid=,command=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let s = String::from_utf8_lossy(&o.stdout).into_owned();
+        s.split_whitespace()
+            .filter(|w| !w.contains('=') || w.contains("ACPMUX_SESSION"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let before = (show(one), show(agent));
+    let at = std::time::Instant::now();
+    rpc.call("_acpmux/kill", json!({"sessionId": session, "purge": false})).await;
+    let answered = at.elapsed();
+    let gone = gone_within(one, Duration::from_secs(30));
+    let mut log = String::new();
+    for e in std::fs::read_dir(&daemon.home).unwrap().flatten() {
+        let Ok(s) = std::fs::read_to_string(e.path()) else { continue };
+        for l in s.lines().filter(|l| l.contains("background")) {
+            log.push_str(&format!("{:?}: {l}\n", e.file_name()));
+        }
+    }
+    panic!(
+        "PROBE gone {gone} after {:?}, answered {answered:?}\nprogram {}\nagent {}\nlog:\n{log}",
+        at.elapsed(),
+        before.0,
+        before.1
+    );
+}
