@@ -1406,10 +1406,11 @@ describe("auto-roll scripts", () => {
           cwd: src, env: { ...gitEnv, TOKEN: "unused", RUNNER_TEMP: temp, GITHUB_OUTPUT: path.join(temp, "output") },
         });
         const pushed = (await git(path.join(dir, "remote.git"), "show", "feat-cmux-next:workers/cmux-vm/wrangler.jsonc")).stdout;
-        return { last: out.stdout.trim().split("\n").at(-1)!, first: bootedImage(pushed, "production"), staging: bootedImage(pushed, "staging") };
+        const last = out.stdout.trim().split("\n").at(-1)!;
+        return { last, pushed: last.startsWith("pushed "), first: bootedImage(pushed, "production"), staging: bootedImage(pushed, "staging") };
       };
-      expect(await push("rollback", "--image", id("603"))).toEqual({ last: expect.stringMatching(/^pushed /), first: id("601"), staging: id("601") });
-      expect(await push("next", "--image", id("601"))).toEqual({ last: expect.stringMatching(/^pushed /), first: id("600"), staging: id("600") });
+      expect(await push("rollback", "--image", id("603"))).toMatchObject({ pushed: true, first: id("601"), staging: id("601") });
+      expect(await push("next", "--image", id("601"))).toMatchObject({ pushed: true, first: id("600"), staging: id("600") });
       expect((await push("next", "--image", id("601"))).last).toMatch(/^nothing .* is no longer production's first image/);
     }), 60_000);
 
