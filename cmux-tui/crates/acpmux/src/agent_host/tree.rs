@@ -25,13 +25,7 @@ fn process_table() -> Vec<Started> {
     };
     String::from_utf8_lossy(&out)
         .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let pid = fields.next()?.parse().ok()?;
-            let ppid = fields.next()?.parse().ok()?;
-            let start = fields.collect::<Vec<_>>().join(" ");
-            (!start.is_empty()).then_some(Started { pid, ppid, start })
-        })
+        .filter_map(|line| Started::read(line.split_whitespace()))
         .collect()
 }
 
@@ -86,7 +80,40 @@ fn spared(table: &[Started]) -> Vec<u32> {
 /// are found after the parent link is gone. A process whose environment cannot be read (another
 /// user's) is not taken, nor this process or its ancestors.
 pub fn marked(name: &str, value: &str) -> Vec<Started> {
-    let table = process_table();
+    marked_in(process_table(), name, value)
+}
+
+/// [`marked`], only those that run as this process's user; `None` when `ps` failed, which is not
+/// the same as none left.
+pub fn marked_of_this_user(name: &str, value: &str) -> Option<Vec<Started>> {
+    marked_of_user(ps("uid=,pid=,ppid=,lstart=")?, name, value)
+}
+
+/// [`marked_of_this_user`] in what `ps` answered.
+fn marked_of_user((listed, out): (bool, Vec<u8>), name: &str, value: &str) -> Option<Vec<Started>> {
+    // SAFETY: geteuid has no preconditions.
+    let own = unsafe { libc::geteuid() };
+    let mut ours = std::collections::HashSet::new();
+    let mut table = Vec::new();
+    for line in String::from_utf8_lossy(&out).lines() {
+        let mut fields = line.split_whitespace();
+        let uid = fields.next().and_then(|uid| uid.parse::<u32>().ok());
+        let Some(process) = Started::read(fields) else { continue };
+        if uid == Some(own) {
+            ours.insert(process.pid);
+        }
+        table.push(process);
+    }
+    // A listing that worked has this process at least.
+    if !listed || !ours.contains(&std::process::id()) {
+        return None;
+    }
+    let mut found = marked_in(table, name, value);
+    found.retain(|p| ours.contains(&p.pid));
+    Some(found)
+}
+
+fn marked_in(table: Vec<Started>, name: &str, value: &str) -> Vec<Started> {
     let spared = spared(&table);
     table
         .into_iter()
@@ -98,6 +125,13 @@ pub fn marked(name: &str, value: &str) -> Vec<Started> {
 }
 
 impl Started {
+    /// The `pid=,ppid=,lstart=` columns of a row.
+    fn read<'a>(mut fields: impl Iterator<Item = &'a str>) -> Option<Self> {
+        let pid = fields.next()?.parse().ok()?;
+        let ppid = fields.next()?.parse().ok()?;
+        let start = fields.collect::<Vec<_>>().join(" ");
+        (!start.is_empty()).then_some(Started { pid, ppid, start })
+    }
     /// A row as `ps` would print it, for tests of what reads one.
     #[cfg(test)]
     pub(crate) fn for_test(pid: u32, ppid: u32, start: &str) -> Self {

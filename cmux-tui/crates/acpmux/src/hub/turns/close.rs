@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "chat_end.rs"]
+pub(super) mod chat_end;
+
 impl Hub {
     /// Writes the close's record (`close_why.rs`): `mux/closed` in its log, `close` on its meta,
     /// and one INFO line. A chat already closed keeps the record of its first close.
@@ -149,6 +152,11 @@ impl Hub {
             // A host this daemon could not adopt keeps running until the user
             // ends the session: end it without its protocol (frozen path).
             self.end_unadopted_host(session).await;
+        }
+        // What its agents left running, once the chat itself ends.
+        #[cfg(unix)]
+        if !self.agent_hosts_enabled() && chat_end::ends_chat(session, &why) {
+            chat_end::end_left_running(&session.id).await;
         }
         // What it slept on as it ended, for its death record (RFD 0179 idea 18): read before the
         // turn's row goes.
