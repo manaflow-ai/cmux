@@ -196,3 +196,32 @@ test.skipIf(!BIN)(
   },
   600_000,
 );
+
+test.skipIf(!BIN)(
+  "a moved chat shows its history when the daemon already holds a warm Cloud session for the folder",
+  async () => {
+    const page = await connect();
+    const repo = at("warm");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "a.txt"), "a1\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "first");
+    const local = (await page.request<{ sessionId: string }>("session/new", { cwd: repo, mcpServers: [], _meta: { acpmux: { harness: "fake-local" } } })).sessionId;
+    expect(await page.prompt(local, "the word is wren")).toBe("turn 1: the word is wren");
+    // What a new Cloud chat somebody is about to open, or the one opened last, leaves behind.
+    const warmed = await page.request("_acpmux/prewarm", { harness: "cloud-v2", cwd: repo, wait: true });
+    expect(warmed).toMatchObject({ accepted: true, superseded: false });
+
+    const up = await cli("move", "--session", local, "--on", "cloud");
+    expect(up).toMatchObject({ code: 0, status: "moved", place: "cloud" });
+    const cloud = up.cloudSession as string;
+    page.events.length = 0;
+    const attached = await page.request<{ events: Event[] }>("_acpmux/attach", { sessionId: cloud, eventStream: true });
+    const shown = () => [...page.texts("agent_message_chunk", attached.events), ...page.texts("agent_message_chunk")];
+    await until(() => shown().includes("turn 1: the word is wren"), 20_000);
+    expect(await page.prompt(cloud, "and now in cloud")).toBe("turn 2: and now in cloud");
+    page.close();
+  },
+  300_000,
+);

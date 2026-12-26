@@ -246,7 +246,10 @@ export class AcpmuxSocket implements LocalChats {
   }
 
   async open(cwd: string) {
-    const r = await this.request<{ sessionId: string }>("session/new", { cwd, mcpServers: [], _meta: { acpmux: { harness: HARNESS_ID } } });
+    // The bridge gives the moved chat to this chat in its `session/new` (extras.ts `adopt`). A pooled session's
+    // `session/new` ran before the move: that chat opened empty and never got the moved one.
+    const _meta = { acpmux: { harness: HARNESS_ID, freshStart: true } };
+    const r = await this.request<{ sessionId: string }>("session/new", { cwd, mcpServers: [], _meta });
     return r.sessionId;
   }
 

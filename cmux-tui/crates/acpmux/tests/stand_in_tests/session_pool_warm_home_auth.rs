@@ -1,6 +1,7 @@
 //! Reserved home-chat pool entries (`_acpmux/prewarm {reserveHome: true}`) carry the explicit
 //! Claude auth choice (`claudeTeamRoute` / `claudeMachineLogin`) on Claude-family entries and
-//! across refills, without polluting non-Claude harnesses' `PoolKey.auth`.
+//! across refills, without polluting non-Claude harnesses' `PoolKey.auth`. A create that asks for
+//! a fresh start (`freshStart`) leaves the pooled agent alone.
 #![cfg(unix)]
 
 use crate::daemon_env;
@@ -305,4 +306,27 @@ async fn reserve_home_with_claude_machine_login_matches_session_new_and_refills(
     let second =
         rpc.call("session/new", json!({"cwd": second_cwd, "mcpServers": [], "_meta": meta})).await;
     assert_eq!(second["_meta"]["acpmux"]["startPool"], "warm", "{second}");
+}
+
+/// A create with `_meta.acpmux.freshStart` never takes a pooled agent: its harness gets a
+/// `session/new` of its own, in which the Cloud bridge hands a moved chat over. The pooled agent
+/// stays for the next create.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fresh_start_create_leaves_the_pooled_agent_alone() {
+    let daemon = Daemon::start("fresh", "fake");
+    let mut rpc = daemon.rpc().await;
+    let cwd = daemon.home.join("work");
+    std::fs::create_dir(&cwd).unwrap();
+    let create = |mux: Value| json!({"cwd": cwd, "mcpServers": [], "_meta": {"acpmux": mux}});
+    let warm = json!({"harness": "fake", "cwd": cwd, "wait": true});
+    let warmed = rpc.call("_acpmux/prewarm", warm).await;
+    assert_eq!(warmed["accepted"], true, "{warmed}");
+
+    let asked = create(json!({"harness": "fake", "freshStart": true}));
+    let fresh = rpc.call("session/new", asked).await;
+    assert_eq!(fresh["_meta"]["acpmux"]["startPool"], "unshaped", "{fresh}");
+    assert_eq!(fresh["_meta"]["acpmux"]["startPoolWhy"], "fresh_start", "{fresh}");
+
+    let next = rpc.call("session/new", create(json!({"harness": "fake"}))).await;
+    assert_eq!(next["_meta"]["acpmux"]["startPool"], "warm", "{next}");
 }
