@@ -6,9 +6,8 @@ there the job's own probe fails before any test runs: `bwrap: No permissions to 
 (cmux-tui-sdks.yml `code-mode MCP cancellation`, job 150870094249 of run 49047622890). The `cmux-need-l` hosts allow
 them: cmux-tui-spec.yml's acpmux tests probed bwrap there in 42 of 42 runs (2026-12-25).
 
-Only the few one-job VMs carry `cmux-has-netem`, and the Cloud deploys wait for the same ones. On 2026-12-25 (19:30 to
-23:31Z) `test (linux)`, which needs bwrap and no VM, used 218 of their 234 runner minutes, and a staging deploy waited
-75 minutes for one. VM_JOBS names each job that may ask for them, and why.
+Only the few one-job VMs carry `cmux-has-netem`, and the Cloud deploys wait for the same ones: on 2026-12-25 a staging
+deploy waited 75 minutes for one. VM_JOBS names each job that may ask for them, and why.
 Run: python3 tests/test_ci_bwrap_jobs_ask_userns.py
 """
 from __future__ import annotations
@@ -41,6 +40,7 @@ VM_JOBS = {
     "cloud-journey-pr.yml#seed": "a journey on a clean machine of its own",
     "migrate-journey-pr.yml#migrate": "a journey on a clean machine of its own",
     "screen-share-drop-gate.yml#drop-gate": "tc netem in a network namespace",
+    "cmux-tui.yml#test": "bwrap, and a build that takes 40 min on cmux-need-l and 21 to 25 here: its limit is 90",
     "backend.yml#test": FALLBACK,
     "ci-web.yml#web-db-migrations": FALLBACK,
     "cloud-vm-guest-install.yml#guest-install": FALLBACK,
