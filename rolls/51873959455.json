@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51873959455",
+  "recorded_at": "2026-12-26T01:13:39Z",
+  "reason": "cmux-tui c2b2b8b573b4 changes the image's cmux-tui (pinned d2b79971ce36)",
+  "dry_run": false,
+  "cmux_tui": "c2b2b8b573b48c47d21e706d16fd7282b3e46738",
+  "fixes": [
+    {
+      "sha": "f39db1ce55029a8f1f4f52234306f44d4eef5c50",
+      "mergedAt": "2026-12-25T16:35:55-08:00",
+      "subject": "perf(cmux-conversation): 8.5x HomeChangeLog observe, 4.2x agent_sender, 3.8x window, 3.1x home_inbox & SWAR search (#89351)"
+    },
+    {
+      "sha": "5c7acacb5ea89ca5e825ff3caa7caed3d5fb46bc",
+      "mergedAt": "2026-12-26T00:21:55Z",
+      "subject": "ghostty-vt-sys: a broken zig cache is dropped whole and built again (#89344)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T01:13:39Z",
+    "snapshot_id": "sh-efca498f621948709f3e64fd5965734e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51873959455): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7d6853074fb57acd020018b7802e26a5072dc48a",
+    "image": "cloud-native-auto-c2b2b8b5-51873959455-1",
+    "revision": "ci-51873959455-1",
+    "at": "2026-12-26T01:13:39Z"
+  },
+  "rolled_back": false
+}
