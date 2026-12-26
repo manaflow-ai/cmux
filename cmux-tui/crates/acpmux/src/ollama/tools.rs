@@ -236,7 +236,7 @@ impl Call {
         if let Some(path) = self.path()
             && real(path)? != path
         {
-            bail!("{} leads somewhere else now. Try again.", path.display());
+            bail!("{} leads somewhere else now, so it was not opened.", path.display());
         }
         match self {
             Call::Read { path, offset, limit } => read_lines(&path, offset, limit, room),
