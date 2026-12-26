@@ -115,7 +115,8 @@ env:
 jobs:
   # main's copy, every hour of the night: dispatch one publish run on nightly-next.
   tick:
-    if: github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux'
+    # Native-timer cutover switch: set repo variable STABLE_NEXT_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STABLE_NEXT_GHA_OFF != 'true') && (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux') }}
     environment:
       name: ci-routing-agent
       deployment: false
