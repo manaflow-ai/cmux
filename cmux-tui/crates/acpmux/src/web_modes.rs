@@ -49,6 +49,9 @@ pub(crate) const ASKING_MODES: &[(&str, &[&str])] = &[
     // not modify files or execute commands"
     // (https://docs.anthropic.com/en/docs/claude-code/iam#permission-modes).
     ("claude", &["default", "plan"]),
+    // cmux's Ollama agent (`ollama/agent.rs` `allowed`): "ask" asks before every tool call,
+    // reads and MCP tools too, and it reads no config of its own that could turn that off.
+    ("ollama", &["ask"]),
     // Codex and opencode have no row: `REFUSED_FAMILIES`.
 ];
 
