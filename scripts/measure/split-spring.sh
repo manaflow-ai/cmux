@@ -145,7 +145,7 @@ heartbeat_start() {
 # heartbeat_stop: ends the heartbeat by its own PID.
 heartbeat_stop() {
   if [[ -n "${heartbeat_pid:-}" ]]; then
-    kill "$heartbeat_pid" 2>/dev/null || true
+    kill -KILL "$heartbeat_pid" 2>/dev/null || true  # not TERM: build-progress.sh says why
     wait "$heartbeat_pid" 2>/dev/null || true
   fi
   heartbeat_pid=""

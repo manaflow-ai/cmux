@@ -409,6 +409,32 @@
       problem: options.problem,
       fetched_at: iso(usage?.fetchedAt ?? null),
       stale: usage ? isStale(usage, options.now, options.staleMs) : false,
+      meter: {
+        state: options.meterState,
+        problem: options.meterProblem,
+        updated_at: iso(options.meterUpdatedAt),
+        totals: options.meter ? {
+          chats: options.meter.totals.chats,
+          working: options.meter.totals.working,
+          tokens_24h: options.meter.totals.tokens24h,
+          cost_usd_24h: r2(options.meter.totals.costUsd24h),
+          calls_24h: options.meter.totals.calls24h
+        } : null,
+        providers: (options.meter?.providers ?? []).filter((p) => !options.provider || p.provider === options.provider).map((p) => ({
+          provider: p.provider,
+          chats: p.chats,
+          working: p.working,
+          tokens_24h: p.tokens24h,
+          cost_usd_24h: r2(p.costUsd24h),
+          calls_24h: p.calls24h,
+          limits: p.limits ? {
+            plan: p.limits.plan,
+            chat: p.limits.chat,
+            reported_at: iso(p.limits.reportedAtMs),
+            windows: p.limits.windows.map((w) => ({ id: w.id, used_percent: r2(w.usedPercent), resets_at: iso(w.resetsAtMs) }))
+          } : null
+        }))
+      },
       providers: list.map((p) => {
         const pace = paces.find((x) => x.provider === p.id) ?? null;
         return {
@@ -461,6 +487,81 @@
         next[id] = true;
     return { alerts, fired: next };
   }
+  var object = (value) => value && typeof value === "object" ? value : {};
+  var text = (value) => typeof value === "string" && value.length > 0 ? value : null;
+  var finite = (value) => typeof value === "number" && Number.isFinite(value) ? value : null;
+  var whole = (value) => Math.max(0, Math.floor(finite(value) ?? 0));
+  var optionalWhole = (value) => finite(value) === null ? null : whole(value);
+  function normalizeWindow(value) {
+    const raw = object(value);
+    const id = text(raw.id);
+    const usedPercent = finite(raw.usedPercent);
+    if (!id || usedPercent === null)
+      return null;
+    return {
+      id,
+      usedPercent: Math.max(0, Math.min(100, usedPercent)),
+      resetsAtMs: finite(raw.resetsAtMs)
+    };
+  }
+  function normalizeProvider(value) {
+    const raw = object(value);
+    const provider = text(raw.provider);
+    if (!provider)
+      return null;
+    const limitsRaw = raw.limits === null ? null : object(raw.limits);
+    const windows = limitsRaw ? Array.isArray(limitsRaw.windows) ? limitsRaw.windows.map(normalizeWindow).filter((x) => x !== null) : [] : [];
+    return {
+      provider,
+      chats: whole(raw.chats),
+      working: whole(raw.working),
+      tokens24h: finite(raw.tokens24h),
+      costUsd24h: finite(raw.costUsd24h),
+      calls24h: finite(raw.calls24h),
+      limits: limitsRaw && windows.length > 0 ? {
+        plan: text(limitsRaw.plan),
+        windows,
+        chat: text(limitsRaw.chat) ?? "",
+        reportedAtMs: finite(limitsRaw.reportedAtMs)
+      } : null
+    };
+  }
+  var add = (a, b) => b === null ? a : (a ?? 0) + b;
+  function normalizeMeter(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      return null;
+    const raw = object(value);
+    const hasProviders = Array.isArray(raw.providers);
+    const hasTotals = raw.totals !== null && typeof raw.totals === "object" && !Array.isArray(raw.totals);
+    if (!hasProviders && !hasTotals)
+      return null;
+    const providers = (hasProviders ? raw.providers : []).map(normalizeProvider).filter((x) => x !== null);
+    const totalsRaw = object(raw.totals);
+    const totals = {
+      chats: optionalWhole(totalsRaw.chats),
+      working: optionalWhole(totalsRaw.working),
+      tokens24h: finite(totalsRaw.tokens24h),
+      costUsd24h: finite(totalsRaw.costUsd24h),
+      calls24h: finite(totalsRaw.calls24h)
+    };
+    const derived = providers.reduce((sum, provider) => ({
+      chats: sum.chats + provider.chats,
+      working: sum.working + provider.working,
+      tokens24h: add(sum.tokens24h, provider.tokens24h),
+      costUsd24h: add(sum.costUsd24h, provider.costUsd24h),
+      calls24h: add(sum.calls24h, provider.calls24h)
+    }), { chats: 0, working: 0, tokens24h: null, costUsd24h: null, calls24h: null });
+    return {
+      providers,
+      totals: {
+        chats: totals.chats ?? derived.chats,
+        working: totals.working ?? derived.working,
+        tokens24h: totals.tokens24h ?? derived.tokens24h,
+        costUsd24h: totals.costUsd24h ?? derived.costUsd24h,
+        calls24h: totals.calls24h ?? derived.calls24h
+      }
+    };
+  }
   function alertMessage(alert) {
     return {
       title: t("alert.title", "No usable {provider} account", { provider: providerTitle(alert.provider) }),
@@ -486,6 +587,10 @@
   var [state, setState] = signal("loading");
   var [problem, setProblem] = signal(null);
   var [now, setNow] = signal(Date.now());
+  var [meter, setMeter] = signal(null);
+  var [meterState, setMeterState] = signal("loading");
+  var [meterProblem, setMeterProblem] = signal(null);
+  var [meterUpdatedAt, setMeterUpdatedAt] = signal(null);
   var settings = () => cmux.app.settings();
   var staleMs = () => Math.max(1, Number(settings().staleMinutes ?? 30)) * 60000;
   var providers = () => usage()?.providers ?? [];
@@ -563,6 +668,12 @@
           countdownsTo.push(a.weekly.resetAt);
       }
     }
+    for (const p of meter()?.providers ?? []) {
+      for (const window of p.limits?.windows ?? []) {
+        if (window.resetsAtMs != null)
+          countdownsTo.push(window.resetsAtMs);
+      }
+    }
     return { countdownsTo, agesFrom, staleAt };
   }
   function requestClock() {
@@ -586,6 +697,14 @@
   }
   function attach(demand) {
     setNow(Date.now());
+    const meterWatch = cmux.watch("usage.meter");
+    effect(() => {
+      setMeter(normalizeMeter(meterWatch.value()));
+      setMeterState(meterWatch.status());
+      const error = meterWatch.error();
+      setMeterProblem(error ? { code: error.code, message: error.message } : null);
+      setMeterUpdatedAt(meterWatch.updatedAt());
+    });
     cmux.events.on("account.watch", () => void load(), { demand });
     effect(() => {
       now();
@@ -720,8 +839,82 @@
   var providerLine = (p) => `${providerTitle(p.provider)} · ${summaryText(p)}`;
   function statusHelp() {
     const list = meteredPaces();
-    return list.length ? list.map(providerLine).join(`
+    const lines = list.map(providerLine);
+    const summary = meterSummary();
+    if (summary)
+      lines.push(summary);
+    return lines.length ? lines.join(`
 `) : t("menu.noData", "No usage data");
+  }
+  var numberText = (value, digits = 0) => {
+    if (value === null)
+      return "—";
+    return new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value);
+  };
+  var tokenText = (value) => {
+    if (value === null)
+      return "—";
+    if (value >= 1e6)
+      return `${numberText(value / 1e6, 1)}M`;
+    if (value >= 1000)
+      return `${numberText(value / 1000, 1)}K`;
+    return numberText(value);
+  };
+  var moneyText = (value) => value === null ? "—" : `$${value.toFixed(2)}`;
+  var windowTitle = (id) => id.replace(/[_-]+/g, " ");
+  function meterSummary() {
+    const current = meter();
+    if (!current)
+      return null;
+    const totals = current.totals;
+    return t("meter.summary", "24h {tokens} tokens · {cost} · {calls} calls · {working}/{chats} working", {
+      tokens: tokenText(totals.tokens24h),
+      cost: moneyText(totals.costUsd24h),
+      calls: numberText(totals.calls24h),
+      working: totals.working,
+      chats: totals.chats
+    });
+  }
+  function meterProvider(provider) {
+    return VStack({ spacing: 2 }, [
+      HStack({ spacing: 6 }, [
+        Text(() => providerTitle(provider().provider)).font("caption").weight("semibold"),
+        Spacer(),
+        Text(() => `${provider().working}/${provider().chats} ${t("meter.chats", "working")}`).font("caption2").secondary()
+      ]),
+      Text(() => {
+        const current = provider();
+        return t("meter.providerSummary", "{tokens} tokens · {cost} · {calls} calls", {
+          tokens: tokenText(current.tokens24h),
+          cost: moneyText(current.costUsd24h),
+          calls: numberText(current.calls24h)
+        });
+      }).font("caption2").secondary(),
+      ...provider().limits ? [
+        Text(() => {
+          const plan = provider().limits?.plan ? ` · ${provider().limits.plan}` : "";
+          return `${t("meter.limits", "limits")}${plan}`;
+        }).font("caption2").secondary(),
+        ForEach({ items: () => provider().limits?.windows ?? [], key: (window) => window.id }, (window) => Text(() => {
+          const reset = window.resetsAtMs === null ? "" : ` · ${durationText(Math.max(0, window.resetsAtMs - now()))}`;
+          return `${windowTitle(window.id)} ${Math.round(window.usedPercent)}% ${t("meter.used", "used")}${reset}`;
+        }).font("caption2").secondary())
+      ] : []
+    ]).padding({ top: 4, leading: 12, bottom: 4, trailing: 12 }).background("hover").cornerRadius(6);
+  }
+  function MeterOverview() {
+    const current = meter();
+    if (!current) {
+      const status = meterState();
+      if (status === "loading")
+        return HStack({ spacing: 5 }, [ProgressView(), Text(t("meter.loading", "Reading live agent usage…")).secondary()]).padding({ top: 4, leading: 12, bottom: 4, trailing: 12 });
+      const error = meterProblem();
+      return error ? Text(t("meter.error", "Live agent usage unavailable: {message}", { message: error.message || error.code })).font("caption2").color("warning").padding({ top: 4, leading: 12, bottom: 4, trailing: 12 }) : null;
+    }
+    return VStack({ spacing: 4 }, [
+      Text(() => meterSummary() ?? "").font("caption").secondary().padding({ top: 4, leading: 12, bottom: 0, trailing: 12 }),
+      ForEach({ items: () => meter()?.providers ?? [], key: (provider) => provider.provider }, (provider) => meterProvider(provider))
+    ]);
   }
   function accountDetail(a, at, readAt) {
     const parts = [];
@@ -768,6 +961,9 @@
       items.push(Button(staleText(u, now())).disabled());
     for (const p of list)
       items.push(Button(providerLine(p)).disabled());
+    const audit = meterSummary();
+    if (audit)
+      items.push(Button(audit).disabled());
     items.push(Divider(), Button(t("menu.refresh", "Refresh Now"), actions.refresh), Button(t("menu.show", "Show Usage"), actions.show));
     return items;
   }
@@ -875,11 +1071,12 @@
     ]);
   }
   function metersPane() {
-    return VStack({ spacing: 6 }, [NoticeLine("caption"), () => ProblemView(), ForEach({ items: providerList, key: (p) => p.id }, (p) => providerCard(p))]);
+    return VStack({ spacing: 6 }, [NoticeLine("caption"), () => MeterOverview(), () => ProblemView(), ForEach({ items: providerList, key: (p) => p.id }, (p) => providerCard(p))]);
   }
   function metersSection(actions) {
     return VStack({ spacing: 6 }, [
       NoticeLine("caption2"),
+      () => MeterOverview(),
       () => ProblemView(),
       ForEach({ items: providerList, key: (p) => p.id }, (p) => {
         const pace = () => paceOf(p().id);
@@ -936,6 +1133,7 @@
   function quietPane() {
     return VStack({ spacing: 0 }, [
       NoticeLine("caption"),
+      () => MeterOverview(),
       () => ProblemView(),
       Text(tableHeader).font("caption2").monospaced().color("tertiary").padding({ top: 8, leading: 12, bottom: 0, trailing: 12 }),
       ForEach({ items: providerList, key: (p) => p.id }, (p) => providerBlock(p))
@@ -944,6 +1142,7 @@
   function quietSection(actions) {
     return VStack({ spacing: 1 }, [
       NoticeLine("caption2"),
+      () => MeterOverview(),
       () => ProblemView(),
       ForEach({ items: providerList, key: (p) => p.id }, (p) => {
         const pace = () => paceOf(p().id);
@@ -994,11 +1193,12 @@
     ]);
   }
   function rowsPane() {
-    return VStack({ spacing: 0 }, [NoticeLine("caption"), () => ProblemView(), ForEach({ items: providerList, key: (p) => p.id }, (p) => providerGroup(p))]);
+    return VStack({ spacing: 0 }, [NoticeLine("caption"), () => MeterOverview(), () => ProblemView(), ForEach({ items: providerList, key: (p) => p.id }, (p) => providerGroup(p))]);
   }
   function rowsSection(actions) {
     return VStack({ spacing: 0 }, [
       NoticeLine("caption2"),
+      () => MeterOverview(),
       () => ProblemView(),
       ForEach({ items: providerList, key: (p) => p.id }, (p) => {
         const pace = () => paceOf(p().id);
@@ -1034,7 +1234,18 @@
       await refreshNow();
     else
       await load();
-    return statusJSON(usage(), paces(), { now: Date.now(), staleMs: staleMs(), state: state(), problem: problem(), provider: args.provider, accounts: args.accounts === true });
+    return statusJSON(usage(), paces(), {
+      now: Date.now(),
+      staleMs: staleMs(),
+      state: state(),
+      problem: problem(),
+      meter: meter(),
+      meterState: meterState(),
+      meterProblem: meterProblem(),
+      meterUpdatedAt: meterUpdatedAt(),
+      provider: args.provider,
+      accounts: args.accounts === true
+    });
   }
   var actions = { refresh: () => refresh(), show: () => show() };
   function renderStatus() {

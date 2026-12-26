@@ -10,8 +10,11 @@
 #    Cargo creates one dir per crate and profile hash under
 #    <profile>/incremental/, and an old hash (a changed toolchain, feature set,
 #    or crate) is never used again.
-# 2. Over <max-bytes>: remove every incremental dir. Dependency artifacts stay,
-#    so the next box still skips the dependency build.
+# 2. Over <max-bytes>: remove incremental dirs, least recently written first,
+#    until under the bound. Dependency artifacts stay, so the next box still
+#    skips the dependency build. All of them went at once before: the base
+#    repair's tree reaches its bound every few runs, and without them a warm
+#    run takes 810 s instead of 519 s (2026-12-26).
 # 3. Still over: remove whole top-level entries (profiles, target triples),
 #    least recently modified first, until under the bound. An empty dir is a
 #    valid outcome; the next box then builds cold once.
@@ -64,6 +67,7 @@ import time
 
 target, mode, stale_days = sys.argv[1], sys.argv[2], int(sys.argv[3])
 now = time.time()
+found = []
 for root, dirs, _ in os.walk(target):
     for name in dirs:
         path = os.path.join(root, name)
@@ -75,7 +79,9 @@ for root, dirs, _ in os.walk(target):
             age_days = int((now - os.stat(path).st_mtime) // 86400)
             if age_days <= stale_days:
                 continue
-        sys.stdout.buffer.write(os.fsencode(path) + b"\0")
+        found.append((os.stat(path).st_mtime, path))
+for _, path in sorted(found):
+    sys.stdout.buffer.write(os.fsencode(path) + b"\0")
 PY
 }
 
@@ -90,11 +96,17 @@ printf 'prune: %s bytes before, removed %s stale incremental dirs, %s bytes now 
   "$before" "$stale" "$size" "$max_bytes"
 
 if (( size > max_bytes )); then
+  removed=0
   while IFS= read -r -d '' dir; do
+    dir_size="$(size_of "$dir")"
     rm -rf -- "$dir"
-done < <(incremental_dirs all)
-  size="$(size_of "$target")"
-  printf 'prune: over the bound; removed all incremental dirs, %s bytes now\n' "$size"
+    removed=$((removed + 1))
+    size=$((size - dir_size))
+    # Files linked from elsewhere in the target free nothing, so the sum is checked against the disk before it ends.
+    (( size > max_bytes )) || size="$(size_of "$target")"
+    (( size > max_bytes )) || break
+  done < <(incremental_dirs all)
+  printf 'prune: over the bound; removed the %s oldest incremental dirs, %s bytes now\n' "$removed" "$size"
 fi
 
 while (( size > max_bytes )); do

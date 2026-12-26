@@ -136,20 +136,21 @@ fn is_probe_session(entry: &ChatEntry) -> bool {
 }
 
 fn is_probe_folder(cwd: &str) -> bool {
-    let parts: Vec<&str> =
-        cwd.trim_end_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-    // The temp fallback: `acpmux-unattended-<uid>` (older builds: `acpmux-unattended`).
-    let temp = |part: &&str| {
-        part.strip_prefix("acpmux-unattended").is_some_and(|rest| {
-            rest.is_empty()
-                || rest
-                    .strip_prefix('-')
-                    .is_some_and(|uid| !uid.is_empty() && uid.chars().all(|c| c.is_ascii_digit()))
-        })
+    let mut rev = cwd.trim_end_matches('/').rsplit('/').filter(|part| !part.is_empty());
+    let Some(last) = rev.next() else {
+        return false;
     };
-    parts.last().is_some_and(temp)
-        || (parts.last() == Some(&"unattended")
-            && parts.iter().any(|part| part.starts_with(".acpmux")))
+    // The temp fallback: `acpmux-unattended-<uid>` (older builds: `acpmux-unattended`).
+    if let Some(rest) = last.strip_prefix("acpmux-unattended") {
+        let is_temp = rest.is_empty()
+            || rest
+                .strip_prefix('-')
+                .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()));
+        if is_temp {
+            return true;
+        }
+    }
+    last == "unattended" && rev.any(|part| part.starts_with(".acpmux"))
 }
 
 pub(crate) fn is_chief_session(entry: &ChatEntry) -> bool {
@@ -160,18 +161,24 @@ pub(crate) fn is_chief_session(entry: &ChatEntry) -> bool {
         return true;
     }
     let Some(cwd) = entry.cwd.as_deref() else { return false };
-    let parts: Vec<&str> =
-        cwd.trim_end_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-    if parts.windows(2).any(|pair| pair == ["optchat", "session"]) {
-        return true;
+    if !cwd.contains("optchat") {
+        return false;
     }
-    match parts.as_slice() {
-        [.., compact, slot] => {
-            compact.starts_with("optchat-compact-")
-                && (*slot == "shared" || slot.starts_with("slot-"))
+    let mut prev: Option<&str> = None;
+    let mut last: Option<&str> = None;
+    for part in cwd.trim_end_matches('/').split('/').filter(|part| !part.is_empty()) {
+        if last == Some("optchat") && part == "session" {
+            return true;
         }
-        _ => false,
+        prev = last;
+        last = Some(part);
     }
+    matches!(
+        (prev, last),
+        (Some(compact), Some(slot))
+            if compact.starts_with("optchat-compact-")
+                && (slot == "shared" || slot.starts_with("slot-"))
+    )
 }
 
 /// The Chief's prompt markup as a first line: `<n>+<m>|user: …` (its rendered message index) or a

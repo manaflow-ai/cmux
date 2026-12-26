@@ -8,6 +8,7 @@ import { type AcpState, applyUpdate, stateFrom, toOptions } from "./options.ts";
 import { type AcpKind, HARNESSES, type Harness, harnessAvailable, harnessCommand } from "./registry.ts";
 import { AcpSession } from "./session.ts";
 import type { AgentHost, AgentSession, Emit, McpServerEntry, StartOpts } from "./types.ts";
+import type { LoadWatch } from "../ext/move-load.ts";
 
 export { mapUpdate } from "./map.ts";
 
@@ -40,6 +41,8 @@ export class AcpProcess {
   exited = false;
   /** The `initialize` result. */
   init: Json = {};
+  /** When the process last printed anything, on either stream. */
+  lastOutputAt: number | null = null;
 
   constructor(cmd: string[], env: Record<string, string | undefined>, cwd: string) {
     const childEnv = {
@@ -83,6 +86,7 @@ export class AcpProcess {
     for (;;) {
       const { value, done } = await r.read();
       if (done) return;
+      this.lastOutputAt = Date.now();
       if (process.env.CLOUD_TS_DEBUG) process.stderr.write(`[acp] ${dec.decode(value)}`);
     }
   }
@@ -93,6 +97,7 @@ export class AcpProcess {
     for (;;) {
       const { value, done } = await r.read();
       if (done) return;
+      this.lastOutputAt = Date.now();
       this.buf += dec.decode(value, { stream: true });
       let nl: number;
       while ((nl = this.buf.indexOf("\n")) >= 0) {
@@ -287,8 +292,9 @@ export class AcpHost implements AgentHost {
     (this.refillTimer as { unref?: () => void }).unref?.();
   }
 
-  async spawnInitialized(cwd: string, env?: Record<string, string>): Promise<AcpProcess> {
+  async spawnInitialized(cwd: string, env?: Record<string, string>, watch?: LoadWatch): Promise<AcpProcess> {
     const acp = new AcpProcess(harnessCommand(this.harness, this.env, env), { ...this.env, ...env }, cwd);
+    watch?.step("program_started", acp);
     acp.onNotify = (method, params) => this.preNotify(method, params);
     try {
       acp.init = await acp.request("initialize", {
@@ -415,7 +421,7 @@ export class AcpHost implements AgentHost {
         if (w) this.discard(w.acp, w.acpSessionId, w.cwd);
         const cwd = (opts.load ? undefined : opts.resume?.cwd) ?? opts.cwd ?? join(this.chatsDir, opts.sessionId);
         if (opts.load) {
-          await session.revive("the chat moved here", { acp: w?.acp, acpSessionId: opts.load.agentSessionId, cwd, replay: { skipUserTurns: opts.load.skipUserTurns ?? 0 } });
+          await session.revive("the chat moved here", { acp: w?.acp, acpSessionId: opts.load.agentSessionId, cwd, replay: { skipUserTurns: opts.load.skipUserTurns ?? 0, watch: opts.load.watch } });
           emit({ t: "status", status: "ready" });
         } else await session.revive("the machine restarted", { acp: w?.acp, acpSessionId: opts.resume!.acpSessionId, cwd });
         return { session, warmHit: !!w };
@@ -457,6 +463,8 @@ export class AcpHost implements AgentHost {
       session.close();
       w?.acp.kill();
       throw e;
+    } finally {
+      opts.load?.watch?.end();
     }
   }
 

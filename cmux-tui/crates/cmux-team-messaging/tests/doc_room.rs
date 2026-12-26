@@ -2,7 +2,7 @@
 //! (RFD 0077 D2) and revoke cutting a live connection in the same step, plus an ignored bench at 20
 //! participants.
 
-mod common;
+use crate::common;
 
 use std::time::Instant;
 

@@ -86,7 +86,7 @@ IMPORT_BASELINE = frozenset((
     "CmuxNextResources", "CmuxNextSettingsWindow",
     "CmuxNextTerminal")))
 TARGET = re.compile(r'^\s*\.(target|testTarget|executableTarget)\(\s*$')
-IMPORT = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|package|internal|private|fileprivate)\s+)?import\s+(\w+)")
+IMPORT = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|package|internal|private|fileprivate)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)")
 
 OPEN = re.compile(r"^(\s*)dependencies: \[\s*" + re.escape(MARKER) + r"\s*$")
 NAME = re.compile(r'^\s*name: "([^"]+)",\s*$')
@@ -476,7 +476,7 @@ def manifest_targets(text: str, _code: str | None = None,
 
 
 # Prefilter regex: omitting leading \b lets CPython SRE use fast C literal search for b"import" (superset, exact check follows).
-_RAW_IMPORT_MOD_B = re.compile(rb"import[\t\x0b\x0c\r ]+([A-Za-z0-9_]+)")
+_RAW_IMPORT_MOD_B = re.compile(rb"import[\t\x0b\x0c\r ]+(?:(?:typealias|struct|class|enum|protocol|let|var|func)[\t\x0b\x0c\r ]+)?([A-Za-z0-9_]+)")
 _SCAN_INTERESTING_B: dict[str, tuple[frozenset[bytes], frozenset[str]]] = {}
 
 

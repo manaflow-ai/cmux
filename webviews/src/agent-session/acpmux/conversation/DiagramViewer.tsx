@@ -83,6 +83,14 @@ export function DiagramViewer({
     };
   }, []);
 
+  // Switching diagrams resets zoom/pan and ends any active pan drag so the new diagram opens fitted.
+  useEffect(() => {
+    stopPress.current?.();
+    stopPress.current = undefined;
+    drag.current = undefined;
+    setView(DIAGRAM_FIT);
+  }, [svg]);
+
   useLayoutEffect(() => {
     const host = canvasElement;
     if (!host) return;
@@ -142,6 +150,7 @@ export function DiagramViewer({
   const resetZoom = () => setView(DIAGRAM_FIT);
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
     if (key === " " && !(event.target as Element).closest?.("button")) onClose();
