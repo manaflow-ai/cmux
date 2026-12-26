@@ -15,7 +15,7 @@
 ;;   CLAUDE_PROJECT      Claude Code's transcript folder for this session
 ;;                       folder (~/.claude/projects/<name>)
 ;; Seatbelt applies the last rule that matches.
-(version 1)
+(version 1) ; throwaway: agent-preflight must turn red here
 (allow default)
 
 ;; Writes: only the session folder, this spawn's temporary folder, Claude
