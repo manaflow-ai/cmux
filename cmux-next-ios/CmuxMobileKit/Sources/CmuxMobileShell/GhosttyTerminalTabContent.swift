@@ -1227,6 +1227,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         return TerminalTabCard.anchorOffset(model: model, insets: insets, pageWidth: pageWidth, visibleHeight: visibleHeight)
     }
 
+    func cardBottomChrome(insets: EdgeInsets) -> CGFloat {
+        TerminalTabCard.bottomChrome(insets: insets)
+    }
+
     func actions(for tab: WorkspaceTab, in workspace: Workspace) -> [TerminalTabAction] {
         let model = host(for: tab, in: workspace).model
         // The keyboard toggle and ^C live on the key bar, and Back leaves

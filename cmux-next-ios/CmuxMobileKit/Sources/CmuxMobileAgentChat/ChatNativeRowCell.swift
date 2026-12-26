@@ -35,6 +35,13 @@ struct ChatNativeActions {
 /// it never sizes itself (its height came with the layout) and reuses its views.
 @MainActor
 final class ChatNativeRowCell: UICollectionViewCell {
+    /// None of its elements while the chat is out of sight (set by its list, `ChatTranscriptList.outOfSight`):
+    /// on the tab grid the open chat's page is drawn scaled in its card, and its rows' More buttons
+    /// stayed elements of the grid, under its bar, in Select Tabs too (2026-12-19).
+    var outOfSight = false {
+        didSet { if oldValue != outOfSight { exposeElements() } }
+    }
+
     private var layout: ChatNativeLayout?
     /// The row's revision and disclosures this cell draws (set when configured): what its
     /// measurements are of, as a SwiftUI row's (`ChatRowCell.shown`). Without it the layout kept
@@ -280,8 +287,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
         // list: without this a closed disclosure read as its bare text and a chevron "Forward",
         // no button (fleet simulator step 6e3909152bd42115b3975c3c). The cell keeps the list too,
         // for its readers (`setFindMarked`).
-        contentView.accessibilityElements = accessibilityElements
-        if selection.isSelecting { exposeSelection(true) }
+        exposeElements()
         if selectsWhenOpen, actions.contextMenu != nil, !hits.contains(where: \.isDisclosure) {
             selectsWhenOpen = false
             DispatchQueue.main.async { [weak self] in self?.selectMessageText() }
@@ -513,6 +519,14 @@ final class ChatNativeRowCell: UICollectionViewCell {
         if let url = link(at: point) { rows += Self.linkMenu(url) { [weak self] in self?.actions.openLink($0) } }
         if let own = actions.selectionMenu?(pressedFile(at: point)) { rows += own }
         return rows
+    }
+
+    /// The content view's elements: the cell's list, or none while the chat is out of sight. The
+    /// app's accessibility tree walks the content view, so a copy made when configured stayed there.
+    private func exposeElements() {
+        contentView.accessibilityElementsHidden = outOfSight
+        contentView.accessibilityElements = outOfSight ? [] : accessibilityElements
+        if !outOfSight, selection.isSelecting { exposeSelection(true) }
     }
 
     /// While a selection lives, its stand-in text view takes the held label's place in the

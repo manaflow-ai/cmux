@@ -146,6 +146,14 @@ extension EnvironmentValues {
     @Entry public var chatPageAway = false
 }
 
+extension EnvironmentValues {
+    /// The chat is built but not seen (`chatFaceHidden`, `chatPageAway`): its UIKit list leaves the
+    /// accessibility tree. SwiftUI's `accessibilityHidden` over the page did not reach it: on the
+    /// tab grid the open chat's row "More" button stayed an element where its card clipped it off,
+    /// over the grid's bar (card shape A, 2026-12-19).
+    var chatOutOfSight: Bool { chatFaceHidden || chatPageAway }
+}
+
 final class ChatComposerTextView: ComposerReturnTextView {
     var focusWhenInWindow = false
 

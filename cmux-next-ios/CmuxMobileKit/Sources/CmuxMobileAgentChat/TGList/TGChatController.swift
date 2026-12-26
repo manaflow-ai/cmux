@@ -26,6 +26,11 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
 
     private let history: TGChatHistory
     private var list: TGListView { history.list }
+    /// Its rows list no elements while the chat is out of sight (`TGChatHistory.outOfSight`).
+    var outOfSight: Bool {
+        get { history.outOfSight }
+        set { history.outOfSight = newValue }
+    }
     private let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
     private var dockContainer: PassthroughView?
@@ -661,6 +666,10 @@ struct TGChatRepresentable: UIViewControllerRepresentable {
         configureRows(controller.rowContext)
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         controller.applyChatLook(CmuxMobileChatLook.current)
+        // Out of the accessibility tree while not seen (`chatOutOfSight`).
+        let outOfSight = context.environment.chatOutOfSight
+        if controller.view.accessibilityElementsHidden != outOfSight { controller.view.accessibilityElementsHidden = outOfSight }
+        controller.outOfSight = outOfSight
     }
 }
 #endif

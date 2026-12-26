@@ -1910,6 +1910,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return terminal.cardContentOffset(for: tab, pageWidth: pageWidth, visibleHeight: visibleHeight, insets: lastInsets)
     }
 
+    /// What a card between the page's bars ends above (`TabsKitCardShape.viewport`): the bottom
+    /// bar's inset and a terminal's key row and composer at rest. A chat's composer rests at about
+    /// the same height and a web page's address bar under it, so one line serves every kind and
+    /// the grid's cards stay one shape.
+    public func cardBottomChrome(pageSize: CGSize, insets: EdgeInsets) -> CGFloat {
+        terminal.cardBottomChrome(insets: insets)
+    }
+
     public func showStaticCard(for id: TabsKitTab.ID) -> Bool {
         guard let tab = workspaceTab(id) else { return false }
         switch tab.kind {
