@@ -45,7 +45,7 @@ const KEEP: &[&str] = &[
 ];
 
 fn size(value: &Value) -> usize {
-    serde_json::to_string(value).map_or(usize::MAX, |text| text.len())
+    super::page_bytes::json_bytes(value)
 }
 
 /// Replaces the parts of `value` at `pointers` (JSON pointers), largest first, with

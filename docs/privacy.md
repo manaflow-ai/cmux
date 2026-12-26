@@ -551,6 +551,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `get.jetify.com` | identifier | the devbox installer URL written into a migrated devbox project's Cloud machine setup line; the app never fetches it |
 | `dot.net` | identifier | the .NET installer URL written into a Cloud machine setup line when a migrated devcontainer names the dotnet feature; the app never fetches it |
 | `aka.ms` | identifier | the Azure CLI installer URL written into a Cloud machine setup line when a migrated devcontainer names the azure-cli feature; the app never fetches it |
+| `api.cmux.dev` | identifier | a cmux address the app recognizes as production, so that a debug-only Cloud setting is ignored there; the app never connects to it on its own |
+| `platform.cmux.dev` | identifier | a cmux address the app recognizes as production, so that a debug-only Cloud setting is ignored there; the app never connects to it on its own |
 | `git-lfs.github.com` | identifier | the version line of a Git LFS pointer file, matched when seeding a project, never fetched |
 | `sentry.io` | identifier | the host a Cloud chat's `SENTRY_AUTH_TOKEN` folder secret is pinned to (the app hands this name to cmux Cloud's vault with the secret and never connects to it), and a name the MCP connector list matches to Sentry |
 | `openai.azure.com` | identifier | an Azure OpenAI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |

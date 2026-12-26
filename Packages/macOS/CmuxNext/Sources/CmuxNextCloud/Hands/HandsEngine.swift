@@ -64,7 +64,7 @@ final class HandsEngine {
         }
         switch answer {
         case let .success(data):
-            do { return try JSONDecoder().decode(Reply.self, from: data) } catch { throw Refusal(kind: "decoding", message: "\(op): \(error)") }
+            do { return try JSONCoders.decode(Reply.self, from: data) } catch { throw Refusal(kind: "decoding", message: "\(op): \(error)") }
         case let .failure(refusal):
             throw refusal
         }

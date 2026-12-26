@@ -156,7 +156,7 @@ impl SignalSources {
         now: Instant,
         now_ms: u64,
     ) -> Result<Tell, Value> {
-        let size = serde_json::to_vec(&value).map_or(usize::MAX, |b| b.len());
+        let size = crate::json_bytes::json_bytes(&value);
         if size > MAX_VALUE_BYTES {
             return Err(refusal(
                 "app.limit",

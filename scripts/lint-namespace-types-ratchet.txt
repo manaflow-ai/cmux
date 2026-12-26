@@ -33,7 +33,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Omnibox/BrowserHistoryRanker.swi
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Omnibox/BrowserURLDisplay.swift:BrowserURLDisplay
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Omnibox/OmnibarReducer.swift:OmnibarReducer
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Omnibox/OmnibarRules.swift:OmnibarRules
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/WebKit/DownloadDestination.swift:DownloadDestination
+Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/DownloadDestination.swift:DownloadDestination
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserNewTabPage.swift:BrowserNewTabPage
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserZoom.swift:BrowserZoom
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/Profiles/BrowserProfileCascade.swift:BrowserProfileCascade

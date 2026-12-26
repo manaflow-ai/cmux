@@ -12,9 +12,11 @@ build script's cache key and the Xcode phase against it.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -155,6 +157,62 @@ class ScreenSharingHelperInputs(unittest.TestCase):
         finally:
             probe.unlink()
         self.assertEqual(key(), before)
+
+
+    def test_size_profile_optimizes_for_size_without_disabling_unwind(self):
+        match = re.search(r"^size_profile=\(([^)]*)\)", SCRIPT.read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(match, "build-screen-sharing-helper.sh has no size_profile=( ... ) line")
+        tokens = set(match.group(1).split())
+        self.assertIn("CARGO_PROFILE_RELEASE_OPT_LEVEL=z", tokens)
+        self.assertIn("CARGO_PROFILE_RELEASE_LTO=fat", tokens)
+        self.assertIn("CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1", tokens)
+        self.assertNotIn("CARGO_PROFILE_RELEASE_PANIC=abort", tokens)
+
+
+class KeyIsTheSameInEveryCheckout(unittest.TestCase):
+    def test_an_uncommitted_change_keys_the_same_whatever_git_abbreviates_to(self):
+        # git abbreviates the object names in a diff by the repository's size. The signed helper's plan (a mirror
+        # checkout, 11 characters) and its build (a shallow one, 9) keyed one laid scripts/ci file differently, so
+        # from 2026-12-25 05:06Z on no helper was signed.
+        text = SCRIPT.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+
+            def git(*args: str) -> None:
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, check=True,
+                               capture_output=True)
+
+            for crate in re.findall(r"cmux-tui/crates/[a-z-]+", text):
+                (repo / crate).mkdir(parents=True, exist_ok=True)
+                (repo / crate / "Cargo.toml").write_text("[package]\n")
+            script = repo / SCRIPT.relative_to(ROOT)
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text(text)
+            script.chmod(0o755)
+            stub = repo / "scripts/ci/screen_sharing_helper_release.py"
+            stub.parent.mkdir(parents=True)
+            stub.write_text("old\n")
+            git("init", "-q")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+
+            def key(abbrev: int) -> str:
+                done = subprocess.run([str(script), "--print-key"], cwd=repo, capture_output=True, text=True, env={
+                    **os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_VALUE_0": str(abbrev)})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return done.stdout.strip()
+
+            clean = key(9)
+            self.assertRegex(clean, r"^[0-9a-f]{16}$")
+            stub.write_text("laid\n")
+            self.assertNotEqual(key(9), clean, "an uncommitted change still changes the key")
+            self.assertEqual(key(9), key(11))
+
+    def test_no_build_key_reads_an_abbreviated_diff(self):
+        for script in sorted((ROOT / "scripts/cmux-next").glob("build-*.sh")):
+            for line in script.read_text(encoding="utf-8").splitlines():
+                if "key_material" in line and " diff " in line:
+                    self.assertIn("--full-index", line, script.name)
 
 
 if __name__ == "__main__":

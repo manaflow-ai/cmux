@@ -1,4 +1,5 @@
 public import CoreGraphics
+import CmuxNextCompat
 import Foundation
 
 /// The drag engine's per-mouse-move geometry (sidebar-v2 S5) over the slots the sidebar drew and the acceptance table
@@ -98,9 +99,8 @@ public nonisolated struct SidebarDragGeometry: Sendable {
     /// `slots` in any order; `acceptance` from the drag's begin (empty:
     /// every place is accepted, as for a mirror without the table).
     public init(slots: [Slot], acceptance: [String: SidebarDocAcceptance]) {
-        let encoder = JSONEncoder()
-        slotsJSON = (try? encoder.encode(slots)) ?? Data("[]".utf8)
-        acceptanceJSON = (try? encoder.encode(acceptance.mapValues(Wire.Acceptance.init))) ?? Data("{}".utf8)
+        slotsJSON = (try? JSONCoders.encode(slots)) ?? Data("[]".utf8)
+        acceptanceJSON = (try? JSONCoders.encode(acceptance.mapValues(Wire.Acceptance.init))) ?? Data("{}".utf8)
     }
 
     /// The slot under `point` (or the nearest one above or below the slots), its zone and the move a drop there makes.
@@ -145,16 +145,15 @@ public nonisolated struct SidebarDragGeometry: Sendable {
 
     /// One question's answer from the `sidebar_drag_geometry` op; nil when the reducer refuses the request.
     private func answer(_ query: Wire.Query) -> Wire.Answer? {
-        let encoder = JSONEncoder()
-        guard let queryJSON = try? encoder.encode(query) else { return nil }
-        let outlineJSON = outline.flatMap { try? encoder.encode(Wire.Outline($0)) } ?? Data("null".utf8)
+        guard let queryJSON = try? JSONCoders.encode(query) else { return nil }
+        let outlineJSON = outline.flatMap { try? JSONCoders.encode(Wire.Outline($0)) } ?? Data("null".utf8)
         var request = Data(#"{"slots":"#.utf8)
         request.append(slotsJSON)
         request.append(contentsOf: Data(#","acceptance":"#.utf8))
         request.append(acceptanceJSON)
         request.append(contentsOf: Data(#","outline":"#.utf8))
         request.append(outlineJSON)
-        if let home, let homeJSON = try? encoder.encode(Wire.Target(home)) {
+        if let home, let homeJSON = try? JSONCoders.encode(Wire.Target(home)) {
             request.append(contentsOf: Data(#","home":"#.utf8))
             request.append(homeJSON)
         }

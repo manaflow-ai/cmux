@@ -355,6 +355,8 @@ fn session() -> &'static Mutex<BTreeMap<String, usize>> {
     SESSION.get_or_init(Mutex::default)
 }
 
+const MAX_UNLISTED_LOG: usize = 4096;
+
 fn unlisted_log() -> &'static Mutex<BTreeSet<(String, &'static str)>> {
     static SEEN: OnceLock<Mutex<BTreeSet<(String, &'static str)>>> = OnceLock::new();
     SEEN.get_or_init(Mutex::default)
@@ -552,7 +554,16 @@ pub fn check(host_or_url: &str, site: &'static str) -> Result<(), Refused> {
     if verdict != Verdict::Unlisted {
         return Ok(());
     }
-    let first = unlisted_log().lock().is_ok_and(|mut seen| seen.insert((host.clone(), site)));
+    let first = unlisted_log().lock().is_ok_and(|mut seen| {
+        let key = (host.clone(), site);
+        if seen.contains(&key) {
+            return false;
+        }
+        if seen.len() >= MAX_UNLISTED_LOG {
+            seen.pop_first();
+        }
+        seen.insert(key)
+    });
     if first {
         eprintln!("egress.unlisted host={host} site={site} mode={}", mode.as_str());
     }

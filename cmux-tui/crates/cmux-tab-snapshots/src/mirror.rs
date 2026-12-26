@@ -18,7 +18,7 @@
 use crate::hash::BlobHash;
 use crate::row::{Row, reorder};
 use crate::wire::{Delta, Manifest, Message, Resume, WireError};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// What applying one frame did.
@@ -77,6 +77,9 @@ pub struct Mirror {
     rev: Option<u64>,
     rows: Vec<Row>,
     held: HashSet<BlobHash>,
+    /// Lazy index from `tab_id` to row offset so `apply_delta` is O(1) per patch.
+    by_id: HashMap<String, usize>,
+    by_id_stale: bool,
 }
 
 impl Mirror {
@@ -128,6 +131,19 @@ impl Mirror {
         self.epoch.clear();
         self.rev = None;
         self.rows.clear();
+        self.by_id.clear();
+        self.by_id_stale = false;
+    }
+
+    fn index_of(&mut self, tab_id: &str) -> Option<usize> {
+        if self.by_id_stale {
+            self.by_id.clear();
+            for (i, row) in self.rows.iter().enumerate() {
+                self.by_id.entry(row.tab_id.clone()).or_insert(i);
+            }
+            self.by_id_stale = false;
+        }
+        self.by_id.get(tab_id).copied()
     }
 
     pub fn apply_frame(&mut self, frame: &[u8]) -> Result<Applied, MirrorError> {
@@ -158,6 +174,8 @@ impl Mirror {
         self.epoch = m.epoch;
         self.rev = Some(m.rev);
         self.rows = m.rows;
+        self.by_id.clear();
+        self.by_id_stale = !self.rows.is_empty();
         Applied::Manifest { rev: m.rev }
     }
 
@@ -165,20 +183,44 @@ impl Mirror {
         if self.rev != Some(d.base_rev) || self.epoch != d.epoch {
             return Applied::Gap { mirror_rev: self.rev, base_rev: d.base_rev };
         }
-        let removed: HashSet<&str> = d.removed.iter().map(String::as_str).collect();
-        self.rows.retain(|r| !removed.contains(r.tab_id.as_str()));
-        for patch in &d.changed {
-            match self.rows.iter_mut().find(|r| r.tab_id == patch.tab_id) {
-                Some(row) => patch.apply(row),
-                None => {
-                    let mut row = Row { tab_id: patch.tab_id.clone(), ..Row::default() };
-                    patch.apply(&mut row);
-                    self.rows.push(row);
+        match d.removed.as_slice() {
+            [] => {}
+            [only] => {
+                let before = self.rows.len();
+                self.rows.retain(|r| r.tab_id != *only);
+                if self.rows.len() != before {
+                    self.by_id_stale = true;
+                }
+            }
+            many => {
+                let removed: HashSet<&str> = many.iter().map(String::as_str).collect();
+                let before = self.rows.len();
+                self.rows.retain(|r| !removed.contains(r.tab_id.as_str()));
+                if self.rows.len() != before {
+                    self.by_id_stale = true;
                 }
             }
         }
-        if let Some(order) = &d.order {
-            reorder(&mut self.rows, order);
+        for patch in d.changed {
+            let existing = self.index_of(&patch.tab_id);
+            match existing.and_then(|i| self.rows.get_mut(i)) {
+                Some(row) => patch.apply_owned(row),
+                None => {
+                    let tab_id = patch.tab_id.clone();
+                    let mut row = Row { tab_id: tab_id.clone(), ..Row::default() };
+                    patch.apply_owned(&mut row);
+                    let idx = self.rows.len();
+                    self.rows.push(row);
+                    if !self.by_id_stale {
+                        self.by_id.entry(tab_id).or_insert(idx);
+                    }
+                }
+            }
+        }
+        if let Some(order) = &d.order
+            && reorder(&mut self.rows, order)
+        {
+            self.by_id_stale = true;
         }
         self.rev = Some(d.rev);
         Applied::Delta { rev: d.rev }

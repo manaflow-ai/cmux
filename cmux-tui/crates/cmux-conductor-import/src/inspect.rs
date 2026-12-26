@@ -4,7 +4,7 @@
 //! worktrees, whether its archive commit or branch still exists, and its
 //! linked chats. Read-only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -51,80 +51,164 @@ pub struct Listed {
     pub branch: Option<String>,
 }
 
+struct RepoLookup<'a> {
+    root: &'a Path,
+    overrides: Vec<cmux_git::run::Override>,
+    /// Non-prunable linked worktrees indexed by raw path (main worktree excluded).
+    by_raw: HashMap<PathBuf, Option<String>>,
+    /// Same worktrees indexed by canonical path, populated lazily on raw lookup miss.
+    by_canon: Option<HashMap<PathBuf, Option<String>>>,
+    listing: Vec<git::ListEntry>,
+    branches: Option<HashSet<String>>,
+    commits: HashSet<String>,
+}
+
+impl RepoLookup<'_> {
+    fn find_listed(&mut self, path: &Path) -> Option<Listed> {
+        if let Some(branch) = self.by_raw.get(path) {
+            return Some(Listed { branch: branch.clone() });
+        }
+        let canon = std::fs::canonicalize(path).ok()?;
+        let by_canon = self.by_canon.get_or_insert_with(|| {
+            let mut map = HashMap::with_capacity(self.listing.len());
+            for entry in self.listing.iter().skip(1).filter(|e| !e.prunable) {
+                if let Ok(entry_canon) = std::fs::canonicalize(&entry.path) {
+                    map.entry(entry_canon).or_insert_with(|| entry.branch.clone());
+                }
+            }
+            map
+        });
+        by_canon.get(&canon).map(|branch| Listed { branch: branch.clone() })
+    }
+}
+
 pub fn inspect(catalog: &Catalog, home: &Path) -> Facts {
     let mut facts = Facts::default();
     let cloud_root = crate::detect::cloud_workspaces_path(home);
-    let mut listings: BTreeMap<&str, Vec<git::ListEntry>> = BTreeMap::new();
+    let claude_projects_dir = home.join(".claude").join("projects");
+    let claude_dirs = chats::claude_project_dirs(&claude_projects_dir);
+
+    // Pre-collect per-repo branch/commit queries so each repo runs at most one
+    // `for-each-ref` and one batched `rev-list` across all its workspaces.
+    let mut repo_commits: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut repo_needs_branches: HashSet<&str> = HashSet::new();
+    for workspace in &catalog.workspaces {
+        if let Some(commit) = workspace.archive_commit.as_deref() {
+            repo_commits.entry(workspace.repo_id.as_str()).or_default().push(commit);
+        }
+        if workspace.branch.is_some() {
+            repo_needs_branches.insert(workspace.repo_id.as_str());
+        }
+    }
+
+    let mut lookups: HashMap<&str, RepoLookup<'_>> = HashMap::with_capacity(catalog.repos.len());
     for repo in &catalog.repos {
-        let (repo_facts, listing) = inspect_repo(repo);
-        listings.insert(&repo.id, listing);
+        let (repo_facts, lookup) = inspect_repo(
+            repo,
+            repo_needs_branches.contains(repo.id.as_str()),
+            repo_commits.get(repo.id.as_str()).map(Vec::as_slice).unwrap_or(&[]),
+        );
+        if let Some(lookup) = lookup {
+            lookups.insert(repo.id.as_str(), lookup);
+        }
         facts.repos.insert(repo.id.clone(), repo_facts);
     }
     for workspace in &catalog.workspaces {
-        let root = catalog
-            .repos
-            .iter()
-            .find(|repo| repo.id == workspace.repo_id)
-            .and_then(|repo| repo.root_path.as_deref())
-            .filter(|_| facts.repos.get(&workspace.repo_id).is_some_and(|r| r.unusable.is_none()));
-        let listing = listings.get(workspace.repo_id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
+        let lookup = lookups.get_mut(workspace.repo_id.as_str());
         facts.workspaces.insert(
             workspace.id.clone(),
-            inspect_workspace(workspace, root, listing, home, &cloud_root),
+            inspect_workspace(
+                workspace,
+                lookup,
+                &claude_projects_dir,
+                claude_dirs.as_ref(),
+                &cloud_root,
+            ),
         );
     }
     facts
 }
 
-fn inspect_repo(repo: &Repo) -> (RepoFacts, Vec<git::ListEntry>) {
+fn inspect_repo<'a>(
+    repo: &'a Repo,
+    need_branches: bool,
+    commits_needed: &[&str],
+) -> (RepoFacts, Option<RepoLookup<'a>>) {
     let Some(root) = repo.root_path.as_deref() else {
         return (
             RepoFacts { unusable: Some("no folder recorded".into()), ..RepoFacts::default() },
-            Vec::new(),
+            None,
         );
     };
     if !root.is_dir() {
         let reason = format!("{} no longer exists", root.display());
-        return (RepoFacts { unusable: Some(reason), ..RepoFacts::default() }, Vec::new());
+        return (RepoFacts { unusable: Some(reason), ..RepoFacts::default() }, None);
     }
-    let listing = match git::worktrees(root) {
+    let overrides = match git::overrides(root) {
+        Ok(ov) => ov,
+        Err(reason) => {
+            let reason = format!("{} is not a git repository ({reason})", root.display());
+            return (RepoFacts { unusable: Some(reason), ..RepoFacts::default() }, None);
+        }
+    };
+    let listing = match git::worktrees_with(root, &overrides) {
         Ok(listing) => listing,
         Err(reason) => {
             let reason = format!("{} is not a git repository ({reason})", root.display());
-            return (RepoFacts { unusable: Some(reason), ..RepoFacts::default() }, Vec::new());
+            return (RepoFacts { unusable: Some(reason), ..RepoFacts::default() }, None);
         }
     };
     let worktreeinclude = std::fs::read_to_string(root.join(".worktreeinclude"))
         .map(|text| text.lines().map(str::to_string).collect())
         .unwrap_or_default();
     let facts = RepoFacts { unusable: None, settings: settings::read(repo, root), worktreeinclude };
-    (facts, listing)
+    let mut by_raw = HashMap::with_capacity(listing.len());
+    for entry in listing.iter().skip(1).filter(|e| !e.prunable) {
+        by_raw.entry(entry.path.clone()).or_insert_with(|| entry.branch.clone());
+    }
+    let branches = need_branches.then(|| git::local_branches(root, &overrides)).flatten();
+    let commits = if commits_needed.is_empty() {
+        HashSet::new()
+    } else {
+        git::existing_commits(root, &overrides, commits_needed)
+    };
+    let lookup = RepoLookup { root, overrides, by_raw, by_canon: None, listing, branches, commits };
+    (facts, Some(lookup))
 }
 
 fn inspect_workspace(
     workspace: &Workspace,
-    root: Option<&Path>,
-    listing: &[git::ListEntry],
-    home: &Path,
+    mut lookup: Option<&mut RepoLookup<'_>>,
+    claude_projects_dir: &Path,
+    claude_dirs: Option<&HashSet<std::ffi::OsString>>,
     cloud_root: &Path,
 ) -> WorkspaceFacts {
     let path = workspace.path.as_deref();
     let folder_exists = path.is_some_and(Path::is_dir);
     // The main worktree is the repository itself, never a workspace to adopt.
-    let listed = path.filter(|_| folder_exists).and_then(|path| {
-        listing
-            .iter()
-            .skip(1)
-            .find(|entry| !entry.prunable && git::same_path(&entry.path, path))
-            .map(|entry| Listed { branch: entry.branch.clone() })
-    });
-    let commit_exists = match (root, workspace.archive_commit.as_deref()) {
-        (Some(root), Some(commit)) => git::has_commit(root, commit),
+    let listed = path
+        .filter(|_| folder_exists)
+        .and_then(|path| lookup.as_deref_mut().and_then(|repo| repo.find_listed(path)));
+    let commit_exists = match (lookup.as_deref(), workspace.archive_commit.as_deref()) {
+        (Some(repo), Some(commit)) if !commit.is_empty() => {
+            if commit.bytes().any(|b| b.is_ascii_uppercase()) {
+                repo.commits.contains(&commit.to_ascii_lowercase())
+            } else {
+                repo.commits.contains(commit)
+            }
+        }
         _ => false,
     };
-    let branch_exists = match (root, workspace.branch.as_deref()) {
-        (Some(root), Some(branch)) => git::has_branch(root, branch),
+    let branch_exists = match (lookup.as_deref(), workspace.branch.as_deref()) {
+        (Some(repo), Some(branch)) => match &repo.branches {
+            Some(branches) => branches.contains(branch),
+            None => git::has_branch_with(repo.root, &repo.overrides, branch),
+        },
         _ => false,
+    };
+    let chats = match (path, claude_dirs) {
+        (Some(path), Some(dirs)) => chats::claude_chats_in(claude_projects_dir, Some(dirs), path),
+        _ => None,
     };
     WorkspaceFacts {
         folder_exists,
@@ -132,7 +216,7 @@ fn inspect_workspace(
         commit_exists,
         branch_exists,
         cloud: path.is_some_and(|path| path.starts_with(cloud_root)),
-        chats: path.and_then(|path| chats::claude_chats(home, path)),
+        chats,
     }
 }
 
@@ -145,7 +229,12 @@ pub fn catalog_from_folder(workspaces: &Path) -> Catalog {
     let Ok(repo_dirs) = std::fs::read_dir(workspaces) else { return catalog };
     let mut folders: Vec<PathBuf> = repo_dirs
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| {
+            entry
+                .file_type()
+                .map(|ft| ft.is_dir() || (ft.is_symlink() && entry.path().is_dir()))
+                .unwrap_or(false)
+        })
         .flat_map(|entry| {
             std::fs::read_dir(entry.path()).into_iter().flatten().filter_map(Result::ok)
         })
@@ -153,23 +242,48 @@ pub fn catalog_from_folder(workspaces: &Path) -> Catalog {
         .filter(|path| path.join(".git").is_file())
         .collect();
     folders.sort();
+    // Cache every linked worktree seen from each `git worktree list` call so a
+    // repository with N worktrees invokes git once instead of N times.
+    let mut cached: HashMap<PathBuf, (PathBuf, Option<String>)> = HashMap::new();
     for folder in folders {
-        let Ok(listing) = git::worktrees(&folder) else { continue };
-        let Some(main) = listing.first() else { continue };
-        let Some(entry) = listing.iter().skip(1).find(|entry| git::same_path(&entry.path, &folder))
-        else {
-            continue;
+        let hit = cached
+            .get(&folder)
+            .cloned()
+            .or_else(|| std::fs::canonicalize(&folder).ok().and_then(|c| cached.get(&c).cloned()));
+        let (main_path, branch) = match hit {
+            Some(found) => found,
+            None => {
+                let Ok(listing) = git::worktrees(&folder) else { continue };
+                let Some(main) = listing.first() else { continue };
+                let mut matched: Option<Option<String>> = None;
+                let folder_canon = std::fs::canonicalize(&folder).ok();
+                for entry in listing.iter().skip(1) {
+                    let pair = (main.path.clone(), entry.branch.clone());
+                    cached.entry(entry.path.clone()).or_insert_with(|| pair.clone());
+                    let entry_canon = std::fs::canonicalize(&entry.path).ok();
+                    if let Some(ref ec) = entry_canon {
+                        cached.entry(ec.clone()).or_insert_with(|| pair.clone());
+                    }
+                    if matched.is_none()
+                        && (entry.path == folder
+                            || (folder_canon.is_some() && folder_canon == entry_canon))
+                    {
+                        matched = Some(entry.branch.clone());
+                    }
+                }
+                let Some(branch) = matched else { continue };
+                (main.path.clone(), branch)
+            }
         };
-        let repo_id = roots.entry(main.path.clone()).or_insert_with(|| {
-            let id = main.path.to_string_lossy().into_owned();
+        let repo_id = roots.entry(main_path.clone()).or_insert_with(|| {
+            let id = main_path.to_string_lossy().into_owned();
             catalog.repos.push(Repo {
                 id: id.clone(),
-                name: main
-                    .path
+                name: main_path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default(),
-                root_path: Some(main.path.clone()),
+                root_path: Some(main_path.clone()),
                 ..Repo::default()
             });
             id
@@ -177,7 +291,7 @@ pub fn catalog_from_folder(workspaces: &Path) -> Catalog {
         catalog.workspaces.push(Workspace {
             id: folder.to_string_lossy().into_owned(),
             repo_id: repo_id.clone(),
-            branch: entry.branch.clone(),
+            branch,
             state: "ready".into(),
             path: Some(folder),
             archive_commit: None,

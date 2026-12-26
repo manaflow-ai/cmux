@@ -1,7 +1,7 @@
 //! Where sealed chunks live. A store holds only ciphertext, keyed by chunk id; it never needs the pair's
 //! key, so the same trait backs a phone's cache, a Mac's disk and a client for the relay's chunk cache.
 
-use crate::{ChunkId, Result, hex};
+use crate::{ChunkId, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -58,17 +58,41 @@ impl Store for MemStore {
 #[derive(Debug, Clone)]
 pub struct DirStore {
     root: PathBuf,
+    pid: u32,
+    buckets: [u64; 4],
 }
 
 impl DirStore {
     /// A store under `root` (made on the first put).
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self { root: root.into(), pid: std::process::id(), buckets: [0; 4] }
+    }
+
+    #[inline]
+    fn bucket_known(&self, first_byte: u8) -> bool {
+        let word = usize::from(first_byte >> 6);
+        let mask = 1u64 << (first_byte & 63);
+        self.buckets.get(word).is_some_and(|bits| bits & mask != 0)
+    }
+
+    #[inline]
+    fn mark_bucket(&mut self, first_byte: u8) {
+        let word = usize::from(first_byte >> 6);
+        let mask = 1u64 << (first_byte & 63);
+        if let Some(bits) = self.buckets.get_mut(word) {
+            *bits |= mask;
+        }
     }
 
     fn path(&self, id: &ChunkId) -> PathBuf {
-        let name = hex(id);
-        self.root.join(name.get(..2).unwrap_or("00")).join(name)
+        let bytes = crate::key::hex_bytes(id);
+        let name = std::str::from_utf8(&bytes).unwrap_or_default();
+        let bucket = name.get(..2).unwrap_or("00");
+        let mut p = PathBuf::with_capacity(self.root.as_os_str().len() + 1 + 2 + 1 + 64);
+        p.push(&self.root);
+        p.push(bucket);
+        p.push(name);
+        p
     }
 }
 
@@ -86,14 +110,32 @@ impl Store for DirStore {
     }
 
     fn put(&mut self, id: &ChunkId, sealed: &[u8]) -> Result<()> {
-        let path = self.path(id);
+        let bytes = crate::key::hex_bytes(id);
+        let name = std::str::from_utf8(&bytes).unwrap_or_default();
+        let bucket = name.get(..2).unwrap_or("00");
+        let mut dir = PathBuf::with_capacity(self.root.as_os_str().len() + 3);
+        dir.push(&self.root);
+        dir.push(bucket);
+        let mut path = PathBuf::with_capacity(dir.as_os_str().len() + 1 + 64);
+        path.push(&dir);
+        path.push(name);
         if path.is_file() {
             return Ok(());
         }
-        let dir = path.parent().unwrap_or(&self.root);
-        std::fs::create_dir_all(dir)?;
-        let tmp = dir.join(format!(".{}.{}", hex(id), std::process::id()));
-        std::fs::write(&tmp, sealed)?;
+        let first_byte = id.first().copied().unwrap_or(0);
+        if !self.bucket_known(first_byte) {
+            std::fs::create_dir_all(&dir)?;
+            self.mark_bucket(first_byte);
+        }
+        let tmp = dir.join(format!(".{name}.{}", self.pid));
+        match std::fs::write(&tmp, sealed) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(&tmp, sealed)?;
+            }
+            Err(e) => return Err(e.into()),
+        }
         std::fs::rename(&tmp, &path)?;
         Ok(())
     }

@@ -1278,6 +1278,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-lib/**",
   "cmux-tui/crates/cmux-computer-use/**",
   ".github/workflows/cmux-tui-windows-check.yml",
+  "scripts/ci/new_red_only.sh",
   "scripts/ci/unix_only_on_windows.py",
   "scripts/ci/libc_windows_gnu.txt",
   "tests/test_ci_unix_only_on_windows.py",
@@ -1286,9 +1287,11 @@ ignore = ["**/*.md"]
 run = '''
 rc=0
 python3 -I tests/test_ci_unix_only_on_windows.py || rc=1
-python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
+# It reads whole crates, so uses the base already had stopped 7 pull requests that had not added them (2026-12-18 to
+# 12-24). Each scan's lines are compared with the base's: a change answers for the uses it adds.
+scripts/ci/new_red_only.sh unix-only-on-windows -- python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
 # Cover Computer Use before adding it to the shared Windows-check crate list.
-python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
+scripts/ci/new_red_only.sh unix-only-on-windows -- python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
 exit "$rc"
 '''
 
@@ -2518,7 +2521,9 @@ if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
 if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
 if want tt-pr-lane-coverage; then python3 tests/test_pr_lane_coverage.py || status=1; fi
 if want tt-test-registry; then python3 scripts/ci/validate_test_execution_registry.py --pr-lanes feat-cmux-next --base-sha "$(git rev-parse HEAD^1)" || status=1; fi
-if want tt-swift-test-coverage; then python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
+# It reads the whole tree, so a target the base left without a runner stopped 14 pull requests that had not added it
+# (2026-12-22 to 12-25). Its lines are compared with the base's: a change answers for the targets it adds.
+if want tt-swift-test-coverage; then scripts/ci/new_red_only.sh tooling-tests-2 -- python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
 if want tt-swift-test-coverage-tests; then python3 -I tests/test_swift_test_coverage.py || status=1; fi
 if want tt-swift-cloud-http; then python3 -I scripts/cmux-next/swift-cloud-http.py --check || status=1; fi
 if want tt-swift-cloud-http-tests; then python3 -I tests/test_swift_cloud_http.py || status=1; fi
@@ -3792,7 +3797,7 @@ tier = "push"
 # A clippy build of the reached packages (minutes cold); alone so it does not slow the job's fast steps.
 alone = true
 reuse = false
-timeout = 3000
+timeout = 2100
 title = "Rust panic ratchet on the base (names the merges over a row)"
 about = "on the feat-cmux-next tip, no cmux-tui crate reached since the last green tip is over its rust-panic-baseline.json row; a red names the merges that added the hits"
 needs = ["rust"]
@@ -3839,7 +3844,9 @@ alone = true
 timeout = 3000
 title = "memory per hibernated item (acpmux + cmux-tui A/B)"
 about = "what a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item) grows by no more than 10 % (and 0.05 MB) over the base, beyond the base's own spread"
-needs = ["rust"]
+# Zig builds ghostty-vt-sys. Without it here the step had one only when another step of its leg asked for it: on 4 of
+# 11 base legs of 2026-12-25 the build failed on that and passed open.
+needs = ["rust", "zig"]
 inputs = [
   "cmux-tui/crates/acpmux/**",
   "cmux-tui/crates/acpmux-*/**",
@@ -3862,7 +3869,7 @@ run = '''
 python3 tests/test_memory_gate.py
 rc=0
 scripts/measure/memory-gate-linux.sh "base=$(git rev-parse HEAD^1)" || rc=$?
-[ "$rc" = 2 ] && { echo "memory-per-item: no data; passing open" >&2; rc=0; }
+[ "$rc" = 2 ] && { echo "::warning title=memory-per-item::no data; passing open"; rc=0; }
 exit "$rc"
 '''
 
@@ -3903,6 +3910,7 @@ inputs = [
   "cmux-tui/bindings/rust/tests/*",
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
+  "cmux-tui/bindings/rust/tests/it/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",
@@ -4727,7 +4735,7 @@ export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false T
 # runner's memory budget after an unrestricted compile killed rustc with SIGKILL: at most two rustc, and one when the
 # memory does not hold 16 GiB for each (a 24 GiB pool slot SIGKILLed both at -j2: runs 46151362183, 46159118214).
 export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
-CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max 2)"
+CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max "${CMUX_DAEMON_MAX_RUSTC:-2}")"
 export CARGO_BUILD_JOBS
 unset CMUX_ZIG ZIG
 # The last feat-cmux-next push's build (read only; a miss builds cold): unchanged crates are not compiled again.

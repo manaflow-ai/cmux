@@ -1660,7 +1660,7 @@ impl ReaderSlot {
         }
         let bytes = match &inbound {
             Inbound::Notification(method, params) => {
-                method.len() + serde_json::to_string(params).map_or(0, |text| text.len())
+                method.len() + crate::json_bytes::json_bytes(params)
             }
             Inbound::Closed(_) => 0,
         };

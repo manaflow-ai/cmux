@@ -93,10 +93,12 @@ fn file_uri_path(uri: &str) -> Option<String> {
             }
         }
     }
-    let mut path = String::from_utf8(out).ok()?;
+    let path = String::from_utf8(out).ok()?;
     // `/C:/x` is a Windows drive path.
-    if path.as_bytes().get(2) == Some(&b':') && path.starts_with('/') {
-        path.remove(0);
-    }
+    let path = if path.as_bytes().get(2) == Some(&b':') {
+        path.strip_prefix('/').map(str::to_owned).unwrap_or(path)
+    } else {
+        path
+    };
     (!path.is_empty()).then_some(path)
 }

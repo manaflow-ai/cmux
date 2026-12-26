@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextWakeups
 import Darwin
 public import Foundation
@@ -81,28 +81,8 @@ public nonisolated struct LaunchTimesRecorder: Sendable {
     }
 }
 
-/// The prior chat's launch columns (CMUX-119), on the launch marks' clock. Leo, 2026-11-16: "when i
-/// restart/re-launch... im expecting my prior workspace and the probable agent chat session that i had
-/// running. so THAT's the importtnt one". The marks are the ones the quit-reopen harness reads
-/// (scripts/ci/quit_gamut_check.py): `agent_pane.painted`, the chat's page drawn with its recent messages, and
-/// `agent_pane.transport_open`, its stream connected; ``frontMark`` says the chat was the tab in front.
-public nonisolated struct LaunchPriorChat {
-    public nonisolated init() {}
-    /// An agent chat (not a new tab's page) went on screen before the launch's pane region was ready: the
-    /// restored front tab is a chat (`AgentPaneView.viewDidMoveToWindow`).
-    public static let frontMark = "launch.front_chat_shown"
-    /// The marks both columns need.
-    public static let marks: Set<String> = [frontMark, "agent_pane.painted", "agent_pane.transport_open"]
-
-    /// (the chat in front and drawn, the same chat live: drawn and its stream open); nil unless every one of
-    /// ``marks`` is in `marks`.
-    public static func times(_ marks: [String: Double]) -> (painted: Double, live: Double)? {
-        guard let front = marks[frontMark], let painted = marks["agent_pane.painted"],
-              let open = marks["agent_pane.transport_open"] else { return nil }
-        let shown = max(front, painted)
-        return (shown, max(shown, open))
-    }
-}
+public typealias LaunchMarkSink = CmuxNextCompat.LaunchMarkSink
+public typealias LaunchPriorChat = CmuxNextCompat.LaunchPriorChat
 
 /// The once of a launch's prior-chat rewrite, and the lock that keeps its row's writes one at a time.
 public nonisolated final class LaunchPriorChatWatch: Sendable {
@@ -355,7 +335,7 @@ public nonisolated struct LaunchTimesFile: Sendable {
 
     /// The records in the file, oldest first; lines that do not parse are skipped.
     public func records() -> [LaunchTimesRecord] {
-        lines().compactMap { try? JSONDecoder().decode(LaunchTimesRecord.self, from: Data($0.utf8)) }
+        lines().compactMap { try? JSONCoders.decode(LaunchTimesRecord.self, from: Data($0.utf8)) }
     }
 
     /// Appends `record`, keeping the last ``capacity`` lines. Sets its ``LaunchTimesRecord/firstLaunchOfBuild``
@@ -365,20 +345,18 @@ public nonisolated struct LaunchTimesFile: Sendable {
     public func append(_ record: LaunchTimesRecord, rewritingLast: Bool = false) throws -> String {
         var record = record
         var earlier = lines()
-        if rewritingLast, let last = earlier.last.flatMap({ try? JSONDecoder().decode(LaunchTimesRecord.self, from: Data($0.utf8)) }),
+        if rewritingLast, let last = earlier.last.flatMap({ try? JSONCoders.decode(LaunchTimesRecord.self, from: Data($0.utf8)) }),
            last.startedAt == record.startedAt, last.build == record.build, last.commit == record.commit {
             earlier.removeLast()
             record.priorChatPaintedMs = record.priorChatPaintedMs ?? last.priorChatPaintedMs
             record.priorChatLiveMs = record.priorChatLiveMs ?? last.priorChatLiveMs
             record.workspaces = record.workspaces ?? last.workspaces
         }
-        if let last = earlier.last.flatMap({ try? JSONDecoder().decode(LaunchTimesRecord.self, from: Data($0.utf8)) }) {
+        if let last = earlier.last.flatMap({ try? JSONCoders.decode(LaunchTimesRecord.self, from: Data($0.utf8)) }) {
             record.firstLaunchOfBuild = last.version != record.version || last.build != record.build || last.commit != record.commit
         }
         record.launchKind = record.firstLaunchOfBuild && !record.prewarmed ? "cold" : "warm"
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let line = String(decoding: try encoder.encode(record), as: UTF8.self)
+        let line = String(decoding: try JSONCoders.encodeSortedWithoutEscapingSlashes(record), as: UTF8.self)
         let kept = earlier.suffix(capacity - 1) + [line]
         try FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data((kept.joined(separator: "\n") + "\n").utf8).blockingWrite(to: url, options: .atomic)

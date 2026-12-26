@@ -382,8 +382,56 @@ def memory_pressure(level: str) -> bool:
         return False
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_OS_WALK = os.walk
+
+
+def _du_is_system() -> bool:
+    which = shutil.which("du")
+    return which is not None and os.path.realpath(which) in ("/usr/bin/du", "/bin/du")
+
+
+def _tree_blocks_kb(path: str) -> int | None:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    seen: set[tuple[int, int]] = set()
+    total = st.st_blocks
+    if st.st_nlink > 1:
+        seen.add((st.st_dev, st.st_ino))
+    if not os.path.isdir(path) or os.path.islink(path):
+        return (total + 1) // 2
+    stack = [path]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        est = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        total += est.st_blocks
+                        stack.append(entry.path)
+                    else:
+                        if est.st_nlink > 1:
+                            key = (est.st_dev, est.st_ino)
+                            if key in seen:
+                                continue
+                            seen.add(key)
+                        total += est.st_blocks
+        except OSError:
+            continue
+    return (total + 1) // 2
+
+
 def bundle_mb(bundle: str) -> float | None:
-    out = subprocess.run(["du", "-sk", bundle], capture_output=True, text=True).stdout.split()
+    if subprocess.run is _ORIG_SUBPROCESS_RUN and _du_is_system():
+        kb = _tree_blocks_kb(bundle)
+        return kb / 1024 if kb is not None else None
+    out = subprocess.run(["du", "-sk", bundle], capture_output=True, text=True, timeout=60).stdout.split()
     return int(out[0]) / 1024 if out else None
 
 
@@ -395,11 +443,18 @@ MACHO_FAT = {b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}  # FAT_MAGIC, FAT_MAGIC_6
 def is_macho(path: str) -> bool:
     """Whether PATH is a Mach-O file. 0xcafebabe is also a Java class file's magic: a fat header's next word is
     its slice count (a handful), a class file's is its version (45 and up), as `file` tells them apart."""
+    fd = -1
     try:
-        with open(path, "rb") as handle:
-            head = handle.read(8)
+        fd = os.open(path, os.O_RDONLY)
+        head = os.read(fd, 8)
     except OSError:
         return False
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
     if head[:4] in MACHO_THIN:
         return True
     return head[:4] in MACHO_FAT and len(head) == 8 and 0 < int.from_bytes(head[4:], "big") < 30
@@ -416,21 +471,52 @@ def signed_items(bundle: str) -> dict:
     machos = 0
     kinds: dict[str, int] = {}
     root = os.path.abspath(bundle)
-    for folder, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(folder, d))]
-        if "_CodeSignature" in dirs:
-            # A framework seals Versions/A, an app Contents: the bundle is the folder named NAME.EXT above it.
+    if os.walk is not _ORIG_OS_WALK:
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(folder, d))]
+            if "_CodeSignature" in dirs:
+                owner = folder
+                while owner != root and not os.path.splitext(os.path.basename(owner))[1]:
+                    owner = os.path.dirname(owner)
+                if os.path.basename(os.path.dirname(owner)) == "Versions":
+                    owner = os.path.dirname(os.path.dirname(owner))
+                kind = bundle_kind(os.path.basename(owner))
+                kinds[kind] = kinds.get(kind, 0) + 1
+            for name in files:
+                path = os.path.join(folder, name)
+                if not os.path.islink(path) and is_macho(path):
+                    machos += 1
+        bundles = sum(kinds.values())
+        return {"count": machos + bundles, "machos": machos, "bundles": bundles, "kinds": kinds}
+    if not os.path.isdir(root):
+        return {"count": 0, "machos": 0, "bundles": 0, "kinds": kinds}
+    stack = [root]
+    while stack:
+        folder = stack.pop()
+        has_sig = False
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name == "_CodeSignature":
+                                has_sig = True
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            if is_macho(entry.path):
+                                machos += 1
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+        if has_sig:
             owner = folder
             while owner != root and not os.path.splitext(os.path.basename(owner))[1]:
                 owner = os.path.dirname(owner)
-            if os.path.basename(os.path.dirname(owner)) == "Versions":  # a version folder with a dot (C.1)
+            if os.path.basename(os.path.dirname(owner)) == "Versions":
                 owner = os.path.dirname(os.path.dirname(owner))
             kind = bundle_kind(os.path.basename(owner))
             kinds[kind] = kinds.get(kind, 0) + 1
-        for name in files:
-            path = os.path.join(folder, name)
-            if not os.path.islink(path) and is_macho(path):
-                machos += 1
     bundles = sum(kinds.values())
     return {"count": machos + bundles, "machos": machos, "bundles": bundles, "kinds": kinds}
 

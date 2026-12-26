@@ -125,7 +125,7 @@ import Testing
         let model = TabStripModel(tabs: tabs, selectedID: tabs[0].id)
         let strip = TabStripView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
-        defer { window.close() }
+        defer { window.closeAfterTest() }
         window.appearance = NSAppearance(named: appearance)
         window.contentView = strip
         strip.frame = NSRect(x: 0, y: 0, width: width, height: TabStripView.preferredHeight)

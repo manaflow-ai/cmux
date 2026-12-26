@@ -134,12 +134,12 @@ pub(crate) fn stalled_turn_since(row: &Value) -> Option<u64> {
         || row["pendingPermissions"].as_u64().is_some_and(|count| count > 0)
         || row["stale"] == true
         || !row["turn.wchan"].is_null()
-        || !row["turn"]["wchan"].is_null()
+        || row.pointer("/turn/wchan").is_some_and(|wchan| !wchan.is_null())
     {
         return None;
     }
-    let started = ms(&row["turn"]["startedAt"])?;
-    let stalled = ms(&row["turn"]["stalledSince"])?;
+    let started = ms(row.pointer("/turn/startedAt")?)?;
+    let stalled = ms(row.pointer("/turn/stalledSince")?)?;
     (stalled >= started).then_some(stalled)
 }
 

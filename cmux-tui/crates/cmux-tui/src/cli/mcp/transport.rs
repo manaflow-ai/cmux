@@ -114,7 +114,7 @@ pub(super) fn resource(
             CallFailure { kind: NotRun, error, idempotency_key: key.clone() }
         }
         resolve::Failure::Transport(message) => fail(NotRun, "transport.failed", message),
-        resolve::Failure::Refused => fail(NotRun, "session.busy", "session is busy".into()),
+        resolve::Failure::Refused => fail(NotRun, "session.busy", resolve::REFUSED.into()),
         _ => fail(NotRun, "transport.failed", "client capability negotiation failed".into()),
     })?;
     if !prefixes.is_empty() {
@@ -143,7 +143,7 @@ pub(super) fn resource(
                 resolve::Failure::Resource(error) => {
                     CallFailure { kind: NotRun, error, idempotency_key: key.clone() }
                 }
-                resolve::Failure::Refused => fail(NotRun, "session.busy", "session is busy".into()),
+                resolve::Failure::Refused => fail(NotRun, "session.busy", resolve::REFUSED.into()),
                 _ => fail(NotRun, "transport.failed", "lookup failed".into()),
             })?;
             let id = unique_prefix(&prefix.field, &value, &records).map_err(|error| {
@@ -177,7 +177,7 @@ pub(super) fn resource(
     // changed nothing either way.
     let sent = if plan.operation.class() == OperationClass::Mutation { InProgress } else { NotRun };
     resolve::send_request(&mut reader, &encoded).map_err(|failure| match failure {
-        resolve::Failure::Refused => fail(sent, "session.busy", "session is busy".into()),
+        resolve::Failure::Refused => fail(sent, "session.busy", resolve::REFUSED.into()),
         resolve::Failure::Transport(message) => fail(sent, "transport.failed", message),
         _ => fail(sent, "transport.failed", "request could not be sent".into()),
     })?;
@@ -210,7 +210,7 @@ pub(super) fn resource(
             };
             Err(CallFailure { kind: Rejected, error, idempotency_key: key.clone() })
         }
-        Err(resolve::Failure::Refused) => Err(fail(sent, "session.busy", "session is busy".into())),
+        Err(resolve::Failure::Refused) => Err(fail(sent, "session.busy", resolve::REFUSED.into())),
         Err(resolve::Failure::Transport(message)) => Err(fail(sent, "transport.failed", message)),
         Err(_) => Err(fail(sent, "transport.failed", "request failed".into())),
     }
@@ -271,13 +271,13 @@ pub(super) fn session_events(
             CallFailure { kind: NotRun, error, idempotency_key: None }
         }
         resolve::Failure::Transport(message) => local("transport.failed", message),
-        resolve::Failure::Refused => local("session.busy", "session is busy".into()),
+        resolve::Failure::Refused => local("session.busy", resolve::REFUSED.into()),
         _ => local("transport.failed", "client capability negotiation failed".into()),
     })?;
     let encoded = resolve::encode_request_bytes(&request)
         .map_err(|message| local("validation.invalid", message))?;
     resolve::send_request(&mut reader, &encoded).map_err(|failure| match failure {
-        resolve::Failure::Refused => local("session.busy", "session is busy".into()),
+        resolve::Failure::Refused => local("session.busy", resolve::REFUSED.into()),
         resolve::Failure::Transport(message) => local("transport.failed", message),
         _ => local("transport.failed", "request could not be sent".into()),
     })?;
@@ -351,7 +351,7 @@ fn app_open_failure(failure: resolve::Failure, key: Option<&str>) -> CallFailure
         ),
         resolve::Failure::Refused => (
             NotRun,
-            json!({"code": "session.busy", "message": "session is busy", "details": {}, "retryable": true}),
+            json!({"code": "session.busy", "message": resolve::REFUSED, "details": {}, "retryable": true}),
         ),
         resolve::Failure::AppAction { action, .. } => (
             NotRun,
