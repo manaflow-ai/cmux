@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. A chat's sealed log segments go cold as they seal
-//! (`store/cold_segments.rs`), with `agents.chats.coldSegments` on (off by default), at zstd
+//! (`store/cold_segments.rs`), with `agents.chats.coldSegments` on (on unless it is `false`), at zstd
 //! `agents.chats.coldSegmentsLevel` (3 by default). The settings are read from the settings file
 //! at each pass, so turning it on takes the next seal (and each chat's backlog) and turning it off
 //! stops the next pass; segments already cold stay cold and read as before.
@@ -46,8 +46,10 @@ pub const PER_PASS: usize = 2;
 static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The zstd level to move segments at, from the settings document; None when the setting is off.
+/// On unless it is `false`: a chat's log is compressed as its segments seal, so its store never
+/// waits to pass a budget first. Leo, 2026-12-15: "it feels pointless to keep warning too".
 pub(crate) fn level_of(doc: &Value) -> Option<i32> {
-    if crate::user_settings::value(doc, SETTING_ON) != Some(Value::Bool(true)) {
+    if crate::user_settings::value(doc, SETTING_ON) == Some(Value::Bool(false)) {
         return None;
     }
     let level = crate::user_settings::value(doc, SETTING_LEVEL)
@@ -72,11 +74,14 @@ fn history_now() -> bool {
     }
 }
 
-/// [`level_of`] of the settings file as it is now.
+/// [`level_of`] of the settings file as it is now: on with no settings file, left as it is (off)
+/// when the file is there but does not read.
+#[cfg(not(test))]
 fn level_now() -> Option<i32> {
     match crate::user_settings::read() {
         crate::user_settings::Settings::Parsed(doc) => level_of(&doc),
-        _ => None,
+        crate::user_settings::Settings::Missing => Some(crate::store::cold_segments::DEFAULT_LEVEL),
+        crate::user_settings::Settings::Unreadable(_) => None,
     }
 }
 
@@ -124,7 +129,9 @@ impl Hub {
             .cold_segments_level
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .unwrap_or_else(level_now);
+            // A test that wants the move names its level: unset is off, as before the default
+            // turned on, whatever settings file the test machine has.
+            .unwrap_or(None);
         #[cfg(not(test))]
         let level = level_now();
         let mut more = false;
@@ -196,7 +203,9 @@ impl Hub {
             .cold_segments_level
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .unwrap_or_else(level_now);
+            // A test that wants the move names its level: unset is off, as before the default
+            // turned on, whatever settings file the test machine has.
+            .unwrap_or(None);
         #[cfg(not(test))]
         let level = level_now();
         anyhow::ensure!(

@@ -272,7 +272,7 @@
         {
           "key": "agents.chats.coldSegments",
           "name": "coldSegments",
-          "note": "Off by default while it is reviewed (Leo: \"dont delete automatically but maybe we can add an option for people to opt in release old chats if theyre really idle and old or store them\"; lossless compression of history is allowed, deleting it is not). On: as a chat's 8 MiB log segment seals, the acpmux daemon's one worker compresses it into the chat's cold-segments/ folder as checksummed zstd frames, verifies the archive against the segment's SHA-256, then removes the plain segment; the chat pages back through the frames as before. Measured at 100k rows: 152.1 MB local before (scripts/measure/chat-cold-segments.py). Off stops new moves; segments already compressed stay readable, and `cmux chats warm` (acpmux `_acpmux/chats_warm`) brings them all back as plain files, checked byte for byte (cmux-tui acpmux store/cold_segments.rs, hub/cold_segments.rs, read from the settings file at each pass).",
+          "note": "On by default (Leo, 2026-12-15, of the repeated store budget warning: \"it feels pointless to keep warning too\"; lossless compression of history is allowed, deleting it is not). As a chat's 8 MiB log segment seals, the acpmux daemon's one worker compresses it into the chat's cold-segments/ folder as checksummed zstd frames, verifies the archive against the segment's SHA-256, then removes the plain segment; the chat pages back through the frames as before. Measured on a real 9.4-day slice of the largest chat: 1204 MiB plain, 219 MiB compressed (5.5x). Off stops new moves; segments already compressed stay readable, and `cmux chats warm` (acpmux `_acpmux/chats_warm`) brings them all back as plain files, checked byte for byte (cmux-tui acpmux store/cold_segments.rs, hub/cold_segments.rs, read from the settings file at each pass).",
           "title": {
             "key": "settings.chats.coldSegments",
             "text": "Compress Long Chats"
@@ -282,7 +282,7 @@
             "text": "Compresses the older parts of long chats. Run cmux chats warm to undo."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "agents",
             "chats",
