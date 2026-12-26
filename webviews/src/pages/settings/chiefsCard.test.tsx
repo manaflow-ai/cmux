@@ -12,6 +12,36 @@ const { parseLocation } = await import("./router");
 
 const card = (container: ParentNode) => container.querySelector<HTMLElement>('[data-card="chiefs"]')!;
 
+test("Chief settings can retry a failed read and edit the recovered Chief without reopening Settings", async () => {
+  const failing: Partial<Record<string, string>> = { "cmux.chief.profile.list": "cmux.page.unavailable" };
+  const page = await renderPage({ path: "/settings/chief", mock: { failing } });
+  await settle();
+  expect(card(page.container).querySelector('[role="alert"]')?.textContent).toBeTruthy();
+  expect(card(page.container).querySelector("section.chief-editor")).toBeNull();
+  const retry = () => card(page.container).querySelector<HTMLButtonElement>("button")!;
+  expect(retry()?.textContent).toBe("Try again");
+
+  // An unsuccessful retry stays recoverable; fresh data clears the error and restores controls.
+  await act(async () => retry().click());
+  await settle();
+  expect(card(page.container).querySelector('[role="alert"]')).not.toBeNull();
+  delete failing["cmux.chief.profile.list"];
+  await act(async () => retry().click());
+  await settle();
+  expect(card(page.container).querySelector('[role="alert"]')).toBeNull();
+  const editor = card(page.container).querySelector<HTMLElement>("section.chief-editor")!;
+  expect(editor).not.toBeNull();
+  expect(ops(page.provider, "cmux.chief.profile.list")).toHaveLength(3);
+  const model = editor.querySelector<HTMLSelectElement>('select[aria-label="Model"]')!;
+  await changeValue(model, "claude-haiku-4-5");
+  await settle();
+  expect(ops(page.provider, "cmux.chief.profile.update").at(-1)).toMatchObject({
+    chief: "agent_chief",
+    model: "claude-haiku-4-5",
+  });
+  page.unmount();
+});
+
 test("Settings > Chief opens the Chief editor directly inline with no Chiefs list or Edit Chief header", async () => {
   const page = await renderPage({ path: "/settings/chief" });
   await settle();
