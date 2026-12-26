@@ -120,7 +120,13 @@ LANE_EVENTS = ("push", "pull_request", "workflow_run")
 # predating the move, ahead of every newer job on that label. Shedding one stops only jobs that never started; the
 # PR's next head (a push or land's base update) runs the new route. Leo, 2026-11-25: "do not catch-22 yourselves".
 RETIRED_PR_ROUTES = {".github/workflows/cmux-next.yml": "2026-11-25T00:59:59Z"}
-SHED_VERDICTS = ("superseded", "superseded-base", "branch-gone", "retired-route")
+SHED_VERDICTS = ("superseded", "superseded-base", "branch-gone", "retired-route", "stale-queued")
+# A lane-branch run still queued after this many days, started by one of our own accounts (the agents' account or a
+# bot), is read by nobody: its branch tip is kept above only because a tip is normally live. 2026-12-05: about 170
+# queued runs from 2026-09-13..11-26 sat on the listing (131 from one outage on 11-25), because the sweep listed only
+# the last 72 hours (SHED_LOOKBACK_HOURS) and kept a run at its branch tip. A teammate's run is never shed by this rule.
+STALE_QUEUED_DAYS = float(os.environ.get("SHED_STALE_QUEUED_DAYS") or 3)
+OUR_ACTORS = re.compile(r"^(teamleaderleo|.+\[bot\])$")
 
 
 class WindowTooDense(RuntimeError):
@@ -172,7 +178,8 @@ def newest_base_runs(runs: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[
 
 def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
             jobs: dict[int, list[dict[str, Any]]] | None = None,
-            newest: dict[tuple[str, str], tuple[str, int]] | None = None) -> str:
+            newest: dict[tuple[str, str], tuple[str, int]] | None = None,
+            now: dt.datetime | None = None) -> str:
     """Why RUN is kept ("keep:...") or cancelled (one of SHED_VERDICTS). Pure: no I/O.
 
     tips maps branch name -> tip sha from `git ls-remote --heads`. jobs maps run id -> its latest attempt's jobs,
@@ -220,6 +227,11 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
     retired = RETIRED_PR_ROUTES.get(run.get("path") or "")
     if not base and event == "pull_request" and retired and (run.get("created_at") or "9") < retired:
         return "retired-route"
+    if (now is not None and not base and OUR_ACTORS.match((run.get("actor") or {}).get("login") or "")
+            and run.get("created_at")
+            and now - dt.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+            > dt.timedelta(days=STALE_QUEUED_DAYS)):
+        return "stale-queued"
     return f"keep:current-{event}"
 
 
@@ -236,7 +248,7 @@ def needs_jobs(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], cap:
 
 
 def plan(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], max_cancels: int,
-         jobs: dict[int, list[dict[str, Any]]] | None = None
+         jobs: dict[int, list[dict[str, Any]]] | None = None, now: dt.datetime | None = None
          ) -> tuple[list[tuple[dict[str, Any], str]], dict[str, int]]:
     """Cancels for this sweep, oldest first and at most max_cancels, plus a count per verdict."""
     unique = {run["id"]: run for run in runs}
@@ -244,7 +256,7 @@ def plan(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], max_cancel
     picks: list[tuple[dict[str, Any], str]] = []
     newest = newest_base_runs(list(unique.values()))
     for run in sorted(unique.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
-        why = verdict(run, repo, tips, jobs, newest)
+        why = verdict(run, repo, tips, jobs, newest, now)
         counts[why] = counts.get(why, 0) + 1
         if why in SHED_VERDICTS:
             picks.append((run, why))
@@ -421,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
             jobs[run["id"]] = listed
     runs += active
     failed_pages += failed_active
-    picks, counts = plan(runs, repo, tips, args.max, jobs)
+    picks, counts = plan(runs, repo, tips, args.max, jobs, now)
     eligible = sum(n for why, n in counts.items() if why in SHED_VERDICTS)
     if failed_pages:
         # A failed page leaves the listing incomplete.  Keep the evidence in the summary, but do not
