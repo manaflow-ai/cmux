@@ -14,9 +14,7 @@
 //! and RFC 3708) that undoes the repair, so path loss and the FEC it sizes
 //! track what the path dropped, not how much it reorders.
 
-use std::collections::VecDeque;
-
-use crate::seq_map::SeqMap;
+use std::collections::{HashMap, VecDeque};
 
 const MAX_TRACKED: usize = 8192;
 // Feedback is emitted every 50 ms. Allow that cadence plus up to 25 ms of
@@ -46,7 +44,7 @@ struct Sent {
 #[derive(Debug, Default)]
 pub struct LossMeter {
     order: VecDeque<Sent>,
-    ordinals: SeqMap<u64>,
+    ordinals: HashMap<u16, u64>,
     next_ordinal: u64,
     exposed_through: Option<u64>,
     sample_started_us: Option<u64>,
@@ -92,7 +90,7 @@ impl LossMeter {
     /// duplicate can still undo the repair.
     pub fn on_resent(&mut self, seq: u16, now_us: u64, rtt_us: Option<u64>) {
         let first_ordinal = self.next_ordinal - self.order.len() as u64;
-        let Some(&ordinal) = self.ordinals.get(seq) else { return };
+        let Some(&ordinal) = self.ordinals.get(&seq) else { return };
         if let Some(packet) = self.order.get_mut((ordinal - first_ordinal) as usize) {
             packet.resends = packet.resends.saturating_add(1);
             if !packet.arrived {
@@ -109,7 +107,7 @@ impl LossMeter {
     /// queue emptied after an outage, D12): its missing receipt is not loss.
     pub fn forget(&mut self, seq: u16) {
         let first_ordinal = self.next_ordinal - self.order.len() as u64;
-        let Some(ordinal) = self.ordinals.remove(seq) else { return };
+        let Some(ordinal) = self.ordinals.remove(&seq) else { return };
         if let Some(packet) = self.order.get_mut((ordinal - first_ordinal) as usize) {
             packet.retired = true;
         }
@@ -118,7 +116,9 @@ impl LossMeter {
     fn pop_front(&mut self) -> Option<Sent> {
         let ordinal = self.next_ordinal - self.order.len() as u64;
         let packet = self.order.pop_front()?;
-        self.ordinals.remove_if_eq(packet.seq, ordinal);
+        if self.ordinals.get(&packet.seq) == Some(&ordinal) {
+            self.ordinals.remove(&packet.seq);
+        }
         Some(packet)
     }
 
@@ -150,7 +150,7 @@ impl LossMeter {
         let first_ordinal = self.next_ordinal - self.order.len() as u64;
         let mut newest = self.exposed_through;
         for seq in seqs {
-            let Some(&ordinal) = self.ordinals.get(seq) else { continue };
+            let Some(&ordinal) = self.ordinals.get(&seq) else { continue };
             let Some(packet) = self.order.get_mut((ordinal - first_ordinal) as usize) else {
                 continue;
             };
