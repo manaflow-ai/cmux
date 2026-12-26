@@ -89,17 +89,20 @@ extension ClassicCloudController {
     }
 
     /// `page`'s path and query at `local`'s address. The page's own host and port, when its query names them, follow it.
+    /// noVNC waits at its Connect button and keeps the machine's screen size unless asked, so it is asked as classic did.
     static func desktop(page: URL?, through local: URL) -> URL {
         guard let page, let from = URLComponents(url: page, resolvingAgainstBaseURL: false),
               var to = URLComponents(url: local, resolvingAgainstBaseURL: false) else { return local }
         (to.path, to.fragment) = (from.path, from.fragment)
-        to.queryItems = from.queryItems?.map { item in
+        let asked = [("autoconnect", "1"), ("resize", "remote"), ("reconnect", "1"), ("reconnect_delay", "2000")]
+        let named = (from.queryItems ?? []).filter { item in !asked.contains { $0.0 == item.name } }
+        to.queryItems = named.map { item in
             switch item.name {
             case "host": URLQueryItem(name: item.name, value: to.host)
             case "port": URLQueryItem(name: item.name, value: to.port.map { String($0) })
             default: item
             }
-        }
+        } + asked.map { URLQueryItem(name: $0.0, value: $0.1) }
         return to.url ?? local
     }
 
@@ -130,7 +133,7 @@ extension ClassicCloudController {
     private func showStatus(_ session: ClassicCloudMachineSession) async throws {
         await session.inspection.readStats()
         guard let window = host.window() else { return }
-        var lines = [ClassicCloudStrings.state(session.state)]
+        var lines = [ClassicCloudStrings.settled(session.state)].compactMap(\.self)
         lines += Self.gauges(session.inspection.stats, size: session.details.size).map { "\($0.title): \($0.value)" }
         if session.inspection.statsPhase == .failed { lines.append(ClassicCloudStrings.gaugesFailed) }
         if let address = session.details.privateAddress { lines.append(address) }

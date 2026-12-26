@@ -105,7 +105,7 @@ import Testing
     @Test func theDesktopOpensThroughTheForward() throws {
         let local = try #require(URL(string: "http://127.0.0.1:52000/"))
         let page = URL(string: "http://10.40.0.10:6901/vnc.html?autoconnect=1&host=10.40.0.10&port=6901")
-        #expect(ClassicCloudController.desktop(page: page, through: local).absoluteString == "http://127.0.0.1:52000/vnc.html?autoconnect=1&host=127.0.0.1&port=52000")
+        #expect(ClassicCloudController.desktop(page: page, through: local).absoluteString == "http://127.0.0.1:52000/vnc.html?host=127.0.0.1&port=52000&autoconnect=1&resize=remote&reconnect=1&reconnect_delay=2000")
         #expect(ClassicCloudController.desktop(page: nil, through: local) == local)
     }
 

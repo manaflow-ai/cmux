@@ -7346,127 +7346,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't read the machine's resources. Refresh to retry."
+            "value": "Couldn't read the machine's resources."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّرت قراءة موارد الجهاز. حدِّث لإعادة المحاولة."
+            "value": "تعذّرت قراءة موارد الجهاز."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće očitati resurse mašine. Osvježite za novi pokušaj."
+            "value": "Nije moguće očitati resurse mašine."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Maskinens ressourcer kunne ikke læses. Opdater for at prøve igen."
+            "value": "Maskinens ressourcer kunne ikke læses."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Ressourcen der Maschine konnten nicht gelesen werden. Zum Wiederholen aktualisieren."
+            "value": "Die Ressourcen der Maschine konnten nicht gelesen werden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudieron leer los recursos de la máquina. Actualiza para reintentar."
+            "value": "No se pudieron leer los recursos de la máquina."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de lire les ressources de la machine. Actualisez pour réessayer."
+            "value": "Impossible de lire les ressources de la machine."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile leggere le risorse della macchina. Aggiorna per riprovare."
+            "value": "Impossibile leggere le risorse della macchina."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "マシンのリソースを読み取れませんでした。更新して再試行してください。"
+            "value": "マシンのリソースを読み取れませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចអានធនធានរបស់ម៉ាស៊ីនបានទេ។ ធ្វើឱ្យស្រស់ដើម្បីព្យាយាមម្តងទៀត។"
+            "value": "មិនអាចអានធនធានរបស់ម៉ាស៊ីនបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "머신의 리소스를 읽을 수 없습니다. 새로 고쳐 다시 시도하세요."
+            "value": "머신의 리소스를 읽을 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke lese maskinens ressurser. Oppdater for å prøve igjen."
+            "value": "Kunne ikke lese maskinens ressurser."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się odczytać zasobów maszyny. Odśwież, aby spróbować ponownie."
+            "value": "Nie udało się odczytać zasobów maszyny."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível ler os recursos da máquina. Atualize para tentar de novo."
+            "value": "Não foi possível ler os recursos da máquina."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось прочитать ресурсы машины. Обновите, чтобы повторить."
+            "value": "Не удалось прочитать ресурсы машины."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "อ่านทรัพยากรของเครื่องไม่ได้ รีเฟรชเพื่อลองอีกครั้ง"
+            "value": "อ่านทรัพยากรของเครื่องไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Makinenin kaynakları okunamadı. Yeniden denemek için yenileyin."
+            "value": "Makinenin kaynakları okunamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося прочитати ресурси машини. Оновіть, щоб спробувати ще раз."
+            "value": "Не вдалося прочитати ресурси машини."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể đọc tài nguyên của máy. Làm mới để thử lại."
+            "value": "Không thể đọc tài nguyên của máy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法读取机器的资源。请刷新重试。"
+            "value": "无法读取机器的资源。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法讀取機器的資源。請重新整理再試一次。"
+            "value": "無法讀取機器的資源。"
           }
         }
       }
@@ -9442,127 +9442,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Network options could not be loaded. The machine gets full internet access; change it later with Network… in the machine menu."
+            "value": "Network options didn't load. The machine gets full internet access; change it later from its menu."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر تحميل خيارات الشبكة. سيحصل الجهاز على وصول كامل إلى الإنترنت؛ غيّر ذلك لاحقًا من الشبكة… في قائمة الجهاز."
+            "value": "لم تُحمَّل خيارات الشبكة. سيحصل الجهاز على وصول كامل إلى الإنترنت؛ غيّر ذلك لاحقًا من قائمته."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mrežne opcije nije moguće učitati. Mašina dobija puni pristup internetu; promijenite to kasnije pomoću stavke „Mreža…“ u meniju mašine."
+            "value": "Mrežne opcije nisu učitane. Mašina dobija puni pristup internetu; promijenite to kasnije u njenom meniju."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Netværksindstillinger kunne ikke indlæses. Maskinen får fuld internetadgang; skift det senere med Netværk… i maskinmenuen."
+            "value": "Netværksindstillinger blev ikke indlæst. Maskinen får fuld internetadgang; skift det senere i dens menu."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Netzwerkoptionen konnten nicht geladen werden. Die Maschine erhält vollen Internetzugang; ändern Sie dies später über „Netzwerk …“ im Maschinenmenü."
+            "value": "Netzwerkoptionen wurden nicht geladen. Die Maschine erhält vollen Internetzugang; später in ihrem Menü änderbar."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudieron cargar las opciones de red. La máquina tendrá acceso completo a internet; cámbialo más tarde con Red… en el menú de la máquina."
+            "value": "No se cargaron las opciones de red. La máquina tendrá acceso completo a internet; cámbialo después en su menú."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de charger les options réseau. La machine dispose d’un accès Internet complet ; modifiez-le plus tard avec Réseau… dans le menu de la machine."
+            "value": "Options réseau non chargées. La machine aura un accès Internet complet ; modifiable plus tard dans son menu."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile caricare le opzioni di rete. La macchina avrà accesso completo a Internet; puoi cambiarlo in seguito con Rete… nel menu della macchina."
+            "value": "Opzioni di rete non caricate. La macchina avrà accesso completo a Internet; puoi cambiarlo dal suo menu."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ネットワークオプションを読み込めませんでした。マシンはフルインターネットアクセスになります。後からマシンメニューの「ネットワーク…」で変更できます。"
+            "value": "ネットワークオプションを読み込めませんでした。マシンはフルインターネットアクセスになります。後でマシンのメニューから変更できます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចផ្ទុកជម្រើសបណ្តាញបានទេ។ ម៉ាស៊ីនទទួលបានអ៊ីនធឺណិតពេញលេញ។ ប្តូរវានៅពេលក្រោយដោយប្រើ បណ្តាញ… ក្នុងម៉ឺនុយម៉ាស៊ីន។"
+            "value": "មិនអាចផ្ទុកជម្រើសបណ្តាញបានទេ។ ម៉ាស៊ីនទទួលបានអ៊ីនធឺណិតពេញលេញ។ ប្តូរវានៅពេលក្រោយក្នុងម៉ឺនុយរបស់វា។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "네트워크 옵션을 불러올 수 없습니다. 머신은 전체 인터넷 액세스를 사용합니다. 나중에 머신 메뉴의 네트워크…에서 변경할 수 있습니다."
+            "value": "네트워크 옵션을 불러오지 못했습니다. 머신은 전체 인터넷 액세스를 사용합니다. 나중에 머신 메뉴에서 변경하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nettverksvalgene kunne ikke lastes inn. Maskinen får full internettilgang; endre det senere med Nettverk… i maskinmenyen."
+            "value": "Nettverksvalgene ble ikke lastet inn. Maskinen får full internettilgang; endre det senere i menyen dens."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się wczytać opcji sieci. Maszyna otrzyma pełny dostęp do internetu; zmień to później poleceniem Sieć… w menu maszyny."
+            "value": "Nie wczytano opcji sieci. Maszyna otrzyma pełny dostęp do internetu; zmień to później w jej menu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível carregar as opções de rede. A máquina terá acesso total à internet; altere depois em Rede… no menu da máquina."
+            "value": "As opções de rede não carregaram. A máquina terá acesso total à internet; altere depois no menu dela."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось загрузить параметры сети. Машина получит полный доступ в интернет; измените это позже через «Сеть…» в меню машины."
+            "value": "Параметры сети не загрузились. Машина получит полный доступ в интернет; измените это позже в её меню."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "โหลดตัวเลือกเครือข่ายไม่ได้ เครื่องจะเข้าถึงอินเทอร์เน็ตได้เต็มที่ เปลี่ยนภายหลังได้ที่ เครือข่าย… ในเมนูเครื่อง"
+            "value": "โหลดตัวเลือกเครือข่ายไม่ได้ เครื่องจะเข้าถึงอินเทอร์เน็ตได้เต็มที่ เปลี่ยนภายหลังได้ในเมนูของเครื่อง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ağ seçenekleri yüklenemedi. Makine tam internet erişimi alır; bunu daha sonra makine menüsündeki Ağ… ile değiştirin."
+            "value": "Ağ seçenekleri yüklenmedi. Makine tam internet erişimi alır; bunu daha sonra menüsünden değiştirin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося завантажити параметри мережі. Машина отримає повний доступ до інтернету; змініть це пізніше через «Мережа…» у меню машини."
+            "value": "Параметри мережі не завантажились. Машина отримає повний доступ до інтернету; змініть це пізніше в її меню."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể tải tùy chọn mạng. Máy sẽ có toàn quyền truy cập internet; thay đổi sau bằng Mạng… trong menu của máy."
+            "value": "Không tải được tùy chọn mạng. Máy sẽ có toàn quyền truy cập internet; thay đổi sau trong menu của máy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法载入网络选项。机器将获得完全的互联网访问权限；稍后可通过机器菜单中的“网络…”进行更改。"
+            "value": "网络选项未能载入。机器将获得完全的互联网访问权限；稍后可在其菜单中更改。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法載入網路選項。機器將取得完整的網際網路存取權限；稍後可透過機器選單中的「網路…」變更。"
+            "value": "網路選項未能載入。機器將取得完整的網際網路存取權限；稍後可在其選單中變更。"
           }
         }
       }
@@ -10752,127 +10752,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't discover ports. Refresh to retry."
+            "value": "Couldn't discover ports."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذر اكتشاف المنافذ. أعد التحميل للمحاولة مجددًا."
+            "value": "تعذر اكتشاف المنافذ."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće otkriti portove. Osvježite za novi pokušaj."
+            "value": "Nije moguće otkriti portove."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Porte kunne ikke findes. Opdater for at prøve igen."
+            "value": "Porte kunne ikke findes."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ports konnten nicht ermittelt werden. Aktualisieren Sie, um es erneut zu versuchen."
+            "value": "Ports konnten nicht ermittelt werden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudieron descubrir los puertos. Actualice para volver a intentarlo."
+            "value": "No se pudieron descubrir los puertos."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de découvrir les ports. Actualisez pour réessayer."
+            "value": "Impossible de découvrir les ports."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile rilevare le porte. Aggiorna per riprovare."
+            "value": "Impossibile rilevare le porte."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ポートを検出できませんでした。更新して再試行してください。"
+            "value": "ポートを検出できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចរកឃើញច្រកបានទេ។ ធ្វើឱ្យស្រស់ដើម្បីព្យាយាមម្តងទៀត។"
+            "value": "មិនអាចរកឃើញច្រកបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "포트를 감지할 수 없습니다. 새로고침 후 다시 시도하세요."
+            "value": "포트를 감지할 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke finne porter. Oppdater for å prøve igjen."
+            "value": "Kunne ikke finne porter."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się wykryć portów. Odśwież, aby spróbować ponownie."
+            "value": "Nie udało się wykryć portów."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível descobrir as portas. Atualize para tentar de novo."
+            "value": "Não foi possível descobrir as portas."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось обнаружить порты. Обновите, чтобы повторить."
+            "value": "Не удалось обнаружить порты."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ค้นหาพอร์ตไม่ได้ รีเฟรชเพื่อลองอีกครั้ง"
+            "value": "ค้นหาพอร์ตไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bağlantı noktaları bulunamadı. Yeniden denemek için yenileyin."
+            "value": "Bağlantı noktaları bulunamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося виявити порти. Оновіть, щоб спробувати ще раз."
+            "value": "Не вдалося виявити порти."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể tìm thấy cổng. Làm mới để thử lại."
+            "value": "Không thể tìm thấy cổng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法发现端口。请刷新以重试。"
+            "value": "无法发现端口。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法探索連接埠。請重新整理以重試。"
+            "value": "無法探索連接埠。"
           }
         }
       }
@@ -15986,133 +15986,264 @@
         }
       }
     },
-    "cloud.classic.sizeTitle": {
+    "cloud.classic.sizeDisk": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB RAM · %2$d vCPU · %3$d GB disk"
+            "value": "%d GB disk"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ذاكرة %1$d GB · %2$d vCPU · قرص %3$d GB"
+            "value": "قرص %d GB"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB RAM-a · %2$d vCPU · disk %3$d GB"
+            "value": "disk %d GB"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB RAM · %2$d vCPU · %3$d GB harddisk"
+            "value": "%d GB harddisk"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB RAM · %2$d vCPU · %3$d GB Festplatte"
+            "value": "%d GB Festplatte"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB de RAM · %2$d vCPU · %3$d GB de disco"
+            "value": "%d GB de disco"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d Go de RAM · %2$d vCPU · %3$d Go de disque"
+            "value": "%d Go de disque"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB di RAM · %2$d vCPU · %3$d GB di disco"
+            "value": "%d GB di disco"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB RAM · %2$d vCPU · %3$d GB ディスク"
+            "value": "%d GB ディスク"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "RAM %1$d GB · %2$d vCPU · ថាស %3$d GB"
+            "value": "ថាស %d GB"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB RAM · %2$d vCPU · %3$d GB 디스크"
+            "value": "%d GB 디스크"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB minne · %2$d vCPU · %3$d GB disk"
+            "value": "%d GB disk"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB RAM · %2$d vCPU · dysk %3$d GB"
+            "value": "dysk %d GB"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB de RAM · %2$d vCPU · %3$d GB de disco"
+            "value": "%d GB de disco"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d ГБ ОЗУ · %2$d vCPU · диск %3$d ГБ"
+            "value": "диск %d ГБ"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "RAM %1$d GB · %2$d vCPU · ดิสก์ %3$d GB"
+            "value": "ดิสก์ %d GB"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB RAM · %2$d vCPU · %3$d GB disk"
+            "value": "%d GB disk"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d ГБ ОЗП · %2$d vCPU · диск %3$d ГБ"
+            "value": "диск %d ГБ"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "RAM %1$d GB · %2$d vCPU · ổ đĩa %3$d GB"
+            "value": "ổ đĩa %d GB"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB 内存 · %2$d vCPU · %3$d GB 磁盘"
+            "value": "%d GB 磁盘"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d GB 記憶體 · %2$d vCPU · %3$d GB 磁碟"
+            "value": "%d GB 磁碟"
+          }
+        }
+      }
+    },
+    "cloud.classic.sizeMemory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB RAM"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ذاكرة %d GB"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB RAM-a"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB RAM"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB RAM"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB de RAM"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Go de RAM"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB di RAM"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB RAM"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAM %d GB"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB RAM"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB minne"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB RAM"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB de RAM"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d ГБ ОЗУ"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAM %d GB"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB RAM"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d ГБ ОЗП"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAM %d GB"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB 内存"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d GB 記憶體"
           }
         }
       }

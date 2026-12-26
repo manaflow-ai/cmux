@@ -9286,12 +9286,59 @@
       }
     }
   },
-  "cloud.classic.sizeTitle": {
-    "source": "%1$d GB RAM · %2$d vCPU · %3$d GB disk",
+  "cloud.classic.sizeDisk": {
+    "source": "%d GB disk",
     "identityLocales": {
+      "nb": {
+        "values": [
+          "%d GB disk"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
       "tr": {
         "values": [
-          "%1$d GB RAM · %2$d vCPU · %3$d GB disk"
+          "%d GB disk"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.sizeMemory": {
+    "source": "%d GB RAM",
+    "identityLocales": {
+      "da": {
+        "values": [
+          "%d GB RAM"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "de": {
+        "values": [
+          "%d GB RAM"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "ja": {
+        "values": [
+          "%d GB RAM"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "ko": {
+        "values": [
+          "%d GB RAM"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "pl": {
+        "values": [
+          "%d GB RAM"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "tr": {
+        "values": [
+          "%d GB RAM"
         ],
         "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
       }
