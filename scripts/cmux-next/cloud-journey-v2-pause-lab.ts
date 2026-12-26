@@ -90,7 +90,7 @@ export async function v2PauseLab(call: V2Call, o: {
       for (let round = 1; round <= o.rounds; round++) {
         let r: LabRound = { variant, round, slept: false, asleep: false, gaps: [] };
         try {
-          const began = await run(`sudo -n rm -f ${OUT}; sudo -n setsid python3 ${GUEST} ${variant} ${RECORD_S} ${OPEN_S} ${OUT} </dev/null >/tmp/journey-pause-lab.log 2>&1 & sleep 0.5; sudo -n test -e ${OUT} || cat /tmp/journey-pause-lab.log >&2`, 30_000);
+          const began = await run(`sudo -n rm -f ${OUT} ${OUT}.pid; sudo -n setsid python3 ${GUEST} ${variant} ${RECORD_S} ${OPEN_S} ${OUT} </dev/null >/tmp/journey-pause-lab.log 2>&1 & sleep 0.5; sudo -n test -e ${OUT} || cat /tmp/journey-pause-lab.log >&2`, 30_000);
           if (began.stderr.trim()) throw new Error(`the recorder did not start: ${began.stderr.trim().slice(-160)}`);
           const t0 = now() - 500;
           await pause(LAB_LEAD_MS);
@@ -98,7 +98,7 @@ export async function v2PauseLab(call: V2Call, o: {
           if (p.status >= 300) r.refused = said(p);
           await pause(r.refused ? 1_000 : LAB_HOLD_MS);
           const asked = now() - t0;
-          const out = await run(`sleep 1.5; sudo -n cat ${OUT}; sudo -n pkill -TERM -f '^python3 ${GUEST}' || true; for t in iptables ip6tables; do while sudo -n $t -D OUTPUT ! -o lo -p tcp --syn -j REJECT 2>/dev/null || sudo -n $t -D INPUT ! -i lo -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j DROP 2>/dev/null; do :; done; done`, 90_000);
+          const out = await run(`sleep 1.5; sudo -n cat ${OUT}; PID=$(sudo -n cat ${OUT}.pid 2>/dev/null) && sudo -n kill -TERM "$PID" || true; for t in iptables ip6tables; do while sudo -n $t -D OUTPUT ! -o lo -p tcp --syn -j REJECT 2>/dev/null || sudo -n $t -D INPUT ! -i lo -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j DROP 2>/dev/null; do :; done; done`, 90_000);
           r = { ...labRound(variant, round, out.stdout, asked - 300), ...(r.refused ? { refused: r.refused } : {}) };
         } catch (e) {
           r.error = (e as Error).message.slice(0, 200);

@@ -179,4 +179,8 @@ def record(variant, seconds, open_at, path):
 
 
 if __name__ == "__main__":
+    mark = sys.argv[4] + ".pid"  # who to stop: the journey ends this process by its number
+    with open(mark, "w") as f:
+        f.write(str(os.getpid()))
     record(sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), sys.argv[4])
+    os.unlink(mark)

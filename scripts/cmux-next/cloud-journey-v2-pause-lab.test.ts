@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { LAB_HOLD_MS, LAB_VARIANTS, type LabGap, type LabVariant, labRound, labText, parseLabRounds, v2PauseLab } from "./cloud-journey-v2-pause-lab";
 import { V2_PREFIX, type V2Call } from "./cloud-journey-v2-start";
@@ -63,6 +65,36 @@ describe("the pause lab", () => {
     expect((await lab(p, "today"))[0]!.gaps.map((g) => g.to_ms)).toEqual([10_300, 57_000]);
     for (const v of LAB_VARIANTS.slice(1)) expect((await lab(p, v))[0]).toMatchObject({ slept: true, asleep: true, gaps: [] });
   });
+  test("the recorder is stopped by its own recorded process number", async () => {
+    const cmds: string[] = [];
+    const p = plane({});
+    await v2PauseLab(async (m, r, b: any, t) => { if (r.endsWith("/exec")) cmds.push(b.cmd[2]); return p.call(m, r, b, t); }, { rounds: 1, name: "lab", variants: ["today"], pause: async () => {}, recorder: Buffer.from("x") });
+    const stop = cmds.find((c) => c.startsWith("sleep 1.5"))!;
+    expect(stop).toContain('PID=$(sudo -n cat /tmp/journey-pause-lab.jsonl.pid 2>/dev/null) && sudo -n kill -TERM "$PID"');
+  });
+
+  test("the recorder writes its own process number while it runs and takes it away at its end", async () => {
+    const out = path.join(mkdtempSync(path.join(tmpdir(), "pause-lab-")), "out.jsonl");
+    const start = (seconds: string) => Bun.spawn(["python3", "-c", `
+import runpy, socket, sys
+pair = socket.socketpair()
+class Quiet:  # a socket on which nothing ever arrives; needs no privilege
+    fileno = lambda self: pair[0].fileno()
+    __getattr__ = lambda self, name: lambda *a, **k: None
+socket.AF_PACKET = 17
+socket.socket = lambda *a: Quiet()
+sys.argv = ["lab", "today", sys.argv[1], "0", sys.argv[2]]
+runpy.run_path(PATH, run_name="__main__")`.replace("PATH", JSON.stringify(path.join(import.meta.dir, "cloud-journey-v2-pause-lab.py"))), seconds, out], { stderr: "pipe" });
+    const long = start("60");
+    for (let i = 0; i < 100 && !existsSync(`${out}.pid`); i++) await Bun.sleep(50);
+    expect(Number(readFileSync(`${out}.pid`, "utf8"))).toBe(long.pid);
+    process.kill(long.pid, "SIGTERM");
+    await long.exited;
+    const short = start("0.3");
+    expect([await short.exited, await new Response(short.stderr).text()]).toEqual([0, ""]);
+    expect(existsSync(`${out}.pid`)).toBe(false);
+  }, 20_000);
+
   test("rounds are 1 to 10", () => {
     expect(parseLabRounds("10")).toBe(10);
     for (const bad of ["", "0", "11", "x"]) expect(() => parseLabRounds(bad)).toThrow("1 to 10");
