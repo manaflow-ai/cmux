@@ -471,6 +471,13 @@ export function bootDrift(text: string, maxBehind = MAX_ROLLS_BEHIND): { env: En
 /** Production deploys a rollback gets: its commit's own push deploy, then at most 2 dispatched retries. */
 export const ROLLBACK_DEPLOYS = 3;
 
+/**
+ * Production deploys in a row that may stop at the host's address or the serving-commit check before the image is
+ * judged. They say nothing about the image, so they never count towards ROLLBACK_DEPLOYS; past this many the settle
+ * stops and is red, and a roll's image stays in the lists.
+ */
+export const UNREACHED_DEPLOYS = 12;
+
 export type SettleInput = {
   kind: "roll" | "rollback";
   /** The image the roll put first, or the one the rollback took out. */
@@ -498,6 +505,14 @@ export type SettleInput = {
    * written by workers/cmux-vm/scripts/smoke-product.ts). Absent counts as not.
    */
   createUnavailable?: boolean;
+  /**
+   * Whether the run stopped on something outside the image: the host's address could not be pinned (deploy-production
+   * or smoke-production), or the check that production serves no newer commit was red (GitHub unread for three tries
+   * in run 51887791334, 2026-12-26). Both jobs' `unreached` output. Absent counts as not.
+   */
+  unreached?: boolean;
+  /** How many deploys of this roll or rollback stopped that way before this one (0 when absent). */
+  unreachedBefore?: number;
   /** Production's first entry in the deployed commit's wrangler.jsonc. */
   deployedFirst: string;
   /** Production's first entry at the feat-cmux-next tip now. */
@@ -511,8 +526,9 @@ export type SettleInput = {
   /** Rollback only: which production deploy of the rollback this was, 1 for the rollback commit's own. */
   attempt: number;
 };
-export type SettleOutcome = "green" | "superseded" | "rollback" | "verified" | "retry" | "rollback_failed";
-export type Settle = { outcome: SettleOutcome; reason: string; nextAttempt: number };
+export type SettleOutcome = "green" | "superseded" | "rollback" | "verified" | "retry" | "rollback_failed" | "unreached";
+/** nextUnreached: the unreached deploys so far, for the retry's `unreachedBefore`. */
+export type Settle = { outcome: SettleOutcome; reason: string; nextAttempt: number; nextUnreached: number };
 
 /**
  * A roll: green only when the deploy and the product create are green and the create booted this image. A deploy
@@ -528,14 +544,25 @@ export type Settle = { outcome: SettleOutcome; reason: string; nextAttempt: numb
  * A rollback: verified when its deploy and product create are green, the deployed production list no longer has
  * the rolled-back image and the create booted the deployed first entry. Otherwise the deploy is retried until ROLLBACK_DEPLOYS, then rollback_failed.
  * A rollback's settle never lands another rollback commit, so a rollback cannot loop.
+ *
+ * Either kind: a deploy that stopped at the address or the serving-commit check (`unreached`) is deployed again with
+ * the same attempt number, up to UNREACHED_DEPLOYS; then a roll ends `unreached` (red, the image stays) and a
+ * rollback ends rollback_failed.
  */
 export function settle(s: SettleInput): Settle {
-  const done = (outcome: SettleOutcome, reason: string, nextAttempt = 0): Settle => ({ outcome, reason, nextAttempt });
+  const before = s.unreachedBefore ?? 0;
+  const done = (outcome: SettleOutcome, reason: string, nextAttempt = 0, nextUnreached = before): Settle => ({ outcome, reason, nextAttempt, nextUnreached });
   const seen = `deploy ${s.deploy || "none"}, product smoke ${s.product || "not run"}, booted ${s.bootImage || "nothing"}`;
   const smokeGreen = s.deploy === "success" && s.product === "success";
+  // Only a run where the deploy or the smoke is known not to have started: one that ran is judged as ever.
+  const notStarted = (s.deploy === "failure" && s.workerDeployRan === false) || (s.deploy === "success" && s.smokeRan === false);
+  const unreached = s.unreached === true && s.product === "" && s.bootImage === "" && notStarted;
+  const stopped = `the host's address or the serving-commit check stopped deploy ${before + 1} of ${UNREACHED_DEPLOYS} (${seen}), which says nothing about ${s.image}`;
   if (s.kind === "roll") {
     if (smokeGreen && s.bootImage === s.image && s.deployedFirst === s.image) return done("green", `${s.image} booted in production (${seen})`);
     if (!s.tipHas) return done("superseded", `${seen}; ${s.image} is already in neither list at the tip (production's first is ${s.tipFirst || "none"})`);
+    if (unreached && before + 1 < UNREACHED_DEPLOYS) return done("retry", `${stopped}; deploying the roll again`, s.attempt, before + 1);
+    if (unreached) return done("unreached", `${stopped}; it stays in the lists and nothing deploys it again`, 0, before + 1);
     // The production deploy never ran (its check failed or hung first) and no create booted anything: production
     // still serves the last deploy, so nothing is known about the image. Deploy the roll again, as a rollback's
     // retry does; only ROLLBACK_DEPLOYS deploys that all never ran roll it back.
@@ -563,6 +590,8 @@ export function settle(s: SettleInput): Settle {
   // no production create can boot a "first entry", so the deployed lists are the proof. A failed deploy still retries.
   if (s.deploy === "success" && s.deployedFirst === "" && !s.deployedHas && !s.deployedStagingHas)
     return done("verified", `rollback of ${s.image}: gone from both lists in the deployed commit; production lists no image and boots its pin (${seen})`);
+  if (unreached && before + 1 < UNREACHED_DEPLOYS) return done("retry", `rollback of ${s.image} not verified: ${stopped}; deploying again`, s.attempt, before + 1);
+  if (unreached) return done("rollback_failed", `rollback of ${s.image} not verified: ${stopped}; production may still boot it`, 0, before + 1);
   if (s.attempt < ROLLBACK_DEPLOYS) return done("retry", `rollback of ${s.image} not verified on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} (${seen}); deploying again`, s.attempt + 1);
   return done("rollback_failed", `rollback of ${s.image} not verified after ${ROLLBACK_DEPLOYS} production deploys (${seen}); production may still boot it`);
 }
@@ -988,6 +1017,8 @@ async function main(argv: string[]): Promise<number> {
     const deployed = lists(arg(rest, "--deployed-wrangler"));
     const attempt = Number(arg(rest, "--attempt", "1"));
     if (!Number.isInteger(attempt) || attempt < 1) throw new Error("--attempt must be a positive integer");
+    const unreachedBefore = Number(arg(rest, "--unreached-before", "0"));
+    if (!Number.isInteger(unreachedBefore) || unreachedBefore < 0) throw new Error("--unreached-before must be a whole number");
     const input: SettleInput = {
       kind,
       image,
@@ -1001,6 +1032,9 @@ async function main(argv: string[]): Promise<number> {
       workerDeployRan: !["", "skipped"].includes(arg(rest, "--worker-deploy", "unknown")),
       // --create-unavailable is smoke-production's create_unavailable output: "true" only for the provider's 503.
       createUnavailable: arg(rest, "--create-unavailable", "") === "true",
+      // --unreached is either job's `unreached` output: "true" when its address pin or serving-commit check was red.
+      unreached: arg(rest, "--unreached", "") === "true",
+      unreachedBefore,
       deployedFirst: deployed.prod[0] ?? "",
       tipFirst: tip.prod[0] ?? "",
       tipHas: tip.prod.includes(image) || tip.staging.includes(image),

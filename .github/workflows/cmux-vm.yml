@@ -224,6 +224,10 @@ on:
         description: deploy-production with image_rollback only, which production deploy of the rollback this is
         type: string
         default: ""
+      image_roll_unreached:
+        description: deploy-production with image_rollback only, set by image-roll-settle; how many of its deploys stopped at the address or the serving-commit check
+        type: string
+        default: "0"
       image_roll_redeploy:
         description: deploy-production with image_rollback only, set by image-roll-settle; image_rollback is a roll whose production deploy never ran, deployed again (not a rollback)
         type: boolean
@@ -917,6 +921,9 @@ jobs:
       # The Worker deploy step's own outcome ("" or skipped when a step before it failed, as the ordering gate's 53300
       # did on 2026-11-28): image-roll-settle deploys such a roll again instead of rolling it back.
       worker_deploy: ${{ steps.deploy.outcome }}
+      # 'true' when the address pin or the serving-commit check stopped the job: neither says anything about the image,
+      # so image-roll-settle does not count this deploy towards the image's three.
+      unreached: ${{ (steps.pin.outcome == 'failure' || steps.serving.outcome == 'failure') && 'true' || '' }}
     defaults:
       run:
         working-directory: workers/cmux-vm
@@ -1028,6 +1035,7 @@ jobs:
       # deployed (2026-12-26: run 51865075355 put an older commit over an image roll, whose smoke then failed and took a
       # good image out). A stop fails this job before its upload, which image-roll-settle reads as "never deployed".
       - name: Stop if production serves a newer commit
+        id: serving
         if: steps.gate.outputs.enabled == 'true'
         env:
           URL: ${{ vars.CMUX_VM_PRODUCTION_URL }}
@@ -1245,6 +1253,8 @@ jobs:
       # The gate's output, "" when no step ran (a runner lost before its first step) or no smoke could (a failed pin):
       # settle deploys again then.
       ran: ${{ steps.pin.outcome != 'failure' && steps.gate.outputs.enabled || '' }}
+      # As deploy-production's: 'true' when the address could not be pinned.
+      unreached: ${{ steps.pin.outcome == 'failure' && 'true' || '' }}
     defaults:
       run:
         working-directory: workers/cmux-vm
@@ -1351,7 +1361,8 @@ jobs:
   # deploy-production dispatch with image_rollback this job sends). `auto-roll.ts settle` decides:
   #   roll      green (the product create booted the image) records it. A deploy that never ran (skipped: its
   #             check failed first; or failed before its Worker deploy step, as the ordering gate's 53300 did) dispatches deploy-production again with image_roll_redeploy, at most
-  #             ROLLBACK_DEPLOYS deploys. Anything else (failed, cancelled, timed out) lands a rollback commit that takes the image out of both lists
+  #             ROLLBACK_DEPLOYS deploys. One stopped by the host's address or the serving-commit check does not count
+  #             towards those: it is deployed again up to UNREACHED_DEPLOYS times, then red with the image kept. Anything else (failed, cancelled, timed out) lands a rollback commit that takes the image out of both lists
   #             (image-roll-push.sh rollback), first or not, so a newer roll's own rollback can never bring it
   #             back; only an image already gone from both lists needs nothing. A cancel proves nothing: the
   #             deploy queue never cancels a running deploy, so a cancel is a person or a timeout.
@@ -1428,6 +1439,7 @@ jobs:
           IN_IMAGE: ${{ inputs.image_rollback }}
           IN_RUN: ${{ inputs.image_roll_run }}
           IN_ATTEMPT: ${{ inputs.image_rollback_attempt }}
+          IN_UNREACHED: ${{ inputs.image_roll_unreached }}
           IN_REDEPLOY: ${{ inputs.image_roll_redeploy }}
           DEPLOY: ${{ needs.deploy-production.result }}
           PRODUCT: ${{ needs.smoke-production.outputs.product }}
@@ -1435,18 +1447,19 @@ jobs:
           SMOKE_RAN: ${{ needs.smoke-production.outputs.ran }}
           CREATE_UNAVAILABLE: ${{ needs.smoke-production.outputs.create_unavailable }}
           WORKER_DEPLOY: ${{ needs.deploy-production.outputs.worker_deploy }}
+          UNREACHED: ${{ needs.deploy-production.outputs.unreached || needs.smoke-production.outputs.unreached }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = push ]; then
             run="$(sed -n 's/^Image-Roll-Run: \([0-9]\{1,20\}\)$/\1/p' <<< "$MESSAGE" | tail -1)"
             image="$(sed -n 's/^Image-Roll-Image: \(cloud-native-auto-[a-z0-9-]\{1,44\}\)$/\1/p' <<< "$MESSAGE" | tail -1)"
-            kind=roll attempt=1
+            kind=roll attempt=1 before=0
             if [[ "$MESSAGE" == "cmux-vm: image rollback "* ]]; then kind=rollback; fi
           else
-            run="$IN_RUN" image="$IN_IMAGE" kind=rollback attempt="$IN_ATTEMPT"
+            run="$IN_RUN" image="$IN_IMAGE" kind=rollback attempt="$IN_ATTEMPT" before="${IN_UNREACHED:-0}"
             if [ "$IN_REDEPLOY" = true ]; then kind=roll; fi
-            [[ "$run" =~ ^[0-9]{1,20}$ && "$image" =~ ^cloud-native-auto-[a-z0-9-]{1,44}$ && "$attempt" =~ ^[1-9][0-9]?$ ]] \
-              || { echo "::error title=Image roll::bad image_rollback, image_roll_run or image_rollback_attempt"; exit 1; }
+            [[ "$run" =~ ^[0-9]{1,20}$ && "$image" =~ ^cloud-native-auto-[a-z0-9-]{1,44}$ && "$attempt" =~ ^[1-9][0-9]?$ && "$before" =~ ^(0|[1-9][0-9]?)$ ]] \
+              || { echo "::error title=Image roll::bad image_rollback, image_roll_run, image_rollback_attempt or image_roll_unreached"; exit 1; }
           fi
           [ -n "$run" ] && [ -n "$image" ] || { echo "::error title=Image roll::the commit has no Image-Roll-Run or Image-Roll-Image trailer"; exit 1; }
           # Written first: if the decision below fails, the record step still runs and is loud (no outcome is never green).
@@ -1455,10 +1468,10 @@ jobs:
           git fetch --no-recurse-submodules -q --depth 1 origin "$GITHUB_SHA" || true
           git show "${GITHUB_SHA}:workers/cmux-vm/wrangler.jsonc" > "$RUNNER_TEMP/deployed-wrangler.jsonc"
           bun images/cmux-vm/auto-roll.ts settle --kind "$kind" --image "$image" --deploy "$DEPLOY" --product "$PRODUCT" \
-            --boot-image "$BOOT" --smoke-ran "$SMOKE_RAN" --create-unavailable "$CREATE_UNAVAILABLE" --worker-deploy "$WORKER_DEPLOY" --attempt "$attempt" --deployed-wrangler "$RUNNER_TEMP/deployed-wrangler.jsonc" > "$RUNNER_TEMP/settle.json"
+            --boot-image "$BOOT" --smoke-ran "$SMOKE_RAN" --create-unavailable "$CREATE_UNAVAILABLE" --worker-deploy "$WORKER_DEPLOY" --unreached "$UNREACHED" --unreached-before "$before" --attempt "$attempt" --deployed-wrangler "$RUNNER_TEMP/deployed-wrangler.jsonc" > "$RUNNER_TEMP/settle.json"
           cat "$RUNNER_TEMP/settle.json"
           outcome="$(jq -r .outcome "$RUNNER_TEMP/settle.json")"
-          { echo "outcome=$outcome"; echo "next=$(jq -r .nextAttempt "$RUNNER_TEMP/settle.json")"; } >> "$GITHUB_OUTPUT"
+          { echo "outcome=$outcome"; echo "next=$(jq -r .nextAttempt "$RUNNER_TEMP/settle.json")"; echo "unreached=$(jq -r .nextUnreached "$RUNNER_TEMP/settle.json")"; } >> "$GITHUB_OUTPUT"
           echo "Image ${kind} ${run} (${image}): ${outcome}. $(jq -r .reason "$RUNNER_TEMP/settle.json")." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mint the push token
         id: push-token
@@ -1622,6 +1635,7 @@ jobs:
           IMAGE: ${{ steps.roll.outputs.image }}
           ROLL: ${{ steps.roll.outputs.run }}
           NEXT: ${{ steps.roll.outputs.next }}
+          UNREACHED: ${{ steps.roll.outputs.unreached }}
           KIND: ${{ steps.roll.outputs.kind }}
         run: |
           set -uo pipefail
@@ -1634,7 +1648,7 @@ jobs:
               [ -n "$token" ] || continue
               if out="$(GH_TOKEN="$token" gh workflow run cmux-vm.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
                   -f action=deploy-production -f image_rollback="$IMAGE" -f image_roll_run="$ROLL" \
-                  -f image_rollback_attempt="$NEXT" -f image_roll_redeploy="$redeploy" 2>&1)"; then
+                  -f image_rollback_attempt="$NEXT" -f image_roll_unreached="${UNREACHED:-0}" -f image_roll_redeploy="$redeploy" 2>&1)"; then
                 [ -z "$out" ] || printf '%s\n' "$out"
                 echo "::warning title=Image ${KIND}::${IMAGE}'s ${what}; production deploy ${NEXT} dispatched"
                 exit 0
@@ -1684,6 +1698,7 @@ jobs:
             # (run 46253957860 said "rollback: failed" with no rollback tried), as the rollback branch's verified|retry.
             case "$OUTCOME" in green|superseded|retry) exit 0 ;; esac
             what="${IMAGE} was not green in production (${seen}); rollback: ${ROLLBACK:-failed}"
+            if [ "$OUTCOME" = unreached ]; then what="${IMAGE} is unproven in production (${seen}): the host's address or the serving-commit check stopped every deploy; the image stays in the lists"; fi
           else
             jq -n --arg now "$now" --arg run "$RUN_URL" --arg commit "$GITHUB_SHA" --arg deploy "$DEPLOY" --arg product "${PRODUCT:-}" \
               --arg boot "${BOOT:-}" --arg outcome "$OUTCOME" --arg attempt "$ATTEMPT" \
