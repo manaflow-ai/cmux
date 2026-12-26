@@ -237,29 +237,28 @@ class AppSceneNodeNSView: NSView {
         reassertTransform()
     }
 
-    /// A node on its way out (its exit transition) takes no clicks: the scene removed it.
+    /// A node on its way out (its exit transition) takes no clicks: the scene removed it. `point` is in the parent's
+    /// coordinates, as AppKit gives it and as each child is asked below.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard exitHost == nil else { return nil }
-
-        // AppKit's default hit testing follows NSView frames. Scene motion is a transform on the
-        // backing layer, so a moved or scaled child can be drawn outside that frame. Walk children
-        // ourselves and convert through their layers; CALayer conversion applies the node's current
-        // model/presentation transform before the child's local bounds are tested.
-        let host = childHost
-        let hostPoint = host === self ? point : host.convert(point, from: self)
-        for child in host.subviews.reversed().compactMap({ $0 as? AppSceneNodeNSView }) {
-            let childPoint: NSPoint
-            if let childLayer = child.layer, let hostLayer = host.layer {
-                childPoint = childLayer.convert(hostPoint, from: hostLayer)
-            } else {
-                childPoint = child.convert(hostPoint, from: host)
+        guard exitHost == nil, !isHidden else { return nil }
+        let local = superview.map { convert(point, from: $0) } ?? point
+        // AppKit follows frames, and scene motion is a transform on the layer: a moved or scaled child is drawn
+        // outside its frame. So the children are asked here first, each where its own transform puts the point.
+        if clipView == nil || bounds.contains(local) {
+            let host = childHost, inHost = host.convert(local, from: self)
+            for child in host.subviews.reversed().compactMap({ $0 as? AppSceneNodeNSView }) {
+                if let hit = child.hitTest(child.framePoint(inHost, in: host)) { return hit }
             }
-            if let hit = child.hitTest(childPoint) { return hit }
         }
+        // AppKit asks the children again, by frame: one that is drawn elsewhere has no click there.
+        guard let hit = super.hitTest(point) else { return nil }
+        return sequence(first: hit, next: \.superview).first { $0 is AppSceneNodeNSView } === self ? hit : self
+    }
 
-        // Keep the existing behavior for this node (including context menus), but only after
-        // transformed descendants had a chance to receive the event.
-        return super.hitTest(point)
+    /// `point` of the parent `host` with this node's layer transform taken out: where its frame has it.
+    private func framePoint(_ point: NSPoint, in host: NSView) -> NSPoint {
+        guard let layer, let hostLayer = host.layer, !CATransform3DIsIdentity(layer.transform) else { return point }
+        return host.convert(layer.convert(point, from: hostLayer), from: self)
     }
 
     override func layout() {
