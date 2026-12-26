@@ -1,5 +1,5 @@
 //! The circuits other machines hold open on this one, and what ends them while they run: the
-//! platform no longer lists the machine, the platform has said nothing for a whole
+//! hub's address book or the platform no longer lists the machine, the platform has said nothing for a whole
 //! [`Timings::lapse`], or the consent behind a session circuit went off
 //! (`SessionGate::still_admits`). Every incoming circuit, over the relay, a direct connection or
 //! iroh, holds one [`Seat`] from its handshake to its end ([`HubCarrier::seat`]).
@@ -295,9 +295,13 @@ impl HubCarrier {
         let circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
         let held = self.allowed.held();
         for seat in circuits.rows.values() {
+            if held.removed(&seat.key) {
+                seat.end("the machine was removed from this person's account");
+                continue;
+            }
             let listed = seat.listed();
             if let Some(asked) = held.asked.filter(|asked| asked.after(&listed)) {
-                if held.keys.contains(&seat.key) {
+                if held.lists(&seat.key) {
                     *seat.listed.lock().unwrap_or_else(|e| e.into_inner()) = asked;
                 } else {
                     seat.end("the machine is no longer one of this person's");

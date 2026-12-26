@@ -16,6 +16,11 @@ const PEER_REFRESH_WAIT: Duration = Duration::from_secs(5);
 // timeout: under a direct dialer's whole handshake bound (`direct::HANDSHAKE_BOUND`, 2 s), so a slow platform does not push every direct circuit to the relay.
 const LISTED_WAIT: Duration = Duration::from_millis(1_500);
 
+/// How old a listing the platform reuses in an answer may be: 45 s while its registry answers,
+/// 6 min while it does not. A machine the hub's address book dropped stays out this long,
+/// whatever an answer says, unless the book lists it again.
+const ANSWER_REUSE: Duration = Duration::from_secs(360);
+
 /// When the platform was asked for an answer: before the ask, so a removal it does not show
 /// happened later. By both clocks, as the monotonic one stands still while a Mac sleeps.
 #[derive(Clone, Copy, Debug)]
@@ -33,16 +38,35 @@ impl Asked {
         self.at > other.at
     }
 
+    fn since(&self, other: &Self) -> Duration {
+        self.at.saturating_duration_since(other.at)
+    }
+
     pub(super) fn age(&self) -> Duration {
         self.at.elapsed().max(self.wall.elapsed().unwrap_or_default())
     }
 }
 
 /// The keys the platform's last answer lets in, and when it was asked for; none before the first.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct Held {
-    pub(super) keys: HashSet<[u8; 32]>,
+    keys: HashSet<[u8; 32]>,
     pub(super) asked: Option<Asked>,
+    /// The machines the hub's address book listed at its last read ([`HubCarrier::book_lists`]).
+    book: Option<HashSet<[u8; 32]>>,
+    /// Those a later read no longer listed, and when: removed from the account.
+    removed: HashMap<[u8; 32], Asked>,
+}
+
+impl Held {
+    /// Whether the machine with `key` is one of this person's, as far as is known.
+    pub(super) fn lists(&self, key: &[u8; 32]) -> bool {
+        self.keys.contains(key) && !self.removed(key)
+    }
+
+    pub(super) fn removed(&self, key: &[u8; 32]) -> bool {
+        self.removed.contains_key(key)
+    }
 }
 
 /// The last answer, and a wake for the watch of the live circuits at each new one.
@@ -64,16 +88,35 @@ impl Allowed {
             if held.asked.is_some_and(|last| last.after(&asked)) {
                 return;
             }
-            *held = Held {
-                keys: peers.iter().filter_map(|k| key_bytes(k)).collect(),
-                asked: Some(asked),
-            };
+            held.keys = peers.iter().filter_map(|k| key_bytes(k)).collect();
+            held.asked = Some(asked);
+            held.removed.retain(|_, at| asked.since(at) <= ANSWER_REUSE);
+        }
+        self.changed.notify_one();
+    }
+
+    fn book_over(&self) {
+        self.held.write().unwrap_or_else(|e| e.into_inner()).book = None;
+    }
+
+    fn book_lists(&self, now: HashSet<[u8; 32]>) {
+        {
+            let mut held = self.held.write().unwrap_or_else(|e| e.into_inner());
+            let held = &mut *held;
+            let at = Asked::now();
+            for gone in held.book.iter().flatten().filter(|key| !now.contains(*key)) {
+                held.removed.insert(*gone, at);
+            }
+            held.removed.retain(|key, _| !now.contains(key));
+            held.book = Some(now);
         }
         self.changed.notify_one();
     }
 
     pub(super) fn clear(&self) {
-        *self.held.write().unwrap_or_else(|e| e.into_inner()) = Held::default();
+        let mut held = self.held.write().unwrap_or_else(|e| e.into_inner());
+        held.keys.clear();
+        held.asked = None;
     }
 }
 
@@ -84,7 +127,7 @@ impl HubCarrier {
     /// between.
     pub(super) async fn admits(&self, key: &[u8; 32]) -> Option<Asked> {
         let came = Asked::now();
-        let listed = self.allowed.held().keys.contains(key);
+        let listed = self.allowed.held().lists(key);
         let wait = if listed { LISTED_WAIT } else { PEER_REFRESH_WAIT };
         let wait = wait.min(self.timings.handshake / 2);
         // timeout: `wait`, above; the last answer decides then.
@@ -92,7 +135,7 @@ impl HubCarrier {
             tracing::debug!("hub carrier: asking for peers again took over {wait:?}");
         }
         let held = self.allowed.held();
-        let asked = held.asked.filter(|_| held.keys.contains(key))?;
+        let asked = held.asked.filter(|_| held.lists(key))?;
         let new = !came.after(&asked);
         (new || self.lapse().is_none_or(|lapse| asked.age() <= lapse)).then_some(asked)
     }
@@ -158,8 +201,12 @@ impl HubCarrier {
     /// (standard base64, sorted). Empty before the first registration.
     pub fn registered_peers(&self) -> Vec<String> {
         let held = self.allowed.held();
-        let mut keys: Vec<String> =
-            held.keys.iter().map(|k| base64::engine::general_purpose::STANDARD.encode(k)).collect();
+        let mut keys: Vec<String> = held
+            .keys
+            .iter()
+            .filter(|key| !held.removed(key))
+            .map(|k| base64::engine::general_purpose::STANDARD.encode(k))
+            .collect();
         keys.sort();
         keys
     }
@@ -196,8 +243,18 @@ impl HubCarrier {
 
 impl HubCarrier {
     /// The machines of this person the hub's address book lists now, awake or asleep, by their
-    /// keys (standard base64): read after each heartbeat (`server/mesh_relay.rs`).
-    pub fn book_lists(&self, _machines: &[String]) {}
+    /// keys (standard base64): read after each heartbeat (`server/mesh_relay.rs`). One the last
+    /// read listed and this one does not was removed: its circuits end now, and it gets no new
+    /// one. The book only takes machines away; the platform's answer alone lets one in.
+    pub fn book_lists(&self, machines: &[String]) {
+        self.allowed.book_lists(machines.iter().filter_map(|key| key_bytes(key)).collect());
+    }
+
+    /// The reads ended, or the next one may be of another team's book: it is not held against
+    /// the last one.
+    pub fn book_over(&self) {
+        self.allowed.book_over();
+    }
 }
 
 /// The keys a circuit may come from: this person's other live machines, per the platform
