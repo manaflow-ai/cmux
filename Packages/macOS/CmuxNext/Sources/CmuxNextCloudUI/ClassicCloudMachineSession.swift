@@ -92,6 +92,9 @@ public final class ClassicCloudMachineSession {
         Task { await link.disconnect() }
     }
 
+    /// Refresh tries a machine again that could not be reached.
+    func forgetFailure() { if opening == nil, status == "failed" { status = "offline" } }
+
     /// Connects a machine that runs, for the pane to list what it holds, as classic did. It never wakes a paused one.
     func connectIfRunning() async {
         guard status == "offline", state == .ready else { return }
@@ -124,6 +127,7 @@ public final class ClassicCloudMachineSession {
             } catch {
                 guard !Task.isCancelled else { throw CancellationError() }
                 status = "failed"
+                daemon.logger.error("classic machine not reached: \(String(describing: error), privacy: .private)")
                 daemon.shutdownConnection()
                 throw error
             }

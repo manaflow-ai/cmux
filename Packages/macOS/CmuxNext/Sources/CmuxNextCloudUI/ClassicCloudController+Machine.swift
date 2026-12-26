@@ -19,7 +19,7 @@ extension ClassicCloudController {
         case .showTab(let tab): host.showTab(tab, id)
         case .newTerminal: await reporting(id) { try await newTerminal(session) }
         case .newTerminalIn(let workspace): await reporting(id) { try await newTerminal(session, in: workspace) }
-        case .perform(let action, let target): perform(action, target, on: id)
+        case .perform(let action, let target): await perform(action, target, on: session)
         case .newDisplay:
             await reporting(id) { if let number = try await session.inspection.startDisplay() { show(try await page(ofDisplay: number, session)) } }
         case .display(let number, let place): await reporting(id) { show(try await page(ofDisplay: number, session), in: place) }
@@ -75,6 +75,7 @@ extension ClassicCloudController {
     }
 
     private func refresh(_ session: ClassicCloudMachineSession) async {
+        session.forgetFailure()
         await inventory.reload()?.value
         guard session.state == .connected else { return }
         await session.inspection.readPorts()
@@ -92,12 +93,51 @@ extension ClassicCloudController {
         open(page, place)
     }
 
-    /// The app's own action on a workspace or tab of machine `id`, with its confirmation and undo.
-    private func perform(_ action: ActionID, _ target: ClassicCloudMachineRow.Target, on id: String) {
-        switch target {
-        case .workspace(let workspace): host.perform(action, ActionTargetRef(kind: .workspace, id: workspace), id)
-        case .tab(let tab): host.perform(action, ActionTargetRef(kind: .tab, id: tab), id)
+    /// The app's own action on a workspace or tab of a machine. A close that ends terminals asks first, as classic did:
+    /// the machine's daemon keeps nothing to bring back, so the app has no undo for it.
+    private func perform(_ action: ActionID, _ target: ClassicCloudMachineRow.Target, on session: ClassicCloudMachineSession) async {
+        if let question = closeQuestion(action, target, of: session) {
+            guard let window = host.window() else { return }
+            let answer = await CmuxDialogCenter.shared.present(question, in: .window(window))
+            guard answer.button == Self.closeButton, inventory.sessions[key: session.machineID] === session else { return }
         }
+        switch target {
+        case .workspace(let workspace): host.perform(action, ActionTargetRef(kind: .workspace, id: workspace), session.machineID)
+        case .tab(let tab): host.perform(action, ActionTargetRef(kind: .tab, id: tab), session.machineID)
+        }
+    }
+
+    private func closeQuestion(_ action: ActionID, _ target: ClassicCloudMachineRow.Target, of session: ClassicCloudMachineSession) -> CmuxDialogSpec? {
+        let workspaces = Self.workspaces(of: session)
+        switch (action, target) {
+        case ("closeWorkspace", .workspace(let id)):
+            guard let workspace = workspaces.first(where: { $0.id == id }) else { return nil }
+            let terminals = workspace.screens.flatMap(\.panes).flatMap(\.tabs).count { $0.kind == .pty }
+            return Self.closeQuestion(workspace: host.workspaceName(workspace), terminals: terminals)
+        case ("closeTab", .tab(let id)):
+            guard let tab = workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first(where: { $0.id == id }), tab.kind == .pty else { return nil }
+            let name = host.tabName(tab)
+            return Self.closeQuestion(terminal: name.isEmpty ? ClassicCloudStrings.terminal : name)
+        default: return nil
+        }
+    }
+
+    static let closeButton = "close"
+
+    /// What closing a workspace asks; nil: it holds no terminal, and closes at once.
+    static func closeQuestion(workspace name: String, terminals: Int) -> CmuxDialogSpec? {
+        guard terminals > 0 else { return nil }
+        return closeQuestion(ClassicCloudStrings.closeWorkspaceTitle(name), terminals == 1 ? ClassicCloudStrings.closeWorkspaceOne : ClassicCloudStrings.closeWorkspaceOther,
+                             verb: ClassicCloudStrings.closeConfirm, identifier: "cmux.dialog.cloud.classic.closeWorkspace")
+    }
+
+    static func closeQuestion(terminal name: String) -> CmuxDialogSpec {
+        closeQuestion(ClassicCloudStrings.killTerminalTitle(name), ClassicCloudStrings.killTerminalBody, verb: ClassicCloudStrings.killConfirm,
+                      identifier: "cmux.dialog.cloud.classic.killTerminal")
+    }
+
+    private static func closeQuestion(_ title: String, _ line: String, verb: String, identifier: String) -> CmuxDialogSpec {
+        CmuxDialogSpec(title: title, lines: [line], buttons: [.cancel(CloudStrings.cancel), CmuxDialogButton(id: closeButton, title: verb, role: .destructive)], identifier: identifier)
     }
 
     /// A new terminal beside the others of `workspace`, else in the machine's first; a machine without one gets a workspace.

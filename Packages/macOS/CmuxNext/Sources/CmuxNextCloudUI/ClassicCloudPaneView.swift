@@ -167,6 +167,7 @@ public final class ClassicCloudPaneView: NSView {
 
     /// Reads the list again, and what the open tabs show.
     private func refresh() {
+        for session in controller.inventory.sessions { session.forgetFailure() }
         controller.inventory.reload()
         for machine in content.machines where machine.state == .connected {
             for tab in Set<ClassicCloudDetailsView.Tab>([.ports, tabs.open[machine.id] ?? .ports]) { read(tab, of: machine.id) }

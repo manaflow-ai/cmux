@@ -63,8 +63,8 @@ final class ClassicCloudInviteCard: ClassicCloudCard, NSTextFieldDelegate {
     private let emailField = ClassicCloudCard.field(ClassicCloudStrings.inviteEmails, label: ClassicCloudStrings.inviteEmails, identifier: "cmux.classicCloud.invite.emails")
     private lazy var rolePopup = Self.popup(ClassicCloudStrings.inviteRole, identifier: "cmux.classicCloud.invite.role", target: self, action: #selector(pickRole))
     private let noteLabel = ClassicCloudCard.label("", font: Typography.caption, ink: .secondary, lines: 2)
-    private lazy var linkButton = quiet("link", ClassicCloudStrings.inviteCopyLink, #selector(copyLink))
-    private lazy var manageButton = quiet("manage", ClassicCloudStrings.inviteManage, #selector(manage))
+    private lazy var linkButton = side("link", ClassicCloudStrings.inviteCopyLink, #selector(copyLink))
+    private lazy var manageButton = side("manage", ClassicCloudStrings.inviteManage, #selector(manage))
     private var loading: Task<Void, Never>?
 
     init(team: String, actions: Actions) {
@@ -83,8 +83,8 @@ final class ClassicCloudInviteCard: ClassicCloudCard, NSTextFieldDelegate {
         show()
     }
 
-    private func quiet(_ id: String, _ title: String, _ action: Selector) -> CmuxDialogButtonView {
-        CmuxDialogButtonView(CmuxDialogButton(id: id, title: title, role: .normal), hint: nil, quiet: true, target: self, action: action)
+    private func side(_ id: String, _ title: String, _ action: Selector) -> CmuxDialogButtonView {
+        CmuxDialogButtonView(CmuxDialogButton(id: id, title: title, role: .normal), hint: nil, target: self, action: action)
     }
 
     override var firstField: NSView? { emailField }

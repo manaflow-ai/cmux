@@ -6,10 +6,13 @@ import CmuxNextDesign
 /// the window. It keeps one size while it shows. A subclass fills ``stack`` and ``finish(accept:extra:)`` closes it.
 class ClassicCloudCard: NSView {
     static let width: CGFloat = 480
-    static let labelWidth: CGFloat = 76
+    /// The labels' column: at least and at most this wide.
+    static let labelWidth: ClosedRange<CGFloat> = 76...150
     static var inner: CGFloat { width - Metrics.space5 * 2 }
 
     let stack = NSStackView()
+    /// The rows' labels, which share one column as wide as the longest of them.
+    private var names: [ThemedLabel] = []
     private(set) var acceptButton: CmuxDialogButtonView?
     private var end: ((Bool) -> Void)?
 
@@ -78,7 +81,7 @@ class ClassicCloudCard: NSView {
     func addRow(_ label: String, _ controls: [NSView], fills: Bool = false) {
         let name = Self.label(label, ink: .secondary)
         name.alignment = .right
-        name.widthAnchor.constraint(equalToConstant: Self.labelWidth).isActive = true
+        names.append(name)
         let row = NSStackView(views: [name] + controls + (fills ? [] : [NSView()]))
         row.spacing = Metrics.space3
         row.alignment = .centerY
@@ -105,6 +108,10 @@ class ClassicCloudCard: NSView {
         row.spacing = Metrics.space3
         row.alignment = .centerY
         add(row)
+
+        let widest = names.map { ceil($0.intrinsicContentSize.width) }.max() ?? 0
+        let column = min(max(widest, Self.labelWidth.lowerBound), Self.labelWidth.upperBound)
+        for name in names { name.widthAnchor.constraint(equalToConstant: column).isActive = true }
 
         let size = stack.fittingSize
         let holder = NSView(frame: NSRect(origin: .zero, size: size))

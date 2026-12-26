@@ -5,6 +5,13 @@ nonisolated extension ClassicCloudStrings {
     static var activeTeam: String { String(localized: "cloud.classic.activeTeam", defaultValue: "Active team", table: "Cloud", bundle: .localizedModule) }
     static var closeTab: String { String(localized: "cloud.classic.closeTab", defaultValue: "Close Tab…", table: "Cloud", bundle: .localizedModule) }
     static var closeWorkspace: String { String(localized: "cloud.classic.closeWorkspace", defaultValue: "Close Workspace…", table: "Cloud", bundle: .localizedModule) }
+    static var closeConfirm: String { String(localized: "cloud.classic.closeConfirm", defaultValue: "Close", table: "Cloud", bundle: .localizedModule) }
+    static var closeWorkspaceOne: String { String(localized: "cloud.classic.closeWorkspaceOne", defaultValue: "Its terminal is killed with it.", table: "Cloud", bundle: .localizedModule) }
+    static var closeWorkspaceOther: String { String(localized: "cloud.classic.closeWorkspaceOther", defaultValue: "All its terminals are killed with it.", table: "Cloud", bundle: .localizedModule) }
+    static func closeWorkspaceTitle(_ name: String) -> String { String(localized: "cloud.classic.closeWorkspaceTitle", defaultValue: "Close workspace “\(name)”?", table: "Cloud", bundle: .localizedModule) }
+    static var killConfirm: String { String(localized: "cloud.classic.killConfirm", defaultValue: "Kill", table: "Cloud", bundle: .localizedModule) }
+    static var killTerminalBody: String { String(localized: "cloud.classic.killTerminalBody", defaultValue: "The process ends on the machine, everywhere it is shown.", table: "Cloud", bundle: .localizedModule) }
+    static func killTerminalTitle(_ name: String) -> String { String(localized: "cloud.classic.killTerminalTitle", defaultValue: "Kill terminal “\(name)”?", table: "Cloud", bundle: .localizedModule) }
     static var copySurfaceID: String { String(localized: "cloud.classic.copySurfaceID", defaultValue: "Copy Surface ID", table: "Cloud", bundle: .localizedModule) }
     static var copyWorkspaceID: String { String(localized: "cloud.classic.copyWorkspaceID", defaultValue: "Copy Workspace ID", table: "Cloud", bundle: .localizedModule) }
     static var emptyDetail: String { String(localized: "cloud.classic.emptyDetail", defaultValue: "A machine is a persistent cloud computer. It keeps your files forever and costs nothing while it sleeps.", table: "Cloud", bundle: .localizedModule) }
@@ -30,7 +37,7 @@ nonisolated extension ClassicCloudStrings {
     static var usageUnavailable: String { String(localized: "cloud.classic.usageUnavailable", defaultValue: "Token usage unavailable", table: "Cloud", bundle: .localizedModule) }
     static var viewPlans: String { String(localized: "cloud.classic.viewPlans", defaultValue: "View Plans", table: "Cloud", bundle: .localizedModule) }
     static var agentUpdates: String { String(localized: "cloud.classic.agentUpdates", defaultValue: "How agents stay up to date", table: "Cloud", bundle: .localizedModule) }
-    static var agentUpdatesHelp: String { String(localized: "cloud.classic.agentUpdatesHelp", defaultValue: "When you connect, at most once a day, the machine updates Claude Code, Codex, OpenCode, Pi, and agent-browser from each tool's official GitHub release. A release installs only after it has been public for 3 days, and never as a downgrade.", table: "Cloud", bundle: .localizedModule) }
+    static var agentUpdatesHelp: String { String(localized: "cloud.classic.agentUpdatesHelp", defaultValue: "Updates Claude Code, Codex, OpenCode, Pi, and agent-browser when you connect, at most once a day, 3 days after each release.", table: "Cloud", bundle: .localizedModule) }
     static var createFailedHelp: String { String(localized: "cloud.classic.createFailedHelp", defaultValue: "The machine was not created. Classic Cloud answered:", table: "Cloud", bundle: .localizedModule) }
     static var createTeam: String { String(localized: "cloud.classic.createTeam", defaultValue: "Create Team", table: "Cloud", bundle: .localizedModule) }
     static var createTeamMenu: String { String(localized: "cloud.classic.createTeamMenu", defaultValue: "Create Team…", table: "Cloud", bundle: .localizedModule) }
@@ -47,7 +54,7 @@ nonisolated extension ClassicCloudStrings {
     static var inviteSeatsFull: String { String(localized: "cloud.classic.inviteSeatsFull", defaultValue: "No seats left on this plan. Upgrade to Team to invite more.", table: "Cloud", bundle: .localizedModule) }
     static var inviteSend: String { String(localized: "cloud.classic.inviteSend", defaultValue: "Send Invite", table: "Cloud", bundle: .localizedModule) }
     static var isolation: String { String(localized: "cloud.classic.isolation", defaultValue: "How machines are isolated", table: "Cloud", bundle: .localizedModule) }
-    static var isolationHelp: String { String(localized: "cloud.classic.isolationHelp", defaultValue: "Each machine is its own microVM. You have root inside it. Model API keys stay at the network edge and never enter the machine. Outbound access follows the Network setting.", table: "Cloud", bundle: .localizedModule) }
+    static var isolationHelp: String { String(localized: "cloud.classic.isolationHelp", defaultValue: "Each machine is its own microVM. You have root inside it. Model API keys stay at the network edge and never enter the machine.", table: "Cloud", bundle: .localizedModule) }
     static var keepUpdatedShort: String { String(localized: "cloud.classic.keepUpdatedShort", defaultValue: "Keep up to date", table: "Cloud", bundle: .localizedModule) }
     static var label: String { String(localized: "cloud.classic.label", defaultValue: "Label", table: "Cloud", bundle: .localizedModule) }
     static var networkLive: String { String(localized: "cloud.classic.networkLive", defaultValue: "Changes apply without restarting the machine.", table: "Cloud", bundle: .localizedModule) }

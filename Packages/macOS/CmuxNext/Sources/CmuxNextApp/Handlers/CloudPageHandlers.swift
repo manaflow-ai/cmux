@@ -64,7 +64,11 @@ extension ClassicCloudController {
         }
         host.manageTeam = { registry.perform("accounts.show") }
         host.createTeam = { registry.perform("accounts.createTeam", invocation: ActionInvocation(arguments: ["name": .string($0)])) }
-        host.perform = { registry.perform($0, invocation: ActionInvocation(target: $1).onMachine($2)) }
+        host.perform = { action, target, machine in
+            // The pane asked before a close; every other action asks for itself.
+            let run = ActionInvocation(target: target).onMachine(machine)
+            registry.perform(action, invocation: action == "closeWorkspace" || action == "closeTab" ? run.confirmed() : run)
+        }
         host.shortcut = { registry.effectiveShortcut(for: $0)?.displayString }
         host.currentWorkspace = { shown()?.workspaceID }
         host.openPage = { url, place in

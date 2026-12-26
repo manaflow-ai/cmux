@@ -17558,6 +17558,923 @@
         }
       }
     },
+    "cloud.classic.closeWorkspaceTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close workspace “%@”?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إغلاق مساحة العمل “%@”؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatvoriti radni prostor „%@”?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Luk arbejdsområdet “%@”?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arbeitsbereich „%@“ schließen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Cerrar el espacio de trabajo “%@”?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermer l'espace de travail « %@ » ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiudere lo spazio di lavoro “%@”?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペース「%@」を閉じますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បិទកន្លែងធ្វើការ “%@”?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” 작업 공간을 닫으시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lukke arbeidsområdet «%@»?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zamknąć obszar roboczy „%@”?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar o espaço de trabalho “%@”?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрыть рабочее пространство «%@»?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปิดพื้นที่ทำงาน “%@” หรือไม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” çalışma alanı kapatılsın mı?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрити робочий простір «%@»?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng không gian làm việc “%@”?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭工作区“%@”？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "是否關閉工作區「%@」？"
+          }
+        }
+      }
+    },
+    "cloud.classic.closeWorkspaceOne": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its terminal is killed with it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سيتم إنهاء طرفيتها معها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Njegov terminal se gasi zajedno s njim."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dets terminal afsluttes sammen med det."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sein Terminal wird damit beendet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Su terminal finalizará con él."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Son terminal sera tué avec lui."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anche il suo terminale verrà terminato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中のターミナルも一緒に終了します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ទែមីណាល់របស់វានឹងត្រូវបញ្ចប់ជាមួយគ្នា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간과 함께 소속 터미널도 강제 종료됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalen i det avsluttes sammen med det."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jego terminal zostanie zakończony razem z nim."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O terminal dele será encerrado junto."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Его терминал будет завершён вместе с ним."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เทอร์มินัลในนั้นจะถูกยุติไปด้วย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminali de onunla birlikte sonlandırılır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Його термінал буде завершено разом із ним."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal của nó cũng sẽ bị kết thúc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它的终端会随之被终止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其終端機將隨之被強制結束。"
+          }
+        }
+      }
+    },
+    "cloud.classic.closeWorkspaceOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All its terminals are killed with it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سيتم إنهاء جميع طرفياتها معها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svi njegovi terminali se gase zajedno s njim."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle dets terminaler afsluttes sammen med det."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle seine Terminals werden damit beendet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todas sus terminales finalizarán con él."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tous ses terminaux seront tués avec lui."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anche tutti i suoi terminali verranno terminati."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中のターミナルもすべて一緒に終了します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ទែមីណាល់ទាំងអស់របស់វានឹងត្រូវបញ្ចប់ជាមួយគ្នា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간과 함께 소속 터미널도 모두 강제 종료됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle terminalene i det avsluttes sammen med det."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wszystkie jego terminale zostaną zakończone razem z nim."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todos os terminais dele serão encerrados junto."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Все его терминалы будут завершены вместе с ним."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เทอร์มินัลทั้งหมดในนั้นจะถูกยุติไปด้วย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm terminalleri de onunla birlikte sonlandırılır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Усі його термінали буде завершено разом із ним."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tất cả terminal của nó cũng sẽ bị kết thúc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它的所有终端都会随之被终止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其所有終端機都將隨之被強制結束。"
+          }
+        }
+      }
+    },
+    "cloud.classic.killTerminalTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kill terminal “%@”?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إنهاء الطرفية “%@”؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ugasiti terminal „%@”?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afslut terminalen “%@”?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal „%@“ beenden?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Finalizar la terminal “%@”?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forcer l'arrêt du terminal « %@ » ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminare il terminale “%@”?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル「%@」を強制終了しますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បញ្ចប់ទែមីណាល់ “%@”?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” 터미널을 강제 종료하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avslutte terminalen «%@»?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zakończyć terminal „%@”?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encerrar o terminal “%@”?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершить терминал «%@»?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยุติเทอร์มินัล “%@” หรือไม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” terminali sonlandırılsın mı?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершити термінал «%@»?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kết thúc terminal “%@”?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终止终端“%@”？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "是否強制結束終端機「%@」？"
+          }
+        }
+      }
+    },
+    "cloud.classic.killTerminalBody": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The process ends on the machine, everywhere it is shown."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تنتهي العملية على الجهاز في كل مكان تُعرض فيه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proces se gasi na mašini, svugdje gdje je prikazan."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processen afsluttes på maskinen, overalt hvor den vises."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Prozess wird auf der Maschine beendet, überall wo er angezeigt wird."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El proceso finaliza en la máquina, en cualquier lugar donde se muestre."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le processus se termine sur la machine, partout où il est affiché."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il processo termina sulla macchina, ovunque sia mostrato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マシン上のプロセスが終了し、表示中のすべての場所に反映されます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដំណើរការនឹងបញ្ចប់នៅលើម៉ាស៊ីន គ្រប់កន្លែងដែលវាត្រូវបានបង្ហាញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프로세스가 머신에서 종료되며 표시되는 모든 곳에서 사라집니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prosessen avsluttes på maskinen, overalt der den vises."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proces zakończy się na maszynie, wszędzie tam, gdzie jest pokazywany."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O processo termina na máquina, em todos os lugares onde aparece."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Процесс завершится на машине, везде, где он показан."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โปรเซสจะสิ้นสุดบนเครื่อง ในทุกที่ที่แสดงอยู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İşlem makinede, gösterildiği her yerde sona erer."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Процес завершиться на машині всюди, де він показаний."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiến trình kết thúc trên máy, ở mọi nơi nó được hiển thị."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该进程会在机器上结束，所有显示它的位置都会随之结束。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該程序將在機器上結束，並在所有顯示它的地方同步關閉。"
+          }
+        }
+      }
+    },
+    "cloud.classic.closeConfirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إغلاق"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatvori"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Luk"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schließen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermer"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiudi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閉じる"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បិទ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "닫기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lukk"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zamknij"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрыть"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปิด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kapat"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉"
+          }
+        }
+      }
+    },
+    "cloud.classic.killConfirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kill"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إنهاء"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ugasi"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afslut"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beenden"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finalizar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tuer"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Termina"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "強制終了"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បញ្ចប់"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "강제 종료"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avslutt"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zakończ"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encerrar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยุติ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonlandır"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kết thúc"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终止"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "強制結束"
+          }
+        }
+      }
+    },
     "cloud.classic.closeWorkspace": {
       "extractionState": "manual",
       "localizations": {
@@ -20970,127 +21887,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When you connect, at most once a day, the machine updates Claude Code, Codex, OpenCode, Pi, and agent-browser from each tool's official GitHub release. A release installs only after it has been public for 3 days, and never as a downgrade."
+            "value": "Updates Claude Code, Codex, OpenCode, Pi, and agent-browser when you connect, at most once a day, 3 days after each release."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "عند الاتصال، ومرة واحدة يوميًا على الأكثر، يحدّث الجهاز Claude Code وCodex وOpenCode وPi وagent-browser من الإصدار الرسمي لكل أداة على GitHub. لا يُثبَّت الإصدار إلا بعد مرور 3 أيام على نشره، ولا يُثبَّت أبدًا كإصدار أقدم."
+            "value": "يحدّث Claude Code وCodex وOpenCode وPi وagent-browser عند الاتصال، مرة واحدة يوميًا على الأكثر، بعد 3 أيام من كل إصدار."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kada se povežete, najviše jednom dnevno, mašina ažurira Claude Code, Codex, OpenCode, Pi i agent-browser iz zvaničnog GitHub izdanja svakog alata. Izdanje se instalira tek nakon što je javno 3 dana i nikada se ne vraća na stariju verziju."
+            "value": "Ažurira Claude Code, Codex, OpenCode, Pi i agent-browser kada se povežete, najviše jednom dnevno, 3 dana nakon svakog izdanja."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Når du opretter forbindelse, højst én gang om dagen, opdaterer maskinen Claude Code, Codex, OpenCode, Pi og agent-browser fra hvert værktøjs officielle GitHub-udgivelse. En udgivelse installeres først, når den har været offentlig i 3 dage, og aldrig som en nedgradering."
+            "value": "Opdaterer Claude Code, Codex, OpenCode, Pi og agent-browser, når du opretter forbindelse, højst én gang om dagen, 3 dage efter hver udgivelse."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beim Verbinden aktualisiert die Maschine höchstens einmal täglich Claude Code, Codex, OpenCode, Pi und agent-browser aus dem offiziellen GitHub-Release des jeweiligen Tools. Ein Release wird erst installiert, wenn es seit 3 Tagen öffentlich ist, und nie als Downgrade."
+            "value": "Aktualisiert Claude Code, Codex, OpenCode, Pi und agent-browser beim Verbinden, höchstens einmal täglich, 3 Tage nach jedem Release."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Al conectarte, como máximo una vez al día, la máquina actualiza Claude Code, Codex, OpenCode, Pi y agent-browser desde la versión oficial de cada herramienta en GitHub. Una versión solo se instala después de llevar 3 días publicada, y nunca como una versión anterior."
+            "value": "Actualiza Claude Code, Codex, OpenCode, Pi y agent-browser al conectarte, como máximo una vez al día, 3 días después de cada versión."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lors de la connexion, au plus une fois par jour, la machine met à jour Claude Code, Codex, OpenCode, Pi et agent-browser à partir de la version GitHub officielle de chaque outil. Une version n’est installée qu’après avoir été publique pendant 3 jours, et jamais pour revenir à une version antérieure."
+            "value": "Met à jour Claude Code, Codex, OpenCode, Pi et agent-browser à la connexion, au plus une fois par jour, 3 jours après chaque version."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quando ti connetti, al massimo una volta al giorno, la macchina aggiorna Claude Code, Codex, OpenCode, Pi e agent-browser dalla release GitHub ufficiale di ciascuno strumento. Una release si installa solo dopo essere stata pubblica per 3 giorni e mai come downgrade."
+            "value": "Aggiorna Claude Code, Codex, OpenCode, Pi e agent-browser quando ti connetti, al massimo una volta al giorno, 3 giorni dopo ogni release."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "接続時に 1 日 1 回まで、マシンは Claude Code、Codex、OpenCode、Pi、agent-browser を各ツールの公式 GitHub リリースから更新します。リリースは公開から 3 日経過した後にのみインストールされ、ダウングレードされることはありません。"
+            "value": "接続時に 1 日 1 回まで、公開から 3 日経過した Claude Code、Codex、OpenCode、Pi、agent-browser に更新します。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "នៅពេលអ្នកភ្ជាប់ យ៉ាងច្រើនម្តងក្នុងមួយថ្ងៃ ម៉ាស៊ីនធ្វើបច្ចុប្បន្នភាព Claude Code, Codex, OpenCode, Pi និង agent-browser ពីការចេញផ្សាយ GitHub ផ្លូវការរបស់ឧបករណ៍នីមួយៗ។ ការចេញផ្សាយដំឡើងតែបន្ទាប់ពីវាជាសាធារណៈបាន 3 ថ្ងៃ ហើយមិនបន្ទាបកំណែឡើយ។"
+            "value": "ធ្វើបច្ចុប្បន្នភាព Claude Code, Codex, OpenCode, Pi និង agent-browser នៅពេលអ្នកភ្ជាប់ យ៉ាងច្រើនម្តងក្នុងមួយថ្ងៃ 3 ថ្ងៃបន្ទាប់ពីការចេញផ្សាយនីមួយៗ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "연결할 때 하루 최대 한 번, 머신이 Claude Code, Codex, OpenCode, Pi, agent-browser를 각 도구의 공식 GitHub 릴리스에서 업데이트합니다. 릴리스는 공개된 지 3일이 지난 후에만 설치되며, 다운그레이드되지 않습니다."
+            "value": "연결할 때 하루 최대 한 번, 공개된 지 3일이 지난 Claude Code, Codex, OpenCode, Pi, agent-browser로 업데이트합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Når du kobler til, høyst én gang om dagen, oppdaterer maskinen Claude Code, Codex, OpenCode, Pi og agent-browser fra hvert verktøys offisielle GitHub-utgivelse. En utgivelse installeres først etter at den har vært offentlig i 3 dager, og aldri som en nedgradering."
+            "value": "Oppdaterer Claude Code, Codex, OpenCode, Pi og agent-browser når du kobler til, høyst én gang om dagen, 3 dager etter hver utgivelse."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Po połączeniu, najwyżej raz dziennie, maszyna aktualizuje Claude Code, Codex, OpenCode, Pi i agent-browser z oficjalnych wydań GitHub każdego narzędzia. Wydanie jest instalowane dopiero po 3 dniach od publikacji i nigdy jako starsza wersja."
+            "value": "Aktualizuje Claude Code, Codex, OpenCode, Pi i agent-browser po połączeniu, najwyżej raz dziennie, 3 dni po każdym wydaniu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quando você se conecta, no máximo uma vez por dia, a máquina atualiza Claude Code, Codex, OpenCode, Pi e agent-browser a partir da versão oficial de cada ferramenta no GitHub. Uma versão só é instalada depois de 3 dias pública e nunca como downgrade."
+            "value": "Atualiza Claude Code, Codex, OpenCode, Pi e agent-browser quando você se conecta, no máximo uma vez por dia, 3 dias após cada versão."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "При подключении, не чаще раза в день, машина обновляет Claude Code, Codex, OpenCode, Pi и agent-browser из официальных релизов GitHub. Релиз устанавливается только через 3 дня после публикации и никогда не понижает версию."
+            "value": "Обновляет Claude Code, Codex, OpenCode, Pi и agent-browser при подключении, не чаще раза в день, через 3 дня после каждого релиза."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เมื่อคุณเชื่อมต่อ เครื่องจะอัปเดต Claude Code, Codex, OpenCode, Pi และ agent-browser จากรุ่นทางการบน GitHub ของแต่ละเครื่องมือไม่เกินวันละครั้ง รุ่นใหม่จะติดตั้งหลังเผยแพร่ครบ 3 วันเท่านั้น และไม่มีการลดรุ่น"
+            "value": "อัปเดต Claude Code, Codex, OpenCode, Pi และ agent-browser เมื่อคุณเชื่อมต่อ ไม่เกินวันละครั้ง หลังเผยแพร่แต่ละรุ่น 3 วัน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bağlandığınızda, günde en fazla bir kez, makine Claude Code, Codex, OpenCode, Pi ve agent-browser'ı her aracın resmi GitHub sürümünden günceller. Bir sürüm ancak 3 gün yayında kaldıktan sonra yüklenir ve asla eski sürüme dönülmez."
+            "value": "Bağlandığınızda, günde en fazla bir kez, her sürümden 3 gün sonra Claude Code, Codex, OpenCode, Pi ve agent-browser'ı günceller."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Під час підключення, не частіше разу на день, машина оновлює Claude Code, Codex, OpenCode, Pi та agent-browser з офіційних релізів GitHub. Реліз установлюється лише через 3 дні після публікації й ніколи не знижує версію."
+            "value": "Оновлює Claude Code, Codex, OpenCode, Pi та agent-browser під час підключення, не частіше разу на день, через 3 дні після кожного релізу."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Khi bạn kết nối, tối đa mỗi ngày một lần, máy cập nhật Claude Code, Codex, OpenCode, Pi và agent-browser từ bản phát hành GitHub chính thức của từng công cụ. Một bản chỉ được cài sau khi đã công khai 3 ngày và không bao giờ hạ cấp."
+            "value": "Cập nhật Claude Code, Codex, OpenCode, Pi và agent-browser khi bạn kết nối, tối đa mỗi ngày một lần, 3 ngày sau mỗi bản phát hành."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每次连接时（每天最多一次），机器会从各工具的官方 GitHub 发布版本更新 Claude Code、Codex、OpenCode、Pi 和 agent-browser。新版本须公开发布满 3 天后才会安装，且绝不会降级。"
+            "value": "连接时更新 Claude Code、Codex、OpenCode、Pi 和 agent-browser，每天最多一次，仅安装发布满 3 天的版本。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "每次連線時（每天最多一次），機器會從各工具的官方 GitHub 發行版本更新 Claude Code、Codex、OpenCode、Pi 和 agent-browser。新版本須公開發行滿 3 天後才會安裝，且絕不會降級。"
+            "value": "連線時更新 Claude Code、Codex、OpenCode、Pi 和 agent-browser，每天最多一次，僅安裝發行滿 3 天的版本。"
           }
         }
       }
@@ -23197,127 +24114,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each machine is its own microVM. You have root inside it. Model API keys stay at the network edge and never enter the machine. Outbound access follows the Network setting."
+            "value": "Each machine is its own microVM. You have root inside it. Model API keys stay at the network edge and never enter the machine."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "كل جهاز هو جهاز microVM مستقل. لديك صلاحيات root داخله. تبقى مفاتيح API للنماذج على حافة الشبكة ولا تدخل الجهاز أبدًا. يتبع الوصول الصادر إعداد الشبكة."
+            "value": "كل جهاز هو جهاز microVM مستقل. لديك صلاحيات root داخله. تبقى مفاتيح API للنماذج على حافة الشبكة ولا تدخل الجهاز أبدًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Svaka mašina je zaseban microVM. U njoj imate root pristup. API ključevi modela ostaju na rubu mreže i nikada ne ulaze u mašinu. Odlazni pristup prati postavku Mreža."
+            "value": "Svaka mašina je zaseban microVM. U njoj imate root pristup. API ključevi modela ostaju na rubu mreže i nikada ne ulaze u mašinu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hver maskine er sin egen microVM. Du har root i den. Modellernes API-nøgler bliver ved netværkskanten og kommer aldrig ind i maskinen. Udgående adgang følger indstillingen Netværk."
+            "value": "Hver maskine er sin egen microVM. Du har root i den. Modellernes API-nøgler bliver ved netværkskanten og kommer aldrig ind i maskinen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jede Maschine ist eine eigene MicroVM, in der Sie Root-Rechte haben. Modell-API-Schlüssel bleiben am Netzwerkrand und gelangen nie in die Maschine. Der ausgehende Zugriff richtet sich nach der Netzwerkeinstellung."
+            "value": "Jede Maschine ist eine eigene MicroVM, in der Sie Root-Rechte haben. Modell-API-Schlüssel bleiben am Netzwerkrand und gelangen nie in die Maschine."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cada máquina es su propia microVM. Tienes acceso root dentro de ella. Las claves de API de los modelos permanecen en el borde de la red y nunca entran en la máquina. El acceso saliente sigue el ajuste Red."
+            "value": "Cada máquina es su propia microVM. Tienes acceso root dentro de ella. Las claves de API de los modelos permanecen en el borde de la red y nunca entran en la máquina."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chaque machine est sa propre microVM, dans laquelle vous êtes root. Les clés API des modèles restent en périphérie du réseau et n’entrent jamais dans la machine. L’accès sortant suit le réglage Réseau."
+            "value": "Chaque machine est sa propre microVM, dans laquelle vous êtes root. Les clés API des modèles restent en périphérie du réseau et n’entrent jamais dans la machine."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ogni macchina è una microVM a sé. Al suo interno hai i permessi di root. Le chiavi API dei modelli restano al margine della rete e non entrano mai nella macchina. L'accesso in uscita segue l'impostazione Rete."
+            "value": "Ogni macchina è una microVM a sé. Al suo interno hai i permessi di root. Le chiavi API dei modelli restano al margine della rete e non entrano mai nella macchina."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "各マシンは独立した microVM です。マシン内では root 権限があります。モデルの API キーはネットワークのエッジに保持され、マシンに入ることはありません。送信アクセスはネットワーク設定に従います。"
+            "value": "各マシンは独立した microVM です。マシン内では root 権限があります。モデルの API キーはネットワークのエッジに保持され、マシンに入ることはありません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ម៉ាស៊ីននីមួយៗគឺជា microVM ផ្ទាល់ខ្លួន។ អ្នកមានសិទ្ធិ root នៅក្នុងវា។ សោ API របស់ម៉ូដែលស្ថិតនៅគែមបណ្តាញ ហើយមិនដែលចូលក្នុងម៉ាស៊ីនទេ។ ការចូលប្រើចេញក្រៅអនុវត្តតាមការកំណត់បណ្តាញ។"
+            "value": "ម៉ាស៊ីននីមួយៗគឺជា microVM ផ្ទាល់ខ្លួន។ អ្នកមានសិទ្ធិ root នៅក្នុងវា។ សោ API របស់ម៉ូដែលស្ថិតនៅគែមបណ្តាញ ហើយមិនដែលចូលក្នុងម៉ាស៊ីនទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "각 머신은 독립된 microVM입니다. 머신 내부에서는 root 권한이 있습니다. 모델 API 키는 네트워크 에지에 보관되며 머신에 들어가지 않습니다. 아웃바운드 액세스는 네트워크 설정을 따릅니다."
+            "value": "각 머신은 독립된 microVM입니다. 머신 내부에서는 root 권한이 있습니다. 모델 API 키는 네트워크 에지에 보관되며 머신에 들어가지 않습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hver maskin er sin egen microVM. Du har root i den. Modellenes API-nøkler blir ved nettverkskanten og kommer aldri inn i maskinen. Utgående tilgang følger innstillingen Nettverk."
+            "value": "Hver maskin er sin egen microVM. Du har root i den. Modellenes API-nøkler blir ved nettverkskanten og kommer aldri inn i maskinen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Każda maszyna to osobna microVM. Masz w niej uprawnienia root. Klucze API modeli pozostają na brzegu sieci i nigdy nie trafiają do maszyny. Dostęp wychodzący zależy od ustawienia Sieć."
+            "value": "Każda maszyna to osobna microVM. Masz w niej uprawnienia root. Klucze API modeli pozostają na brzegu sieci i nigdy nie trafiają do maszyny."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cada máquina é sua própria microVM. Você tem root dentro dela. As chaves de API dos modelos ficam na borda da rede e nunca entram na máquina. O acesso de saída segue a configuração Rede."
+            "value": "Cada máquina é sua própria microVM. Você tem root dentro dela. As chaves de API dos modelos ficam na borda da rede e nunca entram na máquina."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Каждая машина — отдельная microVM. Внутри у вас есть права root. API-ключи моделей остаются на границе сети и никогда не попадают в машину. Исходящий доступ зависит от настройки «Сеть»."
+            "value": "Каждая машина — отдельная microVM. Внутри у вас есть права root. API-ключи моделей остаются на границе сети и никогда не попадают в машину."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แต่ละเครื่องเป็น microVM ของตัวเอง คุณมีสิทธิ์ root ภายในเครื่อง คีย์ API ของโมเดลอยู่ที่ขอบเครือข่ายและไม่เข้าไปในเครื่อง การเข้าถึงขาออกเป็นไปตามการตั้งค่าเครือข่าย"
+            "value": "แต่ละเครื่องเป็น microVM ของตัวเอง คุณมีสิทธิ์ root ภายในเครื่อง คีย์ API ของโมเดลอยู่ที่ขอบเครือข่ายและไม่เข้าไปในเครื่อง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Her makine kendi microVM'idir. İçinde root yetkiniz vardır. Model API anahtarları ağ ucunda kalır ve makineye asla girmez. Giden erişim Ağ ayarına uyar."
+            "value": "Her makine kendi microVM'idir. İçinde root yetkiniz vardır. Model API anahtarları ağ ucunda kalır ve makineye asla girmez."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Кожна машина — окрема microVM. Усередині ви маєте права root. API-ключі моделей залишаються на межі мережі й ніколи не потрапляють у машину. Вихідний доступ залежить від налаштування «Мережа»."
+            "value": "Кожна машина — окрема microVM. Усередині ви маєте права root. API-ключі моделей залишаються на межі мережі й ніколи не потрапляють у машину."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mỗi máy là một microVM riêng. Bạn có quyền root bên trong. Khóa API của mô hình ở lại biên mạng và không bao giờ vào máy. Truy cập ra ngoài tuân theo cài đặt Mạng."
+            "value": "Mỗi máy là một microVM riêng. Bạn có quyền root bên trong. Khóa API của mô hình ở lại biên mạng và không bao giờ vào máy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每台机器都是独立的 microVM，您在其中拥有 root 权限。模型 API 密钥保留在网络边缘，绝不会进入机器。出站访问遵循“网络”设置。"
+            "value": "每台机器都是独立的 microVM，您在其中拥有 root 权限。模型 API 密钥保留在网络边缘，绝不会进入机器。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "每台機器都是獨立的 microVM，您在其中擁有 root 權限。模型 API 金鑰保留在網路邊緣，絕不會進入機器。對外存取依照「網路」設定。"
+            "value": "每台機器都是獨立的 microVM，您在其中擁有 root 權限。模型 API 金鑰保留在網路邊緣，絕不會進入機器。"
           }
         }
       }

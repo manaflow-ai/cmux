@@ -65,7 +65,7 @@ final class ClassicCloudCreateRow: NSView {
     private func show() {
         let failed = create.failure != nil
         nameLabel.stringValue = create.name
-        stateLabel.stringValue = create.failure?.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        stateLabel.stringValue = create.failure.map { String($0.prefix { !$0.isNewline }) } ?? ""
         button.themedToolTip = create.failure ?? ClassicCloudStrings.creating
         button.setAccessibilityLabel("\(create.name), \(create.failure ?? ClassicCloudStrings.creating)")
         warning.isHidden = !failed

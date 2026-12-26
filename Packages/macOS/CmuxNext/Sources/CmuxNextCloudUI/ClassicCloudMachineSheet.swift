@@ -23,11 +23,11 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
     private lazy var basePopup = Self.popup(ClassicCloudStrings.base, identifier: "cmux.classicCloud.new.base", target: self, action: #selector(pickBase))
     private lazy var sizePopup = Self.popup(ClassicCloudStrings.memory, identifier: "cmux.classicCloud.new.size", target: self, action: #selector(pickSize))
     private lazy var networkPopup = Self.popup(ClassicCloudStrings.network, identifier: "cmux.classicCloud.new.network", target: self, action: #selector(pickNetwork))
-    private lazy var editButton = CmuxDialogButtonView(CmuxDialogButton(id: "editNetwork", title: ClassicCloudStrings.editAllowlist, role: .normal), hint: nil, quiet: true, target: self, action: #selector(editNetwork))
+    private lazy var editButton = CmuxDialogButtonView(CmuxDialogButton(id: "editNetwork", title: ClassicCloudStrings.editAllowlist, role: .normal), hint: nil, target: self, action: #selector(editNetwork))
     private lazy var agentsBox = ThemedCheckbox(checkboxWithTitle: ClassicCloudStrings.keepUpdatedShort, target: self, action: #selector(toggleAgents))
     private let noteLabel = ClassicCloudCard.label("", font: Typography.caption, ink: .secondary, lines: 2)
     private let meterLabel = ClassicCloudCard.label("", font: Typography.caption, ink: .secondary)
-    private lazy var upgradeButton = CmuxDialogButtonView(CmuxDialogButton(id: "upgrade", title: ClassicCloudStrings.upgrade, role: .normal), hint: nil, quiet: true, target: self, action: #selector(upgradePressed))
+    private lazy var upgradeButton = CmuxDialogButtonView(CmuxDialogButton(id: "upgrade", title: ClassicCloudStrings.upgrade, role: .normal), hint: nil, target: self, action: #selector(upgradePressed))
     private var loading: Task<Void, Never>?
 
     init(form: ClassicCloudMachineForm, actions: Actions) {

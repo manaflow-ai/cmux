@@ -224,7 +224,7 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
 }
 
 async fn list(http: &Http) -> Result<Value, Failure> {
-    let answer = send(http, Method::GET, &["api", "vm"], None, 15).await?;
+    let answer = send(http, Method::GET, &["api", "vm"], None, 25).await?;
     let vms = answer
         .get("vms")
         .and_then(Value::as_array)

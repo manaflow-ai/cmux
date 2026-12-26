@@ -66,7 +66,7 @@ final class ClassicCloudNetworkCard: ClassicCloudCard {
     override var firstField: NSView? { policy.mode == .allowlist ? domainField : nil }
 
     private static func addButton(_ target: AnyObject, _ action: Selector) -> CmuxDialogButtonView {
-        let button = CmuxDialogButtonView(CmuxDialogButton(id: "add", title: ClassicCloudStrings.add, role: .normal), hint: nil, quiet: true, target: target, action: action)
+        let button = CmuxDialogButtonView(CmuxDialogButton(id: "add", title: ClassicCloudStrings.add, role: .normal), hint: nil, target: target, action: action)
         button.setContentHuggingPriority(.required, for: .horizontal)
         return button
     }
