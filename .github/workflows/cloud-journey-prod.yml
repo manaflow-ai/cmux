@@ -88,6 +88,10 @@ on:
         description: "Claude only: after the chat's reply its machine is woken by a Cloud v2 message, 8 times after a short pause and 5 after a long one (--v2-wakes 8,5); a machine that does not stay paused is paused again, 5 times at most a wake, and each is printed. About 17 minutes more. With preclaim: the same on staging, instead of the login burst"
         type: boolean
         default: false
+      v2_pause_lab:
+        description: "With preclaim and v2_wakes, staging only: instead of the wakes, five test machines are paused side by side this often (1-10) and left alone for 90 s, and what wakes one is printed (--v2-pause-lab). 0 is off"
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -96,7 +100,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}-{8}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size, inputs.restart_watch, inputs.v2_wakes) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}-{8}-{9}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size, inputs.restart_watch, inputs.v2_wakes, inputs.v2_pause_lab) }}
   cancel-in-progress: false
 
 env:
@@ -722,11 +726,14 @@ jobs:
           CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
           CMUX_TUI: ${{ steps.published-tui.outputs.path || steps.build-cmux-tui.outputs.path }}
+          PAUSE_LAB: ${{ inputs.v2_pause_lab }}
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/cloud-preclaim"
+          asked=(--v2-wakes "8,5" --v2-wake-pauses 5)
+          [ "${PAUSE_LAB:-0}" = 0 ] || asked=(--v2-pause-lab "$PAUSE_LAB")
           bun scripts/cmux-next/cloud-journey.ts --backend staging --model stub --cmux "$CMUX_TUI" --preclaim-login "$CMUX_TUI" --spare-wait 180 \
-            --home-chat reserved --skip sync,pause,cold --v2-wakes "8,5" --v2-wake-pauses 5 --out "$out"
+            --home-chat reserved --skip sync,pause,cold "${asked[@]}" --out "$out"
           code=$?
           cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           exit "$code"
