@@ -45,11 +45,12 @@ jobs:
     # first 15 minutes (job 141446000189, 11-29), its alone cargo builds were SIGKILLed, and the job before it ran out
     # of disk (141198680755). Each leg runs a sixth of the steps, split by bound (ci_steps.py shard_of; CI_RUN_SHARD
     # below). A bisect probe of one red leg (`only` linux-N, post_merge_batch.py leg_probes) runs that leg alone.
+    # Leg 7/7 is a large machine with cmux-next-daemon-tests alone (the run step splits it off).
     name: linux (${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.only == 'linux-1' && '["1/6"]' || inputs.only == 'linux-2' && '["2/6"]' || inputs.only == 'linux-3' && '["3/6"]' || inputs.only == 'linux-4' && '["4/6"]' || inputs.only == 'linux-5' && '["5/6"]' || inputs.only == 'linux-6' && '["6/6"]' || '["1/6","2/6","3/6","4/6","5/6","6/6"]') }}
+        shard: ${{ fromJSON(inputs.only == 'linux-1' && '["1/6"]' || inputs.only == 'linux-2' && '["2/6"]' || inputs.only == 'linux-3' && '["3/6"]' || inputs.only == 'linux-4' && '["4/6"]' || inputs.only == 'linux-5' && '["5/6"]' || inputs.only == 'linux-6' && '["6/6"]' || inputs.only == 'linux-7' && '["7/7"]' || '["1/6","2/6","3/6","4/6","5/6","6/6","7/7"]') }}
     # The batch is this commit's only run of the `alone` steps (nothing re-runs it): they run on a red job too.
     env:
       CI_RUN_ALONE_ON_RED: "1"
@@ -58,7 +59,7 @@ jobs:
       # ci_steps.py --shard: this leg's part of the job's steps.
       CI_RUN_SHARD: ${{ matrix.shard }}
     if: ${{ (inputs.only == '' || inputs.only == 'linux' || startsWith(inputs.only, 'linux-')) && github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || matrix.shard == '7/7' && 'cmux-need-build-l' || 'cmux-linux' }}
     # The run step's 140 minutes (below) and checkout and uploads; was pr-pipeline.yml's 2880, which let a hung
     # step hold every later batch (46231028589: 3 h+ past its last step).
     timeout-minutes: 160
@@ -222,6 +223,19 @@ jobs:
           CI_ALONE_BUDGET_MINUTES: ${{ vars.CI_PR_PIPELINE_LINUX_BATCH_ALONE_MINUTES || '120' }}
         run: |
           [ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s) + CI_ALONE_BUDGET_MINUTES * 60 ))
+          # cmux-next-daemon-tests has leg 7/7, a large machine, to itself: beside a sixth of the steps it was cut in 12
+          # of 15 batches (2026-12-23 to 2026-12-25). CARGO_HOME is the daemon gate's, so its saved build fits here; the
+          # machine's memory holds more than the two rustc a small one gets. The other legs run their share without the
+          # step. A route that cannot be read runs the leg's whole share.
+          if [ "${CI_RUN_SHARD:-}" = 7/7 ]; then
+            export CI_RUN_SHARD="" CARGO_HOME="${GITHUB_WORKSPACE%/*/*}/.cargo-home" CMUX_DAEMON_GIB_PER_RUSTC=12 CMUX_DAEMON_MAX_RUSTC=8
+            exec ci/run run --job linux --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} --only cmux-next-daemon-tests
+          elif rest="$(ci/run route ${PATHS_FILE:+--paths-file "$PATHS_FILE"} \
+              | python3 -I -c 'import json, sys
+          print(" ".join(n for n in json.load(sys.stdin).get("linux", []) if n != "cmux-next-daemon-tests"))')" && [ -n "$rest" ]; then
+            exec ci/run run --job linux --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} --only "$rest"
+          fi
+          # end of the legs' split
           scope=()
           [ "${CI_PR_PIPELINE_LINUX_PR_SCOPE:-0}" = 1 ] && scope=(--pr-scope)
           # The routed linux steps less tooling-tests-N; a route that cannot be read runs every step (fails open).

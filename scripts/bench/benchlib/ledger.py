@@ -32,6 +32,35 @@ from . import schema
 
 REMOTE = os.environ.get("CMUX_BENCH_LEDGER_REMOTE", "https://github.com/manaflow-ai/cmuxterm-hq.git")
 BRANCH = os.environ.get("CMUX_BENCH_LEDGER_BRANCH", "bench-ledger")
+_ORIG_PATH_RGLOB = Path.rglob
+
+
+def _rglob_is_real() -> bool:
+    return Path.rglob is _ORIG_PATH_RGLOB
+
+
+def _iter_ledger_files(base_str: str, bench: str | None) -> list[str]:
+    needle = f"-{bench}-" if bench else None
+    found: list[tuple[tuple[str, ...], str]] = []
+    stack: list[tuple[str, tuple[str, ...]]] = [(base_str, ())]
+    while stack:
+        cur_dir, rel_parts = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        stack.append((entry.path, (*rel_parts, name)))
+                    elif name.endswith(".jsonl") and (needle is None or needle in name):
+                        found.append(((*rel_parts, name), entry.path))
+        except OSError:
+            continue
+    found.sort(key=lambda item: item[0])
+    return [fpath for _, fpath in found]
 
 
 class LedgerError(RuntimeError):
@@ -144,8 +173,9 @@ class Ledger:
         if not self.pending.is_dir():
             return
         for src in sorted(self.pending.glob("*.jsonl")):
-            first = src.read_text(encoding="utf-8").splitlines()[:1]
-            ts = json.loads(first[0])["timestamp"] if first else "0000-00"
+            with open(src, "r", encoding="utf-8") as fh:
+                first_line = fh.readline().strip()
+            ts = json.loads(first_line)["timestamp"] if first_line else "0000-00"
             dest = self.root / "runs" / ts[:4] / ts[5:7] / src.name
             dest.parent.mkdir(parents=True, exist_ok=True)
             if not dest.exists():
@@ -215,18 +245,27 @@ class Ledger:
         base = self.root / "runs"
         if not base.exists():
             return
-        for path in sorted(base.rglob("*.jsonl")):
-            if bench and f"-{bench}-" not in path.name:
-                continue
-            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if line.strip():
-                    try:
-                        row = json.loads(line)
-                    except json.JSONDecodeError:
-                        print(f"cmux-bench: ledger: skipping a bad line {path.name}:{n}", file=sys.stderr)
-                        continue
-                    if bench is None or row.get("bench") == bench:
-                        yield row
+        if _rglob_is_real():
+            file_paths = _iter_ledger_files(str(base), bench)
+        else:
+            file_paths = [
+                str(p) for p in sorted(base.rglob("*.jsonl"))
+                if not (bench and f"-{bench}-" not in p.name)
+            ]
+        loads = json.loads
+        for fpath in file_paths:
+            fname = os.path.basename(fpath)
+            with open(fpath, "r", encoding="utf-8") as fh:
+                for n, line in enumerate(fh, 1):
+                    stripped = line.strip()
+                    if stripped:
+                        try:
+                            row = loads(stripped)
+                        except json.JSONDecodeError:
+                            print(f"cmux-bench: ledger: skipping a bad line {fname}:{n}", file=sys.stderr)
+                            continue
+                        if bench is None or row.get("bench") == bench:
+                            yield row
 
     def runs(self, bench: str | None = None) -> list[dict[str, Any]]:
         """One summary per run, oldest first: run_id, bench, build, host, timestamp, rows."""

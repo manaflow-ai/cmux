@@ -81,13 +81,25 @@ test("contents are binary safe, with ranges, append and a download name", async 
   expect(new Uint8Array(await tail.arrayBuffer())).toEqual(new Uint8Array([bytes[69999]!, 1, 2, 3]));
 });
 
+/**
+ * Bytes this process holds: the client and the control plane at once. Collected first, because what was dropped but not
+ * collected yet depends on the test files that ran before this one, in the same process.
+ */
+const held = () => {
+  Bun.gc(true);
+  return process.memoryUsage().rss; // `arrayBuffers` does not count a body's buffer
+};
+
 test("a large file streams up and down intact, in bounded memory", async () => {
   const size = 96 << 20;
   const chunk = new Uint8Array(1 << 20);
   const up = new Bun.CryptoHasher("sha256");
   let sent = 0;
+  const before = held();
+  let peakUp = 0;
   const body = new ReadableStream<Uint8Array>({
     pull(c) {
+      if (sent % (8 << 20) === 0) peakUp = Math.max(peakUp, held() - before);
       if (sent >= size) return c.close();
       const b = chunk.map((_, i) => (i + sent / chunk.length) & 0xff);
       up.update(b);
@@ -95,35 +107,37 @@ test("a large file streams up and down intact, in bounded memory", async () => {
       c.enqueue(b);
     },
   });
-  const rss0 = process.memoryUsage().rss;
   const w = (await put("big/blob.bin", body, "&mkdirs=1").then((r) => r.json())) as { size: number };
   expect(w.size).toBe(size);
   const down = new Bun.CryptoHasher("sha256");
   let got = 0;
-  let peak = 0;
+  let looked = 0;
+  let peakDown = 0;
   const r = await fetch(files("content", "big/blob.bin"));
   for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) {
     down.update(c);
     got += c.length;
-    peak = Math.max(peak, process.memoryUsage().rss - rss0);
+    if (got - looked < 8 << 20) continue;
+    looked = got;
+    peakDown = Math.max(peakDown, held() - before);
   }
   expect(got).toBe(size);
   expect(down.digest("hex")).toBe(up.digest("hex"));
-  // This process is the client and the control plane at once; a buffered copy would be 96 MiB or more.
-  expect(peak).toBeLessThan(64 << 20);
+  // A buffered copy would be 96 MiB.
+  expect(peakUp).toBeLessThan(32 << 20);
+  expect(peakDown).toBeLessThan(32 << 20);
   // No temp file is left next to it.
   expect(readdirSync(join(home, "big"))).toEqual(["blob.bin"]);
 }, 60_000);
 
 test("a slow download holds the machine back instead of buffering the file", async () => {
+  const before = held();
   const r = await fetch(files("content", "big/blob.bin"));
   const reader = r.body!.getReader();
   await reader.read();
-  await Bun.sleep(400);
+  await Bun.sleep(700);
   // Nothing is pulled, so the control plane's stream holds a window or two, not 96 MiB.
-  const rss = process.memoryUsage().rss;
-  await Bun.sleep(300);
-  expect(process.memoryUsage().rss - rss).toBeLessThan(8 << 20);
+  expect(held() - before).toBeLessThan(32 << 20);
   await reader.cancel();
 });
 

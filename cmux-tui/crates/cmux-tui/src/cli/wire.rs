@@ -860,7 +860,7 @@ pub(super) fn refused_at_connect(
     }
     serde_json::from_slice::<Value>(&line)
         .ok()
-        .is_some_and(|value| value.get("type").and_then(Value::as_str) == Some("refused"))
+        .is_some_and(|value| super::resolve::is_refusal(&value))
 }
 
 pub(super) fn read_envelope(
