@@ -152,7 +152,10 @@ class BodyChecksTests(unittest.TestCase):
                   # every sparse list that runs it (cmux#80529).
                   "scripts/ci/app_ffi_pin.py", "scripts/ci/cargo_affected.py", "scripts/ci/cmux_next_route.py",
                   "scripts/ci/gh_expressions.py", "scripts/ci/run_python_test_lane.py",
-                  "scripts/ci/select_package_tests.py", "scripts/ci/test_execution_registry.py"}
+                  "scripts/ci/select_package_tests.py", "scripts/ci/test_execution_registry.py",
+                  # ci_steps.py and cmux_next_route.py import these two; the job lays the shared scripts with the third.
+                  "scripts/ci/ci_process_tree.py", "scripts/ci/cmux_next_rust_inputs.py",
+                  ".github/actions/ci-infra-lay"}
         # The two read maps are built where read (cmux#76175), never committed or checked out.
         self.assertEqual(set(checkout["sparse-checkout"].split()), wanted)
 
