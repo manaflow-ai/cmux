@@ -1,8 +1,8 @@
 import Foundation
 import os
 
-/// The app's ``AgentApprovalAnswering``: each read or answer is one short person-proven
-/// connection to this app's acpmux (``AcpmuxPersonLine``). An answer re-reads the prompt and
+/// The app's ``AgentApprovalAnswering``, over a person-proven connection to this app's acpmux that
+/// reads and answers share (``AcpmuxPersonSession``). An answer re-reads the prompt and
 /// counts only while the same request (``AcpmuxPermissionPrompt/digest(_:)``) is pending and
 /// offers the option the decision maps to (``AcpmuxPermissionPrompt/option(allow:offered:)``,
 /// the feed bridge's own mapping). Then `_acpmux/permission_respond`, as the chat's own Allow
@@ -11,12 +11,17 @@ import os
 public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswering {
     private let environment: AcpmuxEnvironment
     private let chiefHomeID: String?
-    private let personSession = AcpmuxPersonSession()
+    private let personSession: AcpmuxPersonSession
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "notifications.approval")
 
-    public init(environment: AcpmuxEnvironment, chiefHomeID: String? = nil) {
+    public convenience init(environment: AcpmuxEnvironment, chiefHomeID: String? = nil) {
+        self.init(environment: environment, chiefHomeID: chiefHomeID, personSession: AcpmuxPersonSession())
+    }
+
+    init(environment: AcpmuxEnvironment, chiefHomeID: String?, personSession: AcpmuxPersonSession) {
         self.environment = environment
         self.chiefHomeID = chiefHomeID
+        self.personSession = personSession
     }
 
     /// Home may be opened before any agent pane enrolled this daemon. Reuse
@@ -96,6 +101,11 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
             logger.info("question answer: the question ended or changed since it was read; nothing answered")
             return false
         }
+        // The read above may have moved to a new connection: the answer goes out on that one.
+        guard line.isPerson else {
+            logger.error("question answer: the connection was renewed without the person's proof; nothing answered")
+            return false
+        }
         guard spend() else { return false }
         params["sessionId"] = input.sessionId
         params["permissionId"] = input.permissionId
@@ -143,6 +153,11 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
                   : AcpmuxPermissionPrompt.option(allow: allow, offered: offered(request))
         else {
             logger.info("approval banner: the prompt ended or changed since its banner posted; nothing answered")
+            return false
+        }
+        // The read above may have moved to a new connection: the answer goes out on that one.
+        if allow, !line.isPerson {
+            logger.error("approval banner: the connection was renewed without the person's proof; nothing allowed")
             return false
         }
         guard spend() else { return false }

@@ -282,6 +282,16 @@ describe("backend deployment lock wiring", () => {
   })
 })
 
+describe("cmux-vm push trigger", () => {
+  const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/cmux-vm.yml", import.meta.url), "utf8")) as any
+  it("a push that changes only the Cloud journey's scripts deploys nothing (run 51865075355 did, over a newer image roll)", () => {
+    const admitted = (file: string) => workflow.on.push.paths.some((p: string) => globRegex(p).test(file))
+    for (const file of ["cloud-journey.ts", "cloud-journey-ci.sh", "cloud-journey-proof-record.sh", "cloud-journey-asleep.ts"])
+      expect({ file, deploys: admitted(`scripts/cmux-next/${file}`) }).toEqual({ file, deploys: false })
+    expect(admitted("workers/cmux-vm/src/index.ts")).toBe(true)
+  })
+})
+
 describe("guard", () => {
   // main: old - mid - tip. `other` left main at old and is on no deploying branch.
   const [old, mid, tip, other] = ["a", "b", "c", "d"].map((c) => c.repeat(40)) as [string, string, string, string]
@@ -365,15 +375,17 @@ describe("guard", () => {
         for (const relation of ["ahead", "behind", "identical", "diverged", undefined] as const)
           expect(guardDecision({ candidate: tip, branch: "b", onBranch, serving, relation }).deploy).toBe(onBranch === true && !!serving && (relation === "ahead" || relation === "identical"))
   })
-  it("runs in cmux-vm's production deploy as the last step before the upload, and a stop fails the job", () => {
+  it("runs in cmux-vm's staging and production deploys as the last step before the upload, and a stop fails the job", () => {
     const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/cmux-vm.yml", import.meta.url), "utf8")) as any
-    const steps = workflow.jobs["deploy-production"].steps
-    const upload = steps.findIndex((s: any) => s.id === "deploy")
-    expect(steps[upload - 1].run).toContain("worker-release.ts guard --worker cmux-vm-production")
-    expect(steps[upload - 1]["continue-on-error"]).toBeUndefined()
-    expect(steps[upload - 1].if).toBe(steps[upload].if)
-    // No always() or failure(): the upload does not run after a stop.
-    expect(steps[upload].if).toBe("steps.gate.outputs.enabled == 'true'")
+    for (const environment of ["staging", "production"]) {
+      const steps = workflow.jobs[`deploy-${environment}`].steps
+      const upload = steps.findIndex((s: any) => s.id === "deploy")
+      expect(steps[upload - 1].run).toContain(`worker-release.ts guard --worker cmux-vm-${environment}`)
+      expect(steps[upload - 1]["continue-on-error"]).toBeUndefined()
+      expect(steps[upload - 1].if).toBe(steps[upload].if)
+      // No always() or failure(): the upload does not run after a stop.
+      expect(steps[upload].if).toBe("steps.gate.outputs.enabled == 'true'")
+    }
   })
 })
 

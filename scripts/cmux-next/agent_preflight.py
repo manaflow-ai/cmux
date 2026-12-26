@@ -20,6 +20,7 @@ import argparse
 import atexit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import difflib
+import hashlib
 import http.client
 import io
 import json
@@ -949,6 +950,72 @@ def check_acpmux_protocol(repo: Path, scripts_root: Path, changed: list[str]) ->
     }
 
 
+SANDBOX_PROFILE = "cmux-tui/crates/acpmux/sandbox/remote-chain.sb"
+SANDBOX_PROFILE_ID = "cmux-tui/crates/acpmux/src/hub/remote_sandbox.rs"
+SANDBOX_PROFILE_PIN = "cmux-tui/crates/acpmux/src/hub/remote_sandbox_endpoint_tests.rs"
+SANDBOX_PIN_RE = re.compile(r'fn macos_profile_identity_stays_at_base\(\)[^}]*?"([0-9a-f]{64})"', re.S)
+
+
+def _rust_str(source: str, name: str) -> str:
+    """The text of `const NAME: &str = "...";` with its escapes and line continuations resolved."""
+    m = re.search(rf'const {name}: &str\s*=\s*"((?:[^"\\]|\\.)*)";', source, re.S)
+    if m is None:
+        raise ValueError(f"no string constant {name}")
+    named = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+
+    def unescape(e: re.Match[str]) -> str:
+        if e.group(1).startswith("\n"):
+            return ""
+        if e.group(1) not in named:
+            raise ValueError(f"{name} has an escape this check does not read: {e.group(0)}")
+        return named[e.group(1)]
+
+    return re.sub(r"\\(\n\s*|.)", unescape, m.group(1), flags=re.S)
+
+
+def check_sandbox_profile_id(repo: Path, changed: list[str]) -> dict[str, Any]:
+    """The macOS value of remote_sandbox.rs `platform_profile_id`, computed from the text.
+
+    The Rust test macos_profile_identity_stays_at_base compares the same value, but its crate
+    compiles for minutes and runs after the merge.
+    """
+    start = _now_ms()
+    name = "sandbox-profile-id"
+    inputs = (SANDBOX_PROFILE, SANDBOX_PROFILE_ID, SANDBOX_PROFILE_PIN)
+    relevant = [p for p in changed if p in inputs]
+    if not relevant:
+        return {"name": name, "status": "skip", "duration_ms": _now_ms() - start, "diagnostics": []}
+    line, hint = 1, "Keep this check in step with platform_profile_id and its test."
+    path = relevant[0]
+    try:
+        profile, source, tests = ((repo / p).read_text(encoding="utf-8") for p in inputs)
+        text = profile.replace(_rust_str(source, "LINUX_PROFILE_NOTE"), "")
+        value = hashlib.sha256(f"{text}\n{_rust_str(source, 'ENV_POLICY')}".encode()).hexdigest()
+        pin = SANDBOX_PIN_RE.search(tests)
+        if pin is None:
+            raise ValueError("no value in macos_profile_identity_stays_at_base")
+    except (OSError, ValueError) as exc:
+        message = f"the sandbox profile's value cannot be read: {exc}"
+    else:
+        if pin.group(1) == value:
+            return {"name": name, "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
+        path, line = SANDBOX_PROFILE_PIN, tests.count("\n", 0, pin.start(1)) + 1
+        message = (
+            "the sandbox profile changed: if that's intended, set this value and give the reason "
+            f"in the PR: {value}"
+        )
+        hint = f"In macos_profile_identity_stays_at_base, {pin.group(1)} becomes {value}."
+    return {
+        "name": name,
+        "status": "fail",
+        "duration_ms": _now_ms() - start,
+        "diagnostics": [{
+            "check": name, "severity": "error", "file": path, "line": line,
+            "message": message, "fix_hint": hint, "autofixable": False,
+        }],
+    }
+
+
 def check_xcstrings(repo: Path, scripts_root: Path, changed: list[str]) -> dict[str, Any]:
     start = _now_ms()
     files = [p for p in changed if p.endswith(".xcstrings") and (repo / p).is_file()]
@@ -1365,6 +1432,7 @@ def run_preflight(
         ("arch-ratchet", lambda: check_arch_ratchet(repo, trusted, base, head, changed)),
         ("dev-nightly-sites", lambda: check_dev_nightly_sites(repo, trusted, base, changed)),
         ("acpmux-protocol", lambda: check_acpmux_protocol(repo, trusted, changed)),
+        ("sandbox-profile-id", lambda: check_sandbox_profile_id(repo, changed)),
         ("xcstrings", lambda: check_xcstrings(repo, trusted, changed)),
         ("pbxproj", lambda: check_pbxproj(repo, trusted, changed)),
         ("test-registry", lambda: check_test_registry(repo, trusted, changed, base)),

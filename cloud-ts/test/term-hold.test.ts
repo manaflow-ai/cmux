@@ -26,7 +26,7 @@ const settled = async () => {
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 const ANN: Principal = { kind: "user", userId: "u_ann", teamId: "t_1", role: "member" };
 
-function world(o: { idlePauseMs?: number } = {}) {
+function world(o: { idlePauseMs?: number; termMeetMs?: number } = {}) {
   let now = START;
   const tasks = new Set<{ ms: number; at: number; fn: () => unknown; when?: () => boolean }>();
   let held = 0;
@@ -45,16 +45,17 @@ function world(o: { idlePauseMs?: number } = {}) {
     },
   };
   const paused: string[] = [];
+  const woken: string[] = [];
   let made = 0;
   const driver = {
     name: "fake",
     capabilities: { pause: true },
     create: async () => ({ providerId: `vm-${++made}` }),
     pause: async (id: string) => void paused.push(id),
-    resume: async () => {},
+    resume: async (id: string) => void woken.push(id),
     destroy: async () => {},
   } as unknown as MachineDriver;
-  const control = new Control({ store: new Store(new BunSql(":memory:"), { syncAppend: true }), driver, controlUrl: () => "ws://plane", pool: {}, warmAgents: "", idlePauseMs: o.idlePauseMs ?? 0, runtime });
+  const control = new Control({ store: new Store(new BunSql(":memory:"), { syncAppend: true }), driver, controlUrl: () => "ws://plane", pool: {}, warmAgents: "", idlePauseMs: o.idlePauseMs ?? 0, termMeetMs: o.termMeetMs, runtime });
 
   const forward = async (ms: number) => {
     for (const end = now + ms; ; ) {
@@ -75,19 +76,30 @@ function world(o: { idlePauseMs?: number } = {}) {
   const machine = async (teamId = "t_1") => {
     const m = await control.createMachine({ size: "sm", teamId });
     const got: ToMachine[] = [];
-    const link = control.onMachineOpen(m.id, (x) => {
-      got.push(x);
-      if (x.op === "ping") queueMicrotask(() => say({ op: "pong", at: x.at }));
-    });
+    let link: ReturnType<Control["onMachineOpen"]>;
     const say = (x: FromMachine) => control.onMachineMessage(m.id, link, x);
-    say({ op: "hello", machineId: m.id, version: 1, warm: {} });
+    /** Its agent dials in, as it does after a start and after a wake. */
+    const dial = () => {
+      link = control.onMachineOpen(m.id, (x) => {
+        got.push(x);
+        if (x.op === "ping") queueMicrotask(() => say({ op: "pong", at: x.at }));
+      });
+      say({ op: "hello", machineId: m.id, version: 1, warm: {} });
+    };
+    dial();
+    /** Paused: its connection goes with it, and what it was sent so far is not looked at any more. */
+    const sleep = async () => {
+      await control.pauseMachine(m.id);
+      control.onMachineClose(m.id, link);
+      got.length = 0;
+    };
     let at = 0;
     const print = (termId: string, s: string) => {
       say({ op: "term.data", termId, data: b64(s), seq: ["s1", at] });
       at += Buffer.byteLength(s);
     };
     const ops = (op: ToMachine["op"], termId?: string) => got.filter((x) => x.op === op && (termId === undefined || (x as { termId?: string }).termId === termId)).length;
-    return { id: m.id, got, say, print, ops };
+    return { id: m.id, got, say, print, ops, dial, sleep };
   };
   /** One connection of a person. */
   const connect = (principal: Principal | null = ANN) => {
@@ -96,6 +108,13 @@ function world(o: { idlePauseMs?: number } = {}) {
     const send = (m: ToControl) => handleLive(control, sub, m);
     return {
       got,
+      send,
+      /** Back after a lost connection with nothing typed, as apps/cmux-bridge/src/term.ts asks then. */
+      back: async (machineId: string, termId = "t1") => {
+        send({ op: "term.open", machineId, termId, cols: 80, rows: 24, wake: false });
+        for (const rows of [23, 24]) send({ op: "term.resize", termId, cols: 80, rows, wake: false });
+        await settled();
+      },
       open: async (machineId: string, termId = "t1") => {
         send({ op: "term.open", machineId, termId, cols: 80, rows: 24 });
         await settled();
@@ -109,12 +128,12 @@ function world(o: { idlePauseMs?: number } = {}) {
       exits: () => got.filter((m) => m.op === "term.exit").length,
     };
   };
-  return { control, forward, machine, connect, paused, held: () => held };
+  return { control, forward, machine, connect, paused, woken, held: () => held };
 }
 const typed = (m: { got: ToMachine[] }) => m.got.map((x) => (x.op === "term.input" ? Buffer.from(x.data, "base64").toString() : "")).join("");
 
 /** A terminal in use. */
-async function open(o: { idlePauseMs?: number } = {}) {
+async function open(o: { idlePauseMs?: number; termMeetMs?: number } = {}) {
   const w = (plane = world(o));
   const m = await w.machine();
   const a = w.connect();
@@ -323,4 +342,92 @@ test("the same id on another machine is another terminal: the one that waited en
   expect(m.ops("term.close", "t1")).toBe(1);
   expect(other.ops("term.open", "t1")).toBe(1);
   expect(b.text()).toBe("");
+});
+
+test("back on a new connection with nothing typed, the machine sleeps on; the first key wakes it, in the same shell, once", async () => {
+  const { w, m, a } = await open();
+  await m.sleep();
+  a.gone();
+  await w.forward(5_000);
+  const b = w.connect();
+  await b.back(m.id);
+  // Its own redraw after a new size is not a person's key either.
+  b.send({ op: "term.input", termId: "t1", data: b64("\x0c"), wake: false });
+  await w.forward(3_600_000);
+  expect([w.control.getMachine(m.id)!.state, w.woken, m.got]).toEqual(["paused", [], []]);
+  expect(w.held()).toBe(0);
+  b.type("ls\n");
+  await settled();
+  expect(w.woken).toHaveLength(1);
+  m.dial();
+  await settled();
+  // The terminal first, then its size. The keys wait for its first word: the shell may be one that is just ending.
+  const asked = () => m.got.map((x) => x.op).filter((op) => op.startsWith("term."));
+  expect(asked()).toEqual(["term.open", "term.resize", "term.input"]);
+  expect(typed(m)).toBe("\x0c");
+  m.print("t1", "$ ");
+  await settled();
+  expect(asked()).toEqual(["term.open", "term.resize", "term.input", "term.input"]);
+  expect(typed(m)).toBe("\x0cls\n");
+  expect(b.text()).toBe("$ ");
+  expect(b.errors()).toEqual([]);
+});
+
+test("back later than 30 s, its shell is gone: a new one is asked for when the machine wakes, for the key that woke it", async () => {
+  const { w, m, a } = await open();
+  await m.sleep();
+  a.gone();
+  await w.forward(60_000);
+  const b = w.connect();
+  await b.back(m.id);
+  expect(w.woken).toEqual([]);
+  b.type("ls\n");
+  await settled();
+  m.dial();
+  m.print("t1", "$ ");
+  await settled();
+  expect([m.ops("term.open"), typed(m)]).toEqual([1, "ls\n"]);
+});
+
+test("under a program that says nothing the first keys wait a moment, not for ever", async () => {
+  const { w, m, a } = await open({ termMeetMs: 5 });
+  await m.sleep();
+  a.gone();
+  const b = w.connect();
+  await b.back(m.id);
+  b.type("q");
+  await settled();
+  m.dial();
+  await settled();
+  expect(typed(m)).toBe("");
+  while (!typed(m)) await Bun.sleep(1);
+  expect(typed(m)).toBe("q");
+});
+
+test("back with nothing typed on a machine that is awake: it is asked at once, and that is no use of it", async () => {
+  const { w, m, a } = await open({ idlePauseMs: 60_000 });
+  await w.forward(29_000);
+  a.gone();
+  const opens = m.ops("term.open");
+  const b = w.connect();
+  await b.back(m.id);
+  expect(m.ops("term.open")).toBe(opens + 1);
+  m.print("t1", "more");
+  expect(b.text()).toBe("more");
+  await w.forward(62_000);
+  expect(w.paused).toHaveLength(1);
+});
+
+test("a machine whose connection is away for a moment is asked when it is there again; keys that wait still wake one", async () => {
+  const { w, m, a } = await open();
+  await m.sleep();
+  a.type("vi\n");
+  await settled();
+  expect(w.woken).toHaveLength(1);
+  a.gone();
+  const b = w.connect();
+  await b.back(m.id);
+  m.dial();
+  await settled();
+  expect(typed(m)).toBe("vi\n");
 });
