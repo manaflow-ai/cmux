@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import CmuxNextDesignTokens
+import CmuxNextDesign
 import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing

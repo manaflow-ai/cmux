@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 public import UserNotifications
 
 /// The banner that tells the person a phone asks to pair while cmux is not in front: one
@@ -9,7 +10,7 @@ public struct IPhonePairNotices {
     public nonisolated static let id = "cmux.iphone.pair"
     /// The banner's category, with Review.
     public nonisolated static let category = "cmux.iphone.pair"
-    public nonisolated static let reviewAction = "cmux.iphone.pair.review"
+    public nonisolated static let reviewAction = NotificationBannerIdentifiers.iphonePairReviewAction
     /// Settings > Mobile, where the waiting requests are.
     public nonisolated static let settingsRoute = "#/settings/mobile"
 

@@ -1,7 +1,7 @@
 import AppKit
-package import CmuxNextAgentPane
 package import CmuxNextDaemon
 package import CmuxNextSettings
+package import CmuxNextWakeups
 import Foundation
 
 /// One connected daemon's identity and store for attention banner lookup.
@@ -26,7 +26,7 @@ package protocol AttentionBannerHost: AnyObject {
     var desktop: DesktopNotifier { get }
     var desktopPostingEnabled: Bool { get }
     /// The marked-tab list every agent page and the palette share; nil before the app's services start.
-    var attentionTabs: AgentPaneAttentionTabs? { get }
+    var attentionTabs: (any AttentionTabsProviding)? { get }
     /// Every connected machine (empty before the app's services start).
     var attentionDaemons: [AttentionDaemonRef] { get }
     /// Tab `tab` of machine `machine` is the focused content of the key window while cmux is active.
@@ -52,7 +52,7 @@ package final class AttentionBanners {
     /// The notification service that owns this (and so outlives it).
     private weak var host: (any AttentionBannerHost)?
     /// The marked tabs at the last change; nil before the first list.
-    package private(set) var seen: [AgentPaneAttentionTabs.Item]?
+    package private(set) var seen: [AttentionTabItem]?
     /// The Needs you banners this launch posted and has not withdrawn: only these may Show.
     package var posted: Set<String> = []
     /// The launch reconciliation of banners an earlier launch left behind.
@@ -67,7 +67,7 @@ package final class AttentionBanners {
 
     /// The marked tabs changed (``AttentionTabsWatch``): banners for new requests, per policy, and
     /// none left for a mark that cleared.
-    package func marksChanged(_ items: [AgentPaneAttentionTabs.Item], eligibleRequests: Set<String>? = nil) {
+    package func marksChanged(_ items: [AttentionTabItem], eligibleRequests: Set<String>? = nil) {
         guard let host else { return }
         let firstList = seen == nil
         let changes = AttentionBannerLifecycle.attentionChanges(previous: seen, current: items)
@@ -93,7 +93,7 @@ package final class AttentionBanners {
     }
 
     /// The policy's decision for `item`'s banner, its sound through the shared cooldown; nil once the host is gone.
-    package func decision(_ item: AgentPaneAttentionTabs.Item) -> NotificationPolicy.Decision? {
+    package func decision(_ item: AttentionTabItem) -> NotificationPolicy.Decision? {
         guard let host else { return nil }
         var decision = NotificationPolicy(prefs: host.preferences).decide(arrival(item))
         host.soundGate.admit(&decision, cooldownSeconds: host.preferences.sounds.cooldownSeconds)
@@ -101,15 +101,15 @@ package final class AttentionBanners {
     }
 
     /// A request key resolves only while that same owner-issued request is still live.
-    private func live(_ item: AgentPaneAttentionTabs.Item) -> (AttentionDaemonRef, TabModel)? {
+    private func live(_ item: AttentionTabItem) -> (AttentionDaemonRef, TabModel)? {
         guard let host,
-              let located = AttentionTabsWatch.locate(item.tabId, in: host.attentionDaemons, machineID: { $0.machineID }),
+              let located = TabAttention.locate(item.tabId, in: host.attentionDaemons, machineID: { $0.machineID }),
               let tab = located.daemon.store.tab(idOrResource: located.tab),
               tab.attention?.requestID == located.requestID else { return nil }
         return (located.daemon, tab)
     }
 
-    private func post(_ item: AgentPaneAttentionTabs.Item) {
+    private func post(_ item: AttentionTabItem) {
         guard let host, let (daemon, tab) = live(item) else { return }
         // An incognito window's tab names nothing of itself in Notification Center (DesktopNotifier+Incognito).
         let incognito = daemon.store.pane(holding: tab).flatMap { daemon.store.workspace(containing: $0.handle) }
@@ -137,7 +137,7 @@ package final class AttentionBanners {
 
     /// What the policy reads for `item`'s banner: whether its pane is viewed and its workspace
     /// muted, both for the tab on the machine its row key names.
-    package func arrival(_ item: AgentPaneAttentionTabs.Item) -> NotificationPolicy.Arrival {
+    package func arrival(_ item: AttentionTabItem) -> NotificationPolicy.Arrival {
         var arrival = NotificationPolicy.Arrival(source: .agent)
         arrival.appActive = NSApp.isActive
         // The row key names the tab's machine (tabs on two machines can share an id).

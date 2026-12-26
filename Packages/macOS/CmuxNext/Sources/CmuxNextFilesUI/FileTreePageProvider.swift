@@ -1,6 +1,5 @@
 public import AppKit
 public import CmuxNextFiles
-public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 
@@ -111,13 +110,13 @@ public final class FileTreePageProvider: PageProvider {
 
     /// Native Finder drop target: dropping a folder switches this local tab to it; on an empty tab,
     /// dropping a file opens its parent folder and opens that file.
-    public func folderDrop(page: PageWebView) -> PageFileDrop {
+    public func folderDrop(reload: @escaping @MainActor () -> Void) -> PageFileDrop {
         PageFileDrop(
             accepts: { [weak self] url in
                 guard let self, !self.onMachine, url.isFileURL else { return false }
                 return self.folder == nil || url.hasDirectoryPath
             },
-            open: { [weak self, weak page] url in
+            open: { [weak self] url in
                 guard let self else { return }
                 let isDir = url.hasDirectoryPath
                 let targetFolder = isDir ? url : url.deletingLastPathComponent()
@@ -127,7 +126,7 @@ public final class FileTreePageProvider: PageProvider {
                     guard await self.switchFolder(to: targetFolder, initialFile: revealName) else {
                         return NSSound.beep()
                     }
-                    page?.reload()
+                    reload()
                 }
             }
         )
