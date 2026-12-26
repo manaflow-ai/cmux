@@ -206,6 +206,14 @@ def already_shallow_and_partial() -> bool:
     return is_shallow() and is_partial()
 
 
+def wants_sidecar() -> bool:
+    """Whether another branch's tip comes into a private bare repository instead of this checkout: in every CI
+    checkout but a shallow blob-less one, where a depth-1 fetch is small and changes nothing. A plain fetch into a
+    checkout with full history walks the other branch's whole history and ran past its 120 s bound twice in the land
+    gates (2026-12-26), which read as a red the base lacks."""
+    return ON_CI and not already_shallow_and_partial()
+
+
 @functools.cache
 def ls_remote_tips() -> dict[str, str]:
     """origin's current tip SHAs for BRANCHES in one lightweight ls-remote call."""
@@ -262,7 +270,7 @@ def _sidecar_repo() -> Path | None:
 @functools.cache
 def _sidecar_fetch_tips() -> dict[str, tuple[Path, str]]:
     """Batch-fetch missing BRANCHES tips into the blobless sidecar repo in one network call."""
-    if not (ON_CI and is_shallow() and not is_partial()):
+    if not wants_sidecar():
         return {}
     missing = [name for name in BRANCHES if _local_tip(name) is None]
     if not missing:
@@ -282,8 +290,8 @@ def _sidecar_fetch_tips() -> dict[str, tuple[Path, str]]:
 
 def fetch_tip_location(name: str) -> tuple[Path, str] | None:
     """(repo_path, private_ref) for origin's current tip of branch name, preferring local objects or a
-    blobless sidecar repo on shallow non-partial CI checkouts."""
-    if ON_CI and is_shallow() and not is_partial():
+    blobless sidecar repo (wants_sidecar)."""
+    if wants_sidecar():
         if _local_tip(name) is not None:
             private = fetch_tip(name)
             return (REPO, private) if private is not None else None
@@ -351,7 +359,7 @@ def fetch(ref: str) -> str | None:
 
 @functools.cache
 def fetch_tree(ref: str) -> sources.Tree | None:
-    """Read-only sources.Tree for origin's fresh tip of ref (using the blobless sidecar on shallow full CI checkouts)."""
+    """Read-only sources.Tree for origin's fresh tip of ref (from the blobless sidecar where wants_sidecar())."""
     name = next((name for name, known in BRANCHES.items() if known == ref), None)
     if name is None:
         return None
@@ -1000,6 +1008,39 @@ class FetchLeavesTheCheckoutAlone(unittest.TestCase):
         self.assertIsNotNone(loc)
         self.assertNotEqual(loc[0], REPO)
         self.assertEqual(_tree_diff_count(*loc), 2)
+
+    def test_a_checkout_with_full_history_never_fetches_the_other_branch_into_itself(self) -> None:
+        global REPO
+        work = self.tmp / "work"
+        ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "-C", str(work), "checkout", "-q", "-b", FEAT], check=True)
+        (work / sources.WORKFLOWS_DIR / "ci.yml").write_text("name: feat ci\n")
+        subprocess.run(["git", "-C", str(work), *ident, "commit", "-q", "-am", "feat"], check=True)
+        subprocess.run(["git", "-C", str(work), "push", "-q", str(self.origin), FEAT], check=True)
+        real_git = git
+        for name, extra in (("full", ()), ("blobless", ("--filter=blob:none",))):
+            with self.subTest(checkout=name):
+                for cached in (ls_remote_tips, _sidecar_repo, _sidecar_fetch_tips, fetch_tip, fetch, fetch_tree,
+                               is_shallow, is_partial):
+                    cached.cache_clear()
+                REPO = git_fixture_env.clone_repo(self.origin.as_uri(), self.tmp / name, "--single-branch", "-b",
+                                                  "main", *extra)
+                self.assertFalse(is_shallow())
+                fetched = []
+
+                def spy_git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
+                    if "fetch" in args:
+                        fetched.append(args)
+                    return real_git(*args, stdin=stdin)
+
+                with mock.patch.object(sys.modules[__name__], "git", side_effect=spy_git):
+                    tree = fetch_tree(BRANCHES[FEAT])
+                self.assertIsNotNone(tree)
+                self.assertEqual(tree.read(f"{sources.WORKFLOWS_DIR}/ci.yml"), "name: feat ci\n")
+                self.assertEqual(fetched, [], "the other branch's history was fetched into the job's checkout")
+                sidecar = _sidecar_repo()
+                if sidecar is not None:
+                    self.addCleanup(shutil.rmtree, sidecar, True)
 
 
 if __name__ == "__main__":
