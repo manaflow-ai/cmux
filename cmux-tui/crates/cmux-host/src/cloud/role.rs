@@ -823,6 +823,7 @@ impl Worker {
                     if let Some(live) = &self.live {
                         live.client.reset_transport();
                     }
+                    self.github.woke();
                     if let Some(vault) = &self.vault {
                         vault.wake();
                     }
