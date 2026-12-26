@@ -30,6 +30,8 @@ whose private-store writer, hashing and typed projection this reuses. On top of 
   no id, no time finer than a day. A window is capped at 60 minutes, so a 7-day count took about 168 dispatches.
 - The id `after` (needle `after`) says what became of the teams whose VM account was not ready: how many had a machine
   within 10 minutes, within a day, later or never, by cause and first day, and the lines of each hour. No id leaves.
+- The id `cause` (needle `cause`) reads one line of the cmux-api beside the chosen platform Worker: why it gives a
+  personal team no VM account, as lines and teams by cause and day. No id and no sentence of the line leaves.
 
   python3 -I cmux-platform-prod-logs.py --from 2026-11-11T13:20:00Z --minutes 30 --from-event "$GITHUB_EVENT_PATH" < token
   python3 -I cmux-platform-prod-logs.py --from ... --service cmux-platform-production --id vm_x --needles "spare" < token
@@ -2650,7 +2652,7 @@ def leave_out(by_needle, teams):
     return kept, sum(len(v[0]) for v in by_needle.values()) - sum(len(v[0]) for v in kept.values())
 
 
-def count_main(args, service, needles, gaps=False, without=frozenset(), after=False):
+def count_main(args, service, needles, gaps=False, without=frozenset(), after=False, cause=False):
     """`count`: each needle's events over whole days, by UTC day and fixed fields, in one run."""
     raw = args.days if args.days is not None else base.event_input(args.from_event, "days") if args.from_event else ""
     try:
@@ -2680,6 +2682,8 @@ def count_main(args, service, needles, gaps=False, without=frozenset(), after=Fa
         needles = [*GAP_KINDS, GAP_MADE]
     if after:
         needles = [AFTER_FAILED, AFTER_PLACED, *AFTER_MADE, *AFTER_SEEN]
+    if cause:
+        needles, service = [CAUSE_MSG], CAUSE_SERVICE[service]
     by_needle = {}
     for needle in needles:
         events, reads, cut = [], 0, 0
@@ -2712,9 +2716,12 @@ def count_main(args, service, needles, gaps=False, without=frozenset(), after=Fa
     elif after:
         head, rows = after_rows(by_needle, now)
         head = {"days": days, **head, "kept_any": bool(rows), "rows_cut": False}
+    elif cause:
+        head, rows = cause_rows(by_needle)
+        head = {"days": days, **head, "kept_any": bool(rows), "rows_cut": False}
     else:
         head, rows = count_totals(by_needle, days)
-    kind = GAPS if gaps else AFTER if after else COUNT
+    kind = GAPS if gaps else AFTER if after else CAUSE if cause else COUNT
     started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pointer = base.private_upload(private_token, {
         "service": service, "id_kind": kind, "id": kind, "range_utc": [started, days],
@@ -2771,6 +2778,15 @@ def after_made(msg, j):
     if msg == "platform machine call":
         return j.get("op") == "create" and j.get("ok") is True
     return msg == "cloud.spare.claimed"
+
+
+def ask_rhythm(times):
+    """When a team's sorted lines start and end, in how many hours they fall, and the usual wait between two."""
+    waits = sorted((b - a) / 1000 for a, b in zip(times, times[1:]))
+    return {"first": _utc(times[0], "%Y-%m-%dT%H:%MZ"), "last": _utc(times[-1], "%Y-%m-%dT%H:%MZ"),
+            "hours_with_lines": len({_utc(t, "%Y-%m-%dT%H") for t in times}),
+            "hours_of_day": len({_utc(t, "%H") for t in times}),
+            "wait_s_p10_p50_p90": [round(waits[int(q * (len(waits) - 1))]) for q in (0.1, 0.5, 0.9)] if waits else []}
 
 
 def after_rows(by_needle, now):
@@ -2833,14 +2849,7 @@ def after_rows(by_needle, now):
             row["placed"][chosen] = row["placed"].get(chosen, 0) + 1
     busiest = []
     for (cause, team), times in sorted(failed.items(), key=lambda kv: -len(kv[1]))[:AFTER_BUSIEST]:
-        times = sorted(times)
-        waits = sorted((b - a) / 1000 for a, b in zip(times, times[1:]))
-        quart = [round(waits[int(q * (len(waits) - 1))]) for q in (0.1, 0.5, 0.9)] if waits else []
-        busiest.append({"cause": cause, "lines": len(times), "first": _utc(times[0], "%Y-%m-%dT%H:%MZ"),
-                        "last": _utc(times[-1], "%Y-%m-%dT%H:%MZ"),
-                        "hours_with_lines": len({_utc(t, "%Y-%m-%dT%H") for t in times}),
-                        "hours_of_day": len({_utc(t, "%H") for t in times}), "wait_s_p10_p50_p90": quart,
-                        "end": ends[(cause, team)]})
+        busiest.append({"cause": cause, "lines": len(times), **ask_rhythm(sorted(times)), "end": ends[(cause, team)]})
     causes = {}
     for cause, team in failed:
         causes[cause] = causes.get(cause, 0) + 1
@@ -2852,6 +2861,89 @@ def after_rows(by_needle, now):
 
 def _utc(ms, shape):
     return datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).strftime(shape)
+
+
+CAUSE = "cause"
+# `cause`: why cmux-api gives a personal team no VM account, from its own line (backend/apps/api/src
+# team-vm-api-personal.ts). cmux-api-prod-logs.py reads that line only for a team id the caller holds, and
+# cmux-platform's line for the same refusal has one word, `other`, for several of these. Numbers only, like `after`.
+CAUSE_MSG = "personal vm api tenant not ready"
+CAUSE_SERVICE = {"cmux-platform-production": "cmux-api", "cmux-platform-staging": "cmux-api-staging"}
+# The line's `reason` is a sentence, some with a number or an error's text behind it: each start maps to one word, and
+# any other sentence is `unlisted`, never printed.
+CAUSE_WORDS = (
+    ("no personal owner", "no_personal_owner"),
+    ("owner's Stack user missing or mismatched", "stack_user_mismatch"),
+    ("ledger unreadable", "ledger_unreadable"),
+    ("ledger names another owner or project", "ledger_other_owner"),
+    ("no Stack server key", "no_server_key"),
+    ("no intent and not asked to create", "not_asked"),
+    ("Stack team's marker does not match", "marker_mismatch"),
+    ("owner changed", "owner_changed"),
+    ("sent create not found yet", "create_not_found_yet"),
+    ("backing off after a failed create", "backing_off"),
+    ("prepared, waiting for an explicit create", "prepared"),
+    ("Stack create failed", "create_failed"),
+    ("Stack call failed", "call_failed"),
+)
+CAUSE_MEMBERS = re.compile(r"Stack team has (\d+) members, not only the owner")
+CAUSE_COPIES = re.compile(r"\d+ Stack teams carry this marker")
+
+
+def cause_word(j):
+    """The line's reason as one fixed word, with the failed Stack call's name and status when it has one."""
+    reason = j.get("reason") if isinstance(j.get("reason"), str) else ""
+    members = CAUSE_MEMBERS.fullmatch(reason)
+    if members:
+        # One member that is not the owner reads as `other_member`: the owner left, or was replaced.
+        return {"0": "no_members", "1": "other_member"}.get(members.group(1), "more_members")
+    if CAUSE_COPIES.fullmatch(reason):
+        return "marker_twice"
+    word = next((w for start, w in CAUSE_WORDS if reason.startswith(start)), "unlisted")
+    failure = j.get("stack") if isinstance(j.get("stack"), dict) else {}
+    if failure.get("call") in ("find", "create", "join", "members"):
+        word += f".{failure['call']}"
+        status = failure.get("status")
+        if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+            word += f".{status}"
+    return word
+
+
+def cause_rows(by_needle):
+    """(header, rows): lines and teams by cause and day, and the teams with most lines by rank: which causes, since
+    when, and how often. No id leaves."""
+    days, teams, unread, known = {}, {}, 0, set()
+    for events, _, _ in by_needle.values():
+        for e in events:
+            eid = base.dig(e, "$metadata", "id")
+            if isinstance(eid, str):
+                if eid in known:
+                    continue
+                known.add(eid)
+            got = after_event(e)
+            if got is None or got[2] != CAUSE_MSG:
+                unread += 1
+                continue
+            team, ts, _, j = got
+            word = cause_word(j)
+            status = j["status"] if j.get("status") in ("pending", "unavailable") else "?"
+            row = days.setdefault((_utc(ts, "%Y-%m-%d"), word, status), [0, set()])
+            row[0] += 1
+            row[1].add(team)
+            teams.setdefault(team, []).append((ts, word))
+    busiest = []
+    for lines in sorted(teams.values(), key=len, reverse=True)[:AFTER_BUSIEST]:
+        lines = sorted(lines)
+        by = {}
+        for ts, word in lines:
+            by.setdefault(word, []).append(ts)
+        busiest.append({"lines": len(lines), **ask_rhythm([ts for ts, _ in lines]),
+                        "causes": [{"cause": w, "lines": len(t), "first": _utc(min(t), "%Y-%m-%dT%H:%MZ"),
+                                    "last": _utc(max(t), "%Y-%m-%dT%H:%MZ")} for w, t in by.items()]})
+    head = {"teams": len(teams), "lines_unread": unread, "reads_cut": sum(v[2] for v in by_needle.values()),
+            "busiest": busiest}
+    return head, [{"day": d, "cause": w, "status": st, "lines": n, "teams": len(t)}
+                  for (d, w, st), (n, t) in sorted(days.items())]
 
 
 GAPS = "gaps"
@@ -3262,8 +3354,14 @@ def main():
     if any(not base.NEEDLE_OK.match(n) for n in needles):
         sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
     without = without_teams(given(args.without_teams, "without_teams"))
-    if without and ident not in (GAPS, COUNT, AFTER):
-        sys.exit("without_teams: only for `count`, `gaps` and `after`")
+    if without and ident not in (GAPS, COUNT, AFTER, CAUSE):
+        sys.exit("without_teams: only for `count`, `gaps`, `after` and `cause`")
+    if ident == CAUSE:
+        if service not in CAUSE_SERVICE:
+            sys.exit("id: `cause` reads the cmux-api beside cmux-platform-production or cmux-platform-staging")
+        if needles != [CAUSE]:
+            sys.exit("needles: `cause` requires the fixed literal `cause`")
+        return count_main(args, service, [], without=without, cause=True)
     if ident == AFTER:
         if service in VM_SERVICES:
             sys.exit("id: `after` reads cmux-platform's own lines")
