@@ -120,4 +120,41 @@ import Testing
         #expect(workspaces(home, .local) == ["ws-1"])
         #expect(workspaces(home, box) == ["ws-9"])
     }
+    /// A remote workspace's move into this Mac's list changes no row of either machine, and the rows' pass
+    /// (`SidebarRows.show(unlessShown:)`) skips a set while the arrangement is current: the row of `cmux ssh` stayed
+    /// last until some other workspace changed.
+    @Test func movingARemoteWorkspaceInThisMacsListMakesTheArrangementStale() {
+        let box = MachineID("ssh:tinybox"), boxSection = "sec_m_s-box"
+        let remote = SidebarDocWorkspaceRef(sessionID: "s-box", workspaceID: "ws-9")
+        var home = Self.projection()
+        home.machineSections["s-box"] = boxSection
+        home.items[remote] = "itm_9"
+        home.machines["s-box"] = [.workspace(remote, item: "itm_9")]
+        func listed(at index: Int) -> SidebarDocProjection {
+            var projection = home
+            projection.machines["s-box"] = []
+            projection.machines[Self.session]?.insert(.workspace(remote, item: "itm_9"), at: index)
+            return projection
+        }
+        var row = Self.ws("ws-9")
+        row.machineID = box
+        let raw = Self.raw() + [SidebarSection(kind: .machine(SidebarMachine(id: box, name: "tinybox", kind: .ssh)), nodes: [.workspace(row)])]
+        let store = SidebarDocStore(remote: nil), model = SidebarModel()
+        model.groupsByComputer = false
+        model.docDrag = SidebarDocDrag(document: store, item: { key in
+            if case let .workspace(id) = key { return "itm_" + id.rawValue.dropFirst(3) }
+            return nil
+        }, section: { $0 == .machine(.local) ? Self.machine : $0 == .machine(box) ? boxSection : nil }, begin: { _ in [:] }, drop: { _, _ in })
+        store.shown = home
+        model.setSections(raw)
+        #expect(model.arrangementIsCurrent)
+        for (index, order) in [(1, ["ws-1", "ws-9"]), (0, ["ws-9", "ws-1"])] {
+            store.shown = listed(at: index)
+            #expect(!model.arrangementIsCurrent, "the list still draws the remote row where it was")
+            model.setSections(raw)
+            #expect(model.arrangementIsCurrent)
+            let drawn = model.sections.first { $0.id == .machine(.local) }?.nodes.compactMap { if case let .workspace(row) = $0 { row.id.rawValue } else { nil } }
+            #expect(drawn == order)
+        }
+    }
 }
