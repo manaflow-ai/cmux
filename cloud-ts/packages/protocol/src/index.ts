@@ -218,9 +218,10 @@ export type TermSeq = [shell: string, at: number];
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
+  // `build`: the SHA-256 of the agent's own file, by which a host knows one it is about to replace.
   // `takesOnce`: this agent takes a named message once and says that it has it (`Named`). `typesOnce`: it types what a
   // viewer numbered once, and confirms it (`TypedFrom`).
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean }
+  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean; build?: string }
   | { op: "session.got"; mid: string }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).

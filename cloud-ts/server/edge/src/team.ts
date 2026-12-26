@@ -27,13 +27,15 @@ export type TeamConfig = {
   signIn?: () => string | undefined;
   /** `ControlOpts.onSentAgain`, for a host that counts them: the edge has no `log`. */
   onSentAgain?: (what: SentAgain) => void;
+  /** `ControlOpts.agentBuild`: the agent this host puts on a machine at every wake. */
+  agentBuild?: string;
 };
 
 type Link = ReturnType<Control["onMachineOpen"]>;
 type Warm = Partial<Record<AgentKind, number>>;
 
 // What a socket remembers across hibernation (the platform stores it with the socket).
-type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm; takesOnce?: boolean; typesOnce?: boolean };
+type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm; takesOnce?: boolean; typesOnce?: boolean; build?: string };
 type LiveAtt = {
   k: "c";
   /** The socket's name: what features store their per-socket state under (stream channels, standing registrations). */
@@ -153,6 +155,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         localFetch: (req) => this.fetch(req),
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
         ...(cfg.onSentAgain ? { onSentAgain: cfg.onSentAgain } : {}),
+        ...(cfg.agentBuild ? { agentBuild: cfg.agentBuild } : {}),
       });
       await this.control.init();
       this.compiled = buildRoutes(this.control, this.control.ctx);
@@ -237,7 +240,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         },
       );
       this.links.set(ws, link);
-      if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {}, att.takesOnce, att.typesOnce);
+      if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {}, att.takesOnce, att.typesOnce, att.build);
       return link;
     }
 
@@ -362,7 +365,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         const link = this.linkOf(ws, att);
         const msg = parse<FromMachine>(raw);
         if (msg.op === "hello" || msg.op === "warm")
-          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true } : {}) } satisfies MachineAtt);
+          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build } : {}) } satisfies MachineAtt);
         this.control.onMachineMessage(att.id, link, msg);
         if (msg.op === "term.data" && msg.seq) this.rememberOut(msg.termId);
       } else {
