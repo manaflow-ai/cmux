@@ -11,8 +11,6 @@ test/term-typed-once.test.ts # looks for the confirmation before it has come (it
 server/control/src/drivers/drivers.test.ts: driver conformance: provider driver over a fake of the provider API > pause and resume: memory kept, the link comes back, both safe to repeat # resumed twice in a row, it sometimes does not link again
 test/acp-pool.test.ts: a thread on a warm machine skips the harness start and streams ACP updates # red under load, 1 or 2 of 132 runs; reason not known
 test/cli.test.ts: machine shell passes piped input to a terminal on the machine and exits with its code # red under load, 1 or 2 of 132 runs; reason not known
-test/environments.test.ts: changing the definition makes the snapshot stale and rebuilds; threads use the old snapshot meanwhile # the snapshot is replaced while the machine boots (#89469)
-test/environments.test.ts: fetchOnStart and a ref on the request bring newer commits into a thread from the snapshot # follows the one above (#89469)
 test/harness.test.ts: a warm session takes the thread's model, effort and mode before its first prompt, and the refill is clean # red under load, 1 or 2 of 132 runs; reason not known
 test/machine-first-dial.test.ts: an agent paused before it read the answer keeps its link when it wakes # red under load, 1 or 2 of 132 runs; reason not known
 test/machines-lifecycle.test.ts: caps: max machines and max running per team, on create, resume, snapshot routes and threads # a restore at the cap is refused once in a while; reason not known
@@ -21,6 +19,5 @@ test/net.test.ts: an ssh key stops working when it expires, and a key that was n
 test/projection-live.test.ts: the computer names the directories the machine was sent that changed since it last asked, and says so when it cannot # red under load, 1 or 2 of 132 runs; reason not known
 test/projection.test.ts: a parked machine agent sees its resume within one short tick, and the tick follows the state # red under load, 1 or 2 of 132 runs; reason not known
 test/projection.test.ts: a walk of everything is a few questions: what is below a dependency folder comes with it, and a walk into several brings the rest unasked # red under load, 1 or 2 of 132 runs; reason not known
-test/term-live-rejoin.test.ts: a terminal closed and asked for again under its id gets a new shell, and no exit in between # the exit of the closed shell ends the new terminal (#89513)
 test/term-wake.test.ts: a stream terminal's machine with no link any more: a size with `wake: false` leaves it asleep and is there after `wake` # asks for the size once, maybe before it is set
 test/term.test.ts: a viewer that stops rendering holds back only itself (window), then catches up # red under load, 1 or 2 of 132 runs; reason not known
