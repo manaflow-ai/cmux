@@ -571,8 +571,7 @@ fn end_source(hub: &Hub, id: &str, key: &str) -> Result<(), RpcError> {
         let end = if done { "The watch has ended." } else { "The watch goes on for its other chats." };
         let text = format!(
             "acpmux watch {id}:\n{key} can't be watched from here: a Cloud machine is not allowed to \
-             read a chat on another machine. {end} To hear from that chat, send it a message and ask \
-             it to message you when it is done."
+             read a chat on another machine. {end}"
         );
         let prompt = uuid::Uuid::now_v7().to_string();
         saved.pending.insert(prompt.clone(), timers::delivery(w, prompt, text, done));
