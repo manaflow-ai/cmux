@@ -226,18 +226,32 @@ pub fn enter(process: Process, args: Vec<std::ffi::OsString>) {
 /// temp directory, because tests use the temp directory as a Web root and a root that holds HOME
 /// is dropped. But in a folder the daemon guards (`protected_folders.rs`: another volume, as a
 /// fleet Mac's `/Volumes/ephemeral0` build disk, or a checkout in ~/Documents), every test chat
-/// under HOME would be one whose restored queue waits for a person. There the scratch goes to
-/// [`moved_scratch_base`] on the boot volume and is removed when the process exits.
+/// under HOME would be one whose restored queue waits for a person. The daemon also takes no state
+/// folder below another user's, as a CI slot's work folder can be. In both cases the scratch goes
+/// to [`moved_scratch_base`] on the boot volume and is removed when the process exits.
 #[cfg(unix)]
 fn scratch_base() -> PathBuf {
     let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     // With the host's HOME still: a checkout in ~/Documents is guarded too.
-    if acpmux::protected_folders::unasked_refusal(&target).is_none() {
+    if acpmux::protected_folders::unasked_refusal(&target).is_none() && below_own_folders(&target) {
         return target;
     }
     let base = moved_scratch_base();
     own_private_dir(&base);
     base
+}
+
+/// Whether every folder above `dir` is this user's or root's (`config.rs`
+/// `validate_private_state_ancestors`).
+#[cfg(unix)]
+fn below_own_folders(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let own = unsafe { libc::getuid() };
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+    dir.ancestors().skip(1).all(|above| {
+        std::fs::metadata(above).is_ok_and(|meta| meta.uid() == own || meta.uid() == 0)
+    })
 }
 
 /// `amx-<uid>` in a boot-volume folder outside the temp directory, the tests' Web root:
