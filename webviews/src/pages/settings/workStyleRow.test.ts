@@ -12,7 +12,7 @@ describe("General > Window > Work style", () => {
   test("sits directly under Titlebar", () => {
     expect(PHASE1_PAGES.general[0].rows.slice(0, 3)).toEqual(["window.titlebar", KEY, "window.titlebarButtons"]);
     expect(PHASE1_TITLES[KEY]).toBe("Work style");
-    expect(PHASE1_SUMMARIES[KEY]).toBe("Choose what opens in a new workspace or tab.");
+    expect(PHASE1_SUMMARIES[KEY]).toBe("Choose what opens in a new window, workspace, or tab.");
   });
 
   test("shows Chat and Terminal", () => {

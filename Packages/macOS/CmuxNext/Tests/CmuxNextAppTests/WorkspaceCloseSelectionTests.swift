@@ -128,8 +128,11 @@ struct WorkspaceCloseSelectionTests {
     /// is still their own New Workspace: closing it goes back to the workspace they came from.
     @Test func aPersonsCmdNWithTerminalsReportsACreate() {
         let after = NewWorkspaceDefaultSlot(placement: .afterCurrent), end = NewWorkspaceDefaultSlot(placement: .bottom)
-        var terminal = WorkspaceSpawn(newTabPage: false)
-        terminal.personsTerminalWorkspace = true
+        let terminal = WorkspaceSpawn(byPerson: true, terminals: true)
+        #expect(!terminal.opensNewTabPage)
+        #expect(WorkspaceSpawn(byPerson: true, terminals: false).opensNewTabPage)
+        #expect(!WorkspaceSpawn(byPerson: false, terminals: false).opensNewTabPage)
+        #expect(!WorkspaceSpawn(byPerson: true, terminals: false, command: "example").opensNewTabPage)
         #expect(terminal.closeRelation(setting: after) == .task)
         #expect(terminal.closeRelation(setting: end) == .quick)
         ActionRunScope.carrying(ActionRunScope(origin: .cli, allowsViewChange: true)) {

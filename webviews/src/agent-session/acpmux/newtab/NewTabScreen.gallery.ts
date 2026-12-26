@@ -853,7 +853,7 @@ export default agentPaneEntry({
       play: (ctx) => wrapPrompt(ctx, true),
     },
     "minimal-default": {
-      note: "Minimal, New Tab's default layout: the composer and its chips, without fixed creation buttons, a look switcher, greeting or widgets.",
+      note: "Minimal shows New terminal beside the folder and machine on a blank local page.",
       ready: newTab({ template: undefined }),
       snapshot: noChat(manySessions(12)),
       play: async (ctx: PlayContext) => {
@@ -872,7 +872,7 @@ export default agentPaneEntry({
     },
     "minimal-saved-codex-create": {
       composerLook: "codex",
-      note: "A saved Codex preference keeps Claude Minimal without fixed creation buttons.",
+      note: "A saved Codex preference keeps Claude Minimal and its blank-page terminal action.",
       ready: newTab({ template: "minimal" }),
       snapshot: reasoningChat(),
     },
