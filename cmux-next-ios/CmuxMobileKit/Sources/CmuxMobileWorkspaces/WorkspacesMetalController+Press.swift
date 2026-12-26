@@ -16,7 +16,7 @@ extension WorkspacesMetalController {
     /// path takes to fold: the UIKit list's unfold came 400 ms after its fill in the parity run at 5965d27a, and a
     /// 250 ms wait let the Metal fill go before the fold, half faded in the fold's first frame (237 where the UIKit
     /// list's read 221 on the 253 page).
-    static let tapPressWait: Duration = .seconds(1)
+    nonisolated static let tapPressWait: Duration = .seconds(1)
 
     /// Shows the press fill on `id` (nil: lets it go, fading). The engine's clock is moved to now first: it stands at
     /// the last frame drawn, and an idle list's fade started there was already part done when the next frame came.
@@ -34,13 +34,14 @@ extension WorkspacesMetalController {
         if let last = lastPressEnd, last.id == id, CACurrentMediaTime() - last.at < 0.5 { return }
         pressedID = id
         showPress(id)
-        releasesTapPress = true
-        tapPressApplies = applyCount
+        tapPress.releases = true
+        tapPress.applies = applyCount
         // A deadline, not a sync: a tap whose fold never comes still lets its fill go.
-        Task(priority: .userInitiated) { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.tapPressWait)
-            guard let self, self.releasesTapPress, self.pressedID == id else { return }
-            self.releasesTapPress = false
+        let wait = tapPress.deadline
+        tapPress.task = Task(priority: .userInitiated) { @MainActor [weak self] in
+            try? await Task.sleep(for: wait)
+            guard let self, self.tapPress.releases, self.pressedID == id else { return }
+            self.tapPress.releases = false
             self.clearPress()
         }
     }
@@ -50,9 +51,20 @@ extension WorkspacesMetalController {
     /// starts 14 to 25 ms after its rows move in the fold clip at 08fbbd85; the Metal fill let go before the fold's apply
     /// and faded ahead of the rows: 0.33 faded at half the fold where the UIKit list's was 0.15).
     func releaseTapPress() {
-        guard releasesTapPress, applyCount > tapPressApplies else { return }
-        releasesTapPress = false
+        guard tapPress.releases, applyCount > tapPress.applies else { return }
+        tapPress.releases = false
         clearPress()
     }
+}
+
+/// A tap's press fill, to let go once its fold is drawn: counted from the applies made before the tap, or at its
+/// deadline when no fold comes.
+struct WorkspacesMetalTapPress {
+    var releases = false
+    var applies = 0
+    /// How long the fill waits for its fold (`WorkspacesMetalController.tapPressWait`); tests set their own.
+    var deadline: Duration = WorkspacesMetalController.tapPressWait
+    /// The newest deadline task: tests await it rather than sleep past it.
+    var task: Task<Void, Never>?
 }
 #endif

@@ -4,6 +4,7 @@
 import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
+import QuartzCore
 import SwiftUI
 import Testing
 import UIKit
@@ -48,12 +49,13 @@ import UIKit
         return model
     }
 
-    /// Draws `ticks` frames 20 ms apart; per tick, whether the engine had motion and whether the surface counted it.
-    private func ticks(_ list: MetalListView, _ surface: WorkspacesMetalBenchSurface, _ count: Int) async throws
-        -> (motion: Int, counted: Int) {
+    /// Draws `count` frames a refresh apart on the engine's own clock (no sleep: the main actor is never let go, so a
+    /// loaded host cannot move the display link or the clock between ticks); per tick, whether the engine had motion
+    /// and whether the surface counted it.
+    private func ticks(_ list: MetalListView, _ surface: WorkspacesMetalBenchSurface, _ count: Int) -> (motion: Int, counted: Int) {
         var motion = 0, counted = 0
         for _ in 0..<count {
-            try await Task.sleep(for: .milliseconds(20))
+            list.engine.advance(to: max(list.engine.now, CACurrentMediaTime()) + 1.0 / 60)
             list.setNeedsRedraw()
             _ = list.drawWithCommit()
             if list.engine.hasMotion { motion += 1 }
@@ -62,7 +64,7 @@ import UIKit
         return (motion, counted)
     }
 
-    @Test func motionBelowTheScreenIsNotCountedAndMotionOnItIs() async throws {
+    @Test func motionBelowTheScreenIsNotCountedAndMotionOnItIs() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         var ids = (0..<40).map { "r\($0)" }
@@ -79,16 +81,17 @@ import UIKit
         ids.insert(contentsOf: ["new0", "new1"], at: 30)
         controller.update(model: model(ids, version: 2), actions: actions, animated: true, membershipKey: 0)
         controller.applyPending()
-        let below = try await ticks(list, surface, 20)
+        let below = ticks(list, surface, 20)
         #expect(Set(list.engine.lastFrame.rows.map(\.id)) == shown, "the rows on screen are the same")
+        #expect(below.motion > 0, "the engine animates the rows below the screen (the bench's 302 ticks at n500)")
         #expect(below.counted == 0, "no row on screen moved: \(below.motion) ticks of motion below the screen counted \(below.counted)")
 
         // A row comes at the top: the rows on screen slide down.
-        _ = try await ticks(list, surface, 40)
+        _ = ticks(list, surface, 60)
         ids.insert("top", at: 0)
         controller.update(model: model(ids, version: 3), actions: actions, animated: true, membershipKey: 0)
         controller.applyPending()
-        let above = try await ticks(list, surface, 20)
+        let above = ticks(list, surface, 20)
         #expect(above.counted > 0, "the rows on screen moved")
         #expect(above.counted <= above.motion)
     }

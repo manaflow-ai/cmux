@@ -106,6 +106,9 @@ import UIKit
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
         let list = try #require(controller.list)
+        // No deadline in the test's time: the 400 ms below is the fold's lateness on the engine's clock, and a loaded
+        // host waking it after a 1 s deadline let the fill go before the fold came.
+        controller.tapPress.deadline = .seconds(3600)
         list.onSelect?("group.g")
         #expect(list.drawWithCommit())
         try await Task.sleep(for: .milliseconds(400))
@@ -143,20 +146,17 @@ import UIKit
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
         let list = try #require(controller.list)
+        // The deadline at once, and the test waits on its task, not on a clock: other suites beside this one hold
+        // the main actor, and a sleep past a 1 s deadline read the fill still on in two runs (20261226T000814Z-12439,
+        // 20261226T010311Z-95838).
+        controller.tapPress.deadline = .zero
         list.onSelect?("group.g")
         #expect(list.drawWithCommit())
         #expect(list.engine.pressedID == "group.g")
-        // The fill's deadline is its own main-actor task. Other suites run beside this one and hold the main actor, so
-        // both sleeps wake seconds late and in either order (the test took 15 s in runs 20261226T000755Z-87083 and
-        // 20261226T010311Z-95838 and read "group.g" after its own sleep). The bound starts after the sleep.
-        let clock = ContinuousClock()
-        try await Task.sleep(for: WorkspacesMetalController.tapPressWait)
-        let bound = clock.now + .seconds(10)
-        while list.engine.pressedID != nil, clock.now < bound {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        let deadline = try #require(controller.tapPress.task)
+        await deadline.value
         #expect(list.engine.pressedID == nil)
-        #expect(!controller.releasesTapPress)
+        #expect(!controller.tapPress.releases)
     }
 
     /// The header's wash is `.cmuxPressFill`'s own colour (black at 0.13 on the light page, 221 on the 253 page).
