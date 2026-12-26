@@ -19,6 +19,8 @@ public final class ClassicCloudMachineInspection {
     nonisolated enum Phase: Equatable, Sendable { case idle, reading, read, failed }
 
     private(set) var ports: [Int] = []
+    /// The loopback address each listed port answers on.
+    @ObservationIgnored private var hosts: [Int: String] = [:]
     private(set) var portsPhase = Phase.idle
     /// The machine's desktops, by number (1 is its own).
     private(set) var displays: [Int] = []
@@ -44,7 +46,8 @@ public final class ClassicCloudMachineInspection {
         do {
             guard let connection = daemon.connection else { throw ClassicCloudController.gone }
             let table = try await connection.request(MachineListeningTCPRequest()).stdout
-            let found = Self.ports(in: table)
+            hosts = Self.hosts(in: table)
+            let found = hosts.keys.sorted()
             if ports != found { ports = found }
             portsPhase = .read
         } catch {
@@ -94,19 +97,20 @@ public final class ClassicCloudMachineInspection {
 
     /// The link ended: what listened then says nothing about the next connection.
     func forget() {
-        (ports, displays) = ([], [])
+        (ports, displays, hosts) = ([], [], [:])
         (portsPhase, displaysPhase, statsPhase) = (.idle, .idle, .idle)
     }
 
     /// The machine's `port` on this Mac, through its link: `http://127.0.0.1:<local>/`.
     func forward(_ port: Int) async throws -> URL {
         guard let admin = await link.linkAdmin() else { throw ClassicCloudController.gone }
-        switch await admin.portForward(port: port, workspaceRoot: "/") {
+        switch await admin.portForward(port: port, host: hosts[port], workspaceRoot: "/") {
         case .success(let forward):
             guard let url = URL(string: forward.url) else { throw ClassicCloudController.gone }
             return url
         case .failure(let reason):
-            throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.port", message: reason ?? ClassicCloudStrings.portFailed(port))
+            daemon.logger.error("classic port \(port) not forwarded: \(reason ?? "no answer", privacy: .private)")
+            throw AgentPaneCloudMachines.ClassicRefusal(code: "cloud.classic.port", message: ClassicCloudStrings.portFailed(port))
         }
     }
 
@@ -120,19 +124,27 @@ public final class ClassicCloudMachineInspection {
     /// The port display `number` serves its page on.
     nonisolated static func port(ofDisplay number: Int) -> Int { desktopPort - 1 + number }
 
-    /// The ports of an `ss -H -ltnp` table a forward reaches: those bound to every address or to 127.0.0.1, ascending. The
-    /// container runtime's own port, a new number each boot, is known by its owner; a port with no named owner is listed.
-    nonisolated static func ports(in table: String) -> [Int] {
-        var found = Set<Int>()
+    /// The ports of an `ss -H -ltnp` table a forward reaches, ascending (``hosts(in:)``).
+    nonisolated static func ports(in table: String) -> [Int] { hosts(in: table).keys.sorted() }
+
+    /// Those ports, bound to every address or to a loopback one, each with the address to forward to: `::1` for a service
+    /// that listens nowhere else. The container runtime's own port, a new number each boot, is known by its owner; a port
+    /// with no named owner is listed.
+    nonisolated static func hosts(in table: String) -> [Int: String] {
+        var found: [Int: String] = [:]
         for line in table.split(whereSeparator: \.isNewline) {
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard fields.contains("LISTEN"), let local = fields.first(where: { $0.contains(":") }), let colon = local.lastIndex(of: ":"),
                   let port = Int(local[local.index(after: colon)...]), !internalPorts.contains(port),
                   !isContainerRuntime(line) else { continue }
             let address = local[..<colon].trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: "%").first.map(String.init) ?? ""
-            if ["0.0.0.0", "*", "::", "::ffff:0.0.0.0", "127.0.0.1", "::ffff:127.0.0.1", "::1", "localhost"].contains(address) { found.insert(port) }
+            if ["0.0.0.0", "*", "::", "::ffff:0.0.0.0", "127.0.0.1", "::ffff:127.0.0.1", "localhost"].contains(address) {
+                found[port] = "127.0.0.1"
+            } else if address == "::1", found[port] == nil {
+                found[port] = "::1"
+            }
         }
-        return found.sorted()
+        return found
     }
 
     /// Whether only containerd or dockerd holds `line`'s socket: `users:(("containerd",pid=1,fd=2))`, or netstat's `1/containerd`.

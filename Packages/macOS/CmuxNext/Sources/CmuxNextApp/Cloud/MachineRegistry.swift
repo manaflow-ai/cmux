@@ -96,7 +96,18 @@ final class MachineRegistry {
     /// or an unknown machine).
     func emptyWorkspaceRepair(_ machineID: String?, local fallback: EmptyWorkspaceRepair) -> EmptyWorkspaceRepair {
         guard let machineID else { return fallback }
+        if let daemon = classicSession(machineID)?.daemon { return classicRepair(of: daemon) }
         return sshSession(machineID)?.emptyWorkspaces ?? server(machineID)?.emptyWorkspaces ?? fallback
+    }
+
+    /// Each connected Classic machine's own repair, made at its first use; it goes with the machine's daemon.
+    @ObservationIgnored private let classicRepairs = NSMapTable<DaemonService, EmptyWorkspaceRepair>.weakToStrongObjects()
+
+    private func classicRepair(of daemon: DaemonService) -> EmptyWorkspaceRepair {
+        if let repair = classicRepairs.object(forKey: daemon) { return repair }
+        let repair = EmptyWorkspaceRepair(daemon: daemon)
+        classicRepairs.setObject(repair, forKey: daemon)
+        return repair
     }
 
     /// The short name on a remote machine's tabs: the host (never the

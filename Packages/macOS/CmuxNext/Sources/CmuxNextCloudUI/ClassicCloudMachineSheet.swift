@@ -32,7 +32,7 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
 
     init(form: ClassicCloudMachineForm, actions: Actions) {
         (self.form, self.actions) = (form, actions)
-        super.init(title: ClassicCloudStrings.newMachine, identifier: "cmux.classicCloud.new")
+        super.init(title: ClassicCloudStrings.newMachine, identifier: ClassicCloudController.newMachineDialog)
         nameField.stringValue = form.name
         nameField.delegate = self
         agentsBox.identifier = NSUserInterfaceItemIdentifier("cmux.classicCloud.new.agents")
@@ -59,12 +59,15 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { return loading = nil }
+        guard window != nil else {
+            loading?.cancel()
+            return loading = nil
+        }
         guard loading == nil else { return }
         // task-owner: this sheet; one read of the plan, bounded by its calls' deadlines.
         loading = Task { [weak self, actions] in
             let (limits, machines, catalog) = await actions.load()
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             form.update(limits: limits, machines: machines)
             form.catalog = catalog.map { .loaded($0) } ?? .failed
             show()

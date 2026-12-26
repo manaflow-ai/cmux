@@ -13,7 +13,7 @@ extension InternalPageID {
 
 /// The right dock's Cloud v1 tab, which the sidebar's cloud button toggles.
 @MainActor
-package struct ClassicCloudDock {
+package final class ClassicCloudDock {
     /// What only the App has, for one window.
     package struct Host {
         /// The window, while it is open.
@@ -43,12 +43,14 @@ package struct ClassicCloudDock {
 
     private let daemon: DaemonService
     private let host: Host
+    /// The press still opening the tab: another one meanwhile would open a second tab.
+    private var opening: Task<Void, Never>?
 
     package init(daemon: DaemonService, host: Host) { (self.daemon, self.host) = (daemon, host) }
 
     /// Shows the right dock on its Cloud v1 tab; pressed again while that tab shows, it hides the dock.
     package func toggle() {
-        guard let frame = host.frame() else { return }
+        guard opening == nil, let frame = host.frame() else { return }
         guard LayoutTunables.dockedWorkspaces.value else { return host.showPage() }
         let shown = frame.frameDocks.dock(at: .right)?.hidden == false
         if shown, let open = openTab, host.selectedTab(open.pane)?.id == open.tab.id {
@@ -56,8 +58,9 @@ package struct ClassicCloudDock {
             return
         }
         let work = shown ? nil : frame.toggleDock(.right, cwd: nil)
-        // task-owner: one press; a new dock's workspace arrives with the daemon's reply and mounts, bounded below.
-        Task {
+        // task-owner: this dock, one press at a time; a new dock's workspace arrives with the daemon's reply and mounts, bounded below.
+        opening = Task { [self] in
+            defer { opening = nil }
             _ = await work?.value
             await ObservationDeadline(owner: "classic-cloud.dock").until({
                 host.frame() == nil || workspace != nil && (panes.isEmpty || panes.contains(where: host.isMounted))

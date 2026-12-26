@@ -31,6 +31,40 @@ final class ClassicCloudCreate {
     @ObservationIgnored fileprivate var isCancelled = false
 
     init(_ request: ClassicCloudCreateRequest) { self.request = request }
+
+    /// Whether Classic may still make (or have made) the machine after `error`: its answer was lost, or it says the first
+    /// request still runs. Only a definite no lets the next try be a new request.
+    nonisolated static func mayHaveMade(after error: any Error) -> Bool {
+        switch error {
+        case CloudAPIError.timedOut, CloudAPIError.transport, CloudAPIError.decoding: true
+        case CloudAPIError.http(let status, let code, _, _, _): code.map { ["vm_create_in_progress", "vm_operation_in_progress"].contains($0) } ?? (status >= 500)
+        default: false
+        }
+    }
+
+    /// Asks Classic for the machine. The key stays while an earlier try may have made one, so Retry finds that one.
+    func make(with vms: CloudClassicVMs) async throws -> CloudClassicVMs.VM {
+        do { return try await vms.make(request, key: key) } catch {
+            if !Self.mayHaveMade(after: error) { key = UUID().uuidString }
+            throw error
+        }
+    }
+
+    /// Deletes the machine of a cancelled create whose answer was lost, found again by its key. False: it may still be there.
+    func undo(with vms: CloudClassicVMs, after error: any Error, while isCurrent: () -> Bool) async -> Bool {
+        guard Self.mayHaveMade(after: error) else { return true }
+        for _ in 0..<2 where isCurrent() {
+            do {
+                let vm = try await vms.make(request, key: key)
+                guard isCurrent() else { return false }
+                do { try await vms.delete(vm.id) } catch { return false }
+                return true
+            } catch {
+                if !Self.mayHaveMade(after: error) { return true }
+            }
+        }
+        return false
+    }
 }
 
 extension CloudClassicAppWiring {
@@ -44,25 +78,30 @@ extension CloudClassicAppWiring {
     /// Makes the machine, which then takes its pending row's place. A cancelled one is deleted as soon as Classic has made
     /// it; a failed one stays listed with its reason.
     func finish(_ create: ClassicCloudCreate, errorText: (any Error) -> String) async throws -> CloudClassicVMs.VM {
-        guard let vms else { throw ClassicCloudController.gone }
+        guard let vms, let scope = account else { throw ClassicCloudController.gone }
         create.failure = nil
         do {
-            let vm = try await vms.make(create.request, key: create.key)
+            let vm = try await create.make(with: vms)
             if create.isCancelled {
                 do { try await vms.delete(vm.id) } catch { reload() } // still there: the list shows it
                 throw CancellationError()
             }
             drop(create)
             // The account may have changed while Classic made it: it is that account's machine, not this list's.
-            guard self.vms != nil, adopt(vm) != nil else { throw CancellationError() }
+            guard account == scope, adopt(vm) != nil else { throw CancellationError() }
             reload()
             return vm
         } catch {
-            if create.isCancelled { throw CancellationError() }
-            // Classic answered no, so the next try is a new request; a lost answer is asked for again under the same key.
-            switch error {
-            case CloudAPIError.timedOut, CloudAPIError.transport: break
-            default: create.key = UUID().uuidString
+            if error is CancellationError { throw error }
+            if create.isCancelled {
+                // Cancelled, but it may exist and cost money: when it cannot be found and deleted, its row comes back.
+                if !(await create.undo(with: vms, after: error, while: { account == scope })), account == scope {
+                    create.isCancelled = false
+                    create.failure = errorText(error)
+                    creates.append(create)
+                    reload()
+                }
+                throw CancellationError()
             }
             create.failure = errorText(error)
             throw error

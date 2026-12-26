@@ -37,7 +37,8 @@ public final class CloudClassicAppWiring {
     @ObservationIgnored private var client: CloudClassicVMs?
     @ObservationIgnored private var makeSession: ((CloudClassicVMs.VM) -> ClassicCloudMachineSession)?
     @ObservationIgnored private var removed: ((DaemonService) -> Void)?
-    @ObservationIgnored private var account: String?
+    /// The account and team the list was read for.
+    @ObservationIgnored private(set) var account: String?
     @ObservationIgnored private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud")
 
     public init() {}

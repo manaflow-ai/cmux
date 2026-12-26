@@ -110,8 +110,10 @@ public struct ClassicCloudController {
     /// The New Machine dialog, then the machine (the pane lists it on its way), then its first workspace. Nil when the
     /// person cancelled.
     public func newMachine(name: String = "", memoryMb: Int? = nil) async throws -> (machine: String, workspace: String)? {
-        guard inventory.vms != nil else { throw Self.gone }
+        guard inventory.vms != nil, let account = inventory.account else { throw Self.gone }
         guard let request = await askNewMachine(name: name, memoryMb: memoryMb) else { return nil }
+        // Classic makes and bills it in the active team: never in one the person switched to behind the dialog.
+        guard inventory.account == account else { throw CloudV2MachineFlow.Refused(CloudStrings.createRetryOtherTeam) }
         toast(CloudV2MachineFlow.creating, "")
         let vm = try await inventory.finish(inventory.begin(request), errorText: host.errorText)
         return (vm.id, try await open(vm.id))
@@ -122,6 +124,13 @@ public struct ClassicCloudController {
         do { _ = try await newMachine() } catch { report(ClassicCloudStrings.newMachine, error) }
     }
 
+    /// The New Machine dialog's id: only the person answers it, since Create spends.
+    public nonisolated static let newMachineDialog = "cmux.classicCloud.new"
+    /// Whether that dialog is up in any window.
+    public static var isAskingForMachine: Bool {
+        func holds(_ view: NSView) -> Bool { view is ClassicCloudMachineSheet || view.subviews.contains(where: holds) }
+        return NSApp.windows.contains { $0 is OverlayHostPanel && $0.contentView.map(holds) == true }
+    }
     private static let keepsAgentsUpdatedKey = "cloud.classic.keepsAgentsUpdated"
 
     private func askNewMachine(name: String, memoryMb: Int?) async -> ClassicCloudCreateRequest? {

@@ -100,6 +100,17 @@ import Testing
         #expect(ClassicCloudMachineInspection.ports(in: table) == [3000, 5173, 5432])
     }
 
+    /// A service that listens on `::1` alone is forwarded there: 127.0.0.1 would reach nothing.
+    @Test func aPortIsForwardedToTheAddressItListensOn() {
+        let table = """
+        LISTEN 0 511 [::1]:5173 [::]:*
+        LISTEN 0 511 [::1]:3000 [::]:*
+        LISTEN 0 511 127.0.0.1:3000 0.0.0.0:*
+        LISTEN 0 511 [::]:8000 [::]:*
+        """
+        #expect(ClassicCloudMachineInspection.hosts(in: table) == [5173: "::1", 3000: "127.0.0.1", 8000: "127.0.0.1"])
+    }
+
     /// The container runtime picks a new port each boot, so its owner hides it and never its number.
     @Test func theContainerRuntimesPortIsNotAPersonsPort() {
         let table = """

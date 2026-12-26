@@ -51,7 +51,7 @@ final class ClassicCloudNetworkCard: ClassicCloudCard {
         let state = Self.label(ClassicCloudStrings.networkState(applied?.state) ?? "", font: Typography.caption, ink: applied?.state == "failed" ? .danger : .secondary)
         finish(accept: ClassicCloudStrings.save, leading: [state])
         acceptButton?.themedToolTip = ClassicCloudStrings.networkLive
-        show(problem: applied?.state == "failed" ? applied?.error ?? ClassicCloudStrings.networkNotApplied : nil)
+        show(problem: applied?.state == "failed" ? ClassicCloudStrings.networkNotApplied : nil)
     }
 
     /// An entry typed and not yet added is added by Save, or keeps the dialog open with its problem.

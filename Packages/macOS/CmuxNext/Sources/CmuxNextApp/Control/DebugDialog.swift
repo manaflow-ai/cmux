@@ -26,17 +26,17 @@ import CmuxNextSettings
 @MainActor
 enum DebugDialog {
     /// Dialogs only the user answers: a clipboard read (CLIPBOARD-READ-BROKER), the Enable harness sheet (a folder's program would
-    /// run with the user's rights), the Cloud machine create confirmation (a spend the person approves, cx-t2rz), a browser pairing
+    /// run with the user's rights), the Cloud machine create confirmation and the Classic New Machine dialog (spends the person approves, cx-t2rz), a browser pairing
     /// (it admits a client to the whole daemon, cx-hnmbt.2), an iPhone pairing, an ssh:// link from another app (it connects to a host
     /// a web page chose), a cmux://session link's new tab (any page or app can open the link), a guest link an agent or script asked
     /// for (it exposes the chat's transcript, #30263), and cmux Remote's `remote.confirm` (its Allow may sign a share approval).
-    static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier, CloudPresenter.createConfirmIdentifier, CloudPresenter.environmentConfirmIdentifier,
+    static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier, CloudPresenter.createConfirmIdentifier, ClassicCloudController.newMachineDialog, CloudPresenter.environmentConfirmIdentifier,
                                             DaemonPairingStrings.identifier, IPhoneHostService.pairDialogIdentifier, ExternalLinkGate.sshDialogIdentifier,
                                             SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers).union(AgentPaneView.renderActionIdentifiers)
 
     /// `debug.key`, `debug.view_key`, `debug.mouse` while a ``userOnly`` dialog shows (`CmuxDialogKeys.syntheticInputRefusal`).
     static func syntheticInputRefusal(onlyCancels: Bool) -> JSONValue? {
-        CmuxDialogKeys.syntheticInputRefusal(CmuxDialogCenter.shared.records, userOnly: userOnly, onlyCancels: onlyCancels).map { .object(["error": .string($0)]) }
+        CmuxDialogKeys.syntheticInputRefusal(CmuxDialogCenter.shared.records, showing: ClassicCloudController.isAskingForMachine ? [ClassicCloudController.newMachineDialog] : [], userOnly: userOnly, onlyCancels: onlyCancels).map { .object(["error": .string($0)]) }
     }
 
     static func run(_ params: [String: JSONValue], _ services: AppServices) -> JSONValue {

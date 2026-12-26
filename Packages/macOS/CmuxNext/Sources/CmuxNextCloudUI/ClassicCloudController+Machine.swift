@@ -172,7 +172,8 @@ extension ClassicCloudController {
         guard await card.ask(over: window), card.policy != state.policy || state.applied?.state == "failed" else { return }
         let saved = try await vms.network(session.machineID, replacing: card.policy)
         if saved.applied?.state == "failed" {
-            CloudPresenter.show(session.name, saved.applied?.error ?? ClassicCloudStrings.networkNotApplied, copyable: true, failed: true, in: host.window())
+            session.daemon.logger.error("classic network rules not applied: \(saved.applied?.error ?? "no reason", privacy: .private)")
+            CloudPresenter.show(session.name, ClassicCloudStrings.networkNotApplied, copyable: true, failed: true, in: host.window())
         } else {
             toast(session.name, ClassicCloudStrings.networkSaved)
         }
