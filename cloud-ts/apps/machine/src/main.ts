@@ -430,6 +430,8 @@ const TRIES_MAX = 16;
 // late attempt also ends an earlier one that was only slow. The gap is therefore kept from round to round and goes back
 // to LATE_MS only once a link has answered: a path that needs up to LATE_MAX_MS to open is given it.
 let lateGap = LATE_MS;
+/** Every attempt that is not the link (yet), of this round and of earlier ones: park() ends them too. */
+const trying = new Set<WebSocket>();
 
 function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), stagger: number[] = [0]) {
   const me = id;
@@ -463,6 +465,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
     const sock = new WebSocket(url);
     sock.binaryType = "arraybuffer";
     tries.add(sock);
+    trying.add(sock);
     sock.onopen = async () => {
       if (winner || g !== gen) return sock.close();
       winner = sock;
@@ -483,6 +486,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
         return sock.close();
       }
       if (g !== gen) return sock.close();
+      trying.delete(sock);
       ws = sock;
       lastRx = Date.now();
       pinged = false;
@@ -540,6 +544,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
     };
     sock.onclose = (e) => {
       tries.delete(sock);
+      trying.delete(sock);
       if (ws === sock) ws = null;
       if (e.wasClean) linkEnded?.();
       if (g !== gen) return;
@@ -566,7 +571,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
   openLate();
 }
 
-/** Close the link on purpose (the host is about to pause this machine) and wait for a resume. */
+/** Close the link, and every attempt at one, on purpose (the host is about to pause this machine) and wait for a resume. */
 function park() {
   dbg("park");
   if (parked) return;
@@ -578,6 +583,10 @@ function park() {
   const old = ws;
   ws = null;
   old?.close();
+  // An attempt under way is a connection as well: its answer would reach a frozen machine and wake it. Nobody has said
+  // anything on it, so it ends without a goodbye that would need an answer of its own.
+  for (const s of trying) (s as WebSocket & { terminate(): void }).terminate();
+  trying.clear();
   for (const e of MACHINE_EXTS) e.park?.();
 }
 
