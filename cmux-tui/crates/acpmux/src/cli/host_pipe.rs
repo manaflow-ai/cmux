@@ -8,7 +8,7 @@
 //! Leo, 2026-11-23: "we ought to have more graceful handoffs... similar to network drains".
 
 use anyhow::{Result, anyhow};
-use cmux_remote::provider::MachinePipeDialer;
+use cmux_remote::provider::{MachinePipeDialer, at_a_terminal};
 use cmux_remote::resume_hold::Held;
 
 pub async fn run(machine: String, port: u16) -> Result<()> {
@@ -20,6 +20,8 @@ pub async fn run(machine: String, port: u16) -> Result<()> {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
     let dialer = MachinePipeDialer::new(crate::config::socket_path(), machine);
+    // An ssh somebody types starts a machine cmux paused; one the app or a daemon runs does not.
+    let dialer = if at_a_terminal() { dialer.for_act() } else { dialer };
     let stdio = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
     match dialer.hold(port, stdio).await {
         Ok(Held::Finished) => Ok(()),

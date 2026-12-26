@@ -29,7 +29,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use cmux_remote::phase_timing::mark;
 
 use super::{
-    REMOTE_VALUE_OPTIONS, credential_free_route_hint, parse_connect_flags, start_for_person,
+    REMOTE_VALUE_OPTIONS, credential_free_route_hint, parse_connect_flags, start_connected,
     tokio_runtime,
 };
 use crate::localization::catalog;
@@ -364,7 +364,7 @@ pub(super) fn run_exec(args: &[String]) -> anyhow::Result<()> {
 fn exec(args: &[String]) -> anyhow::Result<i32> {
     let parsed = parse_exec_args(args)?;
     let flags = parse_connect_flags(&parsed.connect)?;
-    let connected = start_for_person(flags)?;
+    let connected = start_connected(flags)?;
     mark("connected");
     let runtime = tokio_runtime()?;
     let result = runtime.block_on(async {
@@ -751,7 +751,7 @@ pub(super) fn run_cp(args: &[String]) -> anyhow::Result<()> {
     let mut flags = parse_connect_flags(&parsed.connect)?;
     // A refusal that ends the connect is a JSON line too.
     flags.json |= parsed.json;
-    let connected = start_for_person(flags)?;
+    let connected = start_connected(flags)?;
     let runtime = tokio_runtime()?;
     let result = runtime.block_on(async {
         let client = WorkspaceClient::connect(connected.runtime.multiplexer().clone()).await?;
