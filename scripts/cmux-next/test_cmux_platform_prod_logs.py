@@ -1872,7 +1872,7 @@ class CountTests(unittest.TestCase):
         words = [*logs.COUNT_ROUTES, *logs.PLATFORM_MSGS, *logs.VM_EVENTS, *logs.SNAPSHOT_EVENTS, *logs.MACHINE_EVENTS,
                  *logs.CENSUS_EVENTS, *logs.CV2_EVENTS, *logs.VM_MSGS, *logs.FORUM_ROWS,
                  logs.INCLUDED_PAID, logs.TERM_BACK, logs.TURNS_OFF, logs.TURNS_NOT_TAKEN, logs.BIND_EXIT,
-                 logs.BIND_DONE]
+                 logs.BIND_DONE, logs.MEMORY_OUT]
         self.assertTrue(all(logs.count_needle_ok(w) for w in words))
         # Two older sentences hold a comma or a semicolon, which the input cannot carry; no new one may join them.
         self.assertEqual({w for w in words if not logs.base.NEEDLE_OK.match(w)},
@@ -1962,6 +1962,33 @@ class CountTests(unittest.TestCase):
                                         "because its code was updated.", "e"))["log"],
                          {"msg": late, "why": "code_updated"})
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "something new"):
+            self.assertNotIn(leak, json.dumps([head, rows]))
+
+    def test_count_says_which_class_was_reset_for_memory_and_no_more(self):
+        word = "isolate exceeded its memory limit"
+        said = f"Durable Object's {word} and was reset."
+        self.assertTrue(logs.count_needle_ok(word))
+        self.assertEqual(logs.window_needle([word]), word)
+
+        def ev(eid, entry="CloudDO", error=None, message=None):
+            e = event("x", status=500)
+            e["timestamp"], e["$metadata"] = self.T0 + 5, {"id": eid}
+            if error:
+                e["$metadata"]["error"] = error
+            if message:
+                e["$metadata"]["message"] = message
+            e["$workers"]["entrypoint"] = entry
+            return e
+        evs = [ev("a", error=said), ev("b", message=f"Error: {said} {TEAM}"), ev("c", entry="CloudV2Team", error=said),
+               # In a console line of ours that quotes it, with ids beside it.
+               ev("d", message=json.dumps({"msg": "cloud provider call failed", "team": TEAM, "error": said})),
+               ev("e", entry=VM, error=said),
+               # The words are only in the address: no reset.
+               ev("f", message="something else")]
+        head, rows = logs.count_totals({word: (evs, 1, 0)}, 1)
+        self.assertEqual(sorted((r["in"], r["n"]) for r in rows), [("CloudDO", 3), ("CloudV2Team", 1), ("other", 1)])
+        self.assertEqual(head["per_needle"][word], {"events": 5, "other_text": 1, "reads": 1, "chunks_cut": 0})
+        for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
             self.assertNotIn(leak, json.dumps([head, rows]))
 
     def test_vm_log_keeps_a_resent_start_with_its_state(self):

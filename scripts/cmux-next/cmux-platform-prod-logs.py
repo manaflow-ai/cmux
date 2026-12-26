@@ -2121,6 +2121,23 @@ def term_back(e):
     return None
 
 
+# Cloudflare's own words when a Durable Object is reset because its isolate is out of memory: everybody connected to it is
+# cut off, and the request under way answers 500. Staging said so on 2026-12-26 at a machine's create. It names no one;
+# only that it happened, and in which class, leaves.
+MEMORY_OUT = "isolate exceeded its memory limit"
+
+
+def memory_out(e):
+    """An event whose error is Cloudflare's own out-of-memory reset, or None for any other event."""
+    said = (base.dig(e, "$metadata", "error"), base.dig(e, "$metadata", "message"), base.dig(e, "message"),
+            base.dig(e, "source", "message"), base.dig(e, "source", "error"), base.dig(e, "source"))
+    if not any(isinstance(x, str) and MEMORY_OUT in x for x in said):
+        return None
+    entry = base.dig(e, "$workers", "entrypoint")
+    known = isinstance(entry, str) and RPC_METHOD.fullmatch(entry) and not base.ID_LIKE.search(entry)
+    return {"msg": MEMORY_OUT, "in": entry if known else "other"}
+
+
 # cmux-platform workers/cmux-cloud-v2 platform.ts bind: putting the agent on a chat machine answered a non-zero exit and
 # is tried once more. A text line whose end is the machine's own stderr, so only fixed words leave: the exit code, the
 # line of our install script its ERR trap names, that line's command word and our own file it touches, and one class of
@@ -2258,6 +2275,11 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
+    # Asked before the console line: our own error line may quote it, and its fields say nothing of it.
+    out = memory_out(e)
+    if out is not None:
+        rec["log"] = out
+        return rec
     paid = (included_paid(e) or term_back(e) or turns_off(e) or bind_exit(e) or bind_done(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
@@ -2448,7 +2470,7 @@ def window_needle(needles):
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS
-            or needle in (TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE)):
+            or needle in (TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE, MEMORY_OUT)):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2487,7 +2509,7 @@ def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
-            or needle in (INCLUDED_PAID, TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE))
+            or needle in (INCLUDED_PAID, TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE, MEMORY_OUT))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
