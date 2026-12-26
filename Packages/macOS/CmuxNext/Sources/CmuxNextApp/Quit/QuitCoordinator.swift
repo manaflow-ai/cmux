@@ -199,6 +199,7 @@ final class QuitCoordinator {
         // The quit is decided: an end before AppKit's reply (a bounded wait's SIGKILL, a slow Chromium shutdown) is still
         // a quit the user asked for, not a crash. Awaited (500 ms bound) so `quitting` is on disk first; written off main.
         await services.crashRecovery.quitBegan()
+        await services.apps.client.reportCleanQuit() // settles this launch for safe mode's crash loop rule, bounded
         DebugTimings.markLaunch("quit.marked")
         // Share the quit budget with saving the windows and daemon state.
         let helperPanes = (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes
