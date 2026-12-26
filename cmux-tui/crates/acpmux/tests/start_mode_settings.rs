@@ -386,3 +386,70 @@ async fn a_forced_value_acpmux_cannot_read_never_gives_full_access_and_unforced_
     assert_eq!(app.chat(&dir, "codex").await.1, "agent-full-access");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An administrator who turns Particle inference off (`DisabledFeatures`, pushed by the app as
+/// `particleInference: false`): no new chat, model switch or prompt reaches Particle, a restarted
+/// daemon still refuses before the app pushes again, every other agent works, and lifting the
+/// policy (or an app that never sends it) allows Particle.
+#[tokio::test]
+async fn particle_inference_turned_off_by_policy_stays_off_across_a_restart() {
+    let dir = home("particle", json!({}));
+    let path = dir.join("config.json");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    config["harnesses"]["particle"] = config["harnesses"]["codex"].clone();
+    std::fs::write(&path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+    let settings = dir.join("cmux-next.json");
+    std::fs::write(&settings, "{}").unwrap();
+    let _env = ENV.lock().await;
+    // SAFETY: tests in this binary hold `ENV`; set before the daemon starts.
+    unsafe {
+        std::env::set_var("CMUX_NEXT_CONFIG_FILE", &settings);
+        std::env::set_var("ACPMUX_HOME", &dir);
+    }
+    let push = |allowed: Value| {
+        json!({"enabled": true, "discovery": false, "roots": [], "managedRoots": [],
+               "particleInference": allowed})
+    };
+    let refused = |r: &Value| {
+        let message = r["error"]["message"].as_str().unwrap_or_else(|| panic!("not refused: {r}"));
+        assert!(message.contains("turned off by your organization"), "{r}");
+    };
+    let daemon = hub(&dir);
+    let mut app = Client::app(&daemon).await;
+    let mut socket = Client::new(&daemon, Origin::Local, ConnAuth::LocalSocket);
+    socket.call("initialize", json!({"protocolVersion": 1})).await;
+    // Nothing pushed: allowed. This chat runs when the policy arrives.
+    let (running, _) = app.chat(&dir, "particle").await;
+    let (other, _) = app.chat(&dir, "codex").await;
+
+    let r = socket.call("_acpmux/chat_settings", push(json!(false))).await;
+    assert_eq!(r["result"]["applied"], true, "{r}");
+    refused(&app.new_chat(&dir, "particle").await);
+    let prompt = json!([{"type": "text", "text": "hi"}]);
+    refused(
+        &app.call("session/prompt", json!({"sessionId": running, "prompt": prompt.clone()})).await,
+    );
+    refused(
+        &app.call(
+            "session/set_model",
+            json!({"sessionId": other, "modelId": "particle-ai/particle-1"}),
+        )
+        .await,
+    );
+    app.chat(&dir, "codex").await;
+    // A value acpmux cannot read is an error, never "allowed".
+    let r = socket.call("_acpmux/chat_settings", push(json!("no"))).await;
+    assert!(r.get("error").is_some(), "{r}");
+    refused(&app.new_chat(&dir, "particle").await);
+    drop((app, socket, daemon));
+
+    let daemon = hub(&dir);
+    let mut app = Client::app(&daemon).await;
+    refused(&app.new_chat(&dir, "particle").await);
+    app.chat(&dir, "codex").await;
+    let mut socket = Client::new(&daemon, Origin::Local, ConnAuth::LocalSocket);
+    socket.call("initialize", json!({"protocolVersion": 1})).await;
+    socket.call("_acpmux/chat_settings", push(json!(true))).await;
+    app.chat(&dir, "particle").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
