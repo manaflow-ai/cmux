@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDaemon
+import CmuxNextRemote
 import CmuxNextTerminal
 
 /// Surfaces of remote-terminal tabs (plans/cmux-next/data-model.md 1.2b):
@@ -25,7 +26,7 @@ extension TabContentCache {
             attachment: .unplaced(terminalResourceID: resource, generation: generation),
             initialSize: resolved ?? CellSize(cols: 80, rows: 24),
             targetSize: render ? targetSize : nil)
-        let io = DaemonTerminalIO(target: target, resizes: resizes, visible: render, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local",
+        let io = DaemonTerminalIO(target: target, resizes: resizes, visible: render, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local", viewer: ServerReach.isJoinedMac(machineID: daemon.machineID),
                                   policyBlocked: daemon.policyBlock.check, endpoint: { try await daemon.endpoint() })
         let session = TerminalSession(io: io, ownsGeometry: true, localEcho: localEcho,
                                       initialFrame: initialFrame, initialScale: initialScale)

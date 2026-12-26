@@ -103,6 +103,7 @@ import Testing
 
     @Test func theJoinLineIsOffWithCloud() {
         #expect(ActionFeature(controlMethod: "device.join_line") == .cloud)
+        #expect(ActionFeature(controlMethod: "machine.open") == .cloud)
         #expect(ActionFeature(controlMethod: "machine.list") == nil)
     }
 }

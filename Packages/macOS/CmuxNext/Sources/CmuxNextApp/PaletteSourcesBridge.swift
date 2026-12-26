@@ -94,7 +94,11 @@ enum PaletteSourcesBridge {
                                                 next: bookmarkTargets, read: { windows.machines(includeDisconnected: true) })
         let remote = RefreshingPaletteTargetSource(kind: .machine, actions: Set(descriptors.filter { $0.paletteTargetSource == "remote" }.map(\.id)),
                                                    next: all, read: { windows.machines(includeDisconnected: true).filter { $0.id != MachineRegistry.localID } })
-        let remoteGroups = RefreshingPaletteTargetSource(kind: .machine, actions: ["remote.removeGroup"], next: remote) { [weak services] in
+        // Reconnect's picker also opens the person's Macs that have no session here yet.
+        let macs = RefreshingPaletteTargetSource(kind: .machine, actions: ["machine.reconnect"], next: remote) { [weak services] in
+            windows.machines(includeDisconnected: true).filter { $0.id != MachineRegistry.localID } + (services.map(MachineRowActions.openableMacs) ?? [])
+        }
+        let remoteGroups = RefreshingPaletteTargetSource(kind: .machine, actions: ["remote.removeGroup"], next: macs) { [weak services] in
             guard let services, let store = services.sidebarDoc.activeStore else { return [] }
             return windows.machines(includeDisconnected: true).filter {
                 guard let session = services.machines.anyDaemon(machine: $0.id)?.store.registryID else { return false }

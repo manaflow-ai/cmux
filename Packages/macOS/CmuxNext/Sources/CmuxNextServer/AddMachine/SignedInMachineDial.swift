@@ -18,10 +18,9 @@ public protocol JoinedDialLine: AnyObject {
 ///
 /// Over one acpmux line: the route acpmux keeps for that Mac (`_acpmux/machine_routes`), then the probe
 /// (`_acpmux/machine_route_probe`), which that Mac answers from its person's consent and which records
-/// its one ask there (its consent card shows it). Once it allows, the route's socket becomes a server's
-/// `unix` route (``ServerReach/signedInMachine(daemonID:socket:name:)``, the app's `ServerReachService`),
-/// and the workspace opens on it once its session connects. Nothing here loops: a
-/// caller asks again.
+/// its one ask there (its consent card shows it). Once it allows, that Mac becomes a server of the app's
+/// (``ServerReach/signedInMachine(_:name:)``, `ServerReachService`), and the workspace opens on it once its
+/// session connects. Nothing here loops: a caller asks again.
 @MainActor
 public struct SignedInMachineDial {
     /// How long the route's session may take to connect after the probe passed.
@@ -29,16 +28,16 @@ public struct SignedInMachineDial {
 
     /// A new line, or nil when no acpmux answers.
     let line: @MainActor () async -> (any JoinedDialLine)?
-    /// Shows `reach` as a server for the joined machine `joined` (its id) and connects it; false: not now
-    /// (signed out).
-    let openRoute: @MainActor (_ reach: ServerReach, _ joined: String) -> Bool
+    /// Shows the joined machine whose daemon is `peer` as a server and connects it on `socket`, the way in
+    /// just probed; its machine id, or nil: not now (signed out).
+    let openRoute: @MainActor (_ machine: JoinedMachine, _ peer: String, _ socket: String) -> String?
     /// Whether the session of a machine id is connected; nil once there is none.
     let isConnected: @MainActor (_ machineID: String) -> Bool?
     /// New Workspace on a machine id (`workspace.newOnMachine`); false when it did not run.
     let newWorkspace: @MainActor (_ machineID: String) -> Bool
 
     public init(line: @escaping @MainActor () async -> (any JoinedDialLine)?,
-                openRoute: @escaping @MainActor (ServerReach, String) -> Bool,
+                openRoute: @escaping @MainActor (JoinedMachine, String, String) -> String?,
                 isConnected: @escaping @MainActor (String) -> Bool?,
                 newWorkspace: @escaping @MainActor (String) -> Bool) {
         self.line = line
@@ -48,21 +47,15 @@ public struct SignedInMachineDial {
     }
 
     public func open(_ machine: JoinedMachine) async -> JoinedDialAnswer {
-        guard let line = await line() else { return .unavailable("acpmux") }
-        defer { line.close() }
-        let routes = (await line.call("_acpmux/machine_routes", [:]))?["machines"] as? [[String: Any]] ?? []
-        guard let route = machine.route(in: routes), let daemonID = route["daemonId"] as? String else {
-            return .unavailable("machine.unlisted")
+        let found: (peer: String, socket: String)
+        do throws(JoinedRouteRefused) {
+            found = try await JoinedMacRoute.ask(line, platform: machine.platform) { machine.route(in: $0) }
+        } catch {
+            return error.answer
         }
-        guard await line.call("_acpmux/machine_route_probe", ["daemonId": daemonID]) != nil else {
-            return JoinedDialAnswer(refusal: line.lastErrorReason, platform: machine.platform)
-        }
-        guard let socket = route["socket"] as? String,
-              let reach = try? ServerReach.signedInMachine(daemonID: daemonID, socket: socket, name: machine.name),
-              openRoute(reach, machine.id)
-        else { return .unavailable("route.socket") }
-        guard await connected(reach.machineID, within: Self.connectLimit) else { return .unavailable("route.connect") }
-        return newWorkspace(reach.machineID) ? .opened : .unavailable("workspace")
+        guard let machineID = openRoute(machine, found.peer, found.socket) else { return .unavailable("route.socket") }
+        guard await connected(machineID, within: Self.connectLimit) else { return .unavailable("route.connect") }
+        return newWorkspace(machineID) ? .opened : .unavailable("workspace")
     }
 
     /// Whether the session of `machineID` connects within `limit`: event-driven, on its connection state
@@ -95,8 +88,9 @@ nonisolated enum DialWait: Equatable, Sendable { case pending, connected, gone }
     var passed = false
 }
 
-/// The joined Macs reached through the hub that the person opened a workspace on, in the app's servers
-/// (`ServerReachService`): kept across reads of the paired servers until the account changes.
+/// The joined Macs reached through the hub that the person opened, in the app's servers
+/// (`ServerReachService`): kept across reads of the paired servers until the person removes one or the
+/// account changes.
 @MainActor
 public final class SignedInMachineRoutes {
     /// A server's machine id to the joined machine's id (`JoinedMachine.id`): its Machines row stays that
@@ -109,6 +103,12 @@ public final class SignedInMachineRoutes {
     public func record(_ reach: ServerReach, joined: String) {
         reaches[reach.machineID] = reach
         joinedByMachine[reach.machineID] = joined
+    }
+
+    /// The person removed it: a read no longer keeps it.
+    public func forget(_ machineID: String) {
+        reaches[machineID] = nil
+        joinedByMachine[machineID] = nil
     }
 
     /// The account changed: none is kept.

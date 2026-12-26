@@ -190,6 +190,15 @@ has the id `joined:<id>`, which `cmux action run machine.reconnect --target
 machine:<id>` takes. It reads `cmux machine list` once first unless
 `--no-refresh`.
 
+`device <name> open` works with every build: it calls the app's
+`machine.open {machine}` and shows one of your own Macs, signed in to the same
+account, as one group in the sidebar with its live workspaces. `<name>` is an
+id, `joined:<id>`, a name or a host name. It makes nothing on that Mac and
+moves no focus there or here. The reply is `{machine, name}` once it is
+connected; else the error is `consent.required` (allow this Mac on that one,
+then run it again), `unavailable` or `not_found`. It is refused with Cloud
+turned off.
+
 `app join-line [--mint] [--name <name>] [--no-open]` works with every build:
 it calls the app's `device.join_line`, Add Device's "Any machine" way. It
 opens the card on that way unless `--no-open`; `--mint` presses Make Line

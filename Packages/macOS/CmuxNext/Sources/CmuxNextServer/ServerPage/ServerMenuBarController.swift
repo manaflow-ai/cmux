@@ -1,8 +1,5 @@
-import AppKit
-import CmuxNextDaemonService
+public import AppKit
 import CmuxNextDesign
-import CmuxNextIcons
-import CmuxNextServer
 import os
 
 /// The Mac server's menu bar item (plans/cmux-next/server.md 3 and 14).
@@ -13,9 +10,9 @@ import os
 /// popover; Add Server is a native card (``AddServerDialog``). The item owns no server state: every
 /// change is an intent to the source, through one ``ServerModel`` and its ``ServerPageProvider``.
 @MainActor
-final class ServerMenuBarController: NSObject {
+public final class ServerMenuBarController: NSObject {
     /// The popover's routes on the server card page.
-    enum Route: String {
+    public enum Route: String {
         case panel = "server-panel"
         case health = "server-health"
         case pairing = "server-pairing"
@@ -38,27 +35,35 @@ final class ServerMenuBarController: NSObject {
     private let makeSource: @MainActor () -> (any ServerSource)?
     /// The QR code of a payload as a PNG data URL.
     private let qr: (String) -> String?
+    private let personOnlyMessage: String
+    private let makeIcon: @MainActor () -> NSImage
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.server-menu")
 
-    init(makeSource: @escaping @MainActor () -> (any ServerSource)? = { MockServerSource(scenario: .healthyMac) },
+    /// - Parameter personOnlyMessage: The page's answer to a change only the person may make.
+    /// - Parameter icon: The menu bar item's icon.
+    public init(makeSource: @escaping @MainActor () -> (any ServerSource)? = { MockServerSource(scenario: .healthyMac) },
          makeAddServer: @escaping @MainActor (ServerModel) -> AddServerDialog = { AddServerDialog(model: $0) },
-         makeInvite: @escaping @MainActor () -> PairInviteDialog? = { nil }, qr: @escaping (String) -> String? = { _ in nil }) {
+         makeInvite: @escaping @MainActor () -> PairInviteDialog? = { nil }, qr: @escaping (String) -> String? = { _ in nil },
+         personOnlyMessage: String = "",
+                icon: @escaping @MainActor () -> NSImage = { NSImage() }) {
         self.makeSource = makeSource
         self.makeAddServer = makeAddServer
         self.makeInvite = makeInvite
         self.qr = qr
+        self.personOnlyMessage = personOnlyMessage
+        makeIcon = icon
         super.init()
     }
 
-    var isShown: Bool { item != nil }
+    public var isShown: Bool { item != nil }
 
     /// Puts the item in the menu bar (idempotent).
-    func show() {
+    public func show() {
         guard item == nil else { return }
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            let image = NSImage.icon(.machineRemote, size: 16)
-            image.accessibilityDescription = String(localized: "server.menuBar.accessibility", defaultValue: "cmux server", table: "Server", bundle: .module.inAppLanguage)
+            let image = makeIcon()
+            image.accessibilityDescription = String(localized: "server.menuBar.accessibility", defaultValue: "cmux server", table: "Server", bundle: .localizedModule)
             button.image = image
             button.target = self
             button.action = #selector(togglePanel(_:))
@@ -67,7 +72,7 @@ final class ServerMenuBarController: NSObject {
     }
 
     /// Removes the item and closes its popover and cards (Add Server; an open invite's session ends).
-    func hide() {
+    public func hide() {
         popover?.close()
         addServer?.close()
         invite?.close()
@@ -78,7 +83,7 @@ final class ServerMenuBarController: NSObject {
     }
 
     /// Opens `route` under the item. User-initiated only (palette or click).
-    func open(_ route: Route) {
+    public func open(_ route: Route) {
         show()
         guard let button = item?.button, let provider = currentProvider() else {
             return Self.logger.fault("server menu: no source (the App's services are gone)")
@@ -92,7 +97,7 @@ final class ServerMenuBarController: NSObject {
     /// over full screen; it puts nothing in the menu bar. Opened by hand (`code` nil) it takes the
     /// keys for the code field; a code that arrived from outside (a pairing link, a script without
     /// the words) shows without taking them, so the person's typing goes on until they click the card.
-    func openAddServer(code: String? = nil) {
+    public func openAddServer(code: String? = nil) {
         guard let provider = currentProvider() else { return Self.logger.fault("server card: no source (the App's services are gone)") }
         if let code { provider.model.beginApproval(code: code) } else { provider.model.beginApproval() }
         addServer = addServer ?? makeAddServer(provider.model)
@@ -102,7 +107,7 @@ final class ServerMenuBarController: NSObject {
     /// Shows the native Pair Another Machine card top center over the front cmux window, with the keys, and mints a
     /// new invite (a card still showing a live one keeps it). Opened by a person only: the palette's person-only
     /// action and Add Device's hand-off.
-    func openInvite() { invite?.open(over: Self.frontWindow()) }
+    public func openInvite() { invite?.open(over: Self.frontWindow()) }
 
     /// The cmux window the card belongs over: the main window, else the
     /// frontmost visible ordinary window.
@@ -123,7 +128,7 @@ final class ServerMenuBarController: NSObject {
     private func currentProvider() -> ServerPageProvider? {
         if provider == nil {
             guard let source = makeSource() else { return nil }
-            provider = ServerPageProvider(model: ServerModel(source: source), personOnlyMessage: RefusalStrings.personOnlyFromPage, qr: qr)
+            provider = ServerPageProvider(model: ServerModel(source: source), personOnlyMessage: personOnlyMessage, qr: qr)
         }
         if !running { provider?.model.start() }
         running = true

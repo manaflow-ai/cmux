@@ -10,6 +10,7 @@ import CmuxNextSidebar
 // A short main-actor read of observable state; no network. `machine.list {refresh?}` and
 // `device.join_line {open?, mint?, name?}`: the Machines section's rows and Add Device's join line
 // (CmuxNextServer MachineAutomation); `refresh` (default true) reads `cmux machine list` once first.
+// `machine.open {machine}`: Open on one of the person's Macs (`cmux device NAME open`).
 extension AppControl {
     func registerRemoteMethods(_ services: AppServices) {
         service?.router.register([
@@ -39,12 +40,29 @@ extension AppControl {
                 guard let services else { return .null }
                 return try await Self.joinLine(call.params, services)
             }.withDeadline(.fixed(AddDeviceCard.automationDeadline)),
+            .async("machine.open") { [weak services] call in
+                guard let services else { return .null }
+                return try await Self.openMachine(call.params, services)
+            }.withDeadline(.fixed(AddDeviceCard.automationDeadline)),
         ])
     }
 
     @MainActor private static func joinLine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
         if let refusal = ControlError.policyRefusal("device.join_line", disabled: services.registry.disabledFeatures) { throw refusal }
         return await services.addDevice.automationJoinLine(params, over: services.windows.active?.window)
+    }
+
+    /// `machine.open {machine}` (an id, `joined:<id>`, a name or a host name): `{machine, name}` once it is
+    /// connected, or why it is not (`consent.required` when that Mac's person has not allowed this one).
+    @MainActor static func openMachine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
+        if let refusal = ControlError.policyRefusal("machine.open", disabled: services.registry.disabledFeatures) { throw refusal }
+        guard let name = params["machine"]?.stringValue, !name.isEmpty else { throw ControlError(code: "invalid_params", message: "machine is required") }
+        switch await MachineRowActions.openMac(name, services: services) {
+        case .success(let id):
+            return .object(["machine": .string(id), "name": .string(services.machines.machineName(id) ?? name)])
+        case .failure(let refusal):
+            throw ControlError(code: refusal.code, message: refusal.message ?? name)
+        }
     }
 
     @MainActor private static func machineRows(_ services: AppServices) -> JSONValue {

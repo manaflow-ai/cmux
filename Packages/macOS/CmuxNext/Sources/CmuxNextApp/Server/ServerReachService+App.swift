@@ -1,7 +1,9 @@
+import AppKit
 import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextHostedChief
+import CmuxNextIcons
 import CmuxNextMobileHost
 import CmuxNextPages
 import CmuxNextRemote
@@ -41,6 +43,12 @@ extension ServerReachService {
                     environment["CMUX_TUI_STATE_DIR"] = stateDirectory.path
                 }
                 return ServerReachPlan.defaultLinkSetupFile(environment: environment, home: NSHomeDirectory())
+            },
+            joinedRoute: { [weak services] peer in
+                JoinedMacRoute(peer: peer) { [weak services] in
+                    guard let services, let environment = QuitAgents.environment(services) else { return nil }
+                    return await AcpmuxPersonLine.open(environment, deadline: .seconds(30))
+                }
             })
     }
 }
@@ -59,7 +67,8 @@ extension ServerMenuBarController {
             d.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
             return d
         },
-        qr: { [qrCode = PairingQRCode()] in qrCode.pngDataURL(for: $0) })
+        qr: { [qrCode = PairingQRCode()] in qrCode.pngDataURL(for: $0) }, personOnlyMessage: RefusalStrings.personOnlyFromPage,
+        icon: { NSImage.icon(.machineRemote, size: 16) })
     }
 }
 

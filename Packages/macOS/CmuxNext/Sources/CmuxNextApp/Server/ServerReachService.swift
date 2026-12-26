@@ -60,11 +60,15 @@ final class ServerReachService {
     private(set) var policyDisabled = false
     /// Joined Macs opened on their acpmux route (``openSignedIn(_:joined:)``), kept across reads.
     let signedIn = SignedInMachineRoutes()
+    /// The way in to a joined Mac, by its peer id (``JoinedMacRoute``); nil in a test that dials none.
+    private let joinedRoute: @MainActor (String) -> JoinedMacRoute?
 
     init(machines: MachineRegistry, mainWork: MainWorkScheduler, call: @escaping Call, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
          binary: URL?, local: @escaping @MainActor () -> ServerReachPlan.LocalServer? = { nil },
          linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = ServerReachService.noLinkPeers, cli: URL? = nil,
-         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher) {
+         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher,
+         joinedRoute: @escaping @MainActor (String) -> JoinedMacRoute? = { _ in nil }) {
+        self.joinedRoute = joinedRoute
         (self.linkSetupFile, self.makeWatcher, self.cli) = (linkSetupFile, makeWatcher, cli)
         self.machines = machines
         self.mainWork = mainWork
@@ -238,37 +242,59 @@ final class ServerReachService {
         }
     }
 
-    /// A joined Mac whose person allowed this account's other Macs, on its acpmux route
-    /// (``SignedInMachineDial``): shown and connected now, kept until the account changes; false signed out.
-    func openSignedIn(_ reach: ServerReach, joined: String) -> Bool {
-        guard signedInUser() != nil else { return false }
-        signedIn.record(reach, joined: joined)
+    /// The joined Mac `joined` (its daemon is `peer`), whose person allowed this account's other Macs
+    /// (``SignedInMachineDial``): shown and connected now on `socket`, the way in just probed. It stays, also
+    /// across launches, until the person removes it or the account changes. Its machine id; nil signed out.
+    func openSignedIn(_ joined: JoinedMachine, peer: String, socket: String) -> String? {
+        guard let user = signedInUser(),
+              let reach = try? ServerReach.signedInMachine(.init(peer: peer, machine: joined.id, account: ServerReach.accountDigest(user)),
+                                                           name: String(joined.name.prefix(80))) else { return nil }
+        signedIn.record(reach, joined: joined.id)
         removed.remove(reach.hostID)
-        guard let shown = machines.server(reach.machineID) else {
-            add(reach, connect: true)
-            return true
+        if let shown = machines.server(reach.machineID), shown.reach == reach {
+            shown.joinedRoute?.prime(socket)
+            if !policyDisabled { shown.connect() }
+        } else {
+            _ = machines.removeServer(reach.machineID)?.close()
+            add(reach, connect: true, primed: socket)
         }
-        if shown.reach != reach { reroute(reach) } else if !policyDisabled { shown.connect() }
+        return reach.machineID
+    }
+
+    /// Takes the joined Mac `machineID` out of the sidebar and forgets it here. Nothing on that Mac changes.
+    /// False: it is not a joined Mac's session.
+    func removeSignedIn(_ machineID: String) -> Bool {
+        guard machines.server(machineID)?.reach.joinedMac != nil else { return false }
+        // task-owner: one removal; ends with the registry's answer.
+        Task { await remove(machineID) }
         return true
     }
 
     /// Restores servers the registry holds that this run has not seen.
     func restore(_ records: [SessionRecord]) {
-        guard signedInUser() != nil else { return }
+        guard let user = signedInUser() else { return }
         for record in records {
             guard let fields = record.transport.flatMap(\.stringFields), let reach = ServerReach(transportFields: fields),
                   !removed.contains(reach.hostID), machines.server(reach.machineID) == nil else { continue }
             // A `unix` record restores only this Mac's own brain socket.
             if case .unix(let path) = reach.route, path != local()?.brainSocket { continue }
+            if let mac = reach.joinedMac {
+                // Another account's Mac is none of this person's.
+                guard mac.account.isEmpty, !user.isEmpty else { continue }
+                signedIn.record(reach, joined: mac.machine)
+            }
             add(reach, connect: fields["connect"] != "false")
+            // Its group shows, and says why, before that Mac first answers in this run.
+            if reach.joinedMac != nil { machines.server(reach.machineID)?.daemon.store.rememberSession(record.id) }
         }
     }
 
-    private func add(_ reach: ServerReach, connect: Bool) {
+    private func add(_ reach: ServerReach, connect: Bool, primed: String? = nil) {
         guard machines.server(reach.machineID) == nil else { return }
         let session = ServerMachineSession(reach: reach, binary: binary, paths: paths, environment: SSHService.environment,
                                            localIdentity: { [machines] in machines.local.identity }, cli: cli,
-                                           mainWork: mainWork)
+                                           mainWork: mainWork, joinedRoute: reach.joinedMac.flatMap { joinedRoute($0.peer) })
+        if let primed { session.joinedRoute?.prime(primed) }
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText

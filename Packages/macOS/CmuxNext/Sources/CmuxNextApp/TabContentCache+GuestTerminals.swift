@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDaemon
+import CmuxNextRemote
 import CmuxNextTerminal
 
 /// A second live view of a daemon terminal, for a window that shows a workspace another window
@@ -20,7 +21,7 @@ extension TabContentCache {
         let target = DaemonTerminalIO.Target(attachment: attach, initialSize: targetSize ?? tab.size ?? CellSize(cols: 80, rows: 24),
                                              targetSize: visible ? targetSize : nil, cursorDefault: .user)
         let io = DaemonTerminalIO(target: target, resizes: resizes, visible: visible, remoteShell: !daemon.isLocal,
-                                  uploadsPasteboardFiles: daemon.machineID != "local", policyBlocked: daemon.policyBlock.check,
+                                  uploadsPasteboardFiles: daemon.machineID != "local", viewer: ServerReach.isJoinedMac(machineID: daemon.machineID), policyBlocked: daemon.policyBlock.check,
                                   endpoint: { try await daemon.endpoint() })
         let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(daemon.terminalIdentity(of: tab), carrying: nil)

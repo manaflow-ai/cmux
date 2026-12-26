@@ -94,12 +94,14 @@ public struct SidebarDocMachines {
     /// Keeps `store` current: it refreshes when the home daemon connects or starts serving the document, and it shows
     /// the live workspaces (`connectedRemotes`: the sessions of the connected remote machines) after each document or
     /// live-set change; `shown` gets the band layout it shows.
+    /// The two follows run until cancelled: the app's own document never is, a ``SidebarDocMirror`` is at its close.
+    @discardableResult
     public func follow(_ store: SidebarDocStore, connected: @escaping @MainActor () -> Bool, serves: @escaping @MainActor () -> Bool,
-                       connectedRemotes: @escaping @MainActor () -> Set<String>, shown: @escaping @MainActor (SidebarLayoutDocument?) -> Void) {
-        // task-owner: the app's services (live for the app); event-driven (Observation)
-        Task { for await _ in ObservationStream({ (connected(), serves()) }) { store.refresh() } }
-        // task-owner: the app's services; one view call per document or live-set change, made off the main actor
-        Task {
+                       connectedRemotes: @escaping @MainActor () -> Set<String>, shown: @escaping @MainActor (SidebarLayoutDocument?) -> Void) -> [Task<Void, Never>] {
+        // task-owner: the caller (the app's services, live for the app; a mirror, until its close); event-driven (Observation)
+        let refreshes = Task { for await _ in ObservationStream({ (connected(), serves()) }) { store.refresh() } }
+        // task-owner: the caller, as above; one view call per document or live-set change, made off the main actor
+        let shows = Task {
             // A trigger: a document change (`version`) with the same live set still redraws the bands.
             for await live in ObservationStream({ () -> ObservationTrigger<[SidebarDocWorkspaceRef]> in
                 _ = (store.version, store.isActive)
@@ -109,6 +111,7 @@ public struct SidebarDocMachines {
                 shown(store.shown?.layout)
             }
         }
+        return [refreshes, shows]
     }
 
     /// Draws the sidebar document the daemon's launch snapshot saved (`data`, `LaunchSnapshot.sidebarDoc`) now, in the

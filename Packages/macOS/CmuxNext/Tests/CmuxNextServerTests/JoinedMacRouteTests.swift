@@ -1,0 +1,122 @@
+@testable import CmuxNextServer
+import Testing
+
+/// How the app finds a way in to one of the person's Macs, at every connection. That Mac's person decides:
+/// an ask it has not allowed shows there, so nothing but a person's Open or Reconnect may ask twice.
+@MainActor struct JoinedMacRouteTests {
+    @MainActor final class Line: JoinedDialLine {
+        var routes: [[String: Any]] = [["daemonId": "peer-1", "socket": "/tmp/route-1.sock"]]
+        var refusal: String?
+        var probes: [String] = []
+        var closed = 0
+        var lastErrorReason: String? { refusal }
+
+        func call(_ method: String, _ params: [String: Any]) async -> [String: Any]? {
+            if method == "_acpmux/machine_routes" { return ["machines": routes] }
+            probes.append(params["daemonId"] as? String ?? "")
+            return refusal == nil ? [:] : nil
+        }
+
+        func close() { closed += 1 }
+    }
+
+    private func refusal(_ route: JoinedMacRoute) async -> JoinedDialAnswer? {
+        do throws(JoinedRouteRefused) {
+            _ = try await route.socket()
+            return nil
+        } catch { return error.answer }
+    }
+
+    @Test func eachConnectionAsksForItsWayIn() async throws {
+        let line = Line(), route = JoinedMacRoute(peer: "peer-1") { line }
+        #expect(try await route.socket() == "/tmp/route-1.sock")
+        line.routes = [["daemonId": "peer-1", "socket": "/tmp/route-2.sock"]]
+        #expect(try await route.socket() == "/tmp/route-2.sock", "a reconnect must not reuse the old way in")
+        #expect(line.probes == ["peer-1", "peer-1"] && line.closed == 2)
+        #expect(route.refusal == nil)
+    }
+
+    @Test(arguments: ["consent.required", "consent.declined"])
+    func aRetryNeverAsksThatMacsPersonAgain(reason: String) async throws {
+        let line = Line(), route = JoinedMacRoute(peer: "peer-1") { line }
+        line.refusal = reason
+        let first = await refusal(route)
+        #expect(first?.waitsForPerson == true)
+        #expect(await refusal(route) == first)
+        #expect(line.probes.count == 1, "a retry put a second ask on the other Mac's screen")
+        #expect(first?.reason(name: "Studio")?.contains("Studio") == true)
+
+        route.personAsked()
+        line.refusal = nil
+        #expect(try await route.socket() == "/tmp/route-1.sock")
+        #expect(line.probes.count == 2 && route.refusal == nil)
+    }
+
+    @Test func aMacThatIsOffIsAskedForAgainOnEveryRetry() async throws {
+        let line = Line(), route = JoinedMacRoute(peer: "peer-1") { line }
+        let listed = line.routes
+        line.routes = []
+        let answer = await refusal(route)
+        #expect(answer?.waitsForPerson == false && route.refusal == answer)
+        line.routes = listed
+        #expect(try await route.socket() == "/tmp/route-1.sock")
+        #expect(route.refusal == nil)
+    }
+
+    @Test func theWayInAnOpenJustGotServesOneConnection() async throws {
+        let line = Line(), route = JoinedMacRoute(peer: "peer-1") { line }
+        route.prime("/tmp/opened.sock")
+        #expect(try await route.socket() == "/tmp/opened.sock")
+        #expect(line.probes.isEmpty, "Open probed already")
+        #expect(try await route.socket() == "/tmp/route-1.sock")
+        #expect(line.probes.count == 1)
+    }
+
+    @Test func anotherMacsRouteIsNeverTaken() async {
+        let line = Line(), route = JoinedMacRoute(peer: "peer-2") { line }
+        #expect(await refusal(route) == .unavailable("machine.unlisted"))
+        #expect(line.probes.isEmpty)
+    }
+}
+
+/// Open on one of the person's Macs: its session comes here, and nothing is made on it.
+@MainActor struct OpenMacTests {
+    private typealias Opener = MachineFileOpener<String>
+    private static let studio = JoinedMachine(id: "machine_s1", name: "Studio", state: .online, platform: "macos", hostname: "studio.local")
+
+    private func opener(connected: [String] = [], opened: @escaping @MainActor () -> [String: String], dial: @escaping @MainActor () -> JoinedDialAnswer,
+                        isLive: @escaping @MainActor (String) -> Bool = { _ in true }) -> Opener {
+        Opener(connected: { connected.map { (id: $0, name: nil) } }, joined: { ([Self.studio], opened()) }, refreshJoined: {}, dial: { _ in dial() },
+               shownPane: { _ in Issue.record("Open looks for no pane"); return nil },
+               newWorkspace: { _ in Issue.record("Open makes no workspace"); return false }, isLive: isLive)
+    }
+
+    @Test func openConnectsAndMakesNothing() async {
+        var byMachine: [String: String] = [:]
+        let open = opener(opened: { byMachine }, dial: { byMachine["mac-7"] = "machine_s1"; return .opened })
+        #expect(await open.open(machine: "studio") == .success("mac-7"))
+    }
+
+    @Test func anOpenMacWhoseLinkIsDownIsDialedAgain() async {
+        var dials = 0
+        let byMachine = ["mac-7": "machine_s1"]
+        let down = opener(connected: ["mac-7"], opened: { byMachine }, dial: { dials += 1; return .consentRequired }, isLive: { _ in false })
+        #expect(await down.open(machine: "joined:machine_s1") == .failure(.consent("Studio")))
+        #expect(dials == 1)
+        let live = opener(connected: ["mac-7"], opened: { byMachine }, dial: { dials += 1; return .opened })
+        #expect(await live.open(machine: "joined:machine_s1") == .success("mac-7"))
+        #expect(dials == 1, "a live session needs no dial")
+    }
+
+    @Test func thePickerListsThePersonsOnlineMacsThatAreNotOpen() {
+        let machines = [Self.studio, JoinedMachine(id: "m_off", name: "Off", state: .offline, platform: "macos"),
+                        JoinedMachine(id: "m_box", name: "Box", state: .online, platform: "linux"),
+                        JoinedMachine(id: "m_gone", name: "Gone", state: .revoked, platform: "macos")]
+        let store = JoinedMachineStore(service: { nil })
+        store.finishRead(machines, ticket: store.beginRead())
+        #expect(store.openOptions(opened: []).map(\.id) == ["joined:machine_s1"])
+        #expect(store.openOptions(opened: []).first?.title.contains("Studio") == true)
+        #expect(store.openOptions(opened: ["machine_s1"]).isEmpty)
+        #expect(store.openable("joined:machine_s1") == Self.studio && store.openable("m_box") == nil && store.openable("m_gone") == nil)
+    }
+}

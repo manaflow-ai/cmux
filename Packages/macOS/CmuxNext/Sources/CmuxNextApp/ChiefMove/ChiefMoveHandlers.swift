@@ -67,6 +67,7 @@ enum ChiefMoveHandlers {
             case .overlay:
                 if case .ssh(let host)? = ServerReach.brainRoute(serverName: server.name) { destination = host.destination.sshArgument }
                 else { destination = nil }
+            case .joined: destination = nil
             case .unix: return nil
             }
             return .init(machineID: server.machineID, name: server.name, kind: .server(destination: destination),

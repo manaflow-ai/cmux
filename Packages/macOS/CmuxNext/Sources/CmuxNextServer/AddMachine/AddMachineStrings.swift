@@ -9,6 +9,13 @@ nonisolated enum AddMachineStrings {
 
     static var peerConnectFailed: String { s("addMachine.peerConnectFailed", "The app could not connect to it over ssh.") }
 
+    /// Open on one of the person's Macs, by its name.
+    static func open(_ name: String) -> String { String(format: s("joinedMac.open", "Open %@"), name) }
+    /// Why a change of another Mac's groups or order does nothing here.
+    static func arrangedThere(_ name: String) -> String {
+        String(format: s("joinedMac.arrangedThere", "Groups and order of %@ are changed on that Mac."), name)
+    }
+
     /// A step's name; a step this build does not know shows by its raw name.
     static func step(_ step: HostStep) -> String {
         switch step {

@@ -15,7 +15,10 @@ extension SidebarDocument {
     /// `daemon`'s sections in the document's order, or nil when the document is not shown.
     func sections(of daemon: DaemonService, room: ProfileID, machines: MachineRegistry) -> [CmuxNextDaemon.SidebarSection]? {
         guard let shown = store?.shown, let session = daemon.store.registryID else { return nil }
-        return docSections.sections(shown, session: session, workspaces: WindowProfiles.workspaces(of: daemon, in: room, machines: machines),
+        let listed = WindowProfiles.workspaces(of: daemon, in: room, machines: machines)
+        // Another of the person's Macs lists as it does there.
+        if let own = machines.server(daemon.machineID)?.arrangement?.sections(listed) { return own }
+        return docSections.sections(shown, session: session, workspaces: listed,
                                     room: self.room(room.rawValue), spaces: spaces, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
     }
 
@@ -84,7 +87,10 @@ extension SidebarDocument {
 
     /// Every workspace of `daemon` in the document's order (window membership order), whatever its room; nil off the document path.
     func orderedIDs(of daemon: DaemonService, machines: MachineRegistry) -> [String]? {
-        docSections.orderedIDs(of: daemon.store, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
+        if isActive, let own = machines.server(daemon.machineID)?.arrangement?.sections(daemon.store.workspaces) {
+            return own.flatMap(\.workspaces).map(\.id)
+        }
+        return docSections.orderedIDs(of: daemon.store, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
     }
 
     /// Sends a move intent as one document move. False: not a move, or the

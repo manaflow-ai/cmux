@@ -47,6 +47,8 @@ const USAGE: &str = "usage: (every verb takes --json, --jsonl or --quiet)
        cmux device SELECTOR show [--json]      (one device of `cmux device list`, by id, name or
                                                address; else the machine catalog, `cmux machine ls`)
        cmux device SELECTOR show --catalog     (the machine catalog only)
+       cmux device NAME open [--json]          (show one of your Macs, with its live workspaces, in the
+                                               cmux app's sidebar; that Mac must allow this one)
        cmux device revoke|rotate ID|NAME       (a machine that joined with a pasted line)
        cmux device doctor [MACHINE] [--fix]    (check an SSH machine and fix what it can; no MACHINE: this one, on a Mac with its iPhone path too; cmux phone doctor: the iPhone path only)
 

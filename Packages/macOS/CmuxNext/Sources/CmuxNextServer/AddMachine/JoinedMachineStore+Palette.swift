@@ -21,6 +21,20 @@ extension JoinedMachineStore {
         }
     }
 
+    /// The joined Mac Open takes for `given`, a joined machine's id or its row's (`joined:<id>`); nil for any other id.
+    public func openable(_ given: String) -> JoinedMachine? {
+        let id = given.hasPrefix("joined:") ? String(given.dropFirst("joined:".count)) : given
+        return machines.first { $0.id == id && $0.isMac && $0.state != .revoked }
+    }
+
+    /// The person's online Macs with no session here yet (`opened`: the joined ids that have one), as the machine
+    /// picker lists them: by row id, named for what the pick does ("Open Studio").
+    public func openOptions(opened: Set<String>) -> [PaletteTargetOption] {
+        machines.filter { _ in false }.map {
+            PaletteTargetOption(id: JoinedMachine.healthID($0.id), title: $0.openTitle, subtitle: $0.hostname, symbol: "laptopcomputer")
+        }
+    }
+
     /// Each joined machine `action` can run on (a revoked one only for Check), by name.
     public func paletteOptions(for action: JoinedMachineAction) -> [PaletteTargetOption] {
         machines.filter { action.isAvailable(for: $0.state) }

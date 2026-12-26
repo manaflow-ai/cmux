@@ -1,5 +1,4 @@
-import CmuxNextActions
-import CmuxNextServer
+public import CmuxNextActions
 import Foundation
 
 /// Add Server… from an in-process person action with explicit code and words:
@@ -11,11 +10,11 @@ import Foundation
 /// it waits for the source's answers, never on a timer (each cloud call has its
 /// own timeout).
 @MainActor
-enum ServerHeadlessApproval {
+public enum ServerHeadlessApproval {
     /// Approves `code` when `words` match the server's fingerprint words; nil on
     /// success, else the refusal text (never the expected words). `runChief` nil
     /// follows the server's capability (a Chief brain takes the Chief).
-    static func run(source: any ServerSource, code: String, words: String?, name: String?, runChief: Bool?) async -> String? {
+    public static func run(source: any ServerSource, code: String, words: String?, name: String?, runChief: Bool?) async -> String? {
         let typed = Self.words(words)
         guard !typed.isEmpty else { return wordsMissing }
         let normalized = PairingCode.normalize(code)
@@ -55,7 +54,7 @@ enum ServerHeadlessApproval {
 
     /// The code and words authenticate the waiting server, not the approver. Only an in-process
     /// user action may turn them into account authority; every socket/page caller is refused.
-    nonisolated static func allows(origin: ActionOrigin) -> Bool {
+    public nonisolated static func allows(origin: ActionOrigin) -> Bool {
         origin == .user
     }
 
@@ -67,17 +66,21 @@ enum ServerHeadlessApproval {
         (text ?? "").lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
     }
 
-    static var notFromThisMac: String {
-        RefusalStrings.text("refusal.server.pairLocalOnly", "Approve servers from this Mac only.")
+    public static var notFromThisMac: String {
+        text("refusal.server.pairLocalOnly", "Approve servers from this Mac only.")
+    }
+
+    private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
+        String(localized: key, defaultValue: value, table: "Server", bundle: .localizedModule)
     }
 
     private static var wordsMissing: String {
-        RefusalStrings.text("refusal.server.pairWordsMissing", "Pass the four words the server shows with the code.")
+        text("refusal.server.pairWordsMissing", "Pass the four words the server shows with the code.")
     }
 
     private static var wordsDiffer: String {
-        RefusalStrings.text("refusal.server.pairWordsDiffer", "The words do not match that server. Nothing was approved.")
+        text("refusal.server.pairWordsDiffer", "The words do not match that server. Nothing was approved.")
     }
 
-    private static var notFound: String { RefusalStrings.text("refusal.server.pairNotFound", "No server is waiting with that code.") }
+    private static var notFound: String { text("refusal.server.pairNotFound", "No server is waiting with that code.") }
 }
