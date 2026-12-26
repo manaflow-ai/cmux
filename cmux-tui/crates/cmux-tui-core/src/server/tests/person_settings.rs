@@ -82,7 +82,11 @@ impl Rig {
 
     fn file(&self) -> Value {
         let text = std::fs::read_to_string(self.dir.path().join("cmux-next.json"));
-        text.map_or(json!({}), |text| serde_json::from_str(&text).unwrap())
+        // An undo of the first write leaves the file it began with: no text.
+        match text.as_deref().map(str::trim) {
+            Err(_) | Ok("") => json!({}),
+            Ok(text) => serde_json::from_str(text).unwrap(),
+        }
     }
 }
 
