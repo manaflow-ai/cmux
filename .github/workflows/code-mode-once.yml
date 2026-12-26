@@ -11,6 +11,7 @@ jobs:
       matrix:
         side: [base, head]
         runner: [blacksmith-16vcpu-ubuntu-2404]
+        mode: [file, suite, suite2]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
@@ -29,4 +30,8 @@ jobs:
           scripts/ci/ensure-bun.sh 1.4.4 /tmp/bunbin
           export PATH=/tmp/bunbin:$PATH
           (cd cloud-ts && bun install --frozen-lockfile >/dev/null)
-          python3 ../s/rep.py test/agent-makes-room.test.ts "tool servers" 60 "${{ matrix.side }} ${{ matrix.runner }}"
+          if [ "${{ matrix.mode }}" = file ]; then python3 ../s/rep.py test/agent-makes-room.test.ts "" 12 "${{ matrix.side }}"; exit 0; fi
+          for i in 1 2 3 4 5 6 7; do
+            rc=0; cloud-ts/scripts/run-tests.sh > /tmp/o 2>&1 < /dev/null || rc=$?
+            echo "RP ${{ matrix.side }} suite $i rc $rc"; grep -E '^(red|not required|unsteady): ' /tmp/o | sort -u | sed 's/^/RP   /' || true
+          done
