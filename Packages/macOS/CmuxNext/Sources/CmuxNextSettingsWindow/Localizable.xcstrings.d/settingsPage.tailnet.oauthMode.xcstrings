@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use OAuth credentials"
+            "state" : "translated",
+            "value" : "OAuth の認証情報を使う"
           }
         },
         "km" : {

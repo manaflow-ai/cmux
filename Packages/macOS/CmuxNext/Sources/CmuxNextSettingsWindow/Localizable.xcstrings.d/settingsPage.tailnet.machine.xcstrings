@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machine"
+            "state" : "translated",
+            "value" : "Cloud マシン"
           }
         },
         "km" : {

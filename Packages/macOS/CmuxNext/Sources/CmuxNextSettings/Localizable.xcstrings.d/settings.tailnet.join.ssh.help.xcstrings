@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH on joined Cloud machines, subject to your ACL."
+            "state" : "translated",
+            "value" : "参加した Cloud マシンで Tailscale SSH を有効にします。アクセス可否は ACL に従います。"
           }
         },
         "km" : {

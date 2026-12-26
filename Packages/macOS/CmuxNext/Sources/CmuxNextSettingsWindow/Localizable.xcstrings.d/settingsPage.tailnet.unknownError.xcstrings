@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The tailnet command did not return a result."
+            "state" : "translated",
+            "value" : "tailnet のコマンドが結果を返しませんでした。"
           }
         },
         "km" : {

@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Switch from another tailnet"
+            "state" : "translated",
+            "value" : "別の tailnet から切り替える"
           }
         },
         "km" : {

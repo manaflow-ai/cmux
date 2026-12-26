@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Allow plain HTTP to %@. The key crosses the network unencrypted."
+            "state" : "translated",
+            "value" : "%@ への暗号化されていない HTTP 通信を許可します。キーは平文のままネットワーク経由で送信されます。"
           }
         },
         "km" : {

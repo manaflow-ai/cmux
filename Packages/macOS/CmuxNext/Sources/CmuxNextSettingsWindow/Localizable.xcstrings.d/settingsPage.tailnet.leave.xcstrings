@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave Tailnet"
+            "state" : "translated",
+            "value" : "tailnet から離脱"
           }
         },
         "km" : {

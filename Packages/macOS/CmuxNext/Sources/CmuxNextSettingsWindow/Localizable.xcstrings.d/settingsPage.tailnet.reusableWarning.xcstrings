@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This looks like a reusable credential that can join more than one machine. Prefer an ephemeral, single-use auth key with a short expiry."
+            "state" : "translated",
+            "value" : "複数のマシンを参加させられる再利用可能な認証情報のようです。有効期限が短い 1 回限りのエフェメラルな認証キーの使用を推奨します。"
           }
         },
         "km" : {

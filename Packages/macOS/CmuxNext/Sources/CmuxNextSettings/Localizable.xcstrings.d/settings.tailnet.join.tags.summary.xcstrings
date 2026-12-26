@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags for joined machines"
+            "state" : "translated",
+            "value" : "参加するマシンの ACL タグ"
           }
         },
         "km" : {

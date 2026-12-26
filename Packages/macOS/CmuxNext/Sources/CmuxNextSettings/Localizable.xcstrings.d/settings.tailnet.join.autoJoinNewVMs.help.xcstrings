@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ask for a key when a new Cloud machine is created and add it to your tailnet."
+            "state" : "translated",
+            "value" : "新しい Cloud マシンを作成したときにキーの入力を求め、tailnet に追加します。"
           }
         },
         "km" : {

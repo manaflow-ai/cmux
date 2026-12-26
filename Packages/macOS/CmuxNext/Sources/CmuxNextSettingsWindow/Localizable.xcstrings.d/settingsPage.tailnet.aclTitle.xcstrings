@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Policy lines"
+            "state" : "translated",
+            "value" : "ポリシーに貼り付ける行"
           }
         },
         "km" : {
