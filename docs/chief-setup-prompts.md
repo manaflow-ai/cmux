@@ -46,14 +46,6 @@ Check and recover my sign-ins: run `cmux accounts list --json`. If cmux is signe
 
 What only you can do: the cmux sign-in in the browser.
 
-## Create a cmux Cloud machine
-
-```text
-Make me a cmux Cloud machine. I know it costs money every hour it runs. Run `cmux setup cloud-machine`, tell me which card to click, and tell me the undo.
-```
-
-What only you can do: signing in to cmux, and allowing the new machine on the card cmux shows.
-
 ## Start a chat on cmux Cloud and send it a follow-up
 
 ```text

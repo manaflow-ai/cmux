@@ -59,6 +59,20 @@ while True:
 def _socket(request):
     """One line to the rig Mac's own daemon session socket (read only), its reply as JSON."""
     line = json.dumps(request)
+    if pq.can_local_rsh(rsh):
+        try:
+            tag = pq.local_rig_tag()
+            return pq.local_daemon_rpc(
+                tag,
+                line,
+                request["id"],
+                "pq_ws",
+                hello_id="p2ws-hello",
+                search_dirs=(os.environ.get("TMPDIR", "/tmp"),),
+                timeout=30,
+            )
+        except Exception as exc:
+            raise RuntimeError(f"daemon {request.get('cmd') or request.get('operation')}: {str(exc)[-400:]}")
     r = rsh(f"cd {pq.RBASE} && python3 -c {shlex.quote(_SOCKET_CLIENT)} {shlex.quote(line)}", timeout=120)
     out = (r.stdout or "").strip().splitlines()
     if not out:

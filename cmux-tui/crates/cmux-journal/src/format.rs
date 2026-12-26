@@ -45,6 +45,10 @@ pub const RECORD_HEADER_LEN: usize = 20;
 pub const MAX_PAYLOAD_LEN: usize = 64 * 1024 * 1024;
 /// The `flags` of a sync marker.
 pub(crate) const MARKER: u8 = 1;
+/// Payload size up to which encoding directly into the shared pending buffer under the lock
+/// (single SIMD CRC pass, zero per-record heap allocation, no `Hasher::combine`) is faster than
+/// allocating and pre-hashing off the lock.
+pub(crate) const INLINE_ENCODE_MAX_PAYLOAD: usize = 512;
 
 /// One segment's header, as written and as read back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,21 +61,24 @@ pub(crate) struct SegmentHeader {
 
 impl SegmentHeader {
     pub(crate) fn encode(&self) -> [u8; SEGMENT_HEADER_LEN] {
-        let mut out = [0u8; SEGMENT_HEADER_LEN];
-        let mut at = Cursor::new(&mut out);
-        at.put(&MAGIC);
-        at.put(&FORMAT_VERSION.to_le_bytes());
-        at.put(&u32_len(SEGMENT_HEADER_LEN).to_le_bytes());
-        at.put(&self.journal_id.to_le_bytes());
-        at.put(&self.seq.to_le_bytes());
-        at.put(&self.first_lsn.to_le_bytes());
-        at.put(&self.prev_last.to_le_bytes());
-        at.put(&0u32.to_le_bytes());
-        let crc = out.get(..SEGMENT_HEADER_LEN - 4).map_or(0, crc32fast::hash);
-        if let Some(tail) = out.get_mut(SEGMENT_HEADER_LEN - 4..) {
-            tail.copy_from_slice(&crc.to_le_bytes());
-        }
-        out
+        let [m0, m1, m2, m3, m4, m5, m6, m7] = MAGIC;
+        let [v0, v1, v2, v3] = FORMAT_VERSION.to_le_bytes();
+        let [h0, h1, h2, h3] = u32_len(SEGMENT_HEADER_LEN).to_le_bytes();
+        let [j0, j1, j2, j3, j4, j5, j6, j7] = self.journal_id.to_le_bytes();
+        let [s0, s1, s2, s3, s4, s5, s6, s7] = self.seq.to_le_bytes();
+        let [f0, f1, f2, f3, f4, f5, f6, f7] = self.first_lsn.to_le_bytes();
+        let [p0, p1, p2, p3, p4, p5, p6, p7] = self.prev_last.to_le_bytes();
+        let body = [
+            m0, m1, m2, m3, m4, m5, m6, m7, v0, v1, v2, v3, h0, h1, h2, h3, j0, j1, j2, j3, j4, j5,
+            j6, j7, s0, s1, s2, s3, s4, s5, s6, s7, f0, f1, f2, f3, f4, f5, f6, f7, p0, p1, p2, p3,
+            p4, p5, p6, p7, 0, 0, 0, 0,
+        ];
+        let [c0, c1, c2, c3] = crc32fast::hash(&body).to_le_bytes();
+        [
+            m0, m1, m2, m3, m4, m5, m6, m7, v0, v1, v2, v3, h0, h1, h2, h3, j0, j1, j2, j3, j4, j5,
+            j6, j7, s0, s1, s2, s3, s4, s5, s6, s7, f0, f1, f2, f3, f4, f5, f6, f7, p0, p1, p2, p3,
+            p4, p5, p6, p7, 0, 0, 0, 0, c0, c1, c2, c3,
+        ]
     }
 
     /// The header in `bytes`, or why it is not one.
@@ -111,20 +118,57 @@ pub(crate) struct RecordHeader {
 }
 
 impl RecordHeader {
-    /// Decodes the fixed part. `None` when `bytes` is short.
-    pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
-        let head = bytes.get(..RECORD_HEADER_LEN)?;
+    /// Decodes a fixed-size header array directly with no bounds checks.
+    pub(crate) fn decode_array(head: &[u8; RECORD_HEADER_LEN]) -> Option<Self> {
+        let &[
+            c0,
+            c1,
+            c2,
+            c3,
+            n0,
+            n1,
+            n2,
+            n3,
+            l0,
+            l1,
+            l2,
+            l3,
+            l4,
+            l5,
+            l6,
+            l7,
+            k0,
+            k1,
+            class_code,
+            flags,
+        ] = head;
         Some(Self {
-            crc: read_u32(head, 0),
-            len: usize::try_from(read_u32(head, 4)).ok()?,
-            lsn: read_u64(head, 8),
-            kind: u16::from_le_bytes([*head.get(16)?, *head.get(17)?]),
-            class_code: *head.get(18)?,
-            flags: *head.get(19)?,
+            crc: u32::from_le_bytes([c0, c1, c2, c3]),
+            len: usize::try_from(u32::from_le_bytes([n0, n1, n2, n3])).ok()?,
+            lsn: u64::from_le_bytes([l0, l1, l2, l3, l4, l5, l6, l7]),
+            kind: u16::from_le_bytes([k0, k1]),
+            class_code,
+            flags,
         })
     }
 
+    /// Decodes the fixed part. `None` when `bytes` is short.
+    pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
+        let head: &[u8; RECORD_HEADER_LEN] = bytes.get(..RECORD_HEADER_LEN)?.try_into().ok()?;
+        Self::decode_array(head)
+    }
+
+    /// Checks a contiguous `[header (20B) | payload]` slice in a single SIMD CRC pass.
+    pub(crate) fn check_raw(&self, raw: &[u8]) -> Result<Entry, &'static str> {
+        let hashed = raw.get(4..).ok_or("short record header")?;
+        if crc32fast::hash(hashed) != self.crc {
+            return Err("record checksum");
+        }
+        self.entry_kind()
+    }
+
     /// What the entry is when its header and `payload` are whole, whatever its LSN; else why not.
+    #[cfg(test)]
     pub(crate) fn check(&self, header: &[u8], payload: &[u8]) -> Result<Entry, &'static str> {
         let mut crc = crc32fast::Hasher::new();
         crc.update(header.get(4..RECORD_HEADER_LEN).ok_or("short record header")?);
@@ -132,6 +176,10 @@ impl RecordHeader {
         if crc.finalize() != self.crc {
             return Err("record checksum");
         }
+        self.entry_kind()
+    }
+
+    pub(crate) fn entry_kind(&self) -> Result<Entry, &'static str> {
         match self.flags {
             0 => Class::from_code(self.class_code).map(Entry::Record).ok_or("unknown record class"),
             MARKER if self.len == 0 && self.kind == 0 && self.class_code == 0 => Ok(Entry::Marker),
@@ -148,20 +196,40 @@ pub(crate) enum Entry {
     Marker,
 }
 
+/// Encodes a sync marker for `synced_through` (module docs) onto the stack.
+pub(crate) fn encode_marker_bytes(synced_through: Lsn) -> [u8; RECORD_HEADER_LEN] {
+    let [l0, l1, l2, l3, l4, l5, l6, l7] = synced_through.to_le_bytes();
+    let body = [0, 0, 0, 0, l0, l1, l2, l3, l4, l5, l6, l7, 0, 0, 0, MARKER];
+    let [c0, c1, c2, c3] = crc32fast::hash(&body).to_le_bytes();
+    [c0, c1, c2, c3, 0, 0, 0, 0, l0, l1, l2, l3, l4, l5, l6, l7, 0, 0, 0, MARKER]
+}
+
 /// Appends a sync marker for `synced_through` (module docs) to `out`.
 pub(crate) fn encode_marker(out: &mut Vec<u8>, synced_through: Lsn) {
-    let mut head = [0u8; RECORD_HEADER_LEN];
-    let mut at = Cursor::new(&mut head);
-    at.put(&0u32.to_le_bytes());
-    at.put(&0u32.to_le_bytes());
-    at.put(&synced_through.to_le_bytes());
-    at.put(&0u16.to_le_bytes());
-    at.put(&[0, MARKER]);
-    let crc = head.get(4..).map_or(0, crc32fast::hash);
-    if let Some(field) = head.get_mut(..4) {
+    out.extend_from_slice(&encode_marker_bytes(synced_through));
+}
+
+/// Appends a sealed record directly into `out` in a single contiguous CRC pass.
+pub(crate) fn encode_record_into(
+    out: &mut Vec<u8>,
+    lsn: Lsn,
+    kind: u16,
+    class: Class,
+    payload: &[u8],
+) {
+    let start = out.len();
+    out.reserve(record_len(payload.len()));
+    let [n0, n1, n2, n3] = u32_len(payload.len()).to_le_bytes();
+    let [l0, l1, l2, l3, l4, l5, l6, l7] = lsn.to_le_bytes();
+    let [k0, k1] = kind.to_le_bytes();
+    let head =
+        [0, 0, 0, 0, n0, n1, n2, n3, l0, l1, l2, l3, l4, l5, l6, l7, k0, k1, class.code(), 0];
+    out.extend_from_slice(&head);
+    out.extend_from_slice(payload);
+    let crc = out.get(start.saturating_add(4)..).map_or(0, crc32fast::hash);
+    if let Some(field) = out.get_mut(start..start.saturating_add(4)) {
         field.copy_from_slice(&crc.to_le_bytes());
     }
-    out.extend_from_slice(&head);
 }
 
 /// Appends one encoded record to `out`. `payload_crc` is the CRC-32 state of the payload alone,
@@ -184,13 +252,9 @@ pub(crate) fn encode_record(
 /// One encoded record of `payload` without its LSN and checksum, which [`seal_record`] sets: an
 /// appender copies the payload here before it takes the journal's lock.
 pub(crate) fn unsealed_record(kind: u16, class: Class, payload: &[u8]) -> Vec<u8> {
-    let mut head = [0u8; RECORD_HEADER_LEN];
-    let mut at = Cursor::new(&mut head);
-    at.put(&0u32.to_le_bytes());
-    at.put(&u32_len(payload.len()).to_le_bytes());
-    at.put(&Lsn::default().to_le_bytes());
-    at.put(&kind.to_le_bytes());
-    at.put(&[class.code(), 0]);
+    let [n0, n1, n2, n3] = u32_len(payload.len()).to_le_bytes();
+    let [k0, k1] = kind.to_le_bytes();
+    let head = [0, 0, 0, 0, n0, n1, n2, n3, 0, 0, 0, 0, 0, 0, 0, 0, k0, k1, class.code(), 0];
     let mut record = Vec::with_capacity(record_len(payload.len()));
     record.extend_from_slice(&head);
     record.extend_from_slice(payload);
@@ -228,13 +292,17 @@ pub(crate) fn segment_name(seq: u64) -> String {
     format!("{seq:020}.seg")
 }
 
-/// The segment number of a file name `segment_name` made, or `None`.
-pub(crate) fn parse_segment_name(name: &str) -> Option<u64> {
-    let digits = name.strip_suffix(".seg")?;
+/// Parses the 20-digit segment number prefix directly without allocating a `.seg` suffix.
+pub(crate) fn parse_segment_digits(digits: &str) -> Option<u64> {
     if digits.len() != 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok()
+}
+
+/// The segment number of a file name `segment_name` made, or `None`.
+pub(crate) fn parse_segment_name(name: &str) -> Option<u64> {
+    parse_segment_digits(name.strip_suffix(".seg")?)
 }
 
 /// A length that fits the format's 32-bit fields: payloads are capped at [`MAX_PAYLOAD_LEN`] and
@@ -257,24 +325,4 @@ fn read_u64(bytes: &[u8], at: usize) -> u64 {
         word.copy_from_slice(src);
     }
     u64::from_le_bytes(word)
-}
-
-/// Writes fields into a fixed buffer in order.
-struct Cursor<'a> {
-    out: &'a mut [u8],
-    at: usize,
-}
-
-impl<'a> Cursor<'a> {
-    fn new(out: &'a mut [u8]) -> Self {
-        Self { out, at: 0 }
-    }
-
-    fn put(&mut self, bytes: &[u8]) {
-        let end = self.at.saturating_add(bytes.len());
-        if let Some(dst) = self.out.get_mut(self.at..end) {
-            dst.copy_from_slice(bytes);
-        }
-        self.at = end;
-    }
 }
