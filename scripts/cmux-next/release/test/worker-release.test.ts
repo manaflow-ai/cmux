@@ -296,7 +296,7 @@ describe("guard", () => {
   // main: old - mid - tip. `other` left main at old and is on no deploying branch.
   const [old, mid, tip, other] = ["a", "b", "c", "d"].map((c) => c.repeat(40)) as [string, string, string, string]
   const line = [old, mid, tip]
-  const live = { serving: mid as string | null, health: 200, api: 200, reads: 0 }
+  const live = { serving: mid as string | null, health: 200, api: 200, reads: 0, silent: 0 }
   const relation = (base: string, head: string) => {
     const at = (rev: string) => line.indexOf(rev === "feat-cmux-next" ? tip : rev)
     if (base === head) return "identical"
@@ -309,6 +309,7 @@ describe("guard", () => {
     fetch(req) {
       const url = new URL(req.url)
       live.reads++
+      if (url.pathname === "/healthz" && live.silent-- > 0) return new Response("", { status: 503 })
       if (url.pathname === "/healthz") return Response.json({ ok: live.health === 200 }, { status: live.health, headers: live.serving ? { "x-cmux-commit": live.serving } : {} })
       const m = /^\/repos\/acme\/app\/compare\/(.+)\.\.\.(.+)$/.exec(url.pathname)
       return m && live.api === 200 ? Response.json({ status: relation(m[1]!, m[2]!) }) : new Response(live.api === 403 ? "API rate limit exceeded for installation" : "", { status: m ? live.api : 404 })
@@ -317,7 +318,7 @@ describe("guard", () => {
   afterAll(() => fake.stop(true))
   const at = `http://127.0.0.1:${fake.port}`
   const guard = async (candidate: string, now: Partial<typeof live> = {}, extra: Array<string> = [], env: Record<string, string> = {}) => {
-    Object.assign(live, { serving: mid, health: 200, api: 200, reads: 0 }, now)
+    Object.assign(live, { serving: mid, health: 200, api: 200, reads: 0, silent: 0 }, now)
     const r = await run(["guard", "--worker", "cmux-vm-production", "--serving-url", `${at}/healthz`, "--candidate", candidate, "--branch", "feat-cmux-next", "--interval-ms", "1", ...extra], {
       GITHUB_API_URL: at,
       // Not the fake server: git runs synchronously, so a server in this process could not answer it.
@@ -342,11 +343,15 @@ describe("guard", () => {
     for (const candidate of [tip, mid]) if ((await guard(candidate, { serving })).code === 0) serving = candidate
     expect(serving).toBe(tip)
   })
-  it("stops when the serving commit or the history cannot be read, never guesses", async () => {
+  it("waits out a health answer that is missing for a while, and still judges what serves then", async () => {
+    expect((await guard(tip, { silent: 9 })).code).toBe(0)
+    expect((await guard(old, { silent: 9 })).code).toBe(1)
+  })
+  it("stops when the serving commit or the history cannot be read, never guesses, and says what came back", async () => {
     for (const [now, words] of [
-      [{ health: 503 }, "could not read the commit that serves now"],
-      [{ serving: null }, "could not read the commit that serves now"],
-      [{ serving: "abc" }, "could not read the commit that serves now"],
+      [{ health: 503 }, "could not read the commit that serves now (the health answer is HTTP 503). Nothing was uploaded."],
+      [{ serving: null }, "could not read the commit that serves now (the health answer names no commit)"],
+      [{ serving: "abc" }, "could not read the commit that serves now (the health answer names no commit)"],
       [{ api: 500 }, "could not read whether"],
     ] as const) {
       const r = await guard(tip, now)
