@@ -810,12 +810,6 @@ async fn run_prompt(
     // Inbox prompts wait for the notice's answer only for callers that read a reply.
     if let Some(mux) = params.pointer_mut("/_meta/acpmux") {
         mux.set(READS_REPLY_META, json!(true));
-        // A chat on a machine whose link is down waits for the link as long as this run waits
-        // for the reply, not the daemon's 8 s for a sender that keeps a refused prompt.
-        if let Some(deadline) = deadline {
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            mux.set(crate::rpc::LINK_WAIT_MS_META, json!(left.as_millis() as u64));
-        }
     }
     let mut turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
     let mut steered = crate::steer_reply::SteerReply::new(&prompt.id, opts.steer);
