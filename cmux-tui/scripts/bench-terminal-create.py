@@ -183,8 +183,59 @@ def disk_load(root, writers, stop):
     return threads
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_SYSTEM_BIN_DIRS = ("/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/")
+_HOST_CMD_MARKERS = (b"__terminal-host", b"__holder", b"cmux-holder")
+
+
+def _bin_is_system(name):
+    resolved = shutil.which(name)
+    return resolved is not None and resolved.startswith(_SYSTEM_BIN_DIRS)
+
+
+def _read_proc_bytes(path, limit=65536):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        return os.read(fd, limit)
+    finally:
+        os.close(fd)
+
+
 def host_pids(daemon_pid):
     """The terminal processes the daemon started: a host per terminal, or the holder."""
+    if (
+        sys.platform.startswith("linux")
+        and subprocess.run is _ORIG_SUBPROCESS_RUN
+        and _bin_is_system("pgrep")
+    ):
+        target_ppid = str(int(daemon_pid)).encode("ascii")
+        found = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        stat_raw = _read_proc_bytes(f"/proc/{name}/stat", 4096)
+                    except OSError:
+                        continue
+                    rparen = stat_raw.rfind(b")")
+                    if rparen < 0:
+                        continue
+                    fields = stat_raw[rparen + 2 :].split(None, 3)
+                    if len(fields) < 2 or fields[1] != target_ppid:
+                        continue
+                    try:
+                        cmd_raw = _read_proc_bytes(f"/proc/{name}/cmdline", 65536)
+                    except OSError:
+                        continue
+                    if any(marker in cmd_raw for marker in _HOST_CMD_MARKERS):
+                        found.append(int(name))
+            found.sort()
+            return found
+        except OSError:
+            pass
     out = subprocess.run(["pgrep", "-P", str(daemon_pid), "-f", "__terminal-host|__holder|cmux-holder"],
                          capture_output=True, text=True).stdout
     return [int(p) for p in out.split()]
@@ -193,6 +244,22 @@ def host_pids(daemon_pid):
 def rss_kb(pids):
     if not pids:
         return 0
+    if (
+        sys.platform.startswith("linux")
+        and subprocess.run is _ORIG_SUBPROCESS_RUN
+        and _bin_is_system("ps")
+    ):
+        page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+        total = 0
+        for pid in pids:
+            try:
+                raw = _read_proc_bytes(f"/proc/{int(pid)}/statm", 256)
+                fields = raw.split()
+                if len(fields) >= 2:
+                    total += int(fields[1]) * page_kb
+            except (OSError, ValueError):
+                continue
+        return total
     out = subprocess.run(["ps", "-o", "rss=", "-p", ",".join(map(str, pids))], capture_output=True, text=True).stdout
     return sum(int(x) for x in out.split())
 

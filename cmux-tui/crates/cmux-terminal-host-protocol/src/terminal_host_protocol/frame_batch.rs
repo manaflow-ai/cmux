@@ -40,30 +40,80 @@ pub fn write_frames_at_version<F: Borrow<Frame>>(
     write_frames_with(writer, frames, Some(version))
 }
 
+fn encode_batch_header(
+    frame: &Frame,
+    version: Option<u16>,
+) -> Result<[u8; HEADER_LEN], ProtocolError> {
+    match version {
+        Some(version) if version != frame.version => {
+            let mut header = encode_header(frame, MAX_FRAME_PAYLOAD)?;
+            if version == 0 {
+                return Err(ProtocolError::InvalidVersion(version));
+            }
+            if let Some(slot) = header.get_mut(4..6) {
+                slot.copy_from_slice(&version.to_le_bytes());
+            }
+            Ok(header)
+        }
+        _ => encode_header(frame, MAX_FRAME_PAYLOAD),
+    }
+}
+
 fn write_frames_with<F: Borrow<Frame>>(
     writer: &mut impl Write,
     frames: &[F],
     version: Option<u16>,
 ) -> Result<(), ProtocolError> {
+    if frames.len() <= MAX_BATCH_FRAMES {
+        let mut headers = [[0u8; HEADER_LEN]; MAX_BATCH_FRAMES];
+        let mut header_count = 0usize;
+        let mut failure = None;
+        for frame in frames {
+            match encode_batch_header(frame.borrow(), version) {
+                Ok(header) => {
+                    if let Some(slot) = headers.get_mut(header_count) {
+                        *slot = header;
+                        header_count += 1;
+                    }
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
+        }
+        let mut slices = [IoSlice::new(&[]); MAX_BATCH_FRAMES * 2];
+        let mut slice_count = 0usize;
+        let mut total_bytes = 0usize;
+        for (header, frame) in headers.get(..header_count).unwrap_or_default().iter().zip(frames) {
+            if let Some(slot) = slices.get_mut(slice_count) {
+                *slot = IoSlice::new(header);
+                slice_count += 1;
+                total_bytes = total_bytes.saturating_add(HEADER_LEN);
+            }
+            let payload = &frame.borrow().payload;
+            if !payload.is_empty()
+                && let Some(slot) = slices.get_mut(slice_count)
+            {
+                *slot = IoSlice::new(payload);
+                slice_count += 1;
+                total_bytes = total_bytes.saturating_add(payload.len());
+            }
+        }
+        if let Some(active) = slices.get_mut(..slice_count) {
+            write_all_vectored(writer, active, total_bytes)?;
+        }
+        writer.flush()?;
+        return match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        };
+    }
+
     let mut headers: Vec<[u8; HEADER_LEN]> = Vec::with_capacity(frames.len());
     let mut failure = None;
     for frame in frames {
-        let encoded = match version {
-            Some(version) if version != frame.borrow().version => {
-                let frame = frame.borrow();
-                let mut header = encode_header(frame, MAX_FRAME_PAYLOAD);
-                if let Ok(bytes) = header.as_mut() {
-                    if version == 0 {
-                        header = Err(ProtocolError::InvalidVersion(version));
-                    } else {
-                        bytes[4..6].copy_from_slice(&version.to_le_bytes());
-                    }
-                }
-                header
-            }
-            _ => encode_header(frame.borrow(), MAX_FRAME_PAYLOAD),
-        };
-        match encoded {
+        match encode_batch_header(frame.borrow(), version) {
             Ok(header) => headers.push(header),
             Err(error) => {
                 failure = Some(error);
@@ -72,14 +122,17 @@ fn write_frames_with<F: Borrow<Frame>>(
         }
     }
     let mut slices = Vec::with_capacity(headers.len().saturating_mul(2));
+    let mut total_bytes = 0usize;
     for (header, frame) in headers.iter().zip(frames) {
         slices.push(IoSlice::new(header));
+        total_bytes = total_bytes.saturating_add(HEADER_LEN);
         let payload = &frame.borrow().payload;
         if !payload.is_empty() {
             slices.push(IoSlice::new(payload));
+            total_bytes = total_bytes.saturating_add(payload.len());
         }
     }
-    write_all_vectored(writer, &mut slices)?;
+    write_all_vectored(writer, &mut slices, total_bytes)?;
     writer.flush()?;
     match failure {
         Some(error) => Err(error),
@@ -89,7 +142,11 @@ fn write_frames_with<F: Borrow<Frame>>(
 
 /// `write_all` over several buffers: retries `Interrupted`, resumes after a
 /// short write, and fails with `WriteZero` when the writer takes nothing.
-fn write_all_vectored(writer: &mut impl Write, slices: &mut [IoSlice<'_>]) -> io::Result<()> {
+fn write_all_vectored(
+    writer: &mut impl Write,
+    slices: &mut [IoSlice<'_>],
+    mut remaining: usize,
+) -> io::Result<()> {
     let mut slices = slices;
     while !slices.is_empty() {
         match writer.write_vectored(slices) {
@@ -100,10 +157,10 @@ fn write_all_vectored(writer: &mut impl Write, slices: &mut [IoSlice<'_>]) -> io
                 ));
             }
             Ok(written) => {
-                let remaining: usize = slices.iter().map(|slice| slice.len()).sum();
                 if written > remaining {
                     return Err(io::Error::other("a writer reported more bytes than it was given"));
                 }
+                remaining -= written;
                 IoSlice::advance_slices(&mut slices, written);
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
