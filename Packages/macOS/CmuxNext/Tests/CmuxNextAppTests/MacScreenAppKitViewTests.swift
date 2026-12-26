@@ -180,6 +180,30 @@ struct MacScreenAppKitViewTests {
         window.close()
     }
 
+    /// While it starts, Start cmux is disabled: AppKit's own disabled ink on the accent fill read as no title at all.
+    @Test func aDisabledDefaultButtonKeepsItsTitle() throws {
+        #expect(try inkedPixels(enabled: true) > 100)
+        #expect(try inkedPixels(enabled: false) > 100)
+    }
+
+    /// Pixels of a default button's middle that stand out from its fill.
+    private func inkedPixels(enabled: Bool) throws -> Int {
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 60))
+        host.appearance = NSAppearance(named: .darkAqua)
+        let button = MacScreenButton("Start cmux on Office", role: .primary, compact: true) {}
+        button.isEnabled = enabled
+        host.addSubview(button)
+        host.layoutSubtreeIfNeeded()
+        let rep = try #require(button.bitmapImageRepForCachingDisplay(in: button.bounds))
+        button.cacheDisplay(in: button.bounds, to: rep)
+        func brightness(_ x: Int, _ y: Int) -> CGFloat { rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.brightnessComponent ?? 0 }
+        let (wide, high) = (rep.pixelsWide, rep.pixelsHigh)
+        let fill = brightness(wide / 40, high / 2)
+        return (wide / 20 ..< wide * 19 / 20).reduce(0) { sum, x in
+            sum + (high / 4 ..< high * 3 / 4).filter { abs(brightness(x, $0) - fill) > 0.25 }.count
+        }
+    }
+
     /// A usable Mac says nothing about access: name, dot and the buttons.
     @Test func askAccessSaysNothing() throws {
         let pages = makePages()

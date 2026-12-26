@@ -90,6 +90,12 @@ final class MacScreenButton: NSButton, MacScreenInked {
         return true
     }
 
+    /// A disabled title keeps the button's own ink, which its fill was picked for.
+    override class var cellClass: AnyClass? {
+        get { OwnInkButtonCell.self }
+        set {}
+    }
+
     override var isEnabled: Bool { didSet { refresh() } }
     override var isHighlighted: Bool { didSet { refresh() } }
 
