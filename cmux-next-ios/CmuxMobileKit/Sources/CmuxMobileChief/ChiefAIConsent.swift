@@ -74,11 +74,11 @@ public enum ChiefAIConsent {
     static func message(for providers: ChiefAIProviders) -> String {
         guard let list = providers.list else {
             return String(localized: "mobile.chief.aiConsent.message.generic",
-                          defaultValue: "To answer, Chief sends what you write, attach or say to the AI service of the coding agent Chief uses on your Mac. That service processes it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info.",
+                          defaultValue: "To answer, Chief sends what you write, attach or say to the AI service of the coding agent Chief uses on your Mac, as cmux's Privacy Policy describes. You can turn this off in Chief's info.",
                           bundle: .module)
         }
         let format = String(localized: "mobile.chief.aiConsent.message.named",
-                            defaultValue: "To answer, Chief sends what you write, attach or say to the third-party AI models that run it on your Mac: %@. They process it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info.",
+                            defaultValue: "To answer, Chief sends what you write, attach or say to the third-party AI models that run it on your Mac: %@, as cmux's Privacy Policy describes. You can turn this off in Chief's info.",
                             bundle: .module)
         return String(format: format, list)
     }
@@ -87,7 +87,7 @@ public enum ChiefAIConsent {
     static func footer(for providers: ChiefAIProviders, report: String) -> String {
         guard let list = providers.list else {
             let format = String(localized: "mobile.chief.aiConsent.footer.generic",
-                                defaultValue: "Chief's replies come from the AI service of the coding agent Chief uses on your Mac. With sharing off, Chief asks before your next message. %@",
+                                defaultValue: "Replies come from the AI service of the coding agent Chief uses on your Mac. With sharing off, Chief asks before your next message. %@",
                                 bundle: .module)
             return String(format: format, report)
         }

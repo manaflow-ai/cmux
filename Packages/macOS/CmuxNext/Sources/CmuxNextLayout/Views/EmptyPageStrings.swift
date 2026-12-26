@@ -12,7 +12,7 @@ extension LayoutStrings {
     }
     static var dockEmptyExplainer: String {
         String(localized: "layout.dockEmpty.explainer",
-               defaultValue: "The Dock keeps a chat or a terminal beside every workspace. It stays here while you switch workspaces.",
+               defaultValue: "The Dock keeps a chat or terminal beside every workspace.",
                bundle: .localizedModule)
     }
     static var dockEmptyNewChat: String {
