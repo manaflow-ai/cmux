@@ -795,9 +795,6 @@ jobs:
           # tier= and reason= to $GITHUB_OUTPUT: plan reads the reason (the post-merge tier still plans --reads-only).
           python3 -I scripts/ci/head_tier.py
 
-      - name: Every Cargo workspace is listed
-        run: python3 .github/scripts/rust-workspaces.py check
-
       # Pull requests compare with the base their merge commit was made on (its first
       # parent), pushes with the commit before them; with none (a new branch, a
       # dispatch, or the post-merge batch, which calls this as a dispatch) every workspace is planned.
@@ -836,6 +833,12 @@ jobs:
       # heads that changed no manifest and no checker file. A lock goes stale only through a manifest, a lock, a
       # .cargo config or a toolchain pin, so a diff with none of them cannot fail it; the checker's tests only
       # through the checker. Pushes, the post-merge batch, dispatches, a missing base or an unreadable diff run both.
+      # With the base: a workspace's list of known red tests only gets shorter.
+      - name: Every Cargo workspace is listed
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: python3 .github/scripts/rust-workspaces.py check --base "$BASE_SHA"
+
       - name: What this pull request changes
         id: diff
         env:
@@ -918,13 +921,13 @@ jobs:
           jobs=$(python3 .github/scripts/rust-workspaces.py plan --base "$BASE_SHA" $OWN_ONLY)
           if [[ "$ONLY" == workspace=* ]]; then
             # A root the plan lacks keeps the whole plan: an empty matrix would read as the probe's green.
-            jobs=$(python3 -c 'import json, sys; jobs = json.loads(sys.argv[1]); one = [j for j in jobs if j["root"] == sys.argv[2]]; print(json.dumps(one or jobs))' "$jobs" "${ONLY#workspace=}")
+            jobs=$(python3 -c 'import json, sys; jobs = json.loads(sys.argv[1]); one = [j for j in jobs if j["name"] == sys.argv[2]]; print(json.dumps(one or jobs))' "$jobs" "${ONLY#workspace=}")
           fi
           echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
-          python3 -c 'import json, sys; jobs = json.loads(sys.argv[1]); print("\n".join(j["root"] for j in jobs) or "no Cargo workspace reached")' "$jobs"
+          python3 -c 'import json, sys; jobs = json.loads(sys.argv[1]); print("\n".join(j["name"] for j in jobs) or "no Cargo workspace reached")' "$jobs"
 
   workspace:
-    name: ${{ matrix.root }}
+    name: ${{ matrix.name }}
     # reads: the if below admits a pull request whose diff a workspace reads (needs.reads.outputs.hit).
     needs: [plan, reads]
     # !cancelled(): plan runs past a skipped receipt (every push and every PR without one), and GitHub's
@@ -1056,8 +1059,9 @@ jobs:
           # A --reads-only plan (a pull request into feat-cmux-next) names the packages that read the change and
           # the members using them; empty (push, post-merge batch, full-ci): the whole workspace (CMUX-1165).
           PACKAGES: ${{ matrix.packages || '' }}
+          SHARD: ${{ matrix.shard }}
           RUST_WORKSPACES_PARALLEL_TESTS: ${{ vars.CI_RUST_WORKSPACES_PARALLEL_TESTS }}
-        run: PATH="$HOME/.cargo/bin:$PATH" python3 .github/scripts/rust-workspaces.py run "$ROOT" --packages "$PACKAGES"
+        run: PATH="$HOME/.cargo/bin:$PATH" python3 .github/scripts/rust-workspaces.py run "$ROOT" --packages "$PACKAGES" --shard "$SHARD"
 
   # One stable check name for the whole matrix (a skipped matrix is green). A plan or matrix that judged nothing
   # (cancelled, abandoned) is no verdict, never a pass and never this change's red (scripts/ci/needs_verdict.py).
