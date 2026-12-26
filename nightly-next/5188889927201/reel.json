@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "build": "5188889927201",
+  "notes": "notes/5188889927201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89436,
+      "title": "The production log reader counts chat messages sent to a machine again",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89255,
+      "title": "An answer goes out on a connection that has the person's proof",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89255/hv-da79302ec440-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89457,
+      "title": "base autofix: a round on a moved branch makes only what is held, in 20 minutes at most",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89379,
+      "title": "cloud-ts: a terminal that reconnects by itself leaves a paused machine asleep",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89451,
+      "title": "perf(cmux-journal): contiguous zero-alloc pending batches, in-place marker prefix, single-pass recovery CRC, fast scan_beyond, and skip Create fstat",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89453,
+      "title": "perf(ci-scripts): wave 1 git cat-file batching, pure-Python blob SHA-1, and file_digest in .github/scripts",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84156,
+      "title": "Sidebar space paging: a frame after the sidebar is gone ends the follower",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84156/hv-a16b8a6c3675-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89412,
+      "title": "cmux chat move: the app's token goes to the API it is for",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
