@@ -38,8 +38,10 @@ export function labOpen(rounds: LabRound[]): Record<string, number> {
   return out;
 }
 
-export type LabPacket = { ms: number; dir: "in" | "out"; proto: string; port: number; flags: string; len: number; peer: string; who: string; /** Since the last packet of the same connection; null at its first one the recorder saw. */ silent_ms?: number | null };
-export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: Record<string, number>; agents?: number; before: LabPacket[]; after: LabPacket[] };
+export type LabPacket = { ms: number; dir: "in" | "out"; proto: string; port: number; /** The machine's own port: with `port`, which connection of `links` it belongs to. */ local?: number; flags: string; len: number; peer: string; who: string; /** Since the last packet of the same connection; null at its first one the recorder saw. */ silent_ms?: number | null };
+/** One connection as the machine froze. Its peer is named by kind, never by address. */
+export type LabLink = { who: string; state: string; local: number; port: number; peer: string; silent_ms: number | null };
+export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: Record<string, number>; links?: LabLink[]; agents?: number; before: LabPacket[]; after: LabPacket[] };
 /** One pause. `gaps`: each sleep that ended before we asked the machine anything, so each is a wake nobody asked for. `asleep`: it slept when we asked. `agents`: the Cloud agents running as it froze; only a pause with exactly one counts. */
 export type LabRound = { variant: LabVariant; round: number; refused?: string; error?: string; slept: boolean; asleep: boolean; agents?: number; gaps: LabGap[]; held?: LabGap };
 

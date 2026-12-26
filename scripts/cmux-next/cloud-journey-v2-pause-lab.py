@@ -51,7 +51,7 @@ def parse(frame):
 
 
 def sockets():
-    """Local port -> (program, state) for every TCP and UDP socket that does not end on this machine. SYN-SENT is a dial under way."""
+    """Local port -> (program, state, remote port, kind of peer) for every TCP and UDP socket that does not end on this machine. SYN-SENT is a dial under way."""
     out = {}
     said = subprocess.run(["ss", "-tunapH"], capture_output=True, text=True).stdout
     for line in said.splitlines():
@@ -65,7 +65,7 @@ def sockets():
         except ValueError:
             continue
         who = re.search(r'\(\("([^"]{1,40})"', line)
-        out[int(f[4].rsplit(":", 1)[1])] = (who.group(1) if who else "", f[1])
+        out[int(f[4].rsplit(":", 1)[1])] = (who.group(1) if who else "", f[1], int(f[5].rsplit(":", 1)[1]), kind(peer))
     return out
 
 
@@ -142,6 +142,16 @@ def silence(seen, connection, wall, boot):
     return None if was is None else round(max(wall - was[0], boot - was[1]) * 1000)
 
 
+def links(held, seen, wall, boot):
+    """Every connection as the machine froze: who holds it, its ports, and how long it had been silent (None: since before the recorder)."""
+    out = []
+    for mine, (who, state, theirs, peer) in sorted(held.items()):
+        at = seen.get(("tcp", mine, theirs)) or seen.get(("udp", mine, theirs))
+        out.append({"who": who, "state": state, "local": mine, "port": theirs, "peer": peer,
+                    "silent_ms": None if at is None else round(max(wall - at[0], boot - at[1]) * 1000)})
+    return out
+
+
 def record(variant, seconds, open_at, path):
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(3))
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
@@ -163,7 +173,7 @@ def record(variant, seconds, open_at, path):
             return None
         proto, src, sport, dst, dport, flags, size = p
         mine, theirs, peer = (sport, dport, dst) if out else (dport, sport, src)
-        return {"ms": round((at - began) * 1000), "dir": "out" if out else "in", "proto": proto, "port": theirs, "flags": flags, "len": size,
+        return {"ms": round((at - began) * 1000), "dir": "out" if out else "in", "proto": proto, "port": theirs, "local": mine, "flags": flags, "len": size,
                 "peer": kind(peer) if peer else "", "who": owners.get(mine, ""),
                 "silent_ms": silence(seen, (proto, mine, theirs), at, time.clock_gettime(time.CLOCK_BOOTTIME))}
 
@@ -181,8 +191,8 @@ def record(variant, seconds, open_at, path):
             if step > 0.7:
                 if gap:
                     close()
-                held = collections.Counter(f"{who or '?'} {state}" for who, state in open_now.values())
-                gap = {"from_ms": round((wall - began) * 1000), "to_ms": round((w - began) * 1000), "slept_ms": round(step * 1000), "open": dict(held), "agents": running, "before": list(last), "after": []}
+                held = collections.Counter(f"{who or '?'} {state}" for who, state, _, _ in open_now.values())
+                gap = {"from_ms": round((wall - began) * 1000), "to_ms": round((w - began) * 1000), "slept_ms": round(step * 1000), "open": dict(held), "links": links(open_now, seen, wall, boot), "agents": running, "before": list(last), "after": []}
             wall, boot = w, b
             while ready:
                 try:
@@ -202,7 +212,7 @@ def record(variant, seconds, open_at, path):
                 gap = None
             if w - looked > 0.4:
                 looked, open_now, running = w, sockets(), agents()
-                owners.update({port: who for port, (who, _) in open_now.items() if who})
+                owners.update({port: who for port, (who, _, _, _) in open_now.items() if who})
         if gap:
             close()
     restore(variant)
