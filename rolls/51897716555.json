@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51897716555",
+  "recorded_at": "2026-12-26T04:49:06Z",
+  "reason": "cmux-tui 8f58088b1e22 changes the image's cmux-tui (pinned db6f57f7647a)",
+  "dry_run": false,
+  "cmux_tui": "8f58088b1e22f0104fcd2e51e8f822f73860eb0f",
+  "fixes": [
+    {
+      "sha": "aac082c3462ebcd54ef6616cb089cd9cdc00b281",
+      "mergedAt": "2026-12-26T04:07:42Z",
+      "subject": "ext templates: ship the build the packer makes now (#89330)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T04:49:06Z",
+    "snapshot_id": "sh-c182d0ff95be45479319272e853467cf",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51897716555): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b59a6dc7b9f3b3b17b25cb1b580a6ab92dad5d78",
+    "image": "cloud-native-auto-8f58088b-51897716555-1",
+    "revision": "ci-51897716555-1",
+    "at": "2026-12-26T04:49:06Z"
+  },
+  "rolled_back": false
+}
