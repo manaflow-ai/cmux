@@ -110,6 +110,18 @@ async fn a_long_file_is_read_in_parts() {
     assert_eq!((seen.len(), seen[1999].as_str()), (2000, "line 2000"));
 }
 
+/// A line longer than several reads is one line: the next offset is the line after it.
+#[tokio::test]
+async fn a_long_line_is_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    std::fs::write(cwd.join("a.txt"), format!("{}\nsecond\nthird\n", "x".repeat(50_000))).unwrap();
+    let first = run("read_file", json!({"path": "a.txt"}), cwd).await.unwrap();
+    assert!(first.ends_with("Read on with offset 2.]"), "{}", &first[first.len() - 80..]);
+    let second = run("read_file", json!({"path": "a.txt", "offset": 2}), cwd).await.unwrap();
+    assert_eq!(second, "second\nthird\n");
+}
+
 #[tokio::test]
 async fn searches_leave_out_what_git_ignores() {
     let dir = tempfile::tempdir().unwrap();

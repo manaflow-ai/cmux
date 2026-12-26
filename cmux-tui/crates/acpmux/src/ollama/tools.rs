@@ -362,13 +362,23 @@ fn read_lines(path: &Path, offset: usize, limit: usize, room: usize) -> Result<S
         }
         number += 1;
         if number < offset {
+            // The rest of a long line is that line still, not the next one.
+            while !line.ends_with(b"\n") {
+                line.clear();
+                if reader.by_ref().take(room as u64 + 1).read_until(b'\n', &mut line)? == 0 {
+                    break;
+                }
+            }
             continue;
         }
         if number - offset >= limit || out.len() + line.len() > room {
             let more = format!("[More follows. Read on with offset {number}.]");
             if out.is_empty() {
                 out.push_str(&cut(&String::from_utf8_lossy(&line), room));
-                out.push_str("\n[This line is longer than one read.]");
+                out.push_str(&format!(
+                    "\n[This line is longer than one read. Read on with offset {}.]",
+                    number + 1
+                ));
             } else {
                 out.push_str(&more);
             }

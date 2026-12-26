@@ -27,6 +27,7 @@ const SILENCE: Duration = Duration::from_secs(15 * 60);
 
 /// The waits before a busy server (502, 503) is asked again; after the last the person is told.
 const BUSY_WAITS: [Duration; 3] =
+    // timeout: pauses between tries, not bounds: no request is cut short by them.
     [Duration::from_millis(500), Duration::from_secs(2), Duration::from_secs(5)];
 const UNSENT: &str = "The request to Ollama could not be made.";
 const UNREADABLE: &str = "Ollama sent an answer that cannot be read.";
