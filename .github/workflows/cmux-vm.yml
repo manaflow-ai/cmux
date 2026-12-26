@@ -206,6 +206,11 @@ on:
         default: "10"
       # image-roll-settle dispatches these: a rollback whose production deploy was not verified is deployed
       # again (auto-roll.ts ROLLBACK_DEPLOYS bounds it), and this run's settle checks it the same way.
+      older_reason:
+        description: deploy-production only, why this commit may replace a serving commit that is newer, unrelated or unreadable (written to the log)
+        required: false
+        type: string
+        default: ""
       image_rollback:
         description: deploy-production only, set by image-roll-settle; the auto-rolled image a rollback took out
         type: string
@@ -1000,6 +1005,20 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bun ../../scripts/cmux-next/release/worker-release.ts previous --worker cmux-vm-production --wrangler node_modules/.bin/wrangler --out "$RUNNER_TEMP/cmux-vm-previous-version" ${{ inputs.first_production_deploy && '--allow-first-deploy' || '' }}
+      # Image rolls and other pushes run in different groups, so an older run can reach this point after a newer one has
+      # deployed (2026-12-26: run 51865075355 put an older commit over an image roll, whose smoke then failed and took a
+      # good image out). A stop fails this job before its upload, which image-roll-settle reads as "never deployed".
+      - name: Stop if production serves a newer commit
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          URL: ${{ vars.CMUX_VM_PRODUCTION_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FIRST: ${{ inputs.first_production_deploy == true && '--allow-first-deploy' || '' }}
+          OLDER_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.older_reason || '' }}
+        run: |
+          base="${URL:-https://vm.cmux.dev}"
+          bun ../../scripts/cmux-next/release/worker-release.ts guard --worker cmux-vm-production --serving-url "${base%/}/healthz" \
+            --candidate "$GITHUB_SHA" --branch feat-cmux-next --older-reason "$OLDER_REASON" ${FIRST:+"$FIRST"}
       - name: Deploy and set secrets
         id: deploy
         if: steps.gate.outputs.enabled == 'true'

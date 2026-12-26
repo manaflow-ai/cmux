@@ -252,6 +252,24 @@ class GuardTests(unittest.TestCase):
         sweep = "machines.sweep.intent_refused"
         self.assertEqual(left(sweep, code="idempotency.conflict", refusals=3), {"code": "idempotency.conflict", "refusals": 3})
         self.assertEqual(left(sweep, code="Jane's", refusals=True), {"code": "other"})
+        tag = "t0123456789"
+        self.assertEqual(left(sweep, code="read.failed", left="unknown", refusals=1, team_tag=tag),
+                         {"code": "read.failed", "left": "unknown", "refusals": 1, "team_tag": tag})
+        ended = "machines.sweep.intent_ended"
+        self.assertTrue(logs.count_needle_ok(ended))
+        self.assertEqual(left(ended, code="none", left="deleted", refusals=0, team_tag=TEAM),
+                         {"code": "none", "left": "deleted"})
+        self.assertEqual(left(ended, code="none", left=VM), {"code": "none", "left": "other"})
+
+    def test_a_create_made_ahead_of_a_chat_reads_as_one_with_its_reason_and_team_tag(self):
+        msg, tag = "cloud.create.trace", "t0123456789"
+        rows = [event({"msg": msg, "kind": "chat_spare", "outcome": "failed", "why": "no_tenant", "team_tag": t})
+                for t in (tag, TEAM, "t0123456789ab", 7)]
+        for i, e in enumerate(rows):
+            e["$metadata"]["id"] = f"n{i}"
+        want = {"msg": msg, "kind": "chat_spare", "outcome": "failed", "why": "no_tenant"}
+        got = sorted(((r["log"], r["n"]) for r in logs.window_totals(rows, [msg])[1]), key=lambda r: r[1])
+        self.assertEqual(got, [({**want, "team_tag": tag}, 1), (want, 3)])
 
     def test_a_refused_create_leaves_as_fixed_words(self):
         def refused(**row):
@@ -1169,6 +1187,11 @@ class NeverBoundTests(unittest.TestCase):
         odd = logs.line(event({"msg": "mesh.authority.unavailable", "op": "member_9f3a2b1c7d", "kind": "reset"}))
         self.assertEqual(odd["log"]["op"], "other")
 
+    def test_a_refused_send_keeps_its_operation(self):
+        for op in ("read", "start", "resume", "stop"):
+            fields = {"msg": "mesh.send.refused", "code": "mesh.cloud_machine_scope", "op": op}
+            self.assertEqual(logs.line(event(fields))["log"], fields)
+
     def test_a_create_trace_keeps_why_it_ran_as_a_fixed_word(self):
         """cmux-vm's create queue (3 slots, development and staging) refused 61 of 69 creates 2026-11-28 01:36-01:48Z;
         cmux-platform#2507's create trace `kind` says who filled it. Only its fixed words are kept."""
@@ -1991,6 +2014,31 @@ class CountTests(unittest.TestCase):
         self.assertNotIn("f", rows[0]["e"])
         # Four machines are too few to follow without telling the hours of one.
         self.assertNotIn("crest", run([f"vm_{n}" for n in range(4)])[2][0])
+
+    def test_gaps_say_what_made_a_machine_and_why_it_was_paused_before_a_packet(self):
+        ids = iter(range(10_000))
+
+        def ev(s, msg, machine, **extra):
+            e = event({"msg": msg, "machine": machine, **extra}, status=200)
+            e["timestamp"] = self.T0 + s * 1000
+            e["$metadata"]["id"] = f"e{next(ids)}"
+            return e
+
+        told, woke, trace = "cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger", "cloud.create.trace"
+        per, rows, _ = logs.gap_rows({
+            told: ([ev(n, told, m) for n, m in enumerate(("vm_spare", "vm_person", "vm_older"))], 1, 0),
+            woke: ([ev(50, woke, "vm_spare", paused_for_ms=45_000, pause_reason="no_report"),
+                    ev(60, woke, "vm_spare", paused_for_ms=45_000, pause_reason="no_report"),
+                    ev(70, woke, "vm_spare", paused_for_ms=45_000, pause_reason="someone's words"),
+                    ev(80, woke, "vm_older", paused_for_ms=45_000, pause_reason="idle")], 1, 0),
+            # The spare's create ran twice, the second time after a claim (the log answers newest first); a machine
+            # that never paused is no row.
+            trace: ([ev(-8, trace, "vm_spare", kind="person"), ev(-9, trace, "vm_spare", kind="spare"),
+                     ev(-7, trace, "vm_person", kind="hello"), ev(-6, trace, "vm_quiet", kind="spare")], 1, 0),
+        }, self.T0)
+        self.assertEqual([(r.get("made"), r.get("why")) for r in rows],
+                         [("spare", {"no_report": 2, "other": 1}), ("other", None), (None, {"idle": 1})])
+        self.assertEqual(per[trace]["events"], 4)
 
     def test_gaps_requires_its_fixed_needle(self):
         for needles in ("", "cloud.machine.pausing_told", "gaps,other"):

@@ -57,12 +57,74 @@ export function dispatchCall(item: AcpmuxActivity): DispatchCall | undefined {
   return call;
 }
 
+const PLAIN_TITLE = /^(dispatch|steer|report|briefs?)$/i;
+
+function startsWithJsonObject(value: string | undefined): boolean {
+  if (!value) return false;
+  const len = value.length;
+  let i = 0;
+  while (i < len) {
+    const c = value.charCodeAt(i);
+    if (c === 123) return true;
+    if (c === 32 || c === 9 || c === 10 || c === 13) {
+      i += 1;
+      continue;
+    }
+    if (c >= 160) return value.trimStart().charCodeAt(0) === 123;
+    return false;
+  }
+  return false;
+}
+
+function containsAsciiCI(haystack: string, needleLower: string): boolean {
+  if (haystack.indexOf(needleLower) >= 0) return true;
+  const nLen = needleLower.length;
+  const limit = haystack.length - nLen;
+  if (limit < 0) return false;
+  const first = needleLower.charCodeAt(0);
+  for (let i = 0; i <= limit; i += 1) {
+    if ((haystack.charCodeAt(i) | 32) !== first) continue;
+    let j = 1;
+    while (j < nLen && (haystack.charCodeAt(i + j) | 32) === needleLower.charCodeAt(j)) j += 1;
+    if (j === nLen) return true;
+  }
+  return false;
+}
+
+function mayContainCodexEnvelope(raw: string | undefined): boolean {
+  return startsWithJsonObject(raw) && (raw!.indexOf("arguments") >= 0 || raw!.indexOf("\\u") >= 0);
+}
+
+function mayContainDispatchEvent(raw: string | undefined): boolean {
+  if (!startsWithJsonObject(raw)) return false;
+  if (raw!.indexOf("\\u") >= 0) return true;
+  return raw!.indexOf("event") >= 0 && raw!.indexOf("kind") >= 0;
+}
+
 function readDispatchCall(tool: Tool): DispatchCall | undefined {
-  const args = parseJSON(tool.inputSummary);
-  const output = parseJSON(tool.output);
-  const operation = operationName(tool, args, output);
+  let argsParsed = false;
+  let args: unknown;
+  const getArgs = () => {
+    if (!argsParsed) {
+      argsParsed = true;
+      args = parseJSON(tool.inputSummary);
+    }
+    return args;
+  };
+  let outputParsed = false;
+  let output: unknown;
+  const getOutput = () => {
+    if (!outputParsed) {
+      outputParsed = true;
+      output = parseJSON(tool.output);
+    }
+    return output;
+  };
+  const operation = operationName(tool, getArgs, getOutput);
   if (!operation) return undefined;
-  const values = [args, output, ...records(args), ...records(output)];
+  const parsedArgs = getArgs();
+  const parsedOutput = getOutput();
+  const values = [parsedArgs, parsedOutput, ...records(parsedArgs), ...records(parsedOutput)];
   const call: DispatchCall = {
     kind: operation,
     briefId: firstString(values, ["briefId", "brief_id", "id"]),
@@ -75,7 +137,7 @@ function readDispatchCall(tool: Tool): DispatchCall | undefined {
     sessionId:
       identityField(values, "to", ["sessionId", "session_id", "session"]) ??
       firstString(values, ["sessionId", "session_id", "session"]),
-    status: dispatchStatus(tool, output),
+    status: dispatchStatus(tool, parsedOutput),
     stopCondition: firstString(values, ["stopCondition", "stop_condition"]),
     text:
       firstString(
@@ -90,43 +152,61 @@ function readDispatchCall(tool: Tool): DispatchCall | undefined {
   // A list call's response usually contains entries but no top-level title. Preserve a compact
   // count in the summary without printing the raw JSON in the transcript.
   if (operation === "briefs" && !call.summary) {
-    const entries = Array.isArray(output)
-      ? output
-      : isRecord(output) && Array.isArray(output.briefs)
-        ? output.briefs
+    const entries = Array.isArray(parsedOutput)
+      ? parsedOutput
+      : isRecord(parsedOutput) && Array.isArray(parsedOutput.briefs)
+        ? parsedOutput.briefs
         : undefined;
     if (entries) call.count = entries.length;
   }
   return call;
 }
 
-function operationName(tool: Tool, args: unknown, output: unknown): DispatchKind | undefined {
-  const title = tool.title.trim();
-  const input = args;
-  if (isRecord(input) && typeof input.server === "string" && typeof input.tool === "string" && "arguments" in input) {
-    const server = input.server.toLowerCase();
-    if (!["acpmux", "cmux", "codex_apps", "agent_dispatch"].includes(server)) return undefined;
-    const codexTool = input.tool.toLowerCase().replace(/^agent_/, "");
-    if (["dispatch", "steer", "report", "briefs", "briefs_ls", "briefs_list"].includes(codexTool)) {
-      return codexTool === "dispatch"
-        ? "dispatch"
-        : codexTool === "steer"
-          ? "steer"
-          : codexTool === "report"
-            ? "report"
-            : "briefs";
+function eventKindOf(value: unknown): string {
+  const kind = isRecord(value) && isRecord(value.event) ? value.event.kind : undefined;
+  return typeof kind === "string" && EVENT_KIND.test(kind) ? kind : "";
+}
+
+function mayMatchExplicitTitle(title: string): boolean {
+  if (title.length < 5) return false;
+  const c = title.charCodeAt(0) | 32;
+  // dispatch, steer, report, brief(s), mcp__, acpmux, cmux, codex_apps, agent_
+  return c === 100 || c === 115 || c === 114 || c === 98 || c === 109 || c === 97 || c === 99;
+}
+
+function operationName(tool: Tool, getArgs: () => unknown, getOutput: () => unknown): DispatchKind | undefined {
+  if (mayContainCodexEnvelope(tool.inputSummary)) {
+    const input = getArgs();
+    if (isRecord(input) && typeof input.server === "string" && typeof input.tool === "string" && "arguments" in input) {
+      const server = input.server.toLowerCase();
+      if (!["acpmux", "cmux", "codex_apps", "agent_dispatch"].includes(server)) return undefined;
+      const codexTool = input.tool.toLowerCase().replace(/^agent_/, "");
+      if (["dispatch", "steer", "report", "briefs", "briefs_ls", "briefs_list"].includes(codexTool)) {
+        return codexTool === "dispatch"
+          ? "dispatch"
+          : codexTool === "steer"
+            ? "steer"
+            : codexTool === "report"
+              ? "report"
+              : "briefs";
+      }
     }
   }
-  const explicit =
-    EXPLICIT_TOOL.exec(title) ?? CLI_TITLE.exec(title) ?? (tool.command && CLI_ACTION.exec(tool.command));
-  const event = [args, output].find((value) => {
-    const kind = isRecord(value) && isRecord(value.event) ? value.event.kind : undefined;
-    return typeof kind === "string" && EVENT_KIND.test(kind);
-  });
-  const eventKind =
-    isRecord(event) && isRecord(event.event) && typeof event.event.kind === "string" ? event.event.kind : "";
-  const plain = /^(dispatch|steer|report|briefs?)$/i.exec(title)?.[1];
-  const operation = (plain ?? explicit?.[1] ?? eventKind).toLowerCase().replace(/\s+/g, "");
+  const title = tool.title.trim();
+  const maybeTitle = mayMatchExplicitTitle(title);
+  const plain = maybeTitle ? PLAIN_TITLE.exec(title)?.[1] : undefined;
+  let matched = plain;
+  if (!matched) {
+    const explicit =
+      (maybeTitle ? (EXPLICIT_TOOL.exec(title) ?? CLI_TITLE.exec(title)) : null) ??
+      (tool.command && containsAsciiCI(tool.command, "acpmux") ? CLI_ACTION.exec(tool.command) : null);
+    matched = explicit?.[1];
+  }
+  if (!matched) {
+    const fromArgs = mayContainDispatchEvent(tool.inputSummary) ? eventKindOf(getArgs()) : "";
+    matched = fromArgs || (mayContainDispatchEvent(tool.output) ? eventKindOf(getOutput()) : "");
+  }
+  const operation = (matched ?? "").toLowerCase().replace(/\s+/g, "");
   if (!operation) return undefined;
   if (operation === "dispatch") return "dispatch";
   if (operation === "steer") return "steer";
