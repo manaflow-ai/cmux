@@ -46,6 +46,14 @@ class VerdictTests(unittest.TestCase):
         linux = info(undefined=["_malloc", "_write"])
         self.assertTrue(self.verdict(info(), linux)["pass"])
 
+    def test_sdk_only_jitter_entropy_clock_import_only_on_mac_is_accepted(self):
+        mac = info(undefined=["___chkstk_darwin", "_clock_gettime_nsec_np", "_malloc", "_write"])
+        self.assertTrue(self.verdict(mac, info())["pass"])
+
+    def test_jitter_entropy_clock_import_only_on_linux_fails(self):
+        linux = info(undefined=["___chkstk_darwin", "_clock_gettime_nsec_np", "_malloc", "_write"])
+        self.assertFalse(self.verdict(info(), linux)["checks"]["undefined_symbols"])
+
     def test_new_import_on_linux_fails(self):
         linux = info(undefined=["___chkstk_darwin", "_malloc", "_strstr", "_write"])
         result = self.verdict(info(), linux)
