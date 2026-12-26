@@ -1770,17 +1770,21 @@ fn note_turns_at_restart(paths: &Paths, pending: &Pending) {
     }
 }
 
-/// Turns the restarts cut ([`super::turns_lost_in`]); None if either session list is unread.
+/// Turns the restarts cut ([`super::stop_turns`]); None if a session list is unread.
 fn count_turns_lost(pending: &Pending) -> Option<u32> {
+    use super::stop_turns::{LOOK_EVERY, SETTLES_WITHIN, count};
     let at_restart = pending.turns_at_restart.as_ref()?;
-    if at_restart.is_empty() {
-        return Some(0);
+    let began = Instant::now();
+    let lost = count(at_restart, pending.started_at.saturating_mul(1000), acpmux, || {
+        let more = began.elapsed() < SETTLES_WITHIN;
+        if more {
+            std::thread::sleep(LOOK_EVERY);
+        }
+        more
+    });
+    if !at_restart.is_empty() || lost != Some(0) {
+        log(&format!("turns lost to the update: {lost:?}, {} on the list", at_restart.len()));
     }
-    let lost = match acpmux(&["--json", "ls"]) {
-        Some((true, ls)) => super::turns_lost_in(&ls, at_restart),
-        _ => None,
-    };
-    log(&format!("turns lost to the update: {lost:?} of {}", at_restart.len()));
     lost
 }
 
