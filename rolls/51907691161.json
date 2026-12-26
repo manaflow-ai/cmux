@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51907691161",
+  "recorded_at": "2026-12-26T06:23:28Z",
+  "reason": "cmux-tui f41a5cec057a changes the image's cmux-tui (pinned f5e25359c296)",
+  "dry_run": false,
+  "cmux_tui": "f41a5cec057a2f03b158244c53a2c7e436279776",
+  "fixes": [],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-26T06:23:28Z",
+    "smoke_failure": "Error: Error: resize-probe: FreestyleApiError: Internal server error\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/51907691161#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
