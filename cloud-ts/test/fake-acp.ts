@@ -10,7 +10,7 @@
 //   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload,
 //                      noimage, legacy (modes + "model[effort]" model ids, no config options)
 //   FAKE_ACP_LOG       append every received method to this file
-//   FAKE_ACP_TOOL      a command that session/new and session/load start and leave running, as a tool server;
+//   FAKE_ACP_TOOL      a command that session/new (not session/load) starts and leaves running, as a tool server;
 //                      the answer waits until it has made the file $TOOL_UP
 //
 // A prompt starting with "!" scripts the turn: !config, !rich, !perm, !ask, !slow <n>, !crash,
