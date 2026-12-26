@@ -58,12 +58,13 @@ pub fn path_from(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NewWorkspacePlacement {
     /// First, below the home workspace's row, above every group. The default
-    /// (Lawrence 2026-11-12: "by default all new workspaces should go to the
-    /// top"), for every client and creator.
-    #[default]
+    /// from 2026-11-12 to 2026-12-09.
     Top,
     /// Right after the session's active workspace, in its group (`Top`
-    /// when there is none, or it is the home workspace).
+    /// when there is none, or it is the home workspace). The default since
+    /// 2026-12-09 (the user: a new workspace is made right after the focused
+    /// row, not at the top of its group), for every client and creator.
+    #[default]
     AfterCurrent,
     /// After every row.
     Bottom,

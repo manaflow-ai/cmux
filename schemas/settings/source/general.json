@@ -1711,7 +1711,7 @@
               }
             }
           ],
-          "default": "top",
+          "default": "afterCurrent",
           "keywords": [
             "workspace",
             "new",
