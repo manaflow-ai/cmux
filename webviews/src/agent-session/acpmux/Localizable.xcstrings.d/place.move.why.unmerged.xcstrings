@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "place.move.why.unmerged" : {
+      "comment" : "Agent pane: why a chat could not be moved: a Git merge in its folder is not finished",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its folder has an unfinished Git merge. Finish the merge, then try again."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يوجد في مجلدها دمج Git غير مكتمل. أكمل الدمج ثم حاول مجددًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "U njegovoj fascikli je nedovršeno Git spajanje. Dovršite spajanje, pa pokušajte ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dens mappe har en uafsluttet Git-fletning. Afslut fletningen, og prøv igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "In seinem Ordner ist ein Git-Merge nicht abgeschlossen. Schließe den Merge ab und versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Su carpeta tiene un merge de Git sin terminar. Termina el merge e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Son dossier contient une fusion Git inachevée. Terminez la fusion, puis réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nella sua cartella c’è un merge Git non completato. Completa il merge, poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "フォルダに未完了の Git マージがあります。マージを完了してから、もう一度お試しください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ថតរបស់វាមាន Git merge មិនទាន់ចប់។ បញ្ចប់ merge រួចព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "폴더에 완료되지 않은 Git 병합이 있습니다. 병합을 완료한 후 다시 시도하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mappen har en uferdig Git-fletting. Fullfør flettingen, og prøv igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "W jego folderze jest niedokończone scalanie Git. Dokończ scalanie i spróbuj ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A pasta dele tem um merge do Git inacabado. Conclua o merge e tente novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "В его папке есть незавершённое слияние Git. Завершите слияние и попробуйте снова."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "โฟลเดอร์ของแชตมีการผสาน Git ที่ยังไม่เสร็จ ทำให้เสร็จแล้วลองอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klasöründe tamamlanmamış bir Git birleştirmesi var. Birleştirmeyi tamamlayıp yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "У його папці є незавершене злиття Git. Завершіть злиття та спробуйте ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Thư mục có một lần gộp Git chưa hoàn tất. Hãy hoàn tất việc gộp rồi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "它的文件夹中有未完成的 Git 合并。请完成合并后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "它的檔案夾中有未完成的 Git 合併。請完成合併後再試一次。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

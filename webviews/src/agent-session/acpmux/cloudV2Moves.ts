@@ -8,10 +8,9 @@
 import { isSecretEnvName } from "./cloudOptions/envVars";
 import type { CloudStart } from "./cloudRun";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
-import { cloudV2MoveReason, type CloudV2MoveNow } from "./cloudV2Place";
+import { cloudV2MoveNotice, type CloudV2MoveNow } from "./cloudV2Place";
 import type { OffloadKind } from "./environments";
 import { GIT_URL_FOLDER_PREFIX, githubFolderRepo } from "./githubRepos";
-import { translate } from "./i18n";
 
 /// The bridge's option ids (extras.ts `CLOUD`).
 export const CLOUD_V2_OPTION = {
@@ -199,7 +198,6 @@ export async function cloudV2ShowChat(
 }
 
 /// What is said for a move that did not happen and gave no reason: the row's own title for it.
-const notMoved = () => translate("place.move.failed");
 
 /// Move to Cloud or Bring Back on Cloud v2. Answers false when Cloud v2 is off or the move is not its own (the
 /// caller then runs the app's move as before); true once it took the move, whatever its end. The move's state goes
@@ -245,7 +243,7 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
         port.show(chat.sessionId);
         const message = reason.trim();
         report({ state: "failed", ...(message ? { message } : {}) });
-        port.notice(cloudV2MoveReason({ message }) ?? notMoved());
+        port.notice(cloudV2MoveNotice({ kind }));
         return true;
       }
       shown = opened;
@@ -269,15 +267,15 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
         ...(message ? { message } : {}),
         ...(files?.length ? { files } : {}),
       });
-      port.notice(cloudV2MoveReason({ message, files }) ?? notMoved());
+      port.notice(cloudV2MoveNotice({ kind, code, files }));
     } else {
       report(undefined);
       if (kind === "bringBack" && end?.moved?.place === "local" && end.moved.local) port.show(end.moved.local);
     }
-  } catch (error) {
+  } catch {
     report(undefined);
     stay();
-    port.notice((error instanceof Error ? error.message : String(error)).trim() || notMoved());
+    port.notice(cloudV2MoveNotice({ kind }));
   }
   return true;
 }

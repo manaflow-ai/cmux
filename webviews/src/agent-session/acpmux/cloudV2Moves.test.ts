@@ -115,7 +115,7 @@ test("Bring Back shows the local chat; a conflict is said with its files and the
   expect(await cloudV2Offload("bringBack", refused.port)).toBe(true);
   expect(refused.sets[0]).toEqual([CLOUD_V2_OPTION.move, "here"]);
   // Said once, and the reason and its files stay on the machine row with Retry.
-  expect(refused.notices).toEqual(["the folder changed here: a.txt"]);
+  expect(refused.notices).toEqual(["Could not move this chat. Its folder on this computer has changed: a.txt"]);
   expect(refused.reports).toEqual([
     ["cloud-chat", "moving"],
     ["cloud-chat", undefined],
@@ -147,7 +147,7 @@ test("Bring Back shows the local chat; a conflict is said with its files and the
     { report: undefined },
   );
   await cloudV2Offload("bringBack", rowless.port);
-  expect(rowless.notices).toEqual(["a turn is running: a.txt"]);
+  expect(rowless.notices).toEqual(["Could not move this chat. It's still working. Try again when it's done."]);
 });
 
 test("a move to Cloud that did not happen: the person is back on their chat, with the reason and Retry there", async () => {
@@ -169,12 +169,12 @@ test("a move to Cloud that did not happen: the person is back on their chat, wit
     });
     return { ...p, on: () => on.sessionId, go: (sessionId: string) => void (on = { sessionId }) };
   };
-  const failed = { move: { state: "failed", to: "cloud", message: NOT_HERE } } as const;
+  const failed = { move: { state: "failed", to: "cloud", code: "http_502", message: NOT_HERE } } as const;
 
   const refused = walk([undefined, failed]);
   expect(await cloudV2Offload("move", refused.port)).toBe(true);
   expect(refused.on()).toBe("local-1");
-  expect(refused.notices).toEqual(["Your Cloud machine did not answer. This chat stays on your computer"]);
+  expect(refused.notices).toEqual(["Could not move this chat. Cloud couldn't start it. Try again in a moment."]);
   expect(refused.reports.at(-1)).toEqual(["local-1", "failed"]);
   expect(refused.reports).toContainEqual(["cloud-chat", undefined]);
 
@@ -186,7 +186,7 @@ test("a move to Cloud that did not happen: the person is back on their chat, wit
   });
   await cloudV2Offload("move", thrown.port);
   expect(thrown.on()).toBe("local-1");
-  expect(thrown.notices).toEqual(["this chat is working: stop it first"]);
+  expect(thrown.notices).toEqual(["Could not move this chat"]);
 
   // Refused with no word of why, or failed with none: the person is still told that it did not happen.
   const mute = walk([undefined, { move: { state: "failed", to: "cloud" } }]);
@@ -220,7 +220,7 @@ test("a move whose Cloud chat could not start: the person is back on their chat,
   const refused = failing("This folder is outside the folders this pane may use.");
   expect(await cloudV2Offload("move", refused.port)).toBe(true);
   expect(refused.shown).toEqual(["local-1"]);
-  expect(refused.notices).toEqual(["This folder is outside the folders this pane may use"]);
+  expect(refused.notices).toEqual(["Could not move this chat"]);
   expect(refused.reports).toEqual([
     ["local-1", "moving"],
     ["local-1", undefined],
@@ -243,14 +243,14 @@ test("a move whose Cloud chat could not start: the person is back on their chat,
   expect(away.reports.at(-1)).toEqual(["local-1", undefined]);
 });
 
-test("a move the bridge refuses outright is said in its words, and is still Cloud v2's", async () => {
+test("a move the bridge refuses outright is said, not in its words, and is still Cloud v2's", async () => {
   const p = pane({ sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS }, [], {
     set: async () => {
       throw new Error("this chat is working: stop it first");
     },
   });
   expect(await cloudV2Offload("move", p.port)).toBe(true);
-  expect(p.notices).toEqual(["this chat is working: stop it first"]);
+  expect(p.notices).toEqual(["Could not move this chat"]);
   // Nothing ran: the row is left with no move.
   expect(p.reports).toEqual([["cloud-chat", undefined]]);
 });
@@ -493,5 +493,5 @@ test("an ask the bridge answers as already over is the move's end: nothing is re
   p.port.notice = (text) => void notices.push(text);
   expect(await cloudV2Offload("move", p.port)).toBe(true);
   expect(p.reads()).toBe(0);
-  expect(notices).toEqual(["no local chat to move"]);
+  expect(notices).toEqual(["Could not move this chat"]);
 });
