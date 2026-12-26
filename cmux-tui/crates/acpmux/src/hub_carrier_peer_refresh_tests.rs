@@ -115,3 +115,36 @@ async fn a_key_the_platform_never_lists_is_refused_and_asks_at_most_once_per_int
     assert_eq!(asks, 1, "refused circuits asked the platform each time");
     assert!(carrier.admits(&[1u8; 32]).await.is_some(), "the refresh lost a listed key");
 }
+
+/// Each whole read of the hub's address book tells the carrier which machines are left. A
+/// sleeping machine is still one of them, and a hub that does not name the sleeping ones says
+/// nothing about a missing one.
+#[tokio::test]
+async fn a_read_of_the_address_book_drops_a_removed_machine() {
+    let mut config = crate::config::Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let home = tempfile::tempdir().unwrap();
+    let store = crate::store::open(&config.store, home.path()).unwrap();
+    let hub = crate::hub::Hub::new(config, store);
+    let (own, key) = ([7u8; 32], [1u8; 32]);
+    let (carrier, _) = carrier(&[key]);
+    hub.hub_carrier.set(carrier.clone());
+    let read = |awake: &[[u8; 32]], asleep: Option<&[[u8; 32]]>| {
+        let book: crate::mesh::AddressBook = serde_json::from_value(serde_json::json!({
+            "daemons": awake.iter().map(|key| serde_json::json!({
+                "daemonId": b64(key), "host": "far", "user": "person-1",
+            })).collect::<Vec<_>>(),
+            "asleep": asleep.map(|keys| keys.iter().map(|key| serde_json::json!({
+                "daemonId": b64(key), "host": "far", "user": "person-1", "lastSeenAt": 1,
+            })).collect::<Vec<_>>()),
+        }))
+        .unwrap();
+        hub.apply_mesh_book(book, "person-1", Some(&b64(&own)));
+        carrier.registered_peers().len()
+    };
+    assert_eq!(read(&[own, key], Some(&[])), 1);
+    assert_eq!(read(&[own], Some(&[key])), 1, "a sleeping machine was taken for a removed one");
+    assert_eq!(read(&[own], None), 1, "a hub that names no sleeping machine removed one");
+    assert_eq!(read(&[own], Some(&[])), 0, "a removed machine is still admitted");
+    assert_eq!(read(&[own, key], Some(&[])), 1, "a machine listed again stayed out");
+}

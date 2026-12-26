@@ -374,3 +374,35 @@ async fn one_machine_key_holds_a_bounded_number_of_streams() {
     held.pop();
     assert!(carries(&mut world.first(&a, CircuitService::Echo).await).await);
 }
+
+/// The hub's address book, read after each heartbeat, stops listing a machine the moment it is
+/// removed; the platform's own answer may still list it for a while.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_the_hub_stops_listing_loses_its_circuits_at_once() {
+    let world = world(LONG).await;
+    let a = world.machine(world.key_a);
+    let (a_id, other) = (public(&world.key_a), public(&random_key()));
+    let mut session = world.first(&a, CircuitService::CmuxTuiSession).await;
+    let mut echo = world.first(&a, CircuitService::Echo).await;
+
+    // A machine no read listed yet says nothing, and one it lists stays.
+    world.b.book_lists(std::slice::from_ref(&other));
+    world.b.book_lists(&[a_id.clone(), other.clone()]);
+    assert_eq!(ends(&mut echo, Duration::from_secs(2)).await, None);
+
+    world.b.book_lists(std::slice::from_ref(&other));
+    for circuit in [&mut session, &mut echo] {
+        let took = ends(circuit, Duration::from_secs(3)).await;
+        assert!(took.is_some(), "a circuit of a machine the hub no longer lists stayed open");
+    }
+    let again = world.machine(world.key_a);
+    assert!(
+        again.dial_service(&world.b_id, CircuitService::Echo).await.is_err(),
+        "a removed machine was admitted on the platform's reused answer"
+    );
+
+    // Listed again (it joined again, or a read was wrong): admitted again.
+    world.b.book_lists(&[a_id, other]);
+    let mut echo = world.first(&again, CircuitService::Echo).await;
+    assert!(carries(&mut echo).await);
+}
