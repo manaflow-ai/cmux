@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "error.waitingForCloud" : {
+      "comment" : "Agent pane: why a message was not sent (after 'Not sent:'): Cloud was asked to take the chat and never said whether it did; keep the command as it is",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يؤكد Cloud بعد ما إذا كانت هذه المحادثة لديه. للمتابعة هنا على أي حال، شغّل `cmux chat move CHAT --on local --force`. قد تعمل المحادثة عندئذ في المكانين معًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud nije potvrdio da li ima ovaj razgovor. Da ipak nastaviš ovdje, pokreni `cmux chat move CHAT --on local --force`. Razgovor tada može raditi na oba mjesta."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud har ikke bekræftet, om den har denne chat. Kør `cmux chat move CHAT --on local --force` for at fortsætte her alligevel. Chatten kører så måske begge steder."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud hat nicht bestätigt, ob dieser Chat dort ist. Um trotzdem hier weiterzumachen, führe `cmux chat move CHAT --on local --force` aus. Der Chat läuft dann möglicherweise an beiden Orten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud hasn't confirmed whether it has this chat. To continue here anyway, run `cmux chat move CHAT --on local --force`. The chat may then run in both places."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud no ha confirmado si tiene este chat. Para continuar aquí de todos modos, ejecuta `cmux chat move CHAT --on local --force`. Es posible que el chat se ejecute entonces en ambos lugares."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud n'a pas confirmé s'il a cette discussion. Pour continuer ici quand même, exécutez `cmux chat move CHAT --on local --force`. La discussion pourrait alors s'exécuter aux deux endroits."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud non ha confermato se ha questa chat. Per continuare comunque qui, esegui `cmux chat move CHAT --on local --force`. La chat potrebbe allora essere in esecuzione in entrambi i posti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このチャットが Cloud にあるかどうか、Cloud からの確認が取れていません。それでもここで続けるには `cmux chat move CHAT --on local --force` を実行してください。その場合、チャットが両方の場所で動く可能性があります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud មិនទាន់បញ្ជាក់ថាវាមានការជជែកនេះឬអត់ទេ។ ដើម្បីបន្តនៅទីនេះ សូមដំណើរការ `cmux chat move CHAT --on local --force`។ បន្ទាប់មកការជជែកអាចដំណើរការនៅកន្លែងទាំងពីរ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud가 이 채팅을 가지고 있는지 아직 확인되지 않았습니다. 그래도 여기서 계속하려면 `cmux chat move CHAT --on local --force`를 실행하세요. 그러면 채팅이 양쪽에서 실행될 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud har ikke bekreftet om den har denne chatten. Kjør `cmux chat move CHAT --on local --force` for å fortsette her likevel. Chatten kan da kjøre begge steder."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud nie potwierdził, czy ma ten czat. Aby mimo to kontynuować tutaj, uruchom `cmux chat move CHAT --on local --force`. Czat może wtedy działać w obu miejscach."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cloud não confirmou se está com este chat. Para continuar aqui mesmo assim, execute `cmux chat move CHAT --on local --force`. O chat poderá então ser executado nos dois lugares."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud не подтвердил, что этот чат у него. Чтобы всё равно продолжить здесь, выполните `cmux chat move CHAT --on local --force`. Тогда чат может работать в обоих местах."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud ยังไม่ยืนยันว่ามีแชทนี้หรือไม่ หากต้องการทำต่อที่นี่ ให้เรียกใช้ `cmux chat move CHAT --on local --force` แชทอาจทำงานพร้อมกันทั้งสองที่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud bu sohbetin kendisinde olup olmadığını doğrulamadı. Yine de burada devam etmek için `cmux chat move CHAT --on local --force` komutunu çalıştır. Sohbet o zaman iki yerde birden çalışabilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud не підтвердив, чи має він цей чат. Щоб усе одно продовжити тут, виконайте `cmux chat move CHAT --on local --force`. Тоді чат може працювати в обох місцях."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud chưa xác nhận có cuộc trò chuyện này hay không. Để vẫn tiếp tục ở đây, hãy chạy `cmux chat move CHAT --on local --force`. Khi đó cuộc trò chuyện có thể chạy ở cả hai nơi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 尚未确认此聊天是否在它那里。如果仍要在这里继续，请运行 `cmux chat move CHAT --on local --force`。届时此聊天可能会在两处同时运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 尚未確認此聊天是否在它那裡。如果仍要在這裡繼續，請執行 `cmux chat move CHAT --on local --force`。屆時此聊天可能會在兩處同時執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

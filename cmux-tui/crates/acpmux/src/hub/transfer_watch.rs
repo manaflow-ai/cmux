@@ -413,6 +413,9 @@ impl Hub {
     pub(super) fn watch_transfers(self: &Arc<Self>) {
         self.refreeze_stopped_moves();
         for session in self.sessions() {
+            if session.in_cloud().is_some() {
+                self.watch_mover(&session);
+            }
             if let Some(transfer_id) = session.moving().filter(|id| names_a_move(id)) {
                 self.watch_transfer_after_restart(&session, &transfer_id);
             }
