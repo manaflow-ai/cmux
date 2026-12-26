@@ -45,7 +45,14 @@ if [ "$diff_status" = 1 ]; then
   # A bundle is restored by installing it again, into a new directory: run that one.
   if [ -f "$snap/.gh-merge-green-release.json" ] && [ -z "${GH_MERGE_GREEN_RESTORED:-}" ]; then
     export GH_MERGE_GREEN_RESTORED=1
-    exec "$GH_MERGE_GREEN_HOME/current/scripts/gh-merge-green-pinned" "$@"
+    fresh="$(cd "$GH_MERGE_GREEN_HOME/current" 2>/dev/null && pwd -P || true)"
+    # Never run the edited snapshot again (cmux#81933 F2): current must be another one that verifies.
+    if [ -z "$fresh" ] || [ "$fresh" = "$snap" ] ||
+       ! python3 -I "$fresh/scripts/ci/gh_merge_green_bundle.py" verify "$fresh" 2>/dev/null; then
+      printf 'gh-merge-green: %s is still not a verified install; reinstall with: %s install --force\n' "$fresh" "$installer" >&2
+      exit 1
+    fi
+    exec "$fresh/scripts/gh-merge-green-pinned" "$@"
   fi
 fi
 
