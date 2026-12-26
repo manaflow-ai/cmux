@@ -6,7 +6,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,8 @@ use acpmux::hub_carrier::{
     Tickets, Timings,
 };
 use base64::Engine;
+use cmux_remote::link::FrameLink as _;
+use futures::future::join_all;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
@@ -38,17 +40,22 @@ struct Platform {
     slot: &'static str,
     machines: Mutex<Vec<String>>,
     down: AtomicBool,
+    /// The machines the platform names as ones it could not check for this answer.
+    unread: Mutex<Vec<String>>,
+    asked: AtomicUsize,
 }
 
 #[async_trait::async_trait]
 impl Tickets for Platform {
     async fn register(&self) -> Result<CarrierAnswer, String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         if self.down.load(Ordering::SeqCst) {
             return Err("503 mesh.authority_unavailable".into());
         }
         Ok(serde_json::from_value(json!({
             "relay": self.relay, "slot": self.slot, "ticket": "open-register",
             "expires_at": 0, "peers": self.machines.lock().unwrap().clone(),
+            "unread_peers": self.unread.lock().unwrap().clone(),
         }))
         .unwrap())
     }
@@ -152,6 +159,8 @@ async fn world(lapse: Duration) -> World {
         slot: "revocation-slot-b",
         machines: Mutex::new(vec![public(&key_a), public(&key_b)]),
         down: AtomicBool::new(false),
+        unread: Mutex::default(),
+        asked: AtomicUsize::new(0),
     });
     let consent = Arc::new(Consent {
         on: AtomicBool::new(true),
@@ -424,6 +433,8 @@ async fn the_circuits_opened_to_a_removed_machine_end_too() {
             slot: "revocation-slot-a",
             machines: Mutex::new(vec![world.b_id.clone()]),
             down: AtomicBool::new(false),
+            unread: Mutex::default(),
+            asked: AtomicUsize::new(0),
         });
         let a = HubCarrier::new(view.clone(), world.key_a, fast(Duration::from_secs(5)));
         let _serving = a.serve("127.0.0.1:9".parse().unwrap());
@@ -450,4 +461,178 @@ async fn the_circuits_opened_to_a_removed_machine_end_too() {
             assert!(again.is_err(), "kept={kept}: dialed a removed machine");
         }
     }
+}
+
+/// The platform could not check whether A is still this person's (its team's list did not
+/// answer): the answer names it, and what an earlier answer said of it holds for a lapse. An
+/// answer that leaves it out without a word removed it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_that_could_not_check_a_machine_leaves_its_circuits() {
+    let world = world(Duration::from_secs(8)).await;
+    let a = world.machine(world.key_a);
+    let mut session = world.first(&a, CircuitService::CmuxTuiSession).await;
+    let (a_id, stranger) = (public(&world.key_a), random_key());
+    // One it could not check and never listed before is not let in.
+    *world.platform.unread.lock().unwrap() = vec![a_id.clone(), public(&stranger)];
+    world.remove_a();
+    let refused = world.machine(stranger).dial_service(&world.b_id, CircuitService::Echo).await;
+    assert!(refused.is_err(), "a machine never listed was admitted unchecked");
+    assert_eq!(ends(&mut session, Duration::from_secs(3)).await, None, "an unchecked machine cut");
+    // Checked again before the lapse: as if nothing happened.
+    world.platform.machines.lock().unwrap().push(a_id.clone());
+    world.platform.unread.lock().unwrap().clear();
+    assert_eq!(ends(&mut session, Duration::from_secs(9)).await, None, "a listed machine was cut");
+    // Unchecked for a whole lapse: cut, as in an outage.
+    *world.platform.unread.lock().unwrap() = vec![a_id];
+    world.remove_a();
+    let took = ends(&mut session, Duration::from_secs(12)).await;
+    assert!(took.is_some_and(|took| took > Duration::from_secs(4)), "unchecked: {took:?}");
+
+    // Removed for sure: cut at the next answer.
+    world.platform.unread.lock().unwrap().clear();
+    world.platform.machines.lock().unwrap().push(public(&world.key_a));
+    let again = world.machine(world.key_a);
+    let mut session = world.first(&again, CircuitService::CmuxTuiSession).await;
+    world.remove_a();
+    assert!(ends(&mut session, Duration::from_secs(4)).await.is_some(), "a removed one stayed");
+}
+
+/// The platform is asked often enough while a circuit is open that an outage shorter than the
+/// lapse, less the time between two asks, cuts no machine, whenever it begins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_outage_of_half_a_lapse_cuts_no_machine() {
+    let world = world(Duration::from_secs(12)).await;
+    let a = world.machine(world.key_a);
+    let mut circuit = world.first(&a, CircuitService::Echo).await;
+    let before = world.platform.asked.load(Ordering::SeqCst);
+    assert_eq!(ends(&mut circuit, Duration::from_secs(8)).await, None);
+    let asks = world.platform.asked.load(Ordering::SeqCst) - before;
+    // Every tenth to fifth of a lapse: 30 to 60 s of the 300 s.
+    assert!((2..=8).contains(&asks), "{asks} asks in two thirds of a lapse");
+    world.platform.down.store(true, Ordering::SeqCst);
+    let took = ends(&mut circuit, Duration::from_secs(6)).await;
+    assert_eq!(took, None, "half a lapse without the platform cut a healthy machine");
+}
+
+/// A Noise circuit of the machine with `key`, which then says nothing.
+async fn silent(world: &World, key: [u8; 32]) -> Result<cmux_remote::crypto::SecureLink, String> {
+    use cmux_remote::crypto::{
+        ClientAuthMode, ClientHandshake, ConnectionAttemptId, StaticIdentity, initiate_secure_link,
+    };
+    let pinned: [u8; 32] =
+        base64::engine::general_purpose::STANDARD.decode(&world.b_id).unwrap().try_into().unwrap();
+    let link = relay_link(world).await?;
+    let handshake = ClientHandshake {
+        identity: StaticIdentity::from_private(key),
+        expected_daemon: Some(pinned),
+        auth: ClientAuthMode::Enrolled,
+        device_name: "A".into(),
+        session: cmux_remote_protocol::SessionId([1; 16]),
+        lane: cmux_remote_protocol::Lane::Control,
+        lanes: vec![cmux_remote_protocol::Lane::Control],
+        generation: 0,
+        connection_attempt: ConnectionAttemptId([2; 16]),
+        resume: Default::default(),
+        daemon_takes_ik: false,
+        early: Vec::new(),
+        handshake_timeout: Duration::from_secs(5),
+    };
+    initiate_secure_link(link, handshake).await.map_err(|e| e.to_string())
+}
+
+/// A relay circuit to B, before any handshake.
+async fn relay_link(world: &World) -> Result<Box<dyn cmux_remote::link::FrameLink>, String> {
+    use cmux_remote::provider::{
+        ConnectRequest, LinkRequest, RelayClientConfig, RelayCredentialSource, RelayProvider,
+        TransportProvider,
+    };
+    let config = RelayClientConfig {
+        slot: "revocation-slot-b".into(),
+        ticket: String::new(),
+        maximum_frame_bytes: 65_535,
+        control_timeout: Duration::from_secs(5),
+    };
+    let credentials =
+        RelayCredentialSource::callback(|| async { Ok::<_, String>("open-connect".into()) });
+    let provider =
+        RelayProvider::with_credentials(config, credentials).map_err(|e| e.to_string())?;
+    let group = provider
+        .connect(ConnectRequest {
+            endpoint: world.platform.relay.parse().unwrap(),
+            session: cmux_remote_protocol::SessionId([1; 16]),
+            lane_policy: cmux_remote_protocol::LanePolicy::Single,
+            routing: Default::default(),
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let link = group
+        .open(LinkRequest { lane: cmux_remote_protocol::Lane::Control, generation: 0 })
+        .await
+        .map_err(|e| e.to_string());
+    let _ = group.close().await;
+    link
+}
+
+/// One machine opens circuits past its limit and says nothing on them, or opens links and never
+/// proves a key; the person's other machine still gets in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_machine_past_its_limit_starves_no_other() {
+    for proves in [true, false] {
+        let world = Arc::new(world(LONG).await);
+        let a = world.machine(world.key_a);
+        let key_c = random_key();
+        world.platform.machines.lock().unwrap().push(public(&key_c));
+        drop(world.first(&a, CircuitService::Echo).await);
+        let (mut circuits, mut links) = (Vec::new(), Vec::new());
+        if proves {
+            circuits = join_all((0..70).map(|_| silent(&world, world.key_a))).await;
+        } else {
+            links = join_all((0..70).map(|_| relay_link(&world))).await;
+        }
+        let open = circuits.iter().filter(|c| c.is_ok()).count()
+            + links.iter().filter(|link| link.is_ok()).count();
+        let c = world.machine(key_c);
+        let dial = async {
+            // The relay answers a full machine at once, so a retry is a person's second try.
+            loop {
+                if let Ok(circuit) = c.dial_service(&world.b_id, CircuitService::Echo).await {
+                    return circuit;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        };
+        let dialed = tokio::time::timeout(Duration::from_secs(4), dial).await;
+        assert!(dialed.is_ok(), "proves={proves}: A holds {open}, and C got none");
+    }
+}
+
+/// A listed machine that dials without a pause makes this one ask the platform about once a
+/// second, and once it is removed no older answer lets it in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_dials_without_a_pause_costs_few_asks() {
+    let world = Arc::new(world(LONG).await);
+    let a = world.machine(world.key_a);
+    drop(world.first(&a, CircuitService::Echo).await);
+    let flood = |world: Arc<World>, until: Instant| async move {
+        let mut admitted = Vec::new();
+        while Instant::now() < until {
+            let started = Instant::now();
+            if let Ok(link) = silent(&world, world.key_a).await {
+                admitted.push(started);
+                let _ = link.close().await;
+            }
+        }
+        admitted
+    };
+    let before = world.platform.asked.load(Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(6);
+    join_all((0..4).map(|_| flood(world.clone(), until))).await;
+    let asks = world.platform.asked.load(Ordering::SeqCst) - before;
+    assert!(asks <= 20, "{asks} asks in 6 s for one machine");
+
+    world.remove_a();
+    let removed = Instant::now();
+    let until = removed + Duration::from_secs(4);
+    let admitted = join_all((0..4).map(|_| flood(world.clone(), until))).await;
+    assert!(admitted.iter().flatten().all(|at| *at < removed), "a removed machine got in");
 }

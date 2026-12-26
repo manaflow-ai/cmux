@@ -134,3 +134,43 @@ async fn machine_call_lists_ports_and_still_refuses_unlisted_port_verbs() {
         assert_eq!(error.code, -32601);
     }
 }
+
+/// The circuit ended (the machine was removed, its caller left) while a call runs: the call ends
+/// too, also with more requests behind it.
+#[tokio::test]
+async fn a_call_ends_with_its_circuit() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for behind in 0..3 {
+        let ran = Arc::new(AtomicBool::new(false));
+        let (mut near, far) = tokio::io::duplex(4096);
+        let done = ran.clone();
+        let serving = tokio::spawn(serve(far, move |_method, _params| {
+            let done = done.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                done.store(true, Ordering::SeqCst);
+                Ok(json!({}))
+            }
+        }));
+        for id in 0..=behind {
+            let line = format!("{{\"id\":{id},\"method\":\"files_call\",\"params\":{{}}}}\n");
+            near.write_all(line.as_bytes()).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(near);
+        let _ = serving.await;
+        assert!(!ran.load(Ordering::SeqCst), "{behind} behind: the call outlived its circuit");
+    }
+}
+
+/// A dropped command takes every process it started with it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dropped_command_ends_the_processes_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let argv = ["sh", "-c", "(sleep 1; echo late > late) & wait"].map(str::to_owned);
+    let run = crate::hand::exec::run(&argv, dir.path(), Some(10_000));
+    assert!(tokio::time::timeout(Duration::from_millis(400), run).await.is_err());
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(!dir.path().join("late").exists(), "a process the command started went on");
+}
