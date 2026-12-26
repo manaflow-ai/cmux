@@ -162,6 +162,9 @@ fn a_turn_reads_as_a_live_one_and_a_tool_call_left_running_is_settled_as_failed(
     );
     assert!(out[6].names_turn && out[7].names_turn);
     assert_eq!(out[7].msg["status"], "completed");
+    // Its records all have the time of the load, so no client may measure it: it would read 0 s.
+    assert!(out.iter().all(|r| r.at.is_none()));
+    assert_eq!((&out[6].msg["untimed"], &out[7].msg["untimed"]), (&json!(true), &json!(true)));
 }
 
 fn hub() -> Arc<Hub> {

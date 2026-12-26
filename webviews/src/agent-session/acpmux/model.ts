@@ -683,6 +683,9 @@ export type AcpmuxRow = {
   /// (turns.ts `supersededFooters`) worked until their steer. Its Timeline
   /// (conversation/waterfallSpans.ts `waterfall`) starts at this less `durationMs`.
   workEndedAt?: number;
+  /// A turn summary of the past whose records have no time (acpmux hub/load_history.rs): how long it worked is
+  /// unknown, never 0.
+  noTime?: true;
   /// A turn summary's tokens, when the harness reported them on `turn_result` (Claude Code: its main
   /// loop's, acpmux hub/turn_usage.rs).
   tokens?: TurnTokenSplit;

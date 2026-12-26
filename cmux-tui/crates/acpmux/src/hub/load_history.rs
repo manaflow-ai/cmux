@@ -15,7 +15,8 @@
 //!   person's message, is that turn. A block of the message that is cmux's own context for the
 //!   agent (`<cmux-…-context>`, `prompt_context.rs`) is left out, as a transcript's is.
 //! - The agent's updates are logged as it sent them, so its thoughts, tool calls, diffs and plan
-//!   show as they do live. The replay names no time, so each record has the time of the adopt.
+//!   show as they do live. The replay names no time, so each record has the time of the adopt,
+//!   and the turn's end says so (`untimed`): a client that measures the turn would read 0 s.
 //! - A tool call the replay left unsettled (a turn cut off mid-tool) is settled as failed: a
 //!   past turn runs nothing.
 //! - Only the newest [`MAX_TURNS`](crate::adopt_replay::MAX_TURNS) turns are logged.
@@ -172,14 +173,18 @@ pub(super) fn records(
             json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed"}}}),
         ));
     }
-    let mut end = record("mux", "turn_end", json!({"stopReason": "end_turn", "turnId": turn_id}));
+    let mut end = record(
+        "mux",
+        "turn_end",
+        json!({"stopReason": "end_turn", "turnId": turn_id, "untimed": true}),
+    );
     end.names_turn = true;
     out.push(end);
     // A settled turn: clients and restart recovery read `turn_result`, not `turn_end`.
     let mut result = record(
         "mux",
         "turn_result",
-        json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id}),
+        json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id, "untimed": true}),
     );
     result.names_turn = true;
     out.push(result);

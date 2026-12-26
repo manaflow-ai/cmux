@@ -956,6 +956,8 @@ export function pageAfterEndedTurn(page: readonly EventRecord[], hasMore: boolea
   if (!hasMore || running || page.length === 0) return false;
   return !page.some((event) => startsTurn(event) || (event.dir === "mux" && TURN_END_KINDS.has(event.kind)));
 }
+/// The end of a past turn whose records all have the time they were read at: no duration.
+const UNTIMED = { durationMs: undefined, noTime: true } as const;
 const TURN_END_KINDS: ReadonlySet<string> = new Set(["turn_end", "turn_result", "turn_error"]);
 
 /// Reply's opener of the turn the page starts in (`server/requests/turn_opener.rs`): undefined if
@@ -11640,6 +11642,7 @@ export class AcpmuxDirectClient {
             ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
             turnId: endTurnId,
             ...this.turnTotals(event.at, endedTurnStartedAt),
+            ...(msg.untimed === true && UNTIMED),
             status: msg.stopReason === "cancelled" ? "cancelled" : "completed",
           });
         }
@@ -11664,6 +11667,7 @@ export class AcpmuxDirectClient {
             ...(event.seq >= 1 ? { seq: event.seq } : {}),
             ...(turnId ? { turnId } : {}),
             ...this.turnTotals(event.at, endedTurnStartedAt),
+            ...(msg.untimed === true && UNTIMED),
             ...(event.kind === "turn_result" && resultTokens ? { tokens: resultTokens } : {}),
             status,
             ...(continued ? { continued } : {}),

@@ -4906,7 +4906,7 @@ const isRunningHeader = (user: AcpmuxRow) => (row: AcpmuxRow) =>
 /// Timeline total (waterfallSpans.ts `wallSpan`; Leo, 2026-11-27: "but shouldn't the worked for
 /// count the timelines of the tool calls"). It doesn't stop at the first final answer (#42247 did,
 /// so a call outlasting the answer made the Timeline read longer than the turn). Running, it ticks
-/// until the answer, then holds until the turn ends. `work` is `turnWork(rows)` if the caller has it.
+/// until the answer, then holds until the turn ends. A past turn with no time recorded has none. `work` is `turnWork(rows)` if the caller has it.
 export function turnClock(
   user: AcpmuxRow,
   rows: readonly AcpmuxRow[],
@@ -4914,6 +4914,7 @@ export function turnClock(
   summary?: AcpmuxRow,
   work: readonly AcpmuxActivity[] | undefined = summary ? turnWork(rows) : undefined,
 ): { start: number; durationMs?: number; answered: boolean } {
+  if (summary?.noTime) return { start: user.at, answered: false };
   let recorded = summary?.turnStartedAtMs ?? liveStart;
   for (let index = rows.length - 1; recorded === undefined && index >= 0; index -= 1)
     recorded = rows[index]!.turnStartedAtMs;
