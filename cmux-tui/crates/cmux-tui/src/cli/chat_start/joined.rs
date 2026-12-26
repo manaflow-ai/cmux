@@ -904,7 +904,7 @@ pub(in crate::cli) fn acp_json(
 
 /// `command` (this binary, in production) as `… acp WORDS`, with no cmux credential in its
 /// environment: an acpmux daemon `cmux acp` auto-starts, and the harnesses it runs, would keep
-/// them for their lifetime ([`crate::devices::CREDENTIAL_ENV`], the list every `cmux` child
+/// them for their lifetime ([`crate::devices::credential_env`], the list every `cmux` child
 /// is started without).
 ///
 /// `socket` is the acpmux it reaches: a chat verb passes the app's own (`chat::app_acpmux`), as
@@ -920,7 +920,7 @@ pub(in crate::cli) fn acp_command(
     if let Some(socket) = socket {
         command.env("ACPMUX_SOCKET", socket);
     }
-    for name in crate::devices::CREDENTIAL_ENV {
+    for name in crate::devices::credential_env() {
         command.env_remove(name);
     }
     command

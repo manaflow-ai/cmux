@@ -172,6 +172,7 @@ fn environment_block(home: &Path, extra: &[(&str, &OsStr)]) -> Vec<u16> {
             let upper = k.to_string_lossy().to_uppercase();
             upper != "ACPMUX_HOME"
                 && !drop.contains(&upper)
+                && !crate::config::not_the_daemons().any(|name| name == upper)
                 && !extra.iter().any(|(name, _)| name.eq_ignore_ascii_case(&upper))
         })
         .collect();

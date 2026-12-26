@@ -299,30 +299,8 @@ impl Flags {
 /// `ACPMUX_SESSION_TOKEN` with `ACPMUX_SESSION_TOKEN_SOCKET` (an agent's proof of its own
 /// session, which `cmux acp send` shows only to the daemon that issued it; that daemon never
 /// passes it on, acpmux client.rs). `credential_env_tests.rs` holds every other name.
-pub(crate) const CREDENTIAL_ENV: &[&str] = &[
-    // A join token (`cmux machine add`): one machine's enrollment.
-    "CMUX_JOIN",
-    // The account's bearer token.
-    "CMUX_CLOUD_ACCESS_TOKEN",
-    // Names a person's shell may export for the account's token (`cmux auth token`).
-    "CMUX_ACCESS_TOKEN",
-    "CMUX_API_TOKEN",
-    "CMUX_TOKEN",
-    // `cmux vm`'s API key: the VM commands read it, not acpmux.
-    "CMUX_VM_API_KEY",
-    // The machine provider's token: the app's own transport reads it and drops it at start.
-    "CMUX_MACHINE_PROVIDER_TOKEN",
-    // The debug sign-in's credentials file: the app's sign-in reads it, never a child.
-    "CMUX_AUTH_CREDENTIALS_FILE",
-    // The relay Worker's ticket key: a Worker secret, never a process's.
-    "CMUX_RELAY_TICKET_KEY",
-    // A workflow run's token: acpmux mints it for its runner, which needs no inherited one.
-    "CMUX_WORKFLOW_RUNNER_TOKEN",
-    // The machine provider's workspace grant, dropped with its token (config/ghostty_helper.rs).
-    "CMUX_PROVIDER_WORKSPACE_AUTHORITY",
-    // Other programs' secrets (the relay, a pane provider, weft): no cmux child reads them.
-    "CMUX_RELAY_HMAC_SECRET",
-    "CMUX_PANE_APP_CREDENTIAL",
+const OTHER_CREDENTIAL_ENV: &[&str] = &[
+    // Weft's own secrets: no cmux child reads them.
     "WEFT_ADMIN_TOKEN",
     "WEFT_TICKET_SEED",
     // Cloud VM providers' credentials (the private pool tool's): `cmux vm` reads them in
@@ -330,20 +308,22 @@ pub(crate) const CREDENTIAL_ENV: &[&str] = &[
     "CLOUDSDK_AUTH_ACCESS_TOKEN",
     "GOOGLE_OAUTH_ACCESS_TOKEN",
     "FREESTYLE_API_KEY",
-    // This machine's hub credential: acpmux reads it from its own store, never from the environment
-    // (joined_model_plane.rs), so an inherited copy is only a leak.
-    "CMUX_MACHINE_CREDENTIAL",
-    // Automation secrets' example names (cli/automation_secret.rs): a value under them is a secret.
-    "CMUX_PRO_KEY",
+    // An automation secret's example name (cli/automation_secret.rs): its value is a secret.
     "MODELS_CATALOG_TOKEN",
 ];
+
+/// The names no `cmux` child inherits: cmux's own credentials, of which an acpmux daemon keeps
+/// those it reads itself (acpmux `config/own_credentials.rs`), and [`OTHER_CREDENTIAL_ENV`].
+pub(crate) fn credential_env() -> impl Iterator<Item = &'static str> {
+    acpmux::config::not_the_daemons().chain(OTHER_CREDENTIAL_ENV.iter().copied())
+}
 
 /// This program as `cmux` (argv[0]), so the `host` verbs, which exist only on the `cmux`
 /// surface, run too when this is `cmux-tui` (the app runs its bundled `cmux-tui device …`).
 fn cmux() -> anyhow::Result<Command> {
     let mut command = Command::new(self_exe()?);
     // The credential was read once (`JoinAuth`) and a revoke step gets it on its stdin.
-    for name in CREDENTIAL_ENV {
+    for name in credential_env() {
         command.env_remove(name);
     }
     #[cfg(unix)]

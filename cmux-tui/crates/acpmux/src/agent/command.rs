@@ -392,6 +392,14 @@ fn build_harness_command(
     for k in crate::config::inherited_caller_scoped_keys() {
         cmd.env_remove(k);
     }
+    // Nor cmux's own credentials (`config/own_credentials.rs`), which a daemon may have from the
+    // shell or the older build that started it. The Cloud bridge is cmux's own program, not an
+    // agent, and signs in with them.
+    if family_name != crate::config::CLOUD_V2_PROFILE {
+        for name in crate::config::OWN_CREDENTIAL_ENV {
+            cmd.env_remove(name);
+        }
+    }
     // The owner is a per-Chief permission marker, never the shared daemon's.
     cmd.env_remove("CMUX_CHIEF_OWNER_SOCKET").env_remove("CMUX_CHIEF_HOME");
     // Startup files changed since the last read: refresh in the background.

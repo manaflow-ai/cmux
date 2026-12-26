@@ -135,3 +135,35 @@ fn a_harness_that_sets_a_token_on_purpose_keeps_it() {
     daemon.start();
     assert!(seen(&daemon, &[], "given").contains(&"CMUX_TOKEN"));
 }
+
+/// Every name of the list, for each family: a daemon that has them all gives none to an agent.
+#[test]
+fn no_agent_gets_any_of_cmuxs_own_credentials() {
+    let own = acpmux::config::OWN_CREDENTIAL_ENV;
+    let env: Vec<(&str, &str)> = own.iter().map(|name| (*name, "made-up")).collect();
+    let mut daemon = Daemon::with_env("ownall", "approve-all", &env);
+    daemon.sigterm();
+    let families = ["other", "claude", "codex", "gemini", "grok", "opencode"];
+    let harnesses: serde_json::Map<String, Value> = families
+        .iter()
+        .map(|f| match *f {
+            "other" => ("other".to_owned(), json!({"argv": ["python3", FAKE]})),
+            f => (f.to_owned(), json!({"argv": ["python3", FAKE], "family": f})),
+        })
+        .collect();
+    std::fs::write(
+        daemon.home.join("config.json"),
+        json!({"harnesses": harnesses, "defaultHarness": "other"}).to_string(),
+    )
+    .unwrap();
+    daemon.start();
+    let ask = format!("envs: {}", own.join(","));
+    for family in families {
+        let text = shell(&daemon, &[], &["new", "--quiet", "--harness", family, &ask]);
+        let answer: Value = serde_json::from_str(text.trim()).unwrap();
+        let answer = answer.as_object().unwrap();
+        assert_eq!(answer.len(), own.len(), "{family} was not asked for every name");
+        let got: Vec<_> = answer.iter().filter(|(_, v)| *v != "").map(|(k, _)| k).collect();
+        assert!(got.is_empty(), "the {family} agent has {got:?}");
+    }
+}

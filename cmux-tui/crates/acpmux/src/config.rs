@@ -1888,6 +1888,7 @@ mod lane_env_reset_tests {
 }
 
 mod nested_env;
+mod own_credentials;
 pub(crate) use nested_env::inherited_caller_scoped_keys;
 #[cfg(windows)]
 pub(crate) use nested_env::nested_claude_keys;
@@ -1899,6 +1900,7 @@ pub use nested_env::{
 pub use nested_env::{
     CHIEF_TOOL_SCOPE_ENV, daemon_start_scrub, is_caller_scoped_key, is_nested_claude_key,
 };
+pub use own_credentials::{DAEMON_CREDENTIAL_ENV, OWN_CREDENTIAL_ENV, not_the_daemons};
 mod launchers;
 pub(crate) use launchers::{cursor_agent_launcher, user_program, which, which_in};
 pub use launchers::{is_subrouter_proxy, subrouter_route, verify_launchers, verify_launchers_with};
