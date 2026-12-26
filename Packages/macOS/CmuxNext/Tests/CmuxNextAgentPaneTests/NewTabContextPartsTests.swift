@@ -47,6 +47,8 @@ struct NewTabContextPartsTests {
         page.startAs = AgentChatStartPick(harness: "harness", model: "model", effort: "high", place: .cloud)
         page.parked = true
         page.postOnboardingAgents = true
+        page.startDefaults = AgentPaneNewTabStartDefaults(
+            permissionMode: "fullAccess", allowsFullAccess: true, efforts: ["codex": "high"])
         return page
     }
 

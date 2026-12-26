@@ -12,6 +12,14 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { HARNESS_CATALOG_STORAGE_KEY } from "../catalogKey";
 import { KEPT_TRUST_KEY, keptAnswerDrawsCard } from "../folderTrust";
 import { readBootChromeCache, type NewTabBootChromeCache } from "./bootChromeCache";
+import {
+  type BootModeIcon,
+  type BootStartDefaults,
+  type BootStoredCatalogEntry,
+  parseBootStartDefaults,
+  resolveBootAccessChip,
+  resolveBootEffortLabel,
+} from "./bootStartChips";
 
 export type NewTabBootPendingSubmit = {
   cmd: boolean;
@@ -62,8 +70,15 @@ type BootNewTabContext = {
   host?: string;
   startedProject?: string;
   lastAgent?: string;
-  lastPicks?: { global?: BootLastPick; folders?: BootFolderPick[] };
-  startAs?: { harness?: string; model?: string; place?: string };
+  lastPicks?: {
+    global?: BootLastPick;
+    folders?: BootFolderPick[];
+    cloud?: BootLastPick & { effort?: string };
+    newChatModes?: Record<string, Record<string, string>>;
+  };
+  startAs?: { harness?: string; model?: string; effort?: string; place?: string };
+  /** Known permission and effort defaults from Settings, injected synchronously by the host. */
+  startDefaults?: BootStartDefaults;
   /** Where the page's new chat starts (startHint.ts `startFromContext`): the folder its first frame asks trust for. */
   start?: { cwd?: string; chooseFolder?: boolean; noProject?: boolean };
 };
@@ -88,8 +103,6 @@ const INPUT_READY_FALLBACK_MS = 300;
 const EARLY_CALL_ID_BASE = 1_500_000_000;
 const DEFAULT_PLACEHOLDER = "Ask anything, search, or enter a URL";
 const LAST_PICK_STORAGE_KEY = "cmux.acpmux.lastPick";
-const LAST_CHIPS_STORAGE_KEY = "cmux.acpmux.lastChips";
-const START_MODES_STORAGE_KEY = "cmux.acpmux.startModes.v1";
 const SVG_NS = "http://www.w3.org/2000/svg";
 let nextEarlyCallId = EARLY_CALL_ID_BASE;
 
@@ -167,18 +180,12 @@ function folderBasename(folder: string): string {
   return idx >= 0 ? folder.slice(idx + 1) : folder;
 }
 
-type StoredCatalogEntry = {
-  id?: string;
-  name?: string;
-  models?: Array<{ id?: string; name?: string; shortName?: string }>;
-};
-
-function readStoredCatalog(win: Window): StoredCatalogEntry[] {
+function readStoredCatalog(win: Window): BootStoredCatalogEntry[] {
   try {
     const raw = win.localStorage.getItem(HARNESS_CATALOG_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as { catalog?: unknown } | null;
-    return Array.isArray(parsed?.catalog) ? (parsed.catalog as StoredCatalogEntry[]) : [];
+    return Array.isArray(parsed?.catalog) ? (parsed.catalog as BootStoredCatalogEntry[]) : [];
   } catch {
     return [];
   }
@@ -195,45 +202,12 @@ function readStoredLastPick(win: Window): { global?: BootLastPick; folders?: Rec
   }
 }
 
-function readStoredStartModeLabel(
-  win: Window,
-  harness: string | undefined,
-  folder: string | undefined,
-): string | undefined {
-  if (!harness) return undefined;
-  try {
-    const raw = win.localStorage.getItem(START_MODES_STORAGE_KEY);
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as Record<string, { modeId?: string; name?: string } | null> | null;
-    if (!parsed || typeof parsed !== "object") return undefined;
-    const exact = parsed[`${harness}\u0000${folder ?? ""}`];
-    if (exact && typeof exact.name === "string" && exact.name.length > 0) return exact.name;
-    return undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function readStoredEffortLabel(win: Window, harness: string | undefined, onCloud: boolean): string | undefined {
-  if (!harness) return undefined;
-  try {
-    const raw = win.localStorage.getItem(LAST_CHIPS_STORAGE_KEY);
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as Record<string, { effort?: string } | undefined> | null;
-    const key = onCloud ? `cloud:${harness}` : harness;
-    const effort = parsed && typeof parsed === "object" ? parsed[key]?.effort : undefined;
-    return typeof effort === "string" && effort.length > 0 ? effort : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function resolveKnownAgent(
   ctx: BootNewTabContext,
   folder: string | undefined,
   win: Window,
   cache: NewTabBootChromeCache,
-): { harness?: string; label?: string } {
+): { harness?: string; model?: string; label?: string; entry?: BootStoredCatalogEntry } {
   const stored = readStoredLastPick(win);
   let harness: string | undefined;
   let model: string | undefined;
@@ -263,15 +237,92 @@ function resolveKnownAgent(
 
   const catalog = readStoredCatalog(win);
   const entry = harness ? catalog.find((item) => item.id === harness) : undefined;
-  if (model && model !== "default") {
-    const modelEntry = entry?.models?.find((item) => item.id === model);
-    if (modelEntry?.shortName) return { harness, label: modelEntry.shortName };
-    if (modelEntry?.name) return { harness, label: modelEntry.name };
-    if (cache.modelLabels?.[model]) return { harness, label: cache.modelLabels[model] };
+  const resolvedModel =
+    model && model !== "default" ? model : (entry?.start?.newTab?.model ?? entry?.start?.model ?? model);
+  if (resolvedModel && resolvedModel !== "default") {
+    const modelEntry = entry?.models?.find((item) => item.id === resolvedModel);
+    if (modelEntry?.shortName) return { harness, model: resolvedModel, label: modelEntry.shortName, entry };
+    if (modelEntry?.name) return { harness, model: resolvedModel, label: modelEntry.name, entry };
+    if (cache.modelLabels?.[resolvedModel]) {
+      return { harness, model: resolvedModel, label: cache.modelLabels[resolvedModel], entry };
+    }
   }
-  if (entry?.name) return { harness, label: entry.name };
-  if (harness && cache.harnessLabels?.[harness]) return { harness, label: cache.harnessLabels[harness] };
-  return { harness, label: harness };
+  if (entry?.name) return { harness, model: resolvedModel, label: entry.name, entry };
+  if (harness && cache.harnessLabels?.[harness]) {
+    return { harness, model: resolvedModel, label: cache.harnessLabels[harness], entry };
+  }
+  return { harness, model: resolvedModel, label: harness, entry };
+}
+
+const MODE_SHIELD_PATH = "M8 1.9 13 3.7v4.1c0 3.1-2.3 5.3-5 6.3-2.7-1-5-3.2-5-6.3V3.7Z";
+
+function modeSvgIcon(doc: Document, icon: BootModeIcon): SVGSVGElement {
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "acpmux-icon");
+  svg.setAttribute("width", "18");
+  svg.setAttribute("height", "18");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.25");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const addPath = (d: string) => {
+    const path = doc.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  };
+  if (icon === "hand") {
+    svg.setAttribute("data-mode-icon", "hand");
+    addPath("M5.5 8.6V4.4a.9.9 0 0 1 1.8 0V8M7.3 7.6V3.3a.9.9 0 0 1 1.8 0v4.3M9.1 7.7V4a.9.9 0 0 1 1.8 0v4.6");
+    addPath(
+      "M10.9 7.4a.9.9 0 0 1 1.8 0v1.9a4.6 4.6 0 0 1-4.6 4.6h-.3a4 4 0 0 1-3-1.4L3.3 10.8a.9.9 0 0 1 1.3-1.2l.9.9",
+    );
+  } else if (icon === "terminal-shield") {
+    svg.setAttribute("data-mode-icon", "terminal-shield");
+    addPath(MODE_SHIELD_PATH);
+    addPath("m5.8 6.4 1.6 1.4-1.6 1.4M8.4 9.6h2");
+  } else if (icon === "shield-alert") {
+    svg.setAttribute("data-shield", "alert");
+    svg.setAttribute("data-mode-icon", "shield-alert");
+    addPath(MODE_SHIELD_PATH);
+    addPath("M8 5.2v3.3");
+    const dot = doc.createElementNS(SVG_NS, "circle");
+    dot.setAttribute("cx", "8");
+    dot.setAttribute("cy", "10.9");
+    dot.setAttribute("r", ".35");
+    dot.setAttribute("fill", "currentColor");
+    svg.appendChild(dot);
+  } else if (icon === "shield-check") {
+    svg.setAttribute("data-shield", "check");
+    addPath(MODE_SHIELD_PATH);
+    addPath("m5.9 8.1 1.5 1.5 2.8-2.9");
+  } else {
+    svg.setAttribute("data-shield", "plain");
+    addPath(MODE_SHIELD_PATH);
+  }
+  return svg;
+}
+
+function accessChevronSvg(doc: Document): SVGSVGElement {
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "acpmux-icon");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.25");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const path = doc.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", "M4.6 6.3 8 9.6l3.4-3.3");
+  svg.appendChild(path);
+  return svg;
 }
 
 function svgIcon(doc: Document, paths: string[], size = 14): SVGSVGElement {
@@ -385,23 +436,42 @@ function populateBootChrome(
 
     const onCloud = ctx.startAs?.place === "cloud";
     const knownAgent = resolveKnownAgent(ctx, folder, win, cache);
-    const accessLabel = onCloud ? undefined : readStoredStartModeLabel(win, knownAgent.harness, folder);
-    const effortLabel = readStoredEffortLabel(win, knownAgent.harness, onCloud);
-    if ((accessLabel || knownAgent.label) && foot.childElementCount === 0) {
+    const startDefaults = parseBootStartDefaults(ctx.startDefaults);
+    const accessChip = resolveBootAccessChip({
+      win,
+      harness: knownAgent.harness,
+      folder,
+      onCloud,
+      entry: knownAgent.entry,
+      startDefaults,
+      contextNewChatModes: ctx.lastPicks?.newChatModes,
+      cachedAccessChips: cache.accessChips,
+    });
+    const effortLabel = resolveBootEffortLabel({
+      win,
+      harness: knownAgent.harness,
+      model: knownAgent.model,
+      onCloud,
+      entry: knownAgent.entry,
+      startAsEffort: ctx.startAs?.effort,
+      cloudPickEffort: ctx.lastPicks?.cloud?.harness === knownAgent.harness ? ctx.lastPicks?.cloud?.effort : undefined,
+      startDefaults,
+      cachedEffortChips: cache.effortChips,
+    });
+    if ((accessChip || knownAgent.label) && foot.childElementCount === 0) {
       const footInner = doc.createElement("div");
       footInner.className = "acpmux-composer-foot";
-      if (accessLabel) {
+      if (accessChip) {
         const accessWrap = doc.createElement("span");
         accessWrap.className = "acpmux-mode acpmux-access";
         const trigger = doc.createElement("span");
         trigger.className = "acpmux-picker-button acpmux-access-trigger nt-boot-chip";
-        trigger.appendChild(
-          svgIcon(doc, ["M8 2.2 3.2 4.1v3.7c0 3 2 5.4 4.8 6.1 2.8-.7 4.8-3.1 4.8-6.1V4.1L8 2.2Z"], 14),
-        );
+        trigger.appendChild(modeSvgIcon(doc, accessChip.icon));
         const modeText = doc.createElement("span");
         modeText.className = "acpmux-mode-text";
-        modeText.textContent = accessLabel;
+        modeText.textContent = accessChip.label;
         trigger.appendChild(modeText);
+        trigger.appendChild(accessChevronSvg(doc));
         accessWrap.appendChild(trigger);
         footInner.appendChild(accessWrap);
       }
