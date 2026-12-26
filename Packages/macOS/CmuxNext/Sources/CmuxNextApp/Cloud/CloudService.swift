@@ -43,7 +43,7 @@ final class CloudService {
     /// Cloud model setup readiness and Settings > Cloud > Cloud models connector (`cloud.setup.state`, `cloud.setUp`, `cloud.connect`).
     @ObservationIgnored let setup = CloudSetup()
     @ObservationIgnored let hands: HandsService
-    @ObservationIgnored lazy var staffFlags = StaffFlagsService.live(auth: auth, configuration: configuration); @ObservationIgnored let staffFlagsPresenter = StaffFlagsWindowPresenter()
+    @ObservationIgnored lazy var staffFlags = StaffFlagsService.live(auth: auth, configuration: configuration, cli: .cli(resources: Bundle.main.resourceURL, work: work)); @ObservationIgnored let staffFlagsPresenter = StaffFlagsWindowPresenter()
     @ObservationIgnored let machines: MachineRegistry
     @ObservationIgnored let binary: URL?
     @ObservationIgnored let tuiState: URL?

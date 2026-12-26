@@ -4562,6 +4562,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/setup/*",
   "cmux-tui/crates/cmux-tui/src/cli/setup/cloud_machine/*",
   "cmux-tui/crates/cmux-tui/src/cli/setup/repo/*",
+  "cmux-tui/crates/cmux-tui/src/cli/staff_flags/*",
   "cmux-tui/crates/cmux-tui/src/cli/start_stages/*",
   "cmux-tui/crates/cmux-tui/src/cli/status/*",
   "cmux-tui/crates/cmux-tui/src/cli/stress_mock/*",
