@@ -1571,6 +1571,32 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 429")
         self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 225)
 
+    def test_a_count_reads_a_period_cloudflare_gave_up_on_in_halves(self):
+        # Four reads of one day in a row ended at the first HTTP 504 (2026-12-26).
+        asked = []
+
+        def urlopen(req, timeout):
+            when = json.loads(req.data)["timeframe"]
+            asked.append((when["from"], when["to"]))
+            if when["to"] - when["from"] > 30 * 60_000:
+                raise urllib.error.HTTPError("https://x", 504, "Gateway Timeout", {}, io.BytesIO(b"secret detail"))
+            return io.BytesIO(json.dumps({"result": {"events": {"events": [{"$metadata": {"id": str(when["from"])}}]}}}).encode())
+
+        def read(a, b, needle, splits=True):
+            return logs.fetch("fixture-token", PROD, a, b, needle, splits=splits)
+        with patch.object(logs.urllib.request, "urlopen", side_effect=urlopen), patch.object(logs.time, "sleep"):
+            events, reads, cut = logs.fetch_split(read, 0, 60 * 60_000, "x")
+            self.assertEqual(asked, [(0, 3_600_000), (0, 1_800_000), (1_800_000, 3_600_000)])
+            self.assertEqual((len(events), reads, cut), (2, 3, 0))
+            # A read that cannot be split says so, and is not taken for an empty one.
+            with self.assertRaises(SystemExit) as raised:
+                read(0, 60 * 60_000, "x", splits=False)
+        self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 504")
+        # The shortest period failed too: counted as cut, not as nothing there.
+        slow = urllib.error.HTTPError("https://x", 504, "Gateway Timeout", {}, io.BytesIO(b""))
+        with patch.object(logs.urllib.request, "urlopen", side_effect=slow), patch.object(logs.time, "sleep"):
+            self.assertEqual(logs.fetch_split(read, 0, logs.COUNT_SPLIT_MIN_MINUTES * 60_000, "x"), ([], 1, 1))
+
 
 class IdNeedleTests(unittest.TestCase):
     """An id-scoped read asks the telemetry query for the id's own events (its `needle`). Production logs more events in

@@ -2465,6 +2465,9 @@ COUNT_NEEDLES_MAX = 8
 # needed about 168 dispatches per msg.
 COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5
+# After Cloudflare gave up on a query, before the halves of its period are asked for. 2026-12-26: four reads of one day in
+# a row ended at the first HTTP 504, and nothing of what they had read was kept.
+TOO_SLOW_WAIT_S = 5
 
 
 # Routes a count may ask for by name. A window leaves out the route of every call that worked (their number would hide
@@ -2618,7 +2621,7 @@ def count_main(args, service, needles, gaps=False, without=frozenset()):
     token = sys.stdin.readline().strip()
 
     def read(a, b, needle):
-        return fetch(token, service, a, b, needle)
+        return fetch(token, service, a, b, needle, splits=True)
 
     if gaps:
         needles = [*GAP_KINDS, GAP_MADE]
@@ -2980,6 +2983,10 @@ def gap_rows(by_needle, frm=0):
     return per, rows, gap_hours(timelines, frm, pause_failed)
 
 
+class TooSlow(Exception):
+    """Cloudflare gave up on one query (HTTP 502, 503 or 504): too much for one read, or a bad moment."""
+
+
 def query(token, service, frm, to, offset=None, needle=None):
     body = {"queryId": f"cmux-platform-prod-logs-{int(time.time())}", "timeframe": {"from": frm, "to": to},
             "view": "events", "limit": 1000,
@@ -3002,6 +3009,8 @@ def query(token, service, frm, to, offset=None, needle=None):
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
+            if e.code in (502, 503, 504):
+                raise TooSlow(f"telemetry query refused: HTTP {e.code}") from None
             if e.code != 429 or wait is None:
                 # The refusal body is not printed: only the status.
                 sys.exit(f"telemetry query refused: HTTP {e.code}")
@@ -3009,11 +3018,19 @@ def query(token, service, frm, to, offset=None, needle=None):
             time.sleep(min(int(said), 300) if said.isdigit() else wait)
 
 
-def fetch(token, service, frm, to, needle):
-    """(events, complete): up to PAGES pages of the window's events for one query needle."""
+def fetch(token, service, frm, to, needle, splits=False):
+    """(events, complete): up to PAGES pages of the window's events for one query needle. `splits`: the caller reads a
+    period again in halves when it is not complete, so one Cloudflare gave up on counts as that. Any other read ends."""
     events, offset, pages = [], None, 0
     while pages < PAGES:
-        got = base.dig(query(token, service, frm, to, offset, needle=needle), "result", "events", "events") or []
+        try:
+            answer = query(token, service, frm, to, offset, needle=needle)
+        except TooSlow as e:
+            if not splits:
+                sys.exit(str(e))
+            time.sleep(TOO_SLOW_WAIT_S)
+            return [], False
+        got = base.dig(answer, "result", "events", "events") or []
         events += got
         pages += 1
         if len(got) < 1000:
