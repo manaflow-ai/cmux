@@ -1,0 +1,52 @@
+# Code behind cfg(target_os = "macos") is not compiled by the Linux jobs, and the Mac job before a landing builds the
+# app, not every crate's own check: cmux-app-surface did not compile for ten days (#84485 to #89083), and #85807 broke
+# cmux-computer-use, so a nightly shipped without its Screen Sharing helper (this step replaces the one for that crate).
+# `cargo check` needs no Apple SDK and no Mac. Only the crates the change reaches, and without acpmux and the two crates
+# built from it: acpmux's own check takes 2 to 3 minutes, and the Mac build after the merge compiles those three.
+[step.macos-type-check]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 1500
+title = "cmux-tui's macOS code compiles (type check)"
+about = "cargo check --target aarch64-apple-darwin for the cmux-tui crates with macOS code that the change reaches; a compile error the base lacks fails"
+needs = ["rust"]
+ignore = ["**/*.md"]
+inputs = [
+  "ci/steps.d/macos-type-check.toml",
+  "scripts/macos_type_check.py",
+  "tests/test_macos_type_check.py",
+  "cmux-tui/crates/**/*.rs",
+  "cmux-tui/crates/**/Cargo.toml",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/init-submodule.sh",
+  "scripts/ci/new_red_only.sh",
+]
+run = '''
+set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+python3 tests/test_macos_type_check.py
+crates="$(python3 scripts/macos_type_check.py plan --base HEAD^1 --without acpmux)" || { echo "the change could not be read: every crate"; crates=all; }
+[ -n "$crates" ] || { echo "The change reaches no crate with macOS code that is checked here (acpmux and what is built from it are not)."; exit 0; }
+# The job's own count (2 on a pool slot) made it half as slow again, and a compile cache does not pay here: every crate
+# from nothing took 399 s with it and 325 s without.
+CARGO_BUILD_JOBS="$(CARGO_BUILD_JOBS="" bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 5 --max 8 --cpu-quota)"
+export CARGO_BUILD_JOBS RUSTC_WRAPPER=""
+source scripts/ci/cargo-mem-env.sh
+bash scripts/ci/init-submodule.sh ghostty-next
+rustup target add aarch64-apple-darwin --toolchain "$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' cmux-tui/rust-toolchain.toml)"
+# The base's run, in a worktree without submodules, reads this checkout's Ghostty and reuses what is compiled.
+export CMUX_GHOSTTY_SRC="$root/ghostty-next" CMUX_MACOS_CHECK_TARGET="$root/cmux-tui/target/macos-type-check"
+[ "$crates" != all ] || crates=""
+# shellcheck disable=SC2086
+scripts/ci/new_red_only.sh macos-type-check -- python3 scripts/macos_type_check.py check --without acpmux $crates
+'''
