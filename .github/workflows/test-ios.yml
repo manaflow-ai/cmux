@@ -1204,7 +1204,11 @@ jobs:
     # setup or teardown that makes no test progress. The whole UI target
     # (test_filter cmuxUITests, the nightly) runs about 170 UI tests, so it
     # gets the room its own xcodebuild bound below needs.
-    timeout-minutes: ${{ inputs.test_filter == 'cmuxUITests' && 150 || 25 }}
+    # The cap must hold the steps' own bounds, or a slow Mac is cancelled with no verdict instead of failing the step
+    # that was slow: product transport 12 + 9 + 6 min, the 15-minute xcodebuild bound, and setup (cmux run
+    # 49720056568: ios-simulator (iphone) cancelled at 25:00 in the download retry, after the parallel transport ran
+    # to its 720 s deadline at 0.84 MB/s).
+    timeout-minutes: ${{ inputs.test_filter == 'cmuxUITests' && 150 || 50 }}
     env:
       # An owned Mac's label (glaeda-<class>-xcode-<version>) names the
       # pull-request lane's Xcode pin, so take that Xcode there, as
@@ -1304,6 +1308,8 @@ jobs:
       - name: Try parallel GitHub artifact transport
         id: parallel-product
         continue-on-error: true
+        # parallel_artifact_download.py gives up at its 720 s DEADLINE_SECONDS; this bounds the step past that.
+        timeout-minutes: 13
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ needs.ios-simulator-build.outputs.artifact_id }}
