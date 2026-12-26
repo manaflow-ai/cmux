@@ -85,7 +85,7 @@ enum MainMenu {
             "about", "openSettings", "palette.checkForUpdates", "updates.installEarlierBuild", "keepMacAwake", "quit",
         ],
         .file: [
-            "newTab", "newBrowserWorkspace", "newTab.default", "newSurface", "palette.newAgentChat", "palette.quickAgentChat",
+            "newTab", "newBrowserWorkspace", "newWorkspaceGroup", "newTab.default", "newSurface", "palette.newAgentChat", "palette.quickAgentChat",
             "openFolder", "file.open", "macScreen.open", "remote.connect", "device.add", "closeTab", "closeWorkspace", "closeWindow",
             "reopenClosedWorkspace", "reopenClosedBrowserPanel", "home.stopAllAgents",
         ],
