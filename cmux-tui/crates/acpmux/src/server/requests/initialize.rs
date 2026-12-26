@@ -340,6 +340,14 @@ pub(super) fn initialize(
     }
     // This link carries the v2 list stream (`link_v2.rs`): the one change `peers` makes
     // to what v1 sends a link.
+    if matches!(conn.origin, Origin::Local | Origin::LocalApp)
+        && let Some(features) =
+            reply.pointer_mut("/_meta/acpmux/features").and_then(Value::as_array_mut)
+    {
+        features.push(json!(crate::hub::cancel::TEXT_FEATURE));
+        features.push(json!(crate::hub::cancel::PROMPT_FEATURE));
+        features.push(json!(crate::hub::cancel::STEER_FEATURE));
+    }
     if conn.list_stream
         && let Some(features) =
             reply.pointer_mut("/_meta/acpmux/features").and_then(Value::as_array_mut)

@@ -212,7 +212,7 @@ extension AppControl {
             "current_build": .string(probe.currentBuild),
             "system_version": .string(probe.system.description),
             "item_count": JSONValue(probe.itemCount),
-            "checked_at": .string(ISO8601DateFormatter().string(from: probe.checkedAt)),
+            "checked_at": .string(probe.checkedAt.formatted(.iso8601)),
         ]
         switch probe.outcome {
         case .updateAvailable(let item):

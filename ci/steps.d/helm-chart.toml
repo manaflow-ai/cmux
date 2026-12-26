@@ -4,6 +4,8 @@
 # landing gates and base Linux runs execute it through the step table.
 [step.helm-chart]
 job = "linux"
+# reads_diff = false: pure-tree pinned-Helm lint and render tests over deploy/helm/**; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 land_gate = true
 pr_scope = false
@@ -14,6 +16,7 @@ inputs = [
   "ci/steps.d/helm-chart.toml",
   "deploy/helm/**",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 HELM_VERSION="v3.16.3"

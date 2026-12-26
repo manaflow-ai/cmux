@@ -14,6 +14,8 @@ inputs = [
   "scripts/cmux-next/count-swift-code-lines.py",
 ]
 pr_scope = false
+# reuse = false: check-app-size.sh --base HEAD^1 compares against the base commit, which step_key does not hash.
+reuse = false
 run = '''
 rc=0
 scripts/cmux-next/check-app-size.sh --base HEAD^1 "$PWD" || rc=$?

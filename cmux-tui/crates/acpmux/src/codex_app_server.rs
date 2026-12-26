@@ -23,9 +23,11 @@ use cmux_json::JsonSet as _;
 mod background;
 pub(crate) mod broker_cache;
 mod catalog;
+mod end_work;
 mod message_phases;
 mod provider;
 pub use background::{END_WAKES, OUTPUT_TAIL, TERMINATE};
+pub use end_work::{END_TERMINALS, END_TURNS};
 mod usage_limits;
 #[cfg(all(test, acpmux_tests_rest))]
 mod usage_limits_tests;
@@ -51,6 +53,7 @@ pub struct Translator {
     inner: cmux_codex_acp::Translator,
     broker_cache: Option<String>,
     background: Mutex<background::Background>,
+    end_work: Mutex<end_work::EndWork>,
     catalog: Mutex<catalog::Catalog>,
     message_phases: Mutex<message_phases::MessagePhases>,
     provider: Mutex<provider::ProviderPin>,
@@ -236,6 +239,21 @@ impl Translator {
         self.background.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn end_work(&self) -> std::sync::MutexGuard<'_, end_work::EndWork> {
+        self.end_work.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `out` as it is sent: every line for the app-server passes here last.
+    fn noted(&self, out: Vec<Out>) -> Vec<Out> {
+        let mut end_work = self.end_work();
+        for item in &out {
+            if let Out::Server(line) = item {
+                end_work.sending(line);
+            }
+        }
+        out
+    }
+
     /// The first lines for the app-server.
     pub fn start(&self) -> Vec<Out> {
         let start = self.inner.start();
@@ -262,13 +280,33 @@ impl Translator {
                 }
             }
         }
-        self.provider().outgoing(out)
+        let out = self.provider().outgoing(out);
+        self.noted(out)
     }
 
     /// One message from the hub.
     pub fn from_client(&self, msg: &Value) -> Vec<Out> {
         let out = self.translate_client(msg);
         self.outgoing(out)
+    }
+
+    /// During broker sign-in even a new command may not have a host
+    /// entry yet. Only an explicit Stop bypasses that gate.
+    pub(crate) fn can_yield_text(&self) -> bool {
+        if !self.provider.try_lock().is_ok_and(|pin| !pin.pending()) {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            self.auth.try_lock().is_ok_and(|auth| {
+                !auth.pending()
+                    && auth.failed.is_none()
+                    && auth.held.is_empty()
+                    && auth.held_client.is_empty()
+            })
+        }
+        #[cfg(not(unix))]
+        true
     }
 
     fn translate_client(&self, msg: &Value) -> Vec<Out> {
@@ -287,6 +325,10 @@ impl Translator {
         msg: &Value,
         #[cfg(unix)] read: impl FnOnce() -> anyhow::Result<Option<AccessFile>>,
     ) -> Vec<Out> {
+        // Ending the chat's work waits for no sign-in, as a cancellation does.
+        if let Some(out) = self.end_work().request(msg) {
+            return out;
+        }
         #[cfg(unix)]
         {
             let mut auth = self.auth.lock().unwrap_or_else(|e| e.into_inner());
@@ -338,15 +380,46 @@ impl Translator {
         if catalog.hold_pick(msg) {
             return Vec::new();
         }
-        self.inner.from_client(msg)
+        self.apply_pick(msg)
+    }
+
+    /// Codex config calls the fast tier `fast`; some model catalogs offer only
+    /// `priority`. Let the translator validate the exact value first, then the
+    /// alias, against the running model after all catalog pages have arrived.
+    fn apply_pick(&self, msg: &Value) -> Vec<Out> {
+        let reply = self.inner.from_client(msg);
+        if msg["method"] == "session/set_config_option"
+            && matches!(msg["params"]["configId"].as_str(), Some("service_tier" | "fast-mode"))
+            && matches!(reply.as_slice(), [Out::Client(error)] if error["error"]["code"] == -32602)
+        {
+            let alias = match msg["params"]["value"].as_str() {
+                Some("fast") => "priority",
+                Some("priority") => "fast",
+                _ => return reply,
+            };
+            let mut pick = msg.clone();
+            pick["params"].set("value", Value::from(alias));
+            let alternative = self.inner.from_client(&pick);
+            if matches!(alternative.as_slice(), [Out::Client(ok)] if ok.get("result").is_some()) {
+                return alternative;
+            }
+        }
+        reply
     }
 
     /// One line from the app-server.
     pub fn from_server(&self, raw: &Value) -> Vec<Out> {
-        if let Some(out) = self.provider().answer(raw) {
+        let answered = self.provider().answer(raw);
+        if let Some(out) = answered {
+            return self.noted(out);
+        }
+        let answered = self.end_work().response(raw);
+        if let Some(out) = answered {
             return out;
         }
-        let out = self.translate_server_line(raw);
+        let ending = self.end_work().observe(raw);
+        let mut out = self.translate_server_line(raw);
+        out.extend(ending);
         self.outgoing(out)
     }
 
@@ -479,7 +552,7 @@ impl Translator {
         let mut out = self.inner.from_server(msg);
         catalog.start(&mut out);
         for pick in picks {
-            out.extend(self.inner.from_client(&pick));
+            out.extend(self.apply_pick(&pick));
         }
         self.message_phases.lock().unwrap_or_else(|e| e.into_inner()).enrich(raw, &mut out);
         out
@@ -605,6 +678,7 @@ pub(crate) fn translator_with_broker_cache(
         }),
         broker_cache,
         background: Mutex::default(),
+        end_work: Mutex::default(),
         catalog: Mutex::default(),
         message_phases: Mutex::default(),
         provider: Mutex::default(),

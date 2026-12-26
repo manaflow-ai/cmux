@@ -25,6 +25,10 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
     /// What the turns run on (engine.json over the brain's defaults), which
     /// names each picker's "Default"; nil until the brain answers.
     var effective: ChiefEngineReport.Engine?
+    var compactorHarness: String?
+    var compactorModel: String?
+    var compactors: [ChiefEngineReport.Compactor] = []
+    var canResetCompactor = false
     /// engine.json's reaction classifier fields (a416): this Chief's own values, nil: the person's
     /// (cmux.json `chief.reactionClassifier.*`, `chief.reactionsCanWake`). `reactionsCanWake` is
     /// "true" or "false".
@@ -53,7 +57,12 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
         let request = HomeRules.ChiefSnapshotOfferingRequest(
             snapshot: current, report: .init(engine: report.engine, choice: report.choice, offered: offered))
         let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.snapshotOffering", request)
-        return wire?.snapshot(turns: turns) ?? self
+        var result = wire?.snapshot(turns: turns) ?? self
+        result.compactorHarness = report.choice.compactorHarness
+        result.compactorModel = report.choice.compactorModel
+        result.compactors = report.offered.compactors
+        result.canResetCompactor = report.offered.canResetCompactor
+        return result
     }
 }
 
@@ -270,10 +279,14 @@ public nonisolated struct HomeChiefFiles: Sendable {
         }
     }
 
+    private static let makeDayFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = .autoupdatingCurrent; return f
+    }
+
     /// The trace's last `turn.end`s, newest first (today's file, then yesterday's).
     func recentTurns(limit: Int) -> [HomeEngineTurn] {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
+        let dict = Thread.current.threadDictionary, key = "cmux.HomeChiefFiles.recentTurns"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = Self.makeDayFormatter(); dict[key] = f; return f }()
         let texts = [0, -1].map { offset -> String? in
             let day = formatter.string(from: Date().addingTimeInterval(Double(offset) * 86_400))
             // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor

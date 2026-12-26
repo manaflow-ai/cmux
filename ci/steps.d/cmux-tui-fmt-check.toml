@@ -1,0 +1,35 @@
+# cmux-tui rustfmt check and its unit tests (migrated from cmux-tui-spec.yml's rustfmt job).
+# Runs test_cmux_tui_fmt_changed.py (blocking) and cmux-tui-fmt-changed.py (advisory warning on feat-cmux-next).
+[step.cmux-tui-fmt-check]
+job = "linux"
+tier = "push"
+land_gate = false
+pr_scope = false
+alone = false
+reads_diff = false
+timeout = 300
+title = "cmux-tui rustfmt check (unit tests + cargo fmt --check)"
+about = "run test_cmux_tui_fmt_changed.py and advisory cargo fmt --check across cmux-tui crates"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cmux-tui-fmt-check.toml",
+  ".github/scripts/cmux-tui-fmt-changed.py",
+  ".github/scripts/test_cmux_tui_fmt_changed.py",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/rustfmt.toml",
+  "cmux-tui/crates/**/*.rs",
+  "cmux-tui/crates/**/Cargo.toml",
+  ".github/workflows/cmux-tui-spec.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 .github/scripts/test_cmux_tui_fmt_changed.py
+rc=0
+CMUX_NEXT_STYLE_GUARDS=warn python3 .github/scripts/cmux-tui-fmt-changed.py --base "" || rc=$?
+if [[ "$rc" != 0 ]]; then
+  echo "::warning title=cmux-tui rustfmt::formatting findings reported above (advisory on feat-cmux-next)"
+fi
+'''

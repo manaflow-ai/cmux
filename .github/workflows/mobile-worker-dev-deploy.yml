@@ -83,6 +83,16 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &mobile-worker-db-sparse |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /backend/
+            /clients/ts/
+            /workers/cmux-vm/sdk/
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -128,6 +138,18 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /.node-version-22
+            /scripts/ci/
+            /cmux-next-ios/backend/
+            /cmux-next-ios/contract/
+            /cmux-tui/crates/cmux-transport/tests/vectors/
+            /Packages/Shared/CmuxTelemetryUplink/Sources/CmuxTelemetryUplink/
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
@@ -216,12 +238,17 @@ jobs:
     concurrency:
       group: cmux-next-vitess-development
       cancel-in-progress: false
-    timeout-minutes: 10
+    # Up to 6 of them the wait before a contract file (--settle-seconds).
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend/db
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *mobile-worker-db-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -240,7 +267,7 @@ jobs:
         env:
           VITESS_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_ADMIN_URL }}
         run: |
-          bun migrate-mysql.ts --url-env VITESS_URL --phase all
+          bun migrate-mysql.ts --url-env VITESS_URL --phase all --settle-seconds 360
           bun migrate-mysql.ts --url-env VITESS_URL --verify
 
   # The last 3 TestFlight phone builds and two Mac hosts (this head's, NIGHTLY's) through the Worker

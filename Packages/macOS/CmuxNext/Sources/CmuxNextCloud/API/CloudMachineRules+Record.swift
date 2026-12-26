@@ -1,5 +1,5 @@
-public import CmuxNextDaemon
-public import Foundation
+import CmuxNextDaemon
+import Foundation
 
 /// The record's rules, each one call into cmux-cloud-machine (`rules.rs`, `cap.rs`, `limits.rs`);
 /// the names are the ones the app has always called.

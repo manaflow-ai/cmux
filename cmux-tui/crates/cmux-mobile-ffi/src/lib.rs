@@ -53,6 +53,7 @@ pub enum TerminalDeviceKind {
     Linux,
     Windows,
     Unknown,
+    Android,
 }
 
 /// One attached view of a terminal, as the host sees it.

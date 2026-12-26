@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 // The virtual stack reads the same lengths as the generated CSS grid tokens.
 import grid from "../../../../schemas/layout-grid/layout-grid.json";
 
@@ -124,7 +125,8 @@ export function gridScale(): number {
 }
 
 const INTERFACE_SCALE_VAR = "--cmux-interface-scale";
-/// Computed `--cmux-interface-scale` of a page with no inline one, while <html> holds still.
+const SCALE_ROOT_ATTRIBUTES = ["style", "class"] as const;
+/// Computed `--cmux-interface-scale` of a page with no inline one, while <html>'s style/class hold still.
 let computed: { root: Element; value: string } | undefined;
 const computedScale = (root: Element): string => {
   // A stand-in root (a test's plain object) has no attributes to watch: read every time.
@@ -134,13 +136,14 @@ const computedScale = (root: Element): string => {
   const value = getComputedStyle(root).getPropertyValue(INTERFACE_SCALE_VAR);
   const kept = { root, value };
   computed = kept;
+  let stopWatch: (() => void) | undefined;
   const forget = () => {
     if (computed === kept) computed = undefined;
-    watch.disconnect();
+    stopWatch?.();
+    stopWatch = undefined;
     root.ownerDocument.defaultView?.removeEventListener("cmux-ui-scale-change", forget);
   };
-  const watch = new MutationObserver(forget);
-  watch.observe(root, { attributes: true });
+  stopWatch = observeRootAttributes(root.ownerDocument, SCALE_ROOT_ATTRIBUTES, forget);
   root.ownerDocument.defaultView?.addEventListener("cmux-ui-scale-change", forget);
   return value;
 };

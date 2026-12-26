@@ -14,6 +14,12 @@
 //!
 //! A Mac before this ignores the args, sends `{"size"}` alone and the whole file; a phone
 //! reads the missing `offset` as "from the start, all of it".
+//!
+//! `offset` may also be conditioned on the `tag` instead (`if_tag`, as HTTP's `If-Range` on an
+//! `ETag`), or on nothing (`if_tag` `*`, as a plain `Range: bytes=N-`): a phone that serves a web
+//! page's range request for a file it has not read yet need not ask for a header first. The
+//! header still says which file and which bytes came, so a reader checks before it joins two
+//! reads. A Mac before this ignores `if_tag` and answers from 0, which the header says.
 
 use serde_json::{Value, json};
 
@@ -69,8 +75,19 @@ impl Range {
     /// `offset` when the phone names the file it read before by `modified` and the offset is
     /// inside it, else from 0; `length` bytes, or to the end.
     pub fn of(args: &Value, size: u64, modified: u64) -> Self {
-        let start = match (arg_u64(args, "offset"), arg_u64(args, "modified")) {
-            (Some(offset), Some(seen)) if seen == modified && modified != 0 && offset <= size => offset,
+        Self::of_tagged(args, size, modified, None)
+    }
+
+    /// [`Range::of`] for a file whose [`tag`] is `tag`: an `if_tag` arg, when given, rules
+    /// instead of `modified`. `offset` is honoured when `if_tag` is this tag, or `*` (whatever
+    /// the file is now), and the offset is inside the file; another tag starts from 0.
+    pub fn of_tagged(args: &Value, size: u64, modified: u64, tag: Option<&str>) -> Self {
+        let honoured = match args.get("if_tag").and_then(Value::as_str) {
+            Some(wanted) => wanted == "*" || tag.is_some_and(|tag| tag == wanted),
+            None => arg_u64(args, "modified").is_some_and(|seen| seen == modified && modified != 0),
+        };
+        let start = match arg_u64(args, "offset") {
+            Some(offset) if honoured && offset <= size => offset,
             _ => 0,
         };
         let rest = size.saturating_sub(start);
@@ -140,6 +157,33 @@ mod tests {
             assert_eq!(Range::of(&args, 100, 7).start, 0, "{args}");
         }
         assert_eq!(Range::of(&json!({"offset": 40, "modified": 0}), 100, 0).start, 0);
+    }
+
+    #[test]
+    fn an_offset_on_a_tag_or_on_any_file() {
+        // `if_tag` the file's tag: from the offset, whatever `modified` says (none here).
+        let same = Range::of_tagged(&json!({"offset": "40", "if_tag": "t1"}), 100, 7, Some("t1"));
+        assert_eq!((same.start, same.count), (40, 60));
+        // `*`: a web page's `Range: bytes=N-` for a file not read yet, no header first.
+        let any = Range::of_tagged(&json!({"offset": 90, "if_tag": "*", "length": 50}), 100, 7, Some("t1"));
+        assert_eq!((any.start, any.count), (90, 10));
+        assert_eq!(
+            serde_json::from_str::<Value>(&any.header_tagged(100, 7, Some("t1"))).unwrap(),
+            json!({"size": 100, "offset": 90, "modified": 7, "tag": "t1", "length": 10})
+        );
+        // Another tag, an offset past the end, or no tag known: from the start, as the header
+        // says; an `if_tag` rules over a `modified` that still matches.
+        for (args, tag) in [
+            (json!({"offset": 40, "if_tag": "t0"}), Some("t1")),
+            (json!({"offset": 40, "if_tag": "t0", "modified": 7}), Some("t1")),
+            (json!({"offset": 101, "if_tag": "*"}), Some("t1")),
+            (json!({"offset": 40, "if_tag": "t1"}), None),
+        ] {
+            assert_eq!(Range::of_tagged(&args, 100, 7, tag).start, 0, "{args}");
+        }
+        // Without `if_tag` the `modified` rule stands, a bare offset included.
+        assert_eq!(Range::of_tagged(&json!({"offset": 40, "modified": 7}), 100, 7, Some("t1")).start, 40);
+        assert_eq!(Range::of_tagged(&json!({"offset": 40}), 100, 7, Some("t1")).start, 0);
     }
 
     #[test]

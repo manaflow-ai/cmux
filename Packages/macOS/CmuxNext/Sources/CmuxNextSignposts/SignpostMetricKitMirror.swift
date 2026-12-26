@@ -1,6 +1,6 @@
 import CmuxNextCompat
-public import MetricKit
-public import os
+import MetricKit
+import os
 
 /// Mirrors catalog intervals to MetricKit while opt-in hang reports are on
 /// (plans/cmux-next/hang-reports-DESIGN.md section 2).

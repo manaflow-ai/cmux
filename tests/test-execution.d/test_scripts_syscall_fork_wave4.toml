@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_scripts_syscall_fork_wave4.py"
+lane = "manual"
+reason = "Regression, syntax, and functional parity guards for scripts syscall and fork+exec wave 4."

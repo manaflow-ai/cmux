@@ -467,21 +467,22 @@
 .ui-notice[data-look] .ui-btn[data-ink]:active:not([data-disabled]) {
   background: color-mix(in srgb, var(--ui-notice-ink) 76%, var(--ds-color-surface));
 }
-/* A one-line toast with an Undo: the text and the button on one row, the button at the trailing edge. */
-.ui-notice[data-look][data-kind="toast"]:not(:has(.ui-notice-title, .ui-notice-check, .ui-notice-extra)) {
+/* A one-line toast with an action (Undo, Open): text, action, and dismiss sit on one compact row
+   instead of dropping the button onto a second row with empty space in between. */
+.ui-notice[data-kind="toast"]:has(> .ui-notice-foot):not(:has(.ui-notice-title, .ui-notice-check, .ui-notice-extra)) {
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
 }
-.ui-notice[data-look][data-kind="toast"]:not(:has(.ui-notice-title, .ui-notice-check, .ui-notice-extra))
+.ui-notice[data-kind="toast"]:has(> .ui-notice-foot):not(:has(.ui-notice-title, .ui-notice-check, .ui-notice-extra))
   > .ui-notice-main {
   grid-column: 1;
 }
-.ui-notice[data-look][data-kind="toast"]:not(:has(.ui-notice-title, .ui-notice-check, .ui-notice-extra))
+.ui-notice[data-kind="toast"]:has(> .ui-notice-foot):not(:has(.ui-notice-title, .ui-notice-check, .ui-notice-extra))
   > .ui-notice-foot {
   grid-column: 2;
   grid-row: 1;
 }
-.ui-notice[data-look][data-kind="toast"]:not(:has(.ui-notice-title, .ui-notice-check, .ui-notice-extra))
+.ui-notice[data-kind="toast"]:has(> .ui-notice-foot):not(:has(.ui-notice-title, .ui-notice-check, .ui-notice-extra))
   > .ui-notice-dismiss {
   grid-column: 3;
   align-self: center;

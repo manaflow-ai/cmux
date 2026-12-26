@@ -2300,7 +2300,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         scheduleWarmNewest()
         applies += 1
         lastReconfigured = changed.count
-        let anchor = steady != nil || surface.following || !loaded ? nil : layout.firstRow(below: collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
+        let anchor = steady != nil || surface.following || !loaded ? nil : readerAnchor(below: collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
         // Steady: the rows at the top of what the reader sees, held where they are whatever goes in or
         // changes above them, following or not (a following chat's newest row is the controller's).
         let steadyAnchors = steady != nil && loaded ? steadyAnchorRows() : []
@@ -2625,6 +2625,20 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return (row, state)
     }
 
+    /// The row the reader's place is held by as rows change: the first in sight, past a turn's
+    /// missing-steps row (``ChatRow/Kind/missingSteps(_:)``). What its read brings goes in under
+    /// it and above the row after it, so the rows the reader reads stay where they are and the
+    /// loading row moves up out of the way, as an older page goes in above the chat's top.
+    private func readerAnchor(below top: CGFloat) -> (id: String, top: CGFloat)? {
+        var y = top
+        for _ in 0..<3 {
+            guard let row = layout.firstRow(below: y) else { return nil }
+            guard rows[row.id]?.isMissingSteps == true else { return row }
+            y = row.top + (layout.height(of: row.id) ?? 0) + 0.5
+        }
+        return nil
+    }
+
     /// The first rows under the top of what the reader sees, with their tops. Never the session
     /// line: it is the first turn's row, so when an older page goes in it moves to that page's top.
     private func steadyAnchorRows() -> [(id: String, top: CGFloat)] {
@@ -2632,7 +2646,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var y = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         for _ in 0..<6 {
             guard let row = layout.firstRow(below: y) else { break }
-            if row.id != "session-start" {
+            // Nor a turn's missing-steps row: what lands goes in under it, so it moves up with them.
+            if row.id != "session-start", rows[row.id]?.isMissingSteps != true {
                 out.append(row)
                 if out.count == 3 { break }
             }
@@ -3466,6 +3481,7 @@ extension ChatRow {
         case .block: "block"
         case .thought: "thought"
         case .worked: "worked"
+        case .missingSteps: "missingSteps"
         case .tool: "tool"
         case .toolGroup: "toolGroup"
         case .edit: "edit"
@@ -3548,6 +3564,7 @@ extension ChatRow {
             case .rule: return 9
             }
         case .thought, .tool, .toolGroup, .working: return 32
+        case .missingSteps: return MissingStepsRow.height
         // One tool-row line; a long host line wraps.
         case .notice(let notice): return max(32, lines(notice.text, chars: 7.8) * 20 + 12)
         case .backgroundLine(let line): return max(32, lines(line.end.text, chars: 7.8) * 20 + 12)

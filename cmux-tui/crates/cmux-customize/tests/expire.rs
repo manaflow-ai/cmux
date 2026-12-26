@@ -202,6 +202,48 @@ fn the_code_try_waiter_ends_when_no_try_is_on() {
     assert!(customize.library_try_until("nope", 5_000, "cli", 1_000).is_err());
 }
 
+/// `cmux customize revert` and `cmux customize keep` also settle a timed code
+/// try-on (`try pr:N`): revert turns it off and puts `web-dev.json` back, while
+/// keep clears its expiry timer and leaves it on.
+#[test]
+fn code_try_keep_and_revert_settle_timed_code_entries() {
+    const MINUTE: u64 = 60_000;
+    let home = Home::new();
+    let before = r#"{"server": "http://127.0.0.1:4200/", "token": "t"}"#;
+    home.write("web-dev.json", before);
+    let customize = home.customize();
+    install(&customize, 4);
+    install(&customize, 5);
+
+    // No timed code try running: both are no-ops.
+    assert!(customize.library_keep_try("cli", 1_000).unwrap().is_empty());
+    assert!(customize.library_revert_try("cli", 1_000).unwrap().is_empty());
+
+    // A non-timed code layer stays untouched by revert/keep.
+    customize.library_use_code(layer(43498, 4), vec![], "cli", 1_000).unwrap();
+    assert!(customize.library_revert_try("cli", 1_500).unwrap().is_empty());
+    assert!(on(&customize, "pr-43498"));
+
+    // A timed code try on top: revert turns only the timed one off and puts
+    // the layer under it back live.
+    customize.library_use_code(layer(43499, 5), vec![], "cli", 2_000).unwrap();
+    customize.library_try_until("pr-43499", 2_000 + 15 * MINUTE, "cli", 2_000).unwrap();
+    assert_eq!(home.web_dev()["overlay"], json!(customize.layer_dir(&key(5)).to_string_lossy()));
+    assert_eq!(customize.library_revert_try("cli", 3_000).unwrap(), vec!["pr-43499"]);
+    assert!(!on(&customize, "pr-43499"));
+    assert!(on(&customize, "pr-43498"));
+    assert_eq!(home.web_dev()["overlay"], json!(customize.layer_dir(&key(4)).to_string_lossy()));
+    assert_eq!(customize.next_try_end().unwrap(), None);
+
+    // Try again, then keep: stays on with no expiry timer left.
+    customize.library_use_code(layer(43499, 5), vec![], "cli", 4_000).unwrap();
+    customize.library_try_until("pr-43499", 4_000 + 15 * MINUTE, "cli", 4_000).unwrap();
+    assert_eq!(customize.library_keep_try("cli", 5_000).unwrap(), vec!["pr-43499"]);
+    assert!(on(&customize, "pr-43499"));
+    assert_eq!(customize.next_try_end().unwrap(), None);
+    assert!(customize.expire_stale(&at(4_000 + 60 * MINUTE), "cli").expired.is_empty());
+}
+
 /// A PR that merged or closed turns its layer off at once, whatever its age.
 #[test]
 fn a_pr_layer_whose_pr_merged_or_closed_turns_off() {

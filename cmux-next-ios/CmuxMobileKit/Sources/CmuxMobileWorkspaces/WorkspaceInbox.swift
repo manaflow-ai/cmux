@@ -24,7 +24,7 @@ public enum WorkspaceStatus: Int, Comparable, Hashable, Sendable {
         else if !isOnline { self = .offline }
         else if workspace.needsAttention { self = .needsYou }
         else if workspace.isWorking { self = .working }
-        else if workspace.hasUnread, seenAt.map({ $0 < workspace.lastActivityAt }) ?? true { self = .done }
+        else if workspace.showsUnread(seenAt: seenAt) { self = .done }
         else { self = .idle }
     }
 }

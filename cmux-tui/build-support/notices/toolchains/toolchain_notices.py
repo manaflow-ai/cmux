@@ -55,10 +55,13 @@ import argparse
 import gzip
 import hashlib
 import json
+import mmap
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
+import zlib
 from typing import List, Optional
 
 HERE = Path(__file__).resolve().parent
@@ -228,17 +231,71 @@ def repo_problems(manifest: Manifest, root: Path) -> List[str]:
 # Bundle ---------------------------------------------------------------------------
 
 
+def _target_matches(dest: Path, target: Path, text: Text) -> bool:
+    if not target.is_file() or target.is_symlink():
+        return False
+    # Never follow a symlink in any parent component under dest.
+    cur = target.parent
+    while cur != dest and cur != cur.parent:
+        if cur.is_symlink():
+            return False
+        cur = cur.parent
+    try:
+        data = target.read_bytes()
+        if text.COMPRESSED:
+            data = gzip.decompress(data)
+    except (OSError, EOFError, zlib.error):
+        return False
+    return hashlib.sha256(data).hexdigest() == text.sha256
+
+
+def _prune_unexpected(dest: Path, expected_rel: set) -> None:
+    expected_dirs = set()
+    for rel in expected_rel:
+        parent = Path(rel).parent
+        while str(parent) not in ("", "."):
+            expected_dirs.add(parent.as_posix())
+            parent = parent.parent
+    stack = [(str(dest), "")]
+    while stack:
+        current, rel_prefix = stack.pop()
+        with os.scandir(current) as it:
+            for entry in it:
+                rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                if entry.is_symlink():
+                    os.unlink(entry.path)
+                elif entry.is_dir(follow_symlinks=False):
+                    if rel not in expected_dirs:
+                        shutil.rmtree(entry.path)
+                    else:
+                        stack.append((entry.path, rel))
+                elif rel not in expected_rel:
+                    os.unlink(entry.path)
+
+
 def install(manifest: Manifest, resources: Path) -> Path:
-    """Copy every stored text to <resources>/toolchain-licenses (replaced);
+    """Copy every stored text to <resources>/toolchain-licenses (pruning stale
+    entries and reusing unchanged notices so warm builds skip gzip -9);
     Rust texts go in gzip-compressed as <file>.gz."""
     problems = text_problems(manifest)
     if problems:
         raise ManifestError("; ".join(problems))
     dest = resources / Path(manifest.bundle_dir).name
-    if dest.exists():
-        shutil.rmtree(dest)
+    if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+        dest.unlink()
+    expected_rel = {Path(text.bundled_file).as_posix() for text in manifest.texts()}
+    if dest.is_dir():
+        _prune_unexpected(dest, expected_rel)
+    else:
+        dest.mkdir(parents=True, exist_ok=True)
     for text in manifest.texts():
         target = dest / text.bundled_file
+        if _target_matches(dest, target, text):
+            continue
+        if target.is_symlink() or (target.exists() and not target.is_dir()):
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(text.bundled_bytes())
     return dest
@@ -262,7 +319,12 @@ def _bundled_problem(manifest: Manifest, app: Path, text: Text) -> Optional[str]
 
 def rustc_commits(path: Path) -> List[str]:
     """The rustc commits whose std paths (`/rustc/<commit>/...`) a binary names."""
-    return sorted({m.decode() for m in RUSTC_PATH.findall(path.read_bytes())})
+    with path.open("rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if size == 0:
+            return []
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            return sorted({m.decode() for m in RUSTC_PATH.findall(mm)})
 
 
 def rust_std_problems(manifest: Manifest, app: Path, binary: str) -> List[str]:

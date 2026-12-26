@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { useEffect, useState } from "react";
 import type { Breakdown, BreakdownRow } from "./session-info/contextSectionModel";
 
@@ -80,14 +81,14 @@ export function useCacheTimeLeft(expiresAt: number | undefined, now: () => numbe
   const [at, setAt] = useState(now);
   useEffect(() => {
     if (expiresAt === undefined) return;
-    setAt(now());
-    if (expiresAt <= now()) return;
-    const tick = window.setInterval(() => {
+    const initial = now();
+    setAt(initial);
+    if (expiresAt <= initial) return;
+    return startVisibleInterval(() => {
       const current = now();
       setAt(current);
-      if (current >= expiresAt) window.clearInterval(tick);
+      if (current >= expiresAt) return false;
     }, 1000);
-    return () => window.clearInterval(tick);
   }, [expiresAt, now]);
   return expiresAt === undefined ? undefined : Math.max(0, expiresAt - at);
 }

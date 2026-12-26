@@ -33,7 +33,7 @@ extension TerminalSurfaceView: NSTextInputClient {
         markedSelection = TerminalMarkedText.caret(selectedRange, in: markedText)
         // Outside keyDown (for example switching layouts mid-composition)
         // the preedit must update now; inside keyDown it syncs afterwards.
-        if keyTextAccumulator == nil {
+        if keyInput == nil {
             syncPreedit()
         }
     }
@@ -123,8 +123,8 @@ extension TerminalSurfaceView: NSTextInputClient {
         // insertText ends any preedit.
         unmarkText()
 
-        if keyTextAccumulator != nil {
-            keyTextAccumulator?.append(text)
+        if keyInput != nil {
+            keyInput?.commits.append(text)
             return
         }
         // Outside keyDown: an IME commit on a click or focus change, the emoji

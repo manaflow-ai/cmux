@@ -17,8 +17,12 @@
 //!   skills whose tools the chat has (`agent_tools::skill_index`) and of the person's skills
 //!   (name, description, path) so the agent reads one when it applies.
 //!
+//! cmux's own skills reach every chat that has cmux's tools, whatever the switches say: the
+//! switches turn off cmux's chat guidance only.
+//!
 //! The text is captured when the session is created (`context_inventory::snapshot_session`),
-//! so the Context viewer shows exactly what the chat got. Switches, all on by default, are
+//! so the Context viewer shows exactly what the chat got. Switches (guidance off and the person's
+//! skills on by default) are
 //! settings keys (schemas/settings/source/agent-guidance.json):
 //! `agents.guidance.claude`, `agents.guidance.codex`, `agents.guidance.otherAgents` and
 //! `agents.guidance.userSkills`.
@@ -254,16 +258,29 @@ pub fn for_session(
     } else {
         Vec::new()
     };
-    // Claude Code lists cmux's skills from the session plugin; the built-in switch for the
-    // family turns this index off with the rest of cmux's guidance.
-    let cmux_skills = if family != Family::Claude && switches.builtin_for(family) {
+    // Claude Code lists cmux's skills from the session plugin. Every other harness gets their
+    // index whatever the guidance switches say: they turn off cmux's chat guidance, not the
+    // skills for the tools the chat has (Aziz, 2026-12-22: telling the agent to use the phone
+    // should have been enough, without naming iPhone Use).
+    let cmux_skills = if family == Family::Claude {
+        Vec::new()
+    } else {
         let env = cfg.harnesses.get(harness).map(|p| p.env.clone()).unwrap_or_default();
         crate::agent_tools::skill_index::for_new_session(remote_origin, &env)
-    } else {
-        Vec::new()
     };
-    let text = first_turn_text(family, &switches, &skills);
-    match cmux_skills_text(&cmux_skills) {
+    session_text(family, &switches, &skills, &cmux_skills)
+}
+
+/// The first-turn text from the guidance, the person's skills and cmux's skill index. cmux's
+/// index never depends on [`Switches`].
+pub fn session_text(
+    family: Family,
+    switches: &Switches,
+    skills: &[UserSkill],
+    cmux_skills: &[UserSkill],
+) -> Option<String> {
+    let text = first_turn_text(family, switches, skills);
+    match cmux_skills_text(cmux_skills) {
         Some(index) => Some(match text {
             Some(text) => format!("{text}\n\n{index}"),
             None => index,
@@ -296,7 +313,7 @@ pub fn cmux_skills_text(skills: &[UserSkill]) -> Option<String> {
 }
 
 /// The person's skills as a Claude Code plugin under `state_dir`, written once per content hash
-/// (to a temporary folder, then renamed). `None` with no skills. Only regular files are copied,
+/// (`agent_tools::plugin_folder`). `None` with no skills. Only regular files are copied,
 /// never a symlink's target, so a skill cannot pull in files from outside its folder.
 pub fn materialize_user_plugin(
     state_dir: &Path,
@@ -349,48 +366,7 @@ fn materialize_within(
         "version": env!("CARGO_PKG_VERSION"),
     });
     files.push((".claude-plugin/plugin.json".to_owned(), manifest.to_string().into_bytes()));
-    let mut all = Vec::new();
-    for (path, bytes) in &files {
-        all.extend_from_slice(path.as_bytes());
-        all.push(0);
-        all.extend_from_slice(bytes);
-        all.push(0);
-    }
-    let hash = crate::sha256::sha256_hex(&all);
-    let dir = state_dir.join(format!("user-{}", hash.get(..16).unwrap_or(&hash)));
-    if dir.join(".claude-plugin/plugin.json").is_file() {
-        return Ok(Some(dir));
-    }
-    // Written through the folder this daemon holds (`home_fs`): a home replaced after the check
-    // never gets the plugin.
-    crate::config::refuse_lost_home(state_dir)?;
-    crate::home_fs::create_dir_all(state_dir, 0o777)?;
-    let tmp = state_dir.join(format!(".tmp-user-{}", uuid::Uuid::now_v7()));
-    let write = || -> anyhow::Result<()> {
-        for (path, bytes) in &files {
-            let file = tmp.join(path);
-            if let Some(parent) = file.parent() {
-                crate::home_fs::create_dir_all(parent, 0o777)?;
-            }
-            crate::home_fs::write_synced(&file, bytes)?;
-        }
-        Ok(())
-    };
-    if let Err(e) = write() {
-        let _ = crate::home_fs::remove_dir_all(&tmp);
-        return Err(e);
-    }
-    match crate::home_fs::rename(&tmp, &dir) {
-        Ok(()) => Ok(Some(dir)),
-        Err(_) if dir.join(".claude-plugin/plugin.json").is_file() => {
-            let _ = crate::home_fs::remove_dir_all(&tmp);
-            Ok(Some(dir))
-        }
-        Err(e) => {
-            let _ = crate::home_fs::remove_dir_all(&tmp);
-            Err(e.into())
-        }
-    }
+    crate::agent_tools::plugin_folder::install(state_dir, "user-", &files).map(Some)
 }
 
 /// Regular files under `root/rel`, as paths relative to `root`; hidden entries and symlinks skipped.

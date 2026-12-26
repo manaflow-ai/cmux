@@ -32,9 +32,11 @@ Usage: scripts/cmux-next/check-sans-io.py [repo-root] [--list]
 from __future__ import annotations
 
 import importlib.util
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CRATES = os.path.join("cmux-tui", "crates")
@@ -111,11 +113,37 @@ def hits(text: str) -> list[tuple[int, str, str]]:
 
 
 def rust_files(top: str):
-    for here, dirs, files in os.walk(top):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and d not in ("tests", "benches", "examples"))
-        for name in sorted(files):
-            if name.endswith(".rs"):
-                yield os.path.join(here, name)
+    if not os.path.isdir(top):
+        return
+    skip = set(SKIP_DIRS) | {"tests", "benches", "examples"}
+    stack = [top]
+    while stack:
+        cur = stack.pop()
+        subdirs = []
+        rs_files = []
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in skip:
+                                subdirs.append((name, entry.path))
+                            continue
+                    except OSError:
+                        continue
+                    if name.endswith(".rs"):
+                        rs_files.append((name, entry.path))
+        except OSError:
+            continue
+        if rs_files:
+            rs_files.sort(key=lambda item: item[0])
+            for _, path in rs_files:
+                yield path
+        if subdirs:
+            subdirs.sort(key=lambda item: item[0], reverse=True)
+            for _, dpath in subdirs:
+                stack.append(dpath)
 
 
 HEAD_BYTES = 8192  # a module doc's first paragraph sits well inside this
@@ -125,6 +153,19 @@ def crate_of(top: str, path: str) -> str:
     return os.path.join(top, os.path.relpath(path, top).split(os.sep, 1)[0])
 
 
+_SANS_B = re.compile(rb"sans", re.IGNORECASE)
+
+
+def _scan_sans_io_head_chunk(paths: list[str]) -> list[str]:
+    found: list[str] = []
+    for path in paths:
+        with open(path, "rb") as f:
+            head = f.read(HEAD_BYTES)
+        if b"//!" in head and (_SANS_B.search(head) or b"\xc5\xbf" in head) and MARK.search(headline(head.decode("utf-8", errors="replace"))):
+            found.append(path)
+    return found
+
+
 def covered(root: str) -> list[str]:
     """Sans-IO files under ROOT's crates (product code only), in path order. Each file's first HEAD_BYTES are
     read to find the marked modules; rust_test_modules scans only the crates that have one."""
@@ -132,14 +173,28 @@ def covered(root: str) -> list[str]:
     if not os.path.isdir(top):
         return []
     paths = list(rust_files(top))
-    folders = []
-    marked = set()
-    for path in paths:
-        with open(path, "rb") as f:
-            head = f.read(HEAD_BYTES)
-        if b"//!" in head and MARK.search(headline(head.decode("utf-8", errors="replace"))):
-            marked.add(path)
-            folders.append(module_folder(path))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(paths) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_sans_io_head_chunk", None) is _scan_sans_io_head_chunk
+    ):
+        chunk_size = max(64, (len(paths) + workers * 4 - 1) // (workers * 4))
+        chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                parts = pool.map(_scan_sans_io_head_chunk, chunks)
+                pool.close()
+                pool.join()
+        except (OSError, ValueError):
+            parts = [_scan_sans_io_head_chunk(paths)]
+    else:
+        parts = [_scan_sans_io_head_chunk(paths)]
+    marked_list = [path for part in parts for path in part]
+    marked = set(marked_list)
+    folders = [module_folder(path) for path in marked_list]
     found = [p for p in paths if p in marked or any(p.startswith(folder + os.sep) for folder in folders)]
     tests = {}
     rust_test_modules = load_test_modules() if found else None

@@ -2,11 +2,14 @@
 // bridge (pageClient.ts) and relays `cmux.tasks.*` to the daemon, which relays to the local Tasks
 // owner; in the browser dev loop (`/tasks/?mock`) the in-memory mock owner stands in.
 // DESKTOP-FEEL (R139): the shared desktop layer loads first.
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import "../shared/desktop";
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { createStrings } from "../shared/i18n";
+import { holdFirstPaint } from "../shared/paintGate";
+import { type Strings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { MockTasksProvider } from "./mockProvider";
 import { followTasksPalette } from "./palette";
@@ -23,21 +26,11 @@ const CLIPBOARD_WRITE = "cmux.app.clipboard.write";
 
 /** `<html data-tasks-layout>`, live: the host sets it from the `tasks.layout` setting. */
 function subscribeLayout(listener: () => void): () => void {
-  const observer = new MutationObserver(listener);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-tasks-layout"] });
-  return () => observer.disconnect();
+  return observeRootAttributes(document, ["data-tasks-layout"], listener);
 }
 const readLayout = () => parseLayout(document.documentElement.dataset.tasksLayout);
 
-function Root({
-  store,
-  copy,
-  strings,
-}: {
-  store: TasksStore;
-  copy: (text: string) => void;
-  strings: ReturnType<typeof createStrings>;
-}) {
+function Root({ store, copy, strings }: { store: TasksStore; copy: (text: string) => void; strings: Strings }) {
   const layout = useSyncExternalStore(subscribeLayout, readLayout, readLayout);
   return <TasksPage store={store} strings={strings} layout={layout} copy={copy} />;
 }
@@ -61,13 +54,15 @@ export function mountTasksPage(root: HTMLElement, client: PageClient | null = de
     const web = () => navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"));
     void (client ? client.call(CLIPBOARD_WRITE, { text }).catch(web) : web()).catch(() => {});
   };
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("pane.title");
-  createRoot(root).render(
-    <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
-      <Root store={store} copy={copy} strings={strings} />
-    </UiProvider>,
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => (
+      <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
+        <Root store={store} copy={copy} strings={strings} />
+      </UiProvider>
+    ),
+    (strings) => strings.t("pane.title"),
   );
   return store;
 }
@@ -78,4 +73,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "tasks") mountTasksPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "tasks") {
+  void holdFirstPaint(mountTasksPage(root).start());
+}

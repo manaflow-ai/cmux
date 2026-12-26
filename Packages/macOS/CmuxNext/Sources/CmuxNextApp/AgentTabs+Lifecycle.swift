@@ -1,5 +1,5 @@
 import CmuxNextActions
-import CmuxNextAgentPane
+import CmuxNextAgentPane; import CmuxNextAgentPanePlacement
 import CmuxNextTabs
 import CmuxNextBrowser
 import CmuxNextCompat
@@ -396,7 +396,7 @@ extension AgentTabStore {
         aliases.removeAliases(of: key, machine: scoped.machine)
         remoteAliases.removeAliases(of: key, machine: scoped.machine)
         linkedSessions.remove(tabKey(key, machine: machine))
-        pendingTurns[scoped] = nil; SubagentTabTitles.shared.clear(key)
+        pendingTurns[scoped] = nil; SubagentTabTitles.shared.clear(key); AgentSubagentPanes.drop(source: key)
         wakeStates[scoped] = nil
         tabStores[scoped] = nil; openedInPane[scoped] = nil
         unsentDrafts.set("", for: key, machine: scoped.machine); newTabOmnibars.release(scoped)

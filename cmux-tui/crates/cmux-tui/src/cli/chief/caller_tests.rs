@@ -82,3 +82,16 @@ fn the_class_and_thread_carry_through() {
     assert_eq!((sender.name.as_str(), sender.class.as_str()), ("opencode", "question"));
     assert_eq!(sender.thread.as_deref(), Some("pr:1"));
 }
+
+#[test]
+fn an_unencodable_agent_never_becomes_an_owner() {
+    for sender in [
+        sender(Some("服务机器人"), None, None, &with(&[]), &mac),
+        sender(None, None, None, &with(&[("ACPMUX_SESSION_NAME", "服务机器人")]), &mac),
+        sender(Some("---"), None, None, &with(&[]), &mac),
+    ] {
+        let agent = sender.expect("agent retained");
+        assert_eq!(agent.name, "unverified");
+        assert_ne!(agent.shown(), "unverified");
+    }
+}

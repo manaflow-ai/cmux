@@ -1,5 +1,4 @@
 import AppKit
-public import CmuxNextPages
 import CmuxNextCompat
 import CmuxNextDesign
 public import CmuxNextSettings

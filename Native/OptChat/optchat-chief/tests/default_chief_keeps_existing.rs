@@ -19,7 +19,7 @@ fn a_new_chief_home_gets_the_default_profile_and_every_shipped_skill() {
     );
     let shared = dir.path().join("skills");
     let written = skills::install_builtin(&shared).unwrap();
-    for (name, _) in skills::BUILTIN {
+    for &(name, _) in skills::BUILTIN.iter() {
         assert!(written.contains(&name.to_owned()), "{name} not written");
     }
     assert!(written.contains(&"cmux-settings".to_owned()));

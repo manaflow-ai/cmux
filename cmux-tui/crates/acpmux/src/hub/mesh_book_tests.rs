@@ -1182,3 +1182,95 @@ fn the_heartbeat_names_only_a_call_past_five_minutes() {
     .expect("old book row");
     assert_eq!((old_book.call_started_at, old_book.call_bound_ms), (None, None));
 }
+
+#[tokio::test]
+async fn stale_pulled_health_withholds_metrics_and_preserves_reachability_invariants() {
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let mut b = book();
+    let d = b.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.last_seen_at = now - 10_000;
+    hub.apply_mesh_book(b, "person-1", Some("d-a"));
+
+    // Seed an 85-minute-old pulled reading (as left behind after HubHealth::INTEREST_MS).
+    let stale_at = now - 85 * 60_000;
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"cpus": 8, "liveSessions": 2})),
+        stale_at,
+    );
+
+    let row = hub
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert_eq!(row["healthAt"], json!(stale_at));
+    assert!(row.get("health").is_none(), "expired pulled metrics must not be weighed");
+    assert_eq!(
+        crate::placement::reach::row_unreachable(&row, now),
+        None,
+        "live hub peer with fresh lastSeen and zero failed asks is not stuck unreachable"
+    );
+
+    // An explicit failed health read makes the peer unreachable even with a fresh heartbeat.
+    hub.hub_health.lock().unwrap().answered("machine-b", None, now - 5_000);
+    let failed_row = hub
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert!(
+        crate::placement::reach::row_unreachable(&failed_row, now)
+            .is_some_and(|why| why.contains("failed"))
+    );
+
+    // Once the refresh lands, fresh metrics return.
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"cpus": 8, "liveSessions": 1})),
+        now,
+    );
+    let fresh_row = hub
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert_eq!(fresh_row["health"], json!({"cpus": 8, "liveSessions": 1}));
+    assert_eq!(fresh_row["healthAt"], json!(now));
+    assert_eq!(crate::placement::reach::row_unreachable(&fresh_row, now), None);
+
+    // Pushed health without a separate healthAt falls back to lastSeenAt so book.pushed stays fresh.
+    let hub_pushed = self::hub();
+    let mut b_pushed = book();
+    let d = b_pushed.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.last_seen_at = now;
+    d.health = Some(json!({"cpus": 12}));
+    d.health_at = None;
+    hub_pushed.apply_mesh_book(b_pushed, "person-1", Some("d-a"));
+    let pushed_row = hub_pushed
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert_eq!(pushed_row["health"], json!({"cpus": 12}));
+    assert_eq!(pushed_row["healthAt"], json!(now));
+
+    // A genuinely offline hub peer (stale lastSeen) stays unreachable.
+    let hub_offline = self::hub();
+    let mut b_offline = book();
+    let d = b_offline.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.last_seen_at = now - 10 * 60_000;
+    hub_offline.apply_mesh_book(b_offline, "person-1", Some("d-a"));
+    hub_offline.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"cpus": 8})),
+        stale_at,
+    );
+    let offline_row = hub_offline
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|r| r["name"] == "machine-b")
+        .expect("machine-b row");
+    assert!(crate::placement::reach::row_unreachable(&offline_row, now).is_some());
+}

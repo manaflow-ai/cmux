@@ -279,6 +279,18 @@ class DecideTests(unittest.TestCase):
         d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy, host_whys=refusing)
         self.assertNotEqual(d.get("worker"), "")
 
+    def test_an_unread_controller_hosts_feed_keeps_busy_mac_parts_unpinned(self):
+        # The hosted plan has no registry copy.  If /perf-cron/hosts.json is unavailable, the controller can still
+        # choose an idle worker for an unpinned request.  Do not silently yield the Mac part until the feed returns.
+        busy = "nightly.yml waits for a runner"
+        state = cron.empty_state(T0)
+        with mock.patch.object(cron, "BENCH_HOSTS", ()), mock.patch.object(cron, "BENCH_WORKER", ""):
+            d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy,
+                             controller_route=True, host_whys=None)
+        self.assertEqual((d["action"], d["worker"]), ("part", ""))
+        self.assertTrue(d["part"])
+        self.assertNotIn("bench_asked", state["current"])
+
     def test_a_busy_github_fleet_asks_an_idle_bench_host_not_only_the_first(self):
         # 2026-12-03 01:18Z to 10:37Z (hq#47805): no perf-cron Mac job ran. Each unpinned tip asked only mac20-bench,
         # which was avoided and ran agent and person steps, while mac18-bench (bench, measure) sat idle.

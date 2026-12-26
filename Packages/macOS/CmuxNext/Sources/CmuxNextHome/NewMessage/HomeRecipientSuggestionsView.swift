@@ -247,8 +247,8 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
         let cell = NSTableCellView()
         let leading: NSView
         if let symbol {
-            let image = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-            image.contentTintColor = .secondaryLabelColor
+            let image = ThemedImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+            image.ink = .secondary
             image.symbolConfiguration = .init(pointSize: TypeScale.body, weight: TypeScale.regular)
             leading = image
         } else {

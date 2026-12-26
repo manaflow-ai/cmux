@@ -8,6 +8,7 @@
 // the host's bundled CLI (`cmux.settings.looks`), so the card and the CLI never differ. The list is
 // read with the section (sectionQueries) and again after each change; it does not poll. Opened at
 // this card by `#/settings/appearance?focus=card.looksGallery`.
+import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
@@ -343,20 +344,19 @@ function LookPreviewImage({
   useEffect(() => {
     const element = frame.current;
     if (!element || near) return;
-    if (typeof IntersectionObserver === "undefined") {
+    if (!hasIntersectionObserver(element)) {
       setNear(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
+    return observeElementIntersection(
+      element,
+      (entry, stop) => {
+        if (!entry.isIntersecting) return;
+        stop();
         setNear(true);
       },
       { rootMargin: "200px 0px" },
     );
-    observer.observe(element);
-    return () => observer.disconnect();
   }, [near]);
   const preview = useQuery({ ...lookPreviewQuery(loadPreview, look.id, scheme), enabled: near });
   const image = preview.data?.dataUrl ?? null;

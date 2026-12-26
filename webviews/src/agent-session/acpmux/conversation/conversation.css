@@ -334,6 +334,8 @@ article.acpmux-row.acpmux-date {
   color: var(--cv-text-muted);
 }
 .cv-user {
+  position: relative;
+  z-index: var(--layer-raised);
   flex: 1;
   min-width: 0;
   display: flex;
@@ -1342,10 +1344,14 @@ img.cv-user__image {
 :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
   --cv-reveal-delay: var(--cmux-hover-grace, 200ms);
 }
-:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block):is(:hover, :focus-within, [data-popup-within], [data-turn-revealed]),
+:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block):is(:hover, :focus-visible, [data-popup-within], [data-turn-revealed]),
+:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block):has(:focus-visible),
 .acpmux-row:focus-visible :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
-.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover):is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
-.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover) :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
+.acpmux-spacer:has(.acpmux-row:not(.acpmux-date, .acpmux-sinceDivider, [data-empty-row]):hover)
+  .acpmux-row:not(:hover):is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
+.acpmux-spacer:has(.acpmux-row:not(.acpmux-date, .acpmux-sinceDivider, [data-empty-row]):hover)
+  .acpmux-row:not(:hover)
+  :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
   --cv-reveal-delay: 0s;
 }
 /* A revealed row's buttons keep Claude's 24 squares side by side, and take the pointer
@@ -2064,9 +2070,18 @@ img.cv-user__image {
 .cv-table {
   border-collapse: collapse;
   font-size: var(--cv-table-size, calc(var(--cv-font-size) * 0.875));
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
   letter-spacing: var(--cv-table-tracking, 0px);
   line-height: var(--cv-table-line-height, calc(var(--cv-font-size) * 23 / 14));
   width: auto;
+}
+/* Inline code inside tables scales with the table's smaller text (0.875x) instead of staying at
+   prose's 13px, and uses tighter pill padding and radius so numeric pills (`20×`, `<4s`, `$0`,
+   `10% → 0.5%`) sit cleanly beside surrounding punctuation without looking oversized. */
+.cv-table .cv-code {
+  font-size: calc(var(--cv-code-size, calc(var(--cv-font-size) * 13 / 14)) * 0.875);
+  padding: calc(var(--ds-space-fixed-1) * 0.25) calc(var(--ds-space-fixed-1) * 0.75);
+  border-radius: var(--ds-radius-sm);
 }
 .cv-table th,
 .cv-table td {
@@ -3779,10 +3794,15 @@ body {
   :root:not([data-status-indicators="static"]):not([data-cmux-motion="off"]):not([data-cmux-motion="reduced"])
     .cv-tool.is-live
     .cv-row-shimmer {
-    /* A still clip: the band moves inside it, so the words' box (ToolRow's cut-label check) never grows. */
+    /* A still clip: the band moves inside it, so the words' box (ToolRow's cut-label check) never grows.
+       Inherit padding with border-box sizing so expanded is-whole-open rows (which add padding-block
+       to align line 1 with the icon) keep the lit overlay on the exact same baseline instead of
+       ghosting above the title. */
     display: block;
     position: absolute;
     inset: 0;
+    box-sizing: border-box;
+    padding: inherit;
     overflow: hidden;
     pointer-events: none;
     user-select: none;
@@ -6629,9 +6649,33 @@ a.cv-sha:focus-visible {
    over that gap (at least the meta line's height), so nothing moves (Leo, 2026-10-21: a "Worked for 0s" row
    took a full line). The chat's last footer keeps that same gap, so its hidden controls never add a
    second band over the composer. */
+.cv-turn-actions:not(.cv-turn-actions--empty, .cv-reply-actions) {
+  position: relative;
+  z-index: var(--layer-raised);
+}
+/* Bridge the vertical gap above the turn footer's controls so moving down from the reply onto
+   Copy/Fork/etc. never drops hover, while keeping the blank right space open for gap drag-select. */
+.cv-turn-actions .cv-message-footer-row {
+  position: relative;
+}
+.cv-turn-actions:not(.cv-turn-actions--empty, .cv-reply-actions) .cv-message-footer-row::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: calc(var(--grid-gap-footer) + var(--grid-half-step));
+}
 .cv-turn-actions--empty {
   position: absolute;
+  z-index: var(--layer-raised);
   inset: 0 0 auto;
+}
+.acpmux-turnSummary .cv-turn-actions--empty .cv-message-footer-row::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: max(var(--grid-base), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-base)));
 }
 .acpmux-row--last-footer .cv-turn-actions--empty {
   display: none;
@@ -6905,12 +6949,23 @@ a.cv-sha:focus-visible {
    the reader points at the reply or a button in it has keyboard focus. */
 .cv-reply-actions {
   position: absolute;
+  z-index: var(--layer-raised);
   /* Its left edge on the prose's: the first button's own margin (above) puts that glyph's ink on
      col-left. Only the end overhangs, so the last control's box can end past the column. */
   inset-inline: 0 calc(-1 * var(--cv-footer-overhang));
   top: calc(100% + var(--grid-gap-footer));
   margin: 0;
   opacity: 0;
+}
+/* Bridge the --grid-gap-footer vertical gap between an assistant reply and its hover action bar so
+   moving down toward Copy never drops .acpmux-assistant:hover, even when gapBelow is 0 or a
+   zero-height row follows. */
+.cv-reply-actions::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: calc(var(--grid-gap-footer) + var(--grid-half-step));
 }
 .acpmux-assistant:hover .cv-reply-actions,
 .acpmux-assistant[data-popup-within] .cv-reply-actions,
@@ -7400,21 +7455,21 @@ a.cv-sha:focus-visible {
      line is mounted (VirtualTranscript `liveLineMounted`), doubled to keep the specificity of the `:has()` it
      replaces. Never a `:has()` on the scroller: every
      node inserted under it checks again. */
-  .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: var(--agent-motion-arrive, 80ms);
     animation-duration: var(--cv-exit-lead);
   }
-  [data-live-swap="wait"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  [data-live-swap="wait"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
-  :is([data-live-swap="exit"], [data-live-swap="quick"], [data-live-swap="slide"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  :is([data-live-swap="exit"], [data-live-swap="quick"], [data-live-swap="slide"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: var(--cv-exit-lead);
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
-  [data-live-swap="quick"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  [data-live-swap="quick"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-duration: var(--cv-exit-lead);
   }
-  :is([data-live-swap="before"], [data-live-swap="cross"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  :is([data-live-swap="before"], [data-live-swap="cross"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: 0s;
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
@@ -7468,7 +7523,8 @@ a.cv-sha:focus-visible {
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) .cv-user .cv-enter,
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) + .acpmux-thinking.acpmux-row--enter,
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) + .acpmux-working + .acpmux-thinking.acpmux-row--enter,
-  .acpmux-thinking.acpmux-row--enter[data-send-thinking] {
+  .acpmux-thinking.acpmux-row--enter[data-send-thinking],
+  .acpmux-worked.acpmux-row--enter[data-send-thinking] {
     animation: none;
   }
 }
@@ -7525,7 +7581,8 @@ a.cv-sha:focus-visible {
      and later, so it wins: since #55713 a sent prompt's "Working for" (`.acpmux-worked`) stands between
      it and its thinking row from the send, so the sibling selectors no longer reach it and this mark
      alone carries the send clock. */
-  .acpmux-row.acpmux-thinking.acpmux-row--enter[data-send-thinking]:not(.acpmux-user) {
+  .acpmux-row.acpmux-thinking.acpmux-row--enter[data-send-thinking]:not(.acpmux-user),
+  .acpmux-row.acpmux-worked.acpmux-row--enter[data-send-thinking]:not(.acpmux-user) {
     animation-duration: var(--agent-motion-send-fade, var(--agent-motion-send, 180ms));
     animation-timing-function: var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1));
   }
@@ -7918,6 +7975,57 @@ a.cv-sha:focus-visible {
 .acpmux-image-viewer-action:focus-visible,
 .acpmux-image-viewer-step:focus-visible {
   outline: 2px solid var(--agent-accent-soft);
+}
+.acpmux-image-viewer-action:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.acpmux-diagram-viewer-zoom {
+  width: auto;
+  min-width: 44px;
+  padding: 0 var(--ds-space-2);
+  font-size: calc(var(--cv-font-size) * 12 / 14);
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+}
+.acpmux-diagram-viewer-card {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--ds-space-5);
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--ds-surface-card-line);
+  border-radius: 8px; /* concentric-allow: diagram canvas holds no buttons */
+  background: var(--cmux-surface-solid, Canvas);
+  transform-origin: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.acpmux-diagram-viewer-card svg {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+}
+.acpmux-diagram-viewer-card svg.ondine {
+  --ondine-fg: var(--agent-text);
+  --ondine-bg: var(--cmux-surface-solid, Canvas);
+  --ondine-muted: var(--agent-text);
+  --ondine-line: var(--agent-text);
+  --ondine-border: var(--agent-text);
+  --ondine-surface-alt: color-mix(in srgb, var(--agent-text) 8%, var(--cmux-surface-solid, Canvas));
+}
+.acpmux-image-viewer-stage:not(.is-zoomed) .acpmux-diagram-viewer-card {
+  cursor: zoom-in;
 }
 .acpmux-image-viewer-stage {
   flex: 1;
@@ -8338,6 +8446,9 @@ a.cv-sha:focus-visible {
   /* A chart narrower than the card sits centered in it, as a narrower table and display math sit
      in the column (Leo 2026-11-22: "i dont know why we dont simply center tables in our agent chats"). */
   text-align: center;
+}
+.cv-diagram__chart[data-zoomable] {
+  cursor: zoom-in;
 }
 .cv-diagram__chart svg {
   max-width: 100%;
@@ -8935,6 +9046,42 @@ article.acpmux-row {
 article.acpmux-row:hover {
   z-index: 1;
 }
+/* User and assistant rows project overhanging hover action bars into the gap below them. Keep them
+   above zero-height divider/empty sibling rows even at rest, and strictly above every sibling row
+   while hovered, focused, or holding an open popup, so a following row's .acpmux-row__gap can never
+   steal hover or permanently occlude Copy/Edit/Fork. */
+article.acpmux-row.acpmux-user,
+article.acpmux-row.acpmux-assistant {
+  z-index: var(--layer-raised);
+}
+article.acpmux-row.acpmux-user:hover,
+article.acpmux-row.acpmux-user:focus-visible,
+article.acpmux-row.acpmux-user:has(:focus-visible),
+article.acpmux-row.acpmux-user[data-popup-within],
+article.acpmux-row.acpmux-assistant:hover,
+article.acpmux-row.acpmux-assistant:focus-visible,
+article.acpmux-row.acpmux-assistant:has(:focus-visible),
+article.acpmux-row.acpmux-assistant[data-popup-within] {
+  z-index: calc(var(--layer-raised) + 1);
+}
+article.acpmux-row.acpmux-date,
+article.acpmux-row.acpmux-sinceDivider,
+article.acpmux-row[data-empty-row],
+article.acpmux-row.acpmux-turnSummary:has(.cv-turn-actions--empty),
+article.acpmux-row:not(:has(> :not(.acpmux-row__gap))),
+article.acpmux-row.acpmux-date:hover,
+article.acpmux-row.acpmux-sinceDivider:hover,
+article.acpmux-row[data-empty-row]:hover,
+article.acpmux-row[data-empty-row]:focus-visible,
+article.acpmux-row[data-empty-row]:has(:focus-visible),
+article.acpmux-row[data-empty-row][data-popup-within],
+article.acpmux-row.acpmux-turnSummary:has(.cv-turn-actions--empty):hover,
+article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):focus-visible,
+article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):has(:focus-visible),
+article.acpmux-row:not(:has(> :not(.acpmux-row__gap)))[data-popup-within],
+article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):hover {
+  z-index: 0;
+}
 /* A row mounted away from the view (conversation/offscreenRows.ts): the page skips its contents
    until it comes near the viewport, its box as high as the transcript placed it (the row's inline
    contain-intrinsic-height). content-visibility brings paint containment along, which would clip the
@@ -9321,6 +9468,7 @@ button.cv-user__file-open:focus-visible {
 .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
 .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
   position: absolute;
+  z-index: var(--layer-raised);
   right: calc(-1 * var(--cv-action-inset));
   top: calc(100% + (var(--grid-gap-turn) - var(--cv-meta-row)) / 2);
   margin: 0;
@@ -9329,27 +9477,29 @@ button.cv-user__file-open:focus-visible {
 /* The prompt's band under its bubble, the bubble's width, down to the action row's bottom edge: the
    pointer going from anywhere on the bubble to a button of the row stays on the prompt the whole
    way, so the row never hides on the way (Lawrence, 2026-12-04, a clip: the upper of two messages
-   lost its row on the way to Copy, the gap there being the next row's). Never past the gap: the
-   next row starts there. It draws nothing and moves nothing. */
+   lost its row on the way to Copy, the gap there being the next row's). Starts --grid-half-step
+   inside the bubble's bottom padding (below any text) to prevent subpixel seams at fractional
+   interface scales. Never past the gap: the next row starts there. It draws nothing and moves nothing. */
 .cv-user__bubble::after {
   content: "";
   position: absolute;
   inset-inline: 0 calc(-1 * var(--cv-action-inset));
-  top: 100%;
-  height: var(--cv-user-band, calc((var(--grid-gap-turn) + var(--cv-meta-row)) / 2));
+  top: calc(100% - var(--grid-half-step));
+  height: calc(var(--cv-user-band, calc((var(--grid-gap-turn) + var(--cv-meta-row)) / 2)) + var(--grid-half-step));
 }
 /* Bridge the gap above the action row across its full width (including where a short bubble is
-   narrower than `just now` + buttons and across the trailing --cv-action-inset overhang), so
-   moving slowly from the bubble onto any action or pausing in the gap never drops .cv-user:hover. */
+   narrower than `just now` + buttons, across the bottom-right rounded corner, and across the
+   trailing --cv-action-inset overhang), overlapping --grid-base into the prompt bottom so moving
+   slowly from the bubble onto any action or pausing in the gap never drops .cv-user:hover. */
 .cv-user:not([data-steer-pending]) > .cv-user__actions::before,
 .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
 .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
 .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
   content: "";
   position: absolute;
-  inset-inline: 0;
+  inset-inline: calc(-1 * var(--grid-base));
   bottom: 100%;
-  height: max(var(--grid-half-step), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
+  height: max(var(--grid-base), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-base)));
 }
 /* Over the live line the row sits in the block gap: the band stops where the gap does. */
 article.acpmux-row--before-indicator .cv-user__bubble {
@@ -9368,7 +9518,7 @@ article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-us
 article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
 article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
 article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
-  height: max(var(--grid-half-step), calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
+  height: max(var(--grid-base), calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + var(--grid-base)));
 }
 /* A person's own message right over another of theirs: the two stick together, the footer gap apart
    (transcriptGrid.ts), so the upper one's action row has no gap to sit in. It sits beside its bubble
@@ -9381,6 +9531,9 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
   /* The row sits beside the bubble, the footer gap to the next: no band under the bubble. */
   article.acpmux-row--before-own-message .cv-user__bubble {
     --cv-user-band: 0px;
+  }
+  article.acpmux-row--before-own-message .cv-user__bubble::after {
+    content: none;
   }
   article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__actions,
   article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions,

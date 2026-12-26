@@ -1144,8 +1144,41 @@ def wait_until(at):
             time.sleep(left - 0.3)  # sleep-ok: the part of the wait that a late return cannot spoil
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_OS_WALK = os.walk
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+
+
+def _ps_is_system():
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
 def process_names():
     """The name of each process that runs, by `ps -Aco comm=` (one call, no shell, no root). A test replaces this."""
+    if _USE_LINUX_PROC and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        names = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    ename = entry.name
+                    if not ename.isdigit():
+                        continue
+                    try:
+                        fd = os.open(f"/proc/{ename}/comm", os.O_RDONLY)
+                    except OSError:
+                        continue
+                    try:
+                        raw = os.read(fd, 256)
+                    except OSError:
+                        continue
+                    finally:
+                        os.close(fd)
+                    comm = raw.rstrip(b"\r\n").decode("utf-8", "replace")
+                    if comm:
+                        names.append(comm)
+            return names
+        except OSError:
+            pass
     done = subprocess.run(["ps", "-Aco", "comm="], capture_output=True, text=True, timeout=10, check=False)
     return done.stdout.splitlines()
 
@@ -1956,21 +1989,59 @@ def report_files(folder):
     """The reports of this script under `folder` (an --out folder and its subfolders): [(the path from the folder, the
     document)], by path. A report is a JSON object with `runs` and a scenario of this script; the takes, the traces
     and the movies' frame files beside it are not read."""
+    valid_scenarios = frozenset(SCENARIOS + MORE_SCENARIOS)
+    if os.walk is not _ORIG_OS_WALK:
+        found = []
+        for root, folders, names in os.walk(folder):
+            folders.sort()
+            for name in sorted(names):
+                if not name.endswith(".json") or name.endswith((".take.json", ".frames.json")) or ".trace" in name:
+                    continue
+                path = os.path.join(root, name)
+                try:
+                    with open(path) as f:
+                        document = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if (isinstance(document, dict) and isinstance(document.get("runs"), list) and document.get("scenario") in valid_scenarios
+                        and str(document.get("tool") or "terminal-resize-atomic.py").endswith("terminal-resize-atomic.py")):
+                    found.append((os.path.relpath(path, folder), document))
+        return found
     found = []
-    for root, folders, names in os.walk(folder):
-        folders.sort()
-        for name in sorted(names):
-            if not name.endswith(".json") or name.endswith((".take.json", ".frames.json")) or ".trace" in name:
-                continue
-            path = os.path.join(root, name)
+    stack = [(str(folder), "")]
+    while stack:
+        cur_dir, rel_dir = stack.pop()
+        subdirs = []
+        json_files = []
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            subdirs.append((name, entry.path))
+                            continue
+                    except OSError:
+                        continue
+                    if name.endswith(".json") and not name.endswith((".take.json", ".frames.json")) and ".trace" not in name:
+                        json_files.append((name, entry.path))
+        except OSError:
+            continue
+        json_files.sort()
+        for name, full in json_files:
             try:
-                with open(path) as f:
+                with open(full) as f:
                     document = json.load(f)
             except (OSError, ValueError):
                 continue
-            if (isinstance(document, dict) and isinstance(document.get("runs"), list) and document.get("scenario") in SCENARIOS + MORE_SCENARIOS
+            if (isinstance(document, dict) and isinstance(document.get("runs"), list) and document.get("scenario") in valid_scenarios
                     and str(document.get("tool") or "terminal-resize-atomic.py").endswith("terminal-resize-atomic.py")):
-                found.append((os.path.relpath(path, folder), document))
+                rel = f"{rel_dir}/{name}" if rel_dir else name
+                found.append((rel, document))
+        subdirs.sort(reverse=True)
+        for name, full in subdirs:
+            sub_rel = f"{rel_dir}/{name}" if rel_dir else name
+            stack.append((full, sub_rel))
     return found
 
 

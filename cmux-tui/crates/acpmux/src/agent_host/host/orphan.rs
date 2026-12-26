@@ -168,7 +168,7 @@ pub(super) struct Orphan {
     pub(super) unwritten: usize,
     /// The ACP `mcpServers` the controller last opened a session with: the census counts them as
     /// the harness's own.
-    given_servers: Option<Value>,
+    pub(super) given_servers: Option<Value>,
 }
 
 impl Orphan {
@@ -493,6 +493,69 @@ fn poll_agy_probes(
 }
 
 impl State {
+    /// Note the processes under this host before its harness group is
+    /// ended, while the harness still parents what it moved out of it.
+    pub(super) fn note_under(&mut self) {
+        for p in super::super::tree::host_descendants(&self.under_roots()) {
+            if !self.under.contains(&p) {
+                self.under.push(p);
+            }
+        }
+    }
+
+    /// The nonce the harness was started with (its `HOST_MARK`): this host's, or the first host's
+    /// when this one took the harness over (`custody.rs`).
+    pub(super) fn harness_mark(&self) -> String {
+        self.holder
+            .as_ref()
+            .and_then(|h| h.adopt.as_ref())
+            .and_then(|a| a.harness_mark.clone())
+            .unwrap_or_else(|| self.record.start_nonce.clone())
+    }
+
+    /// Once the harness has ended, end what it started that left both its group and the tree
+    /// this host last saw: a daemon that double-forked or setsid'd and was reparented to launchd
+    /// (an MCP server's headless Chrome and its crashpad handler, a server's detached helpers).
+    /// Each still carries the harness's `HOST_MARK` nonce, random per harness start, so it ends
+    /// with the harness it came from, as `end_left_behind` ends it for a host that died; a
+    /// process another chat or the daemon started carries no such nonce (`codex_pool_env.rs`
+    /// `chats_own`). Before, a stopped or paused session left these running for days: a
+    /// customer's 21 chrome-devtools-mcp and headless Chrome trees, about 8 GB, after their
+    /// sessions ended. Nothing while the harness lives: its processes are its own then.
+    pub(super) async fn end_marked(&self) {
+        if self.leader_alive.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let mark = self.harness_mark();
+        blocking_or_inline(TREE_READ_WAIT, move || {
+            let left = super::super::tree::marked(super::super::HOST_MARK, &mark);
+            super::super::tree::kill_still_running(&left);
+        })
+        .await;
+    }
+
+    /// Where the processes under this host's harness hang: this host, and a replacement host's
+    /// harness, which is not its child (`custody.rs`).
+    fn under_roots(&self) -> Vec<(u32, Option<u32>)> {
+        // Becoming a subreaper must not make an unrelated, deliberately
+        // detached server ours to kill. Snapshot only the live harness
+        // subtree. A reparented process still in the harness group is
+        // already covered by the group signal.
+        #[cfg(target_os = "linux")]
+        if let Some(pid) = self.record.harness_pid
+            && super::descendants::holds(pid)
+        {
+            return vec![(std::process::id(), Some(pid))];
+        }
+        let mut roots = vec![(std::process::id(), None)];
+        if self.holder.as_ref().is_some_and(|h| h.adopt.is_some())
+            && let Some(pid) = self.record.harness_pid
+        {
+            roots.push((pid, None));
+        }
+        roots
+    }
+
     /// End the harness group: SIGTERM, then SIGKILL after `grace` (`ControllerFrame::Terminate`).
     /// The exit entry is the sign that it ended.
     pub(super) async fn terminate_group(&mut self, grace: std::time::Duration) {
@@ -500,9 +563,10 @@ impl State {
             self.pgid.filter(|_| self.leader_alive.load(std::sync::atomic::Ordering::SeqCst))
         {
             let roots = self.under_roots();
-            self.under =
-                blocking_or_inline(TREE_READ_WAIT, move || super::super::tree::descendants(&roots))
-                    .await;
+            self.under = blocking_or_inline(TREE_READ_WAIT, move || {
+                super::super::tree::host_descendants(&roots)
+            })
+            .await;
             // SAFETY: the harness leads this process group.
             unsafe { libc::killpg(pg, libc::SIGTERM) };
             let alive = self.leader_alive.clone();

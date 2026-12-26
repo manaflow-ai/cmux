@@ -696,7 +696,7 @@ impl Hub {
         mut msg: Value,
         blocks: &[Value],
         display_parts: Option<&Value>,
-    ) {
+    ) -> u64 {
         let images = keep_sourced(blocks, display_parts);
         if !images.is_empty() {
             msg.set("images", Value::Array(images));
@@ -729,7 +729,7 @@ impl Hub {
         }
         // A turn Claude Code started on its own and still runs: the rest is this prompt's turn.
         self.end_background_turn(session, "prompt");
-        self.append(session, "mux", "user_message", msg);
+        self.append(session, "mux", "user_message", msg).seq
     }
 
     /// `_acpmux/attachment`: the image `id` one of session `session`'s prompts sent or queued

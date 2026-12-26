@@ -78,6 +78,11 @@ impl AcpmuxSocket {
         Self { path, phone: mux.control_clients().phone_lane_device(client) }
     }
 
+    /// Whether this link is a paired phone's daemon lane (it names the phone to acpmux).
+    pub(crate) fn names_phone(&self) -> bool {
+        self.phone.is_some()
+    }
+
     /// [`AcpmuxSocket::for_client`] on this machine's acpmux socket; `None` when it has none.
     pub(crate) fn of_client(mux: &crate::mux::Mux, client: u64) -> Option<Self> {
         let path = mux.control_clients().agent_sessions.socket()?;

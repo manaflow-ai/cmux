@@ -160,3 +160,23 @@ fn select_reads_an_account_a_model_and_a_level() {
     assert!(select_params(&json!({"sessionId": "S", "model": "m", "when": "later"})).is_err());
     assert!(select_params(&json!({"sessionId": "S", "account": 3})).is_err());
 }
+
+#[test]
+fn kept_account_models_cache_prunes_expired_and_caps_active_entries() {
+    let base = Instant::now();
+    let mut map = HashMap::new();
+    record_kept_models(&mut map, "expired".into(), base, vec!["m0".into()]);
+    let later =
+        base.checked_add(MODELS_KEPT.saturating_add(Duration::from_secs(1))).unwrap_or(base);
+    record_kept_models(&mut map, "fresh".into(), later, vec!["m1".into()]);
+    assert!(!map.contains_key("expired"), "expired account model list must be pruned");
+    assert!(map.contains_key("fresh"));
+
+    for i in 0..(MAX_KEPT_ACCOUNTS.saturating_add(10)) {
+        let at = later.checked_add(Duration::from_millis(i as u64)).unwrap_or(later);
+        record_kept_models(&mut map, format!("acct-{i}"), at, vec![format!("model-{i}")]);
+        assert!(map.len() <= MAX_KEPT_ACCOUNTS);
+    }
+    assert!(!map.contains_key("fresh"), "oldest entry must be evicted once cap is reached");
+    assert!(map.contains_key(&format!("acct-{}", MAX_KEPT_ACCOUNTS.saturating_add(9))));
+}

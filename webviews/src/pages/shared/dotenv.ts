@@ -38,12 +38,16 @@ function unquote(raw: string): string {
 /** The pairs in pasted `.env` text (`KEY=value` lines, `export KEY=value`, quoted values, `#`
  * comments), the way Vercel's Environment Variables page reads a paste into its Key field. Null when
  * the text holds no `KEY=` line, so a plain name pastes as typed. A repeated key keeps its last value. */
+const EXPORT_PREFIX = /^export\s+/;
+
 export function parseDotenv(text: string): DotenvPair[] | null {
+  const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const lines = clean.split(DOTENV_LINE_BREAK);
   const pairs = new Map<string, string>();
-  for (const line of text.replace(/^\ufeff/, "").split(DOTENV_LINE_BREAK)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const body = trimmed.replace(/^export\s+/, "");
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trim();
+    if (!trimmed || trimmed.charCodeAt(0) === 35) continue;
+    const body = trimmed.startsWith("export") ? trimmed.replace(EXPORT_PREFIX, "") : trimmed;
     const equals = body.indexOf("=");
     if (equals <= 0) continue;
     const name = body.slice(0, equals).trim();
@@ -51,7 +55,10 @@ export function parseDotenv(text: string): DotenvPair[] | null {
     pairs.delete(name);
     pairs.set(name, unquote(body.slice(equals + 1).trim()));
   }
-  return pairs.size > 0 ? [...pairs].map(([name, value]) => ({ name, value })) : null;
+  if (pairs.size === 0) return null;
+  const out: DotenvPair[] = [];
+  for (const [name, value] of pairs) out.push({ name, value });
+  return out;
 }
 
 /** The variables after `pairs` were pasted into row `index`'s name: a key another row already has
@@ -61,11 +68,22 @@ export function pasteVariables<V extends { name: string }>(
   index: number,
   pairs: readonly DotenvPair[],
 ): (V | DotenvPair)[] {
-  const fresh = pairs.filter((pair) => !rows.some((row, at) => at !== index && row.name === pair.name));
-  const next: (V | DotenvPair)[] = rows.map((row, at) => {
-    const pasted = at === index ? undefined : pairs.find((pair) => pair.name === row.name);
-    return pasted ?? row;
-  });
+  const otherNames = new Set<string>();
+  for (let at = 0; at < rows.length; at += 1) {
+    if (at !== index) otherNames.add(rows[at]!.name);
+  }
+  const firstPair = new Map<string, DotenvPair>();
+  const fresh: DotenvPair[] = [];
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i]!;
+    if (!firstPair.has(pair.name)) firstPair.set(pair.name, pair);
+    if (!otherNames.has(pair.name)) fresh.push(pair);
+  }
+  const next: (V | DotenvPair)[] = [];
+  for (let at = 0; at < rows.length; at += 1) {
+    const row = rows[at]!;
+    next.push(at === index ? row : (firstPair.get(row.name) ?? row));
+  }
   next.splice(index, 1, ...fresh);
   return next;
 }
@@ -85,14 +103,29 @@ export function mergeDotenv<Row extends { name: string; value: string }>(
   make: (pair: DotenvPair) => Row,
   replaceAt = false,
 ): Row[] {
-  const byName = new Map(pairs.map((pair) => [pair.name, pair.value]));
+  const byName = new Map<string, string>();
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i]!;
+    byName.set(pair.name, pair.value);
+  }
   const target = rows[index];
   const targetBlank = target !== undefined && target.name === "" && target.value === "";
   const targetMatched = target !== undefined && target.name !== "" && byName.has(target.name);
   const replace = target !== undefined && (targetBlank || (replaceAt && !targetMatched));
-  const kept = rows.filter((_, at) => !(replace && at === index));
-  const next = kept.map((row) => (byName.has(row.name) ? { ...row, value: byName.get(row.name)! } : row));
-  const fresh = pairs.filter((pair) => !kept.some((row) => row.name === pair.name)).map(make);
+  const keptNames = new Set<string>();
+  const next: Row[] = [];
+  for (let rowAt = 0; rowAt < rows.length; rowAt += 1) {
+    if (replace && rowAt === index) continue;
+    const row = rows[rowAt]!;
+    keptNames.add(row.name);
+    const value = byName.get(row.name);
+    next.push(value !== undefined ? { ...row, value } : row);
+  }
+  const fresh: Row[] = [];
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i]!;
+    if (!keptNames.has(pair.name)) fresh.push(make(pair));
+  }
   let at = Math.min(replace ? index : index + 1, next.length);
   if (!replace && targetMatched) {
     while (at < next.length && byName.has(next[at]!.name)) at += 1;

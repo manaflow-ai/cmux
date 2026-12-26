@@ -681,6 +681,19 @@ fn chat_follow_ups_need_no_session_id() {
     assert!(short_options(&help).contains(&("-w".to_owned(), "--wait".to_owned())), "{help}");
 }
 
+#[test]
+fn read_and_wait_help_without_a_session_id_explains_how_to_find_one() {
+    let cli = Cli::new();
+    for verb in ["read", "wait"] {
+        let output = cli.run(&["chat", verb, "--help"]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let help = text(&output.stdout);
+        assert!(help.contains(&format!("chat {verb} SESSION")), "{help}");
+        assert!(help.contains(&format!("chat {verb} [--to CHIEF]")), "{help}");
+        assert!(help.contains("agent who --workspace LINK --json"), "{help}");
+    }
+}
+
 /// A Tab only reads helps: completing a launcher's words (`cmux preview open`, which runs the
 /// checkout's own script) runs nothing, and a help reader refuses anything but a help.
 #[test]

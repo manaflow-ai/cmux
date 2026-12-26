@@ -307,9 +307,11 @@ class App:
 
     @staticmethod
     def environment(pid, keys=None):
-        """The app's own launch variables (`ps eww`, same user): the CMUX_* ones plus HOME and
-        TMPDIR, which is what a capture slot or a test launch sets."""
-        out = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        """The app's own launch variables (`ps eww` on macOS, /proc/<pid>/environ on Linux): the CMUX_* ones plus
+        HOME and TMPDIR, which is what a capture slot or a test launch sets."""
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            return _linux_proc_env(int(pid), keys)
+        out = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout
         # A value runs to the next ` NAME=`, not the next space: a fleet step's HOME is under "Application Support".
         return {key: value for key, value in re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(.*?)(?=\s[A-Za-z_][A-Za-z0-9_]*=|\s*$)", out.strip())
                 if (key in keys if keys else (key.startswith(("CMUX_", "ACPMUX_")) or key in ("HOME", "TMPDIR")))}
@@ -418,7 +420,13 @@ class App:
 
     def daemon_pids(self):
         """The pids of this app's own cmux-tui daemon (its session, run from its bundle)."""
-        out = subprocess.run(["ps", "axo", "pid=,args="], capture_output=True, text=True).stdout
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            sessions = self.sessions()
+            prefix = self.bundle + "/"
+            return [pid for pid, args in _linux_pid_args()
+                    if args.startswith(prefix) and "--headless" in args
+                    and any(f"--session {s} " in args + " " for s in sessions)]
+        out = subprocess.run(["ps", "axo", "pid=,args="], capture_output=True, text=True, timeout=10).stdout
         return [int(line.split(None, 1)[0]) for line in out.splitlines()
                 if len(line.split(None, 1)) == 2 and line.split(None, 1)[1].startswith(self.bundle + "/")
                 and "--headless" in line and any(f"--session {s} " in line + " " for s in self.sessions())]
@@ -564,11 +572,58 @@ def updated_rows():
 
 # ---- the tag's daemon (bundled CLI) and acpmux ----------------------------------------------
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_proc_env(pid: int, keys=None, proc: str = "/proc") -> dict[str, str]:
+    try:
+        with open(f"{proc}/{pid}/environ", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return {}
+    out: dict[str, str] = {}
+    for entry in raw.split(b"\x00"):
+        if b"=" not in entry:
+            continue
+        k_b, v_b = entry.split(b"=", 1)
+        k = k_b.decode("utf-8", "replace")
+        if keys is not None:
+            if k not in keys:
+                continue
+        elif not (k.startswith(("CMUX_", "ACPMUX_")) or k in ("HOME", "TMPDIR")):
+            continue
+        out[k] = v_b.decode("utf-8", "replace")
+    return out
+
+
+def _linux_pid_args(proc: str = "/proc") -> list[tuple[int, str]]:
+    rows: list[tuple[int, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                try:
+                    with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if raw:
+                    rows.append((pid, raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")))
+    except OSError:
+        return []
+    return rows
+
+
 def daemon_socket():
     """The headless daemon this app started (`cmux-tui --headless --session cmux-app-<tag>
     --socket <path>`, run from the app bundle): its socket, from its own arguments."""
-    out = subprocess.run(["ps", "axo", "args="], capture_output=True, text=True).stdout
-    for line in out.splitlines():
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        lines = [args for _, args in _linux_pid_args()]
+    else:
+        lines = subprocess.run(["ps", "axo", "args="], capture_output=True, text=True, timeout=10).stdout.splitlines()
+    for line in lines:
         if line.startswith(APP.bundle + "/") and "--headless" in line and any(f"--session {s} " in line + " " for s in APP.sessions()):
             m = re.search(r"--socket (\S+)", line)
             if m:

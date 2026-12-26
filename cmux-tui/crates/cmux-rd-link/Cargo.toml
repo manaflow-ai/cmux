@@ -1,5 +1,6 @@
 [package]
 name = "cmux-rd-link"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -32,7 +33,7 @@ rustls = { workspace = true, optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 socket2 = { workspace = true, optional = true }
 snow.workspace = true
-cmux-transport = { path = "../cmux-transport" }
+cmux-transport = { path = "../cmux-transport", default-features = false }
 # TURN long-term credentials (RFC 8489): HMAC-SHA1 keyed with MD5(username:realm:password).
 hmac = "0.12"
 sha1 = "0.10"
@@ -48,11 +49,29 @@ windows-sys = { version = "0.61", features = [
 [[test]]
 name = "net"
 required-features = ["net"]
+path = "tests/net.rs"
 
 [[test]]
 name = "turn"
 required-features = ["net"]
+path = "tests/turn.rs"
 
 [[test]]
 name = "dlink_turn"
 required-features = ["net"]
+
+path = "tests/dlink_turn.rs"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "link"
+path = "tests/link.rs"
+
+# owns submodule(s): stun
+[[test]]
+name = "turn_client"
+path = "tests/turn_client.rs"

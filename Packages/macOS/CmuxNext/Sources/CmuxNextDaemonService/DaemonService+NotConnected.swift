@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 
 /// One answer to "why is this machine's daemon not connected" for every
 /// surface that would otherwise say only "not connected" (the App Store and

@@ -411,3 +411,20 @@ test("Antigravity send_message with Recipient/Message and daemon recipient name 
   );
   expect(agentMessage(runGmail.tool!)).toBeUndefined();
 });
+
+test("Antigravity send_message retroactively unescapes truncated JSON-quoted Message bodies", () => {
+  const msg = agentMessage({
+    id: "ag-trunc-1",
+    title: "Run send_message",
+    status: "completed",
+    inputSummary: JSON.stringify({
+      Recipient: "parent-1",
+      Message: '"Wave 49A\\n\\n### PR & Branch\\n- \\\"ready\\\"\n<truncated 603 bytes>',
+    }),
+  });
+  expect(msg).toEqual({
+    channel: "agent",
+    to: "parent-1",
+    text: 'Wave 49A\n\n### PR & Branch\n- "ready"\n\n<truncated 603 bytes>',
+  });
+});

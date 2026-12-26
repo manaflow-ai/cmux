@@ -4,6 +4,8 @@
 # app?" (cmux-ci run --step ios-stable-assets-car --ref SHA).
 [step.ios-stable-assets-car]
 job = "mac"
+# reads_diff = false: pure-tree shell test for stable-assets-car.sh over AppIcon and Assets.xcassets; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 600
 title = "iOS Assets.car stays byte-identical for the same catalog inputs"
 about = "cmux-next-ios/scripts/test-stable-assets-car.sh: two actool compiles of AppIcon.icon + App/Assets.xcassets, then reuse, other-key and other-rendition cases"

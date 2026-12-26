@@ -1,8 +1,9 @@
 // Lazily mounts the real cmux MarkdownEditor (Milkdown + ProseMirror) with the Linear Flush-Left +
 // H1 outline rail (270ms fitted spring trajectory from md-outline-rail-lab Variant 1) and Cmd+S save.
-import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { MarkdownEditor, EditorLabel } from "../markdown/editor";
 import type { HeadingTarget } from "../markdown/links";
+import { outlineHeadingKeys } from "../markdown/outline";
 import "../markdown/styles.css";
 import { Button } from "../../ui/Button";
 import type { ActiveFileState } from "./store";
@@ -106,13 +107,25 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
       const rawRailH = Math.max(1, headings.length) * RAIL_PITCH - (RAIL_PITCH - 1) + RAIL_PAD_Y * 2;
       const railH = Math.min(rawRailH, nextMax);
       const railTop = Math.min(Math.max(16, h1OpticalY - RAIL_PAD_Y), Math.max(16, h - railH - 16));
-      setGeometry({ railTop, maxRailH: nextMax, bodyH: h });
+      setGeometry((prev) =>
+        prev.railTop === railTop && prev.maxRailH === nextMax && prev.bodyH === h
+          ? prev
+          : { railTop, maxRailH: nextMax, bodyH: h },
+      );
     };
-    const raf = requestAnimationFrame(measure);
-    window.addEventListener("resize", measure);
+    let raf = 0;
+    const scheduleMeasure = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measure();
+      });
+    };
+    scheduleMeasure();
+    window.addEventListener("resize", scheduleMeasure, { passive: true });
     return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("resize", measure);
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("resize", scheduleMeasure);
     };
   }, [headings.length, measureKey, bodyRef, scrollRef, hostRef]);
 
@@ -123,10 +136,9 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
     if (activeDash && rail.scrollHeight > rail.clientHeight) {
       rail.scrollTop = Math.max(0, activeDash.offsetTop - (rail.clientHeight - activeDash.offsetHeight) / 2);
     }
-    setRailFade({
-      top: rail.scrollTop > 1,
-      bottom: rail.scrollTop + rail.clientHeight < rail.scrollHeight - 1,
-    });
+    const top = rail.scrollTop > 1;
+    const bottom = rail.scrollTop + rail.clientHeight < rail.scrollHeight - 1;
+    setRailFade((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
   }, [activeHeading, headings.length, geometry.maxRailH]);
 
   useEffect(() => {
@@ -139,7 +151,15 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
     }
   }, [open, activeHeading]);
 
-  const minLevel = Math.min(...headings.map((h) => h.level));
+  const keys = useMemo(() => outlineHeadingKeys(headings), [headings]);
+  const minLevel = useMemo(() => {
+    let min = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < headings.length; i++) {
+      const level = headings[i]!.level;
+      if (level < min) min = level;
+    }
+    return Number.isFinite(min) ? min : 1;
+  }, [headings]);
   const firstDashY = geometry.railTop + RAIL_PAD_Y;
   const panelTop = Math.max(8, firstDashY - 19);
   const panelMaxH = Math.max(120, Math.min(geometry.maxRailH, geometry.bodyH - panelTop - 16));
@@ -164,13 +184,13 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
           onPointerEnter={() => setOpen((cur) => cur ?? "hover")}
           onClick={() => setOpen((cur) => (cur === "pinned" ? null : "pinned"))}
         >
-          {headings.map((heading) => {
+          {headings.map((heading, idx) => {
             const depth = Math.min(2, Math.max(0, heading.level - minLevel));
             const width = DASH_WIDTHS[depth] ?? 5;
             const isActive = headings[activeHeading] === heading;
             return (
               <span
-                key={`${heading.pos}:${heading.slug}`}
+                key={keys[idx]}
                 className="fv-outline-dash"
                 data-active={isActive ? "true" : undefined}
                 style={{ width: `${width}px` }}
@@ -188,7 +208,7 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
             {headings.map((heading, idx) => {
               const depth = Math.min(2, Math.max(0, heading.level - minLevel));
               return (
-                <li key={`${heading.pos}:${heading.slug}`}>
+                <li key={keys[idx]}>
                   <Button
                     bare
                     className="fv-outline-item"
@@ -325,10 +345,20 @@ export function MarkdownFilePane({
         const bodyTop = bodyRef.current?.getBoundingClientRect().top ?? 0;
         const nodes = hostRef.current?.querySelectorAll("h1, h2, h3, h4, h5, h6");
         if (!nodes?.length) return;
+        // Binary-search document-ordered headings in O(log N) layout reads instead of scanning all N.
+        const threshold = bodyTop + 110;
+        let lo = 0;
+        let hi = nodes.length - 1;
         let current = 0;
-        nodes.forEach((node, idx) => {
-          if (node.getBoundingClientRect().top - bodyTop <= 110) current = idx;
-        });
+        while (lo <= hi) {
+          const mid = (lo + hi) >>> 1;
+          if (nodes[mid]!.getBoundingClientRect().top <= threshold) {
+            current = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
         setActiveHeading(current);
       });
     };

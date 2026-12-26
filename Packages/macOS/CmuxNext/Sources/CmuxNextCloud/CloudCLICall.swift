@@ -19,7 +19,7 @@ public struct CloudCLICall: Sendable {
     }
 
     /// Runs `cmux <arguments>` with `stdin`; the last non-empty stdout line.
-    public func run(_ arguments: [String], stdin: Data, timeout: Duration) async throws -> Data {
+    @concurrent public func run(_ arguments: [String], stdin: Data, timeout: Duration) async throws -> Data {
         guard let binary = await cli.resolve() else { throw NoAnswer(description: "this build has no cmux") }
         let result = try await ProcessRunner.run(executable: binary, arguments: arguments, environment: nil, stdin: stdin,
                                                  timeout: timeout, clock: ContinuousClock())
@@ -112,7 +112,7 @@ public struct CloudCLICall: Sendable {
 
     /// One `cmux cloud api` answer line (the child's whole last stdout line), decoded off the main actor.
     @concurrent private static func answer<Answer: Decodable & Sendable>(_ type: Answer.Type, from line: Data) async -> Answer? {
-        try? JSONDecoder().decode(type, from: line)
+        try? JSONCoders.decode(type, from: line)
     }
 
     /// `cmux cloud api` (cmux-tui `cli/cloud_api.rs`, the cmux-cloud-api crate behind the daemon's
@@ -355,19 +355,19 @@ public struct CloudDaemon: Sendable {
     var machineIO: CloudMachineIO?
     /// The `cmux cloud api` child's run (request on stdin, stdout back); nil: ``machineIO``'s. A test passes its own.
     var daemonCall: (@Sendable (_ input: Data, _ timeout: Duration) async throws -> Data)?
+    /// Debug-only Cloud VM backend selection (`X-Cmux-Cloud-Backend`); always nil in Release builds.
+    public var cloudBackend: CloudBackendSelection?
+    /// Actor-isolated diagnostic state for the latest server-reported `X-Cmux-Resolved-Cloud-Backend`.
+    public var cloudBackendDiagnostics = CloudBackendDiagnosticState()
 
     init(baseURL: URL, tokens: @escaping Tokens, teamID: @escaping TeamID, appVersion: String, sendsStackSession: Bool,
-         buildSpace: CMUXBuildSpaceState = .nightly) {
-        self.baseURL = baseURL
-        self.tokens = tokens
-        self.teamID = teamID
-        self.appVersion = appVersion
-        self.sendsStackSession = sendsStackSession
-        self.buildSpace = buildSpace
+         buildSpace: CMUXBuildSpaceState = .nightly, cloudBackend: CloudBackendSelection? = nil) {
+        self.baseURL = baseURL; self.tokens = tokens; self.teamID = teamID; self.appVersion = appVersion
+        self.sendsStackSession = sendsStackSession; self.buildSpace = buildSpace
+        self.cloudBackend = Self.debugCloudBackend(cloudBackend)
     }
 
-    /// The sign-in daemon: classic Cloud's origin (``CloudConfiguration/apiBaseURL``) with the Stack session and
-    /// team, for sandboxed Runs only; a machine call on it answers 501 at once and runs nothing.
+    /// The sign-in daemon: classic Cloud's origin (``CloudConfiguration/apiBaseURL``) with the Stack session and team.
     public init(configuration: CloudConfiguration, tokens: @escaping Tokens, teamID: @escaping TeamID, appVersion: String = "cmux-next") {
         self.init(baseURL: configuration.apiBaseURL, tokens: tokens, teamID: teamID, appVersion: appVersion, sendsStackSession: true,
                   buildSpace: configuration.buildSpace)
@@ -376,64 +376,61 @@ public struct CloudDaemon: Sendable {
     /// The team calls go to now.
     public func currentTeam() async -> String? { await teamID() }
 
-    /// The daemon as one owner credential with no Stack session (the feed's `cloud.owner.op`: the person's session
-    /// or this Mac's install token). `run` stands in for the `cmux cloud api` child (a test's); nil: `machineIO`'s.
+    /// The daemon as one owner credential with no Stack session (`cloud.owner.op`).
     public static func owner(baseURL: URL, credential: @escaping @Sendable () async throws -> String,
                              teamID: @escaping TeamID, machineIO: CloudMachineIO?,
                              run: (@Sendable (_ input: Data, _ timeout: Duration) async throws -> Data)? = nil) -> CloudDaemon {
         var daemon = CloudDaemon(baseURL: baseURL, tokens: { (try await credential(), "") }, teamID: teamID,
                                  appVersion: "cmux-next", sendsStackSession: false)
-        daemon.machineIO = machineIO
-        daemon.daemonCall = run
+        daemon.machineIO = machineIO; daemon.daemonCall = run
         return daemon
     }
 
-    /// This daemon with its team fixed to `team`: every request of a create and its retries goes to the same team
-    /// whatever the app switches to meanwhile. A Worker client keeps its cmux team: `team` is the app's (Stack) team id.
+    /// This daemon with its team fixed to `team` (Stack session clients only).
     public func pinningTeam(_ team: String?) -> CloudDaemon {
         guard sendsStackSession else { return self }
-        var copy = self
-        copy.teamID = { team }
-        return copy
+        var copy = self; copy.teamID = { team }; return copy
     }
 
     // MARK: Transport
 
     /// `cloud.<call>` with `args`: answers its body as JSON, or throws its failure as a ``CloudAPIError``.
-    /// No bundled cmux is `transport` ("cmux is not available"); there is no HTTP fallback. `timeout` bounds the
-    /// child (a child past it is killed: `timedOut`, since the call may have run).
-    /// `auth` is the credential's kind as cmux-cloud-api reads it: `owner` (the Stack session) or `worker`
-    /// (this Mac's install token). A misconfigured dev build refuses before anything runs.
-    public func daemon(_ call: String, _ args: [String: any Sendable], timeout: Duration, auth: String = "owner", tail: Data? = nil) async throws -> Data {
+    @concurrent public func daemon(_ call: String, _ args: [String: any Sendable], timeout: Duration, auth: String = "owner", tail: Data? = nil) async throws -> Data {
         try buildSpace.check()
         let run: @Sendable (Data, Duration) async throws -> Data
-        if let daemonCall {
-            run = daemonCall
-        } else if let machineIO {
-            run = { input, timeout in try await machineIO.cloudAPI(input, timeout: timeout) }
-        } else {
-            throw CloudAPIError.transport("cmux is not available")
-        }
+        if let daemonCall { run = daemonCall }
+        else if let machineIO { run = { input, timeout in try await machineIO.cloudAPI(input, timeout: timeout) } }
+        else { throw CloudAPIError.transport("cmux is not available") }
         let access: String
         do { access = try await tokens().access } catch { throw CloudAPIError.notSignedIn }
         var request: [String: any Sendable] = ["call": call, "api": baseURL.absoluteString, "auth": auth, "credential": access,
                                                "app_version": appVersion, "args": args]
         if let team = await teamID() { request["team"] = team }
+        if let backend = Self.debugCloudBackend(cloudBackend) { request["cloud_backend"] = backend.rawValue }
         let output: Data
         do {
             var input = try JSONSerialization.data(withJSONObject: request)
             if let tail { input.append(0x0A); input.append(tail) }
             output = try await run(input, timeout)
         } catch let noAnswer as CloudMachineIO.NoAnswer {
-            // Never started: nothing ran. Started and then killed or crashed: the call may have run.
             if noAnswer.dispatched { throw CloudAPIError.timedOut("cloud.\(call)") }
             throw CloudAPIError.transport("cmux is not available")
         }
-        guard let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }),
-              let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else {
-            throw CloudAPIError.transport("cmux did not answer cloud.\(call)")
+        let parsedDiagnostics: (resolved: String, reason: String?, statusCode: Int)?
+        let outcome: Result<Data, CloudAPIError>
+        do {
+            guard let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }),
+                  let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else {
+                throw CloudAPIError.transport("cmux did not answer cloud.\(call)")
+            }
+            parsedDiagnostics = Self.parseCloudBackendDiagnostics(from: object)
+            if object["ok"] as? Bool == true {
+                outcome = .success(try JSONSerialization.data(withJSONObject: object["body"] ?? NSNull(), options: .fragmentsAllowed))
+            } else {
+                outcome = .failure(machineIO.noting(Self.daemonFailure(object["error"] as? [String: Any] ?? [:], call: call, baseURL: baseURL), of: call, object["error"]))
+            }
         }
-        guard object["ok"] as? Bool == true else { throw machineIO.noting(Self.daemonFailure(object["error"] as? [String: Any] ?? [:], call: call, baseURL: baseURL), of: call, object["error"]) }
-        return try JSONSerialization.data(withJSONObject: object["body"] ?? NSNull(), options: .fragmentsAllowed)
+        await recordCloudBackendDiagnostics(parsedDiagnostics, call: call)
+        return try outcome.get()
     }
 }

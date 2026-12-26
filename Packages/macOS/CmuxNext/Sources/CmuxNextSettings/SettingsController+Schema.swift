@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A value the Settings window or a palette action tried to write that the
 /// schema refuses (the app would load it with a diagnostic).

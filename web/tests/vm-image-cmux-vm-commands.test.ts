@@ -767,75 +767,92 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
   });
 
   test("waits for acpmux's model probes (cwd in the unattended folder) to exit before clean", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "acpmux-unattended-"));
     const { spawn } = await import("node:child_process");
-    const run = (limit: number) => runChild("bash", ["-c", bake.acpmuxProbesQuietCommand(limit, dir)], { timeout: 30_000 });
-    try {
-      const idle = await run(3);
-      expect(idle.stdout).toContain("acpmux-probes-quiet after 0s");
-      expect(idle.status).toBe(0);
-      // A probe that exits within the bound: the wait returns once it is gone. The probe runs until the test lets it
-      // go, 3 s after the wait started, not on its own clock: a `sleep 2` begun before the wait could exit before a
-      // loaded runner's first /proc scan reached it (PR run 49076596643 read "after 0s").
-      const release = path.join(os.tmpdir(), `acpmux-probe-release-${process.pid}-${Date.now()}`);
-      const short = spawn("bash", ["-c", 'while [ ! -e "$1" ]; do sleep 0.1; done', "probe", release], { cwd: dir, stdio: "ignore" });
-      const shortGone = new Promise((r) => short.once("exit", r));
+    const withUnattendedDir = async (prefix: string, fn: (dir: string, run: (limit: number) => ReturnType<typeof runChild>) => Promise<void>) => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+      const run = (limit: number) => runChild("bash", ["-c", bake.acpmuxProbesQuietCommand(limit, dir)], { timeout: 30_000 });
       try {
-        while (!existsSync(`/proc/${short.pid}/cwd`)) await new Promise((r) => setTimeout(r, 20));
-        const waitedRun = run(10);
-        await new Promise((r) => setTimeout(r, 3000));
-        writeFileSync(release, "");
-        await shortGone;
-        const waited = await waitedRun;
-        expect(waited.status).toBe(0);
-        expect(waited.stdout).toMatch(/acpmux-probes-quiet after [1-9]\d*s/);
+        await fn(dir, run);
       } finally {
-        short.kill("SIGKILL");
-        rmSync(release, { force: true });
+        rmSync(dir, { recursive: true, force: true });
       }
-      // A probe still running at the bound: named, then stopped, and the step passes.
-      const stuck = spawn("sleep", ["300"], { cwd: dir, stdio: "ignore" });
-      const gone = new Promise((r) => stuck.once("exit", (_code, signal) => r(signal)));
-      try {
-        await new Promise((r) => setTimeout(r, 200));
-        const late = await run(2);
-        expect(late.status).toBe(0);
-        expect(late.stdout).toContain("model probes still run after 2s; stopping them");
-        expect(late.stdout).toContain(`probe pid ${stuck.pid}: sleep 300`);
-        expect(late.stdout).toContain("acpmux-probes-quiet after 2s (stopped the rest)");
-        expect(await gone).toBe("SIGTERM");
-      } finally {
-        stuck.kill("SIGKILL");
-      }
-      // Probes that start one after another (the daemon's sequence): each one started after a signal is stopped too
-      // (roll 46309095889: the next codex probe started after TERM and outlived the single KILL).
-      const chain = spawn(
-        "bash",
-        ["-c", `for k in 1 2 3; do (cd ${JSON.stringify(dir)} && exec sleep 300); done`],
-        { cwd: os.tmpdir(), stdio: "ignore", detached: true },
-      );
-      try {
-        await new Promise((r) => setTimeout(r, 300));
-        const seq = await run(1);
-        expect(seq.stderr).toBe("");
-        expect(seq.status).toBe(0);
-        expect(seq.stdout).toContain("(stopped the rest)");
-      } finally {
-        try { process.kill(-chain.pid!, "SIGKILL"); } catch {}
-      }
-      // A probe that ignores TERM is killed too.
-      const deaf = spawn("bash", ["-c", "trap '' TERM; sleep 300 & wait"], { cwd: dir, stdio: "ignore" });
-      try {
-        await new Promise((r) => setTimeout(r, 300));
-        const hard = await run(1);
-        expect(hard.status).toBe(0);
-        expect(hard.stdout).toContain("(stopped the rest)");
-      } finally {
-        deaf.kill("SIGKILL");
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    };
+
+    // Each case watches its own unattended directory under /proc/*/cwd, so all five run concurrently without interfering.
+    await Promise.all([
+      withUnattendedDir("acpmux-unattended-idle-", async (_dir, run) => {
+        const idle = await run(3);
+        expect(idle.stdout).toContain("acpmux-probes-quiet after 0s");
+        expect(idle.status).toBe(0);
+      }),
+      withUnattendedDir("acpmux-unattended-short-", async (dir, run) => {
+        // A probe that exits within the bound: the wait returns once it is gone. The probe runs until the test lets it
+        // go, 3 s after the wait started, not on its own clock: a `sleep 2` begun before the wait could exit before a
+        // loaded runner's first /proc scan reached it (PR run 49076596643 read "after 0s").
+        const release = path.join(os.tmpdir(), `acpmux-probe-release-${process.pid}-${Date.now()}`);
+        const short = spawn("bash", ["-c", 'while [ ! -e "$1" ]; do sleep 0.1; done', "probe", release], { cwd: dir, stdio: "ignore" });
+        const shortGone = new Promise((r) => short.once("exit", r));
+        try {
+          while (!existsSync(`/proc/${short.pid}/cwd`)) await new Promise((r) => setTimeout(r, 20));
+          const waitedRun = run(10);
+          await new Promise((r) => setTimeout(r, 3000));
+          writeFileSync(release, "");
+          await shortGone;
+          const waited = await waitedRun;
+          expect(waited.status).toBe(0);
+          expect(waited.stdout).toMatch(/acpmux-probes-quiet after [1-9]\d*s/);
+        } finally {
+          short.kill("SIGKILL");
+          rmSync(release, { force: true });
+        }
+      }),
+      withUnattendedDir("acpmux-unattended-stuck-", async (dir, run) => {
+        // A probe still running at the bound: named, then stopped, and the step passes.
+        const stuck = spawn("sleep", ["300"], { cwd: dir, stdio: "ignore" });
+        const gone = new Promise((r) => stuck.once("exit", (_code, signal) => r(signal)));
+        try {
+          await new Promise((r) => setTimeout(r, 200));
+          const late = await run(2);
+          expect(late.status).toBe(0);
+          expect(late.stdout).toContain("model probes still run after 2s; stopping them");
+          expect(late.stdout).toContain(`probe pid ${stuck.pid}: sleep 300`);
+          expect(late.stdout).toContain("acpmux-probes-quiet after 2s (stopped the rest)");
+          expect(await gone).toBe("SIGTERM");
+        } finally {
+          stuck.kill("SIGKILL");
+        }
+      }),
+      withUnattendedDir("acpmux-unattended-chain-", async (dir, run) => {
+        // Probes that start one after another (the daemon's sequence): each one started after a signal is stopped too
+        // (roll 46309095889: the next codex probe started after TERM and outlived the single KILL).
+        const chain = spawn(
+          "bash",
+          ["-c", `for k in 1 2 3; do (cd ${JSON.stringify(dir)} && exec sleep 300); done`],
+          { cwd: os.tmpdir(), stdio: "ignore", detached: true },
+        );
+        try {
+          await new Promise((r) => setTimeout(r, 300));
+          const seq = await run(1);
+          expect(seq.stderr).toBe("");
+          expect(seq.status).toBe(0);
+          expect(seq.stdout).toContain("(stopped the rest)");
+        } finally {
+          try { process.kill(-chain.pid!, "SIGKILL"); } catch {}
+        }
+      }),
+      withUnattendedDir("acpmux-unattended-deaf-", async (dir, run) => {
+        // A probe that ignores TERM is killed too.
+        const deaf = spawn("bash", ["-c", "trap '' TERM; sleep 300 & wait"], { cwd: dir, stdio: "ignore" });
+        try {
+          await new Promise((r) => setTimeout(r, 300));
+          const hard = await run(1);
+          expect(hard.status).toBe(0);
+          expect(hard.stdout).toContain("(stopped the rest)");
+        } finally {
+          deaf.kill("SIGKILL");
+        }
+      }),
+    ]);
   }, 60_000);
 
   async function writers(dir: string) {

@@ -21,6 +21,10 @@
 use super::*;
 use std::sync::RwLock;
 
+#[path = "fork_view_fence.rs"]
+mod fence;
+pub use fence::{HistoryFence, fence_history, folder_to_replace};
+
 /// The records a fork shows of its chat: what attach replays as the chat's transcript.
 pub const HISTORY_KINDS: &[&str] = &[
     "user_message",
@@ -45,40 +49,6 @@ pub struct HistoryRef {
 pub trait HistoryWriter {
     fn write(&mut self, record: &EventRecord) -> Result<()>;
     fn commit(self: Box<Self>) -> Result<()>;
-}
-
-/// `id`'s forks hold its history themselves, and no fork references it until this is dropped:
-/// held over a move that replaces the chat's folder, and over its delete ([`Store::release_history`]).
-pub struct HistoryFence<'a> {
-    store: &'a dyn Store,
-    id: String,
-}
-
-impl Drop for HistoryFence<'_> {
-    fn drop(&mut self) {
-        self.store.end_release(&self.id);
-    }
-}
-
-/// Takes a [`HistoryFence`] on `id`: an error, and no fence, when a fork could not take its history.
-pub fn fence_history<'a>(store: &'a dyn Store, id: &str) -> Result<HistoryFence<'a>> {
-    store.release_history(id)?;
-    Ok(HistoryFence { store, id: id.to_owned() })
-}
-
-/// The chat's folder, for a move that replaces it whole, under a [`HistoryFence`]: none when the
-/// chat has none on disk, and
-/// an error when it has one the store would not give (a fork whose history could not be written
-/// into it, `ForkView::session_dir`), since a move into it would add the incoming log to the old
-/// one (review of #37020).
-pub fn folder_to_replace(store: &dyn Store, id: &str) -> Result<Option<PathBuf>> {
-    if let Some(dir) = store.session_dir(id) {
-        return Ok(Some(dir));
-    }
-    if store.session_path(id).is_some_and(|path| crate::home_fs::symlink_metadata(path).is_ok()) {
-        anyhow::bail!("its history could not be written into its folder; try the move again");
-    }
-    Ok(None)
 }
 
 /// Which of the inner store's backward reads a [`ForkView`] read takes.
@@ -667,6 +637,32 @@ impl Store for ForkView {
         let (own, own_last) = self.inner.tail_after(id, after.max(r.through_seq))?;
         Ok((count + own, if own > 0 { own_last } else { last }))
     }
+    fn tail_after_cancelled(
+        &self,
+        id: &str,
+        after: u64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<(u64, u64)>> {
+        let _held = self.shared();
+        let Some(r) = self.reference(id)? else {
+            return self.inner.tail_after_cancelled(id, after, cancelled);
+        };
+        let (mut count, mut last, mut stopped) = (0, after, false);
+        self.prefix(&r, after, &mut |rec| {
+            if cancelled() {
+                stopped = true;
+                return false;
+            }
+            count += 1;
+            last = last.max(rec.seq);
+            true
+        })?;
+        if stopped {
+            return Ok(None);
+        }
+        let own = self.inner.tail_after_cancelled(id, after.max(r.through_seq), cancelled)?;
+        Ok(own.map(|(own, own_last)| (count + own, if own > 0 { own_last } else { last })))
+    }
     /// A fork's own log alone takes its store's read; one that shows its chat's history reads
     /// the joined view back (`scan_back`).
     fn newest_window(&self, id: &str, before: u64, n: u64) -> Result<NewestWindow> {
@@ -988,6 +984,9 @@ impl Store for ForkView {
     }
     /// A chat that forks reference goes only once each holds its history itself. Under
     /// `dropping`, as a reservation is: a fork being made is either known here or refused.
+    fn forget_evicted(&self, id: &str) {
+        self.inner.forget_evicted(id);
+    }
     fn delete(&self, id: &str) -> Result<()> {
         self.exclusive_awaiting_forks(|| {
             for fork in self.forks_of(id)? {
@@ -1020,6 +1019,9 @@ impl Store for ForkView {
     fn briefs_path(&self) -> Option<PathBuf> {
         self.inner.briefs_path()
     }
+    fn audit_dir(&self) -> Option<PathBuf> {
+        self.inner.audit_dir()
+    }
     fn usage_tracker_dir(&self) -> Option<PathBuf> {
         self.inner.usage_tracker_dir()
     }
@@ -1049,84 +1051,6 @@ impl Store for ForkView {
     }
     fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
         self.inner.history_writer(id)
-    }
-}
-
-impl ForkView {
-    /// The inner store's `scan_back` (`indexed`: its `scan_back_indexed`).
-    fn inner_back(
-        &self,
-        read: Back,
-        id: &str,
-        after: u64,
-        before: u64,
-        skip: &dyn Fn(&[u8], &[u8]) -> bool,
-        may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-    ) -> Result<()> {
-        match may_match {
-            _ if read == Back::Checked => {
-                self.inner.scan_back_checked(id, after, before, skip, visit)
-            }
-            _ if read == Back::Indexed => {
-                self.inner.scan_back_indexed(id, after, before, skip, visit)
-            }
-            Some(may_match) => {
-                self.inner.scan_back_matching(id, after, before, skip, may_match, visit)
-            }
-            None => self.inner.scan_back(id, after, before, skip, visit),
-        }
-    }
-
-    /// `scan_back` (`read`: `scan_back_indexed` or `scan_back_checked`; `may_match`:
-    /// `scan_back_matching`): the fork's
-    /// own records, then its chat's history before the fork point.
-    #[allow(clippy::too_many_arguments)]
-    fn back(
-        &self,
-        id: &str,
-        after: u64,
-        before: u64,
-        skip: &dyn Fn(&[u8], &[u8]) -> bool,
-        may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-        read: Back,
-    ) -> Result<()> {
-        let _held = self.shared();
-
-        let Some(r) = self.reference(id)? else {
-            return self.inner_back(read, id, after, before, skip, may_match, visit);
-        };
-        let mut going = true;
-        if before > r.through_seq + 1 {
-            self.inner_back(
-                read,
-                id,
-                after.max(r.through_seq),
-                before,
-                skip,
-                may_match,
-                &mut |rec| {
-                    going = visit(rec);
-                    going
-                },
-            )?;
-        }
-        if !going || after >= r.through_seq {
-            return Ok(());
-        }
-        let skip_other = |dir: &[u8], kind: &[u8]| {
-            skip(dir, kind) || !HISTORY_KINDS.iter().any(|k| k.as_bytes() == kind)
-        };
-        self.back(
-            &r.session,
-            after,
-            before.min(r.through_seq + 1),
-            &skip_other,
-            may_match,
-            &mut |rec| !is_history(&rec.kind) || visit(rec),
-            read,
-        )
     }
 }
 

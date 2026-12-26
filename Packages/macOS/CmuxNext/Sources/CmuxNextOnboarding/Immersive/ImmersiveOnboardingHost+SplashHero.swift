@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextBrowser
 import CmuxNextPages
 import Foundation
 
@@ -174,21 +175,16 @@ extension ImmersiveOnboardingHostImpl {
                 }
             }
 
-            let splashBrowserURL = ImmersiveDemoContent.splashWebappBrowserURL ?? ImmersiveDemoContent.computerUseSearchURL
+            let browserEnabled = adapter.settings?.snapshot.linkRouting.browserEnabled ?? true
             var createdBrowserSurface: String?
-            if let browserURL = splashBrowserURL {
-                adapter.openBrowserTab(
-                    inPaneID: chatPaneID,
-                    url: browserURL,
-                    splitRight: true,
-                    useWebKit: true
-                ) { surface in
-                    createdBrowserSurface = surface
+            if browserEnabled, let tabURL = SplashHomepage.tabURL {
+                adapter.openBrowserTab(inPaneID: chatPaneID, url: tabURL, splitRight: true, useWebKit: true) {
+                    createdBrowserSurface = $0
                 }
             }
 
             var rightPaneID: String?
-            for _ in 0..<50 {
+            for _ in 0..<50 where browserEnabled {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 if rightPaneID == nil {
                     rightPaneID = adapter.firstOtherPaneID(excluding: chatPaneID)
@@ -217,7 +213,8 @@ extension ImmersiveOnboardingHostImpl {
                     inWorkspace: showcaseID,
                     argv: ["/bin/sh", ImmersiveDemoContent.splashWebappTermScriptPath],
                     name: "~/webapp",
-                    targetPaneID: rightPaneID
+                    targetPaneID: rightPaneID,
+                    terminalShare: SplashHomepage.terminalShare
                 ) {
                     sentPtySurface = surface
                     spawnedDirectTermScript = true
@@ -243,23 +240,16 @@ extension ImmersiveOnboardingHostImpl {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 adapter.focusPane(chatPaneID, refreshAttention: false)
 
-                if let browserURL = splashBrowserURL {
-                    let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
-                        ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
-                    if let tabID {
-                        adapter.loadBrowserURL(browserURL, inTabID: tabID, onlyIfNil: true)
-                    }
-                }
                 logPrep("termSent")
             }
 
+            let homepageImage = browserEnabled ? await SplashHomepage.loadFallback() : nil
             await chatReplayTask.value
             guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
             var chatPainted = false
-            var termDone = false
-            var browserDone = false
+            var termDone = rightPaneID == nil
+            var browserDone = !browserEnabled
             var retriedPtySend = spawnedDirectTermScript
-            var retriedBrowserLoad = false
             for iter in 0..<80 {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 if !chatPainted {
@@ -290,14 +280,9 @@ extension ImmersiveOnboardingHostImpl {
                 if !browserDone {
                     let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
                         ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
-                    if let tabID, let loadState = adapter.browserLoadState(forTabID: tabID) {
-                        if loadState.hasEndedLoad && !loadState.isLoading {
-                            browserDone = true
-                            logPrep("browserDone")
-                        } else if !retriedBrowserLoad && iter == 16, let browserURL = splashBrowserURL {
-                            retriedBrowserLoad = true
-                            adapter.loadBrowserURL(browserURL, inTabID: tabID, onlyIfNil: false)
-                        }
+                    if let tabID, let tab = adapter.existingBrowserEntry(tabID)?.tab {
+                        browserDone = SplashHomepage.install(in: tab, image: homepageImage)
+                        if browserDone { logPrep("browserDone") }
                     }
                 }
                 if chatPainted && termDone && browserDone {
@@ -464,150 +449,21 @@ extension ImmersiveOnboardingHostImpl {
             }
         }
 
+        let prompt = "window.cmuxAcpmuxDebug?.onboardingPrompt"
+        for _ in 0..<200 {
+            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
+            if await adapter.callAgentChatScript(
+                "return \(prompt)?.prepare();", arguments: [:], inPaneID: nil, timeoutMs: 350
+            ) as? Bool == true { break }
+            await OnboardingClock.pause(milliseconds: 16)
+        }
         await OnboardingClock.pause(milliseconds: 700)
         guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
         logBeat1("composerPauseDone")
 
-        let prompt = "Add dark mode support across the dashboard and verify contrast in the live browser."
-        let findFieldJS = """
-        const findVisibleField = () => {
-          for (const sel of ['.nt-field.acpmux-md-field', '.nt-field', '.acpmux-newtab-field.acpmux-md-field', '.acpmux-composer-box .acpmux-md-field', '.acpmux-md-field']) {
-            for (const el of document.querySelectorAll(sel)) {
-              if (el.offsetWidth > 20 && el.offsetHeight > 10) return el;
-            }
-          }
-          return null;
-        };
-        """
-        let startTypeScript = """
-        delete document.documentElement.dataset.onboardingLosingComposer;
-        delete document.documentElement.dataset.onboardingPrestage;
-        delete document.documentElement.dataset.onboardingSplashScale;
-        document.documentElement.dataset.onboardingCuTyping = 'true';
-        \(findFieldJS)
-        const field = findVisibleField();
-        if (!field) return '';
-        if (window.__cmuxOnbTypeRaf) {
-          cancelAnimationFrame(window.__cmuxOnbTypeRaf);
-          window.__cmuxOnbTypeRaf = 0;
-        }
-        const old = document.getElementById('cmux-onb-nt-typer');
-        if (old) old.remove();
-        if (document.activeElement && typeof document.activeElement.blur === 'function') {
-          document.activeElement.blur();
-        }
-
-        const ph = field.querySelector('.acpmux-md-placeholder');
-        const refStyle = getComputedStyle(ph || field);
-        const fieldStyle = getComputedStyle(field);
-        if (fieldStyle.position === 'static') field.style.position = 'relative';
-
-        for (const child of Array.from(field.children)) {
-          if (child.id !== 'cmux-onb-nt-typer') {
-            child.dataset.cmuxOnbPrevVis = child.style.visibility || '';
-            child.style.visibility = 'hidden';
-          }
-        }
-
-        let styleEl = document.getElementById('cmux-onb-nt-style');
-        if (!styleEl) {
-          styleEl = document.createElement('style');
-          styleEl.id = 'cmux-onb-nt-style';
-          styleEl.textContent = `
-            @keyframes cmuxOnbCaretBlink { 0%,49%{opacity:1} 50%,100%{opacity:0.15} }
-            #cmux-onb-nt-typer {
-              position: absolute;
-              top: 0; left: 0; right: 0;
-              margin: 0;
-              white-space: pre-wrap;
-              word-break: break-word;
-              pointer-events: none;
-              z-index: 5;
-            }
-            .cmux-onb-nt-caret {
-              display: inline-block;
-              width: 1.5px;
-              height: 1.15em;
-              margin-left: 1px;
-              vertical-align: -0.18em;
-              background: rgba(240, 244, 255, 0.92);
-              animation: cmuxOnbCaretBlink 0.9s infinite;
-            }
-            html[data-onboarding-cu-typing="true"] .nt-popover {
-              display: none !important;
-            }
-          `;
-          document.head.appendChild(styleEl);
-        }
-
-        const typer = document.createElement('div');
-        typer.id = 'cmux-onb-nt-typer';
-        typer.style.fontFamily = refStyle.fontFamily;
-        typer.style.fontSize = refStyle.fontSize;
-        typer.style.fontWeight = refStyle.fontWeight;
-        typer.style.lineHeight = refStyle.lineHeight;
-        typer.style.letterSpacing = refStyle.letterSpacing;
-        typer.style.color = fieldStyle.color || 'rgba(240, 244, 255, 0.94)';
-        typer.style.paddingTop = ph ? getComputedStyle(ph).top : fieldStyle.paddingTop;
-        typer.style.paddingLeft = ph ? getComputedStyle(ph).left : fieldStyle.paddingLeft;
-        typer.style.paddingRight = fieldStyle.paddingRight;
-
-        const textNode = document.createTextNode('');
-        const caret = document.createElement('span');
-        caret.className = 'cmux-onb-nt-caret';
-        typer.appendChild(textNode);
-        typer.appendChild(caret);
-        field.appendChild(typer);
-
-        const offsets = [];
-        let accMs = 0;
-        const rhythm = [19, 24, 18, 26, 21, 19, 25, 22, 18, 24];
-        for (let i = 0; i < text.length; i++) {
-          offsets.push(accMs);
-          accMs += text[i] === ' ' ? 34 : rhythm[i % rhythm.length];
-        }
-
-        window.__cmuxOnbTypingDone = false;
-        window.__cmuxOnbTypedLen = 0;
-        const startMs = performance.now();
-        let lastCount = -1;
-        const frame = (now) => {
-          const elapsed = Math.max(0, now - startMs);
-          let count = 0;
-          while (count < offsets.length && elapsed >= offsets[count]) count++;
-          if (count !== lastCount) {
-            lastCount = count;
-            textNode.nodeValue = text.slice(0, count);
-            window.__cmuxOnbTypedLen = count;
-            const hNeeded = typer.scrollHeight;
-            if (hNeeded > field.clientHeight) {
-              field.style.minHeight = hNeeded + 'px';
-            }
-          }
-          if (count >= text.length) {
-            window.__cmuxOnbTypingDone = true;
-            window.__cmuxOnbTypeRaf = 0;
-            return;
-          }
-          window.__cmuxOnbTypeRaf = requestAnimationFrame(frame);
-        };
-        window.__cmuxOnbTypeRaf = requestAnimationFrame(frame);
-        return 'started:' + (field.className || '');
-        """
-        var startedClass = ""
-        for _ in 0..<200 {
-            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
-            if let res = await adapter.callAgentChatScript(startTypeScript, arguments: ["text": prompt], inPaneID: nil, timeoutMs: 350) as? String,
-               !res.isEmpty {
-                startedClass = res
-                break
-            }
-            await OnboardingClock.pause(milliseconds: 16)
-        }
-        guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
-        logBeat1(startedClass.isEmpty ? "composerTimeout" : "start(\(startedClass))")
-
-        if !startedClass.isEmpty {
+        if await adapter.callAgentChatScript(
+            "return \(prompt)?.start();", arguments: [:], inPaneID: nil, timeoutMs: 350
+        ) as? Bool == true {
             let sfxTask = Task {
                 for _ in 0..<80 {
                     guard !Task.isCancelled else { break }
@@ -616,7 +472,7 @@ extension ImmersiveOnboardingHostImpl {
                 }
             }
             defer { sfxTask.cancel() }
-            let pollScript = "return window.__cmuxOnbTypingDone === true ? (window.__cmuxOnbTypedLen || 0) : -1;"
+            let pollScript = "return \(prompt)?.typedLength() ?? -1;"
             var typedLen = -1
             for _ in 0..<90 {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else {
@@ -637,29 +493,6 @@ extension ImmersiveOnboardingHostImpl {
             guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
 
             onReturn()
-            let clearScript = """
-            delete document.documentElement.dataset.onboardingCuTyping;
-            if (window.__cmuxOnbTypeRaf) { cancelAnimationFrame(window.__cmuxOnbTypeRaf); window.__cmuxOnbTypeRaf = 0; }
-            const typer = document.getElementById('cmux-onb-nt-typer');
-            if (typer) {
-              const parent = typer.parentElement;
-              typer.remove();
-              if (parent) {
-                parent.style.minHeight = '';
-                for (const child of Array.from(parent.children)) {
-                  if ('cmuxOnbPrevVis' in child.dataset) {
-                    child.style.visibility = child.dataset.cmuxOnbPrevVis || '';
-                    delete child.dataset.cmuxOnbPrevVis;
-                  }
-                }
-              }
-            }
-            \(findFieldJS)
-            const field = findVisibleField();
-            field?.acpmuxMarkdownField?.reset('');
-            return true;
-            """
-            await runComposerScript(clearScript, args: [:])
         }
 
         await adapter.lockWorkspaceDisplayName(id: webappID, name: "dark-mode")

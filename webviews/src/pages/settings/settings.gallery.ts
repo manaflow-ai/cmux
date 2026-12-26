@@ -809,6 +809,11 @@ Object.assign(variants, {
     steps: [wait('[data-card="backdrop"]')],
     note: "Change Background… opens Appearance on its background picker: the art, Material and Opacity, for a workspace.",
   }),
+  "appearance-app-icon": variant("appearance", {
+    focus: "app.appIcon",
+    options: { values: { "appearance.mode": "light", "app.appIcon": "dark" } },
+    note: "Keep a dark Dock icon with a light interface.",
+  }),
   "appearance-density": variant("appearance", {
     focus: "card.density",
     options: { values: { "appearance.density": "cozy" } },

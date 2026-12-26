@@ -1,6 +1,6 @@
 //! Launch priming: Swift `CMUXAuthStateTests` and `AuthCoordinator.primeSessionState`.
 
-mod common;
+use crate::common;
 
 use cmux_auth_coordinator::{
     AuthState, AuthUser, AutoLoginCredentials, Effect, LaunchOptions, Persisted, PrimeInputs,

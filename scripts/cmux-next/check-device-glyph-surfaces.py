@@ -10,10 +10,18 @@ it asserts the table rather than drawing from it. Exit 1 names what is missing.
 
 Usage: check-device-glyph-surfaces.py [--repo DIR]
 """
+from __future__ import annotations
+
 import argparse
+import contextlib
 import json
+import multiprocessing
+import os
 import re
+import shutil
+import subprocess
 import sys
+import threading
 from pathlib import Path
 
 # (file, a regex the file must match: it reads the symbol the daemon named)
@@ -38,12 +46,131 @@ SURFACES = [
 # Swift consumers receive the table from a SwiftPM build plugin. The generated source lives in
 # the plugin work directory, so no checked-in Swift file can become a second mapping.
 
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+def _rg_swift_candidates(root: Path, sym_strings: tuple[str, ...]) -> list[tuple[str, str]] | None:
+    if not sym_strings or shutil.which("rg") is None:
+        return None
+    roots = [r for r in ("Packages/macOS", "Packages/Shared") if (root / r).is_dir()]
+    if not roots:
+        return []
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive", "-a", "-l", "-F", "-0",
+        "-g", "*.swift", "-g", "!Tests/**", "-g", "!**/Tests/**",
+    ]
+    for s in sym_strings:
+        cmd.extend(["-e", s])
+    cmd.extend(["--", *roots])
+    try:
+        res = subprocess.run(cmd, cwd=str(root), capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    root_str = str(root)
+    found: list[tuple[str, str]] = []
+    for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_rel:
+            continue
+        rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+        if "Tests" in rel.split("/"):
+            continue
+        found.append((rel, os.path.join(root_str, rel)))
+    found.sort(key=lambda item: item[0].split("/"))
+    return found
+
+
+def _iter_swift_files(root: Path) -> list[tuple[str, str]]:
+    """Sorted `(rel_path, abs_path)` of non-Tests `.swift` files under Packages/macOS and Packages/Shared."""
+    root_str = str(root)
+    found: list[tuple[str, str]] = []
+    for base_rel in ("Packages/macOS", "Packages/Shared"):
+        top = os.path.join(root_str, base_rel)
+        if not os.path.isdir(top):
+            continue
+        stack: list[tuple[str, str]] = [(top, base_rel)]
+        while stack:
+            cur, rel_cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        rel = f"{rel_cur}/{name}"
+                        if is_dir:
+                            if name != "Tests" and not entry.is_symlink():
+                                stack.append((entry.path, rel))
+                        elif name.endswith(".swift"):
+                            try:
+                                if not entry.is_file(follow_symlinks=True):
+                                    continue
+                            except OSError:
+                                continue
+                            found.append((rel, entry.path))
+            except OSError:
+                continue
+    found.sort(key=lambda item: item[0].split("/"))
+    return found
+
+
+_GLYPH_WORK: list[tuple[str, str]] = []
+_GLYPH_SYM_NEEDLES: tuple[bytes, ...] = ()
+_GLYPH_PAIR_SPECS: list[tuple[str, str, bytes, bytes, re.Pattern[str]]] = []
+
+
+def _scan_glyph_slice(bounds: tuple[int, int]) -> list[str]:
+    start, end = bounds
+    work = _GLYPH_WORK
+    sym_needles = _GLYPH_SYM_NEEDLES
+    pair_specs = _GLYPH_PAIR_SPECS
+    out: list[str] = []
+    for i in range(start, end):
+        rel, path = work[i]
+        try:
+            with open(path, "rb") as fh:
+                raw_b = fh.read()
+        except OSError:
+            continue
+        for sb in sym_needles:
+            if sb in raw_b:
+                break
+        else:
+            continue
+        text: str | None = None
+        for kind, symbol, kind_b, sym_b, pat in pair_specs:
+            if kind_b not in raw_b or sym_b not in raw_b:
+                continue
+            if text is None:
+                text = raw_b.decode("utf-8", errors="replace")
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
+            if pat.search(text):
+                out.append(f"{rel}: maps {kind} to {symbol} itself; read the daemon's symbol")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", default=str(Path(__file__).resolve().parents[2]))
     root = Path(parser.parse_args().repo)
     kinds = json.loads((root / "webviews/src/ui/deviceGlyphKinds.json").read_text())
-    problems = []
+    problems: list[str] = []
     for path, pattern in SURFACES:
         file = root / path
         if not file.exists():
@@ -51,15 +178,52 @@ def main() -> int:
         elif not re.search(pattern, file.read_text()):
             problems.append(f"{path}: does not draw the daemon's device symbol ({pattern})")
     # A second table: a Swift line that pairs a kind's wire name with its symbol.
-    pairs = [(kind, symbol) for kind, symbol in kinds.items() if kind != symbol]
-    for file in sorted([*(root / "Packages/macOS").rglob("*.swift"), *(root / "Packages/Shared").rglob("*.swift")]):
-        # Tests assert the table; they don't draw from it.
-        if "Tests" in file.relative_to(root).parts:
-            continue
-        text = file.read_text(errors="replace")
-        for kind, symbol in pairs:
-            if re.search(rf'"{re.escape(kind)}"[^\n]{{0,80}}"{re.escape(symbol)}"', text):
-                problems.append(f"{file.relative_to(root)}: maps {kind} to {symbol} itself; read the daemon's symbol")
+    pair_specs = [
+        (
+            kind,
+            symbol,
+            f'"{kind}"'.encode("utf-8"),
+            f'"{symbol}"'.encode("utf-8"),
+            re.compile(rf'"{re.escape(kind)}"[^\n]{{0,80}}"{re.escape(symbol)}"'),
+        )
+        for kind, symbol in kinds.items()
+        if kind != symbol
+    ]
+    if pair_specs:
+        sym_strings = tuple(dict.fromkeys(f'"{spec[1]}"' for spec in pair_specs))
+        work = _rg_swift_candidates(root, sym_strings)
+        if work is None:
+            work = _iter_swift_files(root)
+        sym_needles = tuple(dict.fromkeys(spec[3] for spec in pair_specs))
+        global _GLYPH_WORK, _GLYPH_SYM_NEEDLES, _GLYPH_PAIR_SPECS
+        _GLYPH_WORK = work
+        _GLYPH_SYM_NEEDLES = sym_needles
+        _GLYPH_PAIR_SPECS = pair_specs
+        try:
+            n_items = len(work)
+            workers = min(os.cpu_count() or 1, 8)
+            if (
+                n_items >= 256
+                and workers >= 2
+                and threading.active_count() == 1
+                and not multiprocessing.current_process().daemon
+                and getattr(sys.modules.get(__name__), "_scan_glyph_slice", None) is _scan_glyph_slice
+            ):
+                chunk_size = max(128, (n_items + workers * 2 - 1) // (workers * 2))
+                slices = [(i, min(i + chunk_size, n_items)) for i in range(0, n_items, chunk_size)]
+                try:
+                    with _managed_fork_pool(workers) as pool:
+                        for batch in pool.map(_scan_glyph_slice, slices):
+                            if batch:
+                                problems.extend(batch)
+                except (OSError, ValueError):
+                    problems.extend(_scan_glyph_slice((0, n_items)))
+            else:
+                problems.extend(_scan_glyph_slice((0, n_items)))
+        finally:
+            _GLYPH_WORK = []
+            _GLYPH_SYM_NEEDLES = ()
+            _GLYPH_PAIR_SPECS = []
     for problem in problems:
         print(problem)
     return 1 if problems else 0

@@ -333,6 +333,49 @@ public nonisolated struct PaneTargetGeometry: Hashable, Sendable {
         contentHostRect(in: paneBounds, chrome: chrome, chromeMetrics: chromeMetrics, scale: scale)
     }
 
+    /// Target content-host bounds when installing a view into a pane:
+    /// - When the pane has valid bounds and the view uses non-`fillsPane` chrome (terminals, or New Tab pages under
+    ///   `.separate` omnibar placement), returns exact chrome-inset bounds so switching from a tab-row-sharing chat or
+    ///   browser band avoids a vertical layout shift.
+    /// - When the pane is still unplaced (`0x0`, e.g. a brand-new Cmd-D split pane before commit), resolves `projected`
+    ///   (or preserves a pre-sized view's non-zero frame) instead of crushing the view to `0x0`.
+    public static func installHostBounds(
+        paneBounds: CGRect,
+        hostBounds: CGRect,
+        viewSize: CGSize,
+        usesTerminalChrome: Bool,
+        preservesPreSized: Bool,
+        projected: () -> CGSize?,
+        chrome: PaneChrome,
+        chromeMetrics: PaneChromeMetrics,
+        scale: CGFloat
+    ) -> CGRect {
+        if paneBounds.width >= 1, paneBounds.height >= 1 {
+            guard usesTerminalChrome else { return hostBounds }
+            return CGRect(origin: .zero, size: contentHostRect(in: paneBounds, chrome: chrome, chromeMetrics: chromeMetrics, scale: scale).size)
+        }
+        guard hostBounds.width < 1 || hostBounds.height < 1 else { return hostBounds }
+        if let size = projected(), size.width >= 1, size.height >= 1 { return CGRect(origin: .zero, size: size) }
+        if preservesPreSized, viewSize.width >= 1, viewSize.height >= 1 { return CGRect(origin: .zero, size: viewSize) }
+        return hostBounds
+    }
+
+    /// Content-host size for a newly split pane of `paneSize`, independent of the source pane's bounds or hidden strip.
+    public static func splitContentSize(
+        for paneSize: CGSize,
+        barOnBottom: Bool,
+        verticalTabWidth: CGFloat,
+        chromeMetrics: PaneChromeMetrics,
+        scale: CGFloat
+    ) -> CGSize {
+        contentHostRect(
+            in: CGRect(origin: .zero, size: paneSize),
+            chrome: .terminal(barOnBottom: barOnBottom, verticalTabWidth: verticalTabWidth),
+            chromeMetrics: chromeMetrics,
+            scale: scale
+        ).size
+    }
+
     private func makeRects(workspace: CGRect, layout: CGRect, cell: CGRect, chrome: PaneChrome) -> Rects {
         let padded = PaneChromeGeometry.contentRect(forCell: cell, style: style)
         let host = Self.contentHostRect(

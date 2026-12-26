@@ -425,7 +425,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .cmuxMobileBackground
         // Under TabsKit's bar (`.external`) on iOS 27, `topShelf` makes it `.automatic`.
-        scrollView.topEdgeEffect.style = .soft
+        if #available(iOS 26, *) { scrollView.topEdgeEffect.style = .soft }
         list.scrollDelegate = self
         // A finger took the scroll indicator cmux draws (`ChatIndicatorMode.app`): the reader's own
         // move, as a drag of the page is. Its fling and any chase of the newest row end, and the
@@ -454,7 +454,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it.
         // The system's bottom edge stays off, so it never stacks on the fade.
-        scrollView.bottomEdgeEffect.isHidden = true
+        if #available(iOS 26, *) { scrollView.bottomEdgeEffect.isHidden = true }
         bottomFade.isUserInteractionEnabled = false
         bottomFade.isAccessibilityElement = false
         bottomFade.alpha = 0

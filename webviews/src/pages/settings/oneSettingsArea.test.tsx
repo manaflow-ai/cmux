@@ -68,6 +68,18 @@ test("the sidebar draws the flat Phase 1 sections with no collapsed More drawer"
   expect(all).not.toContain("mcpServers");
 });
 
+// A category missing from phase1Layout.json's sidebarOrder is dropped from the sidebar in every build: Extensions
+// (Helper Apps) shipped that way in Nightly 7113806 with no link to it.
+test("a release build's sidebar links Extensions, the Helper Apps page", async () => {
+  const release = shownSidebarSections(false).flatMap(({ categories: sectionCategories }) =>
+    sectionCategories.map((category) => category.id),
+  );
+  expect(release).toContain("extensions");
+  page = await renderPage({ path: "/settings/general" });
+  const link = visibleLinks(page.container).find((el) => el.getAttribute("data-section-link") === "extensions");
+  expect(link).toBeDefined();
+});
+
 test("opening a sidebar page marks its link as current without any inert ancestor", async () => {
   page = await renderPage({ path: "/settings/developer" });
   const current = page.container.querySelector('.section-list [aria-current="page"]');

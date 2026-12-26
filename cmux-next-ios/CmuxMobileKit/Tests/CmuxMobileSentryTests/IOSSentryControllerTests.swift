@@ -32,6 +32,7 @@ import Testing
             runtime: runtime,
             audience: { audienceBox.withLock { $0 } },
             appStoreShares: { sharesBox.withLock { $0 } },
+            userChoice: { nil },
             connectivity: connectivity,
             notificationCenter: center
         )

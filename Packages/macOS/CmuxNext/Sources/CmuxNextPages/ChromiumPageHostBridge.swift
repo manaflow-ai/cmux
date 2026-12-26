@@ -1,6 +1,6 @@
 import CmuxNextCompat
-public import Foundation
-import CmuxNextSettings
+import Foundation
+public import CmuxNextSettings
 import CmuxNextWakeups
 import os
 
@@ -81,9 +81,9 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     private var runtimeSwitches = 0
     /// The sender each execution context answered (``sender(of:)``), until its document goes.
     private var senders: [Int: ChromiumPageHostWire.Sender] = [:]
-    /// The sender asks out now, one per context: the messages of a context that arrive while its
-    /// ask is out wait for that ask instead of each sending its own.
+    /// The sender asks out now, one per context; destroyed contexts skip retries until `forgetSenders()`.
     private var senderAsks: [Int: Task<ChromiumPageHostWire.Sender?, Never>] = [:]
+    private var missingContexts: Set<Int> = []
     /// Which documents the kept senders are of: a commit or a renderer's end starts a new one, and an
     /// ask that answers after that keeps nothing (a new renderer may number its contexts again).
     private var senderEpoch = 0
@@ -185,10 +185,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     /// The page's contexts went with their document or renderer: their senders are asked anew.
     private func forgetSenders() {
-        senderEpoch += 1
-        globalObject = nil
-        senders.removeAll()
-        senderAsks.removeAll()
+        senderEpoch += 1; globalObject = nil
+        senders.removeAll(); senderAsks.removeAll(); missingContexts.removeAll()
     }
 
     /// Sends `calls` after the switches before them, then runs `then`.
@@ -361,10 +359,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
         guard let page else { return }
         guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
-            // Answered as if from a subframe, the main frame's message was refused as untrusted and a
-            // fire-and-forget one (input readiness) was lost without a word, so typing stayed held for
-            // good. Dropped here instead; the page re-sends its readiness, and a call settles with null.
             unknownSenders += 1
+            guard !missingContexts.contains(context) else { return }
             logger.error("page host message \(message.name, privacy: .public) dropped: its sender context \(context) did not answer the sender check")
             guard message.name == PageHostTrust.handlerName, handler != nil, let seq = message.seq else { return }
             let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: nil)
@@ -397,18 +393,14 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         answered += 1
     }
 
-    /// The sender of the messages of execution context `context`: kept from its first answer, else
-    /// asked of the context (one ask at a time per context, ``askSender(of:)``). Before, every message
-    /// cost a DevTools round trip in the browser's call order, behind the page's queued scripts
-    /// (cmux#48605: a chat page's open makes dozens of calls, and under load the handshake and the
-    /// first-paint report waited behind them until the loading state gave up). Nil when no try answered.
+    /// The sender of execution context `context` (cmux#48605): cached per context until `forgetSenders()`.
     func sender(of context: Int) async -> ChromiumPageHostWire.Sender? {
         if let known = senders[context] { return known }
+        if missingContexts.contains(context) { return nil }
         if let out = senderAsks[context] { return await out.value }
         let epoch = senderEpoch
-        // task-owner: one context's sender ask; bounded by senderTries DevTools calls, each bounded
-        // by the DevTools call deadline, and dropped with the context's document (forgetSenders)
-        let ask = Task { [weak self] in await self?.askSender(of: context) }
+        // task-owner: one context's sender ask; bounded by senderTries DevTools calls and dropped by forgetSenders()
+        let ask = Task { [weak self] in await self?.askSender(of: context, epoch: epoch) }
         senderAsks[context] = ask
         let sender = await ask.value
         guard epoch == senderEpoch else { return sender }
@@ -417,11 +409,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         return sender
     }
 
-    /// The sender check of `context`, ``senderTries`` times at most (20 then 80 ms apart): under full CPU load
-    /// (or right after a navigation) one `Runtime.evaluate` can time out or fail, and the message is the
-    /// page's main frame more often than not. Nil when every try failed; that failure is not kept, so the
-    /// context's next message asks again.
-    private func askSender(of context: Int) async -> ChromiumPageHostWire.Sender? {
+    /// Checks `context` up to ``senderTries`` times; stops immediately on destroyed V8 contexts (`-32000`).
+    private func askSender(of context: Int, epoch: Int) async -> ChromiumPageHostWire.Sender? {
         var backoff = Backoff(initial: .milliseconds(20), maximum: .milliseconds(80), multiplier: 4, jitter: 0)
         var failure = "the page is gone"
         for attempt in 0..<Self.senderTries {
@@ -436,33 +425,31 @@ public final class ChromiumPageHostBridge: PageHostBridge {
                     "contextId": context, "returnByValue": true, "silent": true,
                 ])
                 if let sender = ChromiumPageHostWire.Sender(evaluation: json) { return sender }
-                // Not the answer itself: it can name the page's address.
                 failure = "an unreadable answer (\(json.utf8.count) bytes)"
             } catch {
                 failure = String(describing: error)
+                if failure.contains("Cannot find context with specified id") {
+                    if epoch == senderEpoch { missingContexts.insert(context) }
+                    return nil
+                }
             }
         }
         logger.error("page host sender check of context \(context) failed \(Self.senderTries) times: \(failure, privacy: .public)")
         return nil
     }
 
-    /// How many times the sender check is tried before its message is dropped.
     nonisolated static let senderTries = 3
 
-    /// The sender of a message the page sends once and never again (its first-paint report
-    /// `cmuxPagePainted`, its input readiness): asked again for ``fireAndForgetRounds`` more rounds, spaced by
-    /// ``fireAndForgetBackoff`` (each round follows a failed check), before the message is dropped. Dropped after one round,
-    /// the first-paint report was gone for good, the pane's document counted as never drawn, and the
-    /// loading state's give-up kept the cover over a live new chat for minutes (a page busy right
-    /// after its load: 192 s, 444 s, 2026-11-29). A call has its own retry (the page asks again).
+    /// Retries transient sender-check failures for fire-and-forget messages; stops immediately on destroyed contexts.
     func sender(of context: Int, keepsAsking: Bool) async -> ChromiumPageHostWire.Sender? {
         if let sender = await sender(of: context) { return sender }
-        guard keepsAsking else { return nil }
+        guard keepsAsking, !missingContexts.contains(context) else { return nil }
         var backoff = fireAndForgetBackoff
         for _ in 0..<fireAndForgetRounds {
             do { try await backoff.wait(owner: "page-host.sender-check") } catch { return nil }
-            guard page != nil else { return nil }
+            guard page != nil, !missingContexts.contains(context) else { return nil }
             if let sender = await sender(of: context) { return sender }
+            if missingContexts.contains(context) { return nil }
         }
         return nil
     }

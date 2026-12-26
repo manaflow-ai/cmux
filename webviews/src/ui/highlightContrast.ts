@@ -14,7 +14,17 @@
 // highlight keeps its text at WCAG AA (4.5:1), or, for text already fainter than that on its surface,
 // all the contrast the fill's step leaves it.
 import { DESKTOP_LEVELS, parseComputedColor, type RGBA } from "../backdrop";
-import { contrast, fromOklch, toOklch, BLACK, WHITE, type RGB } from "../theme/color";
+import {
+  contrast,
+  contrastFromLuminance,
+  fromOklchTrigPacked8Bit,
+  luminance,
+  luminance8Bit,
+  toOklch,
+  BLACK,
+  WHITE,
+  type RGB,
+} from "../theme/color";
 import { readBackdrop } from "./glass/glassState";
 
 /** How far a highlight's fill must stand from its surface, and its text from the fill. */
@@ -55,12 +65,17 @@ export function over(top: RGBA, bottom: RGB): RGB {
  * but the translucent color (alpha 0.6, 0.667, 0.733 or 0.8, the least whose channels stay >= 0)
  * that over white looks like it (Color::blendWithWhite). A translucent color is kept.
  */
+const WEBKIT_SELECTION_ALPHAS = [0.6, 0.667, 0.733, 0.8] as const;
+
 export function webKitSelectionColor(color: RGBA): RGBA {
   if (color.a < 1) return color;
-  for (const alpha of [0.6, 0.667, 0.733, 0.8]) {
-    const channel = (value: number) => (value - 255 * (1 - alpha)) / alpha;
-    if ([color.r, color.g, color.b].every((value) => channel(value) >= 0))
-      return { r: channel(color.r), g: channel(color.g), b: channel(color.b), a: alpha };
+  for (let i = 0; i < WEBKIT_SELECTION_ALPHAS.length; i += 1) {
+    const alpha = WEBKIT_SELECTION_ALPHAS[i]!;
+    const offset = 255 * (1 - alpha);
+    const r = (color.r - offset) / alpha;
+    const g = (color.g - offset) / alpha;
+    const b = (color.b - offset) / alpha;
+    if (r >= 0 && g >= 0 && b >= 0) return { r, g, b, a: alpha };
   }
   return color;
 }
@@ -100,11 +115,23 @@ export function fitHighlightOn(
   floor: HighlightFloor,
   options: { freeInk?: boolean } = {},
 ): FitHighlight {
-  if (!surfaces.length) return { fill: over(base, WHITE), ink };
+  const surfaceCount = surfaces.length;
+  if (!surfaceCount) return { fill: over(base, WHITE), ink };
+  const surfaceLums: number[] = [];
+  for (let i = 0; i < surfaceCount; i += 1) surfaceLums.push(luminance(surfaces[i]!));
   let worst = surfaces[0]!;
-  for (const surface of surfaces)
-    if (contrast(over(base, surface), surface) < contrast(over(base, worst), worst)) worst = surface;
-  const start = over(base, worst);
+  let start = over(base, worst);
+  let worstContrast = contrastFromLuminance(luminance(start), surfaceLums[0]!);
+  for (let i = 1; i < surfaceCount; i += 1) {
+    const surface = surfaces[i]!;
+    const blended = over(base, surface);
+    const ratio = contrastFromLuminance(luminance(blended), surfaceLums[i]!);
+    if (ratio < worstContrast) {
+      worst = surface;
+      start = blended;
+      worstContrast = ratio;
+    }
+  }
   // The page's own text color (a selection, the other matches) keeps what the fill's step from the
   // surface leaves it when it is fainter than that already: contrast ratios multiply along lightness,
   // so asking more could never pass. A color the highlight draws its text in itself (`freeInk`, Find's
@@ -113,53 +140,71 @@ export function fitHighlightOn(
   // window over any desktop) the text is held to what it has on the surface it reads worst on: the
   // fill is one opaque color, so its text reads the same over all of them, and a floor taken from
   // the best one (a dark desktop) could leave no fill that also stands off the lightest.
-  const inkFloor = (text: RGB) =>
-    options.freeInk
-      ? floor.ink
-      : Math.min(
-          floor.ink,
-          Math.min(...surfaces.map((surface) => contrast(text, surface))) / (floor.surface * INK_SLACK),
-        );
-  const score = (fill: RGB, text: RGB) =>
-    Math.min(
-      contrast(text, fill) / inkFloor(text),
-      ...surfaces.map((surface) => contrast(fill, surface) / floor.surface),
-    );
-  const readable = (fill: RGB, text: RGB) => contrast(text, fill) >= inkFloor(text);
-  if (score(start, ink) >= 1) return { fill: start, ink };
+  const floorSurface = floor.surface;
+  const floorScale = floorSurface * INK_SLACK;
+  const freeInk = Boolean(options.freeInk);
+  const inkFloorOf = (textLum: number): number => {
+    if (freeInk) return floor.ink;
+    let minContrast = Infinity;
+    for (let i = 0; i < surfaceCount; i += 1) {
+      minContrast = Math.min(minContrast, contrastFromLuminance(textLum, surfaceLums[i]!));
+    }
+    return Math.min(floor.ink, minContrast / floorScale);
+  };
+  const scoreLum = (fillLum: number, textLum: number, textFloor: number): number => {
+    let minScore = contrastFromLuminance(textLum, fillLum) / textFloor;
+    for (let i = 0; i < surfaceCount; i += 1) {
+      minScore = Math.min(minScore, contrastFromLuminance(fillLum, surfaceLums[i]!) / floorSurface);
+    }
+    return minScore;
+  };
+  const startLum = luminance(start);
+  const initialInkLum = luminance(ink);
+  const initialInkFloor = inkFloorOf(initialInkLum);
+  let bestScore = scoreLum(startLum, initialInkLum, initialInkFloor);
+  if (bestScore >= 1) return { fill: start, ink };
   // A highlight that draws its own text may take black or white where its own color cannot pass
   // (a 3:1 fill on a light gray surface is dark, and needs white text).
-  const inks = options.freeInk ? [ink, BLACK, WHITE] : [ink];
+  const inks = freeInk ? [ink, BLACK, WHITE] : [ink];
   let best: FitHighlight = { fill: start, ink };
-  let bestScore = score(start, ink);
   const origin = toOklch(start);
+  const originRadians = (origin.h * Math.PI) / 180;
+  const originCos = Math.cos(originRadians);
+  const originSin = Math.sin(originRadians);
   const surfaceLightness = toOklch(worst).l;
-  for (const text of inks) {
+  for (let inkIndex = 0; inkIndex < inks.length; inkIndex += 1) {
+    const text = inks[inkIndex]!;
+    const textLum = inkIndex === 0 ? initialInkLum : luminance(text);
+    const textFloor = inkIndex === 0 ? initialInkFloor : inkFloorOf(textLum);
     const textLightness = toOklch(text).l;
     const toward = textLightness !== surfaceLightness ? Math.sign(textLightness - surfaceLightness) : 1;
-    for (const direction of [toward, -toward]) {
-      for (let l = origin.l; l >= 0 && l <= 1; l += direction * LIGHTNESS_STEP) {
+    for (let pass = 0; pass < 2; pass += 1) {
+      const direction = pass === 0 ? toward : -toward;
+      const delta = direction * LIGHTNESS_STEP;
+      for (let l = origin.l; l >= 0 && l <= 1; l += delta) {
         // Scored as it will paint: 8 bits a channel (highlightCss), so a fill at the floor stays on it.
-        const fill = paintable(fromOklch({ ...origin, l }));
-        const value = score(fill, text);
-        if (value >= 1) return { fill, ink: text };
+        const packed = fromOklchTrigPacked8Bit(l, origin.c, originCos, originSin);
+        const r8 = (packed >> 16) & 0xff;
+        const g8 = (packed >> 8) & 0xff;
+        const b8 = packed & 0xff;
+        const fillLum = luminance8Bit(r8, g8, b8);
+        const textContrast = contrastFromLuminance(textLum, fillLum);
+        let value = textContrast / textFloor;
+        for (let i = 0; i < surfaceCount; i += 1) {
+          value = Math.min(value, contrastFromLuminance(fillLum, surfaceLums[i]!) / floorSurface);
+        }
+        if (value >= 1) return { fill: { r: r8 / 255, g: g8 / 255, b: b8 / 255 }, ink: text };
         if (value > bestScore) {
-          best = { fill, ink: text };
+          best = { fill: { r: r8 / 255, g: g8 / 255, b: b8 / 255 }, ink: text };
           bestScore = value;
         }
         // Toward the text, past the point where it stops reading on the fill, no further step helps.
-        if (direction === toward && !readable(fill, text)) break;
+        if (direction === toward && !(textContrast >= textFloor)) break;
       }
     }
   }
   return best;
 }
-
-/** `color` at the 8 bits a channel `highlightCss` paints it in. */
-const paintable = (color: RGB): RGB => {
-  const channel = (value: number) => Math.round(Math.min(Math.max(value, 0), 1) * 255) / 255;
-  return { r: channel(color.r), g: channel(color.g), b: channel(color.b) };
-};
 
 /** A CSS color for `color`. Translucent by a hair, so WebKit paints a selection in it as is (an
  * opaque one it blends with white, webKitSelectionColor). */
@@ -188,16 +233,48 @@ function parentOf(element: Element): Element | null {
 
 /** The layers of a background: its color, then the solid stops of any gradient layer over it (a
  * card that lays its tint as `linear-gradient(X, X)`). Top first. */
+const BACKGROUND_LAYER_SPLIT = /,(?![^(]*\))(?=\s*(?:linear|radial|conic|url|none))/;
+const LINEAR_GRADIENT_PREFIX = /^\s*linear-gradient/;
+const COLOR_STOP_RE = /(?:rgba?|color)\([^()]*\)/g;
+
+const sameFiniteOrNonFinite = (a: number, b: number) => a === b || (!Number.isFinite(a) && !Number.isFinite(b));
+
+function sameRgba(a: RGBA, b: RGBA): boolean {
+  return (
+    sameFiniteOrNonFinite(a.r, b.r) &&
+    sameFiniteOrNonFinite(a.g, b.g) &&
+    sameFiniteOrNonFinite(a.b, b.b) &&
+    sameFiniteOrNonFinite(a.a, b.a)
+  );
+}
+
 function backgroundLayers(style: CSSStyleDeclaration): RGBA[] {
   const layers: RGBA[] = [];
   const image = style.backgroundImage;
   if (image && image !== "none") {
-    for (const layer of image.split(/,(?![^(]*\))(?=\s*(?:linear|radial|conic|url|none))/)) {
-      if (!/^\s*linear-gradient/.test(layer)) continue;
-      const stops = [...layer.matchAll(/(?:rgba?|color)\([^()]*\)/g)].map((match) => parseComputedColor(match[0]));
+    const parts = image.split(BACKGROUND_LAYER_SPLIT);
+    for (let i = 0; i < parts.length; i += 1) {
+      const layer = parts[i]!;
+      if (!LINEAR_GRADIENT_PREFIX.test(layer)) continue;
+      COLOR_STOP_RE.lastIndex = 0;
+      let first: RGBA | null = null;
+      let valid = true;
+      let match: RegExpExecArray | null;
+      while ((match = COLOR_STOP_RE.exec(layer)) !== null) {
+        const stop = parseComputedColor(match[0]);
+        if (!stop) {
+          valid = false;
+          break;
+        }
+        if (first === null) {
+          first = stop;
+        } else if (!sameRgba(stop, first)) {
+          valid = false;
+          break;
+        }
+      }
       // Only a solid layer (every stop the same) is a surface; a sheen or fade is not.
-      if (stops.length && stops.every((stop) => stop && JSON.stringify(stop) === JSON.stringify(stops[0])))
-        layers.push(stops[0]!);
+      if (valid && first !== null) layers.push(first);
     }
   }
   const color = parseComputedColor(style.backgroundColor);

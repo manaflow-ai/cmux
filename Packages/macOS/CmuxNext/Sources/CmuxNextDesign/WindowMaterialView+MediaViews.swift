@@ -1,7 +1,7 @@
-public import AppKit
+import AppKit
 import AVFoundation
 import CoreImage
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// Lazy video, live, and living-shader backdrop layers: created only when a wallpaper actually uses
 /// them (or a caller asks for the view directly), avoiding eager `AVPlayerLayer`, `CAMetalLayer`,

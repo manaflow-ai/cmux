@@ -69,7 +69,7 @@ pub(super) fn record_model(meta: &mut SessionMeta, model: &str) {
             }
         }
     }
-    if let Some(models) = meta.models.as_mut().and_then(Value::as_object_mut) {
+    if let Some(models) = meta.models.as_deref_mut().and_then(Value::as_object_mut) {
         models.insert("currentModelId".into(), Value::String(model.to_owned()));
     }
 }
@@ -92,6 +92,14 @@ pub(super) fn fork_models(chat: Option<&Value>, answer: Option<&Value>) -> Optio
     };
     models.insert("availableModels".into(), listed.clone());
     Some(Value::Object(models))
+}
+
+/// [`fork_models`] wrapped in a shared catalog value for `SessionMeta::models`.
+pub(super) fn for_fork(
+    parent: &SessionMeta,
+    answer: Option<&Value>,
+) -> Option<crate::store::SharedValue> {
+    fork_models(parent.models.as_deref(), answer).map(Into::into)
 }
 
 fn owned(heads: &[&str]) -> Vec<String> {

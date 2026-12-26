@@ -38,17 +38,27 @@ const SECRET_EXACT_WORDS = new Set([
   "CERTS",
 ]);
 const SECRET_PREFIX_WORDS = ["APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL"];
-const SECRET_URL_MARKERS = ["DATABASE", "DB", "POSTGRES", "MYSQL", "REDIS", "MONGO", "AMQP"];
+const SECRET_URL_MARKER_RE = /(?:DATABASE|DB|POSTGRES|MYSQL|REDIS|MONGO|AMQP)/;
 
 export function looksSecretEnvName(name: string): boolean {
   const upper = name.trim().toUpperCase();
+  if (!upper) return false;
   if (KEY_SHAPED.test(upper)) return true;
-  const words = upper.split("_");
-  if (
-    words.some((word) => SECRET_EXACT_WORDS.has(word) || SECRET_PREFIX_WORDS.some((prefix) => word.startsWith(prefix)))
-  )
-    return true;
-  return upper.endsWith("_URL") && SECRET_URL_MARKERS.some((marker) => upper.includes(marker));
+  let start = 0;
+  const len = upper.length;
+  while (start <= len) {
+    const end = upper.indexOf("_", start);
+    const word = end === -1 ? upper.slice(start) : upper.slice(start, end);
+    if (word.length > 0) {
+      if (SECRET_EXACT_WORDS.has(word)) return true;
+      for (let i = 0; i < SECRET_PREFIX_WORDS.length; i += 1) {
+        if (word.startsWith(SECRET_PREFIX_WORDS[i]!)) return true;
+      }
+    }
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return upper.endsWith("_URL") && SECRET_URL_MARKER_RE.test(upper);
 }
 
 /// Well-known secret delivery hosts (mirroring AgentPaneCloudFolderEnv.knownHosts) so pasted credentials on
@@ -277,9 +287,24 @@ export function withPasted(
   variables: readonly EnvironmentVariable[],
   pasted: readonly EnvironmentVariable[],
 ): EnvironmentVariable[] {
-  const next = variables.map((variable) => pasted.find((pair) => pair.name === variable.name) ?? variable);
-  for (const pair of pasted) if (!variables.some((variable) => variable.name === pair.name)) next.push(pair);
-  return next.map(({ name, value }) => ({ name, value }));
+  const pastedFirst = new Map<string, EnvironmentVariable>();
+  for (let i = 0; i < pasted.length; i += 1) {
+    const pair = pasted[i]!;
+    if (!pastedFirst.has(pair.name)) pastedFirst.set(pair.name, pair);
+  }
+  const existing = new Set<string>();
+  const out: EnvironmentVariable[] = [];
+  for (let i = 0; i < variables.length; i += 1) {
+    const variable = variables[i]!;
+    existing.add(variable.name);
+    const replacement = pastedFirst.get(variable.name) ?? variable;
+    out.push({ name: replacement.name, value: replacement.value });
+  }
+  for (let i = 0; i < pasted.length; i += 1) {
+    const pair = pasted[i]!;
+    if (!existing.has(pair.name)) out.push({ name: pair.name, value: pair.value });
+  }
+  return out;
 }
 
 export type QuickDraftBuild = {
@@ -338,18 +363,32 @@ export function buildQuickDraftPatch(
     .map((secret) => secret.name);
 
   const patch: EnvironmentPatch = {};
-  const storedVars = environment.env_vars.map(({ name, value }) => ({ name, value }));
-  if (JSON.stringify(nextEnvVars) !== JSON.stringify(storedVars)) patch.env_vars = nextEnvVars;
+  if (!sameEnvVars(nextEnvVars, environment.env_vars)) patch.env_vars = nextEnvVars;
   if (setSecrets.length > 0) patch.set_secrets = setSecrets;
   if (removeSecrets.length > 0) patch.remove_secrets = removeSecrets;
 
   return { patch, hasChanges: Object.keys(patch).length > 0, invalid, heldSecrets };
 }
 
+function sameEnvVars(a: readonly EnvironmentVariable[], b: readonly EnvironmentVariable[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.name !== b[i]!.name || a[i]!.value !== b[i]!.value) return false;
+  }
+  return true;
+}
+
+function sameEnvFiles(a: readonly EnvironmentFile[], b: readonly EnvironmentFile[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.path !== b[i]!.path || a[i]!.content !== b[i]!.content) return false;
+  }
+  return true;
+}
+
 /// Whether the draft differs from what the environment has: Save is offered only then.
 export function quickChanged(environment: CloudEnvironment, draft: readonly EnvironmentVariable[]): boolean {
-  const stored = environment.env_vars.map(({ name, value }) => ({ name, value }));
-  return JSON.stringify(stored) !== JSON.stringify(draft.map(({ name, value }) => ({ name, value })));
+  return !sameEnvVars(environment.env_vars, draft);
 }
 
 /// Masks a value for placeholders: fixed-length dots so length reveals nothing.
@@ -466,7 +505,7 @@ export function buildQuickDirectoryPatch(
   );
   const content = formatDotenv([...ordered.values()]);
   const nextFiles = content ? [...otherFiles, { path: target, content }] : otherFiles;
-  const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+  const changed = !sameEnvFiles(nextFiles, existingFiles);
   const patch: EnvironmentPatch = changed ? { files: nextFiles } : {};
   return { patch, hasChanges: changed, invalid, heldSecrets: [] };
 }
@@ -524,6 +563,6 @@ export function buildQuickDirectoryRenamePatch(
   });
   const content = formatDotenv([...merged].map(([name, value]) => ({ name, value })));
   const nextFiles = content ? [...otherFiles, { path: newPath, content }] : otherFiles;
-  const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+  const changed = !sameEnvFiles(nextFiles, existingFiles);
   return { patch: changed ? { files: nextFiles } : {}, hasChanges: changed, invalid, heldSecrets: [] };
 }

@@ -1180,5 +1180,150 @@ class CopiedScriptImportTests(unittest.TestCase):
             (["scripts/ci/c.py", "scripts/ci/d.py"], "$out")])
 
 
+class FastGatesAndGuardsSparseCheckouts(unittest.TestCase):
+    """Targeted allow-list sparse checkouts in cmux-next-fast-gates.yml and cmux-next-guards.yml
+    keep actions/checkout and Pool mirror SPARSE aligned and retain required external inputs."""
+
+    def test_fast_gates_allow_list_jobs_match_pool_mirror_sparse(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-fast-gates.yml").read_text(encoding="utf-8")) or {}
+        required = {
+            "settings-schema": (
+                "/.gitmodules",
+                "/.gitignore",
+                "/.github/actions/",
+                "/.cargo/",
+                "/scripts/ci/",
+                "/cmux-tui/",
+                "/schemas/",
+                "/Resources/sidebar-looks/",
+                "/Resources/theme-files/",
+                "/Resources/cmux-themes/",
+                "/Resources/ghostty/themes/",
+                "/docs/mdm/",
+                "/plans/cmux-next/spec-proposals/visuals/design-tokens.json",
+                "/examples/**/themes/*.json",
+                "/webviews/src/agent-session/shared/styles.css",
+                "/webviews/src/agent-session/acpmux/conversation/conversation.css",
+                "/webviews/src/pages/shared/desktop.css",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropShader.swift",
+                "/workers/cmux-vm/cli/",
+                "/first-party-apps/cloud/server/",
+                "/scripts/cmux-next/cmux-config-schema-tests.sh",
+                "/scripts/cmux-next/cargo-locks.py",
+            ),
+            "cargo-locks": (
+                "/.gitmodules",
+                "/.gitignore",
+                "/.github/actions/",
+                "/.cargo/",
+                "/scripts/ci/",
+                "/scripts/cmux-next/cargo-locks.py",
+                "/cmux-tui/",
+                "/cmux-next-ios/rust/",
+                "/Native/",
+                "/workers/cmux-vm/cli/",
+            ),
+            "compile-ts": (
+                "/.github/actions/ci-infra-lay/",
+                "/scripts/",
+                "/webviews/",
+                "/schemas/",
+                "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json",
+                "/Packages/Shared/",
+                "/release-notes/",
+                "/web/bun.lock",
+                "/web/data/",
+                "/web/services/",
+                "/examples/",
+                "/first-party-apps/",
+                "/backend/",
+                "/workers/cmux-vm/",
+                "/agent-chat/",
+                "/cmux-next-ios/backend/",
+                "/cmux-next-ios/contract/telemetry/",
+                "/cmux-tui/spec/page-router.json",
+                "/cmux-tui/crates/acpmux-book/src/translate/fixtures/",
+                "/cmux-tui/crates/acpmux/src/agent_text_cases.json",
+                "/cmux-tui/crates/acpmux/src/tool_mention_cases.json",
+                "/cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",
+                "/cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json",
+                "/cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json",
+            ),
+        }
+        for job_id, must_include in required.items():
+            with self.subTest(job=job_id):
+                steps = doc["jobs"][job_id]["steps"]
+                checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
+                opts = checkout.get("with") or {}
+                self.assertEqual(opts.get("filter"), "blob:none")
+                self.assertIs(opts.get("sparse-checkout-cone-mode"), False)
+                entries = sparse_entries(opts.get("sparse-checkout"))
+                is_root_files_allow_list = len(entries) >= 2 and entries[0] == "/*" and entries[1] == "!/*/"
+                self.assertTrue(
+                    entries and (entries[0] != "/*" or is_root_files_allow_list),
+                    f"{job_id} should use an allow-list sparse checkout",
+                )
+                for pattern in must_include:
+                    self.assertIn(pattern, entries)
+                pool = next(s for s in steps if str(s.get("name", "")).startswith("Pool mirror:"))
+                pool_entries = sparse_entries((pool.get("env") or {}).get("SPARSE"))
+                self.assertEqual(pool_entries, entries, f"{job_id}: Pool mirror SPARSE must match actions/checkout")
+
+    def test_guards_allow_list_jobs_keep_sparse_blob_none_checkouts(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8")) or {}
+        required = {
+            "rust-notices-tree": (
+                "/.gitmodules",
+                "/.gitignore",
+                "/.github/actions/",
+                "/.cargo/",
+                "/THIRD_PARTY_LICENSES.md",
+                "/scripts/ci/",
+                "/cmux-tui/",
+                "/first-party-apps/cloud/server/",
+                "/workers/cmux-vm/cli/",
+                "/Native/DiffSidecar/",
+                "/Native/OptChat/",
+                "/cmux-next-ios/rust/",
+                "/Resources/ghostty/themes/",
+                "/scripts/cmux-next/generate-third-party-notices.sh",
+                "/scripts/cmux-next/notices/",
+                "/scripts/cmux-next/lib/",
+            ),
+            "spec-checks": (
+                "/.gitmodules",
+                "/.github/actions/",
+                "/.github/workflows/cmux-next-guards.yml",
+                "/scripts/ci/",
+                "/tests/test_ci_spec_checks.py",
+                "/tests/git_fixture_env.py",
+                "/tests/fleet_test_host.py",
+                "/cmux-tui/spec/",
+                "/cmux-tui/bindings/",
+                "/cmux-tui/crates/cmux-tailnet/go-version",
+                "/Packages/macOS/CmuxNext/**/*.swift",
+                "/plans/cmux-next/daemon-capabilities.json",
+                "/scripts/cmux-next/check-daemon-capabilities-fresh.py",
+                "/scripts/cmux-next/check-app-capability-references.py",
+                "/scripts/cmux-next/gen-daemon-capabilities.py",
+            ),
+        }
+        for job_id, must_include in required.items():
+            with self.subTest(job=job_id):
+                checkout = next(
+                    s for s in doc["jobs"][job_id]["steps"]
+                    if str(s.get("uses", "")).startswith("actions/checkout@")
+                )
+                opts = checkout.get("with") or {}
+                self.assertEqual(opts.get("filter"), "blob:none")
+                self.assertIs(opts.get("sparse-checkout-cone-mode"), False)
+                entries = sparse_entries(opts.get("sparse-checkout"))
+                self.assertTrue(entries and entries[0] != "/*", f"{job_id} should use an allow-list sparse checkout")
+                for pattern in must_include:
+                    self.assertIn(pattern, entries)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,10 @@ pub(super) use japanese::JAPANESE;
 /// cmux app owns (cli/app.rs).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct AppControlMessages {
+    pub helper_doctor_help: &'static str,
+    pub helper_doctor_passed: &'static str,
+    pub helper_doctor_failed: &'static str,
+    pub helper_doctor_fix: &'static str,
     pub action_describe_usage: &'static str,
     pub action_run_usage: &'static str,
     pub action_batch_stdin: &'static str,
@@ -574,6 +578,10 @@ pub(crate) struct VersionLabels {
 }
 
 pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
+    helper_doctor_help: "doctor checks the signature, access request, drawing, responsiveness and idle resource use. It runs only added or bundled helpers, with no access to cmux. Use --json for a full report even on failure.",
+    helper_doctor_passed: "Helper doctor passed.",
+    helper_doctor_failed: "Helper doctor failed.",
+    helper_doctor_fix: "Fix",
     action_describe_usage: "usage: cmux action describe <action id or CLI name>",
     action_run_usage: "usage: cmux action run <action id or CLI name> [--target ID] [--<argument> VALUE]... [--wait]\n       cmux action run - [--no-wait] [--no-atomic] < ops\n         (stdin: a JSON array, or one JSON object per line, of action.run params:\n         {\"action\": ID, \"target\": ID, \"args\": {...}}; they run in order as ONE transaction:\n         every op is checked before any runs, and the app applies them in one frame.\n         At most 64 ops per transaction; --no-atomic applies more as consecutive transactions)",
     action_batch_stdin: "action run -: cannot read stdin: {error}",

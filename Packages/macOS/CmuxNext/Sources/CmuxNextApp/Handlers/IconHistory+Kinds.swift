@@ -34,7 +34,7 @@ extension IconHistory {
     static func screen(_ ctx: AppActionContext) -> Self {
         inActiveWindow(ctx) { id, update in
             for daemon in ctx.services.machines.daemons {
-                guard let screen = daemon.store.workspaces.lazy.flatMap(\.screens).first(where: { $0.id == id }) else { continue }
+                guard let screen = daemon.store.screen(id: id) else { continue }
                 guard daemon.supports(DaemonCapability.screenMetadata.rawValue) else {
                     throw ActionFailure(message: daemon.missingCapabilityMessage(DaemonCapability.screenMetadata.rawValue))
                 }

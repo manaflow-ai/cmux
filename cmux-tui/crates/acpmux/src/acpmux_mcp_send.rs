@@ -55,7 +55,7 @@ pub(super) fn tool() -> Value {
                 "to": {"type": "string", "description": "Session name, id, or host/name (as ls lists them)."},
                 "text": {"type": "string", "description": "The message, self-contained."},
                 "steer": {"type": "boolean", "description": "true (default): into a running turn at its next tool step; false: after it."},
-                "class": {"type": "string", "enum": ["block", "question", "result", "fyi", "blocker", "action"], "description": "block/blocker: you are stuck until it acts; question: you wait on its answer (both wake it). result/action (default): wakes it only if you started it or gave it work. fyi: wakes no one."},
+                "class": {"type": "string", "enum": ["block", "question", "result", "fyi", "blocker", "action"], "description": "block/blocker means you are stuck. question asks for an answer. Both wake an idle chat now. For an unrelated idle chat, result/action (default) waits for the next turn or a 15-minute deadline, fyi for up to 60 minutes. The chat's starter or delegator sends a prompt directly."},
                 "pr": {"type": "integer", "description": "The PR it is about; the receiver's inbox threads by it."},
                 "thread": {"type": "string", "description": "A topic or an inbox_read threadId (default: the PR its first line names, else all yours)."},
                 "file": {"type": "string", "description": "Instead of text: a file with it, any size."},

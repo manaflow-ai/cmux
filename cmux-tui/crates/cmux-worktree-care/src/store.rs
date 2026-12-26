@@ -190,8 +190,8 @@ pub(crate) mod care_tests {
     pub(crate) struct ShortScratch(PathBuf);
 
     impl std::ops::Deref for ShortScratch {
-        type Target = std::path::Path;
-        fn deref(&self) -> &std::path::Path {
+        type Target = Path;
+        fn deref(&self) -> &Path {
             &self.0
         }
     }

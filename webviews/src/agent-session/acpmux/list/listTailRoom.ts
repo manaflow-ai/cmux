@@ -46,7 +46,7 @@ const BOX_REACH = 256;
 /// 2026-12-12: "this thing sometimes has a gap for no reason and then it goes back down ... i think our
 /// boxes are maybe where the oddieis lie").
 export function isBox(row: AcpmuxRow): boolean {
-  if (row.kind === "recap" || row.id === SINCE_DIVIDER) return true;
+  if (row.kind === "recap" || row.kind === "queuedPrompts" || row.id === SINCE_DIVIDER) return true;
   return row.kind === "turnSummary" && (row.status === "failed" || row.status === "error");
 }
 
@@ -63,16 +63,27 @@ function boxesGave(before: TailRows, beforeFrom: number, now: TailRows, nowFrom:
   const placed = new Map<string, number>();
   for (let index = Math.max(nowFrom, nowCount - BOX_REACH - REACH); index < nowCount; index += 1)
     placed.set(now.rows[index]!.id, index);
-  // The room a row takes: its height and the gap before the next row.
-  const span = (rows: TailRows, index: number, count: number) =>
-    index + 1 < count ? rows.geometry.topAt(index + 1) - rows.geometry.topAt(index) : rows.geometry.heightAt(index);
+  // The room a row takes: its height and the gap it keeps. For any row after `from`, its share of
+  // `end - topAt(from)` is `foot(index) - foot(index - 1)` (the gap above it plus its height), which
+  // handles both interior boxes and boxes at the very end (such as `queuedPrompts`) when they shrink
+  // or leave.
+  const span = (rows: TailRows, index: number, from: number, count: number) => {
+    if (index > from) {
+      const aboveFoot = rows.geometry.topAt(index - 1) + rows.geometry.heightAt(index - 1);
+      const foot = rows.geometry.topAt(index) + rows.geometry.heightAt(index);
+      return Math.max(0, foot - aboveFoot);
+    }
+    return index + 1 < count
+      ? rows.geometry.topAt(index + 1) - rows.geometry.topAt(index)
+      : rows.geometry.heightAt(index);
+  };
   let gave = 0;
   for (let index = start; index < beforeCount; index += 1) {
     const row = before.rows[index]!;
     if (!isBox(row)) continue;
-    const was = span(before, index, beforeCount);
+    const was = span(before, index, beforeFrom, beforeCount);
     const at = placed.get(row.id);
-    const is = at === undefined ? 0 : span(now, at, nowCount);
+    const is = at === undefined ? 0 : span(now, at, nowFrom, nowCount);
     if (is < was) gave += was - is;
   }
   return gave;

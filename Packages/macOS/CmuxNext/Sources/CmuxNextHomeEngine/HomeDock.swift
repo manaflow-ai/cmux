@@ -36,7 +36,7 @@ public final class HomeDock {
     /// would leave the old form's tabs and refuse Home's actions).
     public static var classic: Bool { classicAtLaunch }
     /// `CMUX_NEXT_CLASSIC_HOME=1` in the app's launch environment, read once.
-    static let classicAtLaunch = ProcessInfo.processInfo.environment["CMUX_NEXT_CLASSIC_HOME"] == "1"
+    static let classicAtLaunch = homeDockClassicAtLaunch
     public var isClassic: Bool { Self.classic }
     /// The origin of the page tab's creation key.
     static let origin = "cmux-next-home-dock"
@@ -128,7 +128,7 @@ public final class HomeDock {
 
     private func ensureDock(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID, settle: HomeDockSettle?,
                             dock: Dock) async throws -> String {
-        let workspace: @MainActor @Sendable () -> WorkspaceModel? = { store.workspaces.first { $0.resourceID == home } }
+        let workspace: @MainActor @Sendable () -> WorkspaceModel? = { store.listedWorkspace(resourceID: home) }
         guard let first = await shown(workspace) else { return "home workspace gone" }
         if Self.pageTab(in: first) == nil {
             // Always the workspace (its active pane, or a first pane of an empty home), so a

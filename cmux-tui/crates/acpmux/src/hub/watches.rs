@@ -316,7 +316,7 @@ impl Watches {
             let weak = weak.clone();
             async move {
                 let Some(hub) = weak.upgrade() else { return };
-                let mut events = hub.subscribe(); // Subscribe before startup/reconciliation.
+                let mut events = hub.subscribe_control(); // Subscribe before startup/reconciliation.
                 hub.wait_logs().await;
                 hub.wait_startup().await;
                 let mut refresh = true;
@@ -356,7 +356,7 @@ fn concerns(hub: &Hub, e: &HubEvent) -> bool {
     }
     let key = match &e.remote {
         Some(r) => format!("{}/{}", r.peer, e.session_id),
-        None => e.session_id.clone(),
+        None => e.session_id.as_str().to_owned(),
     };
     let inner = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner());
     inner.saved.watches.values().any(|w| w.active && w.sessions.contains(&key))
@@ -547,6 +547,38 @@ async fn reconcile(hub: &Arc<Hub>) -> Result<(), RpcError> {
     hub.watches.available.notify_one();
     Ok(())
 }
+/// The hub's answer to a Cloud machine that reads a chat on another machine (cmux-platform
+/// MeshCore): it is not allowed, now or later.
+const CLOUD_MACHINE_SCOPE: &str = "mesh.cloud_machine_scope";
+
+/// Whether a source's failed read is refused for good. Any other failure is tried again.
+fn refused_for_good(e: &RpcError) -> bool {
+    e.data.as_ref().and_then(|d| d["reason"].as_str()) == Some(CLOUD_MACHINE_SCOPE)
+}
+
+/// Takes the source `key`, which this machine may never read, out of watch `id` and tells the
+/// watch's owner once, in the same save. A watch with no source left ends.
+fn end_source(hub: &Hub, id: &str, key: &str) -> Result<(), RpcError> {
+    hub.watches.change(|saved| {
+        let Some(w) = saved.watches.get_mut(id).filter(|w| w.active) else { return };
+        if !w.sessions.iter().any(|s| s == key) {
+            return;
+        }
+        w.sessions.retain(|s| s != key);
+        w.cursors.remove(key);
+        let done = w.sessions.is_empty();
+        w.active = !done;
+        let end = if done { "The watch has ended." } else { "The watch goes on for its other chats." };
+        let text = format!(
+            "acpmux watch {id}:\n{key} can't be watched from here: a Cloud machine is not allowed to \
+             read a chat on another machine. {end}"
+        );
+        let prompt = uuid::Uuid::now_v7().to_string();
+        saved.pending.insert(prompt.clone(), timers::delivery(w, prompt, text, done));
+        saved.prune_peer_notes();
+    })
+}
+
 /// How many times a failing watch source's retry wait doubles from 250 ms.
 pub const WATCH_RETRY_STEPS: u8 = 10;
 
@@ -585,6 +617,14 @@ async fn remote_worker(hub: Arc<Hub>) {
             };
             match result {
                 Ok(next) => more |= next,
+                Err(e) if refused_for_good(&e) => {
+                    tracing::warn!("watch {} source {key} ends: {e}", w.id);
+                    if let Err(e) = end_source(&hub, &w.id, &key) {
+                        // Not saved: the source is read again later, and refused again.
+                        failed = true;
+                        tracing::error!("watch {} source {key}: {e}", w.id);
+                    }
+                }
                 Err(e) => {
                     failed = true;
                     tracing::warn!("watch {} source {key}: {e}", w.id);

@@ -1,5 +1,5 @@
 package import AppKit
-package import CmuxNextDesign
+import CmuxNextDesign
 
 /// The pill that follows the pointer while a link is dragged out of a chat (``LinkDragSession``):
 /// the link's host and path on glass, in a borderless panel that ignores the mouse and floats
@@ -10,9 +10,9 @@ package final class LinkDragGhost {
     private static let maxWidth: CGFloat = 320
 
     package init(title: String) {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: TypeScale.body, weight: TypeScale.emphasis)
-        label.textColor = .labelColor
+        let label = ThemedLabel(labelWithString: title)
+        label.font = Typography.bodyEmphasized
+        label.ink = .primary
         label.lineBreakMode = .byTruncatingMiddle
         label.maximumNumberOfLines = 1
         let height: CGFloat = 28

@@ -62,13 +62,13 @@ const MAX_HASHED_BYTES: u64 = 4 << 20;
 /// and `--remove-on-exit` delete only folders that have it.
 pub(super) const MARKER: &str = ".cmux-ext-dev.json";
 
-/// The packer every sample and first-party app is built with, embedded so an
-/// extension folder outside a cmux checkout builds the same way.
-const PACK_TS: &str = include_str!("../../../../cmux-app-host/tools/pack.ts");
+/// The packer every sample/first-party app uses, embedded for out-of-tree extension builds.
+static PACK_TS: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../cmux-app-host/tools/pack.ts"));
 
 /// Writes the packer and the SDK into `dir`; returns the SDK entry for `CMUX_EXTENSION_SDK`.
 pub(super) fn write_packer(dir: &Path) -> std::io::Result<PathBuf> {
-    std::fs::write(dir.join("pack.ts"), PACK_TS)?;
+    std::fs::write(dir.join("pack.ts"), PACK_TS.inflate())?;
     for (path, text) in super::scaffold::runtime_sdk_files() {
         let file = dir.join(path);
         if let Some(parent) = file.parent() {

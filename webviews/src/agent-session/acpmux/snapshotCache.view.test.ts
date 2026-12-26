@@ -27,3 +27,9 @@ test("views save and read their own snapshots", () => {
   expect(cachedSnapshot("b").sessionId).toBe("s-b");
   expect(cachedSnapshot().sessionId).toBe("s-page");
 });
+
+test("cachedSnapshot clears stale defaultMachine so live daemon peers decide", () => {
+  saveSnapshot({ ...emptySnapshot(), defaultMachine: "stale-box" });
+  writeSnapshot();
+  expect(cachedSnapshot().defaultMachine).toBeUndefined();
+});

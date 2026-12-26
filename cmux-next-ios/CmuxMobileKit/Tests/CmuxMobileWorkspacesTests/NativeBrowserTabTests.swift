@@ -8,6 +8,7 @@ import Foundation
 import Testing
 import UIKit
 import WebKit
+import CmuxMobileArtifacts
 @testable import CmuxMobileWorkspaces
 
 /// A Mac that streams browser tabs: each open records the tab and keeps its stream,
@@ -343,7 +344,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// else, so the Mac's tab stays on its own page: no `rb.navigate`, and never `https://file…`.
     @Test func mirroringFromAMacFileThePhoneCouldNotReadLeavesTheMacsPageAlone() async throws {
         let native = NativeBrowserTabs.unsaved()
-        native.readMacHTML = { _, _ in throw UnreadableMacFile() }
+        native.macFiles = ClosureMacFileReader { _ in throw UnreadableMacFile() }
         let macFile = "file:///Users/example/site/index.html"
         let (source, mac, mirror) = try await linked(at: macFile, native: native)
         #expect(try menuIDs(source).contains("browser.openOnPhone"), "an HTML file opens on the phone when the Mac reads files")
@@ -367,7 +368,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// The card alone (the person typed nothing, followed nothing): Mirror from Mac sends the Mac nowhere.
     @Test func mirroringFromTheCardWithoutBrowsingLeavesTheMacsFileAlone() async throws {
         let native = NativeBrowserTabs.unsaved()
-        native.readMacHTML = { _, _ in throw UnreadableMacFile() }
+        native.macFiles = ClosureMacFileReader { _ in throw UnreadableMacFile() }
         let (source, mac, mirror) = try await linked(at: "file:///Users/example/site/index.html", native: native)
         source.openOnPhone(tab)
         let phone = try #require(try page(source) as? BrowserTabModel)
@@ -381,7 +382,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// Another Mac file typed on the phone: Mirror from Mac carries that exact address to the Mac.
     @Test func aFileAddressTypedOnThePhoneIsCarriedAsTyped() async throws {
         let native = NativeBrowserTabs.unsaved()
-        native.readMacHTML = { _, _ in throw UnreadableMacFile() }
+        native.macFiles = ClosureMacFileReader { _ in throw UnreadableMacFile() }
         let (source, mac, _) = try await linked(at: "https://example.com/mac", native: native)
         source.openOnPhone(tab)
         let phone = try #require(try page(source) as? BrowserTabModel)

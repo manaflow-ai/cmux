@@ -124,7 +124,7 @@ impl CloudConversations {
         }
     }
 
-    /// Bytes `offset..offset+length` (at most [`MAX_RANGE_BYTES`]) of a signed URL.
+    /// Bytes `offset..offset+length` (at most `MAX_RANGE_BYTES`) of a signed URL.
     pub fn attachment_range(
         &self,
         url: &str,

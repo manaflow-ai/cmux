@@ -11,7 +11,7 @@ description = "cmux feed local owner: notice items, typed ops and the pure reduc
 workspace = true
 
 [dependencies]
-chrono.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 cmux-json.workspace = true
 icu_normalizer.workspace = true
 serde.workspace = true

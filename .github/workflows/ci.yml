@@ -1454,7 +1454,8 @@ jobs:
 
   ghosttykit-release-check:
     needs: [changes]
-    if: ${{ (!cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) || (needs.changes.result == 'success' && (needs.changes.outputs.ghosttykit_release == 'true')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # A pull request into feat-cmux-next runs ci/steps.d/ghosttykit-release-check.toml in the step-table linux job instead.
+    if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && ((!cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) || (needs.changes.result == 'success' && (needs.changes.outputs.ghosttykit_release == 'true')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
     name: GhosttyKit release check
     permissions:
       contents: read

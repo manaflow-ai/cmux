@@ -1,5 +1,6 @@
 [package]
 name = "cmux-palette-eval"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -9,12 +10,16 @@ description = "The palette ranker's quality eval, its speed bench and its settin
 
 [dependencies]
 cmux-palette-ranker = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
 
 [dev-dependencies]
 # tests/tab_moves.rs ranks the catalog's own rows.
 cmux-action-catalog = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

@@ -169,7 +169,7 @@ impl Hub {
         let (fam, id) = (family.to_owned(), a.agent_session_id.clone());
         let ((found, store), live, own) = tokio::task::spawn_blocking(move || {
             let others = indexed_stores(index.as_deref(), &fam, &id);
-            let (found, store) = crate::adopt::find_any(&fam, &id, &homes, &others)?;
+            let (mut found, mut store) = crate::adopt::find_any(&fam, &id, &homes, &others)?;
             // The holder the harness records in the store that holds the chat; one that has
             // exited does not count (hq#2569 item 7).
             let live = check
@@ -201,6 +201,21 @@ impl Hub {
                 }
                 _ => None,
             };
+            // Antigravity Desktop conversations live in `~/.gemini/antigravity` while `agy acp`
+            // reads `~/.gemini/antigravity-cli`. Clone once into the CLI store (WAL-safe backup +
+            // isolated brain copy) after liveness checks pass, leaving Desktop untouched and
+            // clearing `store` so the session runs against its own CLI store, not Desktop.
+            if live.is_none()
+                && fam == "antigravity"
+                && let Some(source_store) = store.take()
+            {
+                let outcome = crate::adopt_antigravity::clone_desktop_conversation(
+                    &source_store,
+                    &homes.antigravity,
+                    &id,
+                )?;
+                found.file = outcome.db().to_path_buf();
+            }
             Ok::<_, String>(((found, store), live, own))
         })
         .await
@@ -341,6 +356,7 @@ fn indexed_stores(
         "claude" => cmux_chat_index::AdapterKind::ClaudeCode,
         "codex" => cmux_chat_index::AdapterKind::Codex,
         "opencode" => cmux_chat_index::AdapterKind::OpenCode,
+        "antigravity" => cmux_chat_index::AdapterKind::Antigravity,
         _ => return Vec::new(),
     };
     let key = cmux_chat_index::ChatKey { harness, session_id: id.to_owned() };

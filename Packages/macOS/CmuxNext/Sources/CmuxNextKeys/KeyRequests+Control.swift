@@ -1,8 +1,20 @@
-package import CmuxNextControl
-package import CmuxNextNotifications
 package import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
+
+/// Validation error thrown by ``KeyRequestParams/init(_:)`` without depending on `CmuxNextControl`.
+package nonisolated struct KeyRequestParamError: Error, Sendable {
+    package let message: String
+    package init(_ message: String) { self.message = message }
+}
+
+/// Result of handling a `keys.request` control call, mapped to `ControlMethod` / `ControlError` by the App.
+package nonisolated enum KeyRequestControlOutcome: Sendable {
+    case stored(String)
+    case declined(String)
+    case cancelled(String)
+    case invalidParams(String)
+}
 
 /// `keys.request`: what `cmux keys request NAME --purpose TEXT [--hosts ...] [--ttl ...]` sends
 /// (cmux-tui cli/key_broker.rs). The agent asks the person for a key it cannot make itself; the
@@ -14,26 +26,22 @@ import Foundation
 /// connection drops (Ctrl-C), when the same agent or another asks again for the same name, when
 /// 16 others wait, or after ``KeyRequests/longestWait``.
 extension KeyRequests {
-    /// The `keys.request` control method, answered from this list.
-    package var controlMethod: ControlMethod {
-        let requests = self
-        return ControlMethod.async("keys.request") { call in
-            let ask = try KeyRequestParams(call.params)
-            let id = KeyRequests.newID()
-            // A closed connection (Ctrl-C) ends the request: nobody waits for the answer.
-            let abandon: @MainActor @Sendable () -> Void = { [weak requests] in requests?.abandon(id) }
-            let token = ControlConnectionClosures.shared.add(call.connection) { MainDelivery().run(abandon) }
-            defer { ControlConnectionClosures.shared.remove(token) }
-            switch await requests.ask(ask, id: id) {
-            case .stored(let name): return .object(["stored": .bool(true), "name": .string(name)])
-            case .declined:
-                throw ControlError(code: "declined", message: "The person declined the request for \(ask.name)",
-                                   data: ["name": .string(ask.name)])
-            case .cancelled:
-                throw ControlError(code: "cancelled", message: "The request for \(ask.name) ended before the person answered",
-                                   data: ["name": .string(ask.name)])
-            }
-        }.withDeadline(.fixed(KeyRequests.longestWait))
+    /// Handles a `keys.request` control call without depending on `CmuxNextControl`.
+    package nonisolated func handleControlRequest(
+        params: [String: JSONValue],
+        onDisconnect: (@escaping @Sendable () -> Void) -> () -> Void
+    ) async -> KeyRequestControlOutcome {
+        let requestParams: KeyRequestParams
+        do { requestParams = try KeyRequestParams(params) } catch let error as KeyRequestParamError { return .invalidParams(error.message) } catch { return .invalidParams(error.localizedDescription) }
+        let id = KeyRequests.newID()
+        let abandon: @MainActor @Sendable () -> Void = { [weak self] in self?.abandon(id) }
+        let cleanup = onDisconnect { MainDelivery().run(abandon) }
+        defer { cleanup() }
+        switch await self.ask(requestParams, id: id) {
+        case .stored(let name): return .stored(name)
+        case .declined: return .declined(requestParams.name)
+        case .cancelled: return .cancelled(requestParams.name)
+        }
     }
 }
 
@@ -55,11 +63,11 @@ package nonisolated struct KeyRequestParams: Sendable, Equatable {
 
     package init(_ params: [String: JSONValue]) throws {
         guard let name = params["name"]?.stringValue, KeysCLI.validName(name) else {
-            throw ControlError.invalidParams("keys.request requires params.name: A-Z, 0-9 and _, starting with a letter or _, at most 80")
+            throw KeyRequestParamError("keys.request requires params.name: A-Z, 0-9 and _, starting with a letter or _, at most 80")
         }
         let purpose = params["purpose"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !purpose.isEmpty, purpose.count <= 2_000 else {
-            throw ControlError.invalidParams("keys.request requires params.purpose (what the key is for), at most 2000 characters")
+            throw KeyRequestParamError("keys.request requires params.purpose (what the key is for), at most 2000 characters")
         }
         var hosts: [String] = []
         if case .array(let items)? = params["hosts"] {
@@ -68,7 +76,7 @@ package nonisolated struct KeyRequestParams: Sendable, Equatable {
                 if !trimmed.isEmpty, !hosts.contains(trimmed) { hosts.append(trimmed) }
             }
         }
-        guard hosts.count <= 32 else { throw ControlError.invalidParams("keys.request takes at most 32 hosts") }
+        guard hosts.count <= 32 else { throw KeyRequestParamError("keys.request takes at most 32 hosts") }
         let ttl = params["ttl"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let requester = params["requester"]?.stringValue.flatMap { $0.isEmpty ? nil : String($0.prefix(200)) } ?? "unknown"
         self.init(name: name, purpose: purpose, hosts: hosts, ttl: ttl, requester: requester)
@@ -82,13 +90,11 @@ extension KeyRequests {
     package nonisolated static let bannerPrefix = "cmux.keys.request."
     package nonisolated static let settingsRoute = "#/settings/keys"
 
-    /// Posts each new request's banner on `notifier` and withdraws it when the request ends. Answers self.
-    package func postBanners(on notifier: DesktopNotifier) -> KeyRequests {
-        onAdded = { [weak notifier] request in
-            notifier?.post(id: Self.bannerPrefix + request.id, title: request.bannerTitle, body: request.bannerBody, surface: nil,
-                           workspace: nil, defaultSound: true)
-        }
-        onEnded = { [weak notifier] id in notifier?.withdraw([Self.bannerPrefix + id]) }
+    /// Posts each new request's banner and withdraws it when the request ends. Answers self.
+    package func postBanners(post: @escaping @MainActor (_ id: String, _ title: String, _ body: String) -> Void,
+                             withdraw: @escaping @MainActor (_ ids: [String]) -> Void) -> KeyRequests {
+        onAdded = { request in post(Self.bannerPrefix + request.id, request.bannerTitle, request.bannerBody) }
+        onEnded = { id in withdraw([Self.bannerPrefix + id]) }
         return self
     }
 

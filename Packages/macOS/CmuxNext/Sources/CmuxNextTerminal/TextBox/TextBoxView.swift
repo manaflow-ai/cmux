@@ -1,8 +1,8 @@
 package import AppKit
 import CmuxNextCompat
-package import CmuxNextDesign
-package import CmuxNextIcons
-package import Observation
+import CmuxNextDesign
+import CmuxNextIcons
+import Observation
 
 /// The TextBox strip under a terminal: the submit action button (click or Shift-Tab changes it),
 /// the multi-line editor with its placeholder, and Add Files. It grows with its lines up to

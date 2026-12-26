@@ -102,7 +102,24 @@ def module_files(name: str, path_attr: str | None) -> list[Path]:
     files: set[Path] = set()
     todo = []
     for r in roots:
-        todo += [r] if r.is_file() else [p for p in r.rglob("*") if p.is_file()]
+        if r.is_file():
+            todo.append(r)
+        elif r.is_dir():
+            stack = [os.fspath(r)]
+            while stack:
+                cur = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append(entry.path)
+                                elif entry.is_file(follow_symlinks=True):
+                                    todo.append(Path(entry.path))
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
     while todo:
         f = todo.pop()
         if f in files:

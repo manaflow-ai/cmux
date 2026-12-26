@@ -341,12 +341,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let interactive = crate::cli::place::here_is_interactive();
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
             let agent = crate::cli_caller::in_session_env(crate::tool_env::var);
-            let target = crate::cli::place::new_target(
-                args.host.as_deref(),
-                interactive,
-                folder_named,
-                agent,
-            );
+            let eff = crate::cli::place::effective_host_from_config(args.host.as_deref());
+            let target =
+                crate::cli::place::new_target(eff.as_deref(), interactive, folder_named, agent);
             // The work the pick placed, to place again after a refusal (`place::try_next`).
             let placed_work = match &target {
                 crate::cli::place::Target::Place(work) => Some(*work),
@@ -364,11 +361,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             launch.name.as_deref(),
                             launch.reuse,
                             interactive,
-                            args.host.is_none(),
+                            eff.is_none(),
                             &[],
-                            args.host
-                                .as_deref()
-                                .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                            crate::cli::place::is_auto(eff.as_deref()),
                             crate::cli::place::Agent {
                                 model: args.model.as_deref(),
                                 preset: args.preset.as_deref(),
@@ -497,10 +492,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // The machines whose remote chain refused this automatic start (`place::try_next`).
             let mut refused_here: Vec<String> = Vec::new();
             // A lane host with no room starts it on the peer its placement picks
-            // (`hub/admission_redirect.rs`), asked only of a daemon that lists it. `args.host`:
-            // `--machine local` resolves to no host yet pins the start here, never moved off.
+            // (`hub/admission_redirect.rs`), asked only of a daemon that lists it. `eff`:
+            // `--machine local` or `defaultMachine = "local"` resolves to no host yet pins the start here.
             if asks_place_redirect(
-                args.host.as_deref(),
+                eff.as_deref(),
                 placed,
                 interactive,
                 folder_named,
@@ -595,11 +590,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 launch.name.as_deref(),
                                 launch.reuse,
                                 interactive,
-                                args.host.is_none(),
+                                eff.is_none(),
                                 &refused_here,
-                                args.host
-                                    .as_deref()
-                                    .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                                crate::cli::place::is_auto(eff.as_deref()),
                                 crate::cli::place::Agent {
                                     model: args.model.as_deref(),
                                     preset: args.preset.as_deref(),

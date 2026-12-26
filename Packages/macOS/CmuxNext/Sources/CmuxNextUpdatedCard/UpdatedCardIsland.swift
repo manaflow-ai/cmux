@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextCompat
-import CmuxNextDesign
-public import CmuxNextSidebar
+public import CmuxNextDesign
+public import CmuxNextDesignTokens
 public import CmuxNextUpdater
 import CmuxNextWakeups
 

@@ -27,9 +27,57 @@ type ToggleableItem = ViewedItem & { collapsed?: boolean; version?: number };
 
 export type ViewedChange = { kind: "set"; entry: ViewedFileEntry } | { kind: "clear"; path: string };
 
+const FNV_OFFSET = 0x811c9dc5 | 0;
+const FNV_PRIME = 0x01000193;
+
+function fnv1aRange(hash: number, text: string, start: number, end: number): number {
+  let h = hash | 0;
+  for (let index = start; index < end; index += 1) {
+    h = Math.imul(h ^ text.charCodeAt(index), FNV_PRIME);
+  }
+  return h;
+}
+
+function fnv1aChar(hash: number, code: number): number {
+  return Math.imul((hash | 0) ^ code, FNV_PRIME);
+}
+
+function fnv1aHex(hash: number): string {
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function isModeLineAt(text: string, start: number): boolean {
+  const first = text.charCodeAt(start);
+  if (first === 111) return text.startsWith("old mode ", start);
+  if (first === 110) return text.startsWith("new mode ", start) || text.startsWith("new file mode ", start);
+  if (first === 100) return text.startsWith("deleted file mode ", start);
+  return false;
+}
+
 /** FNV-1a (32-bit) over the hunk text; hex so it is JSON- and path-safe. */
 export function patchFingerprint(patchText: string): string {
-  return fnv1a(hunkSection(patchText));
+  const firstHunk = patchText.startsWith("@@") ? 0 : patchText.indexOf("\n@@");
+  if (firstHunk >= 0) {
+    return fnv1aHex(fnv1aRange(FNV_OFFSET, patchText, firstHunk, patchText.length));
+  }
+  // Binary or metadata-only patches: hash everything except the volatile
+  // `index` line (blob ids change without the content changing).
+  let hash = FNV_OFFSET;
+  let first = true;
+  let start = 0;
+  const len = patchText.length;
+  while (true) {
+    const nl = patchText.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (!patchText.startsWith("index ", start)) {
+      if (!first) hash = fnv1aChar(hash, 10);
+      first = false;
+      hash = fnv1aRange(hash, patchText, start, end);
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return fnv1aHex(hash);
 }
 
 /**
@@ -41,38 +89,38 @@ export function patchFingerprint(patchText: string): string {
  */
 export function blobFingerprint(patchText: string): string | undefined {
   const firstHunk = patchText.startsWith("@@") ? 0 : patchText.indexOf("\n@@");
-  const header = (firstHunk >= 0 ? patchText.slice(0, firstHunk) : patchText).split("\n");
-  const index = header.find((line) => line.startsWith("index "));
-  if (index == null) return undefined;
-  const modes = header.filter((line) => /^(old|new|new file|deleted file) mode /.test(line));
-  return `blob:${fnv1a([index, ...modes].join("\n"))}`;
-}
-
-function hunkSection(patchText: string): string {
-  const firstHunk = patchText.startsWith("@@") ? 0 : patchText.indexOf("\n@@");
-  if (firstHunk >= 0) {
-    return patchText.slice(firstHunk);
+  const limit = firstHunk >= 0 ? firstHunk : patchText.length;
+  let indexStart = -1;
+  let indexEnd = -1;
+  let modeSpans: number[] | null = null;
+  let start = 0;
+  while (true) {
+    const nl = patchText.indexOf("\n", start);
+    const end = nl < 0 || nl > limit ? limit : nl;
+    if (indexStart < 0 && patchText.startsWith("index ", start) && end - start >= 6) {
+      indexStart = start;
+      indexEnd = end;
+    } else if (end - start >= 9 && isModeLineAt(patchText, start)) {
+      if (modeSpans === null) modeSpans = [start, end];
+      else modeSpans.push(start, end);
+    }
+    if (nl < 0 || nl >= limit) break;
+    start = nl + 1;
   }
-  // Binary or metadata-only patches: hash everything except the volatile
-  // `index` line (blob ids change without the content changing).
-  return patchText
-    .split("\n")
-    .filter((line) => !line.startsWith("index "))
-    .join("\n");
+  if (indexStart < 0) return undefined;
+  let hash = fnv1aRange(FNV_OFFSET, patchText, indexStart, indexEnd);
+  if (modeSpans !== null) {
+    for (let i = 0; i < modeSpans.length; i += 2) {
+      hash = fnv1aChar(hash, 10);
+      hash = fnv1aRange(hash, patchText, modeSpans[i]!, modeSpans[i + 1]!);
+    }
+  }
+  return `blob:${fnv1aHex(hash)}`;
 }
 
 /** A hash of a file's whole patch text: equal texts, equal hashes. */
 export function textFingerprint(text: string): string {
-  return fnv1a(text);
-}
-
-function fnv1a(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, "0");
+  return fnv1aHex(fnv1aRange(FNV_OFFSET, text, 0, text.length));
 }
 
 /**
@@ -111,16 +159,34 @@ function patchIdentityFingerprint(fileDiff: any): string {
  */
 const fallbackFingerprints = new WeakMap<object, string>();
 
+function fnv1aPart(hash: number, value: string): number {
+  return fnv1aRange(fnv1aChar(hash, 10), value, 0, value.length);
+}
+
 function hunkStructureFingerprint(fileDiff: any): string {
   const hunks = Array.isArray(fileDiff?.hunks) ? fileDiff.hunks : [];
-  const parts: string[] = [fileName(fileDiff ?? {}, ""), String(fileDiff?.type ?? "")];
-  for (const hunk of hunks) {
-    parts.push(`${hunk.deletionStart},${hunk.deletionCount},${hunk.additionStart},${hunk.additionCount}`);
-    for (const content of hunk.hunkContent ?? []) {
-      parts.push(String(content.type ?? ""), ...(Array.isArray(content.lines) ? content.lines : []));
+  const name = fileName(fileDiff ?? {}, "");
+  let hash = fnv1aRange(FNV_OFFSET, name, 0, name.length);
+  hash = fnv1aPart(hash, String(fileDiff?.type ?? ""));
+  for (let i = 0; i < hunks.length; i += 1) {
+    const hunk = hunks[i];
+    hash = fnv1aPart(hash, `${hunk.deletionStart},${hunk.deletionCount},${hunk.additionStart},${hunk.additionCount}`);
+    const contents = hunk.hunkContent;
+    if (contents != null) {
+      for (let j = 0; j < contents.length; j += 1) {
+        const content = contents[j];
+        hash = fnv1aPart(hash, String(content.type ?? ""));
+        const lines = content.lines;
+        if (Array.isArray(lines)) {
+          for (let k = 0; k < lines.length; k += 1) {
+            const line = lines[k];
+            hash = fnv1aPart(hash, line == null ? "" : typeof line === "string" ? line : String(line));
+          }
+        }
+      }
     }
   }
-  return fnv1a(parts.join("\n"));
+  return fnv1aHex(hash);
 }
 
 /**
@@ -165,7 +231,11 @@ export function applyLoadedViewed(
   if (scopeKey !== session.scopeKey) {
     return null;
   }
-  const viewedByPath = new Map(entries.map((entry) => [entry.path, entry] as const));
+  const viewedByPath = new Map<string, ViewedFileEntry>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    viewedByPath.set(entry.path, entry);
+  }
   for (const [path, entry] of session.localEdits) {
     if (entry == null) {
       viewedByPath.delete(path);

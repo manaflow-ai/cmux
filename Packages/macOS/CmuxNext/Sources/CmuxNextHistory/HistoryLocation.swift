@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One place the user was: a tab in a pane of a workspace, on a machine,
 /// shown in a window (plans/cmux-next/history.md 4.2).

@@ -5,11 +5,9 @@ import Foundation
 /// third-party AI that gets personal data; ``ChiefAIConsent`` names these.
 ///
 /// Chief runs on the person's Mac as an acpmux session of their own coding agent: `claude` by
-/// default, Codex or another installed agent when they pick one. Besides its turns, the brain
-/// compacts its memory, describes attached pictures and judges reactions on one more harness, the
-/// compactor: the owner's `compactor_harness`, else Claude (optchat-chief `host.rs`
-/// `compactor_harness_for`, `default_compactor_harness`; the reaction judge and the image describer
-/// are that compactor's sessions). So a Codex Chief sends to OpenAI and to Anthropic.
+/// default, Codex or another installed agent when they pick one. A memory-only
+/// route can differ from the provider of image descriptions and reactions.
+/// Include both in the services covered by the agreement.
 ///
 /// Only a harness whose service is fixed by the agent itself is named: `claude` (the person's own
 /// Claude Code login), `codex` and `gemini`. Every other harness (an endpoint the person added, such
@@ -53,10 +51,11 @@ public struct ChiefAIProviders: Equatable, Sendable {
             self.init(named: [])
             return
         }
-        // The compactor runs on the owner's choice, else Claude: the brain's default for every
-        // engine the phone can name (a Claude Chief compacts on its own route, the others on `claude`).
-        let roles = [turn, Self.harness(engine.compactorHarness) ?? Self.claude]
-            + [Self.harness(engine.classifierHarness)].compactMap { $0 }
+        // Older reports omit the auxiliary harness. Keep the previous
+        // Claude fallback when the report supplies neither route.
+        let auxiliary = Self.harness(engine.auxiliaryHarness)
+        let roles = [turn, Self.harness(engine.compactorHarness) ?? auxiliary ?? Self.claude]
+            + [auxiliary, Self.harness(engine.classifierHarness)].compactMap { $0 }
         var named: [Provider] = []
         for harness in roles {
             guard let provider = Self.provider(of: harness) else {

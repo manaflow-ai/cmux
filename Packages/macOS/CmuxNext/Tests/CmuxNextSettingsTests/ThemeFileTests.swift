@@ -2,13 +2,14 @@ import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// `appearance.themeFile` (Leo, 2026-11-04: "Linux ricing and the whole dot file situation"): a
 /// look in `~/.config/cmux/themes/<name>.json` applies over cmux-next.json, live as the file is
 /// saved, through the schema's own checks, with its text kept at 4.5:1 contrast.
-@MainActor @Suite(.serialized) struct ThemeFileTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct ThemeFileTests {
     static let accent = ["appearance", "accent"]
     static let borders = ["appearance", "borders"]
     static let edits = ["appearance", "themeEdits"]
@@ -535,8 +536,10 @@ import Testing
     @Test func aNoticeUntilClosedFindsAWindowWhileTheAppIsInactive() {
         let visible = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
                                styleMask: [.titled], backing: .buffered, defer: true)
+        defer { visible.closeAfterTest() }
         let hidden = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
                               styleMask: [.titled], backing: .buffered, defer: true)
+        defer { hidden.closeAfterTest() }
         visible.orderFront(nil)
         defer { visible.orderOut(nil) }
         #expect(visible.isVisible && !hidden.isVisible)

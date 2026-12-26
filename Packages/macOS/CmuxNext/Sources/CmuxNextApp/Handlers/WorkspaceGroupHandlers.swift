@@ -189,9 +189,7 @@ enum WorkspaceGroupHandlers {
         let windows = context.services.windows
         let target = windows.targetWindow(preferring: windows.active?.state.id)
         let machines = context.services.machines, local = machines.local
-        let homes = context.workspaces(inPersonalGroup: id).compactMap { member in
-            machines.daemons.first { daemon in daemon.store.workspaces.contains { $0.id == member.id } }
-        }
+        let homes = context.workspaces(inPersonalGroup: id).compactMap { machines.daemon(forWorkspace: $0.id) }
         let daemon = GroupSpawnHost(memberHomes: homes, local: local).host
         guard daemon === local || daemon.connection != nil else {
             throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)

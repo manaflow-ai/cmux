@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 import Foundation
 
 /// The person's answer to an `ssh://` link's question.

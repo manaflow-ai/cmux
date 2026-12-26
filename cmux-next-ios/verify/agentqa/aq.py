@@ -17,6 +17,8 @@ State (udid, app paths) lives in ~/agentqa/state.json. Evidence goes to
 import datetime
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -63,11 +65,58 @@ def log(msg):
         f.write(line + "\n")
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _pgrep_is_system():
+    return shutil.which("pgrep") in ("/usr/bin/pgrep", "/bin/pgrep")
+
+
+def _linux_pgrep_regex(pattern):
+    rx = re.compile(pattern)
+    pids = []
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 8192)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                cmd = raw.replace(b"\x00", b" ").decode("utf-8", "surrogateescape")
+                if rx.search(cmd):
+                    pids.append(int(name))
+    except OSError:
+        return None
+    pids.sort()
+    return pids
+
+
 def sh(*a, timeout=120, check=False):
     r = subprocess.run(list(a), capture_output=True, text=True, timeout=timeout)
     if check and r.returncode:
         raise RuntimeError(f"{a[0]}: {(r.stderr or r.stdout).strip()[:400]}")
     return r
+
+
+_ORIG_SH = sh
 
 
 def prepare_acpmux(harnesses=None, default="fake"):
@@ -218,7 +267,12 @@ def ocr_text():
 
 def app_pid():
     st = load()
-    r = sh("pgrep", "-f", f"{st['udid']}.*CmuxMobileApp.app/CmuxMobileApp")
+    pat = f"{st['udid']}.*CmuxMobileApp.app/CmuxMobileApp"
+    if sys.platform == "linux" and sh is _ORIG_SH and _subprocess_run_is_real() and _pgrep_is_system():
+        got = _linux_pgrep_regex(pat)
+        if got is not None:
+            return got[0] if got else None
+    r = sh("pgrep", "-f", pat)
     pids = [int(p) for p in r.stdout.split()]
     return pids[0] if pids else None
 
@@ -250,10 +304,17 @@ def rec_start(name):
     this one fails silently and no file is written."""
     rec_stop()
     st = load()
-    for line in sh("pgrep", "-f", f"recordVideo.*{st['udid']}").stdout.split():
+    rec_pat = f"recordVideo.*{st['udid']}"
+    if sys.platform == "linux" and sh is _ORIG_SH and _subprocess_run_is_real() and _pgrep_is_system():
+        rec_pids = _linux_pgrep_regex(rec_pat)
+    else:
+        rec_pids = None
+    if rec_pids is None:
+        rec_pids = [int(line) for line in sh("pgrep", "-f", rec_pat).stdout.split() if line.isdigit()]
+    for pid in rec_pids:
         try:
-            os.kill(int(line), signal.SIGINT)
-        except (ProcessLookupError, ValueError):
+            os.kill(pid, signal.SIGINT)
+        except ProcessLookupError:
             pass
     time.sleep(1.0)
     path = os.path.join(ev_dir(), f"{name}.mp4")
@@ -432,25 +493,37 @@ def trust(cwd=os.path.join(WORK, "proj")):
     return acpmux_rpc("acp.trust.set", {"cwd": cwd, "level": "trusted"})
 
 
-def new_chat(harness_label="fake, Default", timeout=60):
-    """From an open workspace: Tabs > New > New Agent Chat With… > the harness > Start Chat.
-    Returns the seconds from the Start Chat tap to the chat's composer."""
+def new_chat(harness_label="fake", timeout=60):
+    """From an open workspace: Tabs > New > New Agent Chat, then the composer's Model picker >
+    the harness (the new chat's agent until its first message). Returns the seconds from the New
+    Agent Chat tap to the chat's composer."""
     s = _sim()
     if not s.find(label="New", kind="PopUpButton"):
         s.tap_el(s.wait(label="Tabs", timeout=15))
         time.sleep(2)
     s.tap_el(s.wait(label="New", kind="PopUpButton", timeout=10))
     time.sleep(1.2)
-    s.tap_el(s.wait(label="New Agent Chat With…", timeout=10))
-    s.tap_el(s.wait(label=harness_label, timeout=15))
-    time.sleep(0.5)
     t = time.time()
-    s.tap_el(s.wait(label="Start Chat", timeout=10))
+    s.tap_el(s.wait(label="New Agent Chat", timeout=10))
+    opened = None
     while time.time() - t < timeout:
         if any(e.label in ("Send", "Model", "Mode") for e in s.tree()):
-            return round(time.time() - t, 2)
+            opened = round(time.time() - t, 2)
+            break
         time.sleep(0.25)
-    return None
+    if opened is None or not harness_label:
+        return opened
+    s.tap_el(s.wait(label="Model", timeout=10))
+    time.sleep(0.8)
+    before = {e.label for e in s.tree()}
+    s.tap_el(s.wait(prefix=harness_label, timeout=15))
+    time.sleep(0.8)
+    # A harness with models is a submenu: nothing is picked until a model is; take its first.
+    models = [e for e in s.tree() if e.label and e.label not in before and e.kind == "Button"]
+    if models:
+        s.tap_el(models[0])
+        time.sleep(0.5)
+    return opened
 
 
 def send(text):

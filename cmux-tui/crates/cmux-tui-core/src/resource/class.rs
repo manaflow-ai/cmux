@@ -104,6 +104,7 @@ impl ResourceOperation {
                 | Self::ChatList
                 | Self::SidebarViewGet
                 | Self::ClosedList
+                | Self::ClosedLookup
                 | Self::WindowRecordList
                 | Self::SettingsSchema
                 | Self::SettingsList
@@ -142,6 +143,7 @@ impl ResourceOperation {
                 | Self::CloudOwnerGithubRepos
                 | Self::CloudOwnerGithubList
                 | Self::CloudMachineChatAccess
+                | Self::CloudMachinePersonalRead
                 | Self::CloudOwnerTurns
                 | Self::CloudArtifactsRead
                 | Self::RoomList

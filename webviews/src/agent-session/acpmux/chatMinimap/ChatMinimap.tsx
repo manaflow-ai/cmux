@@ -6,6 +6,7 @@
 // it do anything when a reply is streaming"): the rows above the reply draw once, the reply's place is
 // a placeholder with a shimmer (chatMinimap.css), and it draws once when the reply ends. The box then
 // moves only for the person's own scrolling, never for the transcript following the reply. Every listener, observer and timer goes on unmount.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import React, { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { layoutGeometry, transcriptColumn, type AcpmuxRow, type TranscriptLayout } from "../model";
 import { useT } from "../i18n";
@@ -156,7 +157,7 @@ const Minimap = memo(function Minimap({
   // prettier-ignore
   const drawn = useRef({
     scale: 0, draws: 0, at: -Infinity, colors: undefined as MinimapColors | undefined,
-    painted: undefined as Source | undefined, boxHeight: "", transform: "", scrolledAt: -Infinity, atLatest: false, box: { top: 0, height: 0 }, boxScrolled: false,
+    painted: undefined as Source | undefined, boxHeight: "", transform: "", ariaValueNow: "0", scrolledAt: -Infinity, atLatest: false, box: { top: 0, height: 0 }, boxScrolled: false,
   });
   type Timer = ReturnType<typeof setTimeout> | 0;
   const pending = useRef({ frame: 0, timer: 0 as Timer, post: 0 as Timer, sized: false });
@@ -175,16 +176,20 @@ const Minimap = memo(function Minimap({
     if (drawn.current.transform !== transform) box.style.transform = drawn.current.transform = transform;
     const boxHeight = `${drawn.current.box.height}px`;
     if (drawn.current.boxHeight !== boxHeight) box.style.height = drawn.current.boxHeight = boxHeight;
-    placeValue();
+    placeValue(top);
   });
   /// The control's value: the share of the scroller's own range scrolled, written when it changes.
-  const [placeValue] = useState(() => () => {
+  const [placeValue] = useState(() => (scrollTop?: number) => {
     const node = scroller.current;
     const owner = control.current;
     if (!node || !owner) return;
     const range = node.scrollHeight - node.clientHeight;
-    const now = String(range > 0 ? Math.round((100 * Math.min(range, Math.max(0, layoutScrollTop(node)))) / range) : 0);
-    if (owner.getAttribute("aria-valuenow") !== now) owner.setAttribute("aria-valuenow", now);
+    const top = scrollTop ?? layoutScrollTop(node);
+    const now = String(range > 0 ? Math.round((100 * Math.min(range, Math.max(0, top))) / range) : 0);
+    if (drawn.current.ariaValueNow !== now) {
+      drawn.current.ariaValueNow = now;
+      owner.setAttribute("aria-valuenow", now);
+    }
   });
   /// While a reply streams, the rows' changes move nothing on the map, but the range grows under the
   /// reader: the value follows in the box's own frame (set by the scroll effect below).
@@ -345,15 +350,11 @@ const Minimap = memo(function Minimap({
       boxFrame ||= requestAnimationFrame(follow);
     };
     valueFrame.current = () => void (boxFrame ||= requestAnimationFrame(follow));
-    const theme = new MutationObserver(recolor);
-    theme.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme"],
-    });
+    const stopTheme = observeRootAttributes(document, ["class", "style", "data-theme"], recolor);
     window.addEventListener("resize", resize);
     node?.addEventListener("scroll", scrolled, { passive: true });
     return () => {
-      theme.disconnect();
+      stopTheme();
       window.removeEventListener("resize", resize);
       node?.removeEventListener("scroll", scrolled);
       if (state.frame) cancelAnimationFrame(state.frame);
@@ -375,16 +376,39 @@ const Minimap = memo(function Minimap({
     stopScroll(node);
     writeScrollTop(node, physicalScrollTop(node, Math.max(0, y / scale - grab)), "minimap");
   };
-  const press = useRef<{ pointer: number; grab: number } | undefined>(undefined);
+  const press = useRef<{ pointer: number; grab: number; trackTop: number } | undefined>(undefined);
+  const pendingSeek = useRef({ frame: 0, y: 0, grab: 0, dirty: false });
   // Stops following the press (watchPress); the map gone mid-drag leaves no listener behind.
   const stopPress = useRef<() => void>(undefined);
-  useEffect(() => () => stopPress.current?.(), []);
+  useEffect(() => {
+    const seekState = pendingSeek.current;
+    return () => {
+      if (seekState.frame) {
+        cancelAnimationFrame(seekState.frame);
+        seekState.frame = 0;
+      }
+      seekState.dirty = false;
+      stopPress.current?.();
+    };
+  }, []);
+  const flushSeek = () => {
+    const seekState = pendingSeek.current;
+    seekState.frame = 0;
+    if (!seekState.dirty) return;
+    seekState.dirty = false;
+    seek(seekState.y, seekState.grab);
+  };
   const release = () => {
+    const seekState = pendingSeek.current;
+    if (seekState.frame) {
+      cancelAnimationFrame(seekState.frame);
+      seekState.frame = 0;
+    }
+    if (seekState.dirty) flushSeek();
     stopPress.current = undefined;
     press.current = undefined;
     setDragging(false);
   };
-  const local = (event: React.PointerEvent) => event.clientY - event.currentTarget.getBoundingClientRect().top;
 
   return (
     <div className="acpmux-chat-minimap">
@@ -413,13 +437,20 @@ const Minimap = memo(function Minimap({
           const node = scroller.current;
           const scale = drawn.current.scale;
           if (!node || scale <= 0) return;
-          const y = local(event);
+          const seekState = pendingSeek.current;
+          if (seekState.frame) {
+            cancelAnimationFrame(seekState.frame);
+            seekState.frame = 0;
+          }
+          seekState.dirty = false;
+          const trackTop = event.currentTarget.getBoundingClientRect().top;
+          const y = event.clientY - trackTop;
           const at = drawn.current.box;
           // On the box as drawn: drag it from where it was grabbed. Off it: jump there, then drag.
           const inside = y >= at.top && y <= at.top + at.height;
           const grab = inside ? (y - at.top) / scale : live.current.viewportHeight / 2;
           if (!inside) seek(y);
-          press.current = { pointer: event.pointerId, grab };
+          press.current = { pointer: event.pointerId, grab, trackTop };
           setDragging(true);
           // The drag ends on its release, also one the page never hears (over another window, or
           // after the window lost focus mid-drag).
@@ -436,7 +467,15 @@ const Minimap = memo(function Minimap({
         onPointerMove={(event) => {
           const state = press.current;
           if (!state || state.pointer !== event.pointerId) return;
-          seek(local(event), state.grab);
+          const seekState = pendingSeek.current;
+          seekState.y = event.clientY - state.trackTop;
+          seekState.grab = state.grab;
+          seekState.dirty = true;
+          if (typeof requestAnimationFrame !== "function") {
+            flushSeek();
+            return;
+          }
+          if (!seekState.frame) seekState.frame = requestAnimationFrame(flushSeek);
         }}
         onKeyDown={(event) => {
           const node = scroller.current;

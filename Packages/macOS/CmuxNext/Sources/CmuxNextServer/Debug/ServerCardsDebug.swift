@@ -1,6 +1,6 @@
 #if DEBUG
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// `debug.server_card {card, state}` (DEBUG builds): captures of the native server cards from fixtures, with no
 /// account, network, tailnet or machine. `card`: `addServer` (state enter, review, refused, added), `pairInvite`

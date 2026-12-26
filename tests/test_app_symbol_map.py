@@ -18,6 +18,7 @@ import os
 import struct
 import subprocess
 import tempfile
+import lzma
 import unittest
 import uuid
 import zlib
@@ -65,7 +66,7 @@ def expand_names(block: bytes, count: int) -> list[bytes]:
     return names
 
 
-def read_map(path: Path, magic: bytes = b"CMXSYM2\x00") -> dict[uuid.UUID, list[tuple[int, str]]]:
+def read_map(path: Path, magic: bytes = b"CMXSYM3\x00") -> dict[uuid.UUID, list[tuple[int, str]]]:
     data = path.read_bytes()
     assert data[:8] == magic, data[:8]
     (count,) = struct.unpack_from("<I", data, 8)
@@ -74,7 +75,8 @@ def read_map(path: Path, magic: bytes = b"CMXSYM2\x00") -> dict[uuid.UUID, list[
     for _ in range(count):
         key = uuid.UUID(bytes=data[pos:pos + 16])
         (size,) = struct.unpack_from("<I", data, pos + 16)
-        payload = zlib.decompress(data[pos + 20:pos + 20 + size], -15)
+        raw_payload = data[pos + 20:pos + 20 + size]
+        payload = lzma.decompress(raw_payload) if magic == b"CMXSYM3\x00" else zlib.decompress(raw_payload, -15)
         pos += 20 + size
         (n,) = struct.unpack_from("<I", payload, 0)
         cursor, offsets, offset = 4, [], 0
@@ -89,7 +91,7 @@ def read_map(path: Path, magic: bytes = b"CMXSYM2\x00") -> dict[uuid.UUID, list[
                     break
             offset += delta
             offsets.append(offset)
-        if magic == b"CMXSYM2\x00":
+        if magic in (b"CMXSYM2\x00", b"CMXSYM3\x00"):
             names = [name.decode() for name in expand_names(payload[cursor:], n)]
         else:
             names = payload[cursor:].decode().split("\x00")
@@ -157,11 +159,11 @@ class AppSymbolMapTest(unittest.TestCase):
             app = Path(tmp) / "cmux.app"
             (app / "Contents/Resources/bin").mkdir(parents=True)
             exe = app / "Contents/Resources/bin/cmux"
-            # The client reads CMXSYM2: its reader holds the magic (cmux-panic-log symbol_map.rs).
+            # The client reads CMXSYM3: its reader holds the magic (cmux-panic-log symbol_map.rs).
             exe.write_bytes(macho([
                 ("__ZN5tokio7runtime4park17h0123456789abcdefE", 0x0F, 1, TEXT_VMADDR + 0x1000),  # global, kept by -S -x before
                 ("__ZN8cmux_tui4main17hfedcba9876543210E", 0x0F, 1, TEXT_VMADDR + 0x1200),
-            ]) + b"CMXSYM2\x00")
+            ]) + b"CMXSYM3\x00")
             exe.chmod(0o755)
             (app / "Contents/Resources/bin/acpmux").symlink_to("cmux")
             self.strip(app)
@@ -184,6 +186,23 @@ class AppSymbolMapTest(unittest.TestCase):
             (app / "Contents/Resources/cmux-tui-symbols.bin").unlink()
             self.strip(app)
             self.assertFalse((app / "Contents/Resources/cmux-tui-symbols.bin").exists())
+
+    def test_a_client_older_than_cmxsym3_gets_a_cmxsym2_map(self):
+        # A fallback tree's client built before CMXSYM3 carries CMXSYM2 (not CMXSYM3),
+        # so its map stays raw-DEFLATE CMXSYM2.
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "cmux.app"
+            (app / "Contents/Resources/bin").mkdir(parents=True)
+            exe = app / "Contents/Resources/bin/cmux"
+            exe.write_bytes(macho([("__ZN8cmux_tui4main17hfedcba9876543210E", 0x0F, 1, TEXT_VMADDR + 0x1200)])
+                            + b"CMXSYM2\x00")
+            exe.chmod(0o755)
+            self.strip(app)
+            symbols = read_map(app / "Contents/Resources/cmux-tui-symbols.bin", b"CMXSYM2\x00")
+            self.assertEqual(symbols, {SLICE_UUID: [
+                (0x1200, "_ZN8cmux_tui4main17h0000000000000000E"),
+                (0x2000, ""),
+            ]})
 
     def test_a_client_older_than_cmxsym2_gets_a_cmxsym1_map(self):
         # cmux#52364 F1: a nightly can bundle a fallback tree's client built before CMXSYM2;

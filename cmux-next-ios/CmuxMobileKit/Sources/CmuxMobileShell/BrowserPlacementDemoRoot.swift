@@ -1,4 +1,5 @@
 #if DEBUG && os(iOS)
+import CmuxMobileArtifacts
 import CmuxMobileBrowserStream
 import CmuxMobileDesign
 import CmuxMobileModel
@@ -53,19 +54,9 @@ public struct BrowserPlacementDemoRoot: View {
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-browser-placement")
         let kind = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "html"
-        _fixture = State(initialValue: Self.fixture(kind: kind))
-    }
-
-    /// One fixture per launch: the app's scene builds this root again on every change it reads, and
-    /// `State(initialValue:)` evaluates its argument each time. A fresh fixture per build made a new tab
-    /// source and phone page (a web view and a Mac file read) each time: hundreds of WebKit processes in
-    /// a minute, until the simulator's process bound shut it down.
-    private static var made: [String: BrowserPlacementDemoFixture] = [:]
-    private static func fixture(kind: String) -> BrowserPlacementDemoFixture {
-        if let fixture = made[kind] { return fixture }
-        let fixture = BrowserPlacementDemoFixture(kind: kind)
-        made[kind] = fixture
-        return fixture
+        // Once per launch (`DemoFixtures`): a fresh fixture per build was a tab source and a phone page
+        // (a web view and a Mac file read) per build.
+        _fixture = State(initialValue: DemoFixtures.once(kind) { BrowserPlacementDemoFixture(kind: kind) })
     }
 
     public var body: some View {
@@ -179,15 +170,15 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         directory.opener = { transport }
         let native = NativeBrowserTabs.unsaved()
         native.preference = { preference }
-        native.seedWindow = .zero
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.
         native.mirrorAvailable = { [directory] _ in directory.isLive }
-        native.readMacHTML = { url, _ in
+        let reportHTML = BrowserPlacementDemoFixture.reportHTML
+        native.macFiles = ClosureMacFileReader { path in
             try await Task.sleep(for: .milliseconds(250))
-            if url.path().hasPrefix("/private/tmp") {
+            if path.hasPrefix("/private/tmp") {
                 throw DemoUnreadable()
             }
-            return BrowserPlacementDemoFixture.reportHTML
+            return Data(reportHTML.utf8)
         }
         let url = URL(string: address)
         let serverDown = kind.hasPrefix("localhost-")

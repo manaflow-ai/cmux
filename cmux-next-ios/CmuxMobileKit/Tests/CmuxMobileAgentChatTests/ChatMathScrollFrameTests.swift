@@ -231,6 +231,86 @@ import UIKit
         /// Web views alive after this frame, and math bodies on screen holding none (waiting for one).
         var live = 0
         var waitingOnScreen = 0
+        /// The main thread's retired instructions and cycles in this frame, and its CPU time (ms) on each kind of
+        /// core (performance level 0 the fastest); nil and empty where the kernel does not count them.
+        var instructions: UInt64?
+        var cycles: UInt64?
+        var cpuMsByLevel: [Double] = []
+        /// The frame's main-thread work (ms) at this run's own pace (`calibrated`); its CPU time where no
+        /// instructions were counted.
+        var workMs: Double = 0
+    }
+
+    /// The main thread's counters from the kernel (`proc_pidinfo` `PROC_PIDTHREADCOUNTS`, macOS 14 / iOS 17).
+    struct ThreadCounts {
+        var instructions: UInt64
+        var cycles: UInt64
+        var cpuMsByLevel: [Double]
+        static func - (now: ThreadCounts, then: ThreadCounts) -> ThreadCounts {
+            ThreadCounts(instructions: now.instructions &- then.instructions, cycles: now.cycles &- then.cycles,
+                         cpuMsByLevel: zip(now.cpuMsByLevel, then.cpuMsByLevel).map { $0 - $1 })
+        }
+    }
+
+    private typealias ProcPidInfo = @convention(c) (Int32, Int32, UInt64, UnsafeMutableRawPointer?, Int32) -> Int32
+    /// `proc_pidinfo` from libSystem (the iOS SDK declares no libproc.h); `RTLD_DEFAULT` is -2.
+    private static let procPidInfo: ProcPidInfo? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "proc_pidinfo")
+        .map { unsafeBitCast($0, to: ProcPidInfo.self) }
+    private static let msPerTick: Double = {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return Double(timebase.numer) / Double(timebase.denom) / 1_000_000
+    }()
+
+    /// The calling thread's counters; nil where the kernel counts no instructions for it.
+    static func mainThreadCounts() -> ThreadCounts? {
+        guard let procPidInfo else { return nil }
+        var thread: UInt64 = 0
+        pthread_threadid_np(nil, &thread)
+        // struct proc_threadcounts: a 16-bit length and 6 reserved bytes, then for each performance level five
+        // UInt64: instructions, cycles, user and system time (mach ticks), energy (nJ).
+        let header = 8, stride = 40, levels = 4
+        var buffer = [UInt8](repeating: 0, count: header + levels * stride)
+        let size = buffer.withUnsafeMutableBytes { procPidInfo(getpid(), 34 /* PROC_PIDTHREADCOUNTS */, thread, $0.baseAddress, Int32($0.count)) }
+        guard size >= Int32(header + stride) else { return nil }
+        let counted = min((Int(size) - header) / stride, levels)
+        return buffer.withUnsafeBytes { bytes in
+            func word(_ level: Int, _ field: Int) -> UInt64 { bytes.loadUnaligned(fromByteOffset: header + level * stride + field * 8, as: UInt64.self) }
+            let counts = ThreadCounts(instructions: (0 ..< counted).map { word($0, 0) }.reduce(0, &+),
+                                      cycles: (0 ..< counted).map { word($0, 1) }.reduce(0, &+),
+                                      cpuMsByLevel: (0 ..< counted).map { Double(word($0, 2) &+ word($0, 3)) * msPerTick })
+            return counts.instructions > 0 ? counts : nil
+        }
+    }
+
+    /// Each frame's main-thread work (ms) at this run's own pace: its retired instructions over the rate the main
+    /// thread retired them at in this run (instructions a CPU-ms, the median over frames of at least 2 ms). A host
+    /// that starves the thread (moves it to a slower core, shares its caches, slows its clock) makes the same
+    /// instructions take more CPU time; counted this way that frame costs the app's work, not the host's, and the
+    /// 16.7 ms budget stays 16.7 ms of this run's own frames. Where the kernel counts no instructions (fewer than 20
+    /// such frames), a frame's work is its CPU time. Returns the rate (nil: CPU time).
+    static func calibrated(_ frames: [Frame]) -> (frames: [Frame], instructionsPerMs: Double?) {
+        let rates = frames.compactMap { f in f.instructions.flatMap { f.cpuMs >= 2 && $0 > 0 ? Double($0) / f.cpuMs : nil } }
+        guard rates.count >= 20 else {
+            return (frames.map { var f = $0; f.workMs = f.cpuMs; return f }, nil)
+        }
+        let rate = percentile(rates, 0.5)
+        return (frames.map { var f = $0; f.workMs = f.instructions.map { Double($0) / rate } ?? f.cpuMs; return f }, rate)
+    }
+
+    /// Proof twins, off here: `stallTwin` burns 200 ms of main-thread CPU in each settle pass that has bodies to
+    /// fill (the budget must catch it); `hogTwin` keeps every core busy beside the run, a starved host (the budget
+    /// must not count it as the app's work).
+    static let stallTwin = false, hogTwin = false
+    static var burnSink: UInt64 = 0
+
+    static func burn(ms: Double) {
+        let until = mainThreadCPUSeconds() + ms / 1000
+        var x = burnSink | 1
+        while mainThreadCPUSeconds() < until {
+            for _ in 0 ..< 10_000 { x = x &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407 }
+        }
+        burnSink = x
     }
 
     static func mainThreadCPUSeconds() -> Double {
@@ -255,6 +335,7 @@ import UIKit
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             var lastTimestamp: CFTimeInterval?
             var lastCPU = mainThreadCPUSeconds()
+            var lastCounts = mainThreadCounts()
             var lastHeights = rowHeights(scroll)
             var lastFrames = rowFrames(scroll)
             var lastOffset = scroll.contentOffset.y
@@ -269,6 +350,7 @@ import UIKit
             var token: FrameClock.Token?
             token = FrameClock.shared.subscribe { frame in
                 let cpu = mainThreadCPUSeconds()
+                let counts = mainThreadCounts()
                 let rows = rowFrames(scroll)
                 let heights = rows.mapValues(\.height)
                 let bodies = bodyHeights(rig)
@@ -285,14 +367,22 @@ import UIKit
                     let shown = mathOnScreen(rig)
                     let drawn = shown.filter(\.isPainted).count
                     let entered = shown.filter { !lastShown.contains(ObjectIdentifier($0)) }
-                    recorded.append(Frame(index: recorded.count, intervalMs: (frame.timestamp - lastTimestamp) * 1000,
+                    var recordedFrame = Frame(index: recorded.count, intervalMs: (frame.timestamp - lastTimestamp) * 1000,
                                           nominalMs: max(frame.nominal, 1.0 / 120) * 1000, cpuMs: (cpu - lastCPU) * 1000,
                                           moving: lastStep != 0, resized: resized, bodiesResized: bodiesResized, jumped: jumped, text: shown.count - drawn, drawn: drawn,
                                           entered: entered.count, enteredAsText: entered.filter { !$0.isPainted }.count,
                                           reveals: paint.flatMap { now in lastPaint.map { now.answers - $0.answers } },
                                           paintMs: paint.flatMap { now in lastPaint.map { (now.seconds - $0.seconds) * 1000 } },
                                           took: holding.subtracting(lastHolding).count, gave: lastHolding.subtracting(holding).count,
-                                          live: WebMarkdownRenderer.shared.census.live, waitingOnScreen: shown.filter { !$0.isShowing }.count))
+                                          live: WebMarkdownRenderer.shared.census.live, waitingOnScreen: shown.filter { !$0.isShowing }.count)
+                    if let counts, let lastCounts {
+                        let spent = counts - lastCounts
+                        recordedFrame.instructions = spent.instructions
+                        recordedFrame.cycles = spent.cycles
+                        recordedFrame.cpuMsByLevel = spent.cpuMsByLevel
+                    }
+                    recordedFrame.workMs = recordedFrame.cpuMs
+                    recorded.append(recordedFrame)
                 }
                 lastHolding = holding
                 lastTimestamp = frame.timestamp
@@ -314,17 +404,19 @@ import UIKit
                 if lastStep != 0 { scroll.contentOffset.y = y }
                 // The frame's own bookkeeping is not the app's work.
                 lastCPU = mainThreadCPUSeconds()
+                lastCounts = mainThreadCounts()
             }
         }
         return recorded
     }
 
     static func tsv(_ frames: [Frame]) -> String {
-        var tsv = "frame\tinterval_ms\tnominal_ms\tcpu_ms\tmoving\tresized\tbodies_resized\tjumped\tentered\tentered_as_text\ttext\tdrawn\treveals\tpaint_ms\ttook\tgave\tlive\twaiting_on_screen\n"
+        var tsv = "frame\tinterval_ms\tnominal_ms\tcpu_ms\tmoving\tresized\tbodies_resized\tjumped\tentered\tentered_as_text\ttext\tdrawn\treveals\tpaint_ms\ttook\tgave\tlive\twaiting_on_screen\twork_ms\tinstructions\tcycles\tcpu_ms_by_level\n"
         for f in frames {
             tsv += "\(f.index)\t\(String(format: "%.2f", f.intervalMs))\t\(String(format: "%.2f", f.nominalMs))\t\(String(format: "%.2f", f.cpuMs))\t"
                 + "\(f.moving)\t\(f.resized)\t\(f.bodiesResized)\t\(f.jumped)\t\(f.entered)\t\(f.enteredAsText)\t\(f.text)\t\(f.drawn)\t\(f.reveals.map(String.init) ?? "-")\t\(f.paintMs.map { String(format: "%.3f", $0) } ?? "-")\t"
-                + "\(f.took)\t\(f.gave)\t\(f.live)\t\(f.waitingOnScreen)\n"
+                + "\(f.took)\t\(f.gave)\t\(f.live)\t\(f.waitingOnScreen)\t\(String(format: "%.2f", f.workMs))\t\(f.instructions.map(String.init) ?? "-")\t"
+                + "\(f.cycles.map(String.init) ?? "-")\t\(f.cpuMsByLevel.map { String(format: "%.2f", $0) }.joined(separator: ","))\n"
         }
         return tsv
     }
@@ -440,7 +532,9 @@ import UIKit
     /// take the web views the bodies that left gave back, a few a frame, and no frame that does takes more than a
     /// 60 Hz frame either; at rest every web view is on screen (a body there waits only when more show than the cap).
     ///
-    /// A frame's cost is the main thread's CPU time between two frames (`mainThreadCPUSeconds`), which counts
+    /// A frame's cost is the main thread's work between two frames: its retired instructions at this run's own
+    /// pace (`calibrated`), so a host that starves the thread does not read as the app's work; the wall interval
+    /// stays in the log only to tell the two apart. That work (as its CPU time, `mainThreadCPUSeconds`) counts
     /// every other `@MainActor` suite's work on that thread in the same frame, so it runs only in a run of its own
     /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside `ChatFollowMotionTests` in one
     /// process (2026-12-06), one settling frame read 24.6 ms against the 16.7 ms budget (T54).
@@ -455,6 +549,8 @@ import UIKit
         }
         let budgetMs = 1000.0 / 60, step: CGFloat = 40
         let burst = 24, pauses = 8, restLimit = 2.0
+        // The limit is this many frames too: a starved host can draw 4 frames in 2 s, and the bodies fill a few a frame.
+        let restFrames = 120
         var phase = 0, inPhase = 0
         var restStarted: Date?
         var steady = 0
@@ -463,7 +559,12 @@ import UIKit
         var rests: [(frames: Int, live: Int, waiting: Int, drawnOnScreen: Int, drawnHolders: Bool)] = []
         let total = (burst + 240) * pauses + burst
         var stopped = false
-        let frames = await Self.drive(rig, frames: total) {
+        #if DEBUG
+        if Self.stallTwin { WebMarkdownPlaces.settleWillTake = { Self.burn(ms: 200) } }
+        defer { WebMarkdownPlaces.settleWillTake = nil }
+        #endif
+        let hog = Self.hogTwin ? ChatMathHog(threads: ProcessInfo.processInfo.activeProcessorCount) : nil
+        let driven = await Self.drive(rig, frames: total) {
             if stopped { return 0 }
             inPhase += 1
             if phase % 2 == 0 {
@@ -487,7 +588,7 @@ import UIKit
             steady = heights == lastHeights && holders == lastHolders && shown.allSatisfy(\.isPainted) ? steady + 1 : 0
             lastHeights = heights
             lastHolders = holders
-            let timedOut = Date().timeIntervalSince(restStarted ?? Date()) > restLimit
+            let timedOut = inPhase >= restFrames && Date().timeIntervalSince(restStarted ?? Date()) > restLimit
             guard steady >= 10 || timedOut else { return 0 }
             let census = WebMarkdownRenderer.shared.census
             let onScreen = Self.mathOnScreen(rig)
@@ -497,6 +598,8 @@ import UIKit
             inPhase = 1
             return -step
         }
+        hog?.stop()
+        let (frames, instructionsPerMs) = Self.calibrated(driven)
         await Self.settle(rig, seconds: 10)
         Attachment.record(Self.tsv(frames), named: "chatmath-dense-frames.tsv")
 
@@ -505,17 +608,25 @@ import UIKit
         let still = frames.filter { !$0.moving }
         // The case the bound is for: every web view the renderer may have is alive and bodies on screen wait.
         let pressed = moving.filter { $0.live >= cap && $0.waitingOnScreen > 0 }
-        let takingMoving = moving.filter { $0.took > 0 }
-        let overBudgetMoving = moving.filter { $0.cpuMs > budgetMs }
-        let overBudgetStill = still.filter { $0.cpuMs > budgetMs }
+        // A frame after a stall longer than the settle time (`WebMarkdownPlaces.rest`) follows a rest by the rule, so a
+        // body may take a web view in it; its work still counts against the budget.
+        let stalls = moving.filter { $0.intervalMs > ChatMathShim.rest * 1000 }
+        let takingMoving = moving.filter { $0.took > 0 && $0.intervalMs <= ChatMathShim.rest * 1000 }
+        let overBudgetMoving = moving.filter { $0.workMs > budgetMs }
+        let overBudgetStill = still.filter { $0.workMs > budgetMs }
         // The frames that fill the waiting bodies once the transcript rests (`settle`, a few a frame).
-        let overBudgetSettle = still.filter { $0.took > 0 && $0.cpuMs > budgetMs }
+        let overBudgetSettle = still.filter { $0.took > 0 && $0.workMs > budgetMs }
         let movingCPU = moving.map(\.cpuMs), stillCPU = still.map(\.cpuMs)
         func describe(_ f: Frame) -> String {
-            "#\(f.index) cpu=\(String(format: "%.1f", f.cpuMs))ms interval=\(String(format: "%.1f", f.intervalMs))ms took=\(f.took) gave=\(f.gave) live=\(f.live) waiting=\(f.waitingOnScreen) entered=\(f.entered)"
+            "#\(f.index) work=\(String(format: "%.1f", f.workMs))ms cpu=\(String(format: "%.1f", f.cpuMs))ms "
+                + "cpuByLevel=\(f.cpuMsByLevel.map { String(format: "%.1f", $0) }) interval=\(String(format: "%.1f", f.intervalMs))ms took=\(f.took) gave=\(f.gave) live=\(f.live) waiting=\(f.waitingOnScreen) entered=\(f.entered)"
         }
-        let line = "CHATMATH-DENSE frames=\(frames.count) moving=\(moving.count) pressed=\(pressed.count) rests=\(rests.count) "
+        let settleWork = still.filter { $0.took > 0 }.map(\.workMs)
+        let line = "CHATMATH-DENSE measure=\(instructionsPerMs.map { String(format: "instructions@%.0f/ms", $0) } ?? "cpu") "
+            + "stallTwin=\(Self.stallTwin) hogTwin=\(Self.hogTwin) settleWork mean=\(String(format: "%.2f", settleWork.reduce(0, +) / Double(max(settleWork.count, 1)))) "
+            + "max=\(String(format: "%.2f", settleWork.max() ?? 0)) frames=\(frames.count) moving=\(moving.count) pressed=\(pressed.count) rests=\(rests.count) "
             + "restLive=\(rests.map(\.live)) restDrawnOnScreen=\(rests.map(\.drawnOnScreen)) restWaiting=\(rests.map(\.waiting)) restFrames=\(rests.map(\.frames)) "
+            + "stalls=\(stalls.count) tookInStalls=\(stalls.map(\.took).reduce(0, +)) "
             + "tookMoving=\(moving.map(\.took).reduce(0, +)) gaveMoving=\(moving.map(\.gave).reduce(0, +)) "
             + "tookStill=\(still.map(\.took).reduce(0, +)) gaveStill=\(still.map(\.gave).reduce(0, +)) "
             + "movingCPU p50=\(String(format: "%.2f", Self.percentile(movingCPU, 0.5))) p99=\(String(format: "%.2f", Self.percentile(movingCPU, 0.99))) max=\(String(format: "%.2f", movingCPU.max() ?? 0)) "
@@ -532,8 +643,8 @@ import UIKit
         let rested = rests.filter { $0.waiting > 0 && $0.drawnOnScreen < cap }
         #expect(rested.isEmpty, "at rest, bodies on screen waited while fewer than \(cap) on screen held a web view: \(rested)")
         #expect(takingMoving.isEmpty, "\(takingMoving.count) moving frames gave a math body a web view: \(takingMoving.prefix(4).map(describe).joined(separator: "; "))")
-        #expect(overBudgetSettle.isEmpty, "\(overBudgetSettle.count) frames that gave waiting bodies web views at rest took more than \(String(format: "%.1f", budgetMs)) ms of main-thread time: \(overBudgetSettle.prefix(4).map(describe).joined(separator: "; "))")
-        #expect(overBudgetMoving.isEmpty, "\(overBudgetMoving.count) moving frames took more than \(String(format: "%.1f", budgetMs)) ms of main-thread time: \(overBudgetMoving.prefix(4).map(describe).joined(separator: "; "))")
+        #expect(overBudgetSettle.isEmpty, "\(overBudgetSettle.count) frames that gave waiting bodies web views at rest took more than \(String(format: "%.1f", budgetMs)) ms of main-thread work: \(overBudgetSettle.prefix(4).map(describe).joined(separator: "; "))")
+        #expect(overBudgetMoving.isEmpty, "\(overBudgetMoving.count) moving frames took more than \(String(format: "%.1f", budgetMs)) ms of main-thread work: \(overBudgetMoving.prefix(4).map(describe).joined(separator: "; "))")
     }
 
     /// A transcript with no math (listperf's chat-200) never reaches the web renderer: opening it and scrolling it
@@ -654,5 +765,24 @@ import UIKit
         let resizedList = resizedMoving.prefix(4).map(describe).joined(separator: "; ")
         #expect(resizedMoving.isEmpty, "\(resizedMoving.count) frames changed the height of a row or math body on screen, or moved rows on screen, while the transcript moved: \(resizedList)")
     }
+}
+
+/// Every core busy beside a run (`ChatMathScrollFrameTests.hogTwin`): a starved host, from inside the process.
+final class ChatMathHog: @unchecked Sendable {
+    private let running = Atomic<Bool>(true)
+
+    init(threads: Int) {
+        for _ in 0 ..< threads {
+            let thread = Thread { [self] in
+                var x: UInt64 = 1
+                while running.load(ordering: .relaxed) { x = x &* 3 &+ 1 }
+                withExtendedLifetime(x) {}
+            }
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+    }
+
+    func stop() { running.store(false, ordering: .relaxed) }
 }
 #endif

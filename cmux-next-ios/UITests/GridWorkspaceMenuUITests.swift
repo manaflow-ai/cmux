@@ -3,12 +3,14 @@ import XCTest
 /// The tab grid's More (the top-right ellipsis) has every action on the workspace as a whole
 /// (Aziz, 2026-12-15: "the top-right ellipsis menu should have workspace-level actions (rename,
 /// pin, move to group, close workspace, etc.)"; 2026-12-17: "the top right ellipsis should have
-/// more things, all intra-workspace level actions in particular"), in four sections: New (the
-/// grid's (+) options); Select Tabs; under the workspace's name Rename…, Appearance, Pin, Mark as
+/// more things, all intra-workspace level actions in particular"), in three sections: Select Tabs;
+/// under the workspace's name Rename…, Appearance, Pin, Mark as
 /// Read / Unread, Duplicate, Move to Group… and Copy Link (short, so no row wraps; VoiceOver reads
 /// "Rename Workspace" and so on); Close All Tabs and Close Workspace last. Each row does what its
-/// other entry point does: New opens a tab as (+), Select Tabs enters the grid's selection, Close
-/// All Tabs asks first, Rename asks over the grid, Close asks then leaves for Workspaces.
+/// other entry point does: Select Tabs enters the grid's selection, Close
+/// All Tabs asks first, Rename asks over the grid, Close asks then leaves for Workspaces. It has no
+/// New (Aziz, 2026-12-19): the grid's (+) at the bottom left of the same screen opens new tabs
+/// (`GridMoreNoNewUITests`).
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=GridWorkspaceMenuUITests --artifact artifacts/ios-sim/evidence.zip
@@ -69,7 +71,6 @@ final class GridWorkspaceMenuUITests: XCTestCase {
         static let group = Row(id: "workspace.group", shown: ["Move to Group…"], spoken: ["Move Workspace to Group"])
         static let ungroup = Row(id: "workspace.group.remove", shown: ["Remove from Group"], spoken: ["Remove Workspace from Group"])
         static let duplicate = Row(id: "workspace.duplicate", shown: ["Duplicate"], spoken: ["Duplicate Workspace"])
-        static let newTab = Row(id: "workspace.newTab", shown: ["New", "New Tab"], spoken: ["New", "New Tab"])
         static let selectTabs = Row(id: "workspace.selectTabs", shown: ["Select Tabs"], spoken: ["Select Tabs"])
         static let appearance = Row(id: "workspace.appearance", shown: ["Appearance"], spoken: ["Appearance"])
         static let unread = Row(id: "workspace.unread", shown: ["Mark as Read", "Mark as Unread"],
@@ -92,15 +93,15 @@ final class GridWorkspaceMenuUITests: XCTestCase {
     @MainActor
     private func pinRow(_ app: XCUIApplication) -> XCUIElement { row(app, .pin) }
 
-    /// The menu's four sections, top to bottom: New, Select Tabs, the workspace's rows, then Close
-    /// All Tabs and Close Workspace, last.
+    /// The menu's three sections, top to bottom: Select Tabs, the workspace's rows, then Close All
+    /// Tabs and Close Workspace, last.
     @MainActor
-    func testMoreListsEveryWorkspaceActionInFourSections() throws {
+    func testMoreListsEveryWorkspaceActionInThreeSections() throws {
         for appearance in ["dark", "light"] {
             let app = openGrid(appearance: appearance)
             openMore(app)
             shot(app, "more-\(appearance)")
-            let rows: [(Row, String)] = [(.newTab, "New"), (.selectTabs, "Select Tabs"), (.rename, "Rename…"), (.appearance, "Appearance"),
+            let rows: [(Row, String)] = [(.selectTabs, "Select Tabs"), (.rename, "Rename…"), (.appearance, "Appearance"),
                                          (.pin, "Pin or Unpin"), (.unread, "Mark as Read or Unread"), (.duplicate, "Duplicate"),
                                          (.group, "Move to Group…"), (.closeAll, "Close All Tabs"), (.close, "Close Workspace")]
             for (r, name) in rows {
@@ -121,7 +122,7 @@ final class GridWorkspaceMenuUITests: XCTestCase {
             openMore(app)
             shot(app, "more-many-tabs-\(appearance)")
             let screen = app.windows.firstMatch.frame
-            for r in [Row.newTab, .selectTabs, .rename, .duplicate, .closeAll, .close] {
+            for r in [Row.selectTabs, .rename, .duplicate, .closeAll, .close] {
                 let found = row(app, r)
                 XCTAssertTrue(found.exists && screen.contains(found.frame), "\(appearance): \(r.id) on screen with forty tabs\n\(app.debugDescription)")
             }
@@ -129,19 +130,17 @@ final class GridWorkspaceMenuUITests: XCTestCase {
         }
     }
 
-    /// New opens on the grid's (+) options; choosing one opens a new tab, as (+) does: the grid
-    /// zooms into it, and the grid counts one tab more.
+    /// A new tab is the grid's (+), not a row of More: (+) opens on its options; choosing one opens
+    /// a new tab, the grid zooms into it, and the grid counts one tab more.
     @MainActor
-    func testNewOpensATabAsThePlusButtonDoes() throws {
+    func testPlusOpensATab() throws {
         let app = openGrid()
         let before = (1 ... 60).first { app.gridTabCount($0).exists }
-        openMore(app)
-        let new = row(app, .newTab)
-        new.tap()
+        app.descendants(matching: .any)["tabs.overview.new"].firstMatch.tap()
         let terminal = app.buttons["New Terminal"].firstMatch
         if terminal.waitForExistence(timeout: 3) {
             pause(1.0)
-            shot(app, "new-submenu")
+            shot(app, "plus-menu")
             terminal.tap()
         }
         XCTAssertTrue(app.buttons["tabs.overview.more"].waitForNonExistence(timeout: 10), "the grid zooms into the new tab\n\(app.debugDescription)")

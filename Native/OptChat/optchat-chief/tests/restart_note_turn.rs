@@ -5,7 +5,7 @@
 //! note was consumed when it was logged, so nothing else wakes the Chief for
 //! it, and the person ends up typing "go on".
 
-mod common;
+use crate::common;
 
 use common::*;
 use optchat_chief::brain::Input;

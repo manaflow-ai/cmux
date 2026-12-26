@@ -113,6 +113,7 @@ fn engine_show_prints_the_resolved_cli_of_each_role() {
         version: "2.1.303 (Claude Code)".into(),
     };
     let resolved = ResolvedEngine {
+        turn_route: None,
         turn: Some(claude.clone()),
         compactor: Some(claude.clone()),
         subagent: Some(claude),

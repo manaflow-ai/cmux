@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import CmuxNextDesign
 
 // `sidebar.style` = rail (plans/cmux-next/minimal-sidebar.md): while closed the container is the

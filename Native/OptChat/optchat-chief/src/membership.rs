@@ -127,14 +127,17 @@ impl Membership {
         cmux_chief::rules::is_owner_message_as(summary, message, &self.owner)
     }
 
-    /// The acpmux session that sent the owner's `message` through the CLI
-    /// (`cmux_chief::rules::agent_sender_as`); None for anyone else's.
+    /// A relay through another participant is still an agent, but
+    /// cannot authenticate a name or claim any trusted session.
     pub fn agent_sender(
         &self,
         summary: &Summary,
         message: &Message,
     ) -> Option<cmux_conversation::agent_sender::AgentSender> {
-        cmux_chief::rules::agent_sender_as(summary, message, &self.owner)
+        cmux_chief::rules::agent_sender_as(summary, message, &self.owner).or_else(|| {
+            cmux_conversation::agent_sender::of_message(message)?;
+            cmux_conversation::agent_sender::AgentSender::new("unverified", None, None)
+        })
     }
 
     pub fn is_default(&self) -> bool {

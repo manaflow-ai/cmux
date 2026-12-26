@@ -34,15 +34,55 @@ fn call(op: &str, request: &Value) -> Result<Value, i32> {
     if code == CMUX_DAEMON_LAUNCH_OK { Ok(take(&mut out)) } else { Err(code) }
 }
 
-/// A local Cloud read must not require starting the CLI or a network runtime.
-#[test]
-fn c_abi_cloud_launch_local_preserves_selection_and_fetch_boundary() {
+fn cloud_test_home() -> std::path::PathBuf {
     let home = std::env::temp_dir().join(format!(
         "cmux-cloud-launch-{}-{}",
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
     std::fs::create_dir(&home).expect("unique test home");
+    home
+}
+
+#[test]
+fn c_abi_release_launch_keeps_production_sign_in() {
+    use serde_json::json;
+
+    let home = cloud_test_home();
+    for bundle in ["com.cmuxterm.app", "com.cmuxterm.app.rc"] {
+        for op in ["cloud_environment_local", "cloud_environment_launch_read"] {
+            for (arguments, environment) in [
+                (json!([]), json!({})),
+                (json!(["cmux", "--cloud-backend", "staging"]), json!({})),
+                (json!(["cmux", "--cloud-backend=preview-17"]), json!({})),
+                (json!([]), json!({"CMUX_NEXT_CLOUD_ENV": "dev"})),
+                (
+                    json!([]),
+                    json!({"CMUX_NEXT_CLOUD_BACKEND": "https://cloud-api-staging.cmux.dev"}),
+                ),
+            ] {
+                let request = json!({
+                    "bundleId": bundle, "home": home,
+                    "arguments": arguments, "environment": environment,
+                });
+                let reply = call(op, &request).expect("Cloud launch read");
+                let selected = &reply["selection"];
+                assert_eq!(selected["auth_web_origin"], "https://cmux.com", "{op}: {request}");
+                assert_eq!(selected["name"], "prod", "{op}: {request}");
+                assert_eq!(
+                    selected["stack_project_id"],
+                    cmux_cloud_environment::PRODUCTION_STACK_PROJECT
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// A local Cloud read must not require starting the CLI or a network runtime.
+#[test]
+fn c_abi_cloud_launch_local_preserves_selection_and_fetch_boundary() {
+    let home = cloud_test_home();
     let request = |args: Value, environment: Value| {
         serde_json::json!({
             "bundleId": "com.cmuxterm.app.debug.recovery", "home": home,

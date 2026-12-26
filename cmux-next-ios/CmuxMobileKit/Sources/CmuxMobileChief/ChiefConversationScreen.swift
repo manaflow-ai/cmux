@@ -152,7 +152,7 @@ extension ChiefConversationScreen {
                 .accessibilityIdentifier("chief.teams")
             }
         }
-        ToolbarItem(placement: .principal) {
+        CmuxMobileToolbarItem(placement: .principal, hidden: true) {
             // In the title's place, so the tab's title ("Chief") never shows over the avatar.
             Color.clear
                 .frame(width: 80, height: 44)
@@ -160,13 +160,65 @@ extension ChiefConversationScreen {
                 .onTapGesture { link.container?.presentSettings() }
                 .accessibilityHidden(true)
         }
-        .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
             // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
             // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).
-            ChiefBarTrailing(link: link)
-                .frame(width: ChiefBarTrailing.width, height: 44)
+            ChiefBarTrailingItem(link: link)
         }
+        // iPhone Duo: into the vertical bar under Teams (or Back), as Messages keeps its header's
+        // buttons there and the top-leading corner for the avatar and name. A custom view stays in
+        // a horizontal bar unless it asks.
+        .chiefVerticalPreferred()
+    }
+}
+
+/// The "…" as the bar's item, sized for the bar it is in: 36 by 44 in a horizontal bar (a 44 pt
+/// circle of glass), and square in iPhone Duo's vertical bar, so its glass is a circle like the
+/// bar's other buttons.
+struct ChiefBarTrailingItem: View {
+    let link: ChiefScreenLink
+
+    var body: some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            EdgeAware(link: link)
+        } else {
+            sized(inVerticalBar: false)
+        }
+        #else
+        sized(inVerticalBar: false)
+        #endif
+    }
+
+    func sized(inVerticalBar: Bool) -> some View {
+        ChiefBarTrailing(link: link)
+            .frame(width: ChiefBarTrailing.width, height: inVerticalBar ? ChiefBarTrailing.width : 44)
+    }
+
+    #if compiler(>=6.4)
+    /// Reads where the system puts its vertical bar here (nil where it never does).
+    @available(iOS 27.1, *)
+    private struct EdgeAware: View {
+        let link: ChiefScreenLink
+        @Environment(\.toolbarVerticalEdge) private var verticalEdge
+
+        var body: some View { ChiefBarTrailingItem(link: link).sized(inVerticalBar: verticalEdge != nil) }
+    }
+    #endif
+}
+
+extension ToolbarContent {
+    /// `axisBehavior(.verticalPreferred)` where the SDK and the system have it (iOS 27.1).
+    @ToolbarContentBuilder func chiefVerticalPreferred() -> some ToolbarContent {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            self.axisBehavior(.verticalPreferred)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
 

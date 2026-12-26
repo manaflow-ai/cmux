@@ -392,7 +392,7 @@ struct State {
     epoch: u64,
     last_call: Option<Instant>,
     pending: HashMap<String, Pending>,
-    reads: HashMap<(String, PathBuf), Vec<Seen>>,
+    reads: HashMap<(String, PathBuf), std::collections::VecDeque<Seen>>,
     shells: HashMap<(String, String, String), Seen>,
     /// Keyed (agent, cwd, input); kept across turns like a Read, as the fingerprint covers the
     /// whole tree.
@@ -514,8 +514,9 @@ impl Dedupe {
         if s.epoch != p.epoch {
             return;
         }
-        let total: usize =
-            s.reads.values().map(Vec::len).sum::<usize>() + s.shells.len() + s.searches.len();
+        let total: usize = s.reads.values().map(std::collections::VecDeque::len).sum::<usize>()
+            + s.shells.len()
+            + s.searches.len();
         if total >= MAX_RECORDS {
             s.reads.clear();
             s.shells.clear();
@@ -527,9 +528,9 @@ impl Dedupe {
                 let seen = s.reads.entry((p.agent, path)).or_default();
                 seen.retain(|r| r.fingerprint == p.fingerprint);
                 if seen.len() >= MAX_READS_PER_FILE {
-                    seen.remove(0);
+                    seen.pop_front();
                 }
-                seen.push(Seen {
+                seen.push_back(Seen {
                     fingerprint: p.fingerprint,
                     lines,
                     at: p.at,
@@ -583,8 +584,9 @@ impl Dedupe {
         }
         // The idle clock runs from what entered the context last.
         s.last_call = Some(now);
-        let total: usize =
-            s.reads.values().map(Vec::len).sum::<usize>() + s.shells.len() + s.searches.len();
+        let total: usize = s.reads.values().map(std::collections::VecDeque::len).sum::<usize>()
+            + s.shells.len()
+            + s.searches.len();
         if total + files.len() >= MAX_RECORDS {
             s.reads.clear();
             s.shells.clear();
@@ -603,9 +605,9 @@ impl Dedupe {
             let per = a.chars / spans.len().max(1);
             for lines in spans {
                 if seen.len() >= MAX_READS_PER_FILE {
-                    seen.remove(0);
+                    seen.pop_front();
                 }
-                seen.push(Seen {
+                seen.push_back(Seen {
                     fingerprint: fingerprint.clone(),
                     lines,
                     at,

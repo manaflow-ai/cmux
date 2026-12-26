@@ -29,11 +29,9 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-browser",
             "cmux-computer-use",
             "cmux-customization",
-            "cmux-live",
-            "cmux-ui-preview",
+            "cmux-native-pane",
             "cmux-rich-output",
             "agents",
-            "cmux-quota",
             "cmux-sudo"
         ]
     );
@@ -45,15 +43,7 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
     let bare = AgentTools { servers: vec![server("cmux")], ..full.clone() };
     assert_eq!(
         names(&bare),
-        [
-            "cmux-browser",
-            "cmux-customization",
-            "cmux-live",
-            "cmux-ui-preview",
-            "cmux-rich-output",
-            "agents",
-            "cmux-quota"
-        ],
+        ["cmux-browser", "cmux-customization", "cmux-native-pane", "cmux-rich-output", "agents"],
         "no computer use or secrets server, no cmux-computer-use or cmux-sudo"
     );
     assert!(AgentTools { plugin_dir: None, ..full }.skill_index().is_empty());
@@ -70,7 +60,7 @@ fn a_session_without_tools_gets_no_index() {
 fn bundled_agents_skill_contains_cli_mechanics_not_chat_policy() {
     let text = super::super::SKILL_FILES
         .iter()
-        .find_map(|(path, text)| (*path == "agents/SKILL.md").then_some(*text))
+        .find_map(|(path, text)| (*path == "agents/SKILL.md").then(|| text.inflate()))
         .expect("bundled agents skill");
     assert!(!text.contains("Never ask the user to allow"), "chat policy leaked into the CLI skill");
     assert!(

@@ -17,15 +17,20 @@ import CmuxNextPalette
 /// classic's last saved session.
 enum OnboardingHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
-        let services = context.services; registry.bindEffect("home.showSetup") { invocation in services.onboarding.setup.reopen(); _ = registry.perform("home.show", invocation: invocation); _ = registry.perform("home.openChief", invocation: invocation); return .done }
+        let services = context.services
+        registry.bindEffect("home.showSetup") { _ in
+            services.onboarding.showSetupModal()
+            return .done
+        }
         registry.bind("importFromBrowser", run: { _ in services.onboarding.show(step: .importData) }); registry.bindEffect("home.makeItYours") { _ in services.onboarding.show(step: .makeItYours); return .done }
         services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "onboarding.immersive", showsItemsForEmptyQuery: false) { [weak services] in
             guard let services else { return [] }
-            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "sparkles", section: RegistryPaletteProvider.section(for: .window),
+            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "map", section: RegistryPaletteProvider.section(for: .window),
                 keywords: ["onboarding", "immersive", "welcome", "tour", "intro", "replay", "getting started", "first run", "splash"],
                 primary: PaletteCommand(id: "run", title: "Immersive Onboarding", symbol: "return", effect: .perform { [weak services] in services?.onboarding.showImmersiveOnboarding() }),
                 frecencyKey: "onboarding.immersive")
-            item.aliases = ["replay immersive onboarding", "start immersive onboarding", "welcome tour", "onboarding tour"]; return [item]
+            item.aliases = ["replay immersive onboarding", "start immersive onboarding", "welcome tour", "onboarding tour"]
+            return [item]
         })
         BrowserImportGate(host: services).install(into: registry) { BrowserImportOfferStrings.turnedOff }
         registry.bind("browserProfile.removeImportedData", run: { invocation in
@@ -118,10 +123,10 @@ enum OnboardingHandlers {
             openSettings: { route in try? services.settingsWindow.show(section: nil, route: route) },
             importClassic: { progress in try await importClassic(services, in: nil, progress: progress)?.opened },
             classicAvailability: {
-                guard let reply = try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().probe(.manual),
-                      reply.available else { return .unavailable }
+                guard let reply = try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().probe(.manual), reply.available else { return .unavailable }
                 return reply.alreadyImported ? .alreadyImported : .available
-            }, cli: { [bundled = services.bundledCLI] in await bundled.resolve() })
+            }, cli: { [bundled = services.bundledCLI] in await bundled.resolve() },
+            prepareBrowserSource: { browser in let access = BrowserFolderAccess(); if await access.awaiting().contains(browser), !(await access.request(browser)) { return .failed(.declined) }; return await access.detect().first(where: { $0.browser == browser }).map(ImportCardsHost.BrowserSourcePreparation.ready) ?? .failed(.sourceGone) })
     }
 
     /// Import Workspaces from Classic cmux as every entrypoint runs it (the action, the cmux
@@ -204,8 +209,11 @@ enum ClassicImportStrings {
         if summary.settingsOnly { return settingsComplete }
         let stayed = (summary.leftCloudVMs ? [cloudVMsStay] : []) + (summary.leftSSH ? [sshStays] : [])
             + (summary.leftSSHScrollback ? [sshScrollbackStays] : []) + (summary.leftTabs ? [tabsStay] : [])
-        let opened = summary.opened > 0 ? [summary.besideOwn ? importedBelow : imported] : summary.alreadyHere > 0 ? [allHere] : stayed.isEmpty ? [nothingSaved] : []
-        return (opened + stayed).joined(separator: " ")
+        if summary.opened > 0 {
+            return ([summary.besideOwn ? importedBelow : imported] + stayed).joined(separator: " ")
+        }
+        if !stayed.isEmpty { return stayed.joined(separator: " ") }
+        return summary.alreadyHere > 0 ? allHere : nothingSaved
     }
 
     @MainActor static func toast(_ message: String, in window: NSWindow?, importAgain: (() -> Void)? = nil) {
@@ -218,20 +226,21 @@ enum ClassicImportStrings {
 /// It deliberately lives above the app window so a slow import never looks like a blank or hung launch.
 @MainActor
 final class ClassicRestoreProgressHandle: NSObject {
-    private let panel: NSPanel
-    private let label: NSTextField
+    let panel: NSPanel
+    let label: ThemedLabel
     private let progress: NSProgressIndicator
-    private let dismissButton: NSButton
+    let dismissButton: ThemedBezelButton
     private weak var host: NSWindow?
 
     init(host: NSWindow) {
         self.host = host
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 118),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        label = NSTextField(labelWithString: ClassicImportStrings.restoring)
+        label = ThemedLabel(labelWithString: ClassicImportStrings.restoring)
         progress = NSProgressIndicator()
-        dismissButton = NSButton(title: String(localized: "common.dismiss", defaultValue: "Dismiss", bundle: .module.inAppLanguage), target: nil, action: nil)
+        dismissButton = ThemedBezelButton(title: String(localized: "common.dismiss", defaultValue: "Dismiss", bundle: .module.inAppLanguage), target: nil, action: nil)
         super.init()
+        host.themeScope.adopt(panel)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -241,17 +250,15 @@ final class ClassicRestoreProgressHandle: NSObject {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
 
-        let card = NSVisualEffectView(frame: .zero)
-        card.material = .hudWindow
-        card.state = .active
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 12
-        card.translatesAutoresizingMaskIntoConstraints = false
-        panel.contentView = card
+        let body = NSView(frame: .zero)
+        let surface = Glass.makeOverlayPanel(content: body, cornerRadius: Metrics.buttonContainer(padding: 22).outerRadius, tone: .neutralGlass(.transient))
+        surface.translatesAutoresizingMaskIntoConstraints = true
+        surface.frame = NSRect(origin: .zero, size: panel.frame.size)
+        surface.autoresizingMask = [.width, .height]
+        panel.contentView = surface
 
-        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.font = Typography.bodyEmphasized
         label.alignment = .center
-        label.textColor = .labelColor
         label.translatesAutoresizingMaskIntoConstraints = false
 
         progress.style = .bar
@@ -261,24 +268,23 @@ final class ClassicRestoreProgressHandle: NSObject {
         progress.controlSize = .regular
         progress.translatesAutoresizingMaskIntoConstraints = false
 
-        dismissButton.bezelStyle = .rounded
         dismissButton.controlSize = .small
         dismissButton.target = self
         dismissButton.action = #selector(dismissFromUser)
         dismissButton.translatesAutoresizingMaskIntoConstraints = false
 
-        card.addSubview(label)
-        card.addSubview(progress)
-        card.addSubview(dismissButton)
+        body.addSubview(label)
+        body.addSubview(progress)
+        body.addSubview(dismissButton)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
-            label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
-            label.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
-            progress.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
+            label.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 22),
+            label.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -22),
+            label.topAnchor.constraint(equalTo: body.topAnchor, constant: 22),
+            progress.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 22),
             progress.trailingAnchor.constraint(equalTo: dismissButton.leadingAnchor, constant: -12),
             progress.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 16),
-            progress.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22),
-            dismissButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
+            progress.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -22),
+            dismissButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -22),
             dismissButton.centerYAnchor.constraint(equalTo: progress.centerYAnchor)
         ])
     }
@@ -287,7 +293,12 @@ final class ClassicRestoreProgressHandle: NSObject {
         guard let host else { return }
         if panel.parent != host { host.addChildWindow(panel, ordered: .above) }
         let frame = host.frame
-        panel.setFrameOrigin(NSPoint(x: frame.minX + 24, y: frame.minY + 24))
+        panel.setFrameOrigin(
+            NSPoint(
+                x: frame.midX - panel.frame.width / 2,
+                y: frame.midY - panel.frame.height / 2
+            )
+        )
         panel.orderFrontRegardless()
     }
 

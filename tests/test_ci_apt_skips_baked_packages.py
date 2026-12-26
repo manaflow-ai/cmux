@@ -27,6 +27,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 INSTALL = re.compile(r"apt-get\s+install\b[^\n]*\blibclang-dev\b")
@@ -34,7 +40,7 @@ INSTALL = re.compile(r"apt-get\s+install\b[^\n]*\blibclang-dev\b")
 
 def unguarded(text: str) -> list[str]:
     """Where a `run:` in one workflow's text installs libclang-dev with no dpkg -s check first."""
-    doc = yaml.safe_load(text) or {}
+    doc = _safe_load_yaml(text) or {}
     found = []
     for job_name, job in (doc.get("jobs") or {}).items():
         for step in (job or {}).get("steps") or []:
@@ -51,7 +57,7 @@ UPDATE = re.compile(r"\bapt(?:-get)?\s+update\b")
 
 def install_without_update(text: str) -> list[str]:
     """Where a `run:` installs with apt after a dpkg -s check but runs no apt update between the two."""
-    doc = yaml.safe_load(text) or {}
+    doc = _safe_load_yaml(text) or {}
     found = []
     for job_name, job in (doc.get("jobs") or {}).items():
         for step in (job or {}).get("steps") or []:

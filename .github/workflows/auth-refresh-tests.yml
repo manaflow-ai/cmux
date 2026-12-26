@@ -2,6 +2,8 @@ name: Auth and session lifecycle
 
 on:
   pull_request:
+    # feat-cmux-next PRs run this check via ci/steps.d/auth-refresh-tests.toml in the step-table mac job.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - Packages/Shared/CmuxAuthRuntime/**

@@ -48,6 +48,7 @@ from fnmatch import fnmatch
 import json
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import queue
 import re
 import shutil
@@ -113,45 +114,95 @@ class ManifestsUnreadable(Exception):
         self.manifests = manifests
 
 
+def _posix_join_norm(base: str, rel: str) -> str:
+    if rel.startswith("/"):
+        return posixpath.normpath(rel)
+    return posixpath.normpath(rel if base == "." else f"{base}/{rel}")
+
+
 class Tree:
     """The tracked Cargo manifests of a checkout."""
 
     def __init__(self, repo: Path):
         self.repo = repo
+        self._repo_str = str(repo)
         tracked = [path for path in git(repo, "ls-files", "-z").split("\0") if path]
         self.sources = [path for path in tracked if path.endswith(".rs")]
-        self.tracked = set(tracked) | {str(parent) for path in tracked for parent in PurePosixPath(path).parents}
+        parents: set[str] = {"."} if tracked else set()
+        for path in tracked:
+            idx = path.rfind("/")
+            while idx != -1:
+                parent = path[:idx]
+                if parent in parents:
+                    break
+                parents.add(parent)
+                idx = parent.rfind("/")
+        self.tracked = set(tracked) | parents
+        self._sources_by_dir: dict[str, list[str]] | None = None
+        self._source_reads_cache: dict[tuple[str, str], tuple[str, ...]] = {}
+        self._members_cache: dict[str, frozenset[str]] = {}
+        self._reach_cache: dict[str, frozenset[str]] = {}
+        self._sub_roots: dict[str, tuple[str, ...]] = {}
+        self._excludes_cache: dict[str, tuple[tuple[str, str], ...]] = {}
         self.manifests: dict[str, dict] = {}
         unreadable = []
-        for path in git(repo, "ls-files", "-z", "--", "*Cargo.toml", "Cargo.toml").split("\0"):
-            if PurePosixPath(path).name == "Cargo.toml" and (repo / path).is_file():
+        repo_str = self._repo_str
+        for path in tracked:
+            if path == "Cargo.toml" or path.endswith("/Cargo.toml"):
                 try:
-                    self.manifests[str(PurePosixPath(path).parent)] = tomllib.loads((repo / path).read_text(encoding="utf-8"))
+                    with open(os.path.join(repo_str, path), "rb") as fh:
+                        parsed = tomllib.load(fh)
+                except OSError:
+                    continue
                 except tomllib.TOMLDecodeError as error:
                     unreadable.append(BadManifest(path, error))
+                    continue
+                parent = path[:-11] if len(path) > 10 else "."
+                self.manifests[parent] = parsed
         if unreadable:
             raise ManifestsUnreadable(unreadable)
 
     def workspace_above(self, directory: str) -> str | None:
         """The nearest directory above `directory` whose manifest has a [workspace] table."""
-        for parent in PurePosixPath(directory).parents:
-            key = str(parent)
-            if "workspace" in self.manifests.get(key, {}):
-                return key
-        return None
+        if directory == ".":
+            return None
+        cur = directory
+        manifests = self.manifests
+        while True:
+            idx = cur.rfind("/")
+            cur = cur[:idx] if idx != -1 else "."
+            manifest = manifests.get(cur)
+            if manifest is not None and "workspace" in manifest:
+                return cur
+            if idx == -1:
+                return None
 
     def workspace_named(self, directory: str) -> str | None:
         """The workspace the package's own `package.workspace` names (cmux-rd-ffi: "../cmux-app-ffi"), which cargo
         takes over the nearest one above it (cmux#42082 review F1)."""
         named = self.manifests.get(directory, {}).get("package", {}).get("workspace")
-        return os.path.normpath(str(PurePosixPath(directory) / named)) if isinstance(named, str) else None
+        return _posix_join_norm(directory, named) if isinstance(named, str) else None
 
     def excluded(self, root: str, directory: str) -> bool:
         if not under(directory, root):
             return False  # a member beside the root ("../x") is outside every `exclude` entry
-        relative = str(PurePosixPath(directory).relative_to(root))
-        return any(relative == path.rstrip("/") or relative.startswith(path.rstrip("/") + "/")
-                   for path in self.manifests[root]["workspace"].get("exclude", []))
+        excludes = self._excludes_cache.get(root)
+        if excludes is None:
+            excludes = tuple(
+                (stripped, stripped + "/")
+                for raw in self.manifests[root]["workspace"].get("exclude", [])
+                for stripped in (raw.rstrip("/"),)
+            )
+            self._excludes_cache[root] = excludes
+        if not excludes:
+            return False
+        if root == ".":
+            relative = directory
+        elif directory == root:
+            relative = "."
+        else:
+            relative = directory[len(root) + 1:]
+        return any(relative == exact or relative.startswith(prefix) for exact, prefix in excludes)
 
     def roots(self) -> set[str]:
         """Every workspace: a [workspace] manifest, or a package outside every workspace."""
@@ -169,17 +220,20 @@ class Tree:
 
     def members(self, root: str) -> set[str]:
         """The package directories of the workspace at `root`."""
+        cached = self._members_cache.get(root)
+        if cached is not None:
+            return set(cached)
         manifest = self.manifests[root]
         table = manifest.get("workspace")
         found = {root} if "package" in manifest else set()
-        if table is None:
-            return found
-        # Normalized: a member may sit beside the root (cmux-app-ffi's members are "../cmux-rd-ffi" and its siblings).
-        patterns = [os.path.normpath(str(PurePosixPath(root) / member)) for member in table.get("members", [])]
-        for directory, other in self.manifests.items():
-            if "package" in other and any(fnmatch(directory, pattern) for pattern in patterns) \
-                    and not self.excluded(root, directory):
-                found.add(directory)
+        if table is not None:
+            # Normalized: a member may sit beside the root (cmux-app-ffi's members are "../cmux-rd-ffi" and its siblings).
+            patterns = [_posix_join_norm(root, member) for member in table.get("members", [])]
+            for directory, other in self.manifests.items():
+                if "package" in other and any(fnmatch(directory, pattern) for pattern in patterns) \
+                        and not self.excluded(root, directory):
+                    found.add(directory)
+        self._members_cache[root] = frozenset(found)
         return found
 
     def path_dependencies(self, directory: str, kinds: tuple[str, ...]) -> set[str]:
@@ -202,11 +256,14 @@ class Tree:
                     if not isinstance(spec, dict):
                         continue
                 if "path" in spec:
-                    found.add(os.path.normpath(str(PurePosixPath(base) / spec["path"])))
+                    found.add(_posix_join_norm(base, spec["path"]))
         return found
 
     def reach(self, root: str) -> set[str]:
         """The workspace's root and members, and every package directory they use by path."""
+        cached = self._reach_cache.get(root)
+        if cached is not None:
+            return set(cached)
         members = self.members(root)
         seen = members | {root}
         manifest = self.manifests[root]
@@ -216,7 +273,7 @@ class Tree:
                 if isinstance(patched, dict) and "path" in patched:
                     # A patched crate builds like a dependency: its own path and `{ workspace = true }` dependencies
                     # are this workspace's too (cmux#41767 review class: cmux-next-ios/rust patches smoltcp).
-                    directory = os.path.normpath(str(PurePosixPath(root) / patched["path"]))
+                    directory = _posix_join_norm(root, patched["path"])
                     if directory not in seen:
                         seen.add(directory)
                         queue.append((directory, ("dependencies", "build-dependencies")))
@@ -226,6 +283,7 @@ class Tree:
                 if dependency not in seen:
                     seen.add(dependency)
                     queue.append((dependency, ("dependencies", "build-dependencies")))
+        self._reach_cache[root] = frozenset(seen)
         return seen
 
     def read_paths(self, directories: set[str], built_only: set[str] = frozenset(),
@@ -238,37 +296,99 @@ class Tree:
         counts: their tests/, benches/ and examples/ are built by their own workspace's `cargo test`, never by this
         one's. cmux-action-catalog's tests join CARGO_MANIFEST_DIR with "../../.." (the repository root), which
         read as a read of the whole tree and planned five workspaces that use it on every change."""
-        found = set()
-        for directory in directories:
+        if self._sources_by_dir is None:
+            by_dir: dict[str, list[str]] = {".": list(self.sources)}
             for source in self.sources:
-                if not self.owns(directory, source) or not (self.repo / source).is_file():
+                idx = source.rfind("/")
+                while idx != -1:
+                    parent = source[:idx]
+                    by_dir.setdefault(parent, []).append(source)
+                    idx = parent.rfind("/")
+            self._sources_by_dir = by_dir
+        found = set()
+        repo_str = self._repo_str
+        tracked = self.tracked
+        for directory in directories:
+            candidates = self._sources_by_dir.get(directory)
+            if not candidates:
+                continue
+            inner_below = [other for other in inner if other != directory and under(other, directory)] if inner else ()
+            is_built_only = directory in built_only
+            prefix_len = 0 if directory == "." else len(directory) + 1
+            for source in candidates:
+                if not self.owns(directory, source):
                     continue
                 # `inner`: the package directories below this one (a workspace root that is a package too, as
                 # cmux-next-ios/rust is): their sources are theirs, not this package's.
-                if any(other != directory and under(other, directory) and under(source, other) for other in inner):
+                if inner_below and any(under(source, other) for other in inner_below):
                     continue
-                if directory in built_only and PurePosixPath(source).relative_to(directory).parts[0] in (
-                        "tests", "benches", "examples"):
-                    continue
-                text = (self.repo / source).read_text(encoding="utf-8", errors="replace")
-                # A concat! prefix may stop inside a file name: watch its directory.
-                read = [(PurePosixPath(source).parent, literal if not prefix or literal.endswith("/")
-                         else str(PurePosixPath(literal).parent)) for prefix, literal in INCLUDE.findall(text)]
-                joined = MANIFEST_DIR.findall(text)
-                read += [(PurePosixPath(directory), literal) for literal in joined]
-                paths = {os.path.normpath(str(base / literal.lstrip("/"))) for base, literal in read}
-                # A CARGO_MANIFEST_DIR join is read from the package above; read again from the source's own
-                # directories, its "../../.." named whole trees (cmux-tui, cmux-next-ios) no file reads, so every
-                # change under them planned the workspace on a landing head.
-                for literal in set(PARENT_LITERAL.findall(text)) - set(joined):
-                    for base in (PurePosixPath(source).parent, *PurePosixPath(source).parent.parents):
-                        path = os.path.normpath(str(base / literal))
-                        if path in self.tracked:
-                            paths.add(path)
-                if "." in paths:
-                    paths = (paths - {"."}) | set(self.root_reads(text))
-                for path in paths:
-                    if not path.startswith("..") and not any(self.owns(d, path) for d in directories):
+                if is_built_only:
+                    rel = source[prefix_len:]
+                    slash = rel.find("/")
+                    first = rel if slash == -1 else rel[:slash]
+                    if first in ("tests", "benches", "examples"):
+                        continue
+                cache_key = (directory, source)
+                cached = self._source_reads_cache.get(cache_key)
+                if cached is None:
+                    try:
+                        with open(os.path.join(repo_str, source), "rb") as fh:
+                            raw = fh.read()
+                    except OSError:
+                        cached = ()
+                    else:
+                        has_inc = b"include_" in raw
+                        has_md = b"CARGO_MANIFEST_DIR" in raw or b"manifest_path(" in raw
+                        has_par = b"../" in raw
+                        if not (has_inc or has_md or has_par):
+                            cached = ()
+                        else:
+                            text = raw.decode("utf-8", errors="replace")
+                            slash_idx = source.rfind("/")
+                            source_parent = source[:slash_idx] if slash_idx != -1 else "."
+                            # A concat! prefix may stop inside a file name: watch its directory.
+                            paths: set[str] = set()
+                            if has_inc:
+                                for prefix, literal in INCLUDE.findall(text):
+                                    if prefix and not literal.endswith("/"):
+                                        ls = literal.rfind("/")
+                                        lit_dir = literal[:ls] if ls != -1 else "."
+                                        lit_clean = lit_dir.lstrip("/")
+                                    else:
+                                        lit_clean = literal.lstrip("/")
+                                    paths.add(_posix_join_norm(source_parent, lit_clean))
+                            joined = MANIFEST_DIR.findall(text) if has_md else []
+                            if joined:
+                                for literal in joined:
+                                    paths.add(_posix_join_norm(directory, literal.lstrip("/")))
+                            # A CARGO_MANIFEST_DIR join is read from the package above; read again from the source's own
+                            # directories, its "../../.." named whole trees (cmux-tui, cmux-next-ios) no file reads, so every
+                            # change under them planned the workspace on a landing head.
+                            if has_par:
+                                joined_set = set(joined) if joined else ()
+                                par_lits = set(PARENT_LITERAL.findall(text)) - joined_set if joined_set else set(PARENT_LITERAL.findall(text))
+                                if par_lits:
+                                    bases = [source_parent]
+                                    cur_b = source_parent
+                                    if cur_b != ".":
+                                        while True:
+                                            b_idx = cur_b.rfind("/")
+                                            if b_idx == -1:
+                                                bases.append(".")
+                                                break
+                                            cur_b = cur_b[:b_idx]
+                                            bases.append(cur_b)
+                                    for literal in par_lits:
+                                        for base in bases:
+                                            path = _posix_join_norm(base, literal)
+                                            if path in tracked:
+                                                paths.add(path)
+                            if "." in paths:
+                                paths = (paths - {"."}) | set(self.root_reads(text))
+                            cached = tuple(path for path in paths if not path.startswith(".."))
+                    self._source_reads_cache[cache_key] = cached
+                for path in cached:
+                    if not self._owns_any(directories, path):
                         found.add(path)
         return found
 
@@ -283,7 +403,25 @@ class Tree:
             return ["."]
         if listed == ["none"]:
             return []
-        return sorted(set(listed)) if all((self.repo / p).exists() for p in listed) else ["."]
+        return sorted(set(listed)) if all(
+            (p.rstrip("/") in self.tracked or (self.repo / p).exists()) for p in listed
+        ) else ["."]
+
+    def _owns_any(self, directories: set[str], path: str) -> bool:
+        """True iff any `d` in `directories` satisfies `self.owns(d, path)`, in O(path_depth) lookups."""
+        if not hasattr(self, "_roots"):
+            self._roots = self.roots()
+        roots = self._roots
+        cur = path
+        while True:
+            if cur in directories:
+                return True
+            if cur in roots:
+                return False
+            if cur == ".":
+                return False
+            idx = cur.rfind("/")
+            cur = cur[:idx] if idx != -1 else "."
 
     def owns(self, directory: str, path: str) -> bool:
         """`path` is in `directory`'s tree with no other workspace root in between: a Cargo.toml below it with a
@@ -293,7 +431,11 @@ class Tree:
             return False
         if not hasattr(self, "_roots"):
             self._roots = self.roots()
-        return not any(root != directory and under(root, directory) and under(path, root) for root in self._roots)
+        sub = self._sub_roots.get(directory)
+        if sub is None:
+            sub = tuple(root for root in self._roots if root != directory and under(root, directory))
+            self._sub_roots[directory] = sub
+        return not any(under(path, root) for root in sub)
 
     def readers(self, root: str, paths: list[str]) -> list[str] | None:
         """The packages of the workspace at `root` a reads-only change can fail: each member whose own sources read
@@ -423,11 +565,11 @@ def plan_paths(
             watched = scope | {f"{above}/Cargo.toml" for above in map(tree.workspace_above, scope) if above}
             # Files named explicitly (read by literal path, or listed as inputs) count wherever they are, inside a
             # nested workspace too: no workspace boundary stops a file a source reads (cmux#41767 review F2).
-            explicit = tree.read_paths(scope, built_only=scope - own) \
-                | set(entry.get("inputs", []))
-            if not any(tree.owns(directory, path) for path in paths for directory in watched) \
-                    and not any(under(path, named) for path in paths for named in explicit):
-                continue
+            if not any(tree._owns_any(watched, path) for path in paths) \
+                    and not any(under(path, named) for path in paths for named in entry.get("inputs", [])):
+                read_set = tree.read_paths(scope, built_only=scope - own)
+                if not any(under(path, named) for path in paths for named in read_set):
+                    continue
         jobs.append(job(tree, entry, reach))
     return jobs
 

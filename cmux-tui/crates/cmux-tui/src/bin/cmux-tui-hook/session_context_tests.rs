@@ -1,83 +1,55 @@
 use super::*;
 
 #[test]
-fn the_context_names_every_id_and_the_guide() {
-    let place = Place {
-        session_name: Some("bench".into()),
-        session_id: Some("session_1".into()),
-        workspace: Some("ws_1".into()),
-        workspace_name: Some("api".into()),
-        screen: Some("screen_1".into()),
-        pane: Some("pane_1".into()),
-        tab: Some("tab_1".into()),
-        terminal: "term_1".into(),
-        ..Place::default()
-    };
-    let text = text(&place);
+fn the_context_is_static_and_names_the_cli_and_guide() {
+    assert_eq!(context(None, None), None);
+    assert_eq!(context(Some("pane_1"), None), None);
+    let rendered = context(Some("term_1"), None).unwrap();
+    assert_eq!(rendered, context(Some("term_9"), None).unwrap());
+    assert!(
+        rendered.len() <= 350,
+        "SessionStart context bloated: {} B\n{rendered}",
+        rendered.len()
+    );
     for needle in [
-        "cmux-tui",
-        "`bench` (session_1)",
-        "ws_1 (\"api\")",
-        "screen screen_1",
-        "pane pane_1",
-        "tab tab_1",
-        "terminal term_1",
+        "cmux: you run in a cmux terminal",
         "`current` names your own pane",
-        "skill show",
-        "--json identify",
-        "agent list",
-        "`cmux terminal current screen read`",
-        "A hook can fail even when the command succeeds",
+        "`cmux --json identify`",
+        "`cmux agent list`",
+        "`cmux skill show`",
     ] {
-        assert!(text.contains(needle), "{needle}: {text}");
+        assert!(rendered.contains(needle), "{needle}: {rendered}");
     }
-    let output = output(Some(&text));
+    for banned in ["session_1", "ws_1", "pane_1", "term_1", "Do not move", "SendMessage"] {
+        assert!(
+            !rendered.contains(banned),
+            "unexpected dynamic id or steer {banned:?}: {rendered}"
+        );
+    }
+    let output = output(Some(&rendered));
     assert_eq!(output["hookSpecificOutput"]["hookEventName"], "SessionStart");
-    assert_eq!(output["hookSpecificOutput"]["additionalContext"], text.as_str());
+    assert_eq!(output["hookSpecificOutput"]["additionalContext"], rendered.as_str());
     assert_eq!(super::output(None), json!({}));
 }
 
-#[test]
-fn a_place_the_session_does_not_know_still_names_the_terminal() {
-    let text = text(&Place { terminal: "term_9".into(), ..Place::default() });
-    assert!(text.contains("terminal term_9"), "{text}");
-    assert!(text.contains("pane unknown"), "{text}");
-}
-
-/// The terminal startup context uses `"$CMUX_TUI_CLI"` when provided, keeps
-/// identity and focus rules, and points to on-demand peer discovery instead of
-/// dumping an inline peer roster with UUIDs and repeated harness names.
+/// The terminal startup context uses `"$CMUX_TUI_CLI"` when provided and stays free of
+/// per-pane dynamic IDs and behavioral steers.
 #[test]
 fn compact_terminal_session_context_uses_on_demand_peer_discovery_without_inline_roster() {
-    let place = Place {
-        session_name: Some("dev".into()),
-        session_id: Some("session_1".into()),
-        workspace: Some("ws_1".into()),
-        workspace_name: Some("main".into()),
-        screen: Some("screen_1".into()),
-        pane: Some("pane_1".into()),
-        tab: Some("tab_1".into()),
-        terminal: "term_1".into(),
-        cli: Some("/opt/cmux/bin/cmux".into()),
-    };
-    let text = text(&place);
+    let text = context(Some("term_1"), Some("/opt/cmux/bin/cmux")).unwrap();
     for needle in [
         "\"$CMUX_TUI_CLI\"",
         "/opt/cmux/bin/cmux",
         "`\"$CMUX_TUI_CLI\" agent list`",
-        "`\"$CMUX_TUI_CLI\" terminal NAME send",
         "`\"$CMUX_TUI_CLI\" --json identify`",
-        "`\"$CMUX_TUI_CLI\" terminal current screen read`",
-        "A hook can fail even when the command succeeds",
         "`\"$CMUX_TUI_CLI\" skill show`",
         "`current` names your own pane",
-        "SendMessage",
     ] {
         assert!(text.contains(needle), "{needle}: {text}");
     }
     assert!(!text.contains("Other agents in this session:"), "{text}");
-    assert!(!text.contains("No other agent runs in this session now."), "{text}");
-    assert!(!text.contains("The `cmux` CLI on PATH controls"), "{text}");
+    assert!(!text.contains("SendMessage"), "{text}");
+    assert!(!text.contains("term_1"), "{text}");
 }
 
 /// Without an absolute `CMUX_TUI_CLI` (a pane of an older daemon, a build that
@@ -85,11 +57,11 @@ fn compact_terminal_session_context_uses_on_demand_peer_discovery_without_inline
 /// there runs `""` and fails with "command not found".
 #[test]
 fn w5q_the_context_says_cmux_without_cmux_tui_cli() {
-    let alone = text(&Place { terminal: "term_1".into(), ..Place::default() });
+    let alone = text(None);
     assert!(!alone.contains("CMUX_TUI_CLI"), "{alone}");
     assert!(alone.contains("`cmux skill show`"), "{alone}");
     assert!(alone.contains("`cmux agent list`"), "{alone}");
-    assert!(alone.contains("`cmux terminal NAME send"), "{alone}");
+    assert!(alone.contains("`cmux --json identify`"), "{alone}");
 }
 
 /// The operations of one whole read, in the order of [`read`].
@@ -235,7 +207,7 @@ fn agent_start_context_read_sends_its_six_requests_on_one_connection_without_pee
     let place = read(&socket, "term_1");
     assert_eq!(place, whole_place());
     assert_eq!(*seen.lock().unwrap(), [OPERATIONS]);
-    let rendered = text(&place);
+    let rendered = text(place.cli.as_deref());
     assert!(!rendered.contains("term_01a23456-7890-4abc-9def-0123456789ab"), "{rendered}");
     assert!(!rendered.contains("Other agents in this session:"), "{rendered}");
     assert!(rendered.contains("`cmux agent list`"), "{rendered}");

@@ -1,4 +1,5 @@
 public import AppKit
+import ImageIO
 import CmuxNextCompat
 
 /// The phone tab: a device picker and action bar over the phone's screen.
@@ -113,17 +114,19 @@ public final class PhoneTabView: NSView {
         frameLoad = Task { [weak self, service] in
             do {
                 let url = try await service.frame(device.id)
-                let data = try await Self.read(url)
-                guard !Task.isCancelled, let image = NSImage(data: data) else { return }
-                self?.screen.show(image: image)
+                let decoded = try await Self.readFrame(url)
+                guard !Task.isCancelled, let decoded else { return }
+                self?.screen.show(image: NSImage(cgImage: decoded, size: .zero))
             } catch {
                 self?.show(error)
             }
         }
     }
 
-    nonisolated private static func read(_ url: URL) async throws -> Data {
-        try Data(contentsOf: url)
+    @concurrent nonisolated private static func readFrame(_ url: URL) async throws -> CGImage? {
+        let data = try Data(contentsOf: url)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
     func show(_ error: any Error) {

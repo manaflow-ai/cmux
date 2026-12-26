@@ -316,13 +316,7 @@ impl Hub {
         if self.moved_away(&session) {
             return None;
         }
-        let mut landed = false;
-        // Its `transferred_in` records, from the kind index, not a parse of the whole log.
-        let _ = self.store.scan_kinds(&session.id, &["transferred_in"], &mut |e: EventRecord| {
-            landed |= e.kind == "transferred_in" && *field(&e.msg, "transferId") == transfer_id;
-            !landed
-        });
-        landed
+        self.has_transferred_in(&session.id, transfer_id)
             .then(|| json!({"sessionId": session.id, "cwd": session.read_meta(|m| m.cwd.clone())}))
     }
 

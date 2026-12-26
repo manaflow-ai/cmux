@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// One enabled extension that may have added rows to a page's context
 /// menu: what ``BrowserExtensionMenuIcons`` needs to tell which top-level

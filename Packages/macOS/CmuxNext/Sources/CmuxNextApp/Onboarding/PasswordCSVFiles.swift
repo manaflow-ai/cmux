@@ -26,7 +26,7 @@ struct PasswordCSVFiles {
     /// The guided steps (source, the source's export steps, the open panel), then the import of
     /// the picked file and its move to the Trash.
     func chooseImport(profile: String) throws {
-        let guide = PasswordCSVGuide(presenter: LivePasswordCSVGuidePresenter())
+        let guide = PasswordCSVGuide(presenter: LivePasswordCSVGuidePresenter(bundle: .module.inAppLanguage, prompt: PasswordCSVStrings.prompt))
         services.registry.track(Task { @MainActor in
             guard let url = await guide.run() else { return nil }
             return await importFile(url, profile: profile)
@@ -38,7 +38,7 @@ struct PasswordCSVFiles {
         // A header with no known website or password column: the person matches the columns by name.
         let name = url.lastPathComponent
         return await importCSV(trashing: url, profile: profile) {
-            try await $0.run(file: url, intoProfile: profile) { header in await PasswordCSVColumnSheet.choose(header, fileName: name) }
+            try await $0.run(file: url, intoProfile: profile) { header in await PasswordCSVColumnSheet.choose(header, fileName: name, bundle: .module.inAppLanguage) }
         }
     }
 

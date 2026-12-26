@@ -51,6 +51,7 @@ public final class ShortcutHintChipView: NSView {
     private let fill = NSView()
     private let label = ChromeLabel(labelWithString: "")
     private let reduceTransparency: ReduceTransparency
+    private var shadowPathCache = ShadowPathCache()
 
     public init(reduceTransparency: ReduceTransparency = .shared) {
         self.reduceTransparency = reduceTransparency
@@ -149,7 +150,7 @@ public final class ShortcutHintChipView: NSView {
                 fill.layer?.borderWidth = Metrics.lineWidth(1 / max(window?.backingScaleFactor ?? 2, 1))
                 layer?.shadowOpacity = 1
                 layer?.shadowColor = Palette.shadow.withAlphaComponent(0.22).cgColor
-                layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                if let layer { shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: radius) }
             } else {
                 // Glass draws its own edge light; a layer shadow under it would darken the see-through center.
                 let glass = self.glass ?? makeGlass()
@@ -160,7 +161,7 @@ public final class ShortcutHintChipView: NSView {
                 glass.tintColor = GlassLevel.chip.tint(Palette.glassTint)
                 fill.isHidden = true
                 layer?.shadowOpacity = 0
-                layer?.shadowPath = nil
+                if let layer { shadowPathCache.update(layer: layer, active: false, cornerRadius: 0) }
             }
         }
     }

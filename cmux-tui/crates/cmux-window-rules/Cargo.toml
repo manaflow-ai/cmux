@@ -13,7 +13,8 @@ serde_json = { workspace = true }
 unicode-normalization = { workspace = true }
 # Swift's String.count and prefix (grapheme clusters) for the page's host-op bounds (src/chat/host_op_pane.rs).
 unicode-segmentation = { workspace = true }
-uuid = { workspace = true }
+# Only `Uuid::parse_str` is used (src/screen_share.rs); no `v4`/`getrandom` or `serde`.
+uuid = { version = "1", default-features = false }
 
 [lints]
 workspace = true

@@ -72,13 +72,23 @@ const LINK_ATTRIBUTE = /(?<=[\s"'/])((?:xlink:)?href)(\s*=\s*)("[^"]*"|'[^']*'|[
 /// split, and only ASCII case folds, so no spelling survives; an unknown `<cmux-inert-link>` does
 /// nothing, and text that merely mentions either reads renamed in the preview (Code shows the source
 /// as written).
+const INERT_HINT = /http-equiv|<link[\s/>]|href\s*=/i;
+const HTTP_EQUIV_RE = /http-equiv/gi;
+const LINK_TAG_RE = /<link(?=[\s/>])/gi;
+const SAFE_TARGET_RE = /^(?:data|blob):/i;
+
 export function inertDocument(html: string): string {
+  if (!INERT_HINT.test(html)) return html;
   return html
-    .replace(/http-equiv/gi, "data-http-equiv")
-    .replace(/<link(?=[\s/>])/gi, "<cmux-inert-link")
+    .replace(HTTP_EQUIV_RE, "data-http-equiv")
+    .replace(LINK_TAG_RE, "<cmux-inert-link")
     .replace(LINK_ATTRIBUTE, (whole, name: string, equals: string, value: string) => {
-      const target = value.replace(/^["']|["']$/g, "");
-      if (target.startsWith("#") || /^(?:data|blob):/i.test(target)) return whole;
+      const first = value.charCodeAt(0);
+      const last = value.charCodeAt(value.length - 1);
+      const start = first === 34 || first === 39 ? 1 : 0;
+      const end = value.length > start && (last === 34 || last === 39) ? value.length - 1 : value.length;
+      const target = start === 0 && end === value.length ? value : value.slice(start, end);
+      if (target.charCodeAt(0) === 35 || SAFE_TARGET_RE.test(target)) return whole;
       // `#` unquoted and first: the rewrite may sit inside another attribute's value
       // (`title="href='x' …"`), where a quote it added would close that value and expose what
       // follows as live attributes; and the original value, last, ends exactly where it did, so the
@@ -132,16 +142,22 @@ const SVG_ROOT = /<svg\b([^>]*)>/i;
 const FRAME_INSET_BLOCK = 24;
 const FRAME_INSET_INLINE = 28;
 
-function svgAttribute(tag: string, name: string): string | undefined {
-  const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag);
+const SVG_WIDTH_ATTR = /(?:^|\s)width\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+const SVG_HEIGHT_ATTR = /(?:^|\s)height\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+const SVG_VIEWBOX_ATTR = /(?:^|\s)viewBox\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+const SVG_FULL_PERCENT = /^\s*100%\s*$/;
+const SVG_PX_LENGTH = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$/i;
+
+function svgAttribute(tag: string, pattern: RegExp): string | undefined {
+  const match = pattern.exec(tag);
   return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
 }
 
 /// A root size attribute: px (bare or `px`), "fill" when absent or 100% (the image takes the frame's
 /// width), nil for any other unit (em, %, …), whose drawn size the card cannot know.
 function svgLength(value: string | undefined): number | "fill" | undefined {
-  if (value === undefined || /^\s*100%\s*$/.test(value)) return "fill";
-  const match = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$/i.exec(value);
+  if (value === undefined || SVG_FULL_PERCENT.test(value)) return "fill";
+  const match = SVG_PX_LENGTH.exec(value);
   return match ? Number(match[1]) : undefined;
 }
 
@@ -155,10 +171,10 @@ function svgLength(value: string | undefined): number | "fill" | undefined {
 export function svgPreviewHeight(code: string, min: number, max: number): string | undefined {
   const tag = SVG_ROOT.exec(code)?.[1];
   if (tag === undefined) return undefined;
-  const width = svgLength(svgAttribute(tag, "width"));
-  const height = svgLength(svgAttribute(tag, "height"));
+  const width = svgLength(svgAttribute(tag, SVG_WIDTH_ATTR));
+  const height = svgLength(svgAttribute(tag, SVG_HEIGHT_ATTR));
   if (width === undefined) return undefined;
-  const box = svgAttribute(tag, "viewBox")
+  const box = svgAttribute(tag, SVG_VIEWBOX_ATTR)
     ?.trim()
     .split(/[\s,]+/)
     .map(Number);

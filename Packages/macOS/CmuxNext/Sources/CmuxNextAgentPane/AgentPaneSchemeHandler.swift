@@ -123,6 +123,25 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     nonisolated static func mimeType(forExtension pathExtension: String) -> String {
-        UTType(filenameExtension: pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let ext = pathExtension.lowercased()
+        switch ext {
+        case "js": return "text/javascript"
+        case "css": return "text/css"
+        case "html", "htm": return "text/html"
+        case "json": return "application/json"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "ico": return "image/vnd.microsoft.icon"
+        case "ttf": return "font/ttf"
+        case "otf": return "font/otf"
+        case "txt": return "text/plain"
+        case "pdf": return "application/pdf"
+        case "": return "application/octet-stream"
+        default: break
+        }
+        return UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
     }
 }

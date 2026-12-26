@@ -16,7 +16,18 @@ workspace = true
 default = ["desktop", "server"]
 # The real platform desktops. Without it the crate is the engine only
 # (acpmux links it for the tool catalog and the wire types).
-desktop = ["dep:x11rb", "dep:windows"]
+desktop = [
+    "dep:cmux-process",
+    "dep:x11rb",
+    "dep:zbus",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
+    "dep:wayland-protocols-wlr",
+    "dep:wayland-protocols-misc",
+    "dep:objc2",
+    "dep:block2",
+    "dep:windows",
+]
 # The worker side: the agent socket server (server.rs) and the worker's
 # control channel (worker.rs). acpmux and the daemon leave it off.
 server = ["dep:windows-sys"]
@@ -32,28 +43,28 @@ libc = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # Owned child processes: an app launched for the agent (linux) and bounded
-# helper commands (macos/workspace.rs).
-cmux-process = { workspace = true }
+# helper commands (macos/workspace.rs). Only used under src/platform/.
+cmux-process = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Pure-Rust protocol crates only, so one binary runs on every distribution
 # (glibc or musl) with no libX11, libwayland, libdbus or libei at build time.
 x11rb = { version = "0.14", optional = true, features = ["xtest", "randr", "composite", "res", "shape", "screensaver", "damage"] }
 # AT-SPI2 accessibility, xdg-desktop-portal and the GNOME idle monitor.
-zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+zbus = { version = "5", default-features = false, optional = true, features = ["blocking-api", "async-io"] }
 # wlroots compositors: screencopy, virtual pointer and keyboard, foreign
 # toplevels, layer-shell (agent cursor) and ext-idle-notify.
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
-wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", optional = true, features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", optional = true, features = ["client"] }
+wayland-protocols-misc = { version = "0.3", optional = true, features = ["client"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # NSWorkspace / NSRunningApplication messages and the launch completion
 # block. CoreFoundation, CoreGraphics and Accessibility are plain C, declared
 # in src/platform/macos/sys.rs.
-objc2 = "0.6"
-block2 = "0.6"
+objc2 = { version = "0.6", optional = true }
+block2 = { version = "0.6", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", optional = true, features = [
@@ -94,3 +105,7 @@ features = [
 ]
 
 [dev-dependencies]
+
+[[example]]
+name = "linux_live"
+required-features = ["desktop"]

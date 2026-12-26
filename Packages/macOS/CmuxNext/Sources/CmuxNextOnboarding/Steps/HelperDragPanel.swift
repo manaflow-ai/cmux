@@ -22,7 +22,7 @@ import CmuxNextWakeups
 /// list's icon column. For Screenshots its top is just
 /// under the pane's first list (``SystemSettingsList``, or a measured place
 /// without it), so the arrow never points into "System Audio Recording Only";
-/// for Accessibility (one list) it docks over the window's bottom. Then it follows that window
+/// for Accessibility and Full Disk Access (one list) it docks over the window's bottom. Then it follows that window
 /// (``SystemSettingsFollower``): it moves with it and hides while it is off screen. It floats over
 /// every app, so a window behind another app counts as off screen: it shows only while System
 /// Settings is the app in front (``SystemSettingsWindow/seen(_:frontmost:)``). When the window
@@ -43,8 +43,13 @@ final class HelperDragPanel: NSPanel {
     private let onBack: () -> Void
     /// System Settings closed, or never showed a window to dock to: the panel's help is over.
     private let onLost: () -> Void
-    /// The grant the panel helps with: it decides where the panel docks.
-    let pane: ComputerUsePermissionPane
+    enum Target {
+        case computerUse(appURL: URL, pane: ComputerUsePermissionPane)
+        case fullDiskAccess(helper: URL)
+    }
+
+    private let tracksFirstList: Bool
+    let tile: HelperAppTile
     let arrow = HelperPanelArrow()
     let back = HelperPanelBackButton(target: nil, action: nil)
     /// A text field, not a chrome label: a chrome label draws one color, and this line has two
@@ -72,17 +77,28 @@ final class HelperDragPanel: NSPanel {
     private(set) var followMoves = 0
 
     /// `follower` stands in for the window list, the list reads and the display frames (tests).
-    init(appURL: URL, pane: ComputerUsePermissionPane, onBack: @escaping () -> Void, onDrop: @escaping () -> Void,
+    init(target: Target, onBack: @escaping () -> Void, onDrop: (() -> Void)? = nil,
          onLost: @escaping () -> Void = {}, follower: SystemSettingsFollower? = nil) {
         self.onBack = onBack
         self.onLost = onLost
-        self.pane = pane
-        let grant = OnboardingStrings.computerUseName(pane)
+        let grant: String
+        switch target {
+        case let .computerUse(appURL, pane):
+            grant = OnboardingStrings.computerUseName(pane)
+            tracksFirstList = pane == .screenRecording
+            // Older helper bundles don't declare an icon.
+            tile = HelperAppTile(appURL: appURL, image: ComputerUseAppIcon.image(forApp: appURL))
+        case let .fullDiskAccess(appURL):
+            grant = OnboardingStrings.fullDiskAccess
+            tracksFirstList = false
+            tile = HelperAppTile(appURL: appURL, image: NSWorkspace.shared.icon(forFile: appURL.path))
+        }
         let pace = LiveSettingsFollowPace()
         self.follower = follower ?? SystemSettingsFollower(reader: LiveSettingsWindowReader(), pace: pace,
-                                                           list: pane == .screenRecording ? LiveSettingsListReader() : nil)
+                                                           list: tracksFirstList ? LiveSettingsListReader() : nil)
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         pace.window = self
+        if case .fullDiskAccess = target { arrow.contentTintColor = .systemBlue }
         self.follower.onEvent = { [weak self] in self?.followed($0) }
         isOpaque = false
         backgroundColor = .clear
@@ -94,11 +110,10 @@ final class HelperDragPanel: NSPanel {
         let padding = Self.padding, gap = Self.gap
         // The text starts where the helper's name starts; the arrow stands over the helper's icon.
         let textWidth = Self.width - 2 * padding - HelperPanelBackButton.side - gap - HelperAppTile.nameInset
-        line.attributedStringValue = Self.dragLine(helper: HelperAppTile.displayName(appURL), grant: grant)
+        line.attributedStringValue = Self.dragLine(helper: HelperAppTile.displayName(tile.appURL), grant: grant)
         line.preferredMaxLayoutWidth = textWidth
         // A longer translation wraps to a second line and grows the panel; it is never cut.
         line.setContentCompressionResistancePriority(.required, for: .vertical)
-        let tile = HelperAppTile(appURL: appURL)
         tile.onDrop = onDrop
         let card = OnboardingCardView(cornerRadius: Self.rowRadius)
         let circle = HelperPanelBackButton.makeCircle()
@@ -152,7 +167,7 @@ final class HelperDragPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    /// The back button: the panel goes and the Computer Use window comes back.
+    /// The back button returns to the window that requested access.
     @objc func backPressed() { onBack() }
 
     /// "Drag **helper** to the list above to allow **grant**": the two names bold. Under it, in
@@ -233,9 +248,9 @@ final class HelperDragPanel: NSPanel {
     }
 
     /// Where the pane's first list ends, from the window's top: Screenshots only (read, else
-    /// measured); nil for Accessibility, which docks over the window's bottom.
+    /// measured). Single lists dock over the window's bottom.
     var listBottom: CGFloat? {
-        pane == .screenRecording ? follower.listBottom : nil
+        tracksFirstList ? follower.listBottom : nil
     }
 
     private func followed(_ event: SystemSettingsFollower.Event) {

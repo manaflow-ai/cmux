@@ -59,7 +59,7 @@ final class DiffCodeListController: NSObject, UICollectionViewDelegate {
         view.alwaysBounceHorizontal = false
         view.showsHorizontalScrollIndicator = true
         view.contentInsetAdjustmentBehavior = .automatic
-        view.topEdgeEffect.style = .hard
+        if #available(iOS 26, *) { view.topEdgeEffect.style = .hard }
         view.delegate = self
         let line = UICollectionView.CellRegistration<DiffLineCell, String> { [weak self] cell, _, id in
             self?.configure(cell, id: id)

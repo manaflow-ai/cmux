@@ -3,7 +3,7 @@
 //! frees or the machine has room again (Leo 2026-11-24, after a Chief-driven
 //! Mac sat at load 300 with 27 helpers and swap full).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

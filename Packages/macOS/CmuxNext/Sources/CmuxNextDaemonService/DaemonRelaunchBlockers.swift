@@ -1,5 +1,6 @@
 import CoreGraphics
-import CmuxNextBridge
+public import CmuxNextCompat
+public import CmuxNextDaemon
 public import CmuxUpdater
 
 /// Computes the safe-to-relaunch snapshot for an app update beside ``DaemonService`` so the
@@ -10,7 +11,7 @@ public extension DaemonService {
     /// quiet window (`quietInput`, nil for ``UpdateRelaunchBlockers/quietInputPeriod``) protects a
     /// focused typing session.
     @MainActor
-    func currentRelaunchBlockers(quietInput: Duration? = nil) -> UpdateRelaunchBlockers {
+    func currentRelaunchBlockers(quietInput: Duration? = nil, tabActivity: @MainActor (TabModel) -> RelaunchTabActivity) -> UpdateRelaunchBlockers {
         let quietInput = quietInput ?? UpdateRelaunchBlockers.quietInputPeriod
         guard store.isLoaded,
               case .connected = store.connectionState,
@@ -25,17 +26,9 @@ public extension DaemonService {
         var busyAgents = Set<String>()
         var runningCommands = Set<String>()
         for tab in tabs {
-            for report in StatusMapping.shared.reports(tab) {
-                switch report.source {
-                case .agent where report.state.isWorking:
-                    busyAgents.insert(tab.id)
-                case .command, .run, .program, .terminalProgress:
-                    guard report.state.isLoading || report.state.isWorking else { continue }
-                    runningCommands.insert(tab.id)
-                default:
-                    break
-                }
-            }
+            let activity = tabActivity(tab)
+            if activity.busyAgent { busyAgents.insert(tab.id) }
+            if activity.runningCommand { runningCommands.insert(tab.id) }
         }
         let quietSeconds = Double(quietInput.components.seconds) + Double(quietInput.components.attoseconds) / 1e18
         let userInputActive = Self.secondsSinceInput() < quietSeconds

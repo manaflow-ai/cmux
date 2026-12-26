@@ -47,11 +47,13 @@ pub const UNIT: &str = "cmux-machine-config";
 /// The largest file the applier takes.
 pub const MAX_BYTES: usize = 64 * 1024;
 
-const APPLIER: &str = include_str!("machine_config/applier.py");
+static APPLIER: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("machine_config/applier.py"));
 
 /// The applier (`~/.cmux/machine-config/apply`, run with `python3 -I`).
 pub fn applier() -> &'static str {
-    APPLIER.strip_suffix('\n').unwrap_or(APPLIER)
+    let applier = APPLIER.get();
+    applier.strip_suffix('\n').unwrap_or(applier)
 }
 
 pub fn status_path() -> String {

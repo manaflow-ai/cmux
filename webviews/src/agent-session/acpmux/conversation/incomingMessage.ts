@@ -118,7 +118,7 @@ export function senderProgram(provenance: Record<string, unknown> | undefined): 
 export type IncomingContext = { isThisChat?: (name: string) => boolean; isChat?: (name: string) => boolean };
 
 /// Who wrote a user line in a Claude Code turn, by its `origin.kind` (acpmux adopt_replay.rs `LineOrigin`, `_meta.lineOrigin`): a task notification or another session's message. Either is the turn's work like a tool call, never the person's prompt (Leo, 2026-11-24: "we can indeed treat them as tool calls, even though they're bursted at the end/start of turns").
-export type LineOrigin = "task-notification" | "peer";
+export type LineOrigin = "task-notification" | "peer" | "subagent";
 
 /// The origin acpmux marked a replayed or watched Claude Code line with, when it is the harness's.
 export function lineOriginOf(msg: { _meta?: { lineOrigin?: unknown } } | undefined): LineOrigin | undefined {
@@ -148,48 +148,148 @@ function digestReply(messages: unknown[]): Pick<IncomingMessage, "sessionId" | "
   return { sessionId: from.slice(4), msgId: last.msgId, ...threadId };
 }
 
-/// The message's first line as it reads, for the closed line's preview (IncomingMessageCard.tsx, Minimal Mode): spaces collapsed, Markdown marks dropped (heading/quote/list leads, emphasis, code ticks, link targets/titles, image addresses). Mark-only lines and reference definitions are no text; a code fence's marker line is skipped and its first code line read as written, up to the closing fence.
-export function messagePreview(text: string): string {
-  const lines = text.split("\n");
-  // Labels the message defines outside code, which references (`[docs]`, `[text][docs]`) name.
+const EMPTY_LINK_DEFS: ReadonlySet<string> = new Set();
+const AUTOLINK_RE = /<((?:https?|mailto):[^>\s]+)>/g;
+const INLINE_MARK_RE = /(\*\*|__|~~|`)/g;
+const ITALIC_STAR_RE = /(^|[^\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])/g;
+const ITALIC_UNDER_RE = /(^|[^\w])_([^\s_](?:[^_\n]*?[^\s_])?)_(?!\w)/g;
+
+function collectLinkDefinitions(text: string): ReadonlySet<string> {
+  let nextDef = text.indexOf("]:");
+  if (nextDef < 0) return EMPTY_LINK_DEFS;
+  let nextTick = text.indexOf("```");
+  let nextTilde = text.indexOf("~~~");
   const defined = new Set<string>();
-  let fence: Fence | undefined;
-  for (const raw of lines) {
-    const code = fenceStep(raw, fence);
-    fence = code.fence;
-    const definition = code.marker || code.inside ? null : LINK_DEFINITION.exec(raw);
-    if (definition) defined.add(linkLabel(definition[1]!));
-  }
-  fence = undefined;
-  for (const raw of lines) {
-    const code = fenceStep(raw, fence);
-    fence = code.fence;
-    if (code.marker) continue;
-    if (code.inside) {
-      if (raw.trim()) return clip(raw);
-      continue;
+  let fenceMark = 0;
+  let fenceLen = 0;
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (nextTick >= 0 && nextTick < start) nextTick = text.indexOf("```", start);
+    if (nextTilde >= 0 && nextTilde < start) nextTilde = text.indexOf("~~~", start);
+    if (nextDef >= 0 && nextDef < start) nextDef = text.indexOf("]:", start);
+    const lineHasFence = (nextTick >= start && nextTick + 3 <= end) || (nextTilde >= start && nextTilde + 3 <= end);
+    if (fenceLen > 0) {
+      if (lineHasFence) {
+        const closing = FENCE_CLOSE.exec(text.slice(start, end));
+        if (closing && closing[1]!.charCodeAt(0) === fenceMark && closing[1]!.length >= fenceLen) {
+          fenceMark = 0;
+          fenceLen = 0;
+        }
+      }
+    } else {
+      let opened = false;
+      if (lineHasFence) {
+        const opening = FENCE.exec(text.slice(start, end));
+        if (opening) {
+          fenceMark = opening[1]!.charCodeAt(0);
+          fenceLen = opening[1]!.length;
+          opened = true;
+        }
+      }
+      if (!opened && nextDef >= start && nextDef + 2 <= end) {
+        const definition = LINK_DEFINITION.exec(text.slice(start, end));
+        if (definition) defined.add(linkLabel(definition[1]!));
+      }
     }
-    if (LINK_DEFINITION.test(raw) || THEMATIC_BREAK.test(raw)) continue;
-    const line = inlineText(raw.replace(LINE_LEAD, ""), defined);
-    if (line) return clip(line);
+    if (nl < 0 || nextDef < 0) break;
+    start = nl + 1;
   }
-  return "";
+  return defined;
 }
 
-/// An open code fence: its marker's character and length.
-type Fence = { mark: string; length: number };
+/// The message's first line as it reads, for the closed line's preview (IncomingMessageCard.tsx, Minimal Mode): spaces collapsed, Markdown marks dropped (heading/quote/list leads, emphasis, code ticks, link targets/titles, image addresses). Mark-only lines and reference definitions are no text; a code fence's marker line is skipped and its first code line read as written, up to the closing fence.
+const PREVIEW_CACHE_GEN = 256;
+const PREVIEW_CACHE_MAX_LEN = 4096;
+let previewCurr = new Map<string, string>();
+let previewPrev = new Map<string, string>();
 
-/// `raw` against the open `fence`: whether it is a fence `marker`, a line of code (`inside`), and the fence open after it.
-function fenceStep(raw: string, fence: Fence | undefined): { fence?: Fence; marker: boolean; inside: boolean } {
-  if (fence) {
-    const closing = FENCE_CLOSE.exec(raw);
-    if (closing && closing[1]![0] === fence.mark && closing[1]!.length >= fence.length)
-      return { marker: true, inside: false };
-    return { fence, marker: false, inside: true };
+function previewCacheGet(key: string): string | undefined {
+  const hit = previewCurr.get(key);
+  if (hit !== undefined) return hit;
+  const old = previewPrev.get(key);
+  if (old !== undefined) {
+    if (previewCurr.size >= PREVIEW_CACHE_GEN) {
+      previewPrev = previewCurr;
+      previewCurr = new Map();
+    }
+    previewCurr.set(key, old);
   }
-  const opening = FENCE.exec(raw);
-  if (opening) return { fence: { mark: opening[1]![0]!, length: opening[1]!.length }, marker: true, inside: false };
-  return { marker: false, inside: false };
+  return old;
+}
+
+function previewCacheSet(key: string, value: string): void {
+  if (key.length > PREVIEW_CACHE_MAX_LEN) return;
+  if (previewCurr.size >= PREVIEW_CACHE_GEN) {
+    previewPrev = previewCurr;
+    previewCurr = new Map();
+  }
+  previewCurr.set(key, value);
+}
+
+export function messagePreview(text: string): string {
+  const cached = previewCacheGet(text);
+  if (cached !== undefined) return cached;
+  const res = computeMessagePreview(text);
+  previewCacheSet(text, res);
+  return res;
+}
+
+function computeMessagePreview(text: string): string {
+  const hasFences = text.includes("```") || text.includes("~~~");
+  const hasDefs = text.includes("]:");
+  let defined: ReadonlySet<string> | undefined = hasDefs ? undefined : EMPTY_LINK_DEFS;
+  let fenceMark = 0;
+  let fenceLen = 0;
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const raw = text.slice(start, end);
+    if (fenceLen > 0) {
+      if (raw.includes("```") || raw.includes("~~~")) {
+        const closing = FENCE_CLOSE.exec(raw);
+        if (closing && closing[1]!.charCodeAt(0) === fenceMark && closing[1]!.length >= fenceLen) {
+          fenceMark = 0;
+          fenceLen = 0;
+          if (nl < 0) break;
+          start = nl + 1;
+          continue;
+        }
+      }
+      if (raw.trim()) return clip(raw);
+      if (nl < 0) break;
+      start = nl + 1;
+      continue;
+    }
+    if (hasFences && (raw.includes("```") || raw.includes("~~~"))) {
+      const opening = FENCE.exec(raw);
+      if (opening) {
+        fenceMark = opening[1]!.charCodeAt(0);
+        fenceLen = opening[1]!.length;
+        if (nl < 0) break;
+        start = nl + 1;
+        continue;
+      }
+    }
+    if ((hasDefs && raw.includes("]:") && LINK_DEFINITION.test(raw)) || THEMATIC_BREAK.test(raw)) {
+      if (nl < 0) break;
+      start = nl + 1;
+      continue;
+    }
+    const stripped = raw.replace(LINE_LEAD, "");
+    if (stripped.length > 0) {
+      const defs = stripped.includes("[") ? (defined ??= collectLinkDefinitions(text)) : EMPTY_LINK_DEFS;
+      const line = inlineText(stripped, defs);
+      if (line) return clip(line);
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return "";
 }
 
 /// A code fence's opening line: 3+ backticks or tildes, then an info string.
@@ -211,13 +311,15 @@ const GITHUB_REF_URL =
 
 /// A line's words without inline Markdown: links/images as labels; emphasis (never a snake_case word's underscores) and code ticks dropped.
 function inlineText(line: string, defined: ReadonlySet<string>): string {
-  return withoutLinks(line, defined)
-    .replace(/<((?:https?|mailto):[^>\s]+)>/g, "$1")
-    .replace(GITHUB_REF_URL, "$1#$2")
-    .replace(/(\*\*|__|~~|`)/g, "")
-    .replace(/(^|[^\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])/g, "$1$2")
-    .replace(/(^|[^\w])_([^\s_](?:[^_\n]*?[^\s_])?)_(?!\w)/g, "$1$2")
-    .trim();
+  let out = line.includes("[") ? withoutLinks(line, defined) : line;
+  if (out.includes("<")) out = out.replace(AUTOLINK_RE, "$1");
+  if (out.includes("https://github.com/")) out = out.replace(GITHUB_REF_URL, "$1#$2");
+  if (out.includes("*") || out.includes("_") || out.includes("~") || out.includes("`")) {
+    out = out.replace(INLINE_MARK_RE, "");
+    if (out.includes("*")) out = out.replace(ITALIC_STAR_RE, "$1$2");
+    if (out.includes("_")) out = out.replace(ITALIC_UNDER_RE, "$1$2");
+  }
+  return out.trim();
 }
 
 /// `line` with links and images as their labels: `[label](url "title")` (balanced parentheses in the URL), and `[label][id]`, `[label][]`, `[label]` only when the message defines the id or label; undefined references stay as written.
@@ -427,9 +529,26 @@ function promptOf(
     | undefined,
   context?: IncomingContext,
 ): IncomingPrompt | undefined {
+  // A line Claude Code wrote itself (acpmux marks `origin.kind`): the mark says what it is, not its text.
+  const lineOrigin = lineOriginOf(msg);
+  if (lineOrigin) return harnessLine(text, lineOrigin);
   const provenance = msg?._meta?.provenance as Record<string, unknown> | undefined;
+  // acpmux's inbox notice: its threads, never its text; one naming no thread is bookkeeping.
+  if (provenance?.kind === "inbox_notice") {
+    const notice = inboxNotice(text, provenance);
+    return notice ? { kind: "inbox", notice } : { kind: "hidden" };
+  }
+  if (
+    provenance?.kind === "person_message" &&
+    provenance.tooling !== true &&
+    msg?.client !== "adopt" &&
+    msg?.client !== "watch"
+  ) {
+    return undefined;
+  }
   // Relayed from another machine (acpmux hub/peers.rs): its files are that machine's.
-  const remote = String(msg?.client ?? "").startsWith("acpmux-peer#") ? { remote: true as const } : {};
+  const remote =
+    typeof msg?.client === "string" && msg.client.startsWith("acpmux-peer#") ? { remote: true as const } : {};
   // Sender's harness, model, effort when acpmux names them (not for relayed senders).
   // A local sender's own harness is only a claim (`claimed.fromHarness`), still the card's mark.
   const claimed = provenance?.claimed as Record<string, unknown> | undefined;
@@ -445,14 +564,6 @@ function promptOf(
     ...(fromEffort && { effort: fromEffort }),
     ...(fromDisplayName && { displayName: fromDisplayName }),
   };
-  // A line Claude Code wrote itself (acpmux marks `origin.kind`): the mark says what it is, not its text.
-  const lineOrigin = lineOriginOf(msg);
-  if (lineOrigin) return harnessLine(text, lineOrigin);
-  // acpmux's inbox notice: its threads, never its text; one naming no thread is bookkeeping.
-  if (provenance?.kind === "inbox_notice") {
-    const notice = inboxNotice(text, provenance);
-    return notice ? { kind: "inbox", notice } : { kind: "hidden" };
-  }
   // acpmux's own prompts with words for the agent (hub/inbox.rs `persons_prompt`: turn cap notice,
   // inbox digest) name no sender but are never the person's: drawn as acpmux's message (Leo,
   // 2026-11-12, on a prompt acpmux sent in his chat: "i didnt send it myself").
@@ -763,12 +874,16 @@ function harnessLine(text: string, lineOrigin: LineOrigin): IncomingPrompt {
 
 /// The first non-blank line of `text`, trimmed.
 function firstLine(text: string): string {
-  return (
-    text
-      .split("\n")
-      .find((line) => line.trim())
-      ?.trim() ?? ""
-  );
+  const len = text.length;
+  let start = 0;
+  while (start <= len) {
+    const nl = text.indexOf("\n", start);
+    const seg = (nl < 0 ? text.slice(start) : text.slice(start, nl)).trim();
+    if (seg) return seg;
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return "";
 }
 
 /// The sender's words in a message as cmux renders it (agent_message_prompt.rs `render`): header,
@@ -777,16 +892,42 @@ function firstLine(text: string): string {
 /// Undefined if not in that form.
 function renderedBody(text: string, msgId: unknown): string | undefined {
   if (typeof msgId !== "string" || !msgId) return undefined;
-  const lines = text.trim().split("\n");
-  let line = 0;
-  if (!RENDERED_HEADER.test(lines[line++] ?? "")) return undefined;
-  if (lines[line++] !== `Message id: ${msgId}`) return undefined;
-  if (lines[line]?.startsWith("In reply to: ")) line++;
-  if (lines[line++] !== RENDERED_NOTE) return undefined;
-  if (lines[line] === `Reply with: cmux agent message --reply-to ${msgId} "<text>"`) line++;
-  if (lines[line++] !== "---") return undefined;
-  if (line >= lines.length || lines.at(-1) !== `--- end of message ${msgId} ---`) return undefined;
-  return lines.slice(line, -1).join("\n");
+  const trimmedText = text.trim();
+  if (trimmedText.charCodeAt(0) !== 91) return undefined;
+  const closing = `--- end of message ${msgId} ---`;
+  const closingStart = trimmedText.length - closing.length;
+  if (closingStart <= 0 || trimmedText.charCodeAt(closingStart - 1) !== 10 || !trimmedText.endsWith(closing)) {
+    return undefined;
+  }
+  const bodyEnd = closingStart - 1;
+  let nl = trimmedText.indexOf("\n");
+  if (nl < 0 || nl > bodyEnd || !RENDERED_HEADER.test(trimmedText.slice(0, nl))) return undefined;
+  let pos = nl + 1;
+  nl = trimmedText.indexOf("\n", pos);
+  if (nl < 0 || nl > bodyEnd || trimmedText.slice(pos, nl) !== `Message id: ${msgId}`) return undefined;
+  pos = nl + 1;
+  nl = trimmedText.indexOf("\n", pos);
+  if (nl < 0 || nl > bodyEnd) return undefined;
+  if (trimmedText.startsWith("In reply to: ", pos)) {
+    pos = nl + 1;
+    nl = trimmedText.indexOf("\n", pos);
+    if (nl < 0 || nl > bodyEnd) return undefined;
+  }
+  if (nl - pos !== RENDERED_NOTE.length || !trimmedText.startsWith(RENDERED_NOTE, pos)) return undefined;
+  pos = nl + 1;
+  nl = trimmedText.indexOf("\n", pos);
+  if (nl < 0 || nl > bodyEnd) return undefined;
+  const replyLine = `Reply with: cmux agent message --reply-to ${msgId} "<text>"`;
+  if (nl - pos === replyLine.length && trimmedText.startsWith(replyLine, pos)) {
+    pos = nl + 1;
+    nl = trimmedText.indexOf("\n", pos);
+    if (nl < 0 || nl > bodyEnd) return undefined;
+  }
+  if (nl - pos !== 3 || !trimmedText.startsWith("---", pos)) return undefined;
+  const bodyStart = nl + 1;
+  if (bodyStart === closingStart) return "";
+  if (bodyStart > bodyEnd) return undefined;
+  return trimmedText.slice(bodyStart, bodyEnd);
 }
 
 const RENDERED_HEADER = /^\[cmux agent message(?: \(\d+ of \d+\))?\] from \S/;
@@ -870,6 +1011,7 @@ function colonFirst(text: string): { name: string; text: string } | undefined {
 /// rendered?").
 const SENT_PREFIX = /^\[from ([\w.@/:-]{1,64})\]\s+(\S[\s\S]*)$/;
 function sentFirst(text: string): { name: string; text: string } | undefined {
+  if (text.charCodeAt(0) !== 91 || !text.startsWith("[from ")) return undefined;
   const prefixed = SENT_PREFIX.exec(text);
   if (!prefixed) return undefined;
   const name = prefixed[1]!;
@@ -888,6 +1030,7 @@ const ROUTING_NAME = /^[a-z0-9][\w.@/:-]*$/;
 /// The sender a `[from APP › PERSONA]` label names, and its words: needs a persona, space or
 /// capital (`Grok bot › Ada`, `Muse`), never a lower-case routing name.
 export function labelledFirst(text: string): { name: string; app: string; persona?: string; text: string } | undefined {
+  if (text.charCodeAt(0) !== 91 || !text.startsWith("[from ")) return undefined;
   const labelled = FROM_LABEL.exec(text);
   if (!labelled || ROUTING_NAME.test(labelled[1]!.trim())) return undefined;
   const [app, ...rest] = labelled[1]!.split("›").map((part) => part.trim());
@@ -901,11 +1044,7 @@ export function labelledFirst(text: string): { name: string; app: string; person
   };
 }
 
-/// The agent named first in brackets, and its message: `[from <name>]` (sentFirst) or
-/// `[from APP › PERSONA]` (labelledFirst).
-function namedFirst(text: string): { name: string; app?: string; persona?: string; text: string } | undefined {
-  const label = labelledFirst(text);
-  if (label) return label;
+function bracketNamedAfterLabel(text: string): { name: string; text: string } | undefined {
   const sent = sentFirst(text);
   if (sent) return sent;
   const prefixed = NAME_PREFIX.exec(text);
@@ -913,6 +1052,13 @@ function namedFirst(text: string): { name: string; app?: string; persona?: strin
   return prefixed && name && AGENT_NAME.test(name) && !NOT_A_NAME.test(name)
     ? { name, text: prefixed[2]!.trim() }
     : undefined;
+}
+
+/// The agent named first in brackets, and its message: `[from <name>]` (sentFirst) or
+/// `[from APP › PERSONA]` (labelledFirst).
+function namedFirst(text: string): { name: string; app?: string; persona?: string; text: string } | undefined {
+  if (text.charCodeAt(0) !== 91) return undefined;
+  return labelledFirst(text) ?? bracketNamedAfterLabel(text);
 }
 
 /// An agent name in brackets inside an envelope that already names its sender: lower-case words
@@ -924,6 +1070,7 @@ const FROM_PREFIX = /^From ([\w@/:-]+(?:\.[\w@/:-]+)*)[:.]\s+(\S[\s\S]*)$/;
 
 /// The agent named after a leading "From" and its message; "From now on: …" is not one.
 function fromFirst(text: string): { name: string; text: string } | undefined {
+  if (text.charCodeAt(0) !== 70 || !text.startsWith("From ")) return undefined;
   const prefixed = FROM_PREFIX.exec(text);
   return prefixed && ENVELOPE_AGENT.test(prefixed[1]!) ? { name: prefixed[1]!, text: prefixed[2]!.trim() } : undefined;
 }
@@ -932,6 +1079,11 @@ function fromFirst(text: string): { name: string; text: string } | undefined {
 /// no leading or trailing dash (`a-->b` is none).
 const ADDRESSED = /^([\w.@/-]+?)(?<!-)\s*(?:->|→)\s*([\w.@][\w.@/-]*):\s+(\S[\s\S]*)$/;
 
+function execAddressed(text: string): RegExpExecArray | null {
+  if (!text.includes("->") && !text.includes("→")) return null;
+  return ADDRESSED.exec(text);
+}
+
 /// Sender and message of a sender-first prompt when only its text says an agent sent it: needs a
 /// listed chat as sender, or this chat as receiver with an agent-like sender (`summary-panel`, not
 /// `leo`), so a person's "foo -> bar: …" stays theirs.
@@ -939,8 +1091,9 @@ function addressedFirst(
   text: string,
   context: IncomingContext | undefined,
 ): { name: string; text: string } | undefined {
-  const addressed = ADDRESSED.exec(text);
-  if (!addressed || !context) return undefined;
+  if (!context) return undefined;
+  const addressed = execAddressed(text);
+  if (!addressed) return undefined;
   const [, from, to, body] = addressed as unknown as [string, string, string, string];
   const known = (ENVELOPE_AGENT.test(from) && context.isThisChat?.(to)) || context.isChat?.(from);
   return known ? { name: from, text: body.trim() } : undefined;
@@ -952,16 +1105,19 @@ function agentSigned(
   text: string,
   known: readonly unknown[] = [],
 ): { name: string; app?: string; persona?: string; text: string } | undefined {
-  // A sender naming its app and persona is identified in any envelope.
-  const label = labelledFirst(text);
-  if (label) return label;
-  const named = namedFirst(text);
-  if (named && (ENVELOPE_AGENT.test(named.name) || namesSender(named.name, known))) return named;
-  const addressed = ADDRESSED.exec(text);
-  return (
-    fromFirst(text) ??
-    (addressed && ENVELOPE_AGENT.test(addressed[1]!) ? { name: addressed[1]!, text: addressed[3]!.trim() } : undefined)
-  );
+  if (text.charCodeAt(0) === 91) {
+    // A sender naming its app and persona is identified in any envelope.
+    const label = labelledFirst(text);
+    if (label) return label;
+    const named = bracketNamedAfterLabel(text);
+    if (named && (ENVELOPE_AGENT.test(named.name) || namesSender(named.name, known))) return named;
+  }
+  const from = fromFirst(text);
+  if (from) return from;
+  const addressed = execAddressed(text);
+  return addressed && ENVELOPE_AGENT.test(addressed[1]!)
+    ? { name: addressed[1]!, text: addressed[3]!.trim() }
+    : undefined;
 }
 
 /// Whether `name` is a `known` sender name, or one on another machine (`<peer>/<name>`, acpmux
@@ -1051,6 +1207,7 @@ const INBOX_RELAY = /^\[inbox\][ \t]+(New messages from other agents\b[\s\S]*)$/
 /// acpmux's inbox notice in Claude history as an info notice from `inbox` (first line title, rest
 /// body); undefined otherwise.
 function historyInbox(text: string): { notice: AgentNotice; body: string } | undefined {
+  if (text.charCodeAt(0) !== 91 || !text.startsWith("[inbox]")) return undefined;
   const inbox = INBOX_RELAY.exec(text);
   if (!inbox) return undefined;
   const words = inbox[1]!.trim();
@@ -1075,8 +1232,11 @@ const BOOKKEEPING = /^<(system-reminder|local-command-caveat|user-prompt-submit-
 
 function withoutBookkeeping(text: string): string {
   let rest = text.trim();
-  for (let block = BOOKKEEPING.exec(rest); block; block = BOOKKEEPING.exec(rest))
+  if (rest.charCodeAt(0) !== 60) return rest;
+  for (let block = BOOKKEEPING.exec(rest); block; block = BOOKKEEPING.exec(rest)) {
     rest = rest.slice(block[0].length).trim();
+    if (rest.charCodeAt(0) !== 60) break;
+  }
   return rest;
 }
 
@@ -1086,21 +1246,42 @@ function trimmed(value: unknown): string | undefined {
 }
 
 function attribute(attributes: string, name: string): string {
-  return decodeXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1] ?? "").trim();
+  if (!attributes) return "";
+  const needle = `${name}="`;
+  const len = attributes.length;
+  let from = 0;
+  while (from < len) {
+    const idx = attributes.indexOf(needle, from);
+    if (idx < 0) return "";
+    if (idx === 0 || attributes.charCodeAt(idx - 1) <= 32 || /\s/.test(attributes[idx - 1]!)) {
+      const valStart = idx + needle.length;
+      const valEnd = attributes.indexOf('"', valStart);
+      if (valEnd < 0) return "";
+      return decodeXml(attributes.slice(valStart, valEnd)).trim();
+    }
+    from = idx + 1;
+  }
+  return "";
 }
 
 function tag(text: string, name: string): string {
-  return decodeXml(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1] ?? "").trim();
+  const open = `<${name}>`;
+  const start = text.indexOf(open);
+  if (start < 0) return "";
+  const bodyStart = start + open.length;
+  const close = text.indexOf(`</${name}>`, bodyStart);
+  if (close < 0) return "";
+  return decodeXml(text.slice(bodyStart, close)).trim();
 }
 
+const XML_ENTITY_RE = /&(?:(lt|gt|quot|apos|amp)|#(\d+)|#x([0-9a-f]+));/gi;
+const XML_NAMED: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+
 function decodeXml(text: string): string {
-  return text.replace(
-    /&(?:(lt|gt|quot|apos|amp)|#(\d+)|#x([0-9a-f]+));/gi,
-    (whole, name?: string, dec?: string, hex?: string) => {
-      if (name)
-        return ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" } as Record<string, string>)[name.toLowerCase()]!;
-      const code = dec ? Number(dec) : parseInt(hex!, 16);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    },
-  );
+  if (!text.includes("&")) return text;
+  return text.replace(XML_ENTITY_RE, (whole, name?: string, dec?: string, hex?: string) => {
+    if (name) return XML_NAMED[name.toLowerCase()]!;
+    const code = dec ? Number(dec) : parseInt(hex!, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
 }

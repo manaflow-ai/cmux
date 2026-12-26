@@ -223,6 +223,22 @@ class FastPythonScanners(unittest.TestCase):
         self.assertIn("cmux-next-ios/scripts/ios_source_scanners.py", text)
         self.assertIn("--find-swift", text)
 
+    def test_step_table_covers_feat_cmux_next_pull_requests(self) -> None:
+        import ci_steps
+
+        table = ci_steps.load()
+        self.assertIn("ios-source-scanners", table.steps)
+        step = table.steps["ios-source-scanners"]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertEqual(step.needs, ())
+        self.assertIn("cmux-next-ios/scripts/ios_source_scanners.py", step.run)
+        self.assertIn("ios-source-scanners", ci_steps.nightly_gate_steps(table, [FIXTURE], ["linux"]))
+        self.assertNotIn("ios-source-scanners", ci_steps.nightly_gate_steps(table, ["docs/x.md"], ["linux"]))
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.assertIn("github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next'", doc["jobs"]["scanners"]["if"])
+
 
 if __name__ == "__main__":
     unittest.main()

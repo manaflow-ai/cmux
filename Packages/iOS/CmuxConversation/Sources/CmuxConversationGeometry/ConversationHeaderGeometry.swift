@@ -162,3 +162,41 @@ extension ConversationHeaderGeometry {
         return CompactLayout(barTop: top, barHeight: compactBarHeight, avatar: avatar, name: name, chevron: chevron)
     }
 }
+
+extension ConversationHeaderGeometry {
+    /// iPhone Duo, wherever the system puts the bars in its vertical bar (the cover display, and
+    /// the inner one turned): Messages moves Back into that bar and seats the conversation's
+    /// header in the top-leading corner, a 44 pt avatar with the bold name and the compact
+    /// chevron inline to its right, no capsule. Read off Messages on a real iPhone Duo's cover
+    /// display (466 x 678 pt, @3x): avatar {20, 26, 44, 44}, the name's ink 13.33 pt after it on
+    /// the avatar's centre line, the chevron's ink 7.67 pt after the name's.
+    public static let leadingAvatarSize: CGFloat = 44
+    public static let leadingAvatarTop: CGFloat = 26
+    public static let leadingMargin: CGFloat = 20
+    public static let leadingNameGap: CGFloat = 40.0 / 3
+    /// Between the name label's frame and the chevron image's: the image's ink starts 2.33 pt into
+    /// it, so the inks are Messages' 7.67 pt apart.
+    public static let leadingChevronGap: CGFloat = 16.0 / 3
+    /// The transcript starts this far under the avatar.
+    public static let leadingBottomGap: CGFloat = 8
+
+    /// - Parameters:
+    ///   - top: the top the header lays out from (its safe top less any host bar's lift).
+    ///   - leading: where the row starts: the safe area's leading edge, or past the header's own
+    ///     Back when no host bar carries it.
+    ///   - trailingLimit: the right-most x the chevron may reach (the safe area's trailing edge
+    ///     less the margin): a long name is cut to fit.
+    public static func leadingLayout(top: CGFloat, leading: CGFloat, trailingLimit: CGFloat,
+                                     nameSize: CGSize, chevronSize: CGSize) -> CompactLayout {
+        let avatar = CGRect(x: leading, y: top + leadingAvatarTop, width: leadingAvatarSize, height: leadingAvatarSize)
+        let nameX = avatar.maxX + leadingNameGap
+        let room = max(0, trailingLimit - nameX - leadingChevronGap - chevronSize.width)
+        let name = CGRect(x: nameX, y: avatar.midY - nameSize.height / 2, width: min(nameSize.width, room), height: nameSize.height)
+        let chevron = CGRect(x: name.maxX + leadingChevronGap, y: avatar.midY - chevronSize.height / 2,
+                             width: chevronSize.width, height: chevronSize.height)
+        return CompactLayout(barTop: avatar.minY, barHeight: avatar.height, avatar: avatar, name: name, chevron: chevron)
+    }
+
+    /// The header's bottom, below the top it lays out from, in the leading layout.
+    public static var leadingHeight: CGFloat { leadingAvatarTop + leadingAvatarSize + leadingBottomGap }
+}

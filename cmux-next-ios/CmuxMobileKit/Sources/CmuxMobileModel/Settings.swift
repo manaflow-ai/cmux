@@ -150,10 +150,11 @@ public enum FollowUpBehavior: String, CaseIterable, Identifiable, Sendable, Coda
     }
 }
 
-/// Settings → Browser → Open New Pages: where a browser page opened while linked to a Mac
-/// shows, the phone's own web view or the Mac's browser streamed. Read when a new
-/// browser tab appears (`BrowserPagePlacement`); the person's Open on iPhone /
-/// Mirror from Mac on a tab always wins over it afterwards. Automatic by default
+/// Settings → Browser → Open New Pages: where a browser page of a linked Mac shows, the
+/// phone's own web view or the Mac's browser streamed. It places every browser tab, the
+/// ones already open too, and places them again when it changes (`NativeBrowserTabs`,
+/// `BrowserPagePlacement`); a tab the person switched with Open on iPhone / Mirror from Mac
+/// (or browsed on the phone) keeps their choice, that tab only. Automatic by default
 /// (Aziz, 2026-12-17; Always on iPhone from 2026-12-04): a public page loads in this iPhone's
 /// own browser, a sign-in site or private host streams from the Mac, and a page on the phone
 /// can bring the Mac's sign-in for its site when the person allows it (`MacSignIns`).
@@ -238,6 +239,11 @@ public final class SettingsStore {
     /// Read by the agent composer: Steer sends a message typed while the
     /// agent works as acpmux `steer`, Queue sends it after the turn.
     public var followUp: FollowUpBehavior { didSet { save(followUp.rawValue, "followUp") } }
+    /// What the Workspaces list's composer starts: an agent chat (the default; Aziz, 2026-12-15:
+    /// "the composer should be for GUI specifically") or the agent's CLI in a terminal. Read by
+    /// `InlineTaskComposer` through the same key (`newTaskLaunchKey`).
+    public var newTaskLaunch: TaskLaunch { didSet { save(newTaskLaunch.rawValue, "newTaskLaunch") } }
+    public static let newTaskLaunchKey = "cmuxMobile.settings.newTaskLaunch"
     /// Read by code cards, edit previews and the diff viewer.
     public var wrapCode: Bool { didSet { save(wrapCode, "wrapCode") } }
     /// Read by the terminal key bar.
@@ -248,7 +254,7 @@ public final class SettingsStore {
     /// default (``defaultPredictiveEcho``).
     public var predictiveEcho: Bool { didSet { save(predictiveEcho, "predictiveEcho") } }
     /// Settings → Browser → Open New Pages. Read by the workspace tabs
-    /// (`BrowserOpenDefault.current`) through the same key when a new browser tab appears.
+    /// (`BrowserOpenDefault.current`) through the same key; a change moves the open tabs at once.
     public var browserOpenDefault: BrowserOpenDefault { didSet { save(browserOpenDefault.rawValue, "browserOpenDefault") } }
     /// Read at each WireGuard dial (`FFIMacLinkDialer`) through the same key. Auto by default:
     /// Rust sends repair data only after it sees loss, capped while the network is cellular.
@@ -301,6 +307,7 @@ public final class SettingsStore {
         terminalFontSize = defaults.object(forKey: "cmuxMobile.settings.terminalFontSize") as? Int ?? Self.defaultTerminalFontSize
         dismissKeyboardAfterSend = bool("dismissKeyboardAfterSend", true)
         followUp = string("followUp").flatMap(FollowUpBehavior.init(rawValue:)) ?? .queue
+        newTaskLaunch = string("newTaskLaunch").flatMap(TaskLaunch.init(rawValue:)) ?? .chat
         wrapCode = bool("wrapCode", false)
         keyClicks = bool("keyClicks", true)
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// How a bare typed word that may be an intranet host (`wiki`, `go`) is
 /// checked, after Chrome's `IntranetRedirectBehavior` policy, which a

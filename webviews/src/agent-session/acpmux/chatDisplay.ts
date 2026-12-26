@@ -8,6 +8,7 @@
 // Resolution: the chat's own key, else the viewer's for font preset, code font and code size, else
 // the default. Sizes and width never follow the viewer, so an upgrade can't move anyone's chat.
 // Code follows the terminal font (`--cmux-diff-code-font-family`) unless a code font is set.
+import { sameJson } from "./sameJson";
 import { COMPACT_SHORT_TURNS_KEY, setCompactShortTurns } from "./conversation/compactShortTurns";
 import {
   DEFAULT_RAIL_SHOW,
@@ -592,7 +593,7 @@ let threadMinimapArm: ThreadMinimapArm | null = null;
 let chatDetail: ChatDetail = "normal";
 let featureTipsOn = false;
 let autoCloudLab = true;
-let commandLabels = "null";
+let commandLabels: unknown = null;
 /// Session Info sections the person turned off (session-info/shownSections.ts); none by default.
 const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
 let sessionInfoHidden: readonly PickableSessionInfoSection[] = NO_HIDDEN_SECTIONS;
@@ -604,7 +605,7 @@ let ownHarnessUpdatesOnly = false;
 let modelMenuSearchField: ModelMenuSearchField = "always";
 let modelMenuAccountRow = true;
 /// PICKED_KEYS values as JSON, so a change to one reaches its listeners alone.
-let picked = "[]";
+let picked: unknown[] = [];
 /// Whether a `display` value has come (host's or the page's own change); until then picks are unknown and modules keep the page's copy.
 let received = false;
 let highContrastArm: keyof typeof highContrastLook.arms = "off";
@@ -750,7 +751,8 @@ function showChatDisplay(values: Values): void {
   // AutoCloud is shipped with Cloud. Keep the legacy Labs key in the payload for older hosts,
   // but do not let its absence hide the normal placement controls.
   const lab = true;
-  const labels = JSON.stringify(raw[COMMAND_LABELS_KEY] ?? null);
+  const labels: unknown = raw[COMMAND_LABELS_KEY] ?? null;
+  const sameLabels = sameJson(labels, commandLabels);
   const hiddenSections = hiddenSessionInfoSections(raw);
   const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
   const environmentCard = raw[ENVIRONMENT_CARD_KEY] === true;
@@ -762,10 +764,18 @@ function showChatDisplay(values: Values): void {
   const menuSearchField: ModelMenuSearchField =
     storedSearchField === "typed" || storedSearchField === "long" ? storedSearchField : "always";
   const menuAccountRow = raw[MODEL_MENU_ACCOUNT_ROW_KEY] !== false;
-  const pickedNow = JSON.stringify(PICKED_KEYS.map((key) => raw[key] ?? null));
+  let samePicked = picked.length === PICKED_KEYS.length;
+  if (samePicked) {
+    for (let i = 0; i < PICKED_KEYS.length; i += 1) {
+      if (!sameJson(raw[PICKED_KEYS[i]] ?? null, picked[i])) {
+        samePicked = false;
+        break;
+      }
+    }
+  }
   const first = !received;
   received = true;
-  const same = JSON.stringify(next) === JSON.stringify(current);
+  const same = sameChatDisplay(next, current);
   const sameLook = nextHighContrastArm === highContrastArm && nextTranscriptColorArm === transcriptColorArm;
   // A font pack's faces (chatFontFaces.ts): a new map replaces the declared faces; once loaded the estimate measures them (measure stacks change), and a new look makes the transcript re-measure every row, like a bundled face load below.
   // An unchanged map (same key; a host push brings a new object each time) applies nothing.
@@ -781,7 +791,7 @@ function showChatDisplay(values: Values): void {
   if (
     same &&
     !first &&
-    pickedNow === picked &&
+    samePicked &&
     sameLook &&
     !facesChanged &&
     minimap === minimapOn &&
@@ -799,7 +809,7 @@ function showChatDisplay(values: Values): void {
     detail === chatDetail &&
     tips === featureTipsOn &&
     lab === autoCloudLab &&
-    labels === commandLabels &&
+    sameLabels &&
     environmentCard === environmentCardOn &&
     changesPill === changesPillOn &&
     framesPreview === framesPreviewOn &&
@@ -811,7 +821,7 @@ function showChatDisplay(values: Values): void {
   )
     return;
   if (!sameHiddenSections) sessionInfoHidden = hiddenSections.length === 0 ? NO_HIDDEN_SECTIONS : hiddenSections;
-  picked = pickedNow;
+  if (!samePicked) picked = PICKED_KEYS.map((key) => raw[key] ?? null);
   commandLabels = labels;
   environmentCardOn = environmentCard;
   changesPillOn = changesPill;
@@ -962,7 +972,8 @@ export function resetChatDisplayForTests(): void {
   displayHost = undefined;
   raw = {};
   chatDetail = "normal";
-  picked = "[]";
+  picked = [];
+  commandLabels = null;
   received = false;
 }
 const snapshot = () => current;
@@ -1082,3 +1093,52 @@ export const useFeatureTipsOn = (): boolean =>
   useSyncExternalStore(subscribe, featureTipsSnapshot, featureTipsSnapshot);
 /// The live look; layouts measured at old metrics are remeasured.
 export const useChatDisplay = (): ChatDisplay => useSyncExternalStore(subscribe, snapshot, snapshot);
+
+function sameTranscriptLook(a: ResolvedTranscriptLook, b: ResolvedTranscriptLook): boolean {
+  if (a === b) return true;
+  if (a.look !== b.look) return false;
+  const ta = a.tokens;
+  const tb = b.tokens;
+  if (ta === tb) return true;
+  let aCount = 0;
+  for (const key in ta) {
+    if (!Object.hasOwn(ta, key)) continue;
+    const va = ta[key];
+    if (va === undefined) continue;
+    aCount += 1;
+    if (tb[key] !== va) return false;
+  }
+  let bCount = 0;
+  for (const key in tb) {
+    if (Object.hasOwn(tb, key) && tb[key] !== undefined) bCount += 1;
+  }
+  return aCount === bCount;
+}
+
+function sameChatDisplay(a: ChatDisplay, b: ChatDisplay): boolean {
+  if (a === b) return true;
+  return (
+    a.harnessPlacement === b.harnessPlacement &&
+    a.managedHarnessPlacement === b.managedHarnessPlacement &&
+    a.width === b.width &&
+    a.fullWidth === b.fullWidth &&
+    a.font === b.font &&
+    a.uiFont === b.uiFont &&
+    a.uiFamily === b.uiFamily &&
+    a.proseFamily === b.proseFamily &&
+    a.fontSize === b.fontSize &&
+    a.lineHeight === b.lineHeight &&
+    a.codeFamily === b.codeFamily &&
+    a.codeScale === b.codeScale &&
+    a.codeLigatures === b.codeLigatures &&
+    a.sessionInfo === b.sessionInfo &&
+    a.railSide === b.railSide &&
+    a.minimal === b.minimal &&
+    a.environmentPlacement === b.environmentPlacement &&
+    a.replyFont === b.replyFont &&
+    a.replyFontSize === b.replyFontSize &&
+    a.promptFont === b.promptFont &&
+    a.promptFontSize === b.promptFontSize &&
+    sameTranscriptLook(a.transcriptLook, b.transcriptLook)
+  );
+}

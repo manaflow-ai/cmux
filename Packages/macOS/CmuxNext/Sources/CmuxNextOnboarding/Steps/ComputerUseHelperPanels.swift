@@ -42,7 +42,7 @@ final class ComputerUseHelperPanels {
             panelPane = nil
             return model.helperLost(helping)
         }
-        let next = HelperDragPanel(appURL: url, pane: helping,
+        let next = HelperDragPanel(target: .computerUse(appURL: url, pane: helping),
                                    onBack: { [weak model] in model?.dismissHelper() },
                                    onDrop: { [weak model] in model?.helperDropped() },
                                    onLost: { [weak model] in model?.helperLost(helping) })
@@ -55,8 +55,8 @@ final class ComputerUseHelperPanels {
     /// app on every Space, so an agent's run would put it over the person's own work (cmux#65901).
     nonisolated static func showsPanel(noActivate: Bool) -> Bool { !noActivate }
 
-    /// A grant landed while System Settings was in front: the window comes back.
-    private func bringForward() {
+    /// Return focus to the window and its page after a visit to System Settings.
+    func bringForward() {
         guard let window else { return }
         window.orderFrontRegardless()
         guard !WindowPlacement.noActivate else { return }

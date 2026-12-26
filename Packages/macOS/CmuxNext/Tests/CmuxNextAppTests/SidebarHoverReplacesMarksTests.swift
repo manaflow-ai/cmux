@@ -105,7 +105,7 @@ struct SidebarHoverReplacesMarksTests {
 /// Leo 2026-11-22: "the pin button also doesn't work still it doesnt do anything". The row's pin ran Pin Workspace on
 /// the window's selection (the active row, usually pinned already), not on the row it sits on, so a click on another
 /// row's pin changed nothing. It runs the action on its own row alone (`closesRowOnly`), as the row's speaker does.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarHoverPinTargetTests {
     @Test func theRowPinActsOnItsOwnRowAlone() throws {
         _ = NSApplication.shared

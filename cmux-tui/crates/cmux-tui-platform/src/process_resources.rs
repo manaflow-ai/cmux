@@ -1,93 +1,24 @@
 //! Process resources of a terminal, read on request for `terminal-resources`.
 //!
-//! Nothing here runs in the background: a [`Sampler`] reads the operating
+//! Nothing here runs in the background: a `Sampler` reads the operating
 //! system once when a request asks for it and is dropped with the reply. There
 //! is no cache between requests and no timer.
 //!
-//! The process tree is a pure breadth-first walk ([`walk_tree`]) over a
+//! The process tree is a pure breadth-first walk (`walk_tree`) over a
 //! children function, so it is tested without live processes. On Linux the
-//! children come from one `/proc` scan per request ([`ChildIndex`] over the
+//! children come from one `/proc` scan per request (`ChildIndex` over the
 //! pid to ppid map); on macOS from `proc_listchildpids` per visited process.
 
-use std::collections::{HashMap, HashSet, VecDeque};
-
-/// Largest number of processes reported for one terminal. A larger tree is
-/// cut in breadth-first order and reported as truncated.
-pub const MAX_PROCESSES_PER_TERMINAL: usize = 512;
-
-/// One process of a walked tree and the parent it was reached from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TreeNode {
-    pub pid: u32,
-    /// The walk parent. `None` for the root, whose parent is outside the tree.
-    pub parent: Option<u32>,
-}
-
-/// A process tree in breadth-first order, root first, each pid once.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProcessTree {
-    pub nodes: Vec<TreeNode>,
-    /// The tree had more processes than the cap.
-    pub truncated: bool,
-}
-
-/// Walk the tree under `root` breadth-first. Each pid appears at most once,
-/// so a pid cycle or a reused pid that shows up again ends that branch. At
-/// most `cap` processes are returned; `truncated` is set when a further
-/// process was found.
-pub fn walk_tree(
-    root: u32,
-    cap: usize,
-    mut children_of: impl FnMut(u32) -> Vec<u32>,
-) -> ProcessTree {
-    if cap == 0 {
-        return ProcessTree { nodes: Vec::new(), truncated: true };
-    }
-    let mut nodes = vec![TreeNode { pid: root, parent: None }];
-    let mut visited = HashSet::from([root]);
-    let mut queue = VecDeque::from([root]);
-    while let Some(pid) = queue.pop_front() {
-        for child in children_of(pid) {
-            if !visited.insert(child) {
-                continue;
-            }
-            if nodes.len() == cap {
-                return ProcessTree { nodes, truncated: true };
-            }
-            nodes.push(TreeNode { pid: child, parent: Some(pid) });
-            queue.push_back(child);
-        }
-    }
-    ProcessTree { nodes, truncated: false }
-}
-
-/// Children of every process, built from a pid to ppid map. Children are in
-/// ascending pid order so a walk is deterministic.
-#[derive(Debug, Default)]
-pub struct ChildIndex {
-    children: HashMap<u32, Vec<u32>>,
-}
-
-impl ChildIndex {
-    pub fn from_ppid_map(ppids: &HashMap<u32, u32>) -> Self {
-        let mut children = HashMap::<u32, Vec<u32>>::new();
-        for (&pid, &ppid) in ppids {
-            if pid != ppid {
-                children.entry(ppid).or_default().push(pid);
-            }
-        }
-        for list in children.values_mut() {
-            list.sort_unstable();
-        }
-        Self { children }
-    }
-
-    pub fn children(&self, pid: u32) -> Vec<u32> {
-        self.children.get(&pid).cloned().unwrap_or_default()
-    }
-}
+mod tree;
+#[cfg(feature = "full")]
+pub use tree::{
+    ChildIndex, MAX_PROCESSES_PER_TERMINAL, ProcessTree, TreeNode, executable_basename,
+    parse_statm_resident_pages, walk_tree,
+};
+pub use tree::{ProcStat, parse_proc_stat, stat_line};
 
 /// Resource figures of one process at sample time.
+#[cfg(feature = "full")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessSample {
     /// Executable basename.
@@ -99,68 +30,21 @@ pub struct ProcessSample {
     pub memory_bytes: u64,
 }
 
-/// One line of `/proc/<pid>/stat`, reduced to the fields this module uses.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProcStat {
-    pub ppid: u32,
-    pub name: String,
-    /// utime + stime in clock ticks.
-    pub cpu_ticks: u64,
-    /// starttime: when the process started, in clock ticks since the boot.
-    pub start_ticks: u64,
-}
-
-/// Parse `/proc/<pid>/stat`. The command name is in parentheses and may hold
-/// spaces and parentheses itself, so the fields start after the last `)`.
-pub fn parse_proc_stat(stat: &str) -> Option<ProcStat> {
-    let open = stat.find('(')?;
-    let close = stat.rfind(')')?;
-    let name = stat.get(open + 1..close)?.to_string();
-    // After the name: state(3) ppid(4) ... utime(14) stime(15) ...
-    // starttime(22), so ppid is index 1, utime/stime are 11 and 12 and
-    // starttime is 19 of the remaining fields.
-    let fields: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
-    let ppid = fields.get(1)?.parse().ok()?;
-    let utime: u64 = fields.get(11)?.parse().ok()?;
-    let stime: u64 = fields.get(12)?.parse().ok()?;
-    let start_ticks = fields.get(19)?.parse().ok()?;
-    Some(ProcStat { ppid, name, cpu_ticks: utime.saturating_add(stime), start_ticks })
-}
-
-/// The stat line of a process, from its file `path` (`/proc/<pid>/stat`).
-///
-/// The line is read as bytes. The system keeps 15 bytes of a program's name
-/// and can cut it inside a character, so the line is not always UTF-8. Each
-/// field after the name is ASCII, and the name's bytes that are no character
-/// become U+FFFD here. A reader of the line finds the fields after the last
-/// `)`.
-pub fn stat_line(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
-    let stat = std::fs::read(path)?;
-    Ok(String::from_utf8_lossy(&stat).into_owned())
-}
-
-/// Resident pages from `/proc/<pid>/statm` (the second field).
-pub fn parse_statm_resident_pages(statm: &str) -> Option<u64> {
-    statm.split_whitespace().nth(1)?.parse().ok()
-}
-
-/// The basename of an executable path.
-pub fn executable_basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 /// Monotonic clock in nanoseconds: `CLOCK_UPTIME_RAW` on macOS,
 /// `CLOCK_MONOTONIC` on Linux. Other platforms count from the first call in
 /// this process.
+#[cfg(feature = "full")]
 pub fn monotonic_now_ns() -> u64 {
     imp::monotonic_now_ns()
 }
 
 /// Operating-system reads for one request.
+#[cfg(feature = "full")]
 pub struct Sampler {
     inner: imp::Sampler,
 }
 
+#[cfg(feature = "full")]
 impl Sampler {
     /// Read what a request needs up front. On Linux this is one `/proc` scan.
     pub fn new() -> Self {
@@ -195,6 +79,7 @@ impl Sampler {
 /// process: on Linux [`Sampler::new`] reads `/proc/<pid>/stat` of every
 /// process on the machine (34,000 syscalls at one daemon start on a busy
 /// builder).
+#[cfg(feature = "full")]
 pub fn sample_process(pid: u32) -> Option<ProcessSample> {
     imp::sample_process(pid)
 }
@@ -203,6 +88,7 @@ pub fn sample_process(pid: u32) -> Option<ProcessSample> {
 /// (package idle exits plus interrupt wakeups: timers, polling, run-loop sources and watchers waking it) and the
 /// bytes it wrote to disk (store writes, logs, caches). `cmux app perf doctor` reads it twice and reports the
 /// per-second rates per process. `None` when the process is gone or on a platform that does not count these.
+#[cfg(feature = "full")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessActivity {
     pub wakeups: u64,
@@ -210,6 +96,7 @@ pub struct ProcessActivity {
 }
 
 /// [`ProcessActivity`] of one process, reading only that process.
+#[cfg(feature = "full")]
 pub fn process_activity(pid: u32) -> Option<ProcessActivity> {
     #[cfg(target_os = "macos")]
     {
@@ -227,11 +114,14 @@ pub fn process_activity(pid: u32) -> Option<ProcessActivity> {
 /// daemon's accept loop asks it for the leader of a client's process
 /// session (cmux-tui-core `diagnostics/terminal_seats.rs`), so it must not
 /// scan the processes ([`Sampler::new`] does on Linux).
+#[cfg(feature = "full")]
 pub fn parent_process(pid: u32) -> Option<u32> {
     imp::parent_process(pid)
 }
 
+#[cfg(feature = "full")]
 mod uid;
+#[cfg(feature = "full")]
 pub use uid::process_uid;
 
 /// When one process started, as the system keeps it for the process: on
@@ -247,25 +137,135 @@ pub struct ProcessStart(pub u64);
 /// process. A later process that has the same process id has another start
 /// (on macOS: while the time of day does not go back).
 pub fn process_start(pid: u32) -> Option<ProcessStart> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let started = imp::process_start(pid);
+    #[cfg(target_os = "linux")]
+    let started = start_imp::process_start(pid);
+    #[cfg(target_os = "macos")]
+    let started = start_imp::process_start(pid);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let started = None::<u64>.filter(|_| pid != 0);
     started.map(ProcessStart)
 }
 
+#[cfg(target_os = "linux")]
+mod start_imp {
+    use std::ffi::OsStr;
+    use std::io::{Cursor, Read, Write};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    /// Format `/proc/<pid>/<suffix>` into a stack buffer with zero heap allocation.
+    pub(super) fn proc_pid_path<'a>(
+        buf: &'a mut [u8; 32],
+        pid: u32,
+        suffix: &[u8],
+    ) -> Option<&'a Path> {
+        let mut cursor = Cursor::new(buf.as_mut_slice());
+        write!(cursor, "/proc/{pid}").ok()?;
+        cursor.write_all(suffix).ok()?;
+        let pos = usize::try_from(cursor.position()).ok()?;
+        let bytes = buf.get(..pos)?;
+        Some(Path::new(OsStr::from_bytes(bytes)))
+    }
+
+    /// One process's parsed `/proc/<pid>/stat`, or None when it is gone.
+    pub(super) fn read_stat(pid: u32) -> Option<super::ProcStat> {
+        let mut path_buf = [0u8; 32];
+        let path = proc_pid_path(&mut path_buf, pid, b"/stat")?;
+        let mut file = std::fs::File::open(path).ok()?;
+        // Kernel procfs emits the complete ~200-350 byte stat line ending in `\n` in one read().
+        let mut buf = [0u8; 512];
+        let mut len = 0usize;
+        while let Some(slot) = buf.get_mut(len..) {
+            if slot.is_empty() {
+                break;
+            }
+            match file.read(slot) {
+                Ok(0) => {
+                    return super::tree::parse_proc_stat_bytes(buf.get(..len)?);
+                }
+                Ok(n) => {
+                    len += n;
+                    if len < buf.len()
+                        && buf.get(len - 1) == Some(&b'\n')
+                        && let Some(stat) = super::tree::parse_proc_stat_bytes(buf.get(..len)?)
+                    {
+                        return Some(stat);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        let mut full = Vec::with_capacity(1024);
+        full.extend_from_slice(&buf);
+        file.read_to_end(&mut full).ok()?;
+        super::tree::parse_proc_stat_bytes(&full)
+    }
+
+    pub(super) fn process_start(pid: u32) -> Option<u64> {
+        read_stat(pid).map(|stat| stat.start_ticks)
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "full"))]
+pub(crate) fn read_proc_stat_for_pid(pid: u32) -> Option<ProcStat> {
+    start_imp::read_stat(pid)
+}
+
+#[cfg(target_os = "macos")]
+mod start_imp {
+    /// The start of a process that `proc_pidinfo` answers for (one of this
+    /// user). No other read is tried: a process that does not answer has no
+    /// start here.
+    pub(super) fn process_start(pid: u32) -> Option<u64> {
+        let pid = libc::c_int::try_from(pid).ok()?;
+        // SAFETY: proc_bsdinfo is plain old data; all-zero is valid.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: `info` is a writable buffer of `size` bytes for this flavor.
+        let written = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        (written == size).then(|| {
+            info.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec)
+        })
+    }
+}
+
+#[cfg(feature = "full")]
 impl Default for Sampler {
     fn default() -> Self {
         Self::new()
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "full"))]
 mod imp {
     use std::collections::HashMap;
-    use std::path::PathBuf;
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
 
-    use super::{ChildIndex, ProcStat, ProcessSample, parse_proc_stat, parse_statm_resident_pages};
+    use super::{ChildIndex, ProcStat, ProcessSample};
+
+    fn ticks_per_second() -> u64 {
+        static TICKS: OnceLock<u64> = OnceLock::new();
+        *TICKS.get_or_init(|| {
+            // SAFETY: sysconf has no preconditions.
+            let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+            u64::try_from(ticks).ok().filter(|t| *t > 0).unwrap_or(100)
+        })
+    }
+
+    fn page_size() -> u64 {
+        static PAGE: OnceLock<u64> = OnceLock::new();
+        *PAGE.get_or_init(|| {
+            // SAFETY: sysconf has no preconditions.
+            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+            u64::try_from(page).ok().filter(|p| *p > 0).unwrap_or(4096)
+        })
+    }
 
     pub(super) fn monotonic_now_ns() -> u64 {
         // SAFETY: timespec is plain old data; all-zero is valid.
@@ -279,50 +279,85 @@ mod imp {
         secs.saturating_mul(1_000_000_000).saturating_add(nanos)
     }
 
+    fn read_statm_resident_pages(pid: u32) -> Option<u64> {
+        let mut path_buf = [0u8; 32];
+        let path = super::start_imp::proc_pid_path(&mut path_buf, pid, b"/statm")?;
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut buf = [0u8; 128];
+        let mut len = 0usize;
+        while let Some(slot) = buf.get_mut(len..) {
+            if slot.is_empty() {
+                break;
+            }
+            match file.read(slot) {
+                Ok(0) => {
+                    return super::tree::parse_statm_resident_pages_bytes(buf.get(..len)?);
+                }
+                Ok(n) => {
+                    len += n;
+                    if len < buf.len()
+                        && buf.get(len - 1) == Some(&b'\n')
+                        && let Some(pages) =
+                            super::tree::parse_statm_resident_pages_bytes(buf.get(..len)?)
+                    {
+                        return Some(pages);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        let mut full = Vec::with_capacity(256);
+        full.extend_from_slice(&buf);
+        file.read_to_end(&mut full).ok()?;
+        super::tree::parse_statm_resident_pages_bytes(&full)
+    }
+
+    fn sample_from_stat(pid: u32, name: String, cpu_ticks: u64) -> Option<ProcessSample> {
+        let pages = read_statm_resident_pages(pid)?;
+        let cpu_ns = u128::from(cpu_ticks) * 1_000_000_000 / u128::from(ticks_per_second());
+        Some(ProcessSample {
+            name,
+            cpu_ns: u64::try_from(cpu_ns).unwrap_or(u64::MAX),
+            memory_bytes: pages.saturating_mul(page_size()),
+        })
+    }
+
     pub(super) fn sample_process(pid: u32) -> Option<ProcessSample> {
         let stat = read_stat(pid)?;
-        Sampler { stats: HashMap::from([(pid, stat)]), ..Sampler::empty() }.sample(pid)
+        sample_from_stat(pid, stat.name, stat.cpu_ticks)
     }
 
     pub(super) fn parent_process(pid: u32) -> Option<u32> {
         read_stat(pid).map(|stat| stat.ppid)
     }
 
-    pub(super) fn process_start(pid: u32) -> Option<u64> {
-        read_stat(pid).map(|stat| stat.start_ticks)
-    }
-
     /// One process's parsed `/proc/<pid>/stat`, or None when it is gone.
     fn read_stat(pid: u32) -> Option<ProcStat> {
-        parse_proc_stat(&super::stat_line(format!("/proc/{pid}/stat")).ok()?)
+        super::start_imp::read_stat(pid)
     }
+
+    fn read_exe_link(path: &Path) -> Option<PathBuf> {
+        let link = std::fs::read_link(path).ok()?;
+        // After an in-place upgrade the link reads "<path> (deleted)".
+        let text = link.to_string_lossy();
+        Some(PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)))
+    }
+
+    type OwnExeInfo = (PathBuf, Option<(u64, u64)>);
 
     pub(super) struct Sampler {
         stats: HashMap<u32, ProcStat>,
         children: ChildIndex,
-        ticks_per_second: u64,
-        page_size: u64,
+        own_exe: OnceLock<Option<OwnExeInfo>>,
     }
 
     impl Sampler {
-        fn empty() -> Self {
-            // SAFETY: sysconf has no preconditions.
-            let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-            // SAFETY: sysconf has no preconditions.
-            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            Self {
-                stats: HashMap::new(),
-                children: ChildIndex::from_ppid_map(&HashMap::new()),
-                ticks_per_second: u64::try_from(ticks).ok().filter(|t| *t > 0).unwrap_or(100),
-                page_size: u64::try_from(page).ok().filter(|p| *p > 0).unwrap_or(4096),
-            }
-        }
-
         pub(super) fn new() -> Self {
-            let mut stats = HashMap::new();
+            let mut stats = HashMap::with_capacity(256);
             for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-                let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse().ok())
-                else {
+                let name = entry.file_name();
+                let Some(pid) = super::tree::parse_u32_ascii(name.as_encoded_bytes()) else {
                     continue;
                 };
                 // A process that exits during the scan has no stat file left.
@@ -330,17 +365,8 @@ mod imp {
                     stats.insert(pid, stat);
                 }
             }
-            let ppids = stats.iter().map(|(pid, stat)| (*pid, stat.ppid)).collect();
-            // SAFETY: sysconf has no preconditions.
-            let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-            // SAFETY: sysconf has no preconditions.
-            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            Self {
-                children: ChildIndex::from_ppid_map(&ppids),
-                stats,
-                ticks_per_second: u64::try_from(ticks).ok().filter(|t| *t > 0).unwrap_or(100),
-                page_size: u64::try_from(page).ok().filter(|p| *p > 0).unwrap_or(4096),
-            }
+            let children = ChildIndex::from_stats(&stats);
+            Self { children, stats, own_exe: OnceLock::new() }
         }
 
         pub(super) fn children(&self, pid: u32) -> Vec<u32> {
@@ -353,42 +379,44 @@ mod imp {
 
         pub(super) fn sample(&self, pid: u32) -> Option<ProcessSample> {
             let stat = self.stats.get(&pid)?;
-            let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
-            let pages = parse_statm_resident_pages(&statm)?;
-            let cpu_ns =
-                u128::from(stat.cpu_ticks) * 1_000_000_000 / u128::from(self.ticks_per_second);
-            Some(ProcessSample {
-                name: stat.name.clone(),
-                cpu_ns: u64::try_from(cpu_ns).unwrap_or(u64::MAX),
-                memory_bytes: pages.saturating_mul(self.page_size),
-            })
+            sample_from_stat(pid, stat.name.clone(), stat.cpu_ticks)
         }
 
         pub(super) fn runs_own_executable(&self, pid: u32) -> bool {
-            let exe = |path: String| -> Option<(PathBuf, Option<(u64, u64)>)> {
-                use std::os::unix::fs::MetadataExt;
-                let link = std::fs::read_link(&path).ok()?;
-                // After an in-place upgrade the link reads "<path> (deleted)".
-                let text = link.to_string_lossy();
-                let link = PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text));
-                let inode = std::fs::metadata(&path).ok().map(|meta| (meta.dev(), meta.ino()));
+            let own = self.own_exe.get_or_init(|| {
+                let path = Path::new("/proc/self/exe");
+                let link = read_exe_link(path)?;
+                let inode = std::fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
                 Some((link, inode))
+            });
+            let Some(own) = own.as_ref() else {
+                return false;
             };
-            let (Some(own), Some(other)) =
-                (exe("/proc/self/exe".to_string()), exe(format!("/proc/{pid}/exe")))
+            let mut path_buf = [0u8; 32];
+            let Some(other_path) = super::start_imp::proc_pid_path(&mut path_buf, pid, b"/exe")
             else {
                 return false;
             };
-            if own.0 == other.0 || (own.1.is_some() && own.1 == other.1) {
+            let Some(other_link) = read_exe_link(other_path) else {
+                return false;
+            };
+            if own.0 == other_link {
                 return true;
             }
+            if own.1.is_some() {
+                let other_inode =
+                    std::fs::metadata(other_path).ok().map(|meta| (meta.dev(), meta.ino()));
+                if own.1 == other_inode {
+                    return true;
+                }
+            }
             // A terminal host on the slim sibling (host_exe/linux.rs) runs this daemon's build too.
-            crate::host_exe::linux_sibling_in_use().is_some_and(|sibling| other.0 == sibling)
+            crate::host_exe::linux_sibling_in_use().is_some_and(|sibling| other_link == sibling)
         }
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "full"))]
 mod imp {
     /// Reads only `pid` already (no process scan here).
     pub(super) fn sample_process(pid: u32) -> Option<ProcessSample> {
@@ -549,23 +577,6 @@ mod imp {
         crate::kinfo_proc::KinfoProc::read(pid).map(|process| process.parent())
     }
 
-    /// The start of a process that `proc_pidinfo` answers for (one of this
-    /// user). No other read is tried: a process that does not answer has no
-    /// start here.
-    pub(super) fn process_start(pid: u32) -> Option<u64> {
-        let pid = c_int::try_from(pid).ok()?;
-        // SAFETY: proc_bsdinfo is plain old data; all-zero is valid.
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
-        // SAFETY: `info` is a writable buffer of `size` bytes for this flavor.
-        let written = unsafe {
-            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
-        };
-        (written == size).then(|| {
-            info.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec)
-        })
-    }
-
     fn pid_path(pid: u32) -> Option<String> {
         let pid = c_int::try_from(pid).ok()?;
         let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
@@ -608,123 +619,16 @@ mod imp {
     }
 }
 
-/// Windows: ToolHelp for the tree, and usage only of processes this daemon
-/// started (`windows_processes`: in a terminal job, our user, our session).
-#[cfg(windows)]
-mod imp {
-    /// The full snapshot `Sampler::new` takes (no per-pid read here yet).
-    pub(super) fn sample_process(pid: u32) -> Option<ProcessSample> {
-        Sampler::new().sample(pid)
-    }
+#[cfg(all(windows, feature = "full"))]
+#[path = "process_resources/windows.rs"]
+mod imp;
 
-    /// Not read: a client's process session is not known on Windows, so
-    /// nothing asks (a read here would be the full snapshot).
-    pub(super) fn parent_process(_pid: u32) -> Option<u32> {
-        None
-    }
-
-    use std::collections::HashMap;
-    use std::sync::OnceLock;
-    use std::time::Instant;
-
-    use super::{ChildIndex, ProcessSample};
-    use crate::windows_processes::{self as wp, Entry};
-
-    pub(super) fn monotonic_now_ns() -> u64 {
-        static EPOCH: OnceLock<Instant> = OnceLock::new();
-        let elapsed = EPOCH.get_or_init(Instant::now).elapsed().as_nanos();
-        u64::try_from(elapsed).unwrap_or(u64::MAX)
-    }
-
-    pub(super) struct Sampler {
-        processes: HashMap<u32, Entry>,
-        children: ChildIndex,
-    }
-
-    impl Sampler {
-        pub(super) fn new() -> Self {
-            let processes = wp::snapshot();
-            let ppids = processes.iter().map(|(pid, entry)| (*pid, entry.parent)).collect();
-            Self { children: ChildIndex::from_ppid_map(&ppids), processes }
-        }
-
-        /// Children born after their parent (a recorded parent pid can be a
-        /// reused one).
-        pub(super) fn children(&self, pid: u32) -> Vec<u32> {
-            let parent_created = wp::created(pid);
-            self.children
-                .children(pid)
-                .into_iter()
-                .filter(|child| wp::born_after(parent_created, wp::created(*child)))
-                .collect()
-        }
-
-        pub(super) fn parent(&self, pid: u32) -> Option<u32> {
-            self.processes.get(&pid).map(|entry| entry.parent)
-        }
-
-        pub(super) fn sample(&self, pid: u32) -> Option<ProcessSample> {
-            let (cpu_ns, memory_bytes) = wp::usage(pid)?;
-            let name = self.processes.get(&pid).map(|entry| entry.exe.clone()).unwrap_or_default();
-            Some(ProcessSample { name, cpu_ns, memory_bytes })
-        }
-
-        pub(super) fn runs_own_executable(&self, pid: u32) -> bool {
-            wp::runs_own_executable(pid)
-        }
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-mod imp {
-    /// Reads only `pid` already (no process scan here).
-    pub(super) fn sample_process(pid: u32) -> Option<ProcessSample> {
-        Sampler::new().sample(pid)
-    }
-
-    pub(super) fn parent_process(_pid: u32) -> Option<u32> {
-        None
-    }
-
-    use std::sync::OnceLock;
-    use std::time::Instant;
-
-    use super::ProcessSample;
-
-    pub(super) fn monotonic_now_ns() -> u64 {
-        static EPOCH: OnceLock<Instant> = OnceLock::new();
-        let elapsed = EPOCH.get_or_init(Instant::now).elapsed().as_nanos();
-        u64::try_from(elapsed).unwrap_or(u64::MAX)
-    }
-
-    /// Process trees are not read on this platform: every terminal reports
-    /// no processes and no host.
-    pub(super) struct Sampler;
-
-    impl Sampler {
-        pub(super) fn new() -> Self {
-            Self
-        }
-
-        pub(super) fn children(&self, _pid: u32) -> Vec<u32> {
-            Vec::new()
-        }
-
-        pub(super) fn parent(&self, _pid: u32) -> Option<u32> {
-            None
-        }
-
-        pub(super) fn sample(&self, _pid: u32) -> Option<ProcessSample> {
-            None
-        }
-
-        pub(super) fn runs_own_executable(&self, _pid: u32) -> bool {
-            false
-        }
-    }
-}
+#[cfg(all(not(any(target_os = "linux", target_os = "macos", windows)), feature = "full"))]
+#[path = "process_resources/fallback.rs"]
+mod imp;
 
 /// Whether this platform reads process trees for `terminal-resources`.
+#[cfg(feature = "full")]
 pub const fn reads_process_trees() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos", windows))
 }
@@ -732,7 +636,7 @@ pub const fn reads_process_trees() -> bool {
 #[cfg(test)]
 mod stat_line_tests;
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, feature = "full", target_os = "macos"))]
 mod activity_tests {
     use super::process_activity;
 
@@ -741,5 +645,15 @@ mod activity_tests {
         // A fresh process may have no wakeups yet; it has a reading.
         assert!(process_activity(std::process::id()).is_some());
         assert!(process_activity(u32::MAX).is_none());
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod process_start_tests {
+    use super::*;
+
+    #[test]
+    fn current_process_has_a_start_time() {
+        assert!(process_start(std::process::id()).is_some());
     }
 }

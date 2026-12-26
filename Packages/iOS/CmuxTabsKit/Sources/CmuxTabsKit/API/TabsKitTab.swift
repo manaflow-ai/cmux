@@ -158,12 +158,16 @@ public struct TabsKitNewTabOption: Identifiable, Hashable, Sendable {
     public var title: String
     public var systemImage: String
     public var kind: TabsKitTabKind
+    /// Agent ids (`claude`, `codex`) whose logos the row shows as one trio mark (`AgentTrioMark`) in
+    /// place of `systemImage`, most used first: New Agent Chat. Empty: the row shows `systemImage`.
+    public var agents: [String]
 
-    public init(id: String, title: String, systemImage: String, kind: TabsKitTabKind) {
+    public init(id: String, title: String, systemImage: String, kind: TabsKitTabKind, agents: [String] = []) {
         self.id = id
         self.title = title
         self.systemImage = systemImage
         self.kind = kind
+        self.agents = agents
     }
 }
 

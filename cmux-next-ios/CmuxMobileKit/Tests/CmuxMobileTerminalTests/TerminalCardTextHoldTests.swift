@@ -39,8 +39,13 @@ import CmuxMobileDesign
         #expect(hold.holds)
         let framedSwiped = hold.begin(openedFromGrid: false, card: .savedFrame)
         #expect(!framedSwiped)
-        // A page already opened in this launch, the connecting state or the placeholder: nothing to keep.
-        for card in [TerminalCardContent.snapshot, .connecting, .placeholder] {
+        // A card with neither showed its loading mark, and the page holds that too.
+        let marked = hold.begin(openedFromGrid: true, card: .placeholder)
+        #expect(marked)
+        let markedSwiped = hold.begin(openedFromGrid: false, card: .placeholder)
+        #expect(!markedSwiped)
+        // A page already opened in this launch or the connecting state: nothing to keep.
+        for card in [TerminalCardContent.snapshot, .connecting] {
             let other = hold.begin(openedFromGrid: true, card: card)
             #expect(!other, "\(card)")
             #expect(!hold.holds)
@@ -181,13 +186,38 @@ import CmuxMobileDesign
         swiped.cardScreenText = "demo % ls"
         swiped.pageMade(openedFromGrid: false)
         #expect(swiped.heldCardText == nil)
+        #expect(!swiped.heldCardMark)
         let blank = makeModel()
         blank.cardScreenText = "  \n "
         blank.pageMade(openedFromGrid: true)
         #expect(blank.heldCardText == nil, "a blank screen is no text card")
+        #expect(blank.heldCardMark, "its card showed the loading mark")
         let none = makeModel()
         none.pageMade(openedFromGrid: true)
         #expect(none.heldCardText == nil)
+        #expect(none.heldCardMark)
+        let unopened = makeModel()
+        unopened.pageMade(openedFromGrid: false)
+        #expect(!unopened.heldCardMark, "not opened from the grid: no card to land on")
+    }
+
+    /// A card with nothing of its terminal showed the loading mark: the page keeps the mark until a
+    /// frame of the Mac's rows, as it keeps a card's text. Before, the mark's place was an empty
+    /// page with a cursor from the attach until the rows were drawn.
+    @Test func thePageKeepsItsCardsLoadingMarkUntilAFrameOfTheMacsRows() {
+        let model = makeModel()
+        model.pageMade(openedFromGrid: true)
+        #expect(model.heldCardMark)
+        #expect(model.heldCardText == nil)
+        #expect(model.heldCardFrame == nil)
+        model.ingest(.connection(.attached))
+        model.framePresented()
+        #expect(model.heldCardMark, "attached, no rows yet")
+        model.liveOutputDrawn()
+        model.framePresented()
+        #expect(model.heldCardMark, "the first frame after the rows may be one drawn before them")
+        model.framePresented()
+        #expect(!model.heldCardMark)
     }
 
     /// A terminal's model is made for its grid card, long before a page of it reaches for the Mac:

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Asks the system resolver whether a host name has an address. The seam
 /// lets tests answer without DNS.

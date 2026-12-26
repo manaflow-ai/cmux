@@ -600,14 +600,26 @@ test("an asynchronous owned command with a file still being read clears its draf
   expect(page.sent).toEqual([]);
 });
 
-test("Return after Dictation (keyCode 229, no composition) steers the running turn, never adds a line", async () => {
-  const { field, sent } = await composer(working(), "What is Spotlight?");
+test("Return after Dictation (keyCode 229, no composition) steers a running turn with no queued prompts, never adds a line", async () => {
+  const { field, sent } = await composer({ ...working(), queue: [] }, "What is Spotlight?");
   // Dictation's text came in and its composition ended a while ago; then Return.
   await dispatch(field, new window.CompositionEvent("compositionstart", { bubbles: true }), 1_000);
   await dispatch(field, new window.CompositionEvent("compositionend", { bubbles: true }), 2_000);
   const proceeded = await dispatch(field, key({ key: "Enter", keyCode: 229 }), 6_000);
   expect({ sent, proceeded, lines: lines(field) }).toEqual({
     sent: [{ text: "What is Spotlight?", steer: true }],
+    proceeded: false,
+    lines: 1,
+  });
+});
+
+test("Return after Dictation (keyCode 229, no composition) queues FIFO when prompts are already queued, never adds a line", async () => {
+  const { field, sent } = await composer(working(), "What is Spotlight?");
+  await dispatch(field, new window.CompositionEvent("compositionstart", { bubbles: true }), 1_000);
+  await dispatch(field, new window.CompositionEvent("compositionend", { bubbles: true }), 2_000);
+  const proceeded = await dispatch(field, key({ key: "Enter", keyCode: 229 }), 6_000);
+  expect({ sent, proceeded, lines: lines(field) }).toEqual({
+    sent: [{ text: "What is Spotlight?", steer: false }],
     proceeded: false,
     lines: 1,
   });

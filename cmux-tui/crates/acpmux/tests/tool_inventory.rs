@@ -358,16 +358,7 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
             row("mcp:acpmux", "cmux", "cmux", true, true),
             row("mcp:cmux-hosted", "cmux", "cmux", true, true),
             row("mcp:cmux", "cmux", "cmux", true, true),
-            row("skill:cmux:cmux-browser", "cmux", "cmux", true, false),
-            row("skill:cmux:cmux-computer-use", "cmux", "cmux", true, false),
-            row("skill:cmux:cmux-customization", "cmux", "cmux", true, false),
-            row("skill:cmux:cmux-live", "cmux", "cmux", true, false),
-            row("skill:cmux:cmux-ui-preview", "cmux", "cmux", true, false),
-            row("skill:cmux:cmux-rich-output", "cmux", "cmux", true, false),
-            row("skill:cmux:agents", "cmux", "cmux", true, false),
-            row("skill:cmux:cmux-quota", "cmux", "cmux", true, false),
-            // No cmux-sudo: it is listed only with the cmux-secrets server
-            // (#39122), and this test runs without ACPMUX_SECRET_TOOLS.
+            // Bundled `skill:cmux:*` rows are omitted by default (`agents.guidance.claude = false`).
             row("mcp:github", "mcp", "claude", true, true),
             row("mcp:linear", "mcp", "claude", false, false),
             row("mcp:claude.ai Foo  (Beta)", "mcp", "claude", true, true),
@@ -445,7 +436,7 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
 
     // A skill, or a server the user's own config turned off, cannot be
     // changed here, and an unknown id is not found.
-    for id in ["skill:cmux:cmux-browser", "mcp:linear"] {
+    for id in ["skill:pdf", "mcp:linear"] {
         let fixed = local
             .call("_acpmux/set_tools", json!({"sessionId": claude, "id": id, "enabled": true}))
             .await

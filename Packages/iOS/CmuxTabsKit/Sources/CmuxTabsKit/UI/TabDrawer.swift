@@ -93,7 +93,7 @@ struct TabDrawer: View {
             }
             .frame(width: r.width, height: r.height, alignment: .top)
             .clipShape(shape)
-            .glassEffect(.regular, in: shape)
+            .cmuxTabsGlassEffect(.regular, in: shape)
             .overlay { shape.strokeBorder(theme.colors.label.opacity(expanded ? 0.12 : 0), lineWidth: 0.5) }
             // The card takes the touches on it: a tap between two rows closes nothing.
             .contentShape(shape)

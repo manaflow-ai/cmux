@@ -1,4 +1,28 @@
-import CmuxNextSettings
+/// Whether a keep-awake setting applies off, only on adapter power, or also on battery.
+public nonisolated enum KeepAwakePowerMode: String, CaseIterable, Equatable, Sendable {
+    case off
+    case pluggedIn
+    case always
+}
+
+/// Live `sessions.keepAwake*` and `phone.keepAwake*` values read by ``KeepAwakeService``
+/// without depending on `CmuxNextSettings`.
+public nonisolated struct KeepAwakeSettings: Equatable, Sendable {
+    public var agents: KeepAwakePowerMode
+    public var commands: Bool
+    public var phone: KeepAwakePowerMode
+    public var phoneWhileConnected: Bool
+
+    public static let fallback = KeepAwakeSettings(agents: .pluggedIn, commands: false, phone: .pluggedIn, phoneWhileConnected: false)
+
+    public init(agents: KeepAwakePowerMode = .pluggedIn, commands: Bool = false,
+                phone: KeepAwakePowerMode = .pluggedIn, phoneWhileConnected: Bool = false) {
+        self.agents = agents
+        self.commands = commands
+        self.phone = phone
+        self.phoneWhileConnected = phoneWhileConnected
+    }
+}
 
 /// Whether this Mac holds off idle system sleep, from who asks (the action,
 /// working agents, long terminal commands, phone access) and the power source. Free of AppKit and
@@ -9,23 +33,23 @@ nonisolated struct KeepAwakePolicy: Equatable, Sendable {
     /// An agent on this Mac runs a turn.
     var agentsWorking = false
     /// `sessions.keepAwake`.
-    var agents: SessionKeepAwakeSetting = SessionSettings.keepAwakeDefault
+    var agents: KeepAwakePowerMode = .pluggedIn
     /// Local terminal commands that keep the Mac awake now (Rust `keep_awake_plan`).
     var commandsRunning = 0
     /// `sessions.keepAwakeForCommands`: those commands count, as `agents` allows.
-    var commands = SessionSettings.keepAwakeForCommandsDefault
+    var commands = false
     /// iPhone connections (`mobile.allowIPhoneConnections`) are on for a signed-in account that has
     /// allowed at least one phone on this Mac (``IPhoneHostService/updateKeepAwake()``).
     var iPhoneServing = false
     /// `phone.keepAwake`.
-    var phone: PhoneKeepAwakeSetting = SessionSettings.phoneKeepAwakeDefault
+    var phone: KeepAwakePowerMode = .pluggedIn
     /// The battery provides power (false on adapter power and on a Mac with no battery).
     var onBattery = false
     /// A phone is linked to this Mac now, or its last link ended under two minutes ago
     /// (``IPhoneHostService``'s grace, so a phone that relinks after a network change finds it awake).
     var phoneLinked = false
     /// `phone.keepAwakeWhileConnected`: a linked phone holds on battery too.
-    var phoneWhileConnected = SessionSettings.phoneKeepAwakeWhileConnectedDefault
+    var phoneWhileConnected = false
 
     var holds: Bool {
         manual || agentsHold || phoneHolds
@@ -55,11 +79,11 @@ nonisolated struct KeepAwakePolicy: Equatable, Sendable {
 
     /// `phone.keepAwake` allows the hold on the current power source.
     private var phoneChoiceHolds: Bool {
-        Self.allows(SessionKeepAwakeSetting(rawValue: phone.rawValue) ?? .off, onBattery: onBattery)
+        Self.allows(phone, onBattery: onBattery)
     }
 
     /// Whether a keep-awake choice applies on the current power source.
-    static func allows(_ choice: SessionKeepAwakeSetting, onBattery: Bool) -> Bool {
+    static func allows(_ choice: KeepAwakePowerMode, onBattery: Bool) -> Bool {
         switch choice {
         case .off: false
         case .pluggedIn: !onBattery

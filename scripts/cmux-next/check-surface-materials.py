@@ -28,9 +28,11 @@ Rules:
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 MANIFEST = "schemas/surface-materials/surface-materials.json"
@@ -255,6 +257,28 @@ def native_materials(text: str) -> set[str]:
     return found
 
 
+_SM_SWIFT_PATHS: list[tuple[str, str]] | None = None
+
+
+def _scan_native_materials_slice(args: tuple[int, int]) -> list[tuple[int, str, set[str]]]:
+    assert _SM_SWIFT_PATHS is not None
+    start, stride = args
+    swift_paths = _SM_SWIFT_PATHS
+    out: list[tuple[int, str, set[str]]] = []
+    for pos in range(start, len(swift_paths), stride):
+        rel, full = swift_paths[pos]
+        with open(full, "rb") as fh:
+            raw = fh.read()
+        if (b"Glass" not in raw and b".glassEffect(" not in raw and b"CardSurfaceView(" not in raw
+                and b"NSVisualEffectView(" not in raw and b"FindPillView(" not in raw
+                and b"OverlaySurfaceView(" not in raw):
+            continue
+        materials = native_materials(raw.decode("utf-8", errors="replace"))
+        if materials:
+            out.append((pos, rel, materials))
+    return out
+
+
 def check(root: Path) -> list[str]:
     errors: list[str] = []
     manifest_path = root / MANIFEST
@@ -271,24 +295,51 @@ def check(root: Path) -> list[str]:
     if sources.is_dir():
         sources_str = str(sources)
         swift_paths: list[tuple[str, str]] = []
-        for dirpath, dirnames, filenames in os.walk(sources_str):
-            dirnames.sort()
-            for fname in filenames:
-                if fname.endswith(".swift"):
-                    full = os.path.join(dirpath, fname)
-                    rel = os.path.relpath(full, sources_str).replace(os.sep, "/")
-                    swift_paths.append((rel, full))
+        stack = [(sources_str, "")]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        fname = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                            elif fname.endswith(".swift"):
+                                swift_paths.append((f"{rel_prefix}{fname}", entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
         swift_paths.sort()
-        for rel, full in swift_paths:
-            with open(full, "rb") as fh:
-                raw = fh.read()
-            if (b"Glass" not in raw and b".glassEffect(" not in raw and b"CardSurfaceView(" not in raw
-                    and b"NSVisualEffectView(" not in raw and b"FindPillView(" not in raw
-                    and b"OverlaySurfaceView(" not in raw):
-                continue
-            materials = native_materials(raw.decode("utf-8", errors="replace"))
-            if materials:
-                seen[rel] = materials
+        global _SM_SWIFT_PATHS
+        prev_paths = _SM_SWIFT_PATHS
+        _SM_SWIFT_PATHS = swift_paths
+        try:
+            workers = min(os.cpu_count() or 1, 8)
+            if (
+                len(swift_paths) >= 256
+                and workers >= 2
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_scan_native_materials_slice", None) is _scan_native_materials_slice
+            ):
+                slices = [(w, workers) for w in range(workers)]
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ctx.Pool(processes=workers) as pool:
+                        parts = pool.map(_scan_native_materials_slice, slices)
+                        pool.close()
+                        pool.join()
+                except (OSError, ValueError):
+                    parts = [_scan_native_materials_slice((0, 1))]
+            else:
+                parts = [_scan_native_materials_slice((0, 1))]
+        finally:
+            _SM_SWIFT_PATHS = prev_paths
+        ordered = [entry for part in parts for entry in part]
+        ordered.sort(key=lambda entry: entry[0])
+        for _, rel, materials in ordered:
+            seen[rel] = materials
 
     for rel, materials in seen.items():
         kind = native.get(rel)
@@ -319,19 +370,32 @@ def check(root: Path) -> list[str]:
         web_str = str(web)
         web_paths: list[tuple[str, str]] = []
         for scope in WEB_SCOPES:
-            scope_root = os.path.join(web_str, scope.rstrip("/"))
+            scope_clean = scope.rstrip("/")
+            scope_root = os.path.join(web_str, scope_clean)
             if not os.path.isdir(scope_root):
                 continue
-            for dirpath, dirnames, filenames in os.walk(scope_root):
-                dirnames[:] = sorted(d for d in dirnames if d not in ("prototypes", "test"))
-                for fname in filenames:
-                    if not fname.endswith(".tsx") or ".gallery." in fname or ".test." in fname:
-                        continue
-                    full = os.path.join(dirpath, fname)
-                    rel = os.path.relpath(full, web_str).replace(os.sep, "/")
-                    if SKIP_WEB.search("/" + rel):
-                        continue
-                    web_paths.append((rel, full))
+            stack = [(scope_root, f"{scope_clean}/")]
+            while stack:
+                cur, rel_prefix = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            fname = entry.name
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    if fname not in ("prototypes", "test"):
+                                        stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                                    continue
+                            except OSError:
+                                continue
+                            if not fname.endswith(".tsx") or ".gallery." in fname or ".test." in fname:
+                                continue
+                            rel = f"{rel_prefix}{fname}"
+                            if SKIP_WEB.search("/" + rel):
+                                continue
+                            web_paths.append((rel, entry.path))
+                except OSError:
+                    pass
         web_paths.sort()
         for rel, full in web_paths:
             with open(full, "rb") as fh:

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import os
 
 /// SECURITY: what makes a grant stale where its bytes go out (round 15 P1). A grant takes a ticket when it

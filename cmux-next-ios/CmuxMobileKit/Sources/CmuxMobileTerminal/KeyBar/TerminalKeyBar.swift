@@ -25,7 +25,7 @@ struct TerminalKeyBar: View {
         // `safeAreaBar` they let keys scroll under their glass and show
         // through it).
         HStack(spacing: 0) {
-            GlassEffectContainer(spacing: 0) {
+            cmuxMobileGlassContainer(spacing: 0) {
                 HStack(spacing: 6) {
                     KeyboardToggleKey(model: model)
                     Joystick(engine: model.joystickEngine)
@@ -73,7 +73,7 @@ struct TerminalKeyBar: View {
             // what is drawn under it, and drawn above, Customize Keys' leading rim took on the
             // keys fading beside it (up to 4 luma darker with the band on, iPhone 16 Plus
             // simulator, 2026-12-05) while the compose key's never changed.
-            GlassEffectContainer(spacing: 0) {
+            cmuxMobileGlassContainer(spacing: 0) {
                 KeyBarCustomizeKey { customizing = true }
                     .padding(.trailing, TerminalDockMetrics.horizontalInset)
             }
@@ -118,7 +118,7 @@ struct KeyBarScrollerKeys: View {
     let keys: [KeyBarKey]
 
     var body: some View {
-        GlassEffectContainer(spacing: 0) {
+        cmuxMobileGlassContainer(spacing: 0) {
             HStack(spacing: TerminalDockMetrics.keySpacing) {
                 ForEach(keys, id: \.self) { key in
                     KeyBarScrollerKey(key: key, model: model, clipped: clipped)
@@ -304,7 +304,7 @@ enum KeyRowGlass {
 extension View {
     /// Every key's glass is the same, armed or not: a tint on one key's glass shows on its neighbors'.
     func keyGlass() -> some View {
-        glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
+        cmuxMobileGlassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
     }
 }
 #endif

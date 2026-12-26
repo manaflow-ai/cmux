@@ -77,7 +77,7 @@ fn a_setup_error_posts_the_notice() {
     assert!(text.contains("a setup error"), "{text}");
 }
 
-mod common;
+use crate::common;
 
 use cmux_conversation::Op;
 use common::{Harness, default_script};
@@ -324,5 +324,48 @@ fn a_signed_out_turn_agent_posts_no_compactor_memory_notice() {
     assert!(
         codex_fault.exists(),
         "a Codex Chief still answers while its Claude compactor is paused"
+    );
+}
+
+#[test]
+fn background_summary_clears_the_banner_and_a_late_probe_cannot_restore_it() {
+    use optchat_chief::settle_status::SettleStatus;
+    use std::sync::Arc;
+    use std::time::Duration;
+    let mut h = notice_harness();
+    let state = h.dir.path().join("state");
+    let banner = state.join("compactor.json");
+    h.brain = h
+        .brain
+        .with_settle_status(SettleStatus::new(&state.join("settle.json")));
+    let fault = || Input::StartupProbe(Err("Unavailable summary profile.".into()));
+    h.brain.step(fault());
+    assert!(banner.is_file());
+    h.chat.compactor_changed();
+    assert!(banner.is_file(), "saving a setting does not prove recovery");
+    let tx = h.tx.clone();
+    h.chat.observe_summaries(Arc::new(move || {
+        let _ = tx.send(Input::SummaryProgress);
+    }));
+    h.chat
+        .append(
+            optchat_core::Kind::User,
+            &"remember the blue label ".repeat(180),
+        )
+        .unwrap();
+    assert!(h.chat.wait_idle(None, Some(Duration::from_secs(4))));
+    assert!(h.chat.summaries_verified());
+    let end = std::time::Instant::now() + Duration::from_secs(4);
+    while banner.exists() {
+        let event =
+            h.rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+        h.brain.step(event);
+    }
+    h.brain.step(fault());
+    assert!(!banner.exists());
+    assert!(
+        h.agents.inner.lock().unwrap().prompts.is_empty(),
+        "recovery cannot require another chat turn"
     );
 }

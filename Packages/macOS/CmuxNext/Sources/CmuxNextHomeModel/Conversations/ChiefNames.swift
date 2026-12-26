@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Names a person reads for the ids a Chief's engine reports (Leo 2026-10-21, #89: the Chief
 /// settings showed `claude-sr2-pipe` and `claude-opus-5-5`). An official engine keeps its own

@@ -52,6 +52,8 @@ pub struct Client {
     daemon_features: std::sync::Mutex<Vec<String>>,
     /// The stable capabilities the daemon listed at initialize (`_meta.acpmux.capabilities`).
     daemon_capabilities: std::sync::Mutex<Vec<String>>,
+    /// The full `initialize` reply from this connection, reused by callers that inspect it.
+    init_reply: std::sync::Mutex<Option<Value>>,
     /// The person challenge `{nonce, connection}` of this connection, when the
     /// daemon offered one at initialize (`hub/person.rs`).
     person_challenge: std::sync::Mutex<Option<(String, String)>>,
@@ -87,6 +89,11 @@ fn incompatible_daemon(
 impl Client {
     pub async fn connect(path: &Path) -> Result<Arc<Self>> {
         Self::open_socket(path).await?.initialize(true).await
+    }
+
+    /// Connect and send one `initialize` naming `client_name`, caching its reply (`init_reply`).
+    pub async fn connect_named(path: &Path, client_name: &str) -> Result<Arc<Self>> {
+        Self::open_socket(path).await?.initialize_named(true, client_name).await
     }
 
     /// Connect a single-purpose trigger client without inheriting ambient
@@ -202,6 +209,7 @@ impl Client {
             daemon_abi: std::sync::atomic::AtomicU32::new(0),
             daemon_features: std::sync::Mutex::new(Vec::new()),
             daemon_capabilities: std::sync::Mutex::new(Vec::new()),
+            init_reply: std::sync::Mutex::new(None),
             person_challenge: std::sync::Mutex::new(None),
             out,
             next_id: AtomicI64::new(1),
@@ -220,7 +228,15 @@ impl Client {
     }
 
     async fn initialize(self: Arc<Self>, include_caller: bool) -> Result<Arc<Self>> {
-        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::build_info::VERSION}});
+        self.initialize_named(include_caller, "acpmux-cli").await
+    }
+
+    async fn initialize_named(
+        self: Arc<Self>,
+        include_caller: bool,
+        client_name: &str,
+    ) -> Result<Arc<Self>> {
+        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": client_name, "version": crate::build_info::VERSION}});
         // Inside an acpmux session: say which, with the caller token the
         // daemon put in that session's env (`hub/person.rs` (a)), only to
         // the socket of the daemon that issued it (never to another daemon,
@@ -307,7 +323,13 @@ impl Client {
             *self.person_challenge.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 Some((n.to_owned(), c.to_owned()));
         }
+        *self.init_reply.lock_or_recover() = Some(init);
         Ok(self)
+    }
+
+    /// The daemon's cached `initialize` reply from this connection, or `Value::Null`.
+    pub fn init_reply(&self) -> Value {
+        self.init_reply.lock_or_recover().clone().unwrap_or(Value::Null)
     }
 
     /// The session the daemon authenticated on this connection. Older daemons

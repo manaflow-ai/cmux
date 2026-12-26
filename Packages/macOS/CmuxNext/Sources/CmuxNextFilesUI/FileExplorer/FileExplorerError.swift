@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Why a file explorer action did not run; ``reason`` is shown to people and callers.
 package nonisolated enum FileExplorerError: Error, Equatable, Sendable {

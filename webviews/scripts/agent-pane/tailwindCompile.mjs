@@ -23,6 +23,36 @@ export async function compileTailwind(entry) {
   return css;
 }
 
+/**
+ * esbuild plugin that compiles imported `tailwind.css` entries and memoizes each entry path in
+ * `cache` for the lifetime of the plugin instance, avoiding redundant Oxide scans when a build
+ * runs multiple esbuild passes (for example `scripts/pages/bundle.mjs` across 35 pages).
+ */
+export function createTailwindPlugin({ cache = new Map(), compiler = compileTailwind } = {}) {
+  return {
+    name: "cmux-tailwind",
+    setup(build) {
+      build.onLoad({ filter: /[\\/]tailwind\.css$/ }, async (args) => {
+        const key = path.resolve(args.path);
+        let pending = cache.get(key);
+        if (!pending) {
+          pending = Promise.resolve()
+            .then(() => compiler(args.path))
+            .catch((err) => {
+              cache.delete(key);
+              throw err;
+            });
+          cache.set(key, pending);
+        }
+        return {
+          contents: await pending,
+          loader: "css",
+        };
+      });
+    },
+  };
+}
+
 /** esbuild: an imported `tailwind.css` is compiled, so `import "./tailwind.css"` works in both builds. */
 export const tailwindPlugin = {
   name: "cmux-tailwind",

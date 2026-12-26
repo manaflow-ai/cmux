@@ -294,17 +294,17 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
     /// The Make cmux Yours step (ops.ts `MakeItYoursState`).
     struct MakeItYours: Encodable, Equatable {
         let workStyle: String
-        let density: String
+        var density: String
         let densities: [Density]
         /// The background's id; null: none.
-        let background: String?
+        var background: String?
         let backgrounds: [Background]
         /// The Opacity slider's value (the one set, else what the window shows); null: unknown.
         let opacity: Double?
         /// Whether the person's settings set the Opacity (else it is the theme's).
         let opacitySet: Bool
         /// `appearance.backgroundBlur`; null: unset (the theme's).
-        let material: String?
+        var material: String?
         let materials: [String]
         /// Where a new chat runs: `local` or `cloud`.
         let chatsRunIn: String
@@ -386,9 +386,9 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    static func makeItYours(_ model: MakeItYoursStepModel) -> MakeItYours {
+    static func makeItYours(_ model: MakeItYoursStepModel, selectedWorkStyle: WorkStyle? = nil) -> MakeItYours {
         let choices = model.choices
-        return MakeItYours(workStyle: choices.workStyle.rawValue, density: choices.density,
+        return MakeItYours(workStyle: (selectedWorkStyle ?? choices.workStyle).rawValue, density: choices.density,
                            densities: model.densities.map { Density(id: $0.id, name: $0.name) },
                            background: choices.background,
                            backgrounds: model.backgrounds.map { Background(id: $0.id, name: $0.name, preview: $0.preview.map { Image(src: $0, template: false) }) },
@@ -439,7 +439,7 @@ extension OnboardingPageState {
             let name = profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
             let sharedName = (namesByBrowser[profile.browser]?[name]?.count ?? 0) > 1
             let profileName = name.isEmpty ? profile.directoryName : sharedName ? "\(name) (\(profile.directoryName))" : name
-            return ImportRow(kind: "profile", id: profile.id, browserName: profile.browser.displayName,
+            return ImportRow(kind: "profile", id: profile.id, browser: profile.browser.rawValue, browserName: profile.browser.displayName,
                              profileName: showsProfile ? profileName : nil,
                              icon: images.browser(profile.browser, appURL: resolvedAppURL(profile.browser)),
                              avatar: profile.avatar.flatMap(images.avatar),
@@ -522,7 +522,7 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    private static func computerUse(_ model: ComputerUseStepModel, _ images: OnboardingPageImages) -> ComputerUse {
+    static func computerUse(_ model: ComputerUseStepModel, _ images: OnboardingPageImages) -> ComputerUse {
         ComputerUse(helperIcon: images.helper(model.helperAppURL),
                     rows: ComputerUsePermissionPane.allCases.map { pane in
                         GrantRow(pane: pane.rawValue, control: control(pane, model), icon: images.grant(pane))

@@ -145,6 +145,7 @@ pub fn turn_prompt(chat: &OptChat, start: &Value, system_text: &str) -> TurnProm
             parts: parts.clone(),
             front: n("front"),
             unbuilt: crate::state::parse_nodes(&names("unbuilt"))?,
+            previews: crate::state::parse_nodes(&names("previews"))?,
             cuts: d
                 .get("cuts")
                 .and_then(Value::as_array)
@@ -383,11 +384,11 @@ pub(crate) fn prompt_json(prompt: &TurnPrompt, start: &Value) -> Value {
 /// `/api/turn?key=now`: the view the next turn would read now, in the
 /// cached layout, with no new messages yet.
 pub(crate) fn current(inspector: &Inspector) -> Value {
-    let view = inspector.chat.render_view();
-    let layout = crate::prompt::cached_layout(&inspector.system_text, &view.text, "", true);
+    let (input, _) = inspector.chat.turn_input(None, u64::MAX);
+    let layout = crate::prompt::cached_layout(&inspector.system_text, &input.view, "", true);
     let prompt = TurnPrompt {
-        view: Some(view.text),
-        parts: view.parts,
+        view: Some(input.view),
+        parts: input.frozen.parts,
         messages: Vec::new(),
         system: layout.system,
         blocks: layout.blocks,
@@ -491,7 +492,7 @@ pub fn summaries(events: &[Value]) -> Vec<Value> {
                 let names = &mut rows[k]["tool_names"];
                 names[&name] = json!(names[&name].as_u64().unwrap_or(0) + 1);
             }
-            "node" => match open {
+            "node" if crate::trace::auxiliary(e).is_none() => match open {
                 Some(k) => {
                     rows[k]["nodes_during"] =
                         json!(rows[k]["nodes_during"].as_u64().unwrap_or(0) + 1);

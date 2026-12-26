@@ -16,6 +16,7 @@ final class CmuxDialogCardSurface: NSView {
     /// away under it, so it never darkens the translucent glass (``PopupHostView``'s shadow).
     let shadowLayer = CALayer()
     private let shadowCutout = CAShapeLayer()
+    private var lastShadowGeometry: (size: CGSize, radius: CGFloat)?
 
     /// A card drawing `content` on its glass; `activeLook` keeps the key-window glass while the card fades out.
     /// `cornerRadius` is the card's corner: concentric with its buttons (``CmuxDialogMetrics/card``) by default.
@@ -64,8 +65,12 @@ final class CmuxDialogCardSurface: NSView {
     private func placeShadow() {
         guard bounds.width > 0, bounds.height > 0 else { return }
         // CoreGraphics refuses a corner wider than half the rect.
-        let radius = min(glass.cornerRadius, min(bounds.width, bounds.height) / 2)
-        let shape = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let radius = min(max(glass.cornerRadius, 0), min(bounds.width, bounds.height) / 2)
+        if let last = lastShadowGeometry, last.size == bounds.size, last.radius == radius, shadowLayer.shadowPath != nil { return }
+        lastShadowGeometry = (bounds.size, radius)
+        let shape = radius > 0
+            ? CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            : CGPath(rect: bounds, transform: nil)
         let band = PopupStyle.standard.shadowMargin * 2
         CATransaction.begin()
         CATransaction.setDisableActions(true)

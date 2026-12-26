@@ -15,6 +15,6 @@ aes-gcm = "0.10"
 hkdf = "0.12"
 # The same ECIES parameters as cmux-mobile-host's seal.rs (P-256 ECDH, HKDF-SHA256, AES-256-GCM)
 # and the same fixed 64-byte ECDSA signature as the phone's Secure Enclave identity key.
-p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2.workspace = true

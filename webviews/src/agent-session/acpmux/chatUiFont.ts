@@ -216,8 +216,38 @@ export function chatUiFontVariables(font: ChatUiFont, family: string | null = nu
   return variables;
 }
 
+export const MAX_LOADED_CHAT_UI_FACES = 64;
 /// The bundled faces this document has finished loading (loadChatUiFont).
 const loadedFaces = new Set<BundledChatFont>();
+
+function hasLoadedFace(font: BundledChatFont): boolean {
+  if (!loadedFaces.has(font)) return false;
+  loadedFaces.delete(font);
+  loadedFaces.add(font);
+  return true;
+}
+
+function markLoadedFace(font: BundledChatFont): void {
+  if (loadedFaces.has(font)) {
+    loadedFaces.delete(font);
+  } else if (loadedFaces.size >= MAX_LOADED_CHAT_UI_FACES) {
+    const oldest = loadedFaces.keys().next().value;
+    if (oldest !== undefined) loadedFaces.delete(oldest);
+  }
+  loadedFaces.add(font);
+}
+
+export function loadedFacesCacheSizeForTest(): number {
+  return loadedFaces.size;
+}
+
+export function markLoadedFaceForTest(font: BundledChatFont): void {
+  markLoadedFace(font);
+}
+
+export function resetLoadedFacesForTest(): void {
+  loadedFaces.clear();
+}
 
 /// What the row estimator's canvas measures the chat's text as when it follows the interface font
 /// (a canvas can't read CSS variables). A bundled face counts only once it has loaded: until then
@@ -229,18 +259,18 @@ export function chatUiMeasureStack(font: ChatUiFont, family: string | null = nul
     const stack = measurableStack(family);
     return stack ? `${stack}, ${SYSTEM}` : SYSTEM;
   }
-  if (isBundled(font) && !loadedFaces.has(font)) return STACKS[font].replace(`"${BUNDLED_FAMILY[font]}", `, "");
+  if (isBundled(font) && !hasLoadedFace(font)) return STACKS[font].replace(`"${BUNDLED_FAMILY[font]}", `, "");
   return STACKS[font];
 }
 
 /// Declares `font`'s bundled face in this document, once, the first time it is chosen: a chat
 /// that keeps the default never loads one. `loaded` runs once the face is ready to measure.
 export function loadChatUiFont(font: ChatUiFont, loaded: () => void = () => {}): void {
-  if (!isBundled(font) || loadedFaces.has(font) || typeof document === "undefined") return;
+  if (!isBundled(font) || hasLoadedFace(font) || typeof document === "undefined") return;
   void import("./chatFonts/faces")
     .then((faces) => faces.installChatFontFace(font))
     .then(() => {
-      loadedFaces.add(font);
+      markLoadedFace(font);
       loaded();
     });
 }

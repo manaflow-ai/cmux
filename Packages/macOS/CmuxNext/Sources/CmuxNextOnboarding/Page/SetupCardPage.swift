@@ -1,4 +1,4 @@
-public import CmuxNextAgentIntegrations
+import CmuxNextAgentIntegrations
 public import AppKit
 public import CmuxNextPages
 public import CmuxNextSettings

@@ -376,10 +376,8 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
         // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
         builder.on_thread_park(crate::daemon::runtime_stall::parked);
-        builder.on_thread_unpark(|| {
-            crate::daemon::runtime_stall::unparked();
-            crate::gauges::runtime_unparked();
-        });
+        let unparked = crate::daemon::runtime_stall::unparked;
+        builder.on_thread_unpark(crate::gauges::unpark_hook(unparked));
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -587,36 +585,22 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             let client = connect(true).await?;
             crate::tui_entry::run(client, None).await
         }
-        Some(Command::DaemonRun {
-            args:
-                DaemonRunArgs {
-                    listen,
-                    token,
-                    insecure_network_listen,
-                    memory,
-                    log,
-                    ready_fd,
-                    person_key_fd,
-                    allow_dev_origin,
-                    dev,
-                    take_over,
-                    handoff_lock_fd,
-                    handoff_unix_fd,
-                    handoff_ws_fd,
-                    handoff_count,
-                },
-        }) => {
-            // Any of them: this start is a restart's exec in place (`daemon/handoff.rs`).
-            let handoff = (handoff_lock_fd.is_some()
-                || handoff_unix_fd.is_some()
-                || handoff_ws_fd.is_some()
-                || handoff_count.is_some())
-            .then(|| crate::daemon::HandoffOptions {
-                lock_fd: handoff_lock_fd,
-                unix_fd: handoff_unix_fd,
-                ws_fd: handoff_ws_fd,
-                count: handoff_count.unwrap_or(0),
-            });
+        Some(Command::DaemonRun { args }) => {
+            args.configure_vsock()?;
+            let handoff = args.handoff();
+            let DaemonRunArgs {
+                listen,
+                token,
+                insecure_network_listen,
+                memory,
+                log,
+                ready_fd,
+                person_key_fd,
+                allow_dev_origin,
+                dev,
+                take_over,
+                ..
+            } = args;
             let logs = tracing_subscriber::fmt()
                 .with_env_filter(
                     tracing_subscriber::EnvFilter::try_new(&log).unwrap_or_else(|_| "info".into()),

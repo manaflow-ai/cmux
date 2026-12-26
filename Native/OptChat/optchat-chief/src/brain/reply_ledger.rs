@@ -4,8 +4,8 @@
 //!
 //! A message joins `HostState::awaiting` when it is queued for a turn and
 //! leaves only when the owner takes a post that answers it: a reply that
-//! names it (`answers`, or `reply_to` it), or any other text the Chief posts
-//! once its turn has seen the message. The ledger is saved with the host
+//! names it (`answers`, or `reply_to` it), or an unaddressed post the Chief
+//! makes once its turn has seen the message. The ledger is saved with the host
 //! state, so a crash, a host restart or a lost turn keeps it.
 //!
 //! A turn that ends without such a post (it said `NO_REPLY`, it stopped with
@@ -49,13 +49,58 @@ pub(super) const WHY_SILENT: &str = "the turn ended without a reply";
 pub(super) const WHY_UNSTARTED: &str = "its agent could not start";
 
 impl Brain {
+    /// An empty child completion or a later tell can finish a pending
+    /// report without starting another Chief turn. Do not borrow the
+    /// next assignment's text or wake a person's reply watchdog.
+    pub(super) fn finish_unclaimed_relays(&mut self) {
+        if self.state.relay_waiters.is_empty()
+            || self.state.open_answers.is_empty()
+            || !self.agents_up
+            || !self.ready()
+            || !self.is_idle()
+            || self.state.turn.is_some()
+        {
+            return;
+        }
+        let finished = self
+            .state
+            .open_answers
+            .iter()
+            .filter_map(|id| {
+                let chat = self.state.relay_waiters.get(id)?;
+                if self.state.carry_answers.contains(id)
+                    || self.state.resumes.iter().any(|r| r.answers.contains(id))
+                    || self.state.spawns.values().any(|s| s.working_for(id))
+                {
+                    return None;
+                }
+                Some((id.clone(), chat.clone()))
+            })
+            .collect::<Vec<_>>();
+        if finished.is_empty() {
+            return;
+        }
+        for (id, chat) in finished {
+            self.state.relay_waiters.remove(&id);
+            self.state.open_answers.retain(|old| old != &id);
+            // Both the idempotency key and work label have byte limits.
+            let key = format!("relay-done-{:016x}", super::replies::fnv(id.as_bytes()));
+            let entry = super::turns::done_entry(chat, &key, vec![id], vec![], key.clone());
+            self.state.outbox.push(entry);
+        }
+        self.save();
+        self.flush_outbox();
+    }
+
     /// Person message `message` of the Chief conversation is queued for a
     /// turn: it waits for a reply from now on.
-    pub(super) fn await_reply(&mut self, message: &Message, text: &str) {
+    pub(super) fn await_reply(&mut self, message: &Message, text: &str, requires_approval: bool) {
         if message.id.is_empty() || self.state.awaiting.iter().any(|a| a.id == message.id) {
             return;
         }
         self.state.awaiting.push(Awaiting {
+            sender_checked: true,
+            retry_requires_approval: Some(requires_approval),
             id: message.id.clone(),
             seq: message.seq,
             since_ms: now_ms(),
@@ -67,7 +112,7 @@ impl Brain {
 
     /// Whether message `id` still waits in the queue, unseen by any turn.
     fn reply_queued(&self, id: &str) -> bool {
-        self.queue.iter().any(|q| {
+        self.unread_inputs().any(|q| {
             q.conversation.is_none()
                 && !q.logged
                 && matches!(&q.source, Source::Message { id: m, .. } if m == id)
@@ -76,9 +121,8 @@ impl Brain {
 
     /// The owner took `op` under `key` in `conversation`: the messages it
     /// answers leave the ledger. A post with text (or an attachment) answers
-    /// the messages it names (`answers`, `reply_to`); a Chief's own post (a
-    /// `send`, a turn's reply, a retry turn's reply) answers every message a
-    /// turn has seen. The host's own notices and the desk's voice answer
+    /// the messages it names (`answers`, `reply_to`). An unaddressed Chief
+    /// post answers the messages its turn has seen. The host's own notices and the desk's voice answer
     /// nothing.
     pub(super) fn reply_posted(&mut self, conversation: &str, key: &str, op: &Op) {
         if self.state.awaiting.is_empty()
@@ -98,7 +142,12 @@ impl Brain {
         if !says_something(parts) {
             return;
         }
-        let chief_post = key.starts_with("send-") || key.starts_with("turn:optchat:");
+        // An explicit response to an older report says nothing about
+        // newer owner questions, even in the very same conversation.
+        let chief_post = answers.is_empty()
+            && reply_to.is_none()
+            && !crate::pacing::explicit_target(key)
+            && (key.starts_with("send-") || key.starts_with("turn:optchat:"));
         let mut named: Vec<String> = answers.clone();
         if let Some(parent) = reply_to {
             named.push(parent.message_id.clone());
@@ -124,24 +173,56 @@ impl Brain {
     /// end the turn over them (brain/wakes.rs): one reply now is cheaper
     /// than the `[no reply]` retry turn it would cost.
     pub(super) fn unanswered_in_turn(&self) -> Vec<&Awaiting> {
-        let pending_post = self.state.outbox.iter().any(|e| {
-            matches!(&e.op, Op::MessageSend { parts, .. } if says_something(parts))
-                && (e.idempotency_key.starts_with("send-")
-                    || e.idempotency_key.starts_with("reply-"))
-        });
-        if pending_post {
-            return Vec::new();
-        }
+        let pending_post = |id: &str| {
+            self.state.outbox.iter().any(|entry| {
+                if self.state.conversation.as_ref() != Some(&entry.conversation) {
+                    return false;
+                }
+                let key = &entry.idempotency_key;
+                let Op::MessageSend {
+                    parts,
+                    answers,
+                    reply_to,
+                    ..
+                } = &entry.op
+                else {
+                    return false;
+                };
+                says_something(parts)
+                    && (key.starts_with("send-") || key.starts_with("reply-"))
+                    && (answers.iter().any(|a| a == id)
+                        || reply_to
+                            .as_ref()
+                            .is_some_and(|parent| parent.message_id == id)
+                        || (answers.is_empty()
+                            && reply_to.is_none()
+                            && !crate::pacing::explicit_target(key)
+                            && key.starts_with("send-")))
+            })
+        };
         self.state
             .awaiting
             .iter()
-            .filter(|a| !self.reply_queued(&a.id))
+            // Do not feed an unverified historical preview into an
+            // unrelated owner turn before the watchdog reads its source.
+            .filter(|a| a.sender_checked && !self.reply_queued(&a.id) && !pending_post(&a.id))
             .collect()
     }
 
     /// Messages the person retracted, or whose turn the owner stopped
     /// (chief.stop: the person asked for the silence), need no reply.
     pub(super) fn reply_not_needed(&mut self, ids: &[String]) {
+        let waiting = self.state.relay_waiters.len();
+        self.state.relay_waiters.retain(|id, _| !ids.contains(id));
+        self.acknowledged(ids);
+        if self.state.relay_waiters.len() != waiting {
+            self.save();
+        }
+    }
+
+    /// A tapback clears the human reminder, but an ACP client still
+    /// needs an answer ID to know the report's turn has ended.
+    pub(super) fn acknowledged(&mut self, ids: &[String]) {
         let before = self.state.awaiting.len();
         self.state.awaiting.retain(|a| !ids.contains(&a.id));
         // Nor does a turn carry it on (a start that stalled carried it).
@@ -155,7 +236,7 @@ impl Brain {
     /// unanswered gets a check after the wait of its tries. `why` is how the
     /// turn ended without answering.
     pub(super) fn schedule_reply_checks(&mut self, why: &str) {
-        if self.state.awaiting.is_empty() {
+        if self.state.awaiting.is_empty() || self.usage_limit_held() {
             return;
         }
         let now = now_ms();
@@ -180,15 +261,21 @@ impl Brain {
     /// turn was cut by the stop) gets the longest wait, so the resume turn
     /// answers it first.
     pub(super) fn rearm_reply_checks(&mut self) {
+        if self.usage_limit_held() {
+            return;
+        }
         let now = now_ms();
         let long = self.reply_waits.last().copied().unwrap_or_default();
-        for a in self
+        let queued: Vec<bool> = self
             .state
             .awaiting
-            .iter_mut()
-            .filter(|a| a.due_ms.is_none())
-        {
-            a.due_ms = Some(now + long.as_millis() as u64);
+            .iter()
+            .map(|a| self.reply_queued(&a.id))
+            .collect();
+        for (a, queued) in self.state.awaiting.iter_mut().zip(queued) {
+            if !queued && a.due_ms.is_none() {
+                a.due_ms = Some(now + long.as_millis() as u64);
+            }
         }
     }
 
@@ -210,6 +297,9 @@ impl Brain {
 
     /// When the next retry check is due, on the brain's clock.
     pub(super) fn next_reply_due(&self) -> Option<Instant> {
+        if self.usage_limit_held() {
+            return None;
+        }
         let at = self.state.awaiting.iter().filter_map(|a| a.due_ms).min()?;
         Some(Instant::now() + Duration::from_millis(at.saturating_sub(now_ms())))
     }
@@ -218,6 +308,9 @@ impl Brain {
     /// turn moves it later; else a retry turn starts for the due messages,
     /// or the failure note posts for those out of tries.
     pub fn fire_reply_checks_at(&mut self, now: u64) {
+        if self.usage_limit_held() {
+            return;
+        }
         if !self
             .state
             .awaiting
@@ -246,9 +339,9 @@ impl Brain {
             self.save();
             return;
         }
+        let mut failed = self.recheck_saved_senders(now);
         let waits = self.reply_waits.clone();
         let mut retry: Vec<Awaiting> = Vec::new();
-        let mut failed: Vec<Awaiting> = Vec::new();
         for a in self.state.awaiting.iter_mut() {
             if a.due_ms.is_none_or(|d| d > now) {
                 continue;
@@ -281,7 +374,17 @@ impl Brain {
             // One retry note waits at a time; a newer one replaces it.
             self.queue.retain(|q| !is_nudge(q));
             self.save();
-            self.queue(text, Source::Note);
+            let requires_approval = retry
+                .iter()
+                .any(|a| a.retry_requires_approval.unwrap_or(true));
+            let answers = retry.into_iter().map(|a| a.id).collect();
+            self.queue(
+                text,
+                Source::ReplyCheck {
+                    answers,
+                    requires_approval,
+                },
+            );
         } else {
             self.save();
         }
@@ -316,7 +419,63 @@ impl Brain {
         )
     }
 
-    /// Posts the failure note for `a`, out of retries, in its thread.
+    /// Older versions registered every CLI message, including silent agent
+    /// reports. The preview alone is insufficient to authorize a retry.
+    fn recheck_saved_senders(&mut self, now: u64) -> Vec<Awaiting> {
+        let mut unverifiable = Vec::new();
+        let mut removed = Vec::new();
+        let mut budget = 8;
+        for a in &mut self.state.awaiting {
+            if a.sender_checked || a.due_ms.is_none_or(|at| at > now) {
+                continue;
+            }
+            let later = now.saturating_add(5000);
+            let (Some(daemon), Some(main), Some(summary)) =
+                (&mut self.daemon, &self.state.conversation, &self.summary)
+            else {
+                a.due_ms = Some(later);
+                continue;
+            };
+            if budget == 0 {
+                a.due_ms = Some(later);
+                continue;
+            }
+            budget -= 1;
+            let Ok(rows) = daemon.history(main, a.seq.saturating_add(1), 1) else {
+                a.due_ms = Some(later);
+                continue;
+            };
+            let message = rows.iter().find(|m| m.id == a.id && m.seq == a.seq);
+            if message.is_some_and(|m| cmux_conversation::agent_sender::of_message(m).is_some()) {
+                removed.push(a.id.clone());
+                continue;
+            }
+            // Never reissue an unverifiable preview as the owner. Finish
+            // through the ordinary delivery-only failure path instead.
+            if !message.is_some_and(|m| {
+                m.edited_at.is_none()
+                    && super::turn_actions::retry_owner(&self.settings.membership, summary, m)
+            }) {
+                // Keep the true attempt count. A sender mismatch is a
+                // terminal result, not evidence that more retries ran.
+                a.why = Some(
+                    "I couldn’t verify the original sender and message after the update".into(),
+                );
+                a.due_ms = None;
+                unverifiable.push(a.clone());
+                continue;
+            }
+            a.sender_checked = true;
+            a.retry_requires_approval.get_or_insert(false);
+        }
+        if !removed.is_empty() {
+            self.state.awaiting.retain(|a| !removed.contains(&a.id));
+            self.state.carry_answers.retain(|id| !removed.contains(id));
+        }
+        unverifiable
+    }
+
+    /// Posts the failure note in the original thread.
     fn post_reply_failure(&mut self, a: &Awaiting) {
         // Its failure note answers it: no later turn carries it on.
         self.state.carry_answers.retain(|id| id != &a.id);
@@ -324,7 +483,11 @@ impl Brain {
             return;
         };
         let why = a.why.as_deref().unwrap_or(WHY_SILENT);
-        let text = failure_text(&a.preview, why, a.tries);
+        let text = if a.sender_checked {
+            failure_text(&a.preview, why, a.tries)
+        } else {
+            format!("{why}. Please send it again if you still need a reply.")
+        };
         (self.log)(&format!(
             "message {} got no reply after {} retries ({why}); posting the failure note",
             a.id, a.tries
@@ -363,7 +526,7 @@ pub fn failure_text(preview: &str, why: &str, tries: u32) -> String {
 
 /// Whether `q` is a retry turn's note.
 fn is_nudge(q: &super::Queued) -> bool {
-    matches!(q.source, Source::Note) && q.text.starts_with(NO_REPLY_TAG)
+    matches!(q.source, Source::ReplyCheck { .. })
 }
 
 /// Whether a post shows the person something: text, or an attachment.

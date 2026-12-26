@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 public import CoreGraphics
 
 /// Pure rules for groups, shared by every strip that groups items (pane

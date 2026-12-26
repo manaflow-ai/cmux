@@ -356,19 +356,41 @@ const SEGMENT_LIMIT = 512;
 
 /** Whether `command` is destructive: each simple command (split at newlines and `;`, `&`, `|`) is
  * matched on its own, and fetched code piped into a shell over the whole command. */
+const QUOTES_RE = /['"]/g;
+// Every pattern in `DESTRUCTIVE` requires at least one of these literal ASCII letter runs; because
+// stripping quotes never removes letters, any segment that matches either raw or unquoted must hit
+// this single pre-check on `unquoted`.
+const DESTRUCTIVE_HINT =
+  /rm|sudo|doas|git|drop|truncate|delete|kubectl|oc|helm|terraform|docker|aws|gsutil|gcloud|dd|mkfs|fdisk|diskutil|shred|shutdown|reboot|halt|kill|chmod|chown|find|curl|wget|publish|release|deploy|wrangler|fly|vercel/i;
+
 function destructive(command: string): boolean {
   // Fetched code piped into a shell: a fetch anywhere before any `|` into an interpreter asks, quoted
   // or not and whatever stands between them (`curl 'a|b' | tee log | sh`). It over-asks on purpose.
-  const fetch = FETCH.exec(command);
-  if (fetch)
-    for (let at = command.indexOf("|", fetch.index); at >= 0; at = command.indexOf("|", at + 1))
-      if (SHELL_AFTER_PIPE.test(command.slice(at + 1, at + 1 + SEGMENT_LIMIT).replace(/['"]/g, ""))) return true;
+  if (command.includes("|")) {
+    const fetch = FETCH.exec(command);
+    if (fetch) {
+      for (let at = command.indexOf("|", fetch.index); at >= 0; at = command.indexOf("|", at + 1)) {
+        const afterPipe = command.slice(at + 1, at + 1 + SEGMENT_LIMIT);
+        const stripped =
+          afterPipe.includes("'") || afterPipe.includes('"') ? afterPipe.replace(QUOTES_RE, "") : afterPipe;
+        if (SHELL_AFTER_PIPE.test(stripped)) return true;
+      }
+    }
+  }
   const simple = simpleCommands(command);
-  if (simple.some((segment) => segment.length > SEGMENT_LIMIT)) return true;
-  for (const segment of simple) {
+  for (let i = 0; i < simple.length; i += 1) {
+    if (simple[i]!.length > SEGMENT_LIMIT) return true;
+  }
+  for (let i = 0; i < simple.length; i += 1) {
+    const segment = simple[i]!;
     // As written, and with its quotes removed as the shell removes them (`'rm' -rf`, `r""m -rf`).
-    const unquoted = segment.replace(/['"]/g, "");
-    if (DESTRUCTIVE.some((pattern) => pattern.test(segment) || pattern.test(unquoted))) return true;
+    const hasQuotes = segment.includes("'") || segment.includes('"');
+    const unquoted = hasQuotes ? segment.replace(QUOTES_RE, "") : segment;
+    if (!DESTRUCTIVE_HINT.test(unquoted)) continue;
+    for (let j = 0; j < DESTRUCTIVE.length; j += 1) {
+      const rule = DESTRUCTIVE[j]!;
+      if (rule.test(segment) || (hasQuotes && rule.test(unquoted))) return true;
+    }
   }
   return false;
 }

@@ -310,9 +310,13 @@ fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
 #[test]
 fn antigravity_gets_the_rules_with_its_new_session_and_none_in_a_message() {
     let agy = profile(json!({"argv":["agy","acp"]}));
+    let mut agy_multi = agy.clone();
+    agy_multi.family = Some("antigravity-3".into());
     let mut cfg = Config::default();
     cfg.harnesses.insert("antigravity".into(), agy.clone());
+    cfg.harnesses.insert("antigravity-3".into(), agy_multi.clone());
     assert_eq!(rules_channel(&cfg, Path::new("/repo"), "antigravity"), SESSION_SYSTEM_PROMPT);
+    assert_eq!(rules_channel(&cfg, Path::new("/repo"), "antigravity-3"), SESSION_SYSTEM_PROMPT);
     let parts = rules_on(SESSION_SYSTEM_PROMPT);
     assert!(parts.iter().all(|p| p.label.ends_with("(system prompt)")), "{parts:?}");
     // Nothing goes beside the person's first prompt: `agy` draws a message as it was sent,

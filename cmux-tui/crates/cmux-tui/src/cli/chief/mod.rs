@@ -498,14 +498,9 @@ impl Session {
         self.send_parts(vec![json!({"type": "text", "text": text})], None, None)
     }
 
-    /// Sends `parts` (a reply to `reply_to`, in the thread of `thread_root`,
-    /// when given); the new message's seq and id.
-    fn send_parts(
-        &mut self,
-        parts: Vec<Value>,
-        reply_to: Option<Value>,
-        thread_root: Option<&str>,
-    ) -> Result<(u64, String), LinkError> {
+    /// Use one attribution path for immediate, scheduled, threaded
+    /// and cloud delivery, including attachment-only messages.
+    fn outgoing(&self, parts: Vec<Value>) -> (String, Vec<Value>) {
         // Another agent's message carries its name, class and thread in its
         // `client_msg_id` and shows as `[from NAME] text`, so the Chief reads
         // it as that agent's words (no owner trust) and Home does not show it
@@ -519,18 +514,32 @@ impl Session {
                 *text = json!(sender.labelled(words));
             }
         }
+        let key = match &self.sender {
+            Some(sender) => sender.client_msg_id(&uuid::Uuid::new_v4().simple().to_string()),
+            // Old CLI relays and people shared cli-<uuid>. Give a fresh
+            // owner paste an unambiguous key even after attachment spill.
+            None => format!("cli-person-{}", uuid::Uuid::new_v4().simple()),
+        };
+        (key, parts)
+    }
+
+    /// Sends `parts` (a reply to `reply_to`, in the thread of `thread_root`,
+    /// when given); the new message's seq and id.
+    fn send_parts(
+        &mut self,
+        parts: Vec<Value>,
+        reply_to: Option<Value>,
+        thread_root: Option<&str>,
+    ) -> Result<(u64, String), LinkError> {
+        let (key, parts) = self.outgoing(parts);
         let message = match self.client.owner {
             // `conversation.send` takes no thread root: a thread reply is the op.
             backend::Owner::Local if thread_root.is_none() => {
-                let key = match &self.sender {
-                    Some(sender) => sender.client_msg_id(&link::new_message_id().replace('-', "")),
-                    None => link::new_message_id(),
-                };
                 let params = link::send_parts_params(&self.conversation, parts, reply_to);
                 let result = self.client.link.call("conversation.send", params, Some(&key))?;
                 result.pointer("/value/message").cloned().unwrap_or(Value::Null)
             }
-            _ => self.client.send(&self.conversation, parts, reply_to, thread_root)?,
+            _ => self.client.send(&self.conversation, &key, parts, reply_to, thread_root)?,
         };
         let seq = message.get("seq").and_then(Value::as_u64).unwrap_or(0);
         let id = message.get("id").and_then(Value::as_str).unwrap_or_default();

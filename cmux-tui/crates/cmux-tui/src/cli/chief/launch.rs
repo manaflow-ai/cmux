@@ -136,7 +136,13 @@ fn brains_value(home: &ChiefHome) -> Option<String> {
     // daemon keeps only absolute entries.
     let path = std::env::var("PATH").ok().filter(|p| !p.is_empty());
     let value = serde_json::json!({"executable": executable, "home": home.root,
-                                   "app": {"bin_dir": bin_dir, "path": path}});
+        "app": {
+            "bin_dir": bin_dir,
+            "path": path,
+            "memory_review": std::env::var("OPTCHAT_MEMORY_REVIEW").ok(),
+            "memory_review_model": std::env::var("OPTCHAT_MEMORY_REVIEW_MODEL").ok(),
+        }
+    });
     Some(value.to_string())
 }
 

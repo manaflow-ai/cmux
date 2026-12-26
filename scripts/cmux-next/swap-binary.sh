@@ -51,7 +51,7 @@ source "$here/lib/adhoc-seal.sh"
 source "$here/lib/clone-keeps-promisor.sh"
 # SWAP_BINARY_PLUTIL: a stand-in for tests (scripts/cmux-next/tests/test_swap_binary.py), as is ditto's fallback.
 plist_read() { "${SWAP_BINARY_PLUTIL:-/usr/bin/plutil}" -extract "$2" raw -o - "$1" 2>/dev/null; }
-copy_tree() { if command -v ditto >/dev/null; then ditto "$1" "$2"; else cp -R "$1" "$2"; fi; }
+copy_tree() { if command -v ditto >/dev/null; then ditto "$1" "$2"; else cp -cR "$1" "$2" 2>/dev/null || cp -R "$1" "$2"; fi; }
 
 # check_paths: the changed paths on stdin; prints the ones a swap cannot carry. Carried: the Swift packages the app
 # links (the app links two Packages/iOS ones too) and the app's main.swift, except the package sources other bundle
@@ -309,12 +309,32 @@ import json, sys
 s = (json.load(sys.stdin).get("workspace") or {}).get("schemes") or []
 print(next((n for n in ("cmux-next-exe", "CmuxNextAppExecutable-Package", "CmuxNextAppExecutable") if n in s), ""))')" || true
   [[ -n "$scheme" ]] || { tail -20 "$out/list.err" >&2; die "no scheme for the wrapper package"; }
+  local cas_settings=() _cas_s _cas_limit=10737418240 _cas_dir="$root/dd"
+  if [[ -f "$src/scripts/ci/fleet-compilation-cache.sh" ]]; then
+    while IFS= read -r _cas_s; do
+      [[ -n "$_cas_s" ]] || continue
+      cas_settings+=("$_cas_s")
+      case "$_cas_s" in COMPILATION_CACHE_CAS_PATH=*) _cas_dir="${_cas_s#*=}" ;; esac
+    done < <(CMUX_FLEET_CAS_REPO_ROOT="$src" CMUX_FLEET_CAS_DERIVED_DATA="$root/dd" bash "$src/scripts/ci/fleet-compilation-cache.sh" 2>/dev/null || true)
+    if [[ -f "$src/scripts/cmux-next/lib/compilation-cache.sh" ]]; then
+      # shellcheck disable=SC1091
+      _cas_limit="$(source "$src/scripts/cmux-next/lib/compilation-cache.sh"; cmux_next_cas_limit_bytes "$_cas_dir")"
+    fi
+    cas_settings=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_LIMIT_SIZE=$_cas_limit" ${cas_settings[@]+"${cas_settings[@]}"})
+  elif [[ -f "$src/scripts/cmux-next/lib/compilation-cache.sh" ]]; then
+    # shellcheck disable=SC1091
+    while IFS= read -r _cas_s; do
+      [[ -n "$_cas_s" ]] && cas_settings+=("$_cas_s")
+    done < <(source "$src/scripts/cmux-next/lib/compilation-cache.sh"; cmux_next_cas_settings "$root/dd" "$src")
+  else
+    cas_settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=10737418240)
+  fi
   xcb() {
     (cd "$root/app-exe" && xcodebuild -scheme "$scheme" -configuration Release \
       -destination 'generic/platform=macOS' -derivedDataPath "$root/dd" \
       -skipPackagePluginValidation -skipMacroValidation -showBuildTimingSummary \
       ARCHS=arm64 ONLY_ACTIVE_ARCH=YES "DEAD_CODE_STRIPPING=$dead_strip" \
-      COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=10737418240 \
+      ${cas_settings[@]+"${cas_settings[@]}"} \
       COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
       "OTHER_SWIFT_FLAGS=\$(inherited)${defines:+ $defines}" ${settings[@]+"${settings[@]}"} \
       ${live_args[@]+"${live_args[@]}"} \
@@ -366,7 +386,13 @@ print(next((n for n in ("cmux-next-exe", "CmuxNextAppExecutable-Package", "CmuxN
   while IFS= read -r lib; do
     fw="${lib#@rpath/}"; fw="${fw%%/*}"
     [[ "$fw" == *.framework ]] || continue
-    b="$(find "$products" -maxdepth 2 -name "$fw" -type d | head -1)"
+    if [[ -d "$products/$fw" ]]; then
+      b="$products/$fw"
+    elif [[ -d "$products/PackageFrameworks/$fw" ]]; then
+      b="$products/PackageFrameworks/$fw"
+    else
+      b="$(find "$products" -maxdepth 2 -name "$fw" -type d | head -1)"
+    fi
     [[ -n "$b" ]] || continue
     mkdir -p "$out/app/Contents/Frameworks"; ditto "$b" "$out/app/Contents/Frameworks/$fw"
     [[ "$b" != "$products/PackageFrameworks/"* ]] || echo "$fw" >> "$out/own-frameworks.txt"
@@ -388,8 +414,32 @@ print(next((n for n in ("cmux-next-exe", "CmuxNextAppExecutable-Package", "CmuxN
     # What a patch compiles against: each module's interface and binary module, beside the logs the build wrote.
     (cd "$products" && find . -maxdepth 2 \( -name '*.swiftmodule' -o -name '*.swiftinterface' \) -print0 \
       | xargs -0 -I{} ditto {} "$out/modules/{}") || die "cannot copy the modules from $products"
-    # The .o index: every object the link read, by path, size and SHA-256.
-    find "$root/dd/Build/Intermediates.noindex" -name '*.o' -type f -print0 | xargs -0 shasum -a 256 > "$out/objects.sha256" || true; }
+    # The .o index: every object the link read, in exact shasum -a 256 format via one python3 -I pass.
+    python3 -I - "$root/dd/Build/Intermediates.noindex" "$out/objects.sha256" <<'PY' || true
+import hashlib
+import os
+import sys
+
+root_dir, out_file = sys.argv[1], sys.argv[2]
+lines = []
+if os.path.isdir(root_dir):
+    stack = [root_dir]
+    while stack:
+        d = stack.pop()
+        with os.scandir(d) as it:
+            for e in it:
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+                elif e.is_file(follow_symlinks=False) and e.name.endswith(".o"):
+                    h = hashlib.sha256()
+                    with open(e.path, "rb") as f:
+                        for chunk in iter(lambda: f.read(65536), b""):
+                            h.update(chunk)
+                    lines.append(f"{h.hexdigest()}  {e.path}\n")
+with open(out_file, "w", encoding="utf-8") as f:
+    f.writelines(lines)
+PY
+  }
   python3 -I - "$out/build.json" "$ref" "$build_s" "$(xcodebuild -version | tr '\n' ' ')" "$defines" "${cold:-0}" \
     "$(grep -c '^SwiftCompile normal' "$log" || true)" "${live:-0}" <<'PY'
 import json, sys
@@ -426,7 +476,7 @@ cmd_place() {
     [[ -e "$item" ]] || continue
     name="$(basename "$item")"
     if [[ -d "$item" && -d "$app/Contents/Resources/$name" ]]; then
-      replaced+=("Resources/$name"); cp -R "$item/." "$app/Contents/Resources/$name/"
+      replaced+=("Resources/$name"); cp -cR "$item/." "$app/Contents/Resources/$name/" 2>/dev/null || cp -R "$item/." "$app/Contents/Resources/$name/"
     else
       if [[ -e "$app/Contents/Resources/$name" ]]; then replaced+=("Resources/$name"); else added+=("Resources/$name"); fi
       rm -rf "$app/Contents/Resources/$name"; copy_tree "$item" "$app/Contents/Resources/$name"

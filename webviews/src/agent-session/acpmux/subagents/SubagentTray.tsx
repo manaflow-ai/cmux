@@ -61,6 +61,7 @@
 // a new message does, leaves on a kept snapshot, its list opens and folds on the shared fold
 // (conversation/fold.ts), a line that joins it rises in, and its header's words tick. What runs
 // turns the shared spinner, never a breathing dot.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { HatChevron } from "./HatChevron";
 import {
   type CSSProperties,
@@ -352,7 +353,7 @@ export const SubagentTray = memo(function SubagentTray({
   );
   useLayoutEffect(() => {
     const node = trayNode.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node) return;
     const update = (width: number) => {
       setNarrow((current) => {
         const next = width <= 400;
@@ -364,11 +365,9 @@ export const SubagentTray = memo(function SubagentTray({
       });
     };
     update(node.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) =>
+    return observeElementResize(node, (entry) =>
       update(entry?.contentRect.width ?? node.getBoundingClientRect().width),
     );
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
   // The header stays while any line exists, so one of two ending never removes it.
   // One item heads the hat like several (Leo, 2026-11-07: "when I click into it and it's only the one sub-agent, like the fact that it immediately brings me over to the sub-agent instead of expanding it is, like, ooh"): folded, it names the item, its activity and time; a click expands in place and the inner line opens it.
@@ -528,11 +527,9 @@ export const SubagentTray = memo(function SubagentTray({
       setGutter((current) => (current === next ? current : next));
     };
     update();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
+    const stopResize = observeElementResize(node, update);
     return () => {
-      observer.disconnect();
+      stopResize();
       setGutter(0);
     };
   }, []);

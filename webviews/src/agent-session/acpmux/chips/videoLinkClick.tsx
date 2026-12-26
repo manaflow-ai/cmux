@@ -3,7 +3,7 @@ import { callChipHost } from "./host";
 import { useReplyPolicy } from "./linkStore";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { mediaKind } from "./mediaKind";
-import { webURL, mediaOpenRequest, loadPlayableMedia, webGranted } from "./replyMediaModel";
+import { webURL, mediaOpenRequest, loadPlayableMedia, forgetWebGranted } from "./replyMediaModel";
 import { VideoViewer } from "./ReplyMedia";
 
 /// A click on a web video's link (a chip in a sentence, a Markdown link): the video plays in the
@@ -50,7 +50,7 @@ export function useVideoLinkClick(href: string): {
         name={name}
         autoPlay
         onError={() => {
-          webGranted.delete(href);
+          forgetWebGranted(href);
           setOpen(undefined);
         }}
         onClose={() => setOpen(undefined)}

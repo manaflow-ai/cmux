@@ -73,6 +73,8 @@ public struct AccountSignOut {
                     Task { await AgentChatPageCache.standard.removeAll() }
                     // Each Mac's agents, models and modes kept for a new chat's picker.
                     AgentCatalogCache.standard.removeAll()
+                    // Each Mac's New Agent Chat trio.
+                    NewChatTrios.shared.removeAll()
                 }) {
         self.snapshots = snapshots
         self.feedStore = feedStore

@@ -9,7 +9,9 @@ private let theme = CmuxMobileTheme.standard
 /// 2026-11-28: "screenshot previews in an inline paged scroll ... with concise
 /// text"), one per thing the phone does on the Mac: its terminals, its agent
 /// sessions, Chief and its browser. Each page is a screenshot of the app itself
-/// and one short line (Aziz 2026-12-01: two lines were excessive). No page
+/// under one short line (Aziz 2026-12-01: two lines were excessive; 2026-12-17:
+/// the line goes above the screenshot, every page's line in one size, at one
+/// width, its lines balanced). No page
 /// title over the strip (Aziz 2026-11-30: the header was redundant). The next
 /// page peeks in at the edge so the strip reads as one to swipe; the dots under
 /// it say where you are and move there on a tap. Continue moves to the next
@@ -57,7 +59,7 @@ struct IntroStep: View {
             // up and grew (Aziz 2026-12-02: "preserve the top inset"). `.toolbarVisibility(.visible)`
             // kept the empty bar's height on iPhone, but not on iPhone Duo's inner display, a
             // regular width, where the empty bar took none.
-            ToolbarItem(placement: .topBarTrailing) {
+            CmuxMobileToolbarItem(placement: .topBarTrailing, hidden: pageAfter == nil) {
                 let last = pageAfter == nil
                 if CmuxMobileDevice.isPad && last {
                     // An invisible toolbar button can still appear in the iPad
@@ -73,9 +75,12 @@ struct IntroStep: View {
                         .accessibilityHidden(last)
                 }
             }
-            .sharedBackgroundVisibility(pageAfter == nil ? .hidden : .automatic)
         }
         .toolbarVisibility(.visible, for: .navigationBar)
+        // Inline: the page has no title, and the bar's empty large-title band (52 pt) put the
+        // caption 90 pt under Skip while every other gap on the page is about 20 pt (Aziz
+        // 2026-12-18: "the margins look off"). The band's height goes to the screenshots.
+        .toolbarTitleDisplayMode(.inline)
         #if DEBUG
         // The recorded onboarding demo leaves the strip in one step, as Skip does.
         .onChange(of: DemoDirector.shared.serial) { if DemoDirector.shared.command == .setupContinue { next() } }
@@ -98,10 +103,12 @@ struct IntroStep: View {
             attributes: [.accessibilitySpeechAnnouncementPriority: UIAccessibilityPriority.high]))
     }
 
-    /// The strip, the current page's line and the dots. `shotHeight`: a fixed screenshot
+    /// The current page's line, the strip and the dots. `shotHeight`: a fixed screenshot
     /// height (accessibility sizes), else the screenshots fit the height the strip is given.
     private func tour(shotHeight: CGFloat?) -> some View {
         VStack(spacing: 0) {
+            caption
+                .onboardingRise(0)
             GeometryReader { proxy in
                 // The next page peeks in: each page is the width less a margin on both sides.
                 let peek: CGFloat = min(56, proxy.size.width * 0.14)
@@ -135,39 +142,40 @@ struct IntroStep: View {
             }
             .frame(height: shotHeight)
             .accessibilityIdentifier("setup.intro.tour")
-            .onboardingRise(0)
-            caption
-                .padding(.top, 20)
-                .onboardingRise(1)
+            .padding(.top, 20)
+            .onboardingRise(1)
             dots
-                .padding(.top, 8)
+                .padding(.top, 12)
                 .onboardingRise(2)
         }
         .padding(.top, 24)
     }
 
-    /// The current page's line, under the strip. Every page's line is laid out in one place
+    /// The current page's line, above the strip. Every page's line is laid out in one place
     /// and only the current one shows, so a swipe never changes the page's height, and a
-    /// neighbour's line never peeks in at the edges.
+    /// neighbour's line never peeks in at the edges. Every line has the same font and the
+    /// same column (360 pt at most, less the side margins), and wraps balanced within it, so
+    /// a line that takes two rows splits them about evenly (Aziz 2026-12-17).
     private var caption: some View {
-        ZStack(alignment: .top) {
+        ZStack(alignment: .center) {
             ForEach(IntroTourPage.all) { item in
                 let current = page == item.id
-                Text(item.detail)
-                    .font(theme.type.sheetTitle)
-                    .foregroundStyle(theme.colors.label)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    // The line hands over as the page does: out softly, the next one up and in focus.
-                    .opacity(current ? 1 : 0)
-                    .blur(radius: current ? 0 : 5)
-                    .offset(y: current ? 0 : 6)
-                    // With no page title, the current page's line is the page's heading;
-                    // VoiceOver hears the page's name with it.
-                    .accessibilityLabel(item.spoken)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityHidden(page != item.id)
-                    .accessibilityIdentifier("setup.intro.caption.\(item.id)")
+                BalancedLines {
+                    Text(item.detail)
+                        .font(theme.type.sheetTitle)
+                        .foregroundStyle(theme.colors.label)
+                        .multilineTextAlignment(.center)
+                        // With no page title, the current page's line is the page's heading;
+                        // VoiceOver hears the page's name with it.
+                        .accessibilityLabel(item.spoken)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityHidden(page != item.id)
+                        .accessibilityIdentifier("setup.intro.caption.\(item.id)")
+                }
+                // The line hands over as the page does: out softly, the next one up and in focus.
+                .opacity(current ? 1 : 0)
+                .blur(radius: current ? 0 : 5)
+                .offset(y: current ? 0 : 6)
             }
         }
         .frame(maxWidth: 360)
@@ -232,18 +240,51 @@ struct IntroTourPage: Identifiable, Sendable {
 
     static let all: [IntroTourPage] = [
         IntroTourPage(id: "terminal", image: "OnboardingTourTerminal", title: "Your terminals",
-                      detail: "Type, scroll back, stop a process.",
+                      detail: "Ghostty terminals on your phone, with smooth scrolling.",
                       shows: "Codex in a terminal of the Mac, open on the phone, with its key row."),
         IntroTourPage(id: "agent", image: "OnboardingTourAgent", title: "Your agent sessions",
-                      detail: "Answer your agents' questions, review the diff.",
+                      detail: "Agent chats, diff views and session artifacts in one place.",
                       shows: "A Claude Code session on the Mac, asking which transport to use, under its diff."),
         IntroTourPage(id: "chief", image: "OnboardingTourChief", title: "Chief",
-                      detail: "Say what you want. Chief runs the agents.",
+                      detail: "Orchestrate your cmux experience with Chief.",
                       shows: "A conversation with Chief, which starts agents on the Mac."),
         IntroTourPage(id: "browser", image: "OnboardingTourBrowser", title: "Your browser",
-                      detail: "Your Mac's tabs, streamed live.",
+                      detail: "Stream your browser sessions.",
                       shows: "A browser tab of the Mac, open on the phone."),
     ]
+}
+
+/// Wraps its one text child balanced: at the narrowest width that keeps the number of rows it
+/// takes at the full width, centered in that width. The layout itself always takes the full
+/// width it is offered, so every page's line sits in the same column. SwiftUI has no balanced
+/// wrap of its own.
+struct BalancedLines: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let text = subviews.first else { return .zero }
+        let width = proposal.width ?? text.sizeThatFits(.unspecified).width
+        return CGSize(width: width, height: text.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let text = subviews.first else { return }
+        let width = Self.balancedWidth(full: bounds.width) { text.sizeThatFits(ProposedViewSize(width: $0, height: nil)).height }
+        text.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top,
+                   proposal: ProposedViewSize(width: width, height: nil))
+    }
+
+    /// The narrowest width, to a point, whose height is the height at `full`: a narrower width
+    /// only adds rows, so a binary search finds it.
+    static func balancedWidth(full: CGFloat, height: (CGFloat) -> CGFloat) -> CGFloat {
+        guard full > 1 else { return full }
+        let rows = height(full)
+        var low: CGFloat = 0
+        var high = full
+        while high - low > 1 {
+            let mid = (low + high) / 2
+            if height(mid) > rows + 0.5 { low = mid } else { high = mid }
+        }
+        return high
+    }
 }
 
 /// A page of the strip: the screenshot, rounded like a phone's screen, as tall as the strip.

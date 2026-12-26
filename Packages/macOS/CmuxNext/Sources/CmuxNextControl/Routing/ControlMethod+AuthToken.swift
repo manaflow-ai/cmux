@@ -116,7 +116,7 @@ extension ControlMethod {
             "expires_in": .null,
         ]
         if let expiry = grant.expiresAt, expiry.timeIntervalSince(now).isFinite {
-            fields["expires_at"] = .string(ISO8601DateFormatter().string(from: expiry))
+            fields["expires_at"] = .string(expiry.formatted(.iso8601))
             // Whole seconds, clamped, so a garbled `exp` reads as at most a day.
             let seconds = min(max(0, expiry.timeIntervalSince(now)), 86_400).rounded(.down)
             fields["expires_in"] = JSONValue(foundation: NSNumber(value: seconds)) ?? .null

@@ -368,3 +368,62 @@ fn requirements_read_and_write_as_codesign_does() {
     );
     assert_eq!(parse_designated("Executable=/x\n"), None);
 }
+
+#[test]
+fn gatekeeper_prewarm_runs_only_for_fresh_verified_copies_before_swap() {
+    use std::cell::RefCell;
+
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("helper");
+    let parts = digest_parts("helper");
+    let source = bundle(dir.path(), "cmux NIGHTLY Helper.app", "one");
+    let final_app = folder.join("cmux NIGHTLY Helper.app");
+
+    let events: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    let staged = stage_with_prewarm(
+        &source,
+        &folder,
+        &parts,
+        copy_tree,
+        |copied| {
+            events.borrow_mut().push(format!("check:{}", copied.exists()));
+            Ok(())
+        },
+        |copied| {
+            // Runs after check, on the staging copy, before the copy is swapped into final_app.
+            assert_ne!(copied, final_app);
+            assert!(!final_app.exists());
+            events.borrow_mut().push("prewarm".to_owned());
+        },
+    )
+    .unwrap();
+    assert_eq!(staged.app, final_app);
+    assert_eq!(&*events.borrow(), &["check:true", "prewarm"]);
+
+    // Reusing the already-staged matching copy skips prewarm.
+    events.borrow_mut().clear();
+    let reused = stage_with_prewarm(
+        &source,
+        &folder,
+        &parts,
+        copy_tree,
+        |_| Ok(()),
+        |_| events.borrow_mut().push("prewarm".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(reused, staged);
+    assert!(events.borrow().is_empty());
+
+    // A copy that fails signature verification is never prewarmed.
+    let bad_folder = dir.path().join("bad-helper");
+    let rejected = stage_with_prewarm(
+        &source,
+        &bad_folder,
+        &parts,
+        copy_tree,
+        |_| Err("bad signature".to_owned()),
+        |_| events.borrow_mut().push("prewarm".to_owned()),
+    );
+    assert!(rejected.is_err());
+    assert!(events.borrow().is_empty());
+}

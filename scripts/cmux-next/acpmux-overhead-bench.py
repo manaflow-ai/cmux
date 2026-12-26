@@ -1000,8 +1000,57 @@ def abandoned_cost(daemon: Daemon, harness, scratch, folders=5):
     return {"abandoned_ready": len(ready), "abandoned_rss_mb": round(rss / (1 << 20), 1)}
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+
+
+def _linux_proc_table(proc: str = "/proc") -> dict[int, tuple[int, int]]:
+    rows: dict[int, tuple[int, int]] = {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split()
+                if len(fields) < 22:
+                    continue
+                try:
+                    ppid = int(fields[1])
+                    rss = int(fields[21]) * _PAGE_KIB
+                except ValueError:
+                    continue
+                rows[int(name)] = (ppid, rss)
+    except OSError:
+        return {}
+    return rows
+
+
+def _linux_alive(pid: int, proc: str = "/proc") -> bool:
+    try:
+        with open(f"{proc}/{pid}/stat", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return False
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return False
+    rest = raw[rparen + 2:].lstrip()
+    return bool(rest) and not rest.startswith(b"Z")
+
+
 def proc_table():
-    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_proc_table()
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=10).stdout
     rows = {}
     for line in out.splitlines():
         f = line.split()
@@ -1030,7 +1079,9 @@ def agent_procs(home, session):
 
 
 def alive(pid):
-    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_alive(int(pid))
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
     return bool(out) and not out.startswith("Z")
 
 

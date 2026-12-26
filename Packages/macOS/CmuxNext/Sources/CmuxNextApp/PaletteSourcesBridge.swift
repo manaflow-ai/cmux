@@ -9,6 +9,7 @@ import CmuxNextPalette
 import CmuxNextServer
 import CmuxNextSettings
 import CmuxNextSidebar
+import CmuxNextSidebarActions
 
 /// Feeds the palette's workspace and tab pages from the daemon store.
 enum PaletteSourcesBridge {

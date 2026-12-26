@@ -47,6 +47,12 @@
  *   (cloud-chat-matrix.ts judges its `start` cells on that, hq#11225); the chat steps after it are skipped.
  *   --v2-standby-size sm|md|lg|xl|2xl requires a Claude stub journey with --preclaim-login. It fails unless the
  *   ready standby is claimed and the guest confirms its CPU, memory, and disk before the stub starts.
+ *   --v2-wakes SHORT,LONG (as in 8,5) on the same leg: once the v2 chat has its reply, its machine is paused and woken
+ *   by a message to that chat this often, after a short pause and after a long one (cloud-journey-v2-start.ts). A message with no answer is red. About 17 minutes for 8,5.
+ *   --v2-pause-lab ROUNDS (1 to 10, staging only) on the same leg: five machines of its own are paused side by side, each its own way,
+ *   and left alone for 90 s. Each wake nobody asked for is printed with the packets around it (cloud-journey-v2-pause-lab.ts). 19 minutes for 10.
+ *   A machine that does not stay paused is red too. --v2-wake-pauses N (2 to 5) with it, to time the wakes all the same:
+ *   it is paused again, N times at most for each wake, and each time is printed with what the machine says of it.
  *
  * Each step prints PASS/FAIL/SKIP with its latency; --out DIR also gets journey.json (the steps) and
  * summary.md (a table for a PR comment or job summary). The machine this run made is deleted at the
@@ -145,11 +151,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
-import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2PhasesText, v2Prewarm, v2Reply, v2Serves, v2StartPhases, v2WaitThread, v2ClaimReady, v2WriteFile, type V2StartPhases } from "./cloud-journey-v2-start.ts";
+import { labText, parseLabRounds, v2PauseLab } from "./cloud-journey-v2-pause-lab";
+import { parseV2WakePauses, parseV2Wakes, startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Wakes, v2WakesText, v2PhasesText, v2Prewarm, v2Reply, v2Serves, v2StartPhases, v2WaitThread, v2ClaimReady, v2WriteFile, type V2Wake, type V2StartPhases } from "./cloud-journey-v2-start.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
+import { meshDaemonOf, readsMachineList, waitMeshPlace } from "./cloud-journey-asleep.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
@@ -4326,6 +4334,8 @@ export type ProbeExtra = {
   /** How the chat started: "v2" (the cloud-v2 standby claim, cloud-journey-v2-start.ts) or "v1" (the machine create). */
   start_via?: "v2" | "v1";
   /** The v2 start's own facts: its control-plane path (pool, warm, cold), whether it took the standby it asked for, the wait. */
+  /** Each wake of --v2-wakes: numbers only. */
+  v2_wakes?: Array<Omit<V2Wake, "why">>;
   v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; phases?: V2StartPhases; fallback?: string } | null;
   spare_fallback?: string | null;
   spare_skips?: Record<string, number> | null;
@@ -4540,7 +4550,7 @@ const FACTS_READ_MS = 10_000;
 export const SIZE_READ = "echo journey-ok; uname -m; echo cpu=$(nproc) mem_mib=$(free -m | awk '/^Mem:/{print $2}') disk_mib=$(df -BM --output=size / | tail -1 | tr -dc 0-9)";
 export const COLD_CREATE_STEP = "cold create (asked size)";
 /** Journey-only checks whose red is recorded while the run goes on: the platform's own record of the machine. */
-export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP] as const;
+export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "asleep in the machine list", "deleted machine leaves the machine list"] as const;
 export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, KEEP_WARM_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
 
 /** A Swift `static let NAME = #"""...."""#` raw string, with the closing delimiter's indentation stripped. */
@@ -4822,7 +4832,7 @@ export const JOURNEY_STUB_SCRIPT = {
   steps: [{ shell: "printf '%s-%s\\n' {{nonce}} tool" }, { text: "Stub reply {{nonce}}. The tool printed {{result.0}}." }],
   // The chaos leg's counting turn of file reads (cloud-chaos.ts), played only for a prompt that carries its marker,
   // and the reserved home chat's read (journeyReadTurnScript).
-  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript(), memoryCodewordTurnScript()],
+  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript(), memoryCodewordTurnScript(), wakeTurnScript()],
 };
 
 /**
@@ -4978,6 +4988,14 @@ export const journeyReadPrompt = (prompt: string, file: string) => `${prompt} [j
 export function journeyTextTurnScript(): { match: string; steps: Array<Record<string, unknown>> } {
   return { match: "\\[journey-text\\]", steps: [{ text: journeyTextReply("{{nonce}}") }] };
 }
+
+/** The turn of a message that wakes a paused machine (--v2-wakes): text at once, so its time is the wake's. */
+export function wakeTurnScript(): { match: string; steps: Array<Record<string, unknown>> } {
+  return { match: "\\[journey-wake \\d+\\]", steps: [{ text: "Awake {{nonce}} {{prompt~\\[journey-wake (\\d+)\\]}}." }] };
+}
+
+/** Wake `n`'s message, and the text its answer must hold. */
+export const wakeSaid = (nonce: string) => (n: number) => ({ prompt: `[journey-wake ${n}] Are you still there?`, answer: `Awake ${nonce} ${n}.` });
 
 /** The reply journeyTextTurnScript plays for `nonce`. */
 export function journeyTextReply(nonce: string): string {
@@ -6261,6 +6279,24 @@ export function stubGatewayRecheck(body: unknown): "keep" | "off" {
   return g && typeof g === "object" && g.mode === "gateway" ? "off" : "keep";
 }
 
+/**
+ * When a delete of this failed machine failed before (ms), or null. The platform stamps `error.at` at each failed
+ * delete and asks again by itself every 10 min, so an error later than the age the sweep takes a failed machine at
+ * (FAILED_JOURNEY_MS) is a delete's: a create that failed carries its own, minutes after created_at.
+ */
+export function deleteFailedAt(row: any): number | null {
+  const at = row?.error?.at;
+  if (row?.status !== "failed" || typeof at !== "number" || typeof row.created_at !== "number") return null;
+  return at - row.created_at > FAILED_JOURNEY_MS ? at : null;
+}
+
+/**
+ * How long the sweep keeps asking for one machine's delete. One whose delete failed before is asked once, with no
+ * wait: one test machine nothing could delete for a month cost every sweep DELETE_BUDGET_MS, up to four sweeps a
+ * staging deploy, and run 51890458409 ran out of its 45 min.
+ */
+export const sweepDeleteBudgetMs = (row: any): number => (deleteFailedAt(row) === null ? DELETE_BUDGET_MS : 0);
+
 export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS, longMs = LONG_JOURNEY_MS, shortMs = SHORT_JOURNEY_MS, dayMs = DAY_JOURNEY_MS): StaleMachine[] {
   const out: StaleMachine[] = [];
   for (const r of rows) {
@@ -7488,6 +7524,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (v2StandbyShape && (!v2Eligible || preclaim || argv.includes("--app-cli"))) {
     throw new Error("--v2-standby-size requires a fresh Cloud v2 Claude stub journey with --preclaim-login");
   }
+  const v2LabRounds = argv.includes("--v2-pause-lab") ? parseLabRounds(argValue("--v2-pause-lab", argv) ?? "") : 0;
+  if (v2LabRounds && (!v2Eligible || preclaim || backendName !== "staging")) throw new Error("--v2-pause-lab requires a fresh Cloud v2 Claude stub journey on staging");
+  const v2WakeCounts = argv.includes("--v2-wakes") ? parseV2Wakes(argValue("--v2-wakes", argv) ?? "") : null;
+  const v2WakePauses = argv.includes("--v2-wake-pauses") ? parseV2WakePauses(argValue("--v2-wake-pauses", argv) ?? "") : 1;
+  if (v2WakePauses > 1 && !v2WakeCounts) throw new Error("--v2-wake-pauses requires --v2-wakes");
+  if (v2WakeCounts && (!v2Eligible || preclaim || argv.includes("--app-cli"))) {
+    throw new Error("--v2-wakes requires a fresh Cloud v2 Claude stub journey with --preclaim-login");
+  }
   const askedModel = agent.includes("/") ? agent.slice(agent.indexOf("/") + 1) : "";
   const login = provider === "codex" ? codexLogin : provider === "claude" ? claudeLogin : "";
   const loginStep = provider === "codex" ? "pass Codex login" : "pass Claude login";
@@ -7894,6 +7938,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const installApi = new Api(backend.api, activeInstall.team ?? team);
     installApi.bearer = activeInstall.token;
     installApi.expiresAt = expiresAtMs(activeInstall.expiresAt);
+    let meshDaemon: string | null = null;
+    const meshList = async () => {
+      const r = await installApi.raw("GET", "/v1/mesh/sessions", undefined, 15_000);
+      if (r.status !== 200) throw new Error(`GET /v1/mesh/sessions: HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
+      return r.body;
+    };
     installApi.remint = async () => {
       const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(install.user, install.id, installApi.team), {});
       if (ch.status !== 200) throw new Error(`install token re-mint: challenge HTTP ${ch.status} ${short(ch.body)}`);
@@ -8096,7 +8146,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           }
           // Each row is logged before its delete, so a wrong pick can be traced to the machine it took.
           console.log(`sweep: deleting ${m.id} "${m.name}" status ${m.status} created ${m.created}`);
-          await api.deleteMachine(m.id, `${tag}-sweep-${m.id}`).catch((e) => failed.push(`${m.id}: ${err(e)}`));
+          const row = rows.find((r) => String(r?.id ?? r?.machine_id ?? "") === m.id);
+          const before = deleteFailedAt(row);
+          const again = before === null ? "" : ` (asked once: its delete failed before, last at ${new Date(before).toISOString()})`;
+          await api.deleteMachine(m.id, `${tag}-sweep-${m.id}`, sweepDeleteBudgetMs(row)).catch((e) => failed.push(`${m.id}${again}: ${err(e)}`));
         }
         // The account's count by state before and after, so a run's log shows whether the account is shrinking.
         const after = await listAllMachines((params) => api.read("cloud.machine.list", params)).then((r) => `${r.length} machines: ${machinesByState(r)}`, (e) => `list failed: ${err(e)}`);
@@ -8347,6 +8400,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await J.step("v2 standby size", async () => { throw new Error(why); });
       }
       J.record({ step: "start via", status: outcome.via === "v2" ? "pass" : "skip", ms: Date.now() - t0, detail: outcome.via === "v2" ? "cloud v2: the standby claim (POST /v1/prewarm, then POST /v1/threads)" : `cloud v1 machine create: the v2 start did not finish: ${scrub(outcome.why, J.secrets)}` });
+      if (v2LabRounds) {
+        await J.step("pause lab", async () => {
+          const rounds = await v2PauseLab(call, { rounds: v2LabRounds, name: `${machineName} lab`, onRound: (r) => console.log(`V2_PAUSE_LAB ${JSON.stringify(r)}`) });
+          return { value: null, detail: labText(rounds) };
+        }).catch(() => undefined);
+      }
+      if (v2WakeCounts) {
+        await J.step("wakes by a message", async () => {
+          if (outcome.via !== "v2") throw new Error(`the chat did not start through v2: ${scrub(outcome.why, J.secrets)}`);
+          const wakes = await v2Wakes(call, {
+            thread: threads.at(-1)!, machine: v2Machine!, counts: v2WakeCounts, said: wakeSaid(nonce), deadline: Date.now() + 19 * 60_000,
+            pauses: v2WakePauses, onPausedAgain: (why) => console.log(`V2_PAUSED_AGAIN ${scrub(why, J.secrets)}`),
+            onWake: (w) => console.log(`V2_WAKE ${JSON.stringify({ ...w, why: w.why && scrub(w.why, J.secrets) })}`),
+          });
+          probeExtra.v2_wakes = wakes.map(({ why: _why, ...w }) => w);
+          if (wakes.some((w) => !w.answered)) throw new Error(scrub(v2WakesText(wakes), J.secrets));
+          return { value: null, detail: v2WakesText(wakes) };
+        }).catch(() => undefined);
+      }
       if (outcome.via === "v2") {
         v2Done = true;
         await J.step("delete", async () => {
@@ -10330,11 +10402,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     } else J.skip("paused after idle", idleDefault || idlePauseS > 0 ? "--skip pause" : "--idle-pause SECONDS|default is not set");
     if (!only.has("pause")) {
+      // The machine's own daemon in the mesh hub's list, which a computer reads to tell a paused machine from a deleted
+      // one (cloud-journey-asleep.ts). On staging only; record only: nothing after these steps needs them.
+      const onStaging = readsMachineList(backend.name);
+      const host = onStaging ? (await exec("hostname").catch(() => null))?.stdout.trim() : undefined;
+      const listed = onStaging ? await meshList().catch((e) => String((e as Error)?.message ?? e).slice(0, 200)) : "read on staging only";
+      meshDaemon = host && typeof listed !== "string" ? meshDaemonOf(listed, host) : null;
+      if (!meshDaemon) J.skip("asleep in the machine list", typeof listed === "string" ? listed : "the machine's daemon is not in the hub's list");
       await J.step("pause", async () => {
         await api.op("cloud.machine.pause", { machine: created.id }, `${tag}-pause`);
         const m = await waitMachine(api, created.id, (x) => x.status === "paused", 180_000);
         return { value: m, detail: `status ${m.status}` };
       });
+      if (meshDaemon) await J.step("asleep in the machine list", async () => {
+        const w = await waitMeshPlace(meshList, meshDaemon!, "asleep", 90_000, { never: "gone" });
+        return { value: null, detail: `asleep ${Math.round(w.ms / 1000)} s after the pause, never missing (${w.reads} reads)` };
+      }).catch(() => undefined);
       await J.step("resume", async () => {
         await api.op("cloud.machine.start", { machine: created.id }, `${tag}-start`);
         const m = await waitMachine(api, created.id, (x) => x.status === "running", 180_000);
@@ -10394,6 +10477,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const m = await waitMachine(api, created.id, (x) => x.status === "deleted" || x.status === "deleting", 120_000, true).catch(() => null);
         return { value: null, detail: `${created.id} ${m?.status ?? "gone"}` };
       });
+      if (meshDaemon) await J.step("deleted machine leaves the machine list", async () => {
+        const w = await waitMeshPlace(meshList, meshDaemon!, "gone", 90_000);
+        return { value: null, detail: `in neither list ${Math.round(w.ms / 1000)} s after the delete (${w.reads} reads)` };
+      }).catch(() => undefined);
     }
     }
   } catch (error) {

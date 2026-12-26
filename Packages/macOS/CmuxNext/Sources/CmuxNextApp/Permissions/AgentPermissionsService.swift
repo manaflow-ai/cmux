@@ -12,6 +12,8 @@ final class AgentPermissionsService {
     /// The grant reads `permissions.status` answers from.
     let probe: SystemPermissionProbe
     let opener: SystemPermissionOpener
+    /// Settings > Mobile's "Allow Everything Your iPhone Needs" (``PhoneAccessPageRoute``): the phone's Files & Folders grants.
+    let phoneAccess: PermissionChecklist
     private let setup: ComputerUseSetup
     private let presenter: PermissionRequestPresenter
 
@@ -26,6 +28,7 @@ final class AgentPermissionsService {
         let requests = AgentPermissionRequests(probe: probe, opener: opener)
         self.opener = opener
         self.requests = requests
+        phoneAccess = PermissionChecklist(kinds: PermissionKind.phoneAccess, probe: probe) { [weak opener] kind in if let opener { await SystemPermissionAccess().grantFolder(kind, openSettings: opener.openURL) } }
         // The Computer Use window guides cmux Remote's grants, so the card steps aside after Continue.
         presenter = PermissionRequestPresenter(requests: requests, appURL: { [weak setup] kind in
             kind.heldByComputerUseHelper ? setup?.helperAppURL : Bundle.main.bundleURL

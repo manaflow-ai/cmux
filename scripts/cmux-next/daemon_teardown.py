@@ -25,13 +25,99 @@ import sys
 import time
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_read_cmdline(pid: int, proc: str = "/proc") -> list[str]:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return []
+    if not raw:
+        return []
+    return [part.decode("utf-8", "replace") for part in raw.rstrip(b"\x00").split(b"\x00")]
+
+
+def _linux_stat_ppid_state(pid: int, proc: str = "/proc") -> tuple[int, str] | None:
+    try:
+        with open(f"{proc}/{pid}/stat", "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    rp = text.rfind(")")
+    if rp < 0:
+        return None
+    fields = text[rp + 2:].split()
+    if len(fields) < 2:
+        return None
+    try:
+        return int(fields[1]), fields[0]
+    except ValueError:
+        return None
+
+
+def _linux_app_binary_for_tag(tag: str, proc: str = "/proc") -> str | None:
+    needle = f"cmux DEV {tag}.app/Contents/"
+    marker = ".app/"
+    try:
+        with os.scandir(proc) as it:
+            pids = sorted(int(e.name) for e in it if e.name.isdigit())
+    except OSError:
+        return None
+    me = {os.getpid(), os.getppid()}
+    for pid in pids:
+        if pid in me:
+            continue
+        argv = _linux_read_cmdline(pid, proc)
+        if not argv:
+            continue
+        joined = " ".join(argv)
+        if needle in joined:
+            comm = argv[0]
+            if marker in comm:
+                return comm[: comm.index(marker) + 4] + "/Contents/Resources/bin/cmux-tui"
+            return None
+    return None
+
+
+def _linux_terminal_hosts(daemon_pid: int, proc: str = "/proc") -> set[int]:
+    pids: set[int] = set()
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                st = _linux_stat_ppid_state(pid, proc)
+                if st is None or st[0] != daemon_pid:
+                    continue
+                argv = _linux_read_cmdline(pid, proc)
+                if argv and "__terminal-host" in " ".join(argv):
+                    pids.add(pid)
+    except OSError:
+        return set()
+    return pids
+
+
+def _linux_alive(pids: set[int], proc: str = "/proc") -> set[int]:
+    live: set[int] = set()
+    for pid in pids:
+        st = _linux_stat_ppid_state(pid, proc)
+        if st is not None and not st[1].startswith("Z"):
+            live.add(pid)
+    return live
+
+
 def app_binary_for_tag(tag: str) -> str | None:
     """The tagged app's bundled cmux-tui, from a running process of its bundle (any of them: the first `.app/` of its
     path is the bundle, and a bench build's executable is not `cmux DEV`)."""
-    out = subprocess.run(["pgrep", "-f", f"cmux DEV {tag}.app/Contents/"], capture_output=True, text=True).stdout.split()
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_app_binary_for_tag(tag)
+    out = subprocess.run(["pgrep", "-f", f"cmux DEV {tag}.app/Contents/"], capture_output=True, text=True, timeout=10).stdout.split()
     if not out:
         return None
-    comm = subprocess.run(["ps", "-o", "comm=", "-p", out[0]], capture_output=True, text=True).stdout.strip()
+    comm = subprocess.run(["ps", "-o", "comm=", "-p", out[0]], capture_output=True, text=True, timeout=10).stdout.strip()
     marker = ".app/"
     if marker not in comm:
         return None
@@ -70,8 +156,11 @@ def terminal_hosts(daemon_pid: int, tag: str | None = None) -> set[int]:
     daemon restart and the next daemon adopts them without becoming their
     parent. A host's command line names neither the tag nor the bundle
     (cx-0tgl LF), so records, not process patterns, find adopted hosts."""
-    out = subprocess.run(["pgrep", "-P", str(daemon_pid), "-f", "__terminal-host"], capture_output=True, text=True).stdout
-    pids = {int(pid) for pid in out.split()}
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        pids = _linux_terminal_hosts(daemon_pid)
+    else:
+        out = subprocess.run(["pgrep", "-P", str(daemon_pid), "-f", "__terminal-host"], capture_output=True, text=True, timeout=10).stdout
+        pids = {int(pid) for pid in out.split()}
     if tag:
         pids |= recorded_hosts(daemon_env(tag)["CMUX_TUI_STATE_DIR"])
     return pids
@@ -94,7 +183,9 @@ def recorded_hosts(state_dir: str) -> set[int]:
 def alive(pids: set[int]) -> set[int]:
     if not pids:
         return set()
-    out = subprocess.run(["ps", "-o", "pid=,stat=", "-p", ",".join(map(str, pids))], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_alive(pids)
+    out = subprocess.run(["ps", "-o", "pid=,stat=", "-p", ",".join(map(str, pids))], capture_output=True, text=True, timeout=10).stdout
     return {int(line.split()[0]) for line in out.splitlines() if line.split() and not line.split()[1].startswith("Z")}
 
 

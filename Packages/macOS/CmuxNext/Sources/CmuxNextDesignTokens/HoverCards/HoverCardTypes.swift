@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A thing that can have a hover card (a tab, a group chip, a sidebar
 /// workspace row), named by a stable id, never by a view.

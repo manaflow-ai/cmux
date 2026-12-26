@@ -27,11 +27,9 @@ struct BrowserCallerTarget: Sendable, Equatable {
 
     /// A focused mirror refers to its owning tab, while the focus path names its showing pane.
     func isFocused(in topology: ControlTopology) -> Bool {
-        guard topology.focus.tabID == tab.id, let shownIn, topology.focus.paneID == shownIn.id else { return false }
-        return topology.workspaces.contains { workspace in
-            workspace.id == topology.focus.workspaceID && workspace.sessionID == self.workspace.sessionID
-                && workspace.panes.contains { $0.id == shownIn.id }
-        }
+        guard topology.focus.tabID == tab.id, let shownIn, topology.focus.paneID == shownIn.id,
+              let focusedWorkspace = topology.focus.workspaceID else { return false }
+        return topology.workspace(focusedWorkspace, inSession: workspace.sessionID, containsPane: shownIn.id)
     }
 
     /// The browser in `location`'s own workspace, nil when it has none. Page verbs, actions and

@@ -32,7 +32,7 @@ impl AgentTools {
                 {
                     return None;
                 }
-                let (_, description) = crate::agent_guidance::frontmatter(text)?;
+                let (_, description) = crate::agent_guidance::frontmatter(&text.inflate())?;
                 let dir = plugin.join("skills").join(name);
                 dir.join("SKILL.md").is_file().then(|| UserSkill {
                     name: name.to_owned(),

@@ -176,6 +176,23 @@ test("palette sections and search use actual Japanese translations", async () =>
   expect(sections.map((section) => section.title)).toEqual(["ツール", "アプリ", "セッション", "開いているタブ"]);
 });
 
+test("registry palette sections name the highlighted Return action", () => {
+  const sections = paletteSections(
+    () => {},
+    translate,
+    ["tools", "apps", "sessions", "tabs"].map((section) => ({
+      id: section,
+      section: section as "tools" | "apps" | "sessions" | "tabs",
+      name: section,
+      description: section,
+      icon: "terminal",
+      keywords: [],
+      action: { kind: "command" as const, id: section },
+    })),
+  );
+  expect(sections.map((section) => section.verb)).toEqual(["Open", "Run", "Open", "Open"]);
+});
+
 for (const button of [1, 2]) {
   test(`mouse button ${button} cannot open or dispatch the palette`, async () => {
     let picks = 0;
@@ -280,4 +297,119 @@ test("Return looks: keycap and verb by default; the footer look adds the outcome
   await keyDown("ArrowDown");
   expect(container.querySelector(".acpmux-palette-return")?.textContent).toContain("Run");
   expect(container.querySelector(".acpmux-palette-outcome")).toBeNull();
+});
+
+test("typing a search query resets highlight to row 0 so Enter executes the top match", async () => {
+  const picked: string[] = [];
+  await act(async () =>
+    root!.render(
+      <PaletteMenu
+        label="Add"
+        button="+"
+        sections={[
+          {
+            title: "Tools",
+            choices: [
+              { id: "first", name: "First alpha" },
+              { id: "second", name: "Second alpha" },
+              { id: "third", name: "Third alpha" },
+              { id: "fourth", name: "Fourth alpha" },
+            ],
+            onPick: (id) => {
+              picked.push(id);
+            },
+          },
+        ]}
+      />,
+    ),
+  );
+  await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+  const input = container.querySelector<HTMLInputElement>("input[role=combobox]")!;
+  for (let i = 0; i < 3; i += 1) {
+    await act(async () =>
+      input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })),
+    );
+  }
+  expect(container.querySelector(".acpmux-menu-active")?.getAttribute("data-value")).toBe("fourth");
+  const setValue = Object.getOwnPropertyDescriptor(dom!.window.HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => {
+    setValue.call(input, "alpha");
+    input.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  expect(container.querySelector(".acpmux-menu-active")?.getAttribute("data-value")).toBe("first");
+  await act(async () => input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(picked).toEqual(["first"]);
+});
+
+test("Escape honors returnFocus=false and clears query without returning focus to trigger", async () => {
+  const { jest } = await import("bun:test");
+  jest.useFakeTimers();
+  try {
+    await act(async () =>
+      root!.render(
+        <PaletteMenu
+          label="Add"
+          button="+"
+          returnFocus={false}
+          sections={[{ title: "Tools", choices: [{ id: "tool", name: "Tool" }] }]}
+        />,
+      ),
+    );
+    const trigger = container.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => trigger.click());
+    const input = container.querySelector<HTMLInputElement>("input[role=combobox]")!;
+    const setValue = Object.getOwnPropertyDescriptor(dom!.window.HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setValue.call(input, "tool");
+      input.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })),
+    );
+    await act(async () => {
+      jest.runAllTimers();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(dom!.window.document.activeElement).not.toBe(trigger);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("window blur invalidates an in-flight pick and clears query", async () => {
+  let resolvePick!: () => void;
+  await act(async () =>
+    root!.render(
+      <PaletteMenu
+        label="Add"
+        button="+"
+        sections={[
+          {
+            title: "Tools",
+            choices: [{ id: "tool", name: "Tool" }],
+            onPick: () =>
+              new Promise<void>((resolve) => {
+                resolvePick = resolve;
+              }),
+          },
+        ]}
+      />,
+    ),
+  );
+  const trigger = container.querySelector<HTMLButtonElement>("button")!;
+  await act(async () => trigger.click());
+  const input = container.querySelector<HTMLInputElement>("input[role=combobox]")!;
+  await act(async () => input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await act(async () => {
+    dom!.window.dispatchEvent(new dom!.window.Event("blur"));
+  });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  // Reopen before the earlier pick settles: the old pick must not close the freshly opened menu.
+  await act(async () => trigger.click());
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => {
+    resolvePick();
+    await Promise.resolve();
+  });
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
 });

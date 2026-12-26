@@ -5,6 +5,9 @@ use crate::store::SessionMeta;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
+#[path = "native_antigravity.rs"]
+pub mod antigravity;
+
 /// Returns `(label, path)` pairs of native files that belong to the session.
 pub fn locate(meta: &SessionMeta) -> Vec<(String, PathBuf)> {
     match dirs::home_dir() {
@@ -130,13 +133,14 @@ pub const OPENCODE_EXPORT: &str = "opencode-export";
 /// profile such as `codex-acp`, `claude-sr` or `opencode-v2` runs the same agent with the same
 /// store; else its profile. `cmux-harness` keeps its own state (`hub/transfer.rs`).
 fn store_kind(meta: &SessionMeta) -> &str {
-    const KNOWN: [&str; 4] = ["claude", "codex", "pi", "opencode"];
+    const KNOWN: [&str; 5] = ["claude", "codex", "pi", "opencode", "antigravity"];
     if meta.harness == "cmux-harness" {
         return "cmux-harness";
     }
     [meta.family.as_deref(), Some(meta.harness.as_str())]
         .into_iter()
         .flatten()
+        .map(crate::config::canonical_antigravity_agent)
         .find(|k| KNOWN.contains(k))
         .unwrap_or(meta.harness.as_str())
 }
@@ -378,8 +382,8 @@ fn restore_as(bundle: &Path, meta: &SessionMeta, home: &Path, placing: Placing) 
     };
     for label in labels.flatten() {
         let label_name = label.file_name().to_string_lossy().into_owned();
-        if label_name == OPENCODE_EXPORT {
-            // Imported by `import_opencode`, not a file of the home folder.
+        if label_name == OPENCODE_EXPORT || antigravity::is_antigravity_label(&label_name) {
+            // Imported by `import_opencode` or `antigravity::restore`, not a file of the home folder.
             continue;
         }
         for file in walk(&label.path(), 8) {
@@ -431,7 +435,7 @@ pub fn unacked_in(bundle: &Path, meta: &SessionMeta, home: &Path) -> Vec<String>
     let mut out = Vec::new();
     for label in labels.flatten() {
         let label_name = label.file_name().to_string_lossy().into_owned();
-        if label_name == OPENCODE_EXPORT {
+        if label_name == OPENCODE_EXPORT || antigravity::is_antigravity_label(&label_name) {
             continue;
         }
         for file in walk(&label.path(), 8) {
@@ -510,6 +514,12 @@ pub fn guarded_plan(bundle: &Path, meta: &SessionMeta) -> Result<Vec<(PathBuf, P
     let (mut plan, mut total) = (Vec::new(), 0u64);
     for label in labels.flatten() {
         let label_name = label.file_name().to_string_lossy().into_owned();
+        if antigravity::is_antigravity_label(&label_name) {
+            if store_kind(meta) != "antigravity" {
+                return Err(format!("{label_name} is not this chat's agent file"));
+            }
+            continue;
+        }
         if label_name == OPENCODE_EXPORT {
             // Not a home file: `import_opencode` imports it. Only this chat's own export.
             for file in walk(&label.path(), 0) {
@@ -666,12 +676,14 @@ fn opencode_export_name(sid: &str) -> String {
 }
 
 /// An agent session id plain enough to pass to a CLI and to name a file.
+pub(super) fn is_plain_id(s: &str) -> bool {
+    (8..=128).contains(&s.len())
+        && !s.starts_with('-')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 fn plain_sid(meta: &SessionMeta) -> Option<&str> {
-    meta.agent_session_id.as_deref().filter(|s| {
-        (8..=128).contains(&s.len())
-            && !s.starts_with('-')
-            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    })
+    meta.agent_session_id.as_deref().filter(|s| is_plain_id(s))
 }
 
 /// How long an `opencode export` or `import` may take.

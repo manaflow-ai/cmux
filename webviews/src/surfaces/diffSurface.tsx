@@ -53,13 +53,13 @@ export function readEmbeddedConfig(doc: Document = document): DiffViewerConfig |
  * shared page host (no embedded config) the viewer asks `cmux.diff.config` and renders when it
  * answers; the returned promise settles then.
  */
-export function mountDiffSurface(rootElement: HTMLElement): Promise<void> {
+export function mountDiffSurface(rootElement: HTMLElement, onFirstScreen?: () => void): Promise<void> {
   markDiffOpen("boot");
   // The chrome follows the app density (pages/shared/pageDensity.css, diff-viewer/density.ts).
   document.documentElement.dataset.pageDensity = "";
   const embedded = readEmbeddedConfig();
   if (embedded) {
-    return renderDiffSurface(rootElement, embedded, embedded.payload?.languages);
+    return renderDiffSurface(rootElement, embedded, embedded.payload?.languages).finally(() => onFirstScreen?.());
   }
   const page = diffPageClient();
   if (!page) {
@@ -82,11 +82,15 @@ export function mountDiffSurface(rootElement: HTMLElement): Promise<void> {
         applyDiffViewerAppearance(resolveDiffViewerAppearance(config.payload?.appearance)),
       );
       installSolidBackdrop();
-      return empty.pickDiffConfig(rootElement, page, {
+      const picked = empty.pickDiffConfig(rootElement, page, {
         labels: config.payload?.labels,
         lost: empty.parseDiffLost(config),
       });
+      onFirstScreen?.();
+      return picked;
     },
+    undefined,
+    onFirstScreen,
   ).then(() => undefined);
 }
 

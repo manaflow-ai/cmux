@@ -124,11 +124,17 @@ export const suffixWalks = { rows: 0 };
 /// that closed leaves none of its rows here.
 /// (Snapshots are never written after they are made; the lengths are checked all the same.)
 const kept = new WeakMap<readonly unknown[], WeakMap<readonly unknown[], { lengths: number; count: number }>>();
-export function keptPrefix(previous: readonly unknown[], rows: readonly unknown[]): number {
+/// O(1) kept prefix from `noteKeptPrefix` notes alone (direct or chained), or -1 when unnoted.
+/// Never walks elements or increments `prefixWalks`.
+export function notedKeptPrefix(previous: readonly unknown[], rows: readonly unknown[]): number {
   if (previous === rows) return rows.length;
   const said = told.get(rows);
   if (said && serials.get(previous) === said.from) return Math.min(said.count, rows.length, previous.length);
-  const noted = chainedFrom(told, hops, previous, rows);
+  return chainedFrom(told, hops, previous, rows);
+}
+
+export function keptPrefix(previous: readonly unknown[], rows: readonly unknown[]): number {
+  const noted = notedKeptPrefix(previous, rows);
   if (noted >= 0) return noted;
   const lengths = previous.length * 2 ** 26 + rows.length;
   let after = kept.get(rows);

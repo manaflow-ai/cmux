@@ -56,10 +56,26 @@ export class EarlyFrames {
     const id = message?.id;
     if (typeof method !== "string") return false;
     const params = JSON.stringify(message?.params);
+    // When the bundle optimistically guesses `settled: true` before awaiting `initialize` (direct.ts
+    // `GUESSED_SETTLED`) while the boot already saw `initialize` lacked `settled-attach-v1` and sent
+    // the exact non-settled attach, reuse the early attach instead of discarding it and re-sending.
+    let withoutGuessedSettled: string | undefined;
+    if (
+      method === "_acpmux/attach" &&
+      this.wire.settledCapable === false &&
+      message?.params !== null &&
+      typeof message?.params === "object" &&
+      (message.params as { settled?: unknown }).settled === true
+    ) {
+      const { settled: _settled, ...rest } = message.params as Record<string, unknown>;
+      withoutGuessedSettled = JSON.stringify(rest);
+    }
     let claimed = false;
     for (const ask of this.asks) {
       if (ask.state !== "out" || ask.method !== method) continue;
-      if (!claimed && ask.params === params && (typeof id === "number" || typeof id === "string")) {
+      const paramsMatch =
+        ask.params === params || (withoutGuessedSettled !== undefined && ask.params === withoutGuessedSettled);
+      if (!claimed && paramsMatch && (typeof id === "number" || typeof id === "string")) {
         ask.state = "claimed";
         ask.as = id;
         claimed = true;

@@ -187,39 +187,38 @@ const COMMON_DIR: [&str; 3] = ["rev-parse", "--path-format=absolute", "--git-com
 
 fn locked<T>(repository: &Path, f: impl FnOnce() -> T) -> T {
     let lock = repo_lock(repository);
-    // A std mutex, not an actor: the callers are synchronous (blocking threads), and it is held
-    // for one short git run or file removal on one repository.
+    // Sync mutex for blocking threads; held for one short git run or removal per repo.
     let _held = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     f()
 }
 
-/// How often [`git_repo_write`] tries again when another process holds `config.lock`
-/// (about half a second in all).
+/// Retries for [`git_repo_write`] on `config.lock` contention (~0.5 s total).
 const CONFIG_LOCK_RETRIES: usize = 5;
 
-/// One [`git_repo_write`] at a time per repository (its common git folder) in this process.
+/// One [`git_repo_write`] at a time per repository (weak-interned so idle entries are pruned).
 fn repo_lock(repository: &Path) -> Lock {
-    static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Lock>>> =
-        std::sync::OnceLock::new();
+    static LOCKS: LockMap = std::sync::OnceLock::new();
     let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    locks.entry(repository.to_path_buf()).or_default().clone()
+    if let Some(lock) = locks.get(repository).and_then(WeakLock::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, w| w.strong_count() > 0);
+    let lock = Lock::default();
+    locks.insert(repository.to_path_buf(), std::sync::Arc::downgrade(&lock));
+    lock
 }
 
-/// Git that runs nothing from the repository at `dir` ([`hardened`]), ended at `by`.
+/// Git that runs nothing from `dir` ([`hardened`]), ended at `by`.
 pub(crate) fn git_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
     run_by(hardened(dir.into()), args, Some(by))
 }
 
-/// [`git_by`] for a command that changes the repository's worktree list (`worktree add`,
-/// `move`, `remove`, `prune`): under the same per-repository lock as [`git_repo_write`], so a
-/// revive and a model race's adds in this process never run at once (an add reads the other
-/// worktrees' admin folders, and one half made fails it).
+/// [`git_by`] for worktree-mutating commands (`add`/`move`/`remove`/`prune`) under [`repo_lock`].
 pub(crate) fn git_repo_write_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
     with_repo_lock_by(dir, by, || git_by(dir, args, by))
 }
 
-/// `cmd`'s output, `input` on its stdin. With `by`, it runs in a process group of its own,
-/// killed whole at `by` (a filter or helper it started that hangs goes with it).
+/// Runs `cmd` with optional `input` and deadline `by` (killing its process group on timeout).
 fn output_by(
     mut cmd: Command,
     input: Option<Vec<u8>>,
@@ -787,44 +786,8 @@ pub fn make_worktree(folder: Dir<'_>, title: &str) -> Result<Worktree, String> {
     make_worktree_in(folder, title, &home()?, &Names::read())
 }
 
-/// The settings that place and name the worktrees made here, as
-/// `git.worktree.create` reads them (`cmux_config::worktree_names`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Names {
-    /// `worktrees.location`: None for `~/.cmux/worktrees`.
-    pub location: Option<serde_json::Value>,
-    /// `worktrees.branchPrefix`, default `cmux/`.
-    pub branch_prefix: String,
-}
-
-impl Default for Names {
-    fn default() -> Self {
-        Self {
-            location: None,
-            branch_prefix: cmux_config::worktree_names::DEFAULT_BRANCH_PREFIX.to_owned(),
-        }
-    }
-}
-
-impl Names {
-    /// The settings file's values now; the defaults when it is missing or unreadable.
-    pub fn read() -> Self {
-        match crate::user_settings::read() {
-            crate::user_settings::Settings::Parsed(doc) => Self::from_settings(&doc),
-            _ => Self::default(),
-        }
-    }
-
-    /// The values of the settings document `doc`.
-    pub fn from_settings(doc: &serde_json::Value) -> Self {
-        use cmux_config::worktree_names::{BRANCH_PREFIX_KEY, LOCATION_KEY, branch_prefix};
-        let value = |key: &str| crate::user_settings::value(doc, key);
-        Self {
-            location: value(LOCATION_KEY),
-            branch_prefix: branch_prefix(value(BRANCH_PREFIX_KEY).as_ref()),
-        }
-    }
-}
+mod names;
+pub use names::Names;
 
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "no home folder for worktrees".into())
@@ -894,6 +857,12 @@ fn fill(
     // Through the folder made (held), never its path: a link put there writes nothing elsewhere.
     let held = made.root_held.clone();
     let at = Dir::held(&root, held.as_deref());
+    // Automatic cleanup may take only what cmux made; without the record it keeps this one.
+    if let Err(e) = git(at, &["rev-parse", "--absolute-git-dir"])
+        .and_then(|dir| cmux_git::worktree_made::record(Path::new(&dir)).map_err(|e| e.to_string()))
+    {
+        tracing::warn!(root = %root.display(), "not recorded as made by cmux: {e}");
+    }
     let filled = check_out_without_config(&layout.objects, &layout.format, at, commit, None)
         .and_then(|()| git(at, &["read-tree", commit]).map(drop))
         .and_then(|()| {
@@ -1184,13 +1153,8 @@ pub struct Ensured {
     pub reused: Option<&'static str>,
 }
 
-/// The worktree named `name` of `folder`'s repository, made when missing:
-/// `~/.cmux/worktrees/<project>/<slug>` on `cmux/<slug>` as [`make_worktree`]
-/// lays one out, but never a suffixed copy. A worktree already there is
-/// used as it is; a branch already there gets a new worktree; else a new
-/// branch starts at `base` (a ref or commit; default the current branch).
-/// Running it again with the same name gives the same worktree, so a
-/// launcher that runs twice does not make two.
+/// Ensures `~/.cmux/worktrees/<project>/<slug>` on `cmux/<slug>` (reusing an existing worktree
+/// or branch, else starting from `base` / current branch); idempotent across repeated runs.
 pub fn ensure_worktree(folder: &Path, name: &str, base: Option<&str>) -> Result<Ensured, String> {
     ensure_worktree_in(folder, name, base, &home()?, None, &Names::read())
 }
@@ -1209,15 +1173,20 @@ pub fn ensure_worktree_with_branch(
 }
 
 type Lock = std::sync::Arc<std::sync::Mutex<()>>;
+type WeakLock = std::sync::Weak<std::sync::Mutex<()>>;
+type LockMap = std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, WeakLock>>>;
 
-/// One add or ensure at a time per worktree folder in this process: git lists a
-/// `--no-checkout` worktree before its files are written, so a second
-/// launcher of the same name must not find it half filled.
+/// One add/ensure at a time per worktree folder (weak-interned so idle entries are pruned).
 fn name_lock(root: &Path) -> Lock {
-    static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Lock>>> =
-        std::sync::OnceLock::new();
+    static LOCKS: LockMap = std::sync::OnceLock::new();
     let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    locks.entry(root.to_path_buf()).or_default().clone()
+    if let Some(lock) = locks.get(root).and_then(WeakLock::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, w| w.strong_count() > 0);
+    let lock = Lock::default();
+    locks.insert(root.to_path_buf(), std::sync::Arc::downgrade(&lock));
+    lock
 }
 
 #[cfg(test)]

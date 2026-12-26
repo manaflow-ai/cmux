@@ -169,4 +169,18 @@ import UniformTypeIdentifiers
         // A person's text stays as typed.
         #expect(HomeMarkdownPreview("a | b **c**", author: Self.me, in: Self.summary).text == "a | b **c**")
     }
+
+    @Test func previewStringsFollowActiveLocalizationBundle() throws {
+        let dePath = try #require(MessagesLabHomeView.packageStrings.path(forResource: "de", ofType: "lproj"))
+        let deBundle = try #require(Bundle(path: dePath))
+        let table = "| | Before | After |\n|---|---|---|\n| Light | a | b |"
+        #expect(HomeMarkdownPreview("![b](/tmp/b.png)", author: Self.chief, in: Self.summary, strings: deBundle).text == "Bild")
+        #expect(HomeMarkdownPreview(table, author: Self.chief, in: Self.summary, strings: deBundle).text == "Tabelle: Before / After")
+        let previous = MessagesLabLocalization.bundle
+        defer { MessagesLabLocalization.bundle = previous }
+        MessagesLabLocalization.bundle = deBundle
+        #expect(CmuxStrings.previewImage() == "Bild")
+        #expect(CmuxStrings.previewOneRow == "1 Zeile")
+        #expect(CmuxStrings.previewDiagram == "Diagramm")
+    }
 }

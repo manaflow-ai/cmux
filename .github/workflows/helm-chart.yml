@@ -41,16 +41,33 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore helm archive cache
+        id: helm_cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/helm-archive
+          key: helm-${{ env.HELM_VERSION }}-linux-amd64-${{ env.HELM_SHA256 }}
+
       - name: Install helm (pinned, sha256-checked)
         run: |
           set -euo pipefail
+          archive_dir="$RUNNER_TEMP/helm-archive"
+          tgz="$archive_dir/helm.tgz"
           dir="$RUNNER_TEMP/helm"
-          mkdir -p "$dir"
-          tgz="$dir/helm.tgz"
-          curl -fsSL --retry 3 -o "$tgz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          mkdir -p "$archive_dir" "$dir"
+          if ! echo "${HELM_SHA256}  $tgz" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -o "$tgz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          fi
           echo "${HELM_SHA256}  $tgz" | sha256sum -c -
           tar -xzf "$tgz" -C "$dir" linux-amd64/helm
           echo "$dir/linux-amd64" >> "$GITHUB_PATH"
+
+      - name: Save helm archive cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.helm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/helm-archive
+          key: helm-${{ env.HELM_VERSION }}-linux-amd64-${{ env.HELM_SHA256 }}
 
       - name: Install PyYAML if missing
         run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet pyyaml==6.0.2 || python3 -m pip install --user --quiet --break-system-packages pyyaml==6.0.2

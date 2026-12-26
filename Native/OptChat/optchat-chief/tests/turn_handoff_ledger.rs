@@ -1,6 +1,6 @@
 //! A missing receipt is never an invitation to repeat actions on another
 //! model, or on the next start of this Chief.
-mod common;
+use crate::common;
 
 use common::*;
 use optchat_chief::acpmux::{AgentEvent, Family};

@@ -32,6 +32,7 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script_path="$script_dir/$(basename "${BASH_SOURCE[0]}")"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 binary=""
 capabilities="$repo_root/plans/cmux-next/daemon-capabilities.json"
@@ -80,6 +81,32 @@ if [[ "$static_only" = true ]]; then
   python3 -I "$script_dir/daemon_capability_needs.py" manifest "$manifest" "$capabilities"
   echo "check-daemon-capabilities: runtime daemon probe is reserved for integration tests"
   exit 0
+fi
+
+probe_cache="${CMUX_DAEMON_CAPABILITIES_PROBE_CACHE:-}"
+probe_key=""
+if [[ -n "$probe_cache" ]]; then
+  sha256_stdin() {
+    if command -v shasum >/dev/null 2>&1; then
+      shasum -a 256 | awk '{print $1}'
+    else
+      sha256sum | awk '{print $1}'
+    fi
+  }
+  probe_key="$(
+    {
+      printf 'v=1\n'
+      printf 'script=%s\n' "$(sha256_stdin < "$script_path")"
+      printf 'binary_path=%s\n' "$binary"
+      printf 'binary=%s\n' "$(sha256_stdin < "$binary")"
+      printf 'capabilities=%s\n' "$(sha256_stdin < "$capabilities")"
+    } | sha256_stdin
+  )"
+  if [[ -f "$probe_cache" && "$(cat "$probe_cache" 2>/dev/null || true)" == "$probe_key" ]]; then
+    echo "check-daemon-capabilities: cached PASS ($binary unchanged)"
+    exit 0
+  fi
+  rm -f "$probe_cache"
 fi
 
 # A short private root: the daemon's socket path must fit sun_path (104 bytes).
@@ -196,3 +223,9 @@ if not failed:
           f"({len(served)} served)")
 sys.exit(1 if failed else 0)
 PY
+if [[ -n "$probe_cache" && -n "$probe_key" ]]; then
+  mkdir -p "$(dirname "$probe_cache")"
+  tmp_probe="$(mktemp "$(dirname "$probe_cache")/.check-daemon-capabilities.key.XXXXXX")"
+  printf '%s\n' "$probe_key" > "$tmp_probe"
+  mv -f "$tmp_probe" "$probe_cache"
+fi

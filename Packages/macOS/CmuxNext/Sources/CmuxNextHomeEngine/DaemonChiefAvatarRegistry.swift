@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-public import Foundation
+import Foundation
 
 /// ``ChiefAvatarRegistry`` over this Mac's Chief owner: `chief.profile.list`,
 /// `chief.profile.avatar.get` and `chief.profile.avatar.set`, the operations the `profile` and
@@ -35,7 +35,7 @@ public nonisolated struct DaemonChiefAvatarRegistry: ChiefAvatarRegistry {
         return reply["value"] ?? reply
     }
 
-    public func pictureRefs() async throws -> [String: String] {
+    @concurrent public func pictureRefs() async throws -> [String: String] {
         guard case .array(let chiefs)? = try await send("chief.profile.list", [:], mutation: false)["chiefs"] else {
             throw Failure.unexpected
         }
@@ -46,7 +46,7 @@ public nonisolated struct DaemonChiefAvatarRegistry: ChiefAvatarRegistry {
         return refs
     }
 
-    public func picture(of chief: String) async throws -> ChiefAvatarPicture? {
+    @concurrent public func picture(of chief: String) async throws -> ChiefAvatarPicture? {
         let reply = try await send("chief.profile.avatar.get", ["chief": .string(chief)], mutation: false)
         guard let avatar = reply["avatar"], avatar != .null else { return nil }
         guard let type = avatar["media_type"]?.stringValue, let text = avatar["data"]?.stringValue,
@@ -54,12 +54,12 @@ public nonisolated struct DaemonChiefAvatarRegistry: ChiefAvatarRegistry {
         return ChiefAvatarPicture(mediaType: type, data: data)
     }
 
-    public func setPicture(_ picture: ChiefAvatarPicture, of chief: String) async throws {
+    @concurrent public func setPicture(_ picture: ChiefAvatarPicture, of chief: String) async throws {
         _ = try await send("chief.profile.avatar.set", ["chief": .string(chief), "media_type": .string(picture.mediaType),
                                                         "data": .string(picture.data.base64EncodedString())], mutation: true)
     }
 
-    public func clearPicture(of chief: String) async throws {
+    @concurrent public func clearPicture(of chief: String) async throws {
         _ = try await send("chief.profile.avatar.set", ["chief": .string(chief), "clear": .bool(true)], mutation: true)
     }
 }

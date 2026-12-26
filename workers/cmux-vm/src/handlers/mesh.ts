@@ -419,17 +419,20 @@ const reconcile = <C, M>(
           })),
         )
         .pipe(
-          // Unrecorded, a rule could never be deleted by the ACL. A tunnel rule still goes with its tunnel and is
-          // logged for the operator; an address rule names no tunnel, so it is deleted here at once.
+          // Unrecorded, a rule could never be deleted by future ACL updates: discard every rule created in this batch
+          // (both tunnel and address rules) at once, and log any whose discard fails for the operator.
           Effect.tapError(() =>
             Effect.forEach(
               made,
               ({ rule, created }) =>
-                rule.cidr === null
-                  ? logEvent("mesh_rule_record_failed", { meshId: mesh.value, ruleKey: rule.key })
-                  : upstream.discardCreatedRule(created).pipe(
-                      Effect.catchAll(() => logEvent("mesh_address_rule_discard_failed", { meshId: mesh.value, ruleKey: rule.key })),
-                    ),
+                upstream.discardCreatedRule(created).pipe(
+                  Effect.catchAll(() =>
+                    logEvent(rule.cidr === null ? "mesh_rule_discard_failed" : "mesh_address_rule_discard_failed", {
+                      meshId: mesh.value,
+                      ruleKey: rule.key,
+                    }),
+                  ),
+                ),
               { concurrency: 8, discard: true },
             ),
           ),

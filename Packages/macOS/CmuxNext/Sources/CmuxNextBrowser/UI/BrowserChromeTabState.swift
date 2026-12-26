@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextCompat
 import CmuxNextDesign
 
 /// What one browser tab shows in its pane's chrome, kept with the tab while another tab of the pane shows
@@ -10,7 +11,7 @@ import CmuxNextDesign
 /// The host writes a tab's hooks and per-tab presentation here, never on a chrome it does not show: each write
 /// reaches the chrome while it shows this tab (`chrome`), and the chrome takes all of them when it binds the tab.
 @MainActor
-public final class BrowserChromeTabState: Sendable {
+public final class BrowserChromeTabState: BrowserPageCommitObserving, Sendable {
     /// The chrome showing this tab now; nil while the tab does not show (its pane shows another tab, or none).
     public internal(set) weak var chrome: BrowserChromeView?
     /// Design mode and the forced color scheme (the toolbar's buttons read them).
@@ -70,7 +71,7 @@ public final class BrowserChromeTabState: Sendable {
     public var bookmarkStar: BookmarkStarState = .hidden { didSet { chrome?.addressBar.setBookmarkStar(bookmarkStar) } }
     public var onBookmarkStar: ((NSView) -> Void)? { didSet { chrome?.addressBar.onBookmarkStar = onBookmarkStar } }
     public var onPageURLChange: ((URL?) -> Void)? { didSet { chrome?.addressBar.onPageURLChange = onPageURLChange } }
-    public var rowFavicon: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? { didSet { chrome?.addressBar.rowFavicon = rowFavicon } }
+    public var rowFavicon: ((_ url: URL, _ fetching: Bool, _ onUpdate: @escaping @MainActor (NSImage) -> Void) async -> NSImage?)? { didSet { chrome?.addressBar.rowFavicon = rowFavicon } }
 
     // MARK: The toolbar's per-tab parts
 

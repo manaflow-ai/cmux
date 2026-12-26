@@ -1,5 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
-public import AppKit
+import AppKit
 import CmuxNextWakeups
 
 /// `debug.text_weight` (DEBUG; text-weight-e2e.py, cx-8w027.12): the glyph coverage of

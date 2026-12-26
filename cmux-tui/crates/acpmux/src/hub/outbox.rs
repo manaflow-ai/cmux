@@ -297,19 +297,6 @@ impl Delivery {
         !self.projection_only() && now >= self.created_at.saturating_add(RETRY_FOR_MS)
     }
 
-    /// Open on its peer past [`OPEN_ON_PEER_FOR_MS`].
-    pub fn open_lapsed(&self, now: u64) -> bool {
-        self.open_on_peer && now >= self.created_at.saturating_add(OPEN_ON_PEER_FOR_MS)
-    }
-
-    /// Closes an open delivery that cannot be delivered again (it lapsed, or the peer refused it
-    /// for good): failed, with `error`, never a quiet drop.
-    pub fn fail_open(&mut self, error: String) {
-        self.open_on_peer = false;
-        self.state = State::Failed;
-        self.error = Some(error);
-    }
-
     pub fn settled(&self) -> bool {
         // Projection intents stay in a legacy-terminal state on disk. An older
         // daemon ignores them instead of executing a lookup as a prompt.
@@ -567,6 +554,7 @@ impl OutboxState {
         let mut book = self.book();
         book.pending_targets = None;
         book.deliveries.extend(saved.deliveries);
+        book.strip_settled_loaded(crate::store::now_ms());
         // Every delivery read in: the next change sweeps them all.
         (book.sweep_at, book.cap_room) = (0, 0);
         // A file over the bounds is rewritten within them now, not at the first change a day on.
@@ -995,6 +983,7 @@ impl OutboxState {
         {
             let _ = failed.send(d.clone());
         }
+        d.strip_settled_payload(d.updated_at);
         book.dirty.insert(id.to_owned());
         Some((book.changed_one(id), ran))
     }

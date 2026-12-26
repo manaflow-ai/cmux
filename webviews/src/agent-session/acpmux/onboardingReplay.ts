@@ -2,8 +2,10 @@
 // Drives the real Agent Chat transcript via `replaceRows(rows, fields)` with `isWorking: true`
 // while the agent thinks and runs tools so cmux's REAL thinking shimmer, live in-flight tool
 // lines, inline diffs, and streaming Markdown response animate 1:1 with zero fabricated UI.
+import { onboardingPrompt, onboardingPromptText } from "./onboardingPrompt";
 import { MOTION_MS, MOTION_SETTLE } from "../../motion/scale.generated";
 import { SINCE_DIVIDER, type AcpmuxActivity, type AcpmuxRow } from "./model";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { noteUnreadCount, noteUnreadMounted, noteUnreadNews, noteUnreadSide } from "./conversation/unreadState";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 
@@ -291,6 +293,7 @@ export function startOnboardingReplay(
   scenario: OnboardingReplayScenario = "webapp",
   placeTranscript?: (rowId: string | null) => boolean,
 ): { started: true; scenario: OnboardingReplayScenario } {
+  onboardingPrompt.clear();
   installOnboardingInteractionGuard();
   const group = scenario === "api" ? "api" : "webapp";
   activeCancels.get(group)?.();
@@ -410,12 +413,12 @@ export function startOnboardingReplay(
       { sinceKey: apiSinceKey, sinceLands: true },
     );
     let userScrolled = false;
-    let scrollerObserver: ResizeObserver | null = null;
+    let stopScrollerResize: (() => void) | null = null;
     let detachUserListeners: (() => void) | null = null;
 
     const detachScrollLock = () => {
-      scrollerObserver?.disconnect();
-      scrollerObserver = null;
+      stopScrollerResize?.();
+      stopScrollerResize = null;
       detachUserListeners?.();
       detachUserListeners = null;
     };
@@ -449,7 +452,7 @@ export function startOnboardingReplay(
           // Place the "1 new message" divider cleanly near the top of the viewport (with ~28px
           // breathing room so the ribbon and the full finished reply below it stay clearly visible).
           scroller.scrollTop = Math.max(0, scroller.scrollTop + (tRect.top - sRect.top) - 28);
-          if (!scrollerObserver && !userScrolled) {
+          if (!stopScrollerResize && !userScrolled) {
             const onUserInput = () => {
               userScrolled = true;
               detachScrollLock();
@@ -460,12 +463,11 @@ export function startOnboardingReplay(
               scroller.removeEventListener("wheel", onUserInput);
               scroller.removeEventListener("pointerdown", onUserInput);
             };
-            scrollerObserver = new ResizeObserver(() => {
+            stopScrollerResize = observeElementResize(scroller, () => {
               if (!cancelled && !userScrolled) {
                 requestAnimationFrame(() => focusNewMessage(false));
               }
             });
-            scrollerObserver.observe(scroller);
             timers.push(setTimeout(detachScrollLock, 2500));
           }
           return true;
@@ -504,7 +506,7 @@ export function startOnboardingReplay(
     version: 1,
     at,
     kind: "user",
-    text: "Add dark mode support across the dashboard and verify contrast in the live browser.",
+    text: onboardingPromptText,
   };
 
   const thought1: AcpmuxActivity = {
@@ -768,14 +770,14 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 4800,
       kind: "user",
-      text: "Add dark mode tokens to the dashboard and run tests.",
+      text: "Add dark mode to the dashboard.",
     };
     const splashTurn1Reply: AcpmuxRow = {
       id: "onb-splash-reply-1",
       version: 1,
       at: at - 3600,
       kind: "assistant",
-      text: "Updated `theme.css` and `Header.tsx` — **18/18 tests** pass.",
+      text: "Updated `theme.css`. All 18 tests pass.",
       streaming: false,
       textComplete: true,
     };
@@ -784,27 +786,18 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 1200,
       kind: "user",
-      text: "@browser-use verify dark mode on localhost:5173",
+      text: "@browser-use Check the charts.",
     };
     const splashFollowUpReply: AcpmuxRow = {
       id: "onb-splash-cu-summary",
       version: 1,
       at: at - 500,
       kind: "assistant",
-      text: "Verified `localhost:5173` — KPI contrast (**16.4:1 AAA**) and the 24h traffic chart pass.",
+      text: "The chart labels are clear in both themes.",
       streaming: false,
       textComplete: true,
     };
-    const splashFollowUpEnd: AcpmuxRow = {
-      id: "onb-splash-cu-end",
-      version: 1,
-      at: at - 300,
-      kind: "turnSummary",
-      status: "completed",
-      durationMs: 5200,
-      toolCount: 1,
-    } as AcpmuxRow;
-    emit([splashTurn1User, splashTurn1Reply, splashFollowUpUser, splashFollowUpReply, splashFollowUpEnd], false);
+    emit([splashTurn1User, splashTurn1Reply, splashFollowUpUser, splashFollowUpReply], false);
     const scrollToTop = () => {
       if (cancelled) return;
       if (placeTranscript?.("onb-splash-user-1")) return;

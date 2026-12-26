@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// The per-tab agent lease on every `browser.page.*` write verb (#24413).

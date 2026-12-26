@@ -11,6 +11,7 @@ cmux-next-ios/scripts/app-icon/export-app-icon.sh check does the compile-level c
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unittest
@@ -41,6 +42,38 @@ def layer_images(layer: dict) -> list[str]:
 
 
 class AppIconWiringTests(unittest.TestCase):
+    def test_mac_asset_catalog_ships_only_referenced_dock_imagesets(self) -> None:
+        # Every .imageset in Assets.xcassets compiles into Assets.car; keep only the Dock icons
+        # AppearanceModeSetting+App.swift actually loads via NSImage(named:).
+        catalog = ROOT / "Assets.xcassets"
+        shipped = sorted(p.stem for p in catalog.glob("*.imageset"))
+        mac_app = (ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/AppearanceModeSetting+App.swift").read_text()
+        referenced = sorted(set(re.findall(r'"(AppIcon[A-Za-z]+)"', mac_app)))
+        self.assertEqual(shipped, referenced)
+
+    def test_mac_picker_includes_every_iphone_composer_style(self) -> None:
+        source = json.loads((ROOT / "schemas/settings/source/appearance.json").read_text())
+        choices = next(row["choices"] for group in source["lists"] for row in group["rows"]
+                       if row["key"] == "app.appIcon")
+        phone = re.findall(r'^\s+case (\w+) = "(AppIcon[^"]*)"', CHOICE.read_text(), re.M)
+        self.assertEqual([c["value"] for c in choices],
+                         [key for key, _ in phone])
+        unique = set()
+        for key, name in phone[1:]:
+            suffix = name.removeprefix("AppIcon-")
+            asset = "AppIcon" + ("Composer" if key in ("light", "dark") else "") + suffix
+            folder = ROOT / "Assets.xcassets" / f"{asset}.imageset"
+            image, = json.loads((folder / "Contents.json").read_text())["images"]
+            dock = (folder / image["filename"]).read_bytes()
+            self.assertEqual(image["idiom"], "universal")
+            self.assertEqual(int.from_bytes(dock[16:20], "big"), 512, asset)
+            digest = hashlib.sha256(dock).digest()
+            self.assertNotIn(digest, unique, asset)
+            unique.add(digest)
+            slug = re.sub(r"([A-Z])", r"-\1", key).lower()
+            preview = ROOT / "webviews/src/pages/settings/assets" / f"app-icon-{slug}.png"
+            self.assertEqual(int.from_bytes(preview.read_bytes()[16:20], "big"), 128, asset)
+
     def test_icon_layers_exist_and_chevron_is_glass(self) -> None:
         doc = json.loads((ICON / "icon.json").read_text())
         groups = {group["name"]: group for group in doc["groups"]}

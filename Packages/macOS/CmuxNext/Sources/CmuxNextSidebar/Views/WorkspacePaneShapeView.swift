@@ -151,6 +151,11 @@ final class WorkspacePaneShapeView: NSView {
     static let labelMinWidth: CGFloat = 44
     static let labelMinHeight: CGFloat = 20
     static let labelInset: CGFloat = 5
+    private static let truncatingParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
 
     /// A mark only where it fits with room around it, so a sliver of a pane reads as a pane, not a glyph.
     private func drawMark(_ icon: IconName, centeredIn frame: CGRect, tint: CGColor) {
@@ -176,18 +181,16 @@ final class WorkspacePaneShapeView: NSView {
         let line = ceil(font.ascender - font.descender + font.leading)
         let firstY = frame.minY + inset - 1
         drawIcon(label.icon, in: CGRect(x: frame.minX + inset, y: firstY + (line - Self.markSize) / 2, width: Self.markSize, height: Self.markSize), tint: tint)
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
         let textX = frame.minX + inset + Self.markSize + 4
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
         (label.title as NSString).draw(with: CGRect(x: textX, y: firstY, width: max(0, frame.maxX - inset - textX), height: line),
                                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                       attributes: [.font: font, .foregroundColor: Palette.textPrimary, .paragraphStyle: style])
+                                       attributes: [.font: font, .foregroundColor: Palette.textPrimary, .paragraphStyle: Self.truncatingParagraphStyle])
         if let detail = label.detail, frame.height >= inset * 2 + line * 2 {
             (detail as NSString).draw(with: CGRect(x: frame.minX + inset, y: firstY + line, width: max(0, frame.width - inset * 2), height: line),
                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                      attributes: [.font: font, .foregroundColor: Palette.textSecondary, .paragraphStyle: style])
+                                      attributes: [.font: font, .foregroundColor: Palette.textSecondary, .paragraphStyle: Self.truncatingParagraphStyle])
         }
         NSGraphicsContext.restoreGraphicsState()
     }

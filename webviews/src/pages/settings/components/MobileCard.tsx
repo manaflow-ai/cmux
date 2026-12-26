@@ -1,11 +1,12 @@
 // Settings > Mobile: the iPhone host the app runs (Packages/macOS/CmuxNext MobileHostSupervisor).
 // The switch is the schema row mobile.allowIPhoneConnections above this card; the card is the
 // host's live state (`iphone` in the host lists, through cmux.settings.host.changed), every text
-// localized by the host. Room for more mobile parts goes here.
+// localized by the host. Then the macOS grants the iPhone needs (PhoneAccessRows). Room for more mobile parts goes here.
 import { Button } from "../../../ui/Button";
 import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { ActionRow } from "./ActionRow";
 import { EmptyCallout } from "./EmptyCallout";
+import { PhoneAccessRows } from "./PhoneAccessRows";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 
 export function MobileCard() {
@@ -63,6 +64,7 @@ export function MobileCard() {
           </div>
         )}
       </div>
+      <PhoneAccessRows />
       {state.allowed && (state.pending?.length ?? 0) > 0 && (
         <>
           <h3 className="group-title">{state.pending_title}</h3>

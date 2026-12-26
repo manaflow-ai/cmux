@@ -28,6 +28,7 @@
 //
 // The saved report-disclosure look keeps its inline Markdown report. Its row toggles the report;
 // the agent name opens the agent's view (doneReport.experiment.ts).
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, useEffect } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
@@ -499,11 +500,8 @@ function ReportPreview({ report, onOpenView }: { report: WholeReport; onOpenView
     if (!node || open) return;
     const measure = () => setLong(node.scrollHeight - node.clientHeight > 1);
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    // Stops with the effect: the cleanup disconnects it when the text changes, it opens or unmounts.
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    // Stops with the effect: the cleanup unsubscribes when the text changes, it opens or unmounts.
+    return observeElementResize(node, measure);
   }, [text, open]);
   return (
     <div className="cv-subagent-done__report">

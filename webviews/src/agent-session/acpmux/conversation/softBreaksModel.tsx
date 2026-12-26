@@ -2,13 +2,14 @@ import { type ReactNode } from "react";
 
 /// A run with no space at least this long gets break points; shorter ones fit on any line.
 const LONG_TOKEN = 24;
+const HAS_LONG_TOKEN = /\S{24}/;
 /// Where a long token may end a line: after a range's `..`, a path's `/`, or one of `-_.:=&?#@,`.
 const BREAK_AFTER = /\.\.\.?|[/\\\-_.:=&?#@,]/g;
 const SPACE = /(\s+)/;
 
 /// `text` with `<wbr>` after each break point of its long tokens; the same string when it has none.
 export function softBreaks(text: string, key: string): ReactNode[] {
-  if (text.length < LONG_TOKEN) return [text];
+  if (text.length < LONG_TOKEN || !HAS_LONG_TOKEN.test(text)) return [text];
   const out: ReactNode[] = [];
   let plain = "";
   let index = 0;
@@ -77,5 +78,14 @@ export function codeBreaks(text: string, key: string): ReactNode[] {
 
 /// `nodes` with each string's long tokens given break points (softBreaks).
 export function softBreakNodes(nodes: ReactNode[], key: string): ReactNode[] {
+  let needsBreaks = false;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (typeof node === "string" && node.length >= LONG_TOKEN && HAS_LONG_TOKEN.test(node)) {
+      needsBreaks = true;
+      break;
+    }
+  }
+  if (!needsBreaks) return nodes;
   return nodes.flatMap((node, index) => (typeof node === "string" ? softBreaks(node, `${key}-${index}`) : [node]));
 }

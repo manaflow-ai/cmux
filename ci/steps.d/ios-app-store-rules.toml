@@ -1,0 +1,25 @@
+# iOS App Store review rule source scanner and gate unit tests (ios-review-gate.yml).
+# Runs directly in the step-table linux job (<2s) on PRs touching iOS sources or the App Store rule scanner.
+[step.ios-app-store-rules]
+job = "linux"
+# reads_diff = false: pure-tree App Store review rule scanner and unit tests; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 180
+title = "iOS App Store review rule scan and gate unit tests"
+about = "tests/test_ios_app_review_gate.py and scripts/cmux-next/check-app-store-rules.py --source . (ios-review-gate.yml)"
+inputs = [
+  "ci/steps.d/ios-app-store-rules.toml",
+  "cmux-next-ios/**",
+  "scripts/cmux-next/check-app-store-rules.py",
+  "tests/test_ios_app_review_gate.py",
+  ".github/workflows/ios-review-gate.yml",
+]
+ignore = ["**/*.md", "cmux-next-ios/verify/**"]
+run = '''
+set -euo pipefail
+python3 tests/test_ios_app_review_gate.py
+python3 scripts/cmux-next/check-app-store-rules.py --source .
+'''

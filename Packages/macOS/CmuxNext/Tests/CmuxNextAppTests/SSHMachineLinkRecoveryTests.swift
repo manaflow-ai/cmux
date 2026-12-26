@@ -302,3 +302,12 @@ import Testing
         session.close()
     }
 }
+
+extension SSHConnectionMachine.Status {
+    func sidebarStatus(startupFailed: Bool, daemonConnected: Bool,
+                       compatibility: DaemonCompatibility?, retriesSpent: Bool = false) -> SidebarMachine.Status {
+        SidebarMachine.Status(rawValue: sidebarStatusRawValue(
+            startupFailed: startupFailed, daemonConnected: daemonConnected,
+            compatibilityLevel: compatibility?.level.rawValue, retriesSpent: retriesSpent)) ?? .connecting
+    }
+}

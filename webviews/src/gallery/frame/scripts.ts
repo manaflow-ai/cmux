@@ -4,6 +4,7 @@
 // stays, made from the variant's own snapshot. The beats go through the pane's real `receive`,
 // as the app's transport sends each snapshot, so every row is drawn by the shipped renderers.
 // Timers stop while the page is hidden; no script runs unless the URL names one.
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../../agent-session/acpmux/model";
 
 export type Beat = { ms: number; snapshot: AcpmuxSnapshot };
@@ -180,14 +181,16 @@ export function playScript(
 export function simulateCpuContention(factor: number): () => void {
   if (!(factor > 1)) return () => {};
   const busy = 50 * (1 - 1 / factor);
-  const timer = window.setInterval(() => {
-    if (document.hidden) return;
-    const until = performance.now() + busy;
-    while (performance.now() < until) {
-      // Spin: the contention itself.
-    }
-  }, 50);
-  return () => window.clearInterval(timer);
+  return startVisibleInterval(
+    () => {
+      const until = performance.now() + busy;
+      while (performance.now() < until) {
+        // Spin: the contention itself.
+      }
+    },
+    50,
+    { runOnResume: false },
+  );
 }
 
 type Registry = { register(kind: string, renderer: (props: { row: AcpmuxRow }) => unknown): void };

@@ -2,6 +2,12 @@
 // CmuxNextApps/Store). It fills an app screen or a narrow tab: the grid adapts its columns, the
 // detail keeps a readable width, split stacks below 640 px. State lives in `AppsStore`.
 import {
+  createSharedResizeBatchObserver,
+  hasResizeObserver,
+  observeElementResize,
+  type SharedResizeObserverHandle,
+} from "../../ui/sharedResizeObserver";
+import {
   memo,
   useCallback,
   useEffect,
@@ -403,10 +409,8 @@ function CatalogList({
   useLayoutEffect(placeLayout, [placeLayout, apps.length === 0, layout, card]);
   useEffect(() => {
     const listing = space.current?.closest(".apps-discover-list");
-    if (!listing || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => place(true));
-    observer.observe(listing);
-    return () => observer.disconnect();
+    if (!listing) return;
+    return observeElementResize(listing, () => place(true));
   }, [place]);
   const columns = grid ? gridColumns(box.width) : 1;
   const previous = useRef<CatalogRows | undefined>(undefined);
@@ -447,14 +451,14 @@ function CatalogList({
   // one observer of the mounted cards sizes each one's row (found by its listing). Cards laid out at
   // a width the rows were not built for (the columns changed, and the rows are not yet built again)
   // are not read: they sit in other rows for that moment.
-  const cards = useRef<{ observer?: ResizeObserver; observed: Set<HTMLElement> }>({ observed: new Set() });
+  const cards = useRef<{ observer?: SharedResizeObserverHandle; observed: Set<HTMLElement> }>({ observed: new Set() });
   // Checked once per virtualizer (the hook keeps one for the page's life).
   const notifies = useMemo(() => notifiesPrivately(virtualizer), [virtualizer]);
   const current = useRef({ columns, rowOf, kind, virtualizer, notifies });
   const observeCard = useCallback((node: HTMLElement | null) => {
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node || !hasResizeObserver(node)) return;
     const own = cards.current;
-    own.observer ??= new ResizeObserver((entries) => {
+    own.observer ??= createSharedResizeBatchObserver((entries) => {
       const { columns, rowOf, kind, virtualizer, notifies } = current.current;
       const element = space.current;
       if (!element || gridColumns(element.offsetWidth) !== columns) return;

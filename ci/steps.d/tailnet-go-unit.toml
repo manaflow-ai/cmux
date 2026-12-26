@@ -1,0 +1,27 @@
+# cmux-next-tooling-tests-batch.yml (tooling-tests) tailnet Go provisioning helper unit suite:
+# runs tests/test_tailnet_go.py directly in the step-table linux job and land gates.
+[step.tailnet-go-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite over scripts/ci/tailnet-go.sh with stubbed tools; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 120
+title = "Tailnet Go provisioning helper unit tests"
+about = "run tests/test_tailnet_go.py from cmux-next-tooling-tests-batch.yml"
+needs = []
+inputs = [
+  "ci/steps.d/tailnet-go-unit.toml",
+  "scripts/ci/tailnet-go.sh",
+  "cmux-tui/crates/cmux-tailnet/go-version",
+  "tests/test_tailnet_go.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_tailnet_go.py
+'''

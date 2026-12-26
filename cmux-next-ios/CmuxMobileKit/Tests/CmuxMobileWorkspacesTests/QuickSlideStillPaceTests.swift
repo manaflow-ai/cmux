@@ -28,8 +28,13 @@ import UIKit
     private static let layout = QuickSlidePreviewStore.Layout(page: CGSize(width: 200, height: 300), card: CGSize(width: 100, height: 150),
                                                               scale: 1, dark: true, typeSize: .large)
 
+    /// How long a wait of the main run may take before it counts as a hang: not a time the drawing is expected
+    /// to take. In the whole kit's main pass the other tab's still came later than 10 s (pr pipeline / ios,
+    /// 2026-12-16, jobs 153731607738 and 153550348853), and the left tab's drawing later than 3.5 s (153721774605).
+    private static let hangGuard: Double = 120
+
     private func until(_ seconds: Double, _ done: () -> Bool) async throws {
-        let end = ContinuousClock.now + .seconds(seconds)
+        let end = ContinuousClock.now + .seconds(seconds) // test: the caller's bound: a hang guard in the main run, a measured time alone
         while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
     }
 
@@ -112,7 +117,7 @@ import UIKit
             tab.id == "streaming" ? AnyView(Card(counter: counter)) : AnyView(Card(counter: Counter()))
         }
         store.sync([tab, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
-        try await until(10) { store.stills[other.id] != nil }
+        try await until(Self.hangGuard) { store.stills[other.id] != nil }
         try #require(store.stills[other.id] != nil, "the other tab's still is drawn when it joins the pane")
         // Not the tab on screen, not even its first still: drawn as the chat opened, it stalled the open.
         #expect(store.stills[tab.id] == nil)
@@ -155,7 +160,7 @@ import UIKit
         // The person moves to the other tab: the one left is built again, with what it shows now.
         store.sync([tab, other], active: other.id, layout: Self.layout, capturable: { _ in true }, make: make)
         store.refresh(tab.id)
-        try await until(QuickSlidePreviewStore.afterCapture + 2) { store.renders > first }
+        try await until(Self.hangGuard) { store.renders > first }
         #expect(store.renders > first, "a tab that is left is drawn again")
     }
 

@@ -8,19 +8,21 @@ import CmuxNextIcons
 /// thread.
 @MainActor
 final class ExtensionIconCache {
-    private var images: [String: NSImage] = [:]
+    private static let maxImages = 128
+    private let images = NSCache<NSString, NSImage>()
     private let side: CGFloat
     /// Files read (a test seam: a second open reads none).
     private(set) var loads = 0
 
     init(side: CGFloat = ExtensionsMenuStyle.standard.extensionIcon) {
         self.side = side
+        images.countLimit = Self.maxImages
     }
 
     /// The bundled icon of `info` (its largest up to 128 pixels), else the toolbar icon `png`,
     /// else Chrome's puzzle piece named for VoiceOver.
     func image(for info: BrowserExtensionInfo, png: Data?) -> NSImage {
-        if let path = info.iconPath, let cached = images[path] { return cached }
+        if let path = info.iconPath, let cached = images.object(forKey: path as NSString) { return cached }
         let decoded: NSImage? = {
             if let path = info.iconPath {
                 loads += 1
@@ -29,7 +31,9 @@ final class ExtensionIconCache {
             return png.flatMap(NSImage.init(data:))
         }()
         let image = decoded.map(downsampled) ?? fallback(name: info.name)
-        if let path = info.iconPath, decoded != nil { images[path] = image }
+        if let path = info.iconPath, decoded != nil {
+            images.setObject(image, forKey: path as NSString)
+        }
         return image
     }
 

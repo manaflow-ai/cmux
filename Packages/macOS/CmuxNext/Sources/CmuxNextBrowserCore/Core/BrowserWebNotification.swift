@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A web notification a page showed (`BrowserTabIntent.webNotification`).
 public struct BrowserWebNotification {

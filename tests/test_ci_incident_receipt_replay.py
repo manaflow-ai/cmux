@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Incident receipt replay: negative controls for missing and misleading evidence."""
+from __future__ import annotations
+
 import copy
+import functools
 import importlib.util
 import json
+import multiprocessing
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,8 +23,96 @@ replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class ReceiptReplayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is ReceiptReplayTests:
+            _run_cases_in_fork_pool(cls)
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.receipt = json.loads(RECEIPT.read_text())
         self.detector = self.receipt["detector"]
         self.path = self.detector["path"]
@@ -34,6 +128,7 @@ class ReceiptReplayTests(unittest.TestCase):
             "url": "https://github.com/manaflow-ai/cmux/actions/runs/1/job/2",
         }
 
+    @_fork_case
     def test_pinned_receipt_is_valid(self):
         replay.validate(self.receipt)
         invalid = copy.deepcopy(self.receipt)
@@ -42,6 +137,7 @@ class ReceiptReplayTests(unittest.TestCase):
             replay.validate(invalid)
 
 
+    @_fork_case
     def test_web_receipts_are_pinned_and_reproduce_named_tests(self):
         cases = (
             "composer-clear-compiled",
@@ -63,6 +159,7 @@ class ReceiptReplayTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     replay.validate(invalid)
 
+    @_fork_case
     def test_web_route_requires_tracked_file_and_actual_web_unit(self):
         receipt = json.loads((RECEIPT.parent / "composer-clear-compiled.json").read_text())
         detector = receipt["detector"]
@@ -100,6 +197,7 @@ class ReceiptReplayTests(unittest.TestCase):
         planner.files = []
         self.assertEqual(status({"web": {"*"}}), "unregistered")
 
+    @_fork_case
     def test_web_control_checks_exact_blobs_without_claiming_execution(self):
         receipt = json.loads((RECEIPT.parent / "composer-clear-compiled.json").read_text())
         history, detector, control = receipt["history"], receipt["detector"], receipt["negative_control"]
@@ -141,18 +239,21 @@ class ReceiptReplayTests(unittest.TestCase):
             self.assertEqual(replay.web_control_evidence(root, receipt)["status"], "oracle_mismatch")
 
 
+    @_fork_case
     def test_removed_detector_cannot_be_rescued_by_broad_plan(self):
         self.plan["all"] = True
         self.selection["python"] = {"*"}
         self.assertEqual(replay.route_status(self.detector, False, self.lanes, self.plan, self.selection),
                          "missing_detector")
 
+    @_fork_case
     def test_missing_or_wrong_registry_lane_cannot_be_rescued_by_wildcard(self):
         self.selection["python"] = {"*"}
         self.assertEqual(replay.route_status(self.detector, True, {}, self.plan, self.selection), "unregistered")
         self.assertEqual(replay.route_status(self.detector, True, {self.path: "manual"}, self.plan, self.selection),
                          "wrong_lane")
 
+    @_fork_case
     def test_plan_must_select_detector_and_not_exclude_it(self):
         self.assertEqual(replay.route_status(self.detector, True, self.lanes, self.plan, self.selection), "selected")
         self.plan["not_run"] = [{"what": self.path, "why": "excluded"}]
@@ -165,6 +266,7 @@ class ReceiptReplayTests(unittest.TestCase):
                          "not_selected")
         self.assertEqual(replay.route_status(self.detector, True, self.lanes, None, None), "unknown")
 
+    @_fork_case
     def test_ci_execution_is_separate_from_selection(self):
         self.assertEqual(replay.execution_status(self.detector, self.head, self.blob, None), "unobserved")
         self.assertEqual(replay.execution_status(self.detector, self.head, self.blob, self.observation), "reported_pass")
@@ -183,6 +285,7 @@ class ReceiptReplayTests(unittest.TestCase):
                 self.assertEqual(replay.execution_status(
                     self.detector, self.head, self.blob, {**self.observation, field: value}), expected)
 
+    @_fork_case
     def test_only_complete_receipt_is_complete(self):
         complete = ("selected", "confirmed", "verified", "reported_pass")
         self.assertEqual(replay.overall(*complete), "receipt_complete")
@@ -196,6 +299,7 @@ class ReceiptReplayTests(unittest.TestCase):
         ):
             self.assertEqual(replay.overall(*fields), expected)
 
+    @_fork_case
     def test_red_oracle_rejects_wrong_failure_and_empty_test_run(self):
         name = self.detector["red_test"]
         red = f"FAIL: {name} (__main__.Detector)\nRan 3 tests in 0.01s\nFAILED (failures=1)\n"
@@ -208,6 +312,7 @@ class ReceiptReplayTests(unittest.TestCase):
         self.assertFalse(replay.judge_run(0, green + "skipped\n", self.detector, False))
         self.assertFalse(replay.judge_run(0, green, self.detector, True))
 
+    @_fork_case
     def test_historical_adapter_runs_same_detector_on_two_pinned_blobs(self):
         # The fixture is a local Git repository; the broken "shell script" is
         # read by the test, never executed. No network or native build needed.

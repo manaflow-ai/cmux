@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 900,
+  "count": 903,
   "sections": [
     {
       "id": "general",
@@ -3292,6 +3292,24 @@
           "kind": "choice_or_number",
           "default": 800,
           "group": "Agent Chat"
+        },
+        {
+          "key": "app.appIcon",
+          "title": "App icon",
+          "help": "Follow macOS or choose a fixed Dock icon.",
+          "kind": "choice",
+          "default": "automatic",
+          "group": "App Theme",
+          "values": [
+            "automatic",
+            "light",
+            "dark",
+            "mono",
+            "tinted",
+            "tintedDark",
+            "clear",
+            "clearDark"
+          ]
         },
         {
           "key": "app.uiScale",
@@ -9173,6 +9191,14 @@
           "group": "Experiments"
         },
         {
+          "key": "experiments.keepRunningCount",
+          "title": "Keep Running Count",
+          "help": "The Keep Running switch shows how many chats your plan keeps running, the hours used, and what turning it on will do.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Experiments"
+        },
+        {
           "key": "experiments.lookDescriptions",
           "title": "Look Descriptions",
           "help": "How each look in the Looks gallery is described.",
@@ -9334,6 +9360,18 @@
           "kind": "toggle",
           "default": false,
           "group": "Experiments"
+        },
+        {
+          "key": "helpers.allowedSources",
+          "title": "Helpers: Allowed Sources",
+          "help": "Choose which signed helpers may start in cmux panes.",
+          "kind": "choice",
+          "default": "any",
+          "group": "Helpers",
+          "values": [
+            "any",
+            "developerID"
+          ]
         },
         {
           "key": "labs.agentCustomization",

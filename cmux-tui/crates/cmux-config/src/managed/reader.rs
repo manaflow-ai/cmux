@@ -126,6 +126,7 @@ pub fn json_from_plist(value: &plist::Value) -> Option<Value> {
 /// The platform reader. Debug builds honor `CMUX_NEXT_MANAGED_PREFS_FILE`
 /// (a plist on macOS, a JSON file elsewhere); release builds never do, so an
 /// environment variable cannot override an administrator's profile.
+#[cfg(feature = "full")]
 pub fn default_reader(env: impl Fn(&str) -> Option<String>) -> Box<dyn ManagedReader> {
     if cfg!(debug_assertions)
         && let Some(path) = env(FILE_OVERRIDE_KEY).filter(|path| !path.is_empty())
@@ -137,7 +138,7 @@ pub fn default_reader(env: impl Fn(&str) -> Option<String>) -> Box<dyn ManagedRe
 }
 
 /// The administrator's values for `keys` only, from the same sources as
-/// [`default_reader`]: for a launch path that reads one or two settings and
+/// `default_reader`: for a launch path that reads one or two settings and
 /// must not load the embedded schema to list every published key.
 pub fn read_keys(keys: &[&str], env: impl Fn(&str) -> Option<String>) -> ManagedPreferences {
     let reader = if cfg!(debug_assertions)
@@ -184,7 +185,7 @@ fn override_reader(path: PathBuf) -> Box<dyn ManagedReader> {
     Box::new(JsonFileManagedReader { path })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "full"))]
 fn platform_reader() -> Box<dyn ManagedReader> {
     Box::new(super::CfManagedReader::new(crate::schema::Schema::embedded()))
 }

@@ -5,7 +5,7 @@ use super::*;
 use std::time::Duration;
 
 fn exited() -> Inbound {
-    Inbound::Exited { pid: Some(7), code: None, host_seq: None }
+    Inbound::Exited { agent: 1, pid: Some(7), code: None, host_seq: None }
 }
 
 /// The chat's own sender, its receiver, and a closed flag already set.

@@ -34,10 +34,10 @@ use cmux_terminal_client::{
     cmux_terminal_client_set_output_callback, cmux_terminal_client_set_viewer_size_priority,
     cmux_terminal_client_string_free, cmux_wireguard_net_free, cmux_wireguard_net_start,
 };
-use cmux_tui_core::terminal_host_protocol::{
+use cmux_terminal_host_protocol::snapshot_wire::{BaseHostSnapshot, encode_base_snapshot_payload};
+use cmux_terminal_host_protocol::terminal_host_protocol::{
     Frame, FrameDecoder, MAX_FRAME_PAYLOAD, MessageKind, encode_frame,
 };
-use cmux_tui_core::terminal_host_runtime::{HostSnapshot, encode_host_snapshot_payload};
 use cmux_wg::testing::{LoopbackPair, loopback_pair};
 use cmux_wg::{WgConfig, WgNet};
 use tempfile::tempdir;
@@ -81,21 +81,16 @@ async fn bridge_to_daemon(net: &WgNet, port: u16, daemon: SocketAddr) {
 }
 
 fn snapshot_payload(replay: &[u8]) -> Vec<u8> {
-    encode_host_snapshot_payload(&HostSnapshot {
+    encode_base_snapshot_payload(&BaseHostSnapshot {
         cols: 80,
         rows: 24,
         cell_pixels: (8, 16),
         replay: replay.to_vec(),
         kitty_image_aliases: Vec::new(),
         kitty_state: ghostty_vt::KittyReplayState::disabled(),
-        sequence_boundary: 0,
-        colors: ghostty_vt::TerminalColorOverrides::default(),
         pid: None,
         command: Vec::new(),
         cwd: None,
-        osc_progress: String::new(),
-        program_status: None,
-        shell_activity: None,
     })
     .unwrap()
 }

@@ -232,7 +232,10 @@ impl Hub {
     /// The idle period of `session` under the daemon's policy: a moving host's stays
     /// `host_level.rs`'s, `static` is `idle` for every chat.
     pub(super) fn idle_period_for(&self, session: &Session, idle: Duration) -> Duration {
-        if self.idle_policy() == IdlePolicyKind::Static || self.host_moves(session) {
+        if self.idle_policy() == IdlePolicyKind::Static
+            || self.host_moves(session)
+            || self.rss_recycle_armed(session)
+        {
             return self.idle_period(session, idle);
         }
         let median = session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).median();

@@ -17,18 +17,26 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import atexit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import difflib
+import hashlib
+import http.client
+import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -88,6 +96,8 @@ def _run(
             input=stdin_text,
             capture_output=True,
             text=True,
+            # A test fixture in another encoding (a Latin-1 page) is not a crash.
+            errors="replace",
             timeout=timeout,
             env=merged_env,
             check=False,
@@ -387,7 +397,7 @@ def _check_yaml_duplicate_keys(text: str) -> list[tuple[int, str]]:
 
     duplicates: list[tuple[int, str]] = []
 
-    class UniqueKeyLoader(yaml.SafeLoader):
+    class UniqueKeyLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
         pass
 
     def construct_mapping(loader: yaml.SafeLoader, node: Any, deep: bool = False) -> dict[Any, Any]:
@@ -456,6 +466,41 @@ def check_workflow_yaml(repo: Path, changed: list[str]) -> dict[str, Any]:
     return {
         "name": "workflow-yaml",
         "status": "fail" if diagnostics else "pass",
+        "duration_ms": _now_ms() - start,
+        "diagnostics": diagnostics,
+    }
+
+
+# The rule of tests/test_ci_workflow_file_size.py, which only a landing head runs: a workflow file stays under the budget,
+# and one past nine tenths of it may only shrink.
+WORKFLOW_SIZE_BUDGET = 480_000
+
+
+def check_workflow_size(repo: Path, base: str, changed: list[str]) -> dict[str, Any]:
+    start = _now_ms()
+    files = [p for p in changed if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", p) and (repo / p).is_file()]
+    diagnostics: list[dict[str, Any]] = []
+    for rel in files:
+        size = (repo / rel).stat().st_size
+        if size <= WORKFLOW_SIZE_BUDGET * 9 // 10:
+            continue
+        before = git_blob_text(repo, base, rel)
+        was = len(before.encode("utf-8")) if before is not None else 0
+        if size <= was:
+            continue
+        diagnostics.append({
+            "check": "workflow-size",
+            "severity": "error",
+            "file": rel,
+            "line": 1,
+            "message": f"grew from {was:,} to {size:,} bytes, past nine tenths of its {WORKFLOW_SIZE_BUDGET:,} byte budget; "
+                       f"such a file may only shrink, and the landing checks refuse it",
+            "fix_hint": "Move a long run: block into a script or a job into its own workflow, or shorten the file elsewhere.",
+            "autofixable": False,
+        })
+    return {
+        "name": "workflow-size",
+        "status": "fail" if diagnostics else "pass" if files else "skip",
         "duration_ms": _now_ms() - start,
         "diagnostics": diagnostics,
     }
@@ -905,6 +950,72 @@ def check_acpmux_protocol(repo: Path, scripts_root: Path, changed: list[str]) ->
     }
 
 
+SANDBOX_PROFILE = "cmux-tui/crates/acpmux/sandbox/remote-chain.sb"
+SANDBOX_PROFILE_ID = "cmux-tui/crates/acpmux/src/hub/remote_sandbox.rs"
+SANDBOX_PROFILE_PIN = "cmux-tui/crates/acpmux/src/hub/remote_sandbox_endpoint_tests.rs"
+SANDBOX_PIN_RE = re.compile(r'fn macos_profile_identity_stays_at_base\(\)[^}]*?"([0-9a-f]{64})"', re.S)
+
+
+def _rust_str(source: str, name: str) -> str:
+    """The text of `const NAME: &str = "...";` with its escapes and line continuations resolved."""
+    m = re.search(rf'const {name}: &str\s*=\s*"((?:[^"\\]|\\.)*)";', source, re.S)
+    if m is None:
+        raise ValueError(f"no string constant {name}")
+    named = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+
+    def unescape(e: re.Match[str]) -> str:
+        if e.group(1).startswith("\n"):
+            return ""
+        if e.group(1) not in named:
+            raise ValueError(f"{name} has an escape this check does not read: {e.group(0)}")
+        return named[e.group(1)]
+
+    return re.sub(r"\\(\n\s*|.)", unescape, m.group(1), flags=re.S)
+
+
+def check_sandbox_profile_id(repo: Path, changed: list[str]) -> dict[str, Any]:
+    """The macOS value of remote_sandbox.rs `platform_profile_id`, computed from the text.
+
+    The Rust test macos_profile_identity_stays_at_base compares the same value, but its crate
+    compiles for minutes and runs after the merge.
+    """
+    start = _now_ms()
+    name = "sandbox-profile-id"
+    inputs = (SANDBOX_PROFILE, SANDBOX_PROFILE_ID, SANDBOX_PROFILE_PIN)
+    relevant = [p for p in changed if p in inputs]
+    if not relevant:
+        return {"name": name, "status": "skip", "duration_ms": _now_ms() - start, "diagnostics": []}
+    line, hint = 1, "Keep this check in step with platform_profile_id and its test."
+    path = relevant[0]
+    try:
+        profile, source, tests = ((repo / p).read_text(encoding="utf-8") for p in inputs)
+        text = profile.replace(_rust_str(source, "LINUX_PROFILE_NOTE"), "")
+        value = hashlib.sha256(f"{text}\n{_rust_str(source, 'ENV_POLICY')}".encode()).hexdigest()
+        pin = SANDBOX_PIN_RE.search(tests)
+        if pin is None:
+            raise ValueError("no value in macos_profile_identity_stays_at_base")
+    except (OSError, ValueError) as exc:
+        message = f"the sandbox profile's value cannot be read: {exc}"
+    else:
+        if pin.group(1) == value:
+            return {"name": name, "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
+        path, line = SANDBOX_PROFILE_PIN, tests.count("\n", 0, pin.start(1)) + 1
+        message = (
+            "the sandbox profile changed: if that's intended, set this value and give the reason "
+            f"in the PR: {value}"
+        )
+        hint = f"In macos_profile_identity_stays_at_base, {pin.group(1)} becomes {value}."
+    return {
+        "name": name,
+        "status": "fail",
+        "duration_ms": _now_ms() - start,
+        "diagnostics": [{
+            "check": name, "severity": "error", "file": path, "line": line,
+            "message": message, "fix_hint": hint, "autofixable": False,
+        }],
+    }
+
+
 def check_xcstrings(repo: Path, scripts_root: Path, changed: list[str]) -> dict[str, Any]:
     start = _now_ms()
     files = [p for p in changed if p.endswith(".xcstrings") and (repo / p).is_file()]
@@ -1315,11 +1426,13 @@ def run_preflight(
         ("profanity", lambda: check_profanity(repo, trusted, base, head, changed, pr_title, pr_body)),
         ("pr-metadata", lambda: check_pr_metadata_and_hygiene(repo, base, head, changed, pr_title, pr_body, is_draft)),
         ("workflow-yaml", lambda: check_workflow_yaml(repo, changed)),
+        ("workflow-size", lambda: check_workflow_size(repo, base, changed)),
         ("cargo-toml", lambda: check_cargo_toml(repo, changed)),
         ("no-godfiles", lambda: check_no_godfiles(repo, trusted, base, changed)),
         ("arch-ratchet", lambda: check_arch_ratchet(repo, trusted, base, head, changed)),
         ("dev-nightly-sites", lambda: check_dev_nightly_sites(repo, trusted, base, changed)),
         ("acpmux-protocol", lambda: check_acpmux_protocol(repo, trusted, changed)),
+        ("sandbox-profile-id", lambda: check_sandbox_profile_id(repo, changed)),
         ("xcstrings", lambda: check_xcstrings(repo, trusted, changed)),
         ("pbxproj", lambda: check_pbxproj(repo, trusted, changed)),
         ("test-registry", lambda: check_test_registry(repo, trusted, changed, base)),
@@ -1535,25 +1648,127 @@ def render_check_run(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_ORIG_URLOPEN = urllib.request.urlopen
+_GH_CONNS_LOCK = threading.Lock()
+_GH_CONNS: dict[tuple[int, str, str, int], http.client.HTTPConnection] = {}
+_GH_SSL_CTX: ssl.SSLContext | None = None
+
+
+def _urlopen_is_real() -> bool:
+    fn = urllib.request.urlopen
+    return (
+        fn is _ORIG_URLOPEN
+        and getattr(fn, "__module__", None) == "urllib.request"
+        and getattr(fn, "__qualname__", None) == "urlopen"
+    )
+
+
+def _has_proxy_env() -> bool:
+    return any(os.environ.get(k) for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
+
+
+def _tune_tcp_sock(sock: Any) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if hasattr(socket, "TCP_QUICKACK"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
+def _close_gh_conns() -> None:
+    with _GH_CONNS_LOCK:
+        conns = list(_GH_CONNS.values())
+        _GH_CONNS.clear()
+    for conn in conns:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+atexit.register(_close_gh_conns)
+
+
+def _gh_api_keepalive(method: str, url: str, headers: dict[str, str], data: bytes | None, timeout: float) -> Any:
+    global _GH_SSL_CTX
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if scheme == "https" else 80)
+    target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    key = (threading.get_ident(), scheme, host, port)
+    req_headers = dict(headers)
+    req_headers.setdefault("Connection", "keep-alive")
+    for attempt in range(2):
+        with _GH_CONNS_LOCK:
+            conn = _GH_CONNS.get(key)
+        if conn is None:
+            if scheme == "https":
+                if _GH_SSL_CTX is None:
+                    _GH_SSL_CTX = ssl.create_default_context()
+                conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=_GH_SSL_CTX)
+            else:
+                conn = http.client.HTTPConnection(host, port, timeout=timeout)
+            with _GH_CONNS_LOCK:
+                _GH_CONNS[key] = conn
+        else:
+            conn.timeout = timeout
+        try:
+            if conn.sock is None:
+                conn.connect()
+            _tune_tcp_sock(conn.sock)
+            conn.request(method, target, body=data, headers=req_headers)
+            resp = conn.getresponse()
+            _tune_tcp_sock(conn.sock)
+            body = resp.read()
+            if resp.will_close:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                with _GH_CONNS_LOCK:
+                    _GH_CONNS.pop(key, None)
+            if resp.status >= 400:
+                raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, io.BytesIO(body))
+            raw = body.decode("utf-8", "replace")
+            return json.loads(raw) if raw.strip() else {}
+        except (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            with _GH_CONNS_LOCK:
+                _GH_CONNS.pop(key, None)
+            if attempt == 1:
+                raise
+    return {}
+
+
 def _gh_api(method: str, url: str, token: str, payload: dict[str, Any] | None = None, timeout: float = 20.0) -> Any:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(
-        url,
-        data=data,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "cmux-agent-preflight",
-            **({"Content-Type": "application/json"} if data is not None else {}),
-        },
-    )
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "cmux-agent-preflight",
+        **({"Content-Type": "application/json"} if data is not None else {}),
+    }
+    parsed = urllib.parse.urlsplit(url)
+    use_ka = _urlopen_is_real() and parsed.scheme in ("http", "https") and bool(parsed.hostname) and not _has_proxy_env()
+    req = None if use_ka else urllib.request.Request(url, data=data, method=method, headers=headers)
     # The workflow token's hourly budget is shared by every run in the repo, so a 403/429 with 0
     # remaining says nothing about this PR: wait for the reset (bounded) and retry, never give up at once.
     deadline = time.monotonic() + float(os.environ.get("PREFLIGHT_RATE_WAIT_S", "150"))
     while True:
         try:
+            if use_ka:
+                return _gh_api_keepalive(method, url, headers, data, timeout)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8", "replace")
                 return json.loads(raw) if raw.strip() else {}

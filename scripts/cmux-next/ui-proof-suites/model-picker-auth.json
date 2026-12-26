@@ -25,7 +25,16 @@
       "webviews/src/chief-web/machineLogin*",
       "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/**",
       "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPermissions/**",
-      "Packages/Shared/CmuxAuthRuntime/**"
+      "Packages/Shared/CmuxAuthRuntime/**",
+      "webviews/src/agent-session/acpmux/AddAccountDialog*",
+      "webviews/src/agent-session/acpmux/addAccount*",
+      "webviews/src/agent-session/acpmux/localAccountSignIn*",
+      "webviews/src/agent-session/acpmux/pickerModel*",
+      "webviews/src/agent-session/acpmux/EffortPicker*",
+      "webviews/src/agent-session/acpmux/EffortTrack*",
+      "webviews/src/agent-session/acpmux/ClaudeConnectRow*",
+      "webviews/src/agent-session/acpmux/useClaudeConnectFlow*",
+      "webviews/src/agent-session/acpmux/CurrentFamilyMenus*"
     ],
     "symbols": [
       "ComposerPickers",
@@ -44,7 +53,10 @@
       "account switcher",
       "auth health"
     ],
-    "routes": ["agent-chat", "accounts"]
+    "routes": [
+      "agent-chat",
+      "accounts"
+    ]
   },
   "fixture": {
     "id": "model-picker-mixed-auth",
@@ -55,21 +67,118 @@
       "workspaces": 1,
       "sessions": 2,
       "providers": [
-        {"id": "primary", "status": "signed_in", "models": ["opus", "sonnet", "flash"]},
-        {"id": "secondary", "status": "expired", "models": ["codex"]},
-        {"id": "tertiary", "status": "signed_out", "models": []}
+        {
+          "id": "primary",
+          "status": "signed_in",
+          "models": [
+            "opus",
+            "sonnet",
+            "flash"
+          ]
+        },
+        {
+          "id": "secondary",
+          "status": "expired",
+          "models": [
+            "codex"
+          ]
+        },
+        {
+          "id": "tertiary",
+          "status": "signed_out",
+          "models": []
+        }
       ],
       "theme": "dark",
-      "viewport": {"width": 1280, "height": 800}
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
     }
   },
+  "web_shots": [
+    {
+      "name": "auth-health-expired",
+      "label": "Expired provider auth health banner",
+      "gallery": "agent-pane.auth-health/expired",
+      "theme": "dark",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    },
+    {
+      "name": "composer-pickers-closed",
+      "label": "Composer pickers resting state",
+      "gallery": "agent-pane.composer-pickers/closed",
+      "theme": "dark",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    },
+    {
+      "name": "model-picker-reasoning",
+      "label": "Model picker popover with reasoning effort column",
+      "gallery": "agent-pane.model-picker/reasoning-column",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "account-switcher-signed-out",
+      "label": "Signed-out account switcher recovery",
+      "gallery": "settings.account-switcher/signed-out",
+      "theme": "dark",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    }
+  ],
   "steps": [
-    {"name": "Open agent chat with mixed auth fixture", "action": "ui.goto", "args": {"route": "agent-chat"}, "wait_ms": 400},
-    {"name": "Capture auth health bar", "shot": "auth-banner", "keyframe": true},
-    {"name": "Open model picker popover", "action": "composer.openModelPicker", "wait_ms": 350},
-    {"name": "Capture open model picker", "shot": "model-picker-open", "keyframe": true},
-    {"name": "Close model picker popover", "action": "key.escape", "wait_ms": 250},
-    {"name": "Capture closed state", "shot": "model-picker-closed", "keyframe": true}
+    {
+      "name": "Open agent chat with mixed auth fixture",
+      "action": "ui.goto",
+      "args": {
+        "route": "agent-chat"
+      },
+      "wait_ms": 400
+    },
+    {
+      "name": "Capture auth health bar",
+      "shot": "auth-banner",
+      "keyframe": true
+    },
+    {
+      "name": "Open model picker popover",
+      "action": "composer.openModelPicker",
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture open model picker",
+      "shot": "model-picker-open",
+      "keyframe": true
+    },
+    {
+      "name": "Close model picker popover",
+      "action": "key.escape",
+      "wait_ms": 250
+    },
+    {
+      "name": "Capture closed state",
+      "shot": "model-picker-closed",
+      "keyframe": true
+    }
   ],
   "assertions": [
     "zero_hit_test_occlusion",

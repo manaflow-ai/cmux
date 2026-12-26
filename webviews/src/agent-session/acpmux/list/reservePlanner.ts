@@ -106,11 +106,14 @@ export class ReservePlanner {
     return (this.olderState?.room ?? 0) > 0.5 || this.olderState?.reserve?.deferred === true;
   }
 
-  /// Updates active-scroll state; returns `true` only when scrolling settles with a deferred reserve refinement.
+  /// Updates active-scroll state; returns `true` when scrolling settles with a deferred reserve
+  /// refinement or a pending `givesRoom` transition on a short tail.
   setScrolling(scrolling: boolean): boolean {
     if (this.scrolling === scrolling) return false;
     this.scrolling = scrolling;
-    return !scrolling && this.olderState?.reserve?.deferred === true;
+    if (scrolling) return false;
+    if (this.olderState?.reserve?.deferred === true) return true;
+    return this.noteUnder(this.under);
   }
 
   /// Records how far the viewport top lies below the first loaded row; returns `true` only when a

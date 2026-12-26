@@ -5,6 +5,8 @@
 # Routed only by these files, and it asks for no Swift tier: the mac job's Xcode and build cache setup stay off.
 [step.head-compile-verdicts-macos]
 job = "mac"
+# reads_diff = false: pure-tree Python unit tests for head-compile.sh; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "Head compile verdicts on macOS awk and bash"
 about = "python3 tests/test_head_compile.py on a Mac: the awk and bash 3.2 that cmux-tui-artifacts.yml's compile-check-fleet job reads verdicts with"

@@ -1,0 +1,26 @@
+# cloud-ts's own tests (the control plane, the machine agent and the Cloud bridge against each other, on this machine; no
+# account, no secret). They ran in no job. A file gets a process of its own: many set process.env or leave a timer or a
+# machine process behind, and in one process the next file saw it.
+[step.cloud-ts-tests]
+job = "linux"
+# reads_diff = false: the whole suite over the tree; never reads git diff or HEAD^1.
+reads_diff = false
+# No tier: a push-tier step stays out of the landing check (ci_steps.controller_land_gates).
+land_gate = true
+pr_scope = false
+# The suite takes about a minute and a half. When it is red, the base's copy runs too, to tell whose red it is.
+timeout = 480
+title = "cloud-ts tests"
+about = "cloud-ts/scripts/run-tests.sh: every file in its own process; the files of cloud-ts/test/not-required.txt are said, not required"
+inputs = ["ci/steps.d/cloud-ts-tests.toml", "cloud-ts/**", "scripts/ci/ensure-bun.sh", "scripts/ci/new_red_only.sh"]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS/bin"
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+scripts/ci/new_red_only.sh cloud-ts-tests -- cloud-ts/scripts/run-tests.sh
+'''

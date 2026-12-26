@@ -8,24 +8,39 @@ history or LFS 45. A job whose own bound is already at or under 20 min needs non
 
 from __future__ import annotations
 
+import functools
 import unittest
 from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 PLAIN, HEAVY = 20, 45
 
 
-def checkouts():
+@functools.lru_cache(maxsize=1)
+def _cached_checkouts():
+    rows = []
     for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+        doc = _safe_load_yaml(path.read_text()) or {}
         for job_name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
             for step in job.get("steps") or []:
                 if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@"):
-                    yield path.name, job_name, job, step
+                    rows.append((path.name, job_name, job, step))
+    return tuple(rows)
+
+
+def checkouts():
+    return _cached_checkouts()
 
 
 class CheckoutStepsBoundedTest(unittest.TestCase):
@@ -47,7 +62,7 @@ class CheckoutStepsBoundedTest(unittest.TestCase):
                 self.assertLessEqual(bound, 120, f"{wf} {job_name}: a checkout bound past 2 h bounds nothing")
 
 
-class _NoDuplicateKeysLoader(yaml.SafeLoader):
+class _NoDuplicateKeysLoader(_YAML_SAFE_LOADER):
     pass
 
 
@@ -58,7 +73,7 @@ def _mapping_without_duplicates(loader, node, deep=False):
         if key in seen:
             raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", key_node.start_mark)
         seen.add(key)
-    return yaml.SafeLoader.construct_mapping(loader, node, deep)
+    return _YAML_SAFE_LOADER.construct_mapping(loader, node, deep)
 
 
 _NoDuplicateKeysLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping_without_duplicates)

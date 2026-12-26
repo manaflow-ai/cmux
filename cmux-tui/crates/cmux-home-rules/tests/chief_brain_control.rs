@@ -65,6 +65,9 @@ fn the_key_list_is_the_engine_fields() {
             "classifier_harness",
             "classifier_model",
             "classifier_prompt",
+            "compactor_harness",
+            "compactor_model",
+            "compactor_speed",
             "computer",
             "effort",
             "harness",
@@ -150,5 +153,16 @@ fn the_ops_are_listed() {
     let ops: Vec<String> = serde_json::from_value(call("ops.list", &json!({})).unwrap()).unwrap();
     for name in ["control_error", "control_engine_error", "engine_set_params", "engine_set_keys"] {
         assert!(ops.contains(&format!("chief_brain.{name}")), "{name}");
+    }
+}
+
+#[test]
+fn a_named_chief_can_change_just_the_memory_model_and_return_to_automatic() {
+    for (harness, model) in [("pi", "morph-ultra/morph-kimik31"), ("default", "default")] {
+        let fields = json!({"compactor_harness":harness,"compactor_model":model,"compactor_speed":"default"});
+        let r = op("engine_set_params", json!({"fields":fields,"chief":"chief_b"}));
+        let mut expected = fields;
+        expected["chief"] = json!("chief_b");
+        assert_eq!(r["params"], expected);
     }
 }

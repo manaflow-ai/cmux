@@ -1,0 +1,33 @@
+# nightly-sim.yml final DMG staple-mode contract unit suite:
+# runs tests/test_verify_final_dmg_staple_modes.py directly in the step-table linux job.
+[step.verify-final-dmg-staple-modes-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite verifying nightly.yml DMG staple contract with stubbed xcrun/hdiutil/spctl; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "Final DMG staple-mode contract unit tests"
+about = "run tests/test_verify_final_dmg_staple_modes.py from nightly-sim.yml"
+needs = []
+inputs = [
+  "ci/steps.d/verify-final-dmg-staple-modes-unit.toml",
+  ".github/workflows/nightly.yml",
+  "scripts/ci/_vendor/**",
+  "scripts/ci/background_build.py",
+  "scripts/ci/lib/*.sh",
+  "scripts/ci/nightly-steps/final-dmg-mount.sh",
+  "scripts/ci/nightly-steps/one-job.sh",
+  "scripts/ci/nightly-steps/verify-final-dmg.sh",
+  "scripts/ci/verify-dmg-artifact.sh",
+  "tests/test_verify_final_dmg_staple_modes.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_verify_final_dmg_staple_modes.py
+"""

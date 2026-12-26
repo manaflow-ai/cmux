@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextCompat
 
 /// Cloud ops through the Cloud app server (`cmux/cloud`, contract 2.1):
 /// `apps-run` on the local daemon; the server checks the args and origin,
@@ -45,9 +46,7 @@ public nonisolated struct CloudAppOpFailure: LocalizedError, Equatable, Sendable
     /// `apps.unknown` names itself and what the daemon's catalog held (``description`` is the person's text).
     public var logDescription: String {
         var text = code.isEmpty ? message : "\(code): \(message)"
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        if let details, let data = try? encoder.encode(details), let json = String(data: data, encoding: .utf8) {
+        if let details, let data = try? JSONCoders.encodeSortedWithoutEscapingSlashes(details), let json = String(data: data, encoding: .utf8) {
             text += " details=\(json)"
         }
         return text

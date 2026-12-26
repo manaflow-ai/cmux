@@ -1,5 +1,5 @@
 internal import CCmuxAgentPanePolicyFFI
-public import CmuxNextDesign
+import CmuxNextDesign
 import Foundation
 
 /// The page's `<html>` `data-*` attributes, asked of cmux-agent-pane-policy's

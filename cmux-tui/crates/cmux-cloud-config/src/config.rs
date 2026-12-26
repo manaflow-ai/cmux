@@ -15,6 +15,8 @@ use crate::origin;
 pub const NEXT_DEV_BUNDLE_ID: &str = "com.cmuxterm.app.debug.next";
 /// cmux NIGHTLY, whose session a signed NEXT DEV build on the NIGHTLY account adopts.
 pub const NIGHTLY_BUNDLE_ID: &str = "com.cmuxterm.app.nightly";
+/// cmux NEXT Stable, distributed as a separate app from NEXT Nightly.
+pub const NEXT_STABLE_BUNDLE_ID: &str = "com.cmuxterm.app.nightly.cmux-next-stable";
 /// cmux RC.
 pub const RC_BUNDLE_ID: &str = "com.cmuxterm.app.rc";
 /// cmux (the release channel).
@@ -180,8 +182,20 @@ pub fn from_selection(inputs: &Inputs) -> Configuration {
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };
     let bundle_id = inputs.bundle_id.clone().unwrap_or_else(|| selection.bundle_id.clone());
+    // A shipped channel (release, RC, nightly) derives its scheme and ignores every override. A dev
+    // bundle id is never shipped: built in the Release configuration (`reload.sh --release --tag`) it
+    // still registers its own `cmux-dev-<tag>`, so it takes the scheme its bundle names, never one
+    // inherited from the launching process.
+    const CALLBACK_SCHEME: &str = "CMUX_AUTH_CALLBACK_SCHEME";
+    let configured_scheme = if inputs.is_debug_build {
+        value(CALLBACK_SCHEME)
+    } else if is_dev_bundle(&bundle_id) {
+        inputs.bundled.get(CALLBACK_SCHEME).cloned()
+    } else {
+        None
+    };
     let callback_scheme = callback_scheme(
-        value("CMUX_AUTH_CALLBACK_SCHEME").as_deref(),
+        configured_scheme.as_deref(),
         &bundle_id,
         value("CMUX_TAG").as_deref(),
         inputs.is_debug_build,
@@ -379,6 +393,11 @@ fn local_host_port(url: &str) -> Option<String> {
     })
 }
 
+/// Whether `bundle_id` is a dev build's, in any build configuration.
+fn is_dev_bundle(bundle_id: &str) -> bool {
+    bundle_id == "com.cmuxterm.app.debug" || bundle_id.starts_with("com.cmuxterm.app.debug.")
+}
+
 /// The release channel's sign-in callback scheme.
 /// The URL scheme a build registers and signs in through (its Info.plist `CMUX_AUTH_CALLBACK_SCHEME`): the
 /// bundle's override when it can form `<scheme>://auth-callback` (a bad one trapped at sign-in), else NEXT
@@ -408,6 +427,7 @@ pub fn callback_scheme(
 pub fn default_scheme(bundle_id: Option<&str>) -> &'static str {
     match bundle_id {
         Some(NIGHTLY_BUNDLE_ID) => "cmux-nightly",
+        Some(NEXT_STABLE_BUNDLE_ID) => "cmux-next-stable",
         Some("com.cmuxterm.app.rc") => "cmux-rc",
         _ => "cmux",
     }

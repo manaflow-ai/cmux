@@ -125,4 +125,18 @@ import Testing
         ]))
         #expect(disabled.forced["browser.searchEngine"] == nil)
     }
+
+    @Test func appOwnedBrowserPoliciesAreForcedAndValidated() {
+        let managed = ManagedPreferences(chromePolicy: ChromePolicyDocument(mandatory: [
+            "DeveloperToolsAvailability": .number(1),
+            "IncognitoModeAvailability": .number(1),
+            "DownloadRestrictions": .number(3),
+        ]))
+        #expect(ChromeBrowserPolicy.developerToolsDisabled(managed.forced))
+        #expect(ChromeBrowserPolicy.incognitoMode(managed.forced) == .disabled)
+        #expect(managed.forced["DownloadRestrictions"] == .number(3))
+        #expect(ChromeBrowserPolicy.downloadRestrictions(managed.forced) == .all)
+        #expect(!ChromeBrowserPolicy.developerToolsDisabled(["DeveloperToolsAvailability": .number(0)]))
+        #expect(ChromeBrowserPolicy.incognitoMode(["IncognitoModeAvailability": .number(99)]) == .enabled)
+    }
 }

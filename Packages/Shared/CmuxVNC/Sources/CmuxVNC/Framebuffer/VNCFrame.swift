@@ -1,8 +1,7 @@
-import Foundation
-
 #if canImport(CoreVideo) && canImport(CoreGraphics)
-import CoreGraphics
-import CoreVideo
+import Foundation
+public import CoreGraphics
+public import CoreVideo
 
 /// One presented state of the remote screen: an IOSurface-backed 32BGRA
 /// pixel buffer the session never writes again, so presenters may show it
@@ -88,6 +87,7 @@ final class FramePublisher {
     }
 }
 #else
+public import Foundation
 /// One presented state of the remote screen, represented as packed BGRA words on Linux.
 public struct VNCFrame: Sendable, Equatable {
     public let pixels: [UInt32]

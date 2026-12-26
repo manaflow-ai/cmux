@@ -297,9 +297,10 @@ host_ref_pick() {
 }
 
 # host_boot: the host-side preamble (bash) that leaves host.sh at $host_ref in $f. It reads the blob from the fleet's
-# git mirror, else the host's ios-live checkout, else fetches the one commit (blobless, depth 1, the mirror's objects
-# borrowed) into a small cache repo. A miss also drops bin/SHA folders made over 14 days ago (a later call for
-# one reads it again, from the mirror). Its size is fixed: it does not grow with host.sh.
+# git mirror, else the host's ios-live checkout (neither lazily fetches a commit it lacks: commit_here in host.sh), else
+# fetches the one commit (blobless, depth 1, the mirror's objects borrowed) into a small cache repo. A miss also drops
+# bin/SHA folders made over 14 days ago (a later call for one reads it again, from the mirror). Its size is fixed: it
+# does not grow with host.sh.
 host_boot() {
   local R="$remote_root" s="$host_ref"
   cat <<BOOT
@@ -307,7 +308,7 @@ f=$R/bin/$s/host.sh
 if ! test -s \$f; then
   p=$s:scripts/ios-live/host.sh; m=\${CMUX_CI_STEP_GLAEDA_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git; c=$R/hostsh.git
   mkdir -p $R/bin/$s
-  { git -C \$m show \$p 2>/dev/null || git -C $R/src show \$p 2>/dev/null || {
+  { GIT_NO_LAZY_FETCH=1 git -C \$m show \$p 2>/dev/null || GIT_NO_LAZY_FETCH=1 git -C $R/src show \$p 2>/dev/null || {
       { test -d \$c || { git init -q --bare \$c && git -C \$c remote add origin $repo_url && git -C \$c config remote.origin.promisor true \\
           && git -C \$c config remote.origin.partialclonefilter blob:none && { ! test -d \$m/objects || echo \$m/objects >\$c/objects/info/alternates; }; }; } \\
       && git -C \$c fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin $s && git -C \$c show \$p; }; } >\$f.tmp \\
@@ -342,12 +343,23 @@ pull_parts() {
   mv "$tmp" "$out"
 }
 
+# host_bound ARGS...: reach's bound for a host.sh call somebody waits for. reach runs a command at nice 10, ends it after
+# 1800 s and ends it when it prints nothing for 600 s, unless the caller says otherwise. `up`, `swap`, `pair-up` and
+# `phone-build` build inside the call and print nothing while they do, so a slot's first build ran at the warm keeper's own priority (its builds
+# are nice 10 to give way to real ones, host.sh build_slot_py) and could be ended unfinished. So: normal priority for
+# every call, and IOS_LIVE_BUILD_S (4 h) for the four that build; a bound the caller set itself stays.
+host_bound() {
+  echo "REACH_REMOTE_NICE=${REACH_REMOTE_NICE:-0}"
+  case "$1" in up|swap|pair-up|phone-build) echo "REACH_REMOTE_TIMEOUT=${REACH_REMOTE_TIMEOUT:-${IOS_LIVE_BUILD_S:-14400}}" ;; esac
+}
+
 # host_sh [--patch FILE] ARGS...: one round trip, a command of at most $cmd_max bytes. The host runs host.sh at
 # $host_ref with ARGS; a patch rides in the command, base64'd. reach does not always pass the remote exit status
 # back (the hop through cmux-lawrence answers 0), so the host prints it as the last line.
 host_sh() {
-  local out rc patch="" name="" pre="" script cmd
+  local out rc patch="" name="" pre="" script cmd bound
   if [[ "${1:-}" == --patch ]]; then patch="$2"; shift 2; fi
+  bound="$(host_bound "${1:-}")"
   [[ -n "$host_ref" ]] || host_ref_pick
   if [[ -n "$patch" ]]; then
     name="incoming/$(shasum -a 256 "$patch" | cut -c1-16).patch"
@@ -371,7 +383,8 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
     [[ -n "$patch" ]] && die "your patch is $(wc -c <"$patch" | tr -d ' ') bytes, so the command would be $bytes bytes; the broker relay takes at most $cmd_max. Commit and push it, then: ios-live up YOUR_SHA"
     die "the host command would be $bytes bytes; the broker relay takes at most $cmd_max"
   fi
-  out="$(on_host "$cmd" </dev/null)" || true
+  # shellcheck disable=SC2086,SC2163  # NAME=VALUE words with no spaces, for this one call.
+  out="$(export $bound; on_host "$cmd" </dev/null)" || true
   rc="$(sed -n 's/^__ios_live_rc=\([0-9]*\)$/\1/p' < <(printf '%s\n' "$out") | tail -n 1)"
   grep -v '^__ios_live_rc=' < <(printf '%s\n' "$out") || true
   return "${rc:-70}"

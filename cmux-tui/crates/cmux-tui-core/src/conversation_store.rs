@@ -461,10 +461,10 @@ impl ConversationStore {
     ) -> anyhow::Result<OpOutcome> {
         // A person's send past the text limit goes as a file (conversation_spill).
         let spilled = self.spill_oversized_send(conversation, actor, op)?;
-        let op = spilled.as_ref().unwrap_or(op);
+        let request = (spilled.as_ref().unwrap_or(op), op);
         let transaction =
             self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let outcome = apply_op_in(&transaction, conversation, idempotency_key, actor, op)?;
+        let outcome = apply_op_in(&transaction, conversation, idempotency_key, actor, request)?;
         transaction.commit()?;
         Ok(outcome)
     }
@@ -478,8 +478,8 @@ impl ConversationStore {
         let transaction =
             self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut outcomes = Vec::with_capacity(ops.len());
-        for (conversation, idempotency_key, actor, op) in ops {
-            outcomes.push(apply_op_in(&transaction, conversation, idempotency_key, actor, op)?);
+        for (conversation, key, actor, op) in ops {
+            outcomes.push(apply_op_in(&transaction, conversation, key, actor, (op, op))?);
         }
         transaction.commit()?;
         Ok(outcomes)
@@ -493,10 +493,10 @@ fn apply_op_in(
     conversation: &str,
     idempotency_key: &str,
     actor: &str,
-    op: &Op,
+    (op, original): (&Op, &Op),
 ) -> anyhow::Result<OpOutcome> {
     validate_idempotency_key(idempotency_key)?;
-    let fingerprint = fingerprint(&json!({"actor": actor, "op": op}))?;
+    let fingerprint = fingerprint(&json!({"actor": actor, "op": spill::ledger_op(op,original)}))?;
     let now_ms = crate::workspace_registry::unix_epoch_ms()?;
     let new_message_id = if op.is_send() { new_id("msg_", now_ms)? } else { String::new() };
     let now = format_rfc3339_millis(now_ms);

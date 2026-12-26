@@ -74,6 +74,18 @@ class Qcow2ExportTest(unittest.TestCase):
         out = self.tmp / "cmux-vm-rootfs.qcow2"
         run("bash", str(SCRIPT), "--rootfs-tar", str(zst), "--out", str(out), "--size-mib", "16")
         self.check_sha256(out)
+
+        streamed = self.tmp / "cmux-vm-streamed.qcow2"
+        subprocess.run(
+            ["bash", str(SCRIPT), "--rootfs-tar", "-", "--decompress", "zst",
+             "--out", str(streamed), "--size-mib", "16"],
+            input=zst.read_bytes(), check=True, capture_output=True,
+        )
+        self.check_sha256(streamed)
+        streamed_raw = self.tmp / "streamed.raw"
+        run("qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(streamed), str(streamed_raw))
+        self.assertEqual(run("debugfs", "-R", "cat /etc/hostname", str(streamed_raw)).stdout, "cmux-vm\n")
+
         raw = self.tmp / "back.raw"
         run("qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(out), str(raw))
         self.assertEqual(run("debugfs", "-R", "cat /etc/hostname", str(raw)).stdout, "cmux-vm\n")
@@ -151,6 +163,24 @@ class RootfsExportTest(unittest.TestCase):
         self.assertLess(text.index("qcow2-export.ts"), skip)
         self.assertLess(skip, text.index("vm-image-qcow2.sh\" --rootfs-tar"))
         self.assertGreaterEqual(self.job["timeout-minutes"], 120)
+
+    def test_publish_r2_transfers_have_a_bounded_retry_window(self) -> None:
+        text = (ROOT / "scripts/ci/vm-image-qcow2-publish.sh").read_text()
+        helper = text[text.index("curl_r2() {"):text.index("\n}\n\n# The rootfs download", text.index("curl_r2() {")) + 2]
+        stream = text[text.index("curl_r2_stream() {"):text.index("\n}\n\npresign()", text.index("curl_r2_stream() {")) + 2]
+        for option in ("--connect-timeout", "--max-time", "--speed-limit", "--speed-time"):
+            self.assertIn(option, helper)
+            self.assertIn(option, stream)
+        self.assertIn("--retry-max-time", helper)
+        self.assertIn('QCOW2_CURL_RETRY_MAX_TIME_S:-1200', helper)
+        for bounded in (helper, stream):
+            self.assertIn('QCOW2_CURL_TOTAL_TIMEOUT_S:-1200', bounded)
+            self.assertIn('timeout --signal=TERM --kill-after=5s', bounded)
+        self.assertNotIn("--retry", stream)
+        self.assertEqual(text.count("curl_r2 "), 3)
+        self.assertEqual(text.count("curl_r2_stream "), 1)
+        self.assertIn('curl_r2_stream -fsS "$get_url" | tee', text)
+        self.assertNotIn("curl -fsS --retry 5", text)
 
 
 class RollWiringTest(unittest.TestCase):

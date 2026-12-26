@@ -126,7 +126,7 @@ extension CloudOwnerAPIClient {
     /// `repo` (`owner/name`, a Cloud start's Connect GitHub card): the API reuses an active connection that already covers
     /// it (``CloudGitHubConnects/Answer/connected``), and for an owner the App is installed on already it answers GitHub's
     /// authorize page instead of the install page, so the person only approves and comes straight back (#55104).
-    public func gitHubConnect(key: String, returnTo: String? = nil, repo: String? = nil) async -> CloudGitHubConnects.Answer {
+    @concurrent public func gitHubConnect(key: String, returnTo: String? = nil, repo: String? = nil) async -> CloudGitHubConnects.Answer {
         var args: [String: any Sendable] = ["idempotencyKey": key]
         if let returnTo { args["returnTo"] = returnTo }
         if let repo { args["repo"] = repo }
@@ -146,7 +146,7 @@ extension CloudOwnerAPIClient {
 
     /// `integration.list` on `/v1/read` in ``teamID``'s team: whether a GitHub connection this person sees is pending
     /// (Settings' Connect, or another launch's); nil when it did not answer.
-    public func gitHubConnectPending() async -> Bool? {
+    @concurrent public func gitHubConnectPending() async -> Bool? {
         guard let data = try? await daemon("owner.github_list", [:], timeout: Self.bound(Self.personWait)),
               let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         return reply["pending"] as? Bool
@@ -154,7 +154,7 @@ extension CloudOwnerAPIClient {
 
     /// The status route's status and body for `team` (the daemon's `owner.github_app`, `raw`); nil when it did not
     /// answer, or for a team that is not a `team_…` id.
-    func gitHubStatus(team: String) async -> (status: Int, body: Data)? {
+    @concurrent func gitHubStatus(team: String) async -> (status: Int, body: Data)? {
         guard CloudGitHubApp.path(team: team) != nil,
               let data = try? await daemon("owner.github_app", ["team": team, "raw": true], timeout: Self.bound(Self.personWait)),
               let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let status = reply["status"] as? Int else { return nil }

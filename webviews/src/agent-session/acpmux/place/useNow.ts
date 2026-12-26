@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 
-/// The page's own clock for a running move, one tick per 100 ms; stopped once it ends.
+/// The page's own clock for a running move, one tick per 100 ms while visible; stopped once it ends or hides.
 export function useNow(running: boolean, fixed: number | undefined): number {
   const [now, setNow] = useState(() => fixed ?? Date.now());
   useEffect(() => {
     if (!running || fixed !== undefined) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => setNow(Date.now()), 100, { immediate: true });
   }, [running, fixed]);
   return fixed ?? now;
 }

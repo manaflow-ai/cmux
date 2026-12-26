@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import os
 
 /// A card from a trusted local Chief, bound to one request's content.

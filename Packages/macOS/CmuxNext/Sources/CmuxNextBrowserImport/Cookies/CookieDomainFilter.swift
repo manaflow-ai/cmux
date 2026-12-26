@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The sites a cookie import keeps (`cmux browser import-cookies --domain`).
 ///

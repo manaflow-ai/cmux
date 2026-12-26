@@ -161,6 +161,7 @@ impl Mux {
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
             pending_shown: self.pending_shown_snapshot(None, true),
+            workspace_labels: self.workspace_labels_snapshot(),
         }
     }
 
@@ -207,6 +208,7 @@ impl Mux {
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
             pending_shown: self.pending_shown_snapshot(None, true),
+            workspace_labels: self.workspace_labels_snapshot(),
         };
         (state, decorations)
     }

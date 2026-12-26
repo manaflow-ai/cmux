@@ -88,9 +88,26 @@ export function useWorkflowTranscript(
   };
 }
 
+/// Whether a non-workflow subagent view should pull `_acpmux/subagent_transcript` (Antigravity
+/// `invoke_subagent` children). Newer `agy acp` builds stream bare child `tool_call` rows onto the
+/// parent connection (populating `subagentViews`), omitting parent messages, thoughts, and
+/// assistant chatter; once `agentId` is known, the pulled transcript is always authoritative.
+export function shouldPullSubagentTranscript(input: {
+  paneId: string | undefined;
+  isWorkflowRequest?: boolean;
+  canPullTranscript: boolean;
+  kind?: string;
+  agentId?: string;
+}): boolean {
+  return Boolean(
+    input.paneId && !input.isWorkflowRequest && input.canPullTranscript && input.kind !== "workflow" && input.agentId,
+  );
+}
+
 /// Pulled transcript for a non-workflow subagent whose child steps are served on demand through
 /// `_acpmux/subagent_transcript` (Antigravity `invoke_subagent` children). Refreshes whenever the
-/// subagent reports progress or settles; supports older-page paging and automatic retry.
+/// subagent reports progress, streams child tool updates, or settles; supports older-page paging
+/// and automatic retry.
 export function useSubagentTranscript(
   paneId: string | undefined,
   sessionId: string | undefined,
@@ -98,6 +115,7 @@ export function useSubagentTranscript(
   agent: Pick<Subagent, "state" | "action" | "tokens" | "toolUses" | "lastMessage" | "progressVersion"> | undefined,
   read: TranscriptRead | undefined,
   connection: string,
+  streamedSignal?: number,
 ) {
   const t = useT();
   const [revision, redraw] = useReducer((n: number) => n + 1, 0);
@@ -127,6 +145,7 @@ export function useSubagentTranscript(
     agent?.lastMessage,
     agent?.progressVersion,
     connection,
+    streamedSignal,
   ]);
   const { stillTrying } = useAutoRetry(reader?.failed, () => void reader?.refresh(), {
     busy: reader?.loading ?? false,

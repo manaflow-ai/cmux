@@ -73,7 +73,11 @@ fn an_antigravity_invoke_subagent_call_is_a_subagent_that_outlives_its_call() {
     assert_eq!(first["task"], "Workspace Explorer");
     assert_eq!(first["prompt"], PROMPT);
     assert_eq!(first["toolCallId"], CALL);
-    assert!(first.get("background").is_none(), "its turn ends it: {running:?}");
+    assert_eq!(
+        first["background"],
+        json!(true),
+        "invoke_subagent always runs in the background: {running:?}"
+    );
     assert_eq!(tree.running_now(true), vec![(CALL, Some("Workspace Explorer"))]);
 
     let mut completed = call("completed");
@@ -494,4 +498,36 @@ fn replayed_nameless_invoke_update_preserves_conversation_id() {
         tree.antigravity_conversation_for(None, Some(CALL)).as_deref(),
         Some("child-conv-replayed-1")
     );
+}
+
+/// Even when `agy acp` omits `rawOutput`/`content` on `invoke_subagent` completion (so no child
+/// `conversationId` is bound yet), the subagent is still `background: true` and survives parent
+/// turn end (`end_foreground`) and daemon restart adoption (`adopt`) with its pending prompt/role.
+#[test]
+fn unlinked_invoke_subagent_is_background_and_survives_turn_end_and_adopt() {
+    let mut log_tree = SubagentTree::default();
+    log_tree.set_own(Some(CHAT));
+    let started = annotate(&mut log_tree, call("in_progress"));
+    assert_eq!(started[0]["background"], json!(true));
+    let completed = annotate(&mut log_tree, call("completed"));
+    assert_eq!(completed[0]["state"], "running");
+    assert_eq!(completed[0]["background"], json!(true));
+    assert_eq!(log_tree.background_running(), 1);
+
+    // Parent turn ends / next turn starts: unlinked Antigravity child MUST stay running.
+    log_tree.end_foreground();
+    assert_eq!(log_tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
+    assert_eq!(log_tree.antigravity_unlinked_running().len(), 1);
+
+    // Adoption into a fresh daemon tree preserves both `antigravity.agents` and `pending_spawns`.
+    let mut live = SubagentTree::default();
+    live.set_own(Some(CHAT));
+    live.adopt(log_tree);
+    assert_eq!(live.background_running(), 1);
+    assert_eq!(live.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
+    let unlinked = live.antigravity_unlinked_running();
+    assert_eq!(unlinked.len(), 1);
+    assert_eq!(unlinked[0].0, CALL);
+    assert_eq!(unlinked[0].1.as_deref(), Some(PROMPT));
+    assert_eq!(unlinked[0].2.as_deref(), Some("Workspace Explorer"));
 }

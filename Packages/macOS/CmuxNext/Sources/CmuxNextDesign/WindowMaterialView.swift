@@ -45,8 +45,6 @@ public final class WindowMaterialView: NSView {
     /// The window's key tracker; it says whether the window looks inactive and calls
     /// ``updateInactiveTint()`` when that flips.
     private var keyFamily: WindowKeyFamily?
-    /// Posted when `appearance.inactiveWindowDim` changes (``DesignSettings/inactiveWindowDim``).
-    public static let inactiveDimDidChange = Notification.Name("WindowMaterialView.inactiveDimDidChange")
     /// The agents' glow over the backdrop (`appearance.agentGlow`); it follows the agents only in a
     /// window's own backdrop (one made with an ``activeLook``), never a pane's.
     let agentGlowView = BackdropAgentGlowView()
@@ -142,7 +140,7 @@ public final class WindowMaterialView: NSView {
     private(set) var hidesArt = false
     /// The blur on the art now (``WindowBackdrop/artBlurRadius``).
     private(set) var artBlurRadius = 0
-    /// The art's blurred copy under Frosted (``artContents(for:)``), and the job making the next one.
+    /// The art's blurred copy under Frosted, and the job making the next one.
     var blurredArt: ArtBlur.Copy?
     var artBlurJob: Task<Void, Never>?
     /// Holds the video and the living wallpaper, clipped to this view: under Frosted they run
@@ -347,7 +345,10 @@ public final class WindowMaterialView: NSView {
         if followsDesktop { wallpaper.desktopIsShown() }
         // The desktop moved on (a new picture, a Space with its own, another display): it reloads.
         let desktopMoved = followsDesktop && (loadedDesktopGeneration != wallpaper.generation || loadedDesktop != shown)
-        if loadedSelection != backdrop.selection || loadedArt != backdrop.art || loadedTexture != backdrop.texture || flipped || desktopMoved {
+        let changingArt = loadedSelection != backdrop.selection || loadedArt != backdrop.art || loadedTexture != backdrop.texture || flipped || desktopMoved
+        if changingArt, artBlurJob != nil { artImage = cancelPendingArtBlur() }
+        applyArtBlur(backdrop.artBlurRadius)
+        if changingArt {
             loadedSelection = backdrop.selection
             loadedArt = backdrop.art
             loadedTexture = backdrop.texture
@@ -369,13 +370,11 @@ public final class WindowMaterialView: NSView {
                 showArt(ready ?? (hidesArt ? nil : pictured.flatMap { images.preview($0, texture: texture, dark: dark) }))
             }
             if let pictured, ready == nil {
-                let fades = artImage == nil
                 artLoad = Task { [weak self, images] in
                     let image = await images.image(pictured, texture: texture, dark: dark, desktop: desktopEntry)
                     guard !Task.isCancelled, let self else { return }
                     guard let image else { if keeps { self.showArt(nil) }; return }
                     self.crossfadeArt(to: image)
-                    if fades, let layer = self.artView.layer { Motion.panes.set(layer, "opacity", to: self.artOpacity, fade: .fadeIn, from: 0) }
                 }
             }
         }
@@ -410,8 +409,6 @@ public final class WindowMaterialView: NSView {
                 addSubview(materialView, positioned: .below, relativeTo: glassTint.overlay)
             }
         }
-        // Frosted over art blurs the art itself (and a video over it), by the material's radius.
-        applyArtBlur(backdrop.artBlurRadius)
         let alpha = backdrop.tintOpacity * (1 - backdrop.tuning.glassTransparency)
         // Where the desktop shows through, the tint takes its picture's hue (appearance.wallpaperTint).
         let leaned = WallpaperTint.tint(tint, wallpaper: wallpaper.tint, enabled: wallpaper.tintEnabled,
@@ -449,9 +446,9 @@ public final class WindowMaterialView: NSView {
         apply(applied.backdrop, tint: applied.tint)
     }
 
-    func showArt(_ image: NSImage?) {
+    func showArt(_ image: NSImage?, crossfade: Bool = false) {
         artImage = image
-        artView.layer?.contents = artContents(for: image)
+        updateArtContents(crossfade: crossfade)
         artView.isHidden = hidesArt || artImage == nil
         applyPlacement()
         noteGlassSourceChange()
@@ -464,7 +461,7 @@ public final class WindowMaterialView: NSView {
     private func applyArtBlur(_ radius: Int) {
         guard radius != artBlurRadius else { return }
         artBlurRadius = radius
-        if artImage != nil { artView.layer?.contents = artContents(for: artImage) }
+        if artImage != nil { updateArtContents() }
         // The video and living wallpaper change every frame, so they keep a live filter: the blur
         // alone. A CIAffineClamp before it (an infinite extent) filled only the bottom left at 2x,
         // as it did on the still (scripts/measure/frosted-art-2x.sh, cmux#51381). The views run past

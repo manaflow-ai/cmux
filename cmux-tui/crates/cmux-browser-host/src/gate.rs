@@ -67,7 +67,7 @@ pub struct Gate {
     vault: Mutex<Vault>,
     grants: Grants,
     /// Navigations the policy refused (`session.blockedNavigations()`).
-    log: Arc<Mutex<Vec<Value>>>,
+    log: Arc<Mutex<std::collections::VecDeque<Value>>>,
     /// `net.fetch` calls in flight (at most [`fetch::MAX_FETCHES`]; the
     /// request filter stays installed while any runs, so every redirect hop
     /// meets the range rule) and whether the session ended.
@@ -77,7 +77,7 @@ pub struct Gate {
     /// The host fetch log (policy op "corsLog"): HOST-FETCH-CORS
     /// relaxations and redirect hops whose address never arrived; kept apart
     /// from the blocked-request log the runtime shows as blockedNavigations().
-    cors_log: Mutex<Vec<Value>>,
+    cors_log: Mutex<std::collections::VecDeque<Value>>,
     /// The newest requests the filter refused (URL, reason), so a fetch
     /// that failed on a redirect hop can say which hop and why. Not the
     /// agent-visible log: main logs navigations and fetches, not
@@ -146,7 +146,7 @@ impl Gate {
             log: Arc::default(),
             fetches: Mutex::default(),
             fetch_slot_free: std::sync::Condvar::new(),
-            cors_log: Mutex::new(Vec::new()),
+            cors_log: Mutex::new(std::collections::VecDeque::new()),
             filtered: Arc::default(),
             filter_enforced: std::sync::atomic::AtomicBool::new(true),
             tab_secrets: Arc::default(),
@@ -841,11 +841,16 @@ impl Gate {
             // The host's own log of blocked navigations (cmux-next: the host
             // blocks before the request, so the runtime does not see these).
             "corsLog" => Ok(Value::Array(
-                self.cors_log.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+                self.cors_log
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .iter()
+                    .cloned()
+                    .collect(),
             )),
-            "log" => {
-                Ok(Value::Array(self.log.lock().unwrap_or_else(PoisonError::into_inner).clone()))
-            }
+            "log" => Ok(Value::Array(
+                self.log.lock().unwrap_or_else(PoisonError::into_inner).iter().cloned().collect(),
+            )),
             // Agent code may only narrow: the host intersects with the user's
             // layer and refuses changes after a lock.
             "set" => {
@@ -899,13 +904,13 @@ fn clip_log_text(entry: &mut Value) {
 }
 
 /// Appends to the host's CORS log, keeping the newest MAX_LOG entries.
-fn push_cors_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
+fn push_cors_log(log: &Mutex<std::collections::VecDeque<Value>>, mut entry: Value) {
     clip_log_text(&mut entry);
     let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
     if log.len() >= MAX_LOG {
-        log.remove(0);
+        log.pop_front();
     }
-    log.push(entry);
+    log.push_back(entry);
 }
 
 /// Appends to the session's policy log (blocked requests and private-data
@@ -914,7 +919,7 @@ fn push_cors_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
 /// repeats the newest one (same URL, reason, kind and tab) adds to its
 /// `count` and `lastAt`; once older entries are dropped the log starts with
 /// `{blocked: "dropped", count}`.
-fn push_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
+fn push_log(log: &Mutex<std::collections::VecDeque<Value>>, mut entry: Value) {
     clip_log_text(&mut entry);
     let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
     let same = |last: &Value| {
@@ -923,7 +928,7 @@ fn push_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
                 .iter()
                 .all(|key| last.get(key) == entry.get(key))
     };
-    if let Some(last) = log.last_mut()
+    if let Some(last) = log.back_mut()
         && last.get("blocked").and_then(Value::as_str) != Some("dropped")
         && same(last)
     {
@@ -932,27 +937,22 @@ fn push_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
         last["lastAt"] = entry.get("at").cloned().unwrap_or(Value::Null);
         return;
     }
-    log.push(entry);
-    let dropped_row = log.first().and_then(|first| first.get("blocked")).and_then(Value::as_str)
+    log.push_back(entry);
+    let dropped_row = log.front().and_then(|first| first.get("blocked")).and_then(Value::as_str)
         == Some("dropped");
     if log.len() > MAX_LOG + usize::from(dropped_row) {
-        if dropped_row {
-            log.remove(1);
-            if let Some(first) = log.first_mut() {
-                let count = first.get("count").and_then(Value::as_u64).unwrap_or(0) + 1;
-                first.set("count", json!(count));
-            }
-        } else {
-            log.remove(0);
-            log.insert(
-                0,
-                json!({
-                    "blocked": "dropped",
-                    "count": 1,
-                    "url": "",
-                    "reason": format!("older entries past the newest {MAX_LOG} were dropped"),
-                }),
-            );
+        if dropped_row && let Some(mut first) = log.pop_front() {
+            log.pop_front();
+            let count = first.get("count").and_then(Value::as_u64).unwrap_or(0) + 1;
+            first.set("count", json!(count));
+            log.push_front(first);
+        } else if let Some(first) = log.front_mut() {
+            *first = json!({
+                "blocked": "dropped",
+                "count": 1,
+                "url": "",
+                "reason": format!("older entries past the newest {MAX_LOG} were dropped"),
+            });
         }
     }
 }

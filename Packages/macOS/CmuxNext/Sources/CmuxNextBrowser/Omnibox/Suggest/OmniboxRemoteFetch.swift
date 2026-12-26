@@ -18,7 +18,7 @@ public nonisolated struct URLSessionSuggestFetcher: OmniboxSuggestFetching {
 
     public init() {}
 
-    public func fetch(_ url: URL, ephemeral: Bool) async throws -> Data {
+    @concurrent public func fetch(_ url: URL, ephemeral: Bool) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue("application/json, application/x-suggestions+json", forHTTPHeaderField: "Accept")
         request.cachePolicy = ephemeral ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
@@ -60,7 +60,7 @@ extension OmniboxSuggestionEngine {
     /// Phase B for `text`: after `remote.debounce` without cancellation, one
     /// request to the engine's suggest endpoint, cancelled after
     /// `remote.timeout` or with the query; nil when anything fails.
-    static func remoteRows(_ text: String, engine: BrowserSearchEngine, remote: OmniboxRemoteConfiguration,
+    @concurrent nonisolated static func remoteRows(_ text: String, engine: BrowserSearchEngine, remote: OmniboxRemoteConfiguration,
                            answer: String? = nil) async -> [BrowserSuggestion]? {
         guard let fetcher = remote.fetcher, let url = engine.suggestURL(for: text) else { return nil }
         let clock = remote.clock, timeout = remote.timeout, ephemeral = remote.isPrivate

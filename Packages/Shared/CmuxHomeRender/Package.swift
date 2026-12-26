@@ -31,7 +31,10 @@ let package = Package(
             name: "CmuxHomeRender",
             dependencies: [.product(name: "CmuxHomeCore", package: "CmuxHomeCore")],
             resources: [.process("Resources/Localizable.xcstrings")],
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .enableUpcomingFeature("InternalImportsByDefault"),
+            ]
         ),
         .testTarget(
             name: "CmuxHomeRenderTests",

@@ -31,7 +31,10 @@ export function cleanFiles(filename, inputs, shadow) {
      * @param {() => string[]} check
      */
     run(file, source, check) {
-      const key = seed.copy().update(JSON.stringify([file, source])).digest("hex");
+      const key = seed
+        .copy()
+        .update(JSON.stringify([file, source]))
+        .digest("hex");
       const hit = prior.has(key);
       if (hit) hits++;
       if (!hit || shadow) {
@@ -53,7 +56,10 @@ export function cleanFiles(filename, inputs, shadow) {
       // stdout/stderr are compared line by line on red checks. Keep counters out of both.
       if (process.env.GITHUB_STEP_SUMMARY) {
         try {
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, path.basename(filename) + " " + JSON.stringify(stats) + "\n\n");
+          appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            path.basename(filename) + " " + JSON.stringify(stats) + "\n\n",
+          );
         } catch {
           // Metrics are optional.
         }

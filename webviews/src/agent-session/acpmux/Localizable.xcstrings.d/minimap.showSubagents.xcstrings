@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إظهار الأدوار التي بها وكلاء فرعيون"
+            "value" : "الأدوار التي بها وكلاء فرعيون"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prikaži poteze s podagentima"
+            "value" : "Potezi s podagentima"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis ture med underagenter"
+            "value" : "Ture med underagenter"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Runden mit Subagenten anzeigen"
+            "value" : "Runden mit Subagenten"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Turns with Subagents"
+            "value" : "Turns with Subagents"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar turnos con subagentes"
+            "value" : "Turnos con subagentes"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Afficher les tours avec sous-agents"
+            "value" : "Tours avec sous-agents"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostra i turni con subagenti"
+            "value" : "Turni con subagenti"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "サブエージェントのあるターンを表示"
+            "value" : "サブエージェントのあるターン"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បង្ហាញវេនដែលមានភ្នាក់ងាររង"
+            "value" : "វេនដែលមានភ្នាក់ងាររង"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "하위 에이전트가 있는 턴 표시"
+            "value" : "하위 에이전트가 있는 턴"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis runder med underagenter"
+            "value" : "Runder med underagenter"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pokaż tury z podagentami"
+            "value" : "Tury z podagentami"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar turnos com subagentes"
+            "value" : "Turnos com subagentes"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показать ходы с субагентами"
+            "value" : "Ходы с субагентами"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แสดงรอบที่มีเอเจนต์ย่อย"
+            "value" : "รอบที่มีเอเจนต์ย่อย"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Alt ajan içeren turları göster"
+            "value" : "Alt ajan içeren turlar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показати ходи із субагентами"
+            "value" : "Ходи із субагентами"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hiện lượt có tác tử phụ"
+            "value" : "Lượt có tác tử phụ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "显示有子智能体的轮次"
+            "value" : "有子智能体的轮次"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "顯示有子代理程式的回合"
+            "value" : "有子代理程式的回合"
           }
         }
       }

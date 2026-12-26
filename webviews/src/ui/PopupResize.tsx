@@ -25,20 +25,28 @@ export interface PopupResizeOptions {
 export const POPUP_RESIZE_MIN_WIDTH = 200;
 export const POPUP_RESIZE_MIN_HEIGHT = 120;
 
+export const MAX_POPUP_SIZE_STORES = 64;
 type Sizes = { width: SizeStore; height: SizeStore };
 const stores = new Map<string, Sizes>();
 
 /// The kept width and height of the popups resized under `id` (one pair per id, shared by every popup
 /// on the page that uses it).
 export function popupSizeStores(id: string): Sizes {
-  let sizes = stores.get(id);
-  if (!sizes) {
-    sizes = {
-      width: sizeStore(`cmux.popupSize.${id}.width`, 1),
-      height: sizeStore(`cmux.popupSize.${id}.height`, 1),
-    };
-    stores.set(id, sizes);
+  const existing = stores.get(id);
+  if (existing) {
+    stores.delete(id);
+    stores.set(id, existing);
+    return existing;
   }
+  if (stores.size >= MAX_POPUP_SIZE_STORES) {
+    const oldest = stores.keys().next().value;
+    if (oldest !== undefined) stores.delete(oldest);
+  }
+  const sizes: Sizes = {
+    width: sizeStore(`cmux.popupSize.${id}.width`, 1),
+    height: sizeStore(`cmux.popupSize.${id}.height`, 1),
+  };
+  stores.set(id, sizes);
   return sizes;
 }
 

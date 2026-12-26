@@ -49,9 +49,13 @@ public actor AcpmuxConnection {
     public nonisolated let notifications: AsyncStream<Notification>
     private let continuation: AsyncStream<Notification>.Continuation
 
-    /// The `acpmux` channel's open args: large replies (the chat list) come compressed from a
-    /// Mac that can (`DeflatedMessage`, CMUX-563); an older Mac ignores them.
-    public static let channelArgs = ["compression": "deflate"]
+    /// The `acpmux` channel's open args. A Mac that knows `zstd-stream-v2` sends every message
+    /// through one zstd stream for the channel's life (a chat's history repeats itself megabytes
+    /// apart); the link reads it below Swift (cmux-mobile-link-ffi `ZstdStreamReader`), so the
+    /// messages arrive here whole. A Mac before it reads only `compression` and sends large
+    /// replies as deflate envelopes (`DeflatedMessage`, CMUX-563), and one before that ignores
+    /// both and sends text. PROTOCOL.md "acpmux compression".
+    public static let channelArgs = ["compression": "deflate", "compressions": "zstd-stream-v2,deflate"]
 
     /// `held`: a channel opened before this phone checked the Mac (``AcpmuxHub/bind(_:requestTimeout:until:)``).
     /// Until ``admit()``, nothing reaches `notifications`: at most ``heldNotificationLimit``
@@ -335,21 +339,28 @@ public actor AcpmuxConnection {
         guard let value = message else {
             // A full-size part of a message larger than one frame: a long reply on its way. (A
             // shorter frame that does not parse is not a part: the joiner drops it.)
-            if data.count >= MessageJoiner.chunk { replyProgress &+= 1 }
+            if data.count >= MessageJoiner.chunk { heardReply() }
             rpcLog.debug("frame of \(data.count) bytes is not a whole JSON message yet")
             return
         }
-        if value["id"] != nil, value["method"] == nil { replyProgress &+= 1 }
+        if value["id"] != nil, value["method"] == nil { heardReply() }
         dispatch(value, bytes: joiner.lastBytes)
     }
 
     private var frames = MessageJoiner()
-    /// Replies the Mac sent on this channel so far, counting each 256 KiB part of a large message
-    /// on its way. Notifications are not counted: the Mac's event fan-out keeps sending them while
+    /// Replies the Mac sent on this channel so far, counting each full-size frame of a large message
+    /// on its way (16 KiB on today's link, 256 KiB from older Macs: ``MessageJoiner``). Notifications are not counted: the Mac's event fan-out keeps sending them while
     /// its request handling for this channel is wedged, so they say nothing about whether a read
     /// will be answered. A read waiting while this moves is queued behind other replies on a live
     /// channel, not on a dead one (`AcpmuxHub+Steady.swift`).
     private(set) var replyProgress: UInt64 = 0
+    /// When ``replyProgress`` last moved: a stall watch counts the silence from it.
+    private(set) var lastReplyAt = ContinuousClock.now
+
+    private func heardReply() {
+        replyProgress &+= 1
+        lastReplyAt = .now
+    }
     /// Requests whose answer already took its allowance before the check (one message each).
     private var claimedReplies: Set<Int> = []
 

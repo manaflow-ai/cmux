@@ -215,7 +215,7 @@ struct StreamKeyBarRow: View {
     @ViewBuilder private func keys(_ style: StreamKeyBarStyle) -> some View {
         switch style {
         case .groups:
-            GlassEffectContainer(spacing: StreamKeyBarMetrics.gap) {
+            cmuxMobileGlassContainer(spacing: StreamKeyBarMetrics.gap) {
                 HStack(spacing: StreamKeyBarMetrics.gap) {
                     // visible-only: three fixed groups of at most five keys, named by their first key
                     ForEach(StreamKeyBarItem.groups, id: \.first) { group in
@@ -224,16 +224,16 @@ struct StreamKeyBarRow: View {
                 }
             }
         case .capsule:
-            GlassEffectContainer {
+            cmuxMobileGlassContainer {
                 capsule(StreamKeyBarItem.all)
             }
         case .caps:
-            GlassEffectContainer(spacing: StreamKeyBarMetrics.capSpacing) {
+            cmuxMobileGlassContainer(spacing: StreamKeyBarMetrics.capSpacing) {
                 HStack(spacing: StreamKeyBarMetrics.capSpacing) {
                     // visible-only: the bar's eleven fixed keys
                     ForEach(StreamKeyBarItem.all, id: \.self) { item in
                         key(item, width: StreamKeyBarMetrics.cap, height: StreamKeyBarMetrics.key)
-                            .glassEffect(.regular.interactive(),
+                            .cmuxMobileGlassEffect(.regular.interactive(),
                                          in: .rect(cornerRadius: StreamKeyBarMetrics.capRadius, style: .continuous))
                     }
                 }
@@ -249,7 +249,7 @@ struct StreamKeyBarRow: View {
             }
         }
         .padding(.horizontal, StreamKeyBarMetrics.gap / 2)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
     }
 
     private func key(_ item: StreamKeyBarItem, width: CGFloat, height: CGFloat) -> some View {
@@ -292,7 +292,7 @@ struct StreamKeyBarRow: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressGlass)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
         .padding(.trailing, controls.side + (controls.size - StreamKeyBarMetrics.key) / 2)
         .accessibilityLabel(Text("Hide Keyboard"))
         .accessibilityIdentifier("browser.key.done")

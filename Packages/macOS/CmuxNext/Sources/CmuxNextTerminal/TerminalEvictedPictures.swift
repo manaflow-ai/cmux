@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 
 /// Evicted terminals' downscaled pictures (``TerminalLastFrames/picture(_:)``): least recently kept first out past
 /// ``capacityBytes``. Each is rendered off the main thread as its terminal is evicted; a newer eviction or a

@@ -116,10 +116,8 @@ pub(super) async fn unix_only_arguments(m: &str, params: &Value) -> Result<(), R
         return Err(crate::session_env::origin_refused());
     }
     if m == method::SESSION_NEW
-        && params
-            .pointer("/_meta/acpmux/route")
-            .or_else(|| params.get("route"))
-            .is_some_and(|v| !v.is_null())
+        && (params.pointer("/_meta/acpmux/route").is_some_and(|v| !v.is_null())
+            || params.get("route").is_some_and(|v| !v.is_null()))
     {
         return Err(RpcError::new(
             -32602,
@@ -281,5 +279,43 @@ pub(super) fn log_own_phone_control(hub: &Hub, sender: Option<&str>, m: &str, pa
     let meta = s.meta();
     if hub.local_claude_refusal(&meta, None).is_some() {
         tracing::info!(device, method = m, session = %meta.id, harness = %meta.harness, "the owner's phone controls a chat started on this Mac");
+    }
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+mod tests {
+    use super::unix_only_arguments;
+    use crate::rpc::method;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn null_meta_route_does_not_mask_top_level_route() {
+        for params in [
+            json!({"route": "custom", "_meta": {"acpmux": {"route": null}}}),
+            json!({"route": "custom"}),
+            json!({"_meta": {"acpmux": {"route": "custom"}}}),
+            json!({"route": null, "_meta": {"acpmux": {"route": "custom"}}}),
+        ] {
+            let Err(err) = unix_only_arguments(method::SESSION_NEW, &params).await else {
+                panic!("expected route.origin_refused for {params}");
+            };
+            assert_eq!(err.code, -32602, "{params}: {err:?}");
+            assert_eq!(
+                err.data.as_ref().and_then(|d| d.get("reason")).and_then(|v| v.as_str()),
+                Some("route.origin_refused"),
+                "{params}: {err:?}"
+            );
+        }
+
+        for params in [
+            json!({}),
+            json!({"route": null}),
+            json!({"_meta": {"acpmux": {"route": null}}}),
+            json!({"route": null, "_meta": {"acpmux": {"route": null}}}),
+        ] {
+            unix_only_arguments(method::SESSION_NEW, &params)
+                .await
+                .unwrap_or_else(|err| panic!("unexpected refusal for {params}: {err:?}"));
+        }
     }
 }

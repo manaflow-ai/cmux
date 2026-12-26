@@ -157,9 +157,31 @@ export function inlineParts(text: string): InlinePart[] | undefined {
     .filter((part) => part.text.trim());
 }
 
+const EXTRA_CLOSE_TAG_CACHE_LIMIT = 64;
+const EXTRA_CLOSE_TAG_PATTERNS = new Map<string, RegExp>();
+
+function closeTagPattern(name: string): RegExp {
+  const lower = name.toLowerCase();
+  const builtIn = CLOSE_TAG_PATTERNS[lower];
+  if (builtIn) return builtIn;
+  const cached = EXTRA_CLOSE_TAG_PATTERNS.get(lower);
+  if (cached) {
+    EXTRA_CLOSE_TAG_PATTERNS.delete(lower);
+    EXTRA_CLOSE_TAG_PATTERNS.set(lower, cached);
+    return cached;
+  }
+  const pattern = new RegExp(`<(/?)${lower}>`, "gi");
+  if (EXTRA_CLOSE_TAG_PATTERNS.size >= EXTRA_CLOSE_TAG_CACHE_LIMIT) {
+    const oldest = EXTRA_CLOSE_TAG_PATTERNS.keys().next().value;
+    if (oldest !== undefined) EXTRA_CLOSE_TAG_PATTERNS.delete(oldest);
+  }
+  EXTRA_CLOSE_TAG_PATTERNS.set(lower, pattern);
+  return pattern;
+}
+
 /// Where the block of `name` opened before `from` closes, counting the same tag opened inside it.
 function closeOf(text: string, from: number, name: string): { at: number; end: number } | undefined {
-  const tags = CLOSE_TAG_PATTERNS[name.toLowerCase()] ?? new RegExp(`<(/?)${name}>`, "gi");
+  const tags = closeTagPattern(name);
   tags.lastIndex = from;
   let depth = 1;
   for (let tag = tags.exec(text); tag; tag = tags.exec(text)) {

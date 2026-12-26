@@ -115,6 +115,7 @@ const CODE =
 /// The deny reason the agent side names after the code (`[policy.denied owner_not_connected]`,
 /// `(policy.denied owner_not_connected)`) or in the MCP error's `reason`.
 const NOT_INSTALLED = "owner_not_connected";
+const POLICY_DENIED_NOT_INSTALLED = new RegExp(`\\bpolicy\\.denied ${NOT_INSTALLED}\\b`);
 
 function reasonOf(code: string | undefined, denyReason?: string): GitHubConnectReason | undefined {
   if (code === "policy.denied" && denyReason === NOT_INSTALLED) return "not-installed";
@@ -172,7 +173,7 @@ function lineReason(text: string): GitHubConnectReason | undefined {
   const line = refusalLine(text);
   if (!line) return undefined;
   const code = CODE.exec(line)?.[1];
-  return reasonOf(code, new RegExp(`\\bpolicy\\.denied ${NOT_INSTALLED}\\b`).test(line) ? NOT_INSTALLED : undefined);
+  return reasonOf(code, POLICY_DENIED_NOT_INSTALLED.test(line) ? NOT_INSTALLED : undefined);
 }
 
 /// The turn's need: its last failed GitHub call that asks for a connect, over the turn's rows.

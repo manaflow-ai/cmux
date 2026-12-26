@@ -1,6 +1,6 @@
 package import CmuxNextRemoteView
-package import Foundation
-package import CmuxNextCompat
+import Foundation
+import CmuxNextCompat
 
 /// The stream source, input sink and upstream control of a real rd desktop
 /// session (cx-wb5.75; in Release only for a Cloud machine's desktop), over a transport that is

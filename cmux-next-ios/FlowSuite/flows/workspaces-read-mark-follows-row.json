@@ -1,0 +1,22 @@
+{
+  "id": "workspaces-read-mark-follows-row",
+  "title": "A workspace row's Mark Workspace as Read / Unread offers the opposite of what the row shows (a workspace opened on the phone shows read while its Mac still counts it unread: the row offers Mark as Unread, and Mark as Unread shows it unread again); the mark sits beside Pin and Archive in the row's menu and beside Close in its trailing swipe, never in Options, light and dark",
+  "source": ["regression:workspaces-read-mark-follows-row"],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceGridMenuTests",
+    "CmuxMobileWorkspacesTests/OpeningTabTests",
+    "CmuxMobileModelTests/WorkspaceArrangeCreatorTests"
+  ],
+  "ui": ["WorkspaceReadMarkUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/Workspace.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AppStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesListMenus.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceGridMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+WorkspaceMenu.swift",
+    "cmux-next-ios/UITests/WorkspaceReadMarkUITests.swift"
+  ]
+}

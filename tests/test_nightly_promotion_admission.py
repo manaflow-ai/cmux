@@ -28,20 +28,34 @@ activity, deployment approvals) and checks the decision the workflow acts on:
 
 from __future__ import annotations
 
+import atexit
+from functools import lru_cache
 import json
 import os
+import select
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_SAFE_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "scripts" / "ci" / "promote-nightly-next.mjs"
 SURFACE = (ROOT / ".github" / "release-surface.txt").read_text(encoding="utf-8")
 WORKFLOW = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=1)
+def _workflow_doc() -> dict:
+    return yaml.load(WORKFLOW, Loader=_YAML_SAFE_LOADER)
+
+
 # nightly.yml keeps its github-script bodies here and requires them by path (#80506).
 NIGHTLY_SCRIPTS = ROOT / ".github" / "scripts" / "nightly"
 
@@ -51,16 +65,18 @@ def required_script(name: str) -> str:
     assert f"require('./.github/scripts/nightly/{name}')" in WORKFLOW, name
     return (NIGHTLY_SCRIPTS / name).read_text(encoding="utf-8")
 
+
 CURRENT = "c" * 40
 MID = "d" * 40
 SHA = "a" * 40
 NEWER = "b" * 40
 
 HARNESS = r"""
-// From a file: a long range's scenario is over Linux's 128 KiB limit for one
-// environment variable (E2BIG).
-const scenario = JSON.parse((await import('node:fs')).readFileSync(process.env.SCENARIO_FILE, 'utf8'));
+import * as readline from 'node:readline';
+
 const guard = await import(process.env.GUARD);
+
+async function runCase(scenario) {
 const calls = { dispatchStatuses: [], runs: 0, jobs: 0, activityPages: 0, moves: 0, comparePages: 0, trees: 0, commitReads: 0, commitInFlight: 0, commitMaxInFlight: 0 };
 const pullsListCommits = Symbol('listCommits');
 const notices = [];
@@ -240,7 +256,20 @@ if (scenario.movedTo !== undefined) {
   try { await guard.move({ writer: moved, github: moved, owner: 'manaflow-ai', repo: 'cmux', decision }); }
   catch (error) { moveError = error.message; }
 }
-console.log(JSON.stringify({ decision, ack, calls, notices, moveError, newest }));
+return { decision, ack, calls, notices, moveError, newest };
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const line of rl) {
+  if (!line) continue;
+  try {
+    const scenario = JSON.parse(line);
+    const result = await runCase(scenario);
+    process.stdout.write(JSON.stringify({ ok: true, result }) + '\n');
+  } catch (err) {
+    process.stdout.write(JSON.stringify({ ok: false, error: err && err.stack ? err.stack : String(err) }) + '\n');
+  }
+}
 """
 
 
@@ -294,19 +323,79 @@ def scenario(**overrides) -> dict:
     return base
 
 
-def run(case: dict) -> dict:
-    with tempfile.NamedTemporaryFile("w", suffix=".json") as scenario_file:
-        json.dump(case, scenario_file)
-        scenario_file.flush()
-        result = subprocess.run(
+_NODE_WORKER: subprocess.Popen[str] | None = None
+_NODE_WORKER_GUARD: str | None = None
+
+
+def _close_worker() -> None:
+    global _NODE_WORKER, _NODE_WORKER_GUARD
+    proc = _NODE_WORKER
+    _NODE_WORKER = None
+    _NODE_WORKER_GUARD = None
+    if proc is None:
+        return
+    try:
+        if proc.stdin is not None:
+            proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+    for stream in (proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+atexit.register(_close_worker)
+
+
+def _get_worker() -> subprocess.Popen[str]:
+    global _NODE_WORKER, _NODE_WORKER_GUARD
+    guard_path = str(GUARD)
+    if _NODE_WORKER is None or _NODE_WORKER.poll() is not None or _NODE_WORKER_GUARD != guard_path:
+        _close_worker()
+        _NODE_WORKER_GUARD = guard_path
+        _NODE_WORKER = subprocess.Popen(
             ["node", "--input-type=module", "-e", HARNESS],
             cwd=ROOT,
-            env={**os.environ, "SCENARIO_FILE": scenario_file.name, "GUARD": str(GUARD)},
-            capture_output=True, text=True, check=False,
+            env={**os.environ, "GUARD": guard_path},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
-    if result.returncode:
-        raise RuntimeError(result.stderr)
-    return json.loads(result.stdout)
+    return _NODE_WORKER
+
+
+def run(case: dict) -> dict:
+    proc = _get_worker()
+    assert proc.stdin is not None and proc.stdout is not None
+    try:
+        proc.stdin.write(json.dumps(case) + "\n")
+        proc.stdin.flush()
+    except OSError as exc:
+        err = proc.stderr.read() if proc.stderr is not None else ""
+        _close_worker()
+        raise RuntimeError(err or str(exc)) from exc
+    ready, _, _ = select.select([proc.stdout], [], [], 60)
+    if not ready:
+        _close_worker()
+        raise RuntimeError("node harness timed out after 60s")
+    line = proc.stdout.readline()
+    if not line:
+        err = proc.stderr.read() if proc.stderr is not None else ""
+        _close_worker()
+        raise RuntimeError(err or "node harness exited without output")
+    reply = json.loads(line)
+    if not reply.get("ok"):
+        raise RuntimeError(reply.get("error", "node harness failed"))
+    return reply["result"]
 
 
 LANDER_RULE_ON = SURFACE.replace("@require_non_lander_approver off", "@require_non_lander_approver on")
@@ -918,9 +1007,7 @@ def request_title_pattern():
 
 def dispatch_inputs(**set_inputs) -> dict:
     """nightly.yml's workflow_dispatch inputs at their defaults, with set_inputs over them."""
-    import yaml
-
-    document = yaml.safe_load(WORKFLOW)
+    document = _workflow_doc()
     declared = (document.get("on") or document.get(True))["workflow_dispatch"]["inputs"]
     inputs = {name: spec.get("default", False if spec.get("type") == "boolean" else "")
               for name, spec in declared.items()}
@@ -939,8 +1026,6 @@ def promotion_title_failures(run_name: str) -> list[str]:
     """What keeps guard.evictedPromotions() from reading a promotion's commit out of its title, read by rendering the
     run-name for each dispatch, not by its clause order: a promotion dispatch (alone or debounced) must render
     REQUEST_TITLE with its commit, and no other dispatch, schedule or push may."""
-    import yaml
-
     pattern = request_title_pattern()
     failures = []
     for extra in ({}, {"promote_nightly_next_debounce": True}):
@@ -948,7 +1033,7 @@ def promotion_title_failures(run_name: str) -> list[str]:
         match = pattern.fullmatch(title)
         if not match or match.group(1) != PROMOTE_SHA:
             failures.append(f"a promotion dispatch {extra or ''} is titled {title!r}")
-    document = yaml.safe_load(WORKFLOW)
+    document = _workflow_doc()
     declared = (document.get("on") or document.get(True))["workflow_dispatch"]["inputs"]
     others = []
     for name, spec in declared.items():
@@ -972,17 +1057,13 @@ def promotion_title_failures(run_name: str) -> list[str]:
 
 def run_name_with(first_clause: str) -> str:
     """nightly.yml's run-name with first_clause put ahead of its first clause."""
-    import yaml
-
-    run_name = yaml.safe_load(WORKFLOW)["run-name"]
+    run_name = _workflow_doc()["run-name"]
     assert run_name.startswith("${{ "), run_name
     return "${{ " + first_clause + " || " + run_name[len("${{ "):]
 
 
 def test_the_request_title_rule_reads_the_run_name_not_its_text() -> None:
-    import yaml
-
-    assert promotion_title_failures(yaml.safe_load(WORKFLOW)["run-name"]) == []
+    assert promotion_title_failures(_workflow_doc()["run-name"]) == []
     # A clause a promotion dispatch never sets may come first (#80173 put rc_dry=intel there): no test edit.
     assert promotion_title_failures(run_name_with("inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'")) == []
     assert promotion_title_failures(run_name_with("inputs.nightly_next_loop_retry && format('Retry ({0})', "
@@ -993,9 +1074,7 @@ def test_a_title_that_hides_the_promotion_fails() -> None:
     # A clause a promotion dispatch also meets, ahead of the promotion clause.
     assert promotion_title_failures(run_name_with("github.event_name == 'workflow_dispatch' && 'Manual nightly'")) != []
     # A promotion title the guard cannot parse.
-    import yaml
-
-    run_name = yaml.safe_load(WORKFLOW)["run-name"].replace("'Promote nightly-next to {0}'", "'Promote {0}'")
+    run_name = _workflow_doc()["run-name"].replace("'Promote nightly-next to {0}'", "'Promote {0}'")
     assert promotion_title_failures(run_name) != []
     # Another dispatch titled as a promotion: the guard would evict a promotion that never ran.
     assert promotion_title_failures(run_name_with(
@@ -1003,9 +1082,7 @@ def test_a_title_that_hides_the_promotion_fails() -> None:
 
 
 def test_the_request_title_names_its_commit() -> None:
-    import yaml
-
-    data = yaml.safe_load(WORKFLOW)
+    data = _workflow_doc()
     # guard.evictedPromotions() parses this title (REQUEST_TITLE).
     run_name = data["run-name"]
     assert promotion_title_failures(run_name) == [], promotion_title_failures(run_name)
@@ -1021,9 +1098,7 @@ def test_workflow_runs_the_guard_from_main_and_gates_the_move() -> None:
     # promote-nightly-next moves a "needs-ack" decision like a "promote" one (scripts/ci/promote-nightly-next.mjs, #25995):
     # the release App mint and the move both run on it, and never on a dry run. Read parsed, so a YAML anchor
     # on the condition (&promote-or-ack-if) does not hide it.
-    import yaml
-
-    promote_steps = yaml.safe_load(WORKFLOW)["jobs"]["promote-nightly-next"]["steps"]
+    promote_steps = _workflow_doc()["jobs"]["promote-nightly-next"]["steps"]
     promote_or_ack = ("(steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
                       "steps.decide.outputs.dry_run != 'true'")
     mint = [step for step in promote_steps if step.get("id") == "app-token"]
@@ -1044,9 +1119,7 @@ def test_workflow_runs_the_guard_from_main_and_gates_the_move() -> None:
 
 
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:
-    import yaml
-
-    jobs = yaml.safe_load(WORKFLOW)["jobs"]
+    jobs = _workflow_doc()["jobs"]
     wait, move, decide_job = jobs["await-release-surface-ack"], jobs["promote-nightly-next-acked"], jobs["promote-nightly-next"]
     # The waiter: one shared non-cancelling group (a per-run group when the
     # scan failed), the approval environment only for needs-ack, no secrets.
@@ -1164,7 +1237,7 @@ try { await guard.trainVerifier('x.py', { spawn: answer(1, '', 'Traceback') })('
 console.log(JSON.stringify({ ok, bad, crashed }));
 """
     out = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, capture_output=True, text=True,
-                         env={**os.environ, "GUARD": str(GUARD)}, check=True)
+                         env={**os.environ, "GUARD": str(GUARD)}, check=True, timeout=60)
     result = json.loads(out.stdout)
     assert result["ok"] == {"ok": True, "reason": "fine"}
     assert result["bad"] == {"ok": False, "reason": "differs"}
@@ -1172,17 +1245,15 @@ console.log(JSON.stringify({ ok, bad, crashed }));
 
 
 def test_both_promote_decisions_pass_the_train_verifier() -> None:
-    import yaml
-
     # Each decision's script (one per job, required from nightly.yml) passes the train verifier.
     names = ("promote-decide.cjs", "promote-ack.cjs")
     for name in names:
         assert required_script(name).count("verifyTrain: guard.trainVerifier(") == 1, name
     # Each job that verifies the train checks out the verifier and the script. Read the parsed workflow: the
     # two jobs share their checkout step through a YAML anchor (#30471), so its text appears once.
-    jobs = yaml.safe_load(WORKFLOW)["jobs"]
+    jobs = _workflow_doc()["jobs"]
     verifying = [job for job in jobs.values()
-                 if any(f"require('./.github/scripts/nightly/{name}')" in yaml.safe_dump(job, width=10**9) for name in names)]
+                 if any(f"require('./.github/scripts/nightly/{name}')" in yaml.dump(job, Dumper=_YAML_SAFE_DUMPER, width=10**9) for name in names)]
     assert len(verifying) == 2
     for job in verifying:
         sparse = [str((step.get("with") or {}).get("sparse-checkout", "")) for step in job["steps"]]

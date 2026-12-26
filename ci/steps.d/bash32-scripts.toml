@@ -10,6 +10,8 @@
 job = "linux"
 land_gate = true
 pr_scope = false
+# reads_diff = false: check-bash32-parse.sh --every --no-parse scans every tracked .sh file on the tree, never the diff.
+reads_diff = false
 timeout = 120
 title = "Shell scripts: nothing macOS bash 3.2 lacks"
 about = "scripts/ci/check-bash32-parse.sh --every --no-parse: every tracked shell script (zsh ones and the Linux VM images aside) has no bash 4 builtin, expansion or syntax, unless it says # bash32-parse: skip (WHY)"

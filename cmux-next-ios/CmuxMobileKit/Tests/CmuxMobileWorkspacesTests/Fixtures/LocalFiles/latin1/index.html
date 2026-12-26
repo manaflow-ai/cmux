@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="iso-8859-1"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>latin1/index.html</title>
+<script>
+window.__expected = 1; window.__checks = []; window.__checksExpected = 1;
+</script>
+</head>
+<body>
+<p id="t">Latin-1 bytes: café, naïve, über, £5, declared with meta charset.</p>
+<img src="../assets/img/red.png" width=32>
+<script>if (document.getElementById('t').textContent.indexOf('caf\u00e9') >= 0) __checks.push('latin1-decoded');</script>
+</body></html>

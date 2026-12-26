@@ -163,7 +163,7 @@ public final class TerminalSurfaceView: NSView {
 
     // Keyboard state (TerminalSurfaceView+Keyboard.swift); markedSelection is the IME's caret in markedText.
     var markedText = NSMutableAttributedString(), markedSelection = NSRange()
-    var keyTextAccumulator: [String]?
+    var keyInput: TerminalKeyInput?
     /// A UTF-16 lead surrogate an input method inserted alone (UnicodeHexInput); the next
     /// insertText brings its trail (upstream Ghostty #13737).
     var leadSurrogate: UTF16.CodeUnit?

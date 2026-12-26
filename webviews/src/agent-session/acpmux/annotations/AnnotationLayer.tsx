@@ -50,7 +50,13 @@ const transcriptSurface: AnnotationSurface<ResponseAnnotation, SelectionCandidat
     return { root, rows: "[data-row-id]", mounts: root?.querySelector(".acpmux-thread") ?? root };
   },
   keeps: (target) => Boolean(target.closest(".acpmux-composer-box, .acpmux-dock, .acpmux-row.acpmux-assistant")),
-  scroller: (doc, node) => transcriptRoot(doc, node),
+  // Anchor inside .acpmux-thread (not just .acpmux-scroll) so markers, toolbar, and editor ride
+  // both native scrolling and VirtualTranscript's compositor `translate` animations (composer
+  // newlines, composer hat/dock resizes, send glides) without detaching from their words.
+  scroller: (doc, node) => {
+    const root = transcriptRoot(doc, node);
+    return root?.querySelector(".acpmux-thread") ?? root;
+  },
 };
 
 export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: string; doc?: Document }) {

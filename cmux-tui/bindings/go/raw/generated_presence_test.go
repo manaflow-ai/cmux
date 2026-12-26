@@ -11345,6 +11345,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "kind", true, "\"normal\"")
 	})
+	t.Run("Workspace.Label", func(t *testing.T) {
+		var missing Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Label.IsAbsent() {
+			t.Fatal("Label did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "label", false, "")
+		var nullValue Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[],\"label\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Label.IsNull() {
+			t.Fatal("Label did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "label", true, "null")
+		var presentValue Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[],\"label\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Label.Get(); !ok {
+			t.Fatal("Label did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "label", true, "\"value\"")
+	})
 	t.Run("Workspace.MarkedUnread", func(t *testing.T) {
 		var missing Workspace
 		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[]}"), &missing); err != nil {
@@ -41863,6 +41889,162 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "transaction", true, "1")
 	})
+	t.Run("SetWorkspaceLabelRequest.Key", func(t *testing.T) {
+		var missing SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Key.IsAbsent() {
+			t.Fatal("Key did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "key", false, "")
+		var nullValue SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{\"key\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Key.IsNull() {
+			t.Fatal("Key did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "key", true, "null")
+		var presentValue SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{\"key\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Key.Get(); !ok {
+			t.Fatal("Key did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "key", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceLabelRequest.Label", func(t *testing.T) {
+		var missing SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Label.IsAbsent() {
+			t.Fatal("Label did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "label", false, "")
+		var nullValue SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{\"label\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Label.IsNull() {
+			t.Fatal("Label did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "label", true, "null")
+		var presentValue SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{\"label\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Label.Get(); !ok {
+			t.Fatal("Label did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "label", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceLabelRequest.Workspace", func(t *testing.T) {
+		var missing SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Workspace.IsAbsent() {
+			t.Fatal("Workspace did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "workspace", false, "")
+		var nullValue SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{\"workspace\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Workspace.IsNull() {
+			t.Fatal("Workspace did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "workspace", true, "null")
+		var presentValue SetWorkspaceLabelRequest
+		if err := json.Unmarshal([]byte("{\"workspace\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Workspace.Get(); !ok {
+			t.Fatal("Workspace did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "workspace", true, "1")
+	})
+	t.Run("SetWorkspaceLabelOptions.Key", func(t *testing.T) {
+		var missing SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Key.IsAbsent() {
+			t.Fatal("Key did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "key", false, "")
+		var nullValue SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{\"key\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Key.IsNull() {
+			t.Fatal("Key did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "key", true, "null")
+		var presentValue SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{\"key\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Key.Get(); !ok {
+			t.Fatal("Key did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "key", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceLabelOptions.Label", func(t *testing.T) {
+		var missing SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Label.IsAbsent() {
+			t.Fatal("Label did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "label", false, "")
+		var nullValue SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{\"label\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Label.IsNull() {
+			t.Fatal("Label did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "label", true, "null")
+		var presentValue SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{\"label\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Label.Get(); !ok {
+			t.Fatal("Label did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "label", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceLabelOptions.Workspace", func(t *testing.T) {
+		var missing SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Workspace.IsAbsent() {
+			t.Fatal("Workspace did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "workspace", false, "")
+		var nullValue SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{\"workspace\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Workspace.IsNull() {
+			t.Fatal("Workspace did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "workspace", true, "null")
+		var presentValue SetWorkspaceLabelOptions
+		if err := json.Unmarshal([]byte("{\"workspace\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Workspace.Get(); !ok {
+			t.Fatal("Workspace did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "workspace", true, "1")
+	})
 	t.Run("SetWorkspaceMetadataRequest.Color", func(t *testing.T) {
 		var missing SetWorkspaceMetadataRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -72339,8 +72521,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2047
-	generatedOptionalNullableFieldCount    = 1415
+	generatedFieldShapeCount               = 2054
+	generatedOptionalNullableFieldCount    = 1422
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 451
 	generatedRequiredFieldCount            = 1689

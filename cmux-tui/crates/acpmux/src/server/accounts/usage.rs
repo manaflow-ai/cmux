@@ -39,6 +39,8 @@ pub(crate) mod claude_usage;
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// A read this recent answers again: a page refresh after each gesture starts no new Codex.
 const FRESH: Duration = Duration::from_secs(60);
+/// Cap on in-memory usage answers kept per login folder (`LAST`) and persisted account (`KEPT`).
+const MAX_CACHED_ACCOUNTS: usize = 128;
 /// At most this many Codex processes read at once, however many accounts or callers ask.
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 /// The last answer per login folder: when it was read (for [`FRESH`]), when in unix ms (the
@@ -85,10 +87,35 @@ async fn kept_answers() -> tokio::sync::MutexGuard<'static, Option<serde_json::M
 }
 
 /// Keeps `id`'s newest answer for the next `keptOnly` ask, on disk too.
+fn record_kept(map: &mut serde_json::Map<String, Value>, id: String, entry: Value) {
+    if !map.contains_key(&id) && map.len() >= MAX_CACHED_ACCOUNTS {
+        let oldest = map
+            .iter()
+            .min_by_key(|(_, v)| v.get("updatedAt").and_then(Value::as_i64).unwrap_or(i64::MIN))
+            .map(|(k, _)| k.clone());
+        if let Some(oldest) = oldest {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(id, entry);
+}
+
+fn record_last(map: &mut HashMap<PathBuf, Read>, key: PathBuf, read: Read, now: Instant) {
+    if !map.contains_key(&key) && map.len() >= MAX_CACHED_ACCOUNTS {
+        map.retain(|_, r| now.saturating_duration_since(r.at) < FRESH);
+        if map.len() >= MAX_CACHED_ACCOUNTS
+            && let Some(oldest) = map.iter().min_by_key(|(_, r)| r.at).map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(key, read);
+}
+
 async fn keep(id: &str, limits: &Value, at_ms: i64) {
     let mut kept = kept_answers().await;
     let map = kept.get_or_insert_with(Default::default);
-    map.insert(id.to_owned(), json!({"usageLimits": limits, "updatedAt": at_ms}));
+    record_kept(map, id.to_owned(), json!({"usageLimits": limits, "updatedAt": at_ms}));
     if let Ok(bytes) = serde_json::to_vec(&Value::Object(map.clone())) {
         crate::config::write_atomic_later(&kept_path(), bytes);
     }
@@ -131,8 +158,9 @@ where
         Ok(limits) => {
             let at_ms = now_ms();
             if let Ok(mut last) = LAST.lock() {
-                let read = Read { at: Instant::now(), at_ms, limits: limits.clone() };
-                last.insert(key, read);
+                let now = Instant::now();
+                let read = Read { at: now, at_ms, limits: limits.clone() };
+                record_last(&mut last, key, read, now);
             }
             if !limits.is_null() {
                 keep(id, &limits, at_ms).await;

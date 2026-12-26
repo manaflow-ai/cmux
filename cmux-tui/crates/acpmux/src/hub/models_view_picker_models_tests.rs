@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn profile_models_cannot_reintroduce_disabled_or_refused_options() {
+    let mut models = vec![json!({"id":"cloud/one"}), json!({"id":"local/two"})];
+    let disabled = ["local/two".to_owned()];
+    drop_disabled(&mut models, &disabled);
+    assert_eq!(models, [json!({"id":"cloud/one"})]);
+    let mut refused = std::collections::HashMap::new();
+    assert!(!allows_profile_models("opencode", &disabled, &refused));
+    assert!(!allows_profile_models("pi", &[], &refused));
+    refused.insert(("pi".into(), "local/two".into()), "unsupported".into());
+    assert!(allows_profile_models("opencode", &[], &refused));
+    refused.insert(("opencode".into(), "local/two".into()), "unsupported".into());
+    assert!(!allows_profile_models("opencode", &[], &refused));
+}
+
+#[test]
 fn harness_picker_order_survives_catalog_order_and_aliases() {
     let models = vec![
         json!({"id": "release-b", "aliases": ["b"]}),
@@ -286,6 +301,38 @@ fn a_reported_slug_name_reads_by_the_catalogs_name_and_keeps_its_id() {
             ("claude-opus-5-5-thinking", "Opus 5.5 Thinking"),
         ]
     );
+}
+
+/// Claude Code's live list names only its current releases (Opus 5.5, Fable 5.2, Sonnet 5.5,
+/// Haiku 5.5), while `--model` and `/model` take any release id. Every catalog Claude release is
+/// offered; the live ones lead `topModels`, so pickers list the rest as older models (Aziz,
+/// 2026-12-19: "is it possible to also show older models").
+#[test]
+fn claude_code_offers_older_catalog_releases_beside_its_live_list() {
+    let catalog =
+        crate::catalog::schema::parse(crate::catalog::BUNDLED.inflate().as_bytes()).unwrap();
+    let curated = catalog.harnesses.iter().find(|h| h.id == "claude").unwrap();
+    let live: Vec<(String, String)> = [
+        ("default", "Default"),
+        ("claude-opus-5-5", "Opus 5.5"),
+        ("claude-fable-5-2", "Fable 5.2"),
+        ("claude-sonnet-5-5", "Sonnet 5.5"),
+        ("claude-haiku-5-5", "Haiku 5.5"),
+    ]
+    .map(|(id, name)| (id.to_owned(), name.to_owned()))
+    .to_vec();
+    let offered = offered(&HarnessKind::ClaudeStdio, Some(curated), &catalog, &live, true);
+    let ids: Vec<&str> = offered.iter().filter_map(|m| m["id"].as_str()).collect();
+    for model in &curated.models {
+        assert!(ids.contains(&model.id.as_str()), "{} is offered: {ids:?}", model.id);
+    }
+    assert!(ids.contains(&"claude-opus-4-8"), "an older release: {ids:?}");
+    let top = picker_models(&live, &offered);
+    assert_eq!(
+        top,
+        ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    );
+    assert!(!top.iter().any(|id| id == "claude-opus-4-8"), "older releases are not current");
 }
 
 #[test]

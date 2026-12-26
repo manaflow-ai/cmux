@@ -49,6 +49,7 @@ impl ChildAgent {
             responses.push(rx);
         }
         let pending = Arc::new(Mutex::new(Pending {
+            prompt: None,
             map,
             orphans: Default::default(),
             cancelled: Default::default(),

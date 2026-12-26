@@ -1,5 +1,5 @@
 #if canImport(AppKit)
-public import AppKit
+import AppKit
 
 extension NSMenuItem {
 }

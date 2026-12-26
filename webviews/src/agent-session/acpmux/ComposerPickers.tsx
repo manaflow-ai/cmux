@@ -324,7 +324,7 @@ export function ComposerPickers({
   );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
-  // The model button is the row's one model control (Leo 2026-10-20): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
+  // The model button is the row's one model control (Leo 2026-10-20; Austin 2026-12-21, after cmux#82027 split effort out to match the iPhone: one picker on the Mac, never two): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
   const { showContextUsage, harnessSwitch, reasoningSlider, reasoningSliderStyle } = useComposerSettings();
   const studio = useComposerLook() === "studio";
   const chatAccounts = useChatAccounts();
@@ -732,11 +732,13 @@ export function ComposerPickers({
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
   }, [forks, sessionId]);
+  const harnessKind = snapshot.catalog.find((entry) => entry.id === harness)?.kind;
+  const droppedHere = (id: string | undefined) => sessionDroppedModel(id, summary?.configOptions, harnessKind);
   // A harness that can't run here is never held. A same-harness pick is held only when the live
   // session's model option dropped that model (e.g. `agy acp` dropping a model mid-session), so
   // the next message forks onto a fresh process that runs it.
   const hold = (picked: { harness: string; model?: string; effort?: string; fast?: boolean; name?: string }) => {
-    const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
+    const canHoldSameHarness = picked.harness === harness && droppedHere(picked.model);
     if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
       return;
     rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
@@ -772,7 +774,7 @@ export function ComposerPickers({
     // If the live session dropped this model from its advertised model configOption (e.g. `agy acp`
     // dropping `gemini-4-neon` mid-session), an in-place `set_config_option` would fail with
     // `Unknown model ID`; hold a same-harness fork so the next message starts a fresh process on it.
-    if (forks && harness && sessionDroppedModel(pickedModel, summary?.configOptions)) {
+    if (forks && harness && droppedHere(pickedModel)) {
       hold({ harness, model: pickedModel, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
     }
@@ -854,7 +856,7 @@ export function ComposerPickers({
       switchHarness(picked.harness, picked.model, Object.keys(held).length > 0 ? held : undefined);
       return;
     }
-    if (picked.harness === harness && forks && sessionDroppedModel(picked.model, summary?.configOptions)) {
+    if (picked.harness === harness && forks && droppedHere(picked.model)) {
       const targetEffort = resolvedEffortFor(picked.model, picked.effort);
       hold({ ...picked, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;

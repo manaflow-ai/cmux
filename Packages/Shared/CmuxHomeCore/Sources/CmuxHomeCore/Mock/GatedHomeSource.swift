@@ -8,6 +8,17 @@ public final class GatedHomeSource: HomeSource, @unchecked Sendable {
     private let inner: any HomeSource
     private let lock = NSLock()
     private var holding = false
+    private var holdHistory = false
+    private var tailLimit: Int?
+    private var historyCount = 0
+    public var historyReads: Int { lock.withLock { historyCount } }
+
+    func gateHistory(tail: Int) {
+        lock.withLock {
+            tailLimit = tail
+            holdHistory = true
+        }
+    }
     private var held: [CheckedContinuation<Void, Never>] = []
     private var reads: [ConversationID] = []
     private var closed: [ConversationID] = []
@@ -42,6 +53,7 @@ public final class GatedHomeSource: HomeSource, @unchecked Sendable {
     public func release() {
         let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
             holding = false
+            holdHistory = false
             defer { held = [] }
             return held
         }
@@ -62,11 +74,20 @@ public final class GatedHomeSource: HomeSource, @unchecked Sendable {
             if !wait { continuation.resume() }
         }
         defer { lock.withLock { steps.append(.readReturned(conversation)) } }
-        return try await inner.snapshot(of: conversation, tail: tail)
+        let count = lock.withLock { min(tail, tailLimit ?? tail) }
+        return try await inner.snapshot(of: conversation, tail: count)
     }
 
     public func history(of conversation: ConversationID, before beforeSeq: Seq, limit: Int) async throws -> [Message] {
-        try await inner.history(of: conversation, before: beforeSeq, limit: limit)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let wait = lock.withLock { () -> Bool in
+                historyCount += 1
+                if holdHistory { held.append(continuation) }
+                return holdHistory
+            }
+            if !wait { continuation.resume() }
+        }
+        return try await inner.history(of: conversation, before: beforeSeq, limit: limit)
     }
 
     public func submit(_ intent: HomeIntent) async throws -> HomeOpResult { try await inner.submit(intent) }

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+@testable import CmuxNextApp
 @testable import CmuxNextTabs
 import Testing
 
@@ -85,5 +86,66 @@ import Testing
             else if plan.folded.count < 3 { #expect(abs(plan.drawnWidth - room) < 0.25) }
             #expect(!plan.folded.contains(0), "an item outside the order never folds")
         }
+    }
+
+    @Test func switchingBetweenGuiChatsReusesNativeButtonsInPlace() {
+        let bar = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 320, height: 32))
+        let chatATools = [
+            PaneTabRowTool(id: "session-info", symbol: "sidebar.right", label: "Session Info", enabled: true, toggled: true),
+            PaneTabRowTool(id: "terminal", symbol: "terminal", label: "Terminal", enabled: true, toggled: false),
+            PaneTabRowTool(id: "browser", symbol: "globe", label: "Browser", enabled: true, toggled: false),
+            PaneTabRowTool(id: "chat-menu", symbol: "ellipsis", label: "Chat Menu", enabled: true, toggled: false),
+        ]
+        bar.show([], nativeItems: chatATools)
+        let firstButtons = bar.nativeButtons
+        #expect(firstButtons.count == 4)
+        #expect(firstButtons[0].state == .on)
+
+        // Switching to chat B with matching tool slots updates buttons in-place without recreating views.
+        let chatBTools = [
+            PaneTabRowTool(id: "session-info", symbol: "sidebar.right", label: "Session Info", enabled: true, toggled: false),
+            PaneTabRowTool(id: "terminal", symbol: "terminal", label: "Terminal", enabled: true, toggled: true),
+            PaneTabRowTool(id: "browser", symbol: "globe", label: "Browser", enabled: true, toggled: false),
+            PaneTabRowTool(id: "chat-menu", symbol: "ellipsis", label: "Chat Menu", enabled: true, toggled: false),
+        ]
+        bar.show([], nativeItems: chatBTools)
+        #expect(bar.nativeButtons.count == 4)
+        for (a, b) in zip(firstButtons, bar.nativeButtons) {
+            #expect(a === b, "matching native buttons should be updated in-place, never unloaded")
+        }
+        #expect(bar.nativeButtons[0].state == .off)
+        #expect(bar.nativeButtons[1].state == .on)
+    }
+
+    @Test func paneToolbarCarriesChatToolsWhileAwaitingNextGuiChatPublish() {
+        let toolbar = PaneToolbar(registry: { nil })
+        let chatTools = [
+            PaneTabRowTool(id: "session-info", symbol: "sidebar.right", label: "Session Info", enabled: true, toggled: true),
+            PaneTabRowTool(id: "terminal", symbol: "terminal", label: "Terminal", enabled: true, toggled: false),
+            PaneTabRowTool(id: "chat-menu", symbol: "ellipsis", label: "Chat Menu", enabled: true, toggled: false),
+        ]
+        toolbar.update(target: "chat-a", kind: nil, nativeItems: chatTools, nativeEnabled: true, awaitingNativeTools: false)
+        let buttonsBefore = toolbar.view.nativeButtons
+        #expect(buttonsBefore.count == 3)
+
+        // Switching to chat B before chat B publishes its tools holds the same button slots (disabled, untoggled).
+        toolbar.update(target: "chat-b", kind: nil, nativeItems: [], nativeEnabled: true, awaitingNativeTools: true)
+        #expect(toolbar.view.nativeButtons.count == 3)
+        for (a, b) in zip(buttonsBefore, toolbar.view.nativeButtons) {
+            #expect(a === b, "carried buttons stay mounted in-place while next chat loads")
+            #expect(b.isEnabled == false)
+            #expect(b.state == .off)
+        }
+
+        // Once chat B publishes, they re-enable in-place without recreating views.
+        toolbar.update(target: "chat-b", kind: nil, nativeItems: chatTools, nativeEnabled: true, awaitingNativeTools: false)
+        for (a, b) in zip(buttonsBefore, toolbar.view.nativeButtons) {
+            #expect(a === b)
+            #expect(b.isEnabled == true)
+        }
+
+        // Switching to a browser tab clears native tools cleanly.
+        toolbar.update(target: "browser-1", kind: .browser, nativeItems: [], nativeEnabled: false, awaitingNativeTools: false)
+        #expect(toolbar.view.nativeButtons.isEmpty)
     }
 }

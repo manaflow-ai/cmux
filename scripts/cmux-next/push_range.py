@@ -711,6 +711,7 @@ def given_range(repo: Path, base: str, head: str) -> OwnRange:
 
 UPSTREAM_FETCH_SECONDS = 30
 UPSTREAM_REFRESH_FILE = "upstream-refresh"
+MID_FETCH = "an earlier check of this push was stopped mid-fetch"  # the stamp while a fetch runs (refresh_upstream)
 # Never a credential prompt of any kind (cmux#41310 review: GIT_TERMINAL_PROMPT=0 alone left GIT_ASKPASS, core.askPass
 # and SSH_ASKPASS free to open a window or wait out the limit): an empty GIT_ASKPASS stops git before core.askPass and
 # SSH_ASKPASS (git takes the first one set, and runs none when it is empty), an empty SSH_ASKPASS with
@@ -838,10 +839,15 @@ def refresh_upstream(repo: Path, remote: str | None, upstream_ref: str = UPSTREA
     try:
         if lock is not None:
             fcntl.flock(lock, fcntl.LOCK_EX)
-        if (why := stamped()) is None:
-            # Stamped before it starts too (cmux#41750 review): a checker killed mid-fetch (the fast tier's 4 s
-            # SIGKILL) runs no code after, and its run's next checker would fetch again.
-            write_stamp("an earlier check of this push was stopped mid-fetch")
+        why = stamped()
+        # The flock is held for a whole fetch and dropped when its holder dies, so holding it and reading MID_FETCH
+        # means that holder was killed mid-fetch (the fast tier's 4 s SIGKILL; a feat fetch takes 20 s or more on a
+        # loaded Mac). Fetch again: taking the sentinel as the answer left every later checker of the run, the gate
+        # with its own longer limit too, on the stale copy (2026-12-19: every push of one branch for 2 h).
+        if why is None or (why == MID_FETCH and lock is not None):
+            # Stamped before it starts too (cmux#41750 review): a checker killed mid-fetch runs no code after, and
+            # its fetch ends with it (_FETCH_WATCHDOG), so the next checker's fetch never runs beside it.
+            write_stamp(MID_FETCH)
             why = _fetch_upstream(repo, name, branch, tracked)
             write_stamp(why)
     finally:

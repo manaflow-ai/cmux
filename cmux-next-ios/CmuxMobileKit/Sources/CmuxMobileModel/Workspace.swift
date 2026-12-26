@@ -45,6 +45,14 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
     public var pinIndex: Int?
     /// The pinned tile's layout item, for Unpin (`sidebar_layout` item id).
     public var pinItemID: String?
+    /// Archived in the Mac's sidebar (its document's `extra.archived`, or its group's): the Mac
+    /// lists it last in its group, or among its section's loose rows, and draws it dimmed.
+    public var isArchived: Bool = false
+    /// Pinned inside its group on the Mac (`extra.pinned` on a group member): it stays in its group,
+    /// first there, and draws the pin mark. Never set with ``isPinned`` (a Pinned band row).
+    public var isPinnedInGroup: Bool = false
+    /// Pinned on the Mac either way: in its Pinned band or inside its group. Pin / Unpin read this.
+    public var isPinnedAnywhere: Bool { isPinned || isPinnedInGroup }
     /// The place in the Mac's sidebar (its personal order, else the daemon's
     /// workspace order). Nil when the Mac's order is not known (mock data).
     public var sidebarIndex: Int?
@@ -117,10 +125,21 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
 }
 
 extension Workspace {
+    /// Whether this phone shows the workspace unread, having last opened it at `seenAt`: the Mac's
+    /// flag (`hasUnread`), unless the phone opened it since its last activity. The row's Done
+    /// (`WorkspaceStatus`) and every Mark as Read / Unread read this one answer, so the toggle
+    /// always offers the opposite of what the row shows.
+    public func showsUnread(seenAt: Date?) -> Bool {
+        hasUnread && (seenAt.map { $0 < lastActivityAt } ?? true)
+    }
+}
+
+extension Workspace {
     enum CodingKeys: String, CodingKey {
         case id, macID, title, directory, branch, tabs, lastActivityAt, hasActivityTime, focusOrder, activeTabID
         case needsAttention, isWorking, hasUnread, colorHex, icon
         case isPinned, pinIndex, pinItemID, sidebarIndex, resourceID, hasCustomTitle, isHome, group, screens
+        case isArchived, isPinnedInGroup
     }
 
     /// As the compiler wrote it while the tabs and the screens were stored here: the same keys,
@@ -152,6 +171,8 @@ extension Workspace {
         try c.encode(isHome, forKey: .isHome)
         try c.encodeIfPresent(group, forKey: .group)
         try c.encode(payload.screens, forKey: .screens)
+        if isArchived { try c.encode(isArchived, forKey: .isArchived) }
+        if isPinnedInGroup { try c.encode(isPinnedInGroup, forKey: .isPinnedInGroup) }
     }
 
     /// Snapshots saved before a field existed still load (it takes its default).
@@ -183,6 +204,8 @@ extension Workspace {
         hasCustomTitle = try c.decodeIfPresent(Bool.self, forKey: .hasCustomTitle) ?? false
         isHome = try c.decodeIfPresent(Bool.self, forKey: .isHome) ?? false
         group = try c.decodeIfPresent(MacWorkspaceGroup.self, forKey: .group)
+        isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
+        isPinnedInGroup = try c.decodeIfPresent(Bool.self, forKey: .isPinnedInGroup) ?? false
     }
 }
 

@@ -1676,6 +1676,16 @@
       "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 9c15b320f5eaf6fb9ebbc86285b4bed513aafb9a",
       "expiry": "2027-03-16",
       "note": "Decided in main before LaunchShell (which needs the answer synchronously before the first frame), only while onboarding.v2.finished is unset: a directory listing of classic's Application Support folder, and of session-history/ only when no main save is there."
+    },
+    {
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/FirstLaunchOnboarding.swift",
+      "text": "return allowBlocking(.firstLaunchClassicProbe) { FileManager.checked.fileExists(atPath: file.path) }",
+      "state": "reviewed",
+      "author": "lucasr1b",
+      "owner": "lucasr1b",
+      "receipt": "Review (Codex launch recovery reviewer): SHIP at f9c1a3e3d3487ae251c9ee6471fd4aa5df3f4687",
+      "expiry": "2027-03-20",
+      "note": "Launch needs the route before it selects the first window. With no prior v2 evidence, check only metadata for the saved sidebar and cmux.json, at most two known paths. No file contents are read."
     }
   ],
   "observer_wrappers": [

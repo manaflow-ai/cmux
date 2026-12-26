@@ -41,7 +41,15 @@ pub fn parse(path: &str) -> Option<Route> {
 impl Route {
     /// The cache and authorization key: GitHub names are case-insensitive.
     pub fn key(&self) -> String {
-        format!("{}/{}", self.owner.to_ascii_lowercase(), self.repo.to_ascii_lowercase())
+        let mut out = String::with_capacity(self.owner.len() + 1 + self.repo.len());
+        for b in self.owner.bytes() {
+            out.push(char::from(b.to_ascii_lowercase()));
+        }
+        out.push('/');
+        for b in self.repo.bytes() {
+            out.push(char::from(b.to_ascii_lowercase()));
+        }
+        out
     }
 
     /// `<base>/OWNER/REPO.git/<tail>`.

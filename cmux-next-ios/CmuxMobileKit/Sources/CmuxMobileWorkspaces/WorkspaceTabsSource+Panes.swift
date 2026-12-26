@@ -209,6 +209,11 @@ extension WorkspaceTabsSource {
 
     /// The dividers of a screen with the pane names on each side ("Pane 1 | logs").
     public func resizeTitle(_ split: WorkspaceLayout.ResizableSplit) -> String {
+        Self.resizeTitle(split, in: layout)
+    }
+
+    /// `resizeTitle(_:)` in `layout` read before (the Panes page's snapshot, `PanesModel`).
+    nonisolated static func resizeTitle(_ split: WorkspaceLayout.ResizableSplit, in layout: WorkspaceLayout?) -> String {
         guard let layout else { return "Split" }
         func side(_ panes: [Int]) -> String {
             let names = panes.compactMap { layout.pane($0).map(layout.title(of:)) }

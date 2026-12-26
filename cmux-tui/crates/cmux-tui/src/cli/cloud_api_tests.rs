@@ -109,6 +109,7 @@ fn request(origin: &str, auth: Auth, call: &str, args: Value) -> Request {
         team: Some("team_1".into()),
         app_version: Some("cmux-next".into()),
         local_only: false,
+        cloud_backend: None,
         args: args.as_object().cloned().unwrap_or_else(Map::new),
     }
 }
@@ -127,6 +128,56 @@ fn an_owner_call_reaches_the_api_through_the_daemon() {
     assert_eq!(seen[0].header("authorization").as_deref(), Some("Bearer secret-access"));
     assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team_1"));
     assert_eq!(seen[0].header("x-stack-refresh-token"), None);
+}
+
+/// The backend a dev build asks for goes with the call through the daemon, on a read and on a
+/// mutation, and a call that asks for none names none.
+#[test]
+fn the_backend_a_dev_build_asks_for_reaches_the_api_through_the_daemon() {
+    let (origin, seen) = fake(|_| {
+        (200, r#"{"team":"team_1","mesh":"mesh_1","ipv4_cidr":"10.0.0.0/24"}"#.to_owned())
+    });
+    for (auth, call, args) in [
+        (Auth::Worker, "vm.networks", json!({})),
+        (Auth::Owner, "vm.agent_key_create", json!({"body": {"name": "k"}})),
+    ] {
+        for backend in [Some("v1"), None] {
+            let mut request = request(&origin, auth, call, args.clone());
+            request.team = Some("team_1".to_owned());
+            request.cloud_backend = backend.map(str::to_owned);
+            go(&request, &[]).unwrap_or_else(|e| panic!("{call} {backend:?}: {e:?}"));
+            let sent = seen.lock().unwrap().last().cloned().unwrap();
+            assert_eq!(sent.header("x-cmux-cloud-backend").as_deref(), backend, "{call}: {sent:?}");
+        }
+        // Cloud v3 has no route for these: the person is told, and no backend gets the call.
+        let before = seen.lock().unwrap().len();
+        let mut request = request(&origin, auth, call, args);
+        request.cloud_backend = Some("v3".to_owned());
+        let refused = go(&request, &[]).unwrap_err().to_string();
+        assert!(refused.contains("not available on Cloud v3 yet"), "{call}: {refused}");
+        assert_eq!(seen.lock().unwrap().len(), before, "{call}");
+    }
+}
+
+/// The daemon drops a param its operation does not declare, so each one this sends is declared.
+#[test]
+fn every_param_of_a_call_is_declared_for_its_operation() {
+    let catalog: Value =
+        serde_json::from_str(include_str!("../../../../spec/resource-operations-v2.json")).unwrap();
+    for call in cmux_cloud_api::CALLS {
+        let mut request = request("http://127.0.0.1:1", Auth::Owner, call, json!({}));
+        request.refresh = Some("r".to_owned());
+        request.team = Some("t".to_owned());
+        request.app_version = Some("v".to_owned());
+        request.cloud_backend = Some("v3".to_owned());
+        let declared = &catalog["operations"][format!("cloud.{call}")]["params"];
+        for name in params(&request, &[], None).keys() {
+            assert!(
+                declared["fields"].get(name).or(declared["selectors"].get(name)).is_some(),
+                "cloud.{call} does not declare {name}"
+            );
+        }
+    }
 }
 
 #[test]

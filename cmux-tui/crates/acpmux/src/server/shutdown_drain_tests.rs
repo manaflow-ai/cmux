@@ -204,3 +204,21 @@ async fn status_names_the_requests_a_restart_would_cut() {
         "{status}"
     );
 }
+
+#[tokio::test]
+async fn status_lightweight_modes_return_host_pressure_and_omit_peers() {
+    let hub = hub(Arc::new(Semaphore::new(0)));
+    let full = shutdown_drain::status_for(&hub, &json!({})).await;
+    assert!(full.get("peers").is_some(), "full status keeps peers");
+    assert!(full.get("host_pressure").is_some(), "full status keeps host_pressure");
+
+    let no_peers = shutdown_drain::status_for(&hub, &json!({"omitPeers": true})).await;
+    assert!(no_peers.get("peers").is_none(), "omitPeers drops peers");
+    assert_eq!(no_peers["pid"], full["pid"], "omitPeers keeps daemon metadata");
+    assert_eq!(no_peers["home"], full["home"]);
+
+    let hp_only = shutdown_drain::status_for(&hub, &json!({"hostPressure": true})).await;
+    let obj = hp_only.as_object().expect("hostPressure reply is an object");
+    assert_eq!(obj.len(), 1, "hostPressure returns only host_pressure: {hp_only}");
+    assert!(obj.contains_key("host_pressure"));
+}

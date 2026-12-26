@@ -4,7 +4,7 @@
 //! after a fixed backoff, a host that quits while it waits resumes the task,
 //! and a turn is told its subagents' tasks are not done while they run.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};

@@ -86,9 +86,12 @@ public struct AuthConfig: Equatable, Sendable {
             defaultAPIBaseURL = "https://cmux.com"
         }
 
-        let override = overrides["ApiBaseURL"]
         let apiBaseURL: String
-        if let override, !override.isEmpty {
+        if environment == .production {
+            // Credential-bearing production traffic is pinned to cmux.com,
+            // even when stale LocalConfig.plist data is bundled.
+            apiBaseURL = defaultAPIBaseURL
+        } else if let override = overrides["ApiBaseURL"], !override.isEmpty {
             apiBaseURL = override.hasSuffix("/") ? String(override.dropLast()) : override
         } else {
             apiBaseURL = defaultAPIBaseURL

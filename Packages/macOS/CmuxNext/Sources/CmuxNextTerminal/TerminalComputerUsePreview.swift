@@ -143,7 +143,7 @@ public final class TerminalComputerUsePreview: NSView {
     private var hiddenHere = false
     /// The done session whose linger ran out: hidden until it runs again.
     private var settled: String?
-    private var fadeGeneration = 0
+    private var fadeGeneration = 0; private var shadowPathCache = ShadowPathCache()
     /// The session of the done card whose linger is pending.
     private var linger: String?
     /// The linger's one-shot deadline; `lingerEnded` checks `linger` again, so a fire claimed before a reset is moot.
@@ -493,7 +493,7 @@ public final class TerminalComputerUsePreview: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         frameLayer.frame = bounds
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        if let layer { shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: 10) }
         dim.frame = frameLayer.bounds
         let done = card?.done ?? false
         dim.isHidden = !done

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The key-value persistence seam the auth caches write through.
 ///

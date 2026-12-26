@@ -15,7 +15,7 @@ extension HomeProjection {
             }
             let id = HomeMapping.id(item, aliases: aliases)
             guard names, let message = store.state.message(id) else { continue }
-            let parts = HomeMapping.projectedParts(item, summary: shownSummary, media: core.media, links: core.links, videos: webVideos).parts
+            let parts = HomeMapping.projectedParts(item, me: me, summary: shownSummary, media: core.media, links: core.links, videos: webVideos).parts
             // A video is one part whatever its state, so the rows stay; anything else maps the transcript again.
             guard parts.count == message.parts.count else { rebuild(); return }
             var next = message.parts

@@ -14,10 +14,13 @@ extension HomeChiefSettingsView {
     /// paired server's (a cloud Chief), then a read of it.
     @discardableResult
     public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
+        summaryRead?.cancel()
+        pendingSummaryRead = false
         self.source = source
         engineSourceID = UUID()
         engineWrite = nil
         shownEngine = nil
+        compactor.superview?.isHidden = true
         changeFailed = false
         // A named Chief's panel keeps its own files (cx-327wl), never the default's.
         let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
@@ -80,6 +83,9 @@ extension HomeChiefSettingsView {
         changeFailed = false
         engineReadID = UUID()
         let sourceID = engineSourceID
+        summaryRead?.cancel()
+        // Keep an outstanding request through an unrelated, serialized write.
+        if fields.keys.contains("compactor_harness") { pendingSummaryRead = true }
         let previous = engineWrite
         let writeID = UUID()
         engineWriteID = writeID
@@ -104,6 +110,10 @@ extension HomeChiefSettingsView {
                 guard latest else { return }
                 if let shownEngine { show(shownEngine) }
                 say(error, readable: true)
+            }
+            if latest, pendingSummaryRead, let shownEngine {
+                summaryRead = HomeChiefPickerMenu.refreshSummaryModels(in: self, after: shownEngine)
+                pendingSummaryRead = summaryRead != nil
             }
         }
         engineWrite = write
@@ -141,6 +151,8 @@ extension HomeChiefSettingsView {
     /// The card closed: a note about a change is said and seen, so the next open starts clear. A
     /// picture's note, set after its open panel closed the card, waits for the next open.
     func cardClosed() {
+        summaryRead?.cancel()
+        pendingSummaryRead = false
         vault.close()
         connections.close()
         guard changeFailed else { return }
@@ -166,18 +178,19 @@ extension HomeChiefSettingsView {
         // One flat list, as Meet Chief's: no family headers, no Recent section (Lucas 2026-12-08).
         // Without a resolved model, selecting index zero would claim the first family runs.
         let automatic = snapshot.model == nil && shown.standingModel == nil
-        fill(model, shown.models, current: snapshot.model, standing: shown.standingModel,
-             head: automatic ? HomeEngineStrings.automaticModel : shown.defaultModel, headed: automatic)
+        HomeChiefPickerMenu.fill(model, shown.models, current: snapshot.model, standing: shown.standingModel,
+                                 head: automatic ? HomeEngineStrings.automaticModel : shown.defaultModel, headed: automatic)
         // Each model's catalog description and the id a pick writes, as its tooltip.
         let details = Dictionary(shown.menu.items.map { ($0.value, $0.detail) }, uniquingKeysWith: { first, _ in first })
         for item in model.itemArray {
             if let value = item.representedObject as? String, case let detail?? = details[value] { item.toolTip = detail }
         }
-        fill(effort, shown.namedEfforts, current: snapshot.effort, standing: shown.standingEffort, head: shown.defaultEffort)
+        HomeChiefPickerMenu.fill(effort, shown.namedEfforts, current: snapshot.effort, standing: shown.standingEffort, head: shown.defaultEffort)
         // Standard is the brain's "default" speed: it clears the field, as Default did.
-        fill(speed, [("fast", HomeEngineStrings.speedFast)], current: snapshot.speed == "default" ? nil : snapshot.speed, standing: nil,
-             head: HomeEngineStrings.speedStandard, headed: true)
+        HomeChiefPickerMenu.fill(speed, [("fast", HomeEngineStrings.speedFast)], current: snapshot.speed == "default" ? nil : snapshot.speed, standing: nil,
+                                 head: HomeEngineStrings.speedStandard, headed: true)
         if let row = speed.superview, row.isHidden == shown.offersFast { row.isHidden = !shown.offersFast }
+        HomeChiefPickerMenu.showCompactor(compactor, snapshot: snapshot, source: source)
         reactionRows.show(snapshot)
         showComputer(snapshot.computer)
         stats.stringValue = snapshot.turns.first.map(HomeEngineStrings.lastTurn) ?? HomeEngineStrings.noTurn
@@ -193,71 +206,24 @@ extension HomeChiefSettingsView {
         }
     }
 
-    /// `values` (value, title), and the current value kept even when it is not one of them (titled by
-    /// `title`). While nothing is chosen the `standing` row is selected: the picker says what runs
-    /// ("Opus 5.5", "Medium"), with no "Default" item (Lucas 2026-12-08: "don't show default anywhere").
-    /// A `head` item (value nil: clears the field) comes first when `headed` (Speed's Standard), when
-    /// there is no row at all, or on a pinned FFI older than the standing rows (its "Default (…)").
-    /// Rust's `chief_settings.popupItems`.
-    func fill(_ button: NSPopUpButton, _ values: [(value: String, title: String)], current: String?, standing: String?,
-              head: String, headed: Bool = false, title: (String) -> String = { $0 }) {
-        button.removeAllItems()
-        let popup = HomeChiefCardRules.popupItems(values, current: current, currentTitle: current.map(title), standing: standing)
-        let headed = headed || popup.selectedItem == nil || popup.items.isEmpty
-        if headed {
-            button.addItem(withTitle: head)
-            button.lastItem?.representedObject = nil
-        }
-        for item in popup.items {
-            // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
-            let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-            entry.representedObject = item.value
-            // A value shown by a name keeps its id where a person can still find it.
-            entry.toolTip = item.toolTip
-            button.menu?.addItem(entry)
-        }
-        button.selectItem(at: headed ? popup.selected : popup.selectedItem ?? 0)
+    @discardableResult
+    func pickCompactor() -> Task<Void, Never>? {
+        guard let item = compactor.selectedItem else { return nil }
+        let option = item.representedObject as? ChiefEngineReport.Compactor
+        guard option != nil || compactor.indexOfSelectedItem == 0 else { return nil }
+        // One write also clears a previous route's speed tier (e.g. Codex Fast).
+        return pick(["compactor_harness": option?.harness, "compactor_model": option?.model, "compactor_speed": nil])
     }
 
     /// The Harness picker's Connect other models… item, which opens Settings > Models.
     static let connectModels = "__connect-models__"
 
-    /// The Harness picker as Settings > Chief's Backend menu (``HomeChiefBackendList``): this Mac's
-    /// backends (every one the model picker lists that a Chief can run on), Claude Code selected
-    /// while none is chosen, and Connect other models… last. A brain on another host lists the brain's own harnesses.
     func fillHarness(_ snapshot: HomeChiefSnapshot, _ shown: HomeChiefEngineTitles) {
-        let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
-        let list: [HomeChiefBackendList.Backend] = if source.isLocal, let listedAnswer {
-            HomeChiefBackendList.parse(listedAnswer, particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) { id in
-                HomeChiefBackendList.displayName(id, given: titles[id], fallback: { _ in id.chiefHarnessName })
-            }
-        } else {
-            shown.harnesses.map { pick in
-                HomeChiefBackendList.Backend(
-                    id: pick.value,
-                    name: HomeChiefBackendList.displayName(pick.value, given: pick.title, fallback: { _ in pick.value.chiefHarnessName })
-                )
-            }
-        }
-        let menu = HomeChiefBackendList.options(list, harness: snapshot.harness)
-        harness.removeAllItems()
-        for row in menu.rows {
-            // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
-            let item = NSMenuItem(title: row.unavailable == nil ? row.name : HomeEngineStrings.backendUnavailable(row.name),
-                                  action: nil, keyEquivalent: "")
-            item.representedObject = row.id
-            item.toolTip = row.unavailable ?? (row.name == row.id ? nil : row.id)
-            harness.menu?.addItem(item)
-        }
-        harness.menu?.addItem(.separator())
-        let connect = NSMenuItem(title: HomeEngineStrings.connectOtherModels, action: nil, keyEquivalent: "")
-        connect.representedObject = Self.connectModels
-        harness.menu?.addItem(connect)
-        harness.selectItem(at: max(0, menu.rows.firstIndex { $0.id == menu.selected } ?? 0))
+        HomeChiefPickerMenu.fillHarness(harness, snapshot: snapshot, shown: shown, listedAnswer: source.isLocal ? listedAnswer : nil)
     }
 
     /// The pickers, in the card's order.
-    var pickers: [NSPopUpButton] { [harness, model, effort, speed, computerPicker] }
+    var pickers: [NSPopUpButton] { [harness, model, effort, speed, compactor, computerPicker] }
 
     /// The rows' items for `snapshot`. A brain that has not listed its models yet (it is starting) shows
     /// this Mac's catalog for its harness, so the rows name a model, not "Default".
@@ -266,6 +232,10 @@ extension HomeChiefSettingsView {
     }
 
     @objc func picked(_ sender: NSPopUpButton) {
+        if sender == compactor {
+            pickCompactor()
+            return
+        }
         let value = sender.selectedItem?.representedObject as? String
         if sender == harness, value == Self.connectModels {
             // Connect other models… picks nothing: the harness shown stays selected.

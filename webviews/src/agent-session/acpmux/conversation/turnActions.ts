@@ -120,6 +120,10 @@ export type TurnActions = {
   queuedMessages?: () => QueuedMessageActionsValue | undefined;
   /// The X beside an unread steer: takes it back into the composer (PendingSteer.tsx `takeBackSteer`).
   unsteer?: (row: AcpmuxRow) => Promise<TakeBack>;
+  /// Whether the chat's agent can interrupt its running step to read a waiting steer immediately
+  /// (`_acpmux/step_now`, Claude Code only). When false (Antigravity, Codex, OpenCode), a waiting
+  /// steer is already with the agent and has no actionable step-interrupt control.
+  canStepNow?: boolean;
   /// The changes view's hunk decisions; a card's Undo requests its turn's hunks through it so the view shows them too.
   review?: HunkReview;
 };

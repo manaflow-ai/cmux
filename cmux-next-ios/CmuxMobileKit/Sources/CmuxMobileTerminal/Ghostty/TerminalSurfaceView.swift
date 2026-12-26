@@ -61,7 +61,6 @@ final class TerminalSurfaceView: UIView {
     var handledPresses: [ObjectIdentifier: [TerminalInputAction]] = [:]
     /// A timer for keys the router holds behind the text system is running (`sendHeldKeysWhenDue`).
     var heldKeysTimerArmed = false
-    var keyboardKind: UIKeyboardType = .asciiCapable
 
     private var app: CmuxMobileGhosttyApp?
     private let outputQueue = DispatchQueue(label: "cmuxMobile.terminal.output", qos: .userInteractive)

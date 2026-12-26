@@ -85,6 +85,8 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudArtifactsRead
             | Op::CloudMachineIo
             | Op::CloudMachineChatAccess
+            | Op::CloudMachinePersonalRead
+            | Op::CloudMachinePersonalChange
             | Op::CloudMachineShareChat
             | Op::CloudMachineChatSecrets
             | Op::CloudMachineChiefStart
@@ -240,6 +242,18 @@ mod calls {
             Ok(parsed) => parsed,
             Err(error) => return send_resource_response(writer, id, operation, Err(error)),
         };
+        // A hand-off wait outlives its request (`message_writer/long_connection.rs`): a terminal's
+        // connection leaves the short lane first, or 48 waiting agents keep every hook and typed
+        // command out. A one-shot check (`timeoutMs` 0) ends at once and is no long work.
+        let waits = call.call == "owner.handoff_wait"
+            && call.args.get("timeoutMs").and_then(Value::as_i64) != Some(0);
+        if waits && let Err(full) = writer.long.hold() {
+            let name = operation.wire_name();
+            let error = super::super::message_writer::long_connection::long_connections_full_error(
+                name, full,
+            );
+            return send_resource_response(writer, id, operation, Err(error));
+        }
         let rt = match runtime() {
             Ok(rt) => rt,
             Err(message) => {
@@ -333,18 +347,29 @@ mod calls {
                 .decode(encoded.as_bytes())
                 .map_err(|_| invalid("key_base64", "key_base64 is not base64"))?,
         );
+        let api_trimmed = api.trim().to_owned();
+        let chosen_backend = text(fields, "cloud_backend");
+        let cloud_backend =
+            cmux_cloud_api::effective_cloud_backend(chosen_backend.as_deref(), &api_trimmed, call)
+                .map(str::to_owned);
         let request = Request {
             call: call.to_owned(),
-            api: api.trim().to_owned(),
+            api: api_trimmed,
             auth,
             credential,
             refresh: text(fields, "refresh_token"),
             team: text(fields, "team"),
             app_version: text(fields, "app_version"),
             local_only: fields.get("local_only").and_then(Value::as_bool).unwrap_or(false),
+            cloud_backend,
             args,
         };
-        Ok((request, key))
+        // With the choice as it was made: `request` no longer has it for an address that is told no
+        // backend, and a build that chose v3 must hear that.
+        match cmux_cloud_api::refused_on_cloud_v3(chosen_backend.as_deref(), &request.api, call) {
+            Some(failure) => Err(refusal(operation, &request, &failure)),
+            None => Ok((request, key)),
+        }
     }
 
     /// Runs one call asynchronously: its result, or its refusal scrubbed of both credentials.
@@ -354,13 +379,13 @@ mod calls {
         request: &Request,
         key: Zeroizing<Vec<u8>>,
     ) -> Result<Value, ResourceError> {
-        let result = if request.call.starts_with("runs.") {
-            Err(Failure::Transport("cloud.runs.* is retired".to_owned()))
+        let (result, diagnostics) = if request.call.starts_with("runs.") {
+            (Err(Failure::Transport("cloud.runs.* is retired".to_owned())), None)
         } else {
-            cmux_cloud_api::perform(request, key).await
+            cmux_cloud_api::perform_with_diagnostics(request, key).await
         };
         let result = result.and_then(|body| {
-            let size = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
+            let size = crate::json_bytes::json_bytes(&body);
             if size <= MAX_REPLY_BYTES {
                 Ok(body)
             } else {
@@ -372,11 +397,24 @@ mod calls {
         match result {
             Ok(body) if operation.is_mutation() => {
                 let (_, generation) = mux.registry_identity();
-                Ok(json!({"value": body, "generation": generation, "revision": "0",
-                    "replayed": false}))
+                let mut reply = json!({"value": body, "generation": generation, "revision": "0",
+                    "replayed": false});
+                if let (Some(diagnostics), Value::Object(object)) = (diagnostics, &mut reply) {
+                    object.insert("cloud_backend_diagnostics".into(), json!(diagnostics));
+                }
+                Ok(reply)
             }
-            Ok(body) => Ok(body),
-            Err(failure) => Err(refusal(operation, request, &failure)),
+            Ok(body) => match diagnostics {
+                Some(diagnostics) if request.cloud_backend.is_some() => Ok(json!({
+                    "__cmux_cloud_api_envelope": true,
+                    "value": body,
+                    "cloud_backend_diagnostics": diagnostics,
+                })),
+                _ => Ok(body),
+            },
+            Err(failure) => {
+                Err(refusal_with_diagnostics(operation, request, &failure, diagnostics.as_ref()))
+            }
         }
     }
 
@@ -385,17 +423,27 @@ mod calls {
         request: &Request,
         failure: &Failure,
     ) -> ResourceError {
+        refusal_with_diagnostics(operation, request, failure, None)
+    }
+
+    fn refusal_with_diagnostics(
+        operation: ResourceOperation,
+        request: &Request,
+        failure: &Failure,
+        diagnostics: Option<&cmux_cloud_api::CloudBackendDiagnostics>,
+    ) -> ResourceError {
         let refresh = request.refresh.as_deref().unwrap_or_default();
         let scrub =
             |text: &str| cmux_cloud_api::session::redact(text, refresh, &request.credential);
         let detail = scrub(&failure.json().to_string());
         let detail = serde_json::from_str::<Value>(&detail)
             .unwrap_or_else(|_| json!({"kind": failure.kind()}));
-        let mut error = ResourceError::operation_failed(
-            operation.wire_name(),
-            failure.kind(),
-            json!({"failure": detail}),
-        );
+        let mut extra = json!({"failure": detail});
+        if let (Some(diagnostics), Value::Object(object)) = (diagnostics, &mut extra) {
+            object.insert("cloud_backend_diagnostics".into(), json!(diagnostics));
+        }
+        let mut error =
+            ResourceError::operation_failed(operation.wire_name(), failure.kind(), extra);
         error.message = scrub(&failure.to_string());
         error
     }

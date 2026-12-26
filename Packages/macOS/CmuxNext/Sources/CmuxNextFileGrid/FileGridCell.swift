@@ -70,7 +70,8 @@ final class FileGridCell: NSCollectionViewItem {
     }
 
     /// Shows `item`, starting its thumbnail (and length) load.
-    func configure(_ item: FileGridItem, appearance: FileGridAppearance, cache: ThumbnailCache, scale: CGFloat) {
+    func configure(_ item: FileGridItem, appearance: FileGridAppearance, cache: ThumbnailCache,
+                   icons: NSCache<NSString, NSImage>, scale: CGFloat) {
         appearanceValues = appearance
         view.needsLayout = true // the corners follow `appearance.cornerRadius`
         name.stringValue = item.name
@@ -81,7 +82,7 @@ final class FileGridCell: NSCollectionViewItem {
         guard self.item != item else { return }
         load?.cancel()
         self.item = item
-        picture.image = Self.icon(for: item)
+        picture.image = Self.icon(for: item, cache: icons)
         badge.isHidden = true
         let side = appearance.tileSide
         load = Task { @MainActor [weak self] in
@@ -101,8 +102,13 @@ final class FileGridCell: NSCollectionViewItem {
         view.layer?.backgroundColor = isSelected ? appearanceValues.selection.cgColor : nil
     }
 
-    private static func icon(for item: FileGridItem) -> NSImage {
-        let type = UTType(filenameExtension: item.url.pathExtension.lowercased()) ?? .data
-        return NSWorkspace.shared.icon(for: type)
+    private static func icon(for item: FileGridItem, cache: NSCache<NSString, NSImage>) -> NSImage {
+        let ext = item.url.pathExtension.lowercased()
+        let key = ext as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        let type = UTType(filenameExtension: ext) ?? .data
+        let icon = NSWorkspace.shared.icon(for: type)
+        cache.setObject(icon, forKey: key)
+        return icon
     }
 }

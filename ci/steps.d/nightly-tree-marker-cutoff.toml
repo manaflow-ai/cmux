@@ -2,6 +2,8 @@
 # guard workflow also selects every test that reads that workflow.
 [step.nightly-tree-marker-cutoff]
 job = "linux"
+# reads_diff = false: pure-tree Python unit tests for await-tree-marker.sh; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "Verified tree marker reuse"
 about = "An installed tree skips the commit marker wait only with verified key and publisher identity; legacy waits remain cancellable."

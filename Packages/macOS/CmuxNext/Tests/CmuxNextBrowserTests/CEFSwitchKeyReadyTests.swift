@@ -9,6 +9,23 @@ import Testing
 /// The keys right after a switch between two workspaces that each show a page. It is a part of
 /// ``CEFDeferredFocusTests`` (the same serialized suite and the same stand-in shim) in its own file.
 extension CEFDeferredFocusTests {
+    /// A cmux window that is on screen as ``ShownWindow`` is, with no display frame of its own. The test below ticks
+    /// the frames by hand (``FrameScheduler/frameDidFire(timestamp:refreshInterval:)``). On a Mac with a display AppKit
+    /// can drive the link of a window that says it is on screen, and such a frame ended the first-frame hold before the
+    /// test's own.
+    private final class HandTickedWindow: NSWindow {
+        private final class NoFrames: NSObject {
+            @objc func tick(_ link: CADisplayLink) {}
+        }
+
+        override var isVisible: Bool { true }
+        override var occlusionState: NSWindow.OcclusionState { .visible }
+
+        override func displayLink(target: Any, selector: Selector) -> CADisplayLink {
+            super.displayLink(target: NoFrames(), selector: #selector(NoFrames.tick(_:)))
+        }
+    }
+
     /// A switch between two workspaces that each show a page moves the key window twice (2026-11-13, a read of a
     /// sample of 10 such switches): in the switch's turn the window of the page that left is ordered out and AppKit
     /// gives the keys to the cmux window; the page that shows takes them only after its first frame. A key typed
@@ -88,7 +105,7 @@ extension CEFDeferredFocusTests {
     @Test func aHostedPageShownByAWorkspaceSwitchReportsReadyForKeysOnlyAfterItsFirstFrame() throws {
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
-        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = HandTickedWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         let content = try #require(window.contentView)
         let (leaving, leavingHost) = try createdTab(runtime, browser: 43)
@@ -149,8 +166,8 @@ extension CEFDeferredFocusTests {
                      "the page that shows took no first-frame hold in the turn of the switch: the test proves nothing (\(log.items))")
         #expect(!showing.pageReady, "a hosted page counts as ready for keys in the turn of the switch: a key typed now is not held")
 
-        // The turn ends and its frame did not come yet (a test window is never on screen: its display link stays
-        // still). The commit's grant found the hold, so the ask is kept: still no focus, no keys and no report.
+        // The turn ends and its frame did not come yet (this window's display link ticks nothing:
+        // ``HandTickedWindow``). The commit's grant found the hold, so the ask is kept: still no focus, no keys and no report.
         // The commit of the turn sets `appearedThisTurn` back in the block that tries the grant: the turns below wait
         // for it (one turn on a host with free time), so the asserts after them do not pass before that try.
         let commit = Date().addingTimeInterval(2)

@@ -1,12 +1,18 @@
 """Apple window-view counts Screen Sharing.app's received bytes; no Mac: macOS tools are stubs."""
+from __future__ import annotations
+
+import functools
 import importlib.util
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -63,7 +69,92 @@ def window_view(root: Path, env: dict, seconds: int, timeout: float = 60) -> sub
                           env=env, capture_output=True, text=True, timeout=timeout)
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class AppleBytesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _run_cases_in_fork_pool(cls)
+
     def view(self, nettop: str | None, seconds: int = 3) -> dict:
         """Runs apple.sh window-view for SECONDS against stubs; NETTOP is the stub's body (None: no nettop)."""
         with tempfile.TemporaryDirectory() as name:
@@ -77,6 +168,7 @@ class AppleBytesTests(unittest.TestCase):
             self.assertTrue((root / "go").exists())
             return json.loads(raw.read_text())
 
+    @_fork_case
     def test_received_bytes_become_each_buckets_bytes(self):
         # nettop's cumulative count grows 125000 bytes a read: 1000 kbit per read.
         result = self.view('n=$(cat "$0.n" 2>/dev/null || echo 0); echo $((n + 1)) >"$0.n"\n'
@@ -94,18 +186,21 @@ class AppleBytesTests(unittest.TestCase):
         self.assertIsNotNone(kbps["idle"])
         self.assertGreater(kbps["idle"], 0)
 
+    @_fork_case
     def test_no_received_bytes_is_unavailable_not_zero(self):
         # The stream in another process: the viewer's count never moves.
         result = self.view(f'echo "time,,bytes_in,"; echo "01:00:00.000000,Screen Sharing.{PID},900,"\n')
         self.assertTrue(result["extra"]["bytes_unavailable"])
         self.assertTrue(all(row["bytes"] is None for row in result["series"]))
 
+    @_fork_case
     def test_unreadable_nettop_is_unavailable(self):
         result = self.view("exit 1\n")
         self.assertTrue(result["extra"]["bytes_unavailable"])
         self.assertTrue(all(row["bytes"] is None for row in result["series"]))
         self.assertTrue(all(row["sampled_changes"] > 0 for row in result["series"][1:]))
 
+    @_fork_case
     def test_summary_puts_targets_side_by_side(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)

@@ -34,19 +34,14 @@ import Testing
         store.workspace(id: "ws-cmux")?.tabs.map(\.id) ?? []
     }
 
-    /// New Agent Chat With… opens the chooser and nothing else; the chat picked there opens at
-    /// once, and the Mac's chat is that same tab.
-    @Test func newAgentChatWithOpensTheChooserThenTheChatAtOnce() async throws {
+    /// A started chat's pick of another agent's model (``WorkspaceTabsSource/startAgentChat(_:)``)
+    /// opens that chat at once, and the Mac's chat is that same tab.
+    @Test func anotherAgentsChatOpensAtOnce() async throws {
         let (store, source, _) = make()
         let before = source.tabs.map(\.id)
         let macBefore = macTabs(store)
-        _ = await source.createTab(try #require(source.newTabOptions.first { $0.title == "New Agent Chat With…" }))
-        #expect(source.choosingAgent)
-        #expect(source.pendingTabTitle == nil)
-        #expect(source.tabs.map(\.id) == before)
 
         source.startAgentChat(AgentChatStart(harness: "claude", model: "sonnet"))
-        #expect(!source.choosingAgent)
         let local = try #require(waiting(source).first)
         #expect(waiting(source).count == 1)
         #expect(source.pendingTabTitle == nil)

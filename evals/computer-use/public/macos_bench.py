@@ -66,13 +66,32 @@ def sh(cmd: list[str], timeout: float = 600, check: bool = True) -> str:
 
 # ------------------------------------------------------------------ tasks
 
+def _iter_task_jsons(root: str, skip_folders: set[str] | frozenset[str] = frozenset()) -> list[tuple[str, str, str]]:
+    tasks_dir = os.path.join(root, "tasks")
+    try:
+        with os.scandir(tasks_dir) as it:
+            folders = sorted(
+                (e.name, e.path) for e in it
+                if e.name not in skip_folders and e.is_dir(follow_symlinks=True)
+            )
+    except OSError:
+        return []
+    found: list[tuple[str, str, str]] = []
+    for folder, fpath in folders:
+        try:
+            with os.scandir(fpath) as fit:
+                for entry in sorted((e for e in fit if e.name.endswith(".json")), key=lambda e: e.name):
+                    found.append((entry.path, folder, entry.name))
+        except OSError:
+            continue
+    return found
+
+
 def mab_tasks(root: str) -> list[dict]:
     out = []
-    for path in sorted(glob.glob(os.path.join(root, "tasks", "*", "*.json"))):
-        folder = os.path.basename(os.path.dirname(path))
-        if folder in MAB_CLI_FOLDERS:
-            continue
-        t = json.load(open(path))
+    for path, folder, _ in _iter_task_jsons(root, MAB_CLI_FOLDERS):
+        with open(path, encoding="utf-8") as fh:
+            t = json.load(fh)
         apps = t.get("related_apps") or []
         if not apps or not all(a in MAB_APPS for a in apps):
             continue
@@ -90,17 +109,33 @@ MOW_APP_STORE = ("Pages", "Keynote", "Numbers", "iMovie", "GarageBand", "Xcode",
 
 def mow_tasks(root: str) -> list[dict]:
     out = []
-    for path in sorted(glob.glob(os.path.join(root, "tasks", "*", "*.json"))):
-        t = json.load(open(path))
-        blob = json.dumps(t)
-        if "Benchmark_Backup" in blob or t.get("force_ec2") or any(a in blob for a in MOW_APP_STORE):
-            continue
-        task = t.get("task") or {}
-        instr = task.get("en") if isinstance(task, dict) else task
-        if not instr:
-            continue
-        t = json.loads(blob.replace("/Users/ec2-user", f"/Users/{GUEST_USER}"))
-        out.append({"suite": "macosworld", "id": f"{os.path.basename(os.path.dirname(path))}/{os.path.basename(path)[:-5]}",
+    guest_prefix = f"/Users/{GUEST_USER}"
+    for path, folder, fname in _iter_task_jsons(root):
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
+        if "\\/" not in raw and "\\u" not in raw:
+            if "Benchmark_Backup" in raw or any(a in raw for a in MOW_APP_STORE):
+                continue
+            t = json.loads(raw)
+            if t.get("force_ec2"):
+                continue
+            task = t.get("task") or {}
+            instr = task.get("en") if isinstance(task, dict) else task
+            if not instr:
+                continue
+            if "/Users/ec2-user" in raw:
+                t = json.loads(raw.replace("/Users/ec2-user", guest_prefix))
+        else:
+            t = json.loads(raw)
+            blob = json.dumps(t)
+            if "Benchmark_Backup" in blob or t.get("force_ec2") or any(a in blob for a in MOW_APP_STORE):
+                continue
+            task = t.get("task") or {}
+            instr = task.get("en") if isinstance(task, dict) else task
+            if not instr:
+                continue
+            t = json.loads(blob.replace("/Users/ec2-user", guest_prefix))
+        out.append({"suite": "macosworld", "id": f"{folder}/{fname[:-5]}",
                     "path": path, "instruction": instr, "raw": t})
     return out
 

@@ -1,5 +1,5 @@
 import AppKit
-public import CmuxNextActions
+import CmuxNextActions
 import Foundation
 
 /// Open App in Pane… (`appPane.open`, `cmux app-pane open`): one app window shown live in a new pane tab,

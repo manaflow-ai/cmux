@@ -100,6 +100,8 @@ nonisolated final class MacScreenRdProcess: Sendable {
     /// this object, so its readers outlive the caller's scope.
     func startSpawned(_ spawn: (_ stdin: Pipe, _ stdout: Pipe, _ stderr: Pipe) throws -> pid_t) throws -> pid_t {
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+        // A line written after the child ended fails with EPIPE, never SIGPIPE, which would end this process (as PipeFeed).
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try follow(stdout: stdout, stderr: stderr)
         let pid: pid_t
         do { pid = try spawn(stdin, stdout, stderr) } catch {
@@ -123,6 +125,8 @@ nonisolated final class MacScreenRdProcess: Sendable {
         process.executableURL = binary
         process.arguments = ["rd", role.rawValue]
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+        // A line written after the child ended fails with EPIPE, never SIGPIPE, which would end this process (as PipeFeed).
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr
@@ -189,7 +193,7 @@ nonisolated final class MacScreenRdProcess: Sendable {
 
     /// Writes one JSON line to the process (dropped once it ended).
     func send(_ value: some Encodable) {
-        guard var line = try? JSONEncoder().encode(value) else { return }
+        guard var line = try? JSONCoders.encode(value) else { return }
         line.append(UInt8(ascii: "\n"))
         let handle = state.withLock { $0.stdin }
         guard let handle else { return }

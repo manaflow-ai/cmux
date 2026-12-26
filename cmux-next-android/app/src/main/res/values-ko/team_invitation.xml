@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_invite">초대</string>
+    <string name="team_invite_to">%1$s에 초대</string>
+    <string name="team_invite_action">팀에 초대</string>
+    <string name="team_invite_message">팀에 참여할 수 있는 초대 이메일을 받게 됩니다.</string>
+    <string name="team_invite_email">이메일</string>
+    <string name="team_invite_invalid_email">유효한 이메일 주소를 입력하세요.</string>
+    <string name="team_invite_sent">초대를 보냈습니다</string>
+    <string name="team_invite_failed">초대를 보내지 못했습니다.</string>
+    <string name="team_invite_unavailable">초대 링크에는 cmux 서비스가 필요합니다.</string>
+    <string name="team_appearance_action">색상 및 아이콘 변경</string>
+    <string name="team_copy_name">팀 이름 복사</string>
+</resources>

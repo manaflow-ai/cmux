@@ -5,10 +5,13 @@
 //! presentation snapshot so cloud, SSH, local-socket, and future transports
 //! can share the same Ratatui rail without sharing provider implementation.
 
+use crossbeam_channel::Receiver;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+#[path = "machine_update_stop.rs"]
+mod machine_update_stop;
+pub(crate) use machine_update_stop::MachineUpdateStop;
 use std::thread::JoinHandle;
 
 use crate::session::Session;
@@ -668,7 +671,7 @@ pub enum MachineUpdate {
 /// A cancelable stream of provider-owned presentation snapshots.
 pub struct MachineUpdateStream {
     receiver: Option<Receiver<MachineUpdate>>,
-    stop: Arc<AtomicBool>,
+    stop: MachineUpdateStop,
     worker: Option<JoinHandle<()>>,
     armed: bool,
 }
@@ -679,12 +682,22 @@ impl MachineUpdateStream {
         stop: Arc<AtomicBool>,
         worker: JoinHandle<()>,
     ) -> Self {
-        Self { receiver: Some(receiver), stop, worker: Some(worker), armed: true }
+        Self {
+            receiver: Some(receiver),
+            stop: MachineUpdateStop::from_flag(stop),
+            worker: Some(worker),
+            armed: true,
+        }
+    }
+
+    pub(crate) fn with_on_stop(self, wake: impl FnOnce() + Send + 'static) -> Self {
+        self.stop.set_wake(wake);
+        self
     }
 
     pub(crate) fn into_parts(
         mut self,
-    ) -> (Receiver<MachineUpdate>, Arc<AtomicBool>, JoinHandle<()>) {
+    ) -> (Receiver<MachineUpdate>, MachineUpdateStop, JoinHandle<()>) {
         self.armed = false;
         (
             self.receiver.take().expect("machine update receiver is present"),
@@ -693,7 +706,7 @@ impl MachineUpdateStream {
         )
     }
 
-    pub(crate) fn stop_handle(&self) -> Arc<AtomicBool> {
+    pub(crate) fn stop_handle(&self) -> MachineUpdateStop {
         self.stop.clone()
     }
 }
@@ -702,8 +715,6 @@ impl Drop for MachineUpdateStream {
     fn drop(&mut self) {
         if self.armed {
             self.stop.store(true, Ordering::Release);
-            // Drop the receiver before joining so a worker blocked on a full
-            // bounded channel observes cancellation instead of deadlocking.
             self.receiver.take();
             if let Some(worker) = self.worker.take() {
                 let _ = worker.join();

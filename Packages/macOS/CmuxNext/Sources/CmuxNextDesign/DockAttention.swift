@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// The Dock icon's bounce (`notifications.dockBounce`, mapped by the App), one request at a
 /// time. A bounce that lasts until the user switches to cmux also ends once

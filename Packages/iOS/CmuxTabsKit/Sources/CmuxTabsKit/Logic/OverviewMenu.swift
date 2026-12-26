@@ -1,7 +1,7 @@
 /// The grid's More menu (the top-right ellipsis): the host's sections when it has any
-/// (`TabsDataSource.overviewMenu()`: a workspace's New Tab, Select Tabs, its own actions and Close
-/// All Tabs, the kit's steps asked through `TabsKitOverviewRequest`), else the kit's own row about
-/// every tab, Close All Tabs.
+/// (`TabsDataSource.overviewMenu()`: a workspace's Select Tabs, its own actions and Close All Tabs,
+/// the kit's steps asked through `TabsKitOverviewRequest`), else the kit's own row about every tab,
+/// Close All Tabs. New tabs are the bottom bar's (+), on the same screen, never a row here.
 enum OverviewMenu {
     static let closeAllTitle = "Close All Tabs"
     static let closeAllSymbol = "xmark"

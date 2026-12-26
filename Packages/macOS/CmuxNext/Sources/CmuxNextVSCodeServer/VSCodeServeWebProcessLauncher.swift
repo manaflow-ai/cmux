@@ -17,7 +17,7 @@ public struct VSCodeServeWebProcessLauncher: VSCodeServeWebLaunching {
     }
 
     /// Starts `launch`; see ``VSCodeServeWebLaunching/start(_:)``.
-    public func start(_ launch: VSCodeServeWebLaunch) async throws -> VSCodeServeWebStarted {
+    @concurrent public func start(_ launch: VSCodeServeWebLaunch) async throws -> VSCodeServeWebStarted {
         let process = Process()
         process.executableURL = launch.executableURL
         process.arguments = launch.arguments

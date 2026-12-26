@@ -130,7 +130,7 @@ enum MacConversationRowBuilder {
     /// counts or delivery footers.
     static func threadRows(rootID: String, store: ConversationStore) -> [MacConversationRow] {
         guard let info = store.info else { return [] }
-        let thread = store.messages.filter { $0.id == rootID || $0.replyToID == rootID }.map { message -> ConversationMessage in
+        let thread = ConversationRunPlan.threadMessages(rootID: rootID, in: store.messages) { store.message(id: $0) }.map { message -> ConversationMessage in
             var plain = message
             plain.replyToID = nil
             plain.replyCount = 0

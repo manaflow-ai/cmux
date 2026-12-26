@@ -8013,6 +8013,32 @@
       },
       "extra": false
     },
+    "TabLookup": {
+      "kind": "object",
+      "fields": {
+        "tab": {
+          "required": true,
+          "type": {
+            "kind": "resource_id",
+            "resource": "tab"
+          }
+        },
+        "status": {
+          "required": true,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "open",
+              "reopenable",
+              "gone",
+              "unknown"
+            ]
+          },
+          "description": "`reopenable`: closed, and a closed group or a stash can bring it back under this id. `gone`: this session had it and nothing can. `unknown`: this session never had it."
+        }
+      },
+      "extra": false
+    },
     "ClosedDeleteResult": {
       "kind": "object",
       "fields": {
@@ -15193,7 +15219,7 @@
             "min_length": 1,
             "max_length": 288
           },
-          "description": "Present when valid: terminal:<terminal id> or acp_session:<id>[;agent=<agent>]."
+          "description": "Present when valid: terminal:<terminal id>, acp_session:<id>[;agent=<agent>] or helper:<key>."
         },
         "reason": {
           "required": false,
@@ -15218,22 +15244,47 @@
         "credential": {
           "required": true,
           "type": {
-            "kind": "primitive",
-            "name": "string",
-            "min_length": 1,
-            "max_length": 2048
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 2048
+            }
           },
-          "description": "The cmuxlc1 launch credential. A secret: give it to the ACP session's agent environment only (CMUX_LAUNCH_CREDENTIAL), never log it."
+          "description": "The cmuxlc1 launch credential; null only when a helper's access was set to none. A secret: give it to the ACP session's agent environment or the helper app's environment only (CMUX_LAUNCH_CREDENTIAL), never log it."
         },
         "actor": {
-          "required": true,
+          "required": false,
           "type": {
             "kind": "primitive",
             "name": "string",
             "min_length": 1,
             "max_length": 288
           },
-          "description": "The actor it names: acp_session:<id>[;agent=<agent>]."
+          "description": "The actor it names: acp_session:<id>[;agent=<agent>] or helper:<key>. Absent when there is no credential."
+        },
+        "helper": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 128
+          },
+          "description": "Present for a helper: its key, as sent."
+        },
+        "access": {
+          "required": false,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "none",
+              "see",
+              "control"
+            ]
+          },
+          "description": "Present for a helper: the level its entry has now."
         }
       },
       "extra": false
@@ -22284,6 +22335,53 @@
         "validation.invalid"
       ]
     },
+    "closed.lookup": {
+      "class": "read",
+      "idempotency": "forbidden",
+      "target": "closed",
+      "ancestors": [
+        "machine",
+        "session"
+      ],
+      "params": {
+        "selectors": {
+          "machine": "required",
+          "session": "required"
+        },
+        "fields": {
+          "tabs": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "resource_id",
+                "resource": "tab"
+              },
+              "min_items": 1,
+              "max_items": 1000
+            },
+            "description": "The tabs to look up. Only the verified cmux app may ask."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "array",
+        "items": {
+          "kind": "ref",
+          "name": "TabLookup"
+        }
+      },
+      "errors": [
+        "operation.failed",
+        "origin.forbidden",
+        "resource.not_found",
+        "selector.ambiguous",
+        "selector.invalid",
+        "selector.not_found",
+        "validation.invalid"
+      ]
+    },
     "closed.reopen": {
       "class": "mutation",
       "idempotency": "required",
@@ -22586,6 +22684,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -22699,6 +22808,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -22831,6 +22951,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -22952,6 +23083,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -23075,6 +23217,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -23197,6 +23350,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -23230,6 +23394,264 @@
       },
       "errors": [
         "idempotency.conflict",
+        "operation.failed",
+        "origin.forbidden",
+        "selector.ambiguous",
+        "selector.invalid",
+        "selector.not_found",
+        "validation.invalid"
+      ]
+    },
+    "cloud.machine.personal_change": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "session",
+      "ancestors": [
+        "machine"
+      ],
+      "params": {
+        "selectors": {
+          "machine": "required",
+          "session": "required"
+        },
+        "fields": {
+          "api": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 2048
+            },
+            "description": "The API's base URL: https, or http to a loopback host; no user, query or fragment. A path prefix is kept."
+          },
+          "auth": {
+            "required": true,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "stack",
+                "owner",
+                "worker"
+              ]
+            },
+            "description": "Which credentials and headers the call sends: stack (classic cmux.com's Stack session), owner (the API Worker's person routes) or worker (the platform's machine routes)."
+          },
+          "access_token": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1
+            },
+            "description": "The caller's bearer credential. Never kept, logged, put in a URL or echoed in a refusal."
+          },
+          "refresh_token": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1
+            },
+            "description": "stack: the Stack refresh token, sent as X-Stack-Refresh-Token."
+          },
+          "team": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "The team the call acts for."
+          },
+          "app_version": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            },
+            "description": "stack: X-Cmux-App-Version (default cmux-next)."
+          },
+          "local_only": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            },
+            "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
+          "args": {
+            "required": false,
+            "type": {
+              "kind": "map",
+              "values": {
+                "kind": "ref",
+                "name": "JsonValue"
+              }
+            },
+            "description": "The call's arguments (the cmux-cloud-api crate's call of the same name reads them)."
+          }
+        },
+        "extra": false,
+        "constraints": [
+          "Makes, starts, stops, pauses, resumes, deletes or runs a command in one of the person's machines on Cloud v3 (auth owner or worker). args are action, id and the action's own: create (name, image, vcpus, memMib, each optional) and start, stop, pause, resume answer {backend, machine}; Cloud v3 pauses a machine it is asked to stop, and that answer has a message saying so; delete answers {backend, deleted}; exec (command, timeoutMs 100 to 300000, 30000 without one) answers {backend, exitCode, stdout, stderr}. backend is always v3: a person whose machines are on the other backend gets the API's refusal, http 404 cloud_v3.cohort_v1_fallback. Nothing is sent twice.",
+          "The daemon keeps no credential and grants none: the call runs with the request's own. Only a local socket client may call (operation.failed reason \"operation requires a trusted local connection\" otherwise).",
+          "A Cloud refusal is operation.failed: reason is the failure's kind (timed_out, transport, no_backend, http, plan_required or decoding) and extra.failure the failure object (kind and its fields: path; message; status, code, message, action, trace_id; upgrade_url, plan). Neither credential is ever in it.",
+          "No redirect is followed and nothing is cached. An answer over 16 MiB less 64 KiB is a transport failure.",
+          "The daemon keeps no ledger of these calls: revision is \"0\" and replayed is false. The API takes no key for these either: look at the machines before asking again after an answer that was lost."
+        ]
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "ref",
+            "name": "JsonValue"
+          }
+        ]
+      },
+      "errors": [
+        "idempotency.conflict",
+        "operation.failed",
+        "origin.forbidden",
+        "selector.ambiguous",
+        "selector.invalid",
+        "selector.not_found",
+        "validation.invalid"
+      ]
+    },
+    "cloud.machine.personal_read": {
+      "class": "read",
+      "idempotency": "forbidden",
+      "target": "session",
+      "ancestors": [
+        "machine"
+      ],
+      "params": {
+        "selectors": {
+          "machine": "required",
+          "session": "required"
+        },
+        "fields": {
+          "api": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 2048
+            },
+            "description": "The API's base URL: https, or http to a loopback host; no user, query or fragment. A path prefix is kept."
+          },
+          "auth": {
+            "required": true,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "stack",
+                "owner",
+                "worker"
+              ]
+            },
+            "description": "Which credentials and headers the call sends: stack (classic cmux.com's Stack session), owner (the API Worker's person routes) or worker (the platform's machine routes)."
+          },
+          "access_token": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1
+            },
+            "description": "The caller's bearer credential. Never kept, logged, put in a URL or echoed in a refusal."
+          },
+          "refresh_token": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1
+            },
+            "description": "stack: the Stack refresh token, sent as X-Stack-Refresh-Token."
+          },
+          "team": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "The team the call acts for."
+          },
+          "app_version": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            },
+            "description": "stack: X-Cmux-App-Version (default cmux-next)."
+          },
+          "local_only": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            },
+            "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
+          "args": {
+            "required": false,
+            "type": {
+              "kind": "map",
+              "values": {
+                "kind": "ref",
+                "name": "JsonValue"
+              }
+            },
+            "description": "The call's arguments (the cmux-cloud-api crate's call of the same name reads them)."
+          }
+        },
+        "extra": false,
+        "constraints": [
+          "Reads the person's machines on Cloud v3 (auth owner or worker). args are action and id: action list answers {backend, machines, limits}; action status (id) answers {backend, machine}. backend is always v3: a person whose machines are on the other backend gets the API's refusal, http 404 cloud_v3.cohort_v1_fallback, and an answer that does not name v3 is a decoding failure.",
+          "The daemon keeps no credential and grants none: the call runs with the request's own. Only a local socket client may call (operation.failed reason \"operation requires a trusted local connection\" otherwise).",
+          "A Cloud refusal is operation.failed: reason is the failure's kind (timed_out, transport, no_backend, http, plan_required or decoding) and extra.failure the failure object (kind and its fields: path; message; status, code, message, action, trace_id; upgrade_url, plan). Neither credential is ever in it.",
+          "No redirect is followed and nothing is cached. An answer over 16 MiB less 64 KiB is a transport failure."
+        ]
+      },
+      "result": {
+        "kind": "ref",
+        "name": "JsonValue"
+      },
+      "errors": [
         "operation.failed",
         "origin.forbidden",
         "selector.ambiguous",
@@ -23318,6 +23740,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -23440,6 +23873,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -27159,6 +27603,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27281,6 +27736,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27394,6 +27860,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -27517,6 +27994,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27639,6 +28127,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27752,6 +28251,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -27867,6 +28377,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27980,6 +28501,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -28103,6 +28635,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -28217,6 +28760,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -28330,6 +28884,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -28453,6 +29018,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -28574,6 +29150,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -28697,6 +29284,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -28818,6 +29416,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -28941,6 +29550,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -29062,6 +29682,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -29919,14 +30550,14 @@
         },
         "fields": {
           "acp_session": {
-            "required": true,
+            "required": false,
             "type": {
               "kind": "primitive",
               "name": "string",
               "min_length": 1,
               "max_length": 128
             },
-            "description": "The acpmux ACP session id the credential names: [A-Za-z0-9._-] only."
+            "description": "The acpmux ACP session id the credential names: [A-Za-z0-9._-] only. Exactly one of acp_session and helper."
           },
           "agent": {
             "required": false,
@@ -29936,7 +30567,46 @@
               "min_length": 1,
               "max_length": 128
             },
-            "description": "An agent principal the owner names (for example agent_mux): [A-Za-z0-9._-] only."
+            "description": "An agent principal the owner names (for example agent_mux): [A-Za-z0-9._-] only. With acp_session only."
+          },
+          "helper": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            },
+            "description": "The key of a helper app (a separate native process shown in a pane), as the app derives it: [A-Za-z0-9._-] only, never a path. Exactly one of acp_session and helper."
+          },
+          "access": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "none",
+                "see",
+                "control"
+              ]
+            },
+            "description": "Required with helper: what the helper may ask the daemon for from its next request on. see: reads of the layout (workspaces, panes, tabs, titles, folders, agents' status). control: what the cmux command line can do, except what only a person may. none: removes the helper's entry."
+          },
+          "name": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "max_length": 256
+            },
+            "description": "With helper: what the person calls it. Kept for logs and lists without control characters, at most 80 characters."
+          },
+          "pid": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "uint32"
+            },
+            "description": "With helper: the process id of the helper app's own process, alive now. From then on every local connection of that process, or of a process it started, is the helper's with or without a credential (as a process in a cmux terminal is that terminal's), also after access none. Kept in memory only: send it again after a daemon restart."
           }
         },
         "extra": false
@@ -29954,8 +30624,9 @@
         "validation.invalid"
       ],
       "constraints": [
-        "Owner only: a registered local Unix connection with no link peer record whose principal is user_local (or the verified app), on a request that carries no credential. A request with any credential (an agent in a terminal or ACP session) gets origin.forbidden, so no agent mints another identity. Not an MCP tool and not a CLI verb.",
-        "Changes no state: the daemon signs the claims with its current launch key. acpmux owns the ACP session's lifetime, so the credential stays valid until two rotations drop its key.",
+        "Owner only: a registered local Unix connection with no link peer record whose principal is user_local (or the verified app), on a request that carries no credential. A request with any credential (an agent in a terminal or ACP session, a helper app) gets origin.forbidden, so no agent mints another identity and no helper sets a level. Not an MCP tool and not a CLI verb.",
+        "With acp_session it changes no state: the daemon signs the claims with its current launch key. acpmux owns the ACP session's lifetime, so the credential stays valid until two rotations drop its key.",
+        "With helper it sets the helper's entry in the daemon's helper grant table (saved beside the launch keys, not in the registry: no revision, and repeating the request is safe) and returns a credential that names the helper and no level. The daemon reads the table at each request the helper sends: a lower level or none holds from the helper's next request, also for a credential it already has. A helper with no entry gets nothing. A refused helper request is origin.forbidden with details.reason helper_access (its level is too low, or it has none) or person_only (only a person in cmux may), and the message starts with that word.",
         "Only a local Unix connection of this machine may call it; a link, WebSocket or remote connection gets origin.forbidden. A page never may."
       ]
     },

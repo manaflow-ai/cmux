@@ -31,6 +31,7 @@ export async function bootPageDiff(
   reload?: () => void,
   pick?: DiffSurfacePick,
   perform?: DiffNavigationPerform,
+  onFirstScreen?: () => void,
 ): Promise<DiffViewerConfig> {
   let config = await loadPageDiffConfig(page);
   // No repository yet (diff-host.md "Empty state"): the user picks one, `cmux.diff.open` answers
@@ -54,6 +55,7 @@ export async function bootPageDiff(
     reload,
   );
   await render(config, pack ?? config.payload?.languages);
+  onFirstScreen?.();
   api = languageAPI();
   for (const next of early.splice(0)) api?.apply(next as never);
   // A Diff Colors change in Settings recolors the open tab.

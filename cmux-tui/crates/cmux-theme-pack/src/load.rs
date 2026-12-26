@@ -8,7 +8,9 @@
 //! read under `catch_unwind`, so a pack that trips a bug in the reader loses
 //! that section, never the app.
 
-use std::collections::BTreeSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
@@ -18,7 +20,8 @@ use cmux_config::keypath::{dotted, key_path};
 use cmux_config::render::compact;
 use cmux_config::schema::Schema;
 use cmux_config::theme_file::{self, ThemeDiagnosticKind, ThemeFile};
-use serde::Serialize;
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use crate::capability::Capability;
@@ -171,8 +174,8 @@ impl Pack {
 
     /// The compiled theme file's text.
     pub fn theme_text(&self) -> String {
-        let mut text = serde_json::to_string_pretty(&Value::Object(self.theme.clone()))
-            .unwrap_or_else(|_| "{}".to_string());
+        let mut text =
+            serde_json::to_string_pretty(&self.theme).unwrap_or_else(|_| "{}".to_string());
         text.push('\n');
         text
     }
@@ -189,17 +192,16 @@ impl Pack {
 
 /// `pack-OWNER-NAME`: a valid theme file name for pack `id`.
 pub fn theme_name(id: &str) -> String {
-    let slug: String = id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    format!("pack-{slug}")
+    let mut out = String::with_capacity(5 + id.len());
+    out.push_str("pack-");
+    for c in id.chars() {
+        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push('-');
+        }
+    }
+    out
 }
 
 /// What a pack is read with.
@@ -234,37 +236,25 @@ pub fn load(
 }
 
 fn read_manifest(path: &Path) -> Result<String, LoadError> {
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(LoadError::NoManifest(
-                path.parent().map(Path::to_path_buf).unwrap_or_default(),
-            ));
+    let err = |problem: String| LoadError::Unreadable { path: path.to_path_buf(), problem };
+    let mut file = std::fs::File::open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            LoadError::NoManifest(path.parent().map(Path::to_path_buf).unwrap_or_default())
+        } else {
+            err(e.to_string())
         }
-        Err(error) => {
-            return Err(LoadError::Unreadable {
-                path: path.to_path_buf(),
-                problem: error.to_string(),
-            });
-        }
-    };
+    })?;
+    let metadata = file.metadata().map_err(|e| err(e.to_string()))?;
     if !metadata.is_file() {
-        return Err(LoadError::Unreadable {
-            path: path.to_path_buf(),
-            problem: "not a file".into(),
-        });
+        return Err(err("not a file".into()));
     }
     if metadata.len() > MAXIMUM_MANIFEST_BYTES {
-        return Err(LoadError::Unreadable {
-            path: path.to_path_buf(),
-            problem: format!("larger than {} KB", MAXIMUM_MANIFEST_BYTES / 1024),
-        });
+        return Err(err(format!("larger than {} KB", MAXIMUM_MANIFEST_BYTES / 1024)));
     }
-    let bytes = std::fs::read(path).map_err(|error| LoadError::Unreadable {
-        path: path.to_path_buf(),
-        problem: error.to_string(),
-    })?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    file.read_to_end(&mut bytes).map_err(|e| err(e.to_string()))?;
+    Ok(String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// The pack in `manifest`; `None` when it is no `cmuxPack`.
@@ -298,12 +288,19 @@ fn read(
     if let Some(description) = &description {
         theme.insert("description".into(), Value::String(description.clone()));
     }
-    let mut reader = Reader { dir, capabilities: &capabilities, context, theme, diagnostics };
+    let mut reader = Reader {
+        dir,
+        assets_root: OnceCell::new(),
+        capabilities: &capabilities,
+        context,
+        theme,
+        diagnostics,
+    };
     reader.guarded("look", |reader| reader.look(manifest.get("look"), edits));
-    reader.guarded("colors", |reader| reader.colors(manifest.get("colors")));
-    reader.guarded("slots", |reader| reader.slots(manifest.get("slots")));
-    reader.guarded("fonts", |reader| reader.fonts(manifest.get("fonts")));
-    reader.guarded("look", Reader::check);
+    reader.guarded_section("colors", |reader| reader.colors(manifest.get("colors")));
+    reader.guarded_section("slots", |reader| reader.slots(manifest.get("slots")));
+    reader.guarded_section("fonts", |reader| reader.fonts(manifest.get("fonts")));
+    reader.guarded_check();
     let Reader { theme, diagnostics, .. } = reader;
     Some(Pack {
         id,
@@ -352,9 +349,9 @@ pub fn is_valid_id(id: &str) -> bool {
     let part = |part: &str| {
         (1..=64).contains(&part.len())
             && !part.starts_with('.')
-            && part
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._".contains(c))
+            && part.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_')
+            })
     };
     matches!(id.split_once('/'), Some((owner, name)) if part(owner) && part(name))
 }
@@ -366,10 +363,15 @@ fn text_field(
     diagnostics: &mut Vec<PackDiagnostic>,
 ) -> Option<String> {
     let value = manifest.get(key)?;
-    match value.as_str() {
-        Some(text) if text.chars().count() <= maximum && !text.chars().any(char::is_control) => {
-            Some(text.to_string())
+    let valid = |text: &str| {
+        if text.is_ascii() {
+            text.len() <= maximum && !text.bytes().any(|b| b.is_ascii_control())
+        } else {
+            text.chars().enumerate().all(|(i, c)| i < maximum && !c.is_control())
         }
+    };
+    match value.as_str() {
+        Some(text) if valid(text) => Some(text.to_string()),
         _ => {
             diagnostics.push(PackDiagnostic::new(
                 "",
@@ -422,8 +424,24 @@ fn capabilities(
     declared
 }
 
+struct MapWithoutSlots<'a>(&'a Map<String, Value>);
+
+impl Serialize for MapWithoutSlots<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let len = self.0.len().saturating_sub(usize::from(self.0.contains_key("slots")));
+        let mut map = serializer.serialize_map(Some(len))?;
+        for (k, v) in self.0 {
+            if k != "slots" {
+                map.serialize_entry(k, v)?;
+            }
+        }
+        map.end()
+    }
+}
+
 struct Reader<'a> {
     dir: &'a Path,
+    assets_root: OnceCell<Result<PathBuf, String>>,
     capabilities: &'a BTreeSet<Capability>,
     context: &'a Context<'a>,
     theme: Map<String, Value>,
@@ -431,18 +449,32 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    fn record_section_panic(&mut self, name: &str) {
+        self.diagnostics.push(PackDiagnostic::new(
+            name,
+            None,
+            "reading this section failed; it is skipped and the rest applies",
+            None,
+        ));
+    }
+
     /// Runs `section` so a panic in it costs only that section's values.
     fn guarded(&mut self, name: &str, section: impl FnOnce(&mut Self)) {
         let before = self.theme.clone();
-        let outcome = catch_unwind(AssertUnwindSafe(|| section(self)));
-        if outcome.is_err() {
+        if catch_unwind(AssertUnwindSafe(|| section(self))).is_err() {
             self.theme = before;
-            self.diagnostics.push(PackDiagnostic::new(
-                name,
-                None,
-                "reading this section failed; it is skipped and the rest applies",
-                None,
-            ));
+            self.record_section_panic(name);
+        }
+    }
+
+    /// Runs a single-key section (`colors`, `slots`, `fonts`) without cloning `self.theme`.
+    fn guarded_section(&mut self, name: &str, section: impl FnOnce(&mut Self) -> Option<Value>) {
+        match catch_unwind(AssertUnwindSafe(|| section(self))) {
+            Ok(Some(value)) => {
+                self.theme.insert(name.into(), value);
+            }
+            Ok(None) => {}
+            Err(_) => self.record_section_panic(name),
         }
     }
 
@@ -464,11 +496,10 @@ impl Reader<'_> {
         match look {
             None => {}
             Some(Value::Object(members)) => {
-                let mut keys: Vec<&String> = members.keys().collect();
-                keys.sort();
-                for key in keys {
-                    self.flatten(&members[key], key_path(key), &mut values);
-                }
+                visit_sorted(members, |key, value| {
+                    let mut path = key_path(key);
+                    flatten(self.context.schema, value, &mut path, &mut values);
+                });
             }
             Some(other) => self.diagnostics.push(PackDiagnostic::new(
                 "look",
@@ -480,13 +511,31 @@ impl Reader<'_> {
         // Edits go through the same flattening as the manifest, so a nested
         // edit (`sidebar` = `{"sectionLook": ..}`) replaces, is checked and is
         // reported under the dotted keys it sets.
-        for (key, value) in edits {
-            let mut flat = Vec::new();
-            self.flatten(value, key_path(key), &mut flat);
-            for (key, value) in flat {
-                values.retain(|(written, _)| *written != key);
-                values.push((key, value));
+        if !edits.is_empty() {
+            let mut slots: Vec<Option<(String, Value)>> = values.into_iter().map(Some).collect();
+            let mut pos: HashMap<String, usize> = HashMap::with_capacity(slots.len() + edits.len());
+            for i in 0..slots.len() {
+                if let Some((k, _)) = slots.get(i).and_then(Option::as_ref)
+                    && let Some(prev) = pos.insert(k.clone(), i)
+                    && let Some(old) = slots.get_mut(prev)
+                {
+                    *old = None;
+                }
             }
+            let mut flat = Vec::new();
+            for (key, value) in edits {
+                flat.clear();
+                flatten(self.context.schema, value, &mut key_path(key), &mut flat);
+                for (k, v) in flat.drain(..) {
+                    if let Some(prev) = pos.insert(k.clone(), slots.len())
+                        && let Some(old) = slots.get_mut(prev)
+                    {
+                        *old = None;
+                    }
+                    slots.push(Some((k, v)));
+                }
+            }
+            values = slots.into_iter().flatten().collect();
         }
         if values.len() > MAXIMUM_VALUES {
             self.diagnostics.push(PackDiagnostic::new(
@@ -506,23 +555,26 @@ impl Reader<'_> {
         }
     }
 
-    /// A nested `look` written as dotted keys: a schema row is a leaf, an
-    /// object that is no row goes one level down, anything else is kept for
-    /// the schema check to name.
-    fn flatten(&self, value: &Value, path: Vec<String>, out: &mut Vec<(String, Value)>) {
-        flatten(self.context.schema, value, path, out);
-    }
-
-    /// `value` with every `file:` and `folder:` string in it (at any depth:
-    /// a schedule maps times to pictures) made an absolute path inside the
-    /// pack's `assets/`. `None` (dropped) when any string in it points
-    /// anywhere else: a `file:`/`folder:` outside `assets/`, a `system:`
-    /// picture, or an absolute path the pack did not resolve from its own
-    /// files. A pack shows only pictures it ships.
+    /// `value` with every `file:` and `folder:` string made an absolute path inside `assets/`.
     fn asset(&mut self, key: &str, value: Value) -> Option<Value> {
-        let mut resolved = value.clone();
-        match self.assets_in(&mut resolved, 0) {
-            Ok(()) => Some(resolved),
+        let outcome = match &value {
+            Value::Null | Value::Bool(_) | Value::Number(_) => return Some(value),
+            Value::String(raw) => match self.asset_string(raw) {
+                Ok(None) => return Some(value),
+                Ok(Some(resolved)) => return Some(Value::String(resolved)),
+                Err(problem) => Err(problem),
+            },
+            Value::Array(_) | Value::Object(_) => match scan_assets(&value, 0) {
+                Ok(false) => return Some(value),
+                Err(problem) => Err(problem),
+                Ok(true) => {
+                    let mut resolved = value.clone();
+                    self.assets_in(&mut resolved, 0).map(|()| resolved)
+                }
+            },
+        };
+        match outcome {
+            Ok(resolved) => Some(resolved),
             Err(problem) => {
                 self.diagnostics.push(PackDiagnostic::new(
                     "assets",
@@ -568,18 +620,7 @@ impl Reader<'_> {
             let path = self.resolve_asset(rest, prefix == "folder:")?;
             return Ok(Some(format!("{prefix}{}", path.display())));
         }
-        if raw.starts_with("system:") {
-            return Err(format!(
-                "a pack shows only its own pictures (file:{ASSETS}/NAME), not system: ones"
-            ));
-        }
-        if raw.starts_with('/')
-            || raw.starts_with('~')
-            || raw.starts_with('\\')
-            || Path::new(raw).is_absolute()
-        {
-            return Err(format!("a pack names only its own files, as file:{ASSETS}/NAME"));
-        }
+        check_non_asset_string(raw)?;
         Ok(None)
     }
 
@@ -602,30 +643,53 @@ impl Reader<'_> {
         Ok(path)
     }
 
+    fn canonical_assets_root(&self) -> Result<&Path, String> {
+        self.assets_root
+            .get_or_init(|| {
+                let pack = self
+                    .dir
+                    .canonicalize()
+                    .map_err(|_| "the pack folder is unreadable".to_string())?;
+                let root = self
+                    .dir
+                    .join(ASSETS)
+                    .canonicalize()
+                    .map_err(|_| format!("the pack has no {ASSETS} folder"))?;
+                // `assets` may itself be a link: it must still lead into the pack.
+                if root == pack || !root.starts_with(&pack) {
+                    return Err(format!("the pack's {ASSETS} folder points outside the pack"));
+                }
+                Ok(root)
+            })
+            .as_deref()
+            .map_err(Clone::clone)
+    }
+
     /// `relative` as a real path inside the pack's `assets/`, with its metadata.
+    /// Direct non-symlink entries under canonical `assets/` resolve with one `lstat`
+    /// instead of re-walking every ancestor via `canonicalize`.
     fn contained(&self, relative: &str) -> Result<(PathBuf, std::fs::Metadata), String> {
         let written = Path::new(relative);
         let inside = written.components().all(|part| matches!(part, Component::Normal(_)));
-        if relative.is_empty() || !inside || !relative.starts_with(&format!("{ASSETS}/")) {
+        let Some(sub) = relative.strip_prefix(ASSETS).and_then(|rest| rest.strip_prefix('/'))
+        else {
+            return Err(format!("a pack names only its own files, as {ASSETS}/NAME"));
+        };
+        if sub.is_empty() || !inside {
             return Err(format!("a pack names only its own files, as {ASSETS}/NAME"));
         }
-        let pack =
-            self.dir.canonicalize().map_err(|_| "the pack folder is unreadable".to_string())?;
-        let root = self
-            .dir
-            .join(ASSETS)
-            .canonicalize()
-            .map_err(|_| format!("the pack has no {ASSETS} folder"))?;
-        // `assets` may itself be a link: it must still lead into the pack.
-        if root == pack || !root.starts_with(&pack) {
-            return Err(format!("the pack's {ASSETS} folder points outside the pack"));
+        let root = self.canonical_assets_root()?;
+        if !sub.contains('/') && !sub.contains('\\') {
+            let candidate = root.join(sub);
+            let meta = std::fs::symlink_metadata(&candidate)
+                .map_err(|_| "no such file in the pack".to_string())?;
+            if !meta.file_type().is_symlink() {
+                return Ok((candidate, meta));
+            }
         }
-        let path = self
-            .dir
-            .join(written)
-            .canonicalize()
-            .map_err(|_| "no such file in the pack".to_string())?;
-        if !path.starts_with(&root) {
+        let path =
+            root.join(sub).canonicalize().map_err(|_| "no such file in the pack".to_string())?;
+        if !path.starts_with(root) {
             return Err(format!("points outside the pack's {ASSETS} folder"));
         }
         let metadata = std::fs::metadata(&path).map_err(|error| error.to_string())?;
@@ -636,10 +700,10 @@ impl Reader<'_> {
     /// checked by name, size and first bytes, written to the compiled file as
     /// absolute `file:` paths. The app registers them for itself while the
     /// pack is in use; the look names their families (`terminal.fontFamily`).
-    fn fonts(&mut self, fonts: Option<&Value>) {
-        let Some(fonts) = fonts else { return };
+    fn fonts(&mut self, fonts: Option<&Value>) -> Option<Value> {
+        let fonts = fonts?;
         if !self.allows("fonts", "fonts", Capability::Fonts, fonts) {
-            return;
+            return None;
         }
         let Value::Array(items) = fonts else {
             self.diagnostics.push(PackDiagnostic::new(
@@ -648,7 +712,7 @@ impl Reader<'_> {
                 format!("expected a list of font files, as {ASSETS}/NAME.otf"),
                 Some(fonts),
             ));
-            return;
+            return None;
         };
         if items.len() > MAXIMUM_FONTS {
             self.diagnostics.push(PackDiagnostic::new(
@@ -659,6 +723,7 @@ impl Reader<'_> {
             ));
         }
         let mut kept: Vec<Value> = Vec::new();
+        let mut seen: HashSet<PathBuf> = HashSet::new();
         for item in items.iter().take(MAXIMUM_FONTS) {
             let checked = match item.as_str() {
                 Some(relative) => self.font(relative),
@@ -666,9 +731,8 @@ impl Reader<'_> {
             };
             match checked {
                 Ok(path) => {
-                    let value = Value::String(format!("file:{}", path.display()));
-                    if !kept.contains(&value) {
-                        kept.push(value);
+                    if seen.insert(path.clone()) {
+                        kept.push(Value::String(format!("file:{}", path.display())));
                     }
                 }
                 Err(problem) => self.diagnostics.push(PackDiagnostic::new(
@@ -679,9 +743,7 @@ impl Reader<'_> {
                 )),
             }
         }
-        if !kept.is_empty() {
-            self.theme.insert("fonts".into(), Value::Array(kept));
-        }
+        (!kept.is_empty()).then_some(Value::Array(kept))
     }
 
     fn font(&self, relative: &str) -> Result<PathBuf, String> {
@@ -700,7 +762,7 @@ impl Reader<'_> {
         }
         let mut head = [0u8; 4];
         std::fs::File::open(&path)
-            .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
+            .and_then(|mut file| file.read_exact(&mut head))
             .map_err(|_| "too short to be a font file".to_string())?;
         if !magics.iter().any(|magic| head == **magic) {
             return Err(format!("not a .{extension} font (its first bytes say otherwise)"));
@@ -708,30 +770,29 @@ impl Reader<'_> {
         Ok(path)
     }
 
-    fn colors(&mut self, colors: Option<&Value>) {
-        let Some(colors) = colors else { return };
+    fn colors(&mut self, colors: Option<&Value>) -> Option<Value> {
+        let colors = colors?;
         if !self.allows("colors", "colors", Capability::Colors, colors) {
-            return;
+            return None;
         }
         match colors {
-            Value::Object(members) => {
-                let kept: Map<String, Value> =
-                    members.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
-                self.theme.insert("colors".into(), Value::Object(kept));
+            Value::Object(members) => Some(Value::Object(members.clone())),
+            other => {
+                self.diagnostics.push(PackDiagnostic::new(
+                    "colors",
+                    None,
+                    "expected an object of colors",
+                    Some(other),
+                ));
+                None
             }
-            other => self.diagnostics.push(PackDiagnostic::new(
-                "colors",
-                None,
-                "expected an object of colors",
-                Some(other),
-            )),
         }
     }
 
-    fn slots(&mut self, slots: Option<&Value>) {
-        let Some(slots) = slots else { return };
+    fn slots(&mut self, slots: Option<&Value>) -> Option<Value> {
+        let slots = slots?;
         if !self.allows("slots", "slots", Capability::Components, slots) {
-            return;
+            return None;
         }
         let Value::Object(members) = slots else {
             self.diagnostics.push(PackDiagnostic::new(
@@ -740,14 +801,12 @@ impl Reader<'_> {
                 "expected an object of slot id to variant id",
                 Some(slots),
             ));
-            return;
+            return None;
         };
         let known = known_slots();
         let mut kept = Map::new();
         for (slot, variant) in members {
-            let Some(variants) =
-                known.iter().find(|(id, _)| id == slot).map(|(_, variants)| variants)
-            else {
+            let Some(variants) = known.get(slot.as_str()) else {
                 self.diagnostics.push(PackDiagnostic::new(
                     "slots",
                     Some(slot),
@@ -768,27 +827,30 @@ impl Reader<'_> {
                 )),
             }
         }
-        if !kept.is_empty() {
-            self.theme.insert("slots".into(), Value::Object(kept));
-        }
+        (!kept.is_empty()).then_some(Value::Object(kept))
     }
 
-    /// Runs the theme file reader over the compiled file: the same per-key
-    /// schema check `cmux settings set` and the app apply. A refused value is
-    /// taken out of the compiled file so the app never sees it.
-    fn check(&mut self) {
-        let mut checked = self.theme.clone();
-        checked.remove("slots");
-        let text = Value::Object(checked).to_string();
-        let file = ThemeFile::read(
-            "pack",
-            Some(Ok(text.as_str())),
-            self.context.base,
-            None,
-            self.context.schema,
-            self.context.domains,
-        );
-        let kept: BTreeSet<String> = file.keys().into_iter().collect();
+    /// Runs the theme file reader over the compiled file under `catch_unwind`
+    /// without cloning `self.theme`: serializes without `"slots"` directly and
+    /// mutates `self.theme` only after the read succeeds.
+    fn guarded_check(&mut self) {
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            let text = serde_json::to_string(&MapWithoutSlots(&self.theme))
+                .unwrap_or_else(|_| "{}".into());
+            ThemeFile::read(
+                "pack",
+                Some(Ok(text.as_str())),
+                self.context.base,
+                None,
+                self.context.schema,
+                self.context.domains,
+            )
+        }));
+        let Ok(file) = outcome else {
+            self.record_section_panic("look");
+            return;
+        };
+        let kept: HashSet<String> = file.keys().into_iter().collect();
         for diagnostic in &file.diagnostics {
             if diagnostic.kind != ThemeDiagnosticKind::InvalidValue {
                 continue;
@@ -821,25 +883,73 @@ impl Reader<'_> {
     }
 }
 
+/// Read-only pre-scan for `file:`/`folder:` strings or immediate path errors.
+fn scan_assets(value: &Value, depth: usize) -> Result<bool, String> {
+    if depth > MAXIMUM_ASSET_DEPTH {
+        return Err("nested too deep".into());
+    }
+    match value {
+        Value::String(raw) if raw.starts_with("file:") || raw.starts_with("folder:") => Ok(true),
+        Value::String(raw) => check_non_asset_string(raw).map(|()| false),
+        Value::Array(items) => items.iter().try_fold(false, |found, item| {
+            if found { Ok(true) } else { scan_assets(item, depth + 1) }
+        }),
+        Value::Object(members) => members.values().try_fold(false, |found, member| {
+            if found { Ok(true) } else { scan_assets(member, depth + 1) }
+        }),
+        _ => Ok(false),
+    }
+}
+
+fn check_non_asset_string(raw: &str) -> Result<(), String> {
+    if raw.starts_with("system:") {
+        return Err(format!(
+            "a pack shows only its own pictures (file:{ASSETS}/NAME), not system: ones"
+        ));
+    }
+    if raw.starts_with('/')
+        || raw.starts_with('~')
+        || raw.starts_with('\\')
+        || Path::new(raw).is_absolute()
+    {
+        return Err(format!("a pack names only its own files, as file:{ASSETS}/NAME"));
+    }
+    Ok(())
+}
+
 /// A nested `look` value as dotted keys: a schema row is a leaf, an object
 /// that is no row goes one level down, anything else is kept for the schema
 /// check to name.
-fn flatten(schema: &Schema, value: &Value, path: Vec<String>, out: &mut Vec<(String, Value)>) {
+fn visit_sorted<'a>(members: &'a Map<String, Value>, mut f: impl FnMut(&'a String, &'a Value)) {
+    if members.keys().is_sorted() {
+        for (k, v) in members {
+            f(k, v);
+        }
+    } else {
+        let mut keys: Vec<&String> = members.keys().collect();
+        keys.sort_unstable();
+        for k in keys {
+            if let Some(v) = members.get(k) {
+                f(k, v);
+            }
+        }
+    }
+}
+
+fn flatten(schema: &Schema, value: &Value, path: &mut Vec<String>, out: &mut Vec<(String, Value)>) {
     if path.is_empty() || out.len() > MAXIMUM_VALUES {
         return;
     }
-    if schema.row_at(&path).is_some() {
-        out.push((dotted(&path), value.clone()));
+    if schema.row_at(path).is_some() {
+        out.push((dotted(path), value.clone()));
     } else if let Value::Object(members) = value {
-        let mut keys: Vec<&String> = members.keys().collect();
-        keys.sort();
-        for key in keys {
-            let mut child = path.clone();
-            child.push(key.clone());
-            flatten(schema, &members[key], child, out);
-        }
+        visit_sorted(members, |key, member| {
+            path.push(key.clone());
+            flatten(schema, member, path, out);
+            path.pop();
+        });
     } else {
-        out.push((dotted(&path), value.clone()));
+        out.push((dotted(path), value.clone()));
     }
 }
 
@@ -847,15 +957,17 @@ fn flatten(schema: &Schema, value: &Value, path: Vec<String>, out: &mut Vec<(Str
 /// way the manifest's `look` is.
 pub fn flatten_edit(schema: &Schema, key: &str, value: &Value) -> Vec<(String, Value)> {
     let mut out = Vec::new();
-    flatten(schema, value, key_path(key), &mut out);
+    let mut path = key_path(key);
+    flatten(schema, value, &mut path, &mut out);
     out
 }
 
 /// Each slot in `schemas/theme/slots.json` with its variant ids.
-fn known_slots() -> &'static [(String, Vec<String>)] {
-    static SLOTS: OnceLock<Vec<(String, Vec<String>)>> = OnceLock::new();
+fn known_slots() -> &'static HashMap<String, Vec<String>> {
+    static SLOTS: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
     SLOTS.get_or_init(|| {
-        let spec: Value = serde_json::from_str(theme_file::slots::SCHEMA).unwrap_or(json!({}));
+        let spec: Value =
+            serde_json::from_str(&theme_file::slots::SCHEMA.inflate()).unwrap_or(json!({}));
         spec.get("slots")
             .and_then(Value::as_array)
             .map(|slots| {

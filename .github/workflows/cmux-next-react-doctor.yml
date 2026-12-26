@@ -27,6 +27,8 @@ name: cmux-next React Doctor
 # (--no-score, --no-supply-chain, REACT_DOCTOR_NO_TELEMETRY).
 on:
   pull_request:
+    # feat-cmux-next pull requests run react-doctor via ci/steps.d/react-doctor.toml in the step-table linux job.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [feat-cmux-next]

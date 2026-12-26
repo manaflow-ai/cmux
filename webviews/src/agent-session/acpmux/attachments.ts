@@ -783,23 +783,36 @@ const TWIN_READ_MS = 16;
 /// read past a frame keeps every file.
 export function filesOnce(files: File[], wait = TWIN_READ_MS): File[] | Promise<File[]> {
   const groups = new Map<string, number[]>();
-  files.forEach((file, index) => {
-    if (!file.type.startsWith("image/")) return;
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]!;
+    if (!file.type.startsWith("image/")) continue;
     const key = `${file.type}\n${file.size}`;
-    groups.set(key, [...(groups.get(key) ?? []), index]);
-  });
-  const twins = [...groups.values()].filter((group) => group.length > 1);
+    const list = groups.get(key);
+    if (list) list.push(index);
+    else groups.set(key, [index]);
+  }
+  const twins: number[][] = [];
+  for (const group of groups.values()) {
+    if (group.length > 1) twins.push(group);
+  }
   if (!twins.length) return files;
   const read = (index: number) => files[index]!.arrayBuffer().then((buffer) => new Uint8Array(buffer));
   const once = Promise.all(twins.map((group) => Promise.all(group.map(read)))).then(
     (bytes) => {
       const dropped = new Set<number>();
-      twins.forEach((group, at) =>
-        group.forEach((index, member) => {
-          if (bytes[at]!.slice(0, member).some((earlier) => sameBytes(earlier, bytes[at]![member]!)))
-            dropped.add(index);
-        }),
-      );
+      for (let at = 0; at < twins.length; at += 1) {
+        const group = twins[at]!;
+        const groupBytes = bytes[at]!;
+        for (let member = 1; member < group.length; member += 1) {
+          const current = groupBytes[member]!;
+          for (let earlier = 0; earlier < member; earlier += 1) {
+            if (sameBytes(groupBytes[earlier]!, current)) {
+              dropped.add(group[member]!);
+              break;
+            }
+          }
+        }
+      }
       return files.filter((_, index) => !dropped.has(index));
     },
     // An unreadable file is the reader's to refuse: none is dropped here.

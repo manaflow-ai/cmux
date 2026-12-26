@@ -27,7 +27,7 @@ public struct GlassCircleButton: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressGlass)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
         .frame(minWidth: 44, minHeight: 44)
         .accessibilityLabel(accessibilityLabel)
     }

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 // Paste an image from the viewer into the Mac (the phone's Paste Image
 // button). The viewer sends the image's bytes as ordered `paste-image`

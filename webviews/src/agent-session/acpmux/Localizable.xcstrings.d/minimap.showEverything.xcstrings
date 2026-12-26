@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إظهار الرسائل والردود"
+            "value" : "الطلبات والردود"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prikaži poruke i odgovore"
+            "value" : "Upiti i odgovori"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis beskeder og svar"
+            "value" : "Prompts og svar"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Nachrichten und Antworten anzeigen"
+            "value" : "Prompts & Antworten"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Messages and Replies"
+            "value" : "Prompts & Replies"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar mensajes y respuestas"
+            "value" : "Prompts y respuestas"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Afficher les messages et les réponses"
+            "value" : "Prompts et réponses"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostra messaggi e risposte"
+            "value" : "Prompt e risposte"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "メッセージと返信を表示"
+            "value" : "プロンプトと返信"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បង្ហាញសារ និងចម្លើយ"
+            "value" : "ការបញ្ចូល និងចម្លើយ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "메시지와 답장 표시"
+            "value" : "프롬프트와 답장"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis meldinger og svar"
+            "value" : "Prompter og svar"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pokaż wiadomości i odpowiedzi"
+            "value" : "Prompty i odpowiedzi"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar mensagens e respostas"
+            "value" : "Prompts e respostas"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показать сообщения и ответы"
+            "value" : "Запросы и ответы"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แสดงข้อความและคำตอบ"
+            "value" : "พรอมต์และคำตอบ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mesajları ve yanıtları göster"
+            "value" : "İstemler ve yanıtlar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показати повідомлення й відповіді"
+            "value" : "Запити й відповіді"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hiện tin nhắn và phản hồi"
+            "value" : "Câu lệnh và phản hồi"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "显示消息和回复"
+            "value" : "提示词和回复"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "顯示訊息和回覆"
+            "value" : "提示詞和回覆"
           }
         }
       }

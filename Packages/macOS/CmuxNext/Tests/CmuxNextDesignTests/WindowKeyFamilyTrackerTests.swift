@@ -56,6 +56,26 @@ import Testing
         }
     }
 
+    @Test func dimChangesReachOnlyAttachedMaterialViews() {
+        let window = Self.window()
+        let settings = DesignSettings.shared
+        let original = settings.inactiveWindowDim
+        defer {
+            settings.inactiveWindowDim = original
+            window.closeAfterTest()
+        }
+        let family = WindowKeyFamily.of(window)
+        let views = Self.addViews(2, to: window)
+        let before = family.viewUpdates
+        settings.inactiveWindowDim = original == 0 ? 0.3 : 0
+        #expect(family.viewUpdates == before + 2)
+        views[0].removeFromSuperview()
+        settings.inactiveWindowDim = original
+        #expect(family.viewUpdates == before + 3)
+        views[1].removeFromSuperview()
+        #expect(!settings.dimFollowers.contains(family))
+    }
+
     @Test func aKeyChangeChecksOncePerWindowAndUpdatesOnlyTheFlippedWindowsViews() {
         let keyboard = Keyboard()
         let measured = Self.window(), other = Self.window()

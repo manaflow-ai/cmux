@@ -222,7 +222,8 @@ jobs:
           grep -Eq '^PASS +go +live-creation-exit-restart-unix$' "$report"
 
   validate-go-module:
-    if: inputs.verify_tag != true
+    # A pull request into feat-cmux-next runs ci/steps.d/sdk-go-validate.toml in the step-table linux job instead.
+    if: ${{ inputs.verify_tag != true && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
     needs: bindings-e2e-go
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20

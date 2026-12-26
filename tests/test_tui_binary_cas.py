@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import stat
 import subprocess
 import sys
 import tempfile
+import functools
+import threading
 import unittest
 
 import yaml
@@ -250,8 +253,104 @@ cmux-sdk = { version = "=1.0.0", path = "../../rust" }
     return root
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=1)
+def _build_workflow_doc() -> dict:
+    return yaml.load(BUILD_WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
+
+
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class TestPerBinaryCasIsolation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TestPerBinaryCasIsolation:
+            _ensure_fork_pool()
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
         self.repo = _make_mini_repo(Path(self._td.name) / "repo")
@@ -267,6 +366,7 @@ class TestPerBinaryCasIsolation(unittest.TestCase):
         )
         return {name: entry["key"] for name, entry in info.items()}
 
+    @_fork_case("TestPerBinaryCasIsolation")
     def test_editing_acpmux_invalidates_only_acpmux_dependents(self) -> None:
         before = self._keys("aarch64-apple-darwin")
         self.assertEqual(len(before), 12)
@@ -292,6 +392,7 @@ class TestPerBinaryCasIsolation(unittest.TestCase):
             },
         )
 
+    @_fork_case("TestPerBinaryCasIsolation")
     def test_editing_cmux_tui_only_keeps_acpmux_and_companions_cached(self) -> None:
         before = self._keys("aarch64-apple-darwin")
         _write(self.repo / "cmux-tui" / "crates" / "cmux-tui" / "src" / "main.rs", "fn main() { /* edited */ }\n")
@@ -302,6 +403,7 @@ class TestPerBinaryCasIsolation(unittest.TestCase):
         self.assertEqual(before["acpmux-standalone"], after["acpmux-standalone"])
         self.assertEqual(len(before) - len(changed), 9)
 
+    @_fork_case("TestPerBinaryCasIsolation")
     def test_editing_cmux_cloud_invalidates_only_cmux_cloud(self) -> None:
         before = self._keys("aarch64-apple-darwin")
         _write(self.repo / "first-party-apps" / "cloud" / "server" / "src" / "main.rs", "fn main() { /* v2 */ }\n")
@@ -311,6 +413,7 @@ class TestPerBinaryCasIsolation(unittest.TestCase):
         self.assertEqual(changed, {"cmux-cloud"})
         self.assertEqual(len(before) - len(changed), 11)
 
+    @_fork_case("TestPerBinaryCasIsolation")
     def test_editing_acpmux_only_lockfile_dep_leaves_companions_cached(self) -> None:
         before = self._keys("aarch64-apple-darwin")
         lock = self.repo / "cmux-tui" / "Cargo.lock"
@@ -320,6 +423,7 @@ class TestPerBinaryCasIsolation(unittest.TestCase):
         changed = {k for k in before if before[k] != after[k]}
         self.assertEqual(changed, {"acpmux-standalone", "cmux-tui", "cmux-tui-hook", "cmux-tui-host"})
 
+    @_fork_case("TestPerBinaryCasIsolation")
     def test_editing_ghostty_invalidates_only_ghostty_dependents(self) -> None:
         before = self._keys("aarch64-apple-darwin")
         _write(self.repo / "ghostty-next" / "build.zig.zon", '.{ .version = "0.2.0" }\n')
@@ -328,6 +432,7 @@ class TestPerBinaryCasIsolation(unittest.TestCase):
         changed = {k for k in before if before[k] != after[k]}
         self.assertEqual(changed, {"acpmux-standalone", "cmux-tui", "cmux-tui-hook", "cmux-tui-host"})
 
+    @_fork_case("TestPerBinaryCasIsolation")
     def test_toolchain_or_target_or_profile_change_invalidates_all_binaries(self) -> None:
         base = self._keys("aarch64-apple-darwin", release_profile="nightly")
         x64 = self._keys("x86_64-apple-darwin", release_profile="nightly")
@@ -343,7 +448,14 @@ class TestPerBinaryCasIsolation(unittest.TestCase):
 
 
 class TestProbeSaveAndCargoShimRoundtrip(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TestProbeSaveAndCargoShimRoundtrip:
+            _ensure_fork_pool()
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
         self.tmp = Path(self._td.name)
@@ -405,6 +517,7 @@ done
         for cmd in commands:
             subprocess.run(cmd, cwd=self.repo / "cmux-tui", env=env, check=True, capture_output=True, text=True)
 
+    @_fork_case("TestProbeSaveAndCargoShimRoundtrip")
     def test_red_to_green_acpmux_edit_skips_8_of_12_binaries_on_warm_run(self) -> None:
         t = "aarch64-apple-darwin"
         # Run 1 (cold): 0/12 hits -> compiles all 10 cargo groups and saves to CAS store.
@@ -471,6 +584,7 @@ done
         self.assertEqual((target2 / t / "release" / "acpmux-standalone").read_text(encoding="utf-8"), "built:acpmux-standalone:gen2\n")
         self.assertEqual((target2 / t / "release" / "cmux-tui").read_text(encoding="utf-8"), "built:cmux-tui:gen2\n")
 
+    @_fork_case("TestProbeSaveAndCargoShimRoundtrip")
     def test_tampered_cas_entry_fails_closed(self) -> None:
         t = "aarch64-apple-darwin"
         state_path = self.tmp / "t1" / "state.json"
@@ -517,6 +631,13 @@ done
 class TestRealWorkspaceGraphIsolation(unittest.TestCase):
     """Verify the real cmux-tui multi-workspace crate graph isolates companions from acpmux."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is TestRealWorkspaceGraphIsolation:
+            _ensure_fork_pool()
+
+
+    @_fork_case("TestRealWorkspaceGraphIsolation")
     def test_real_workspace_companions_do_not_depend_on_acpmux_or_ghostty(self) -> None:
         graph = cas.CrateGraph(ROOT, use_cargo_metadata=True)
         specs = cas.binaries_for_target(ROOT, "aarch64-apple-darwin")
@@ -547,12 +668,21 @@ class TestRealWorkspaceGraphIsolation(unittest.TestCase):
 class TestBuildPackageWorkflowCasWiring(unittest.TestCase):
     """Guard tests ensuring cmux-tui-build-package.yml wires per-binary CAS safely."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is TestBuildPackageWorkflowCasWiring:
+            _ensure_fork_pool()
+
+
     def setUp(self) -> None:
-        doc = yaml.safe_load(BUILD_WORKFLOW.read_text(encoding="utf-8"))
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
+        doc = _build_workflow_doc()
         self.steps = doc["jobs"]["build"]["steps"]
         self.by_name = {s.get("name"): s for s in self.steps}
         self.names = [s.get("name") for s in self.steps]
 
+    @_fork_case("TestBuildPackageWorkflowCasWiring")
     def test_probe_precedes_every_compile_step_and_respects_stored_hit(self) -> None:
         probe_idx = self.names.index("Probe and restore per-binary CAS from R2")
         darwin_cross_idx = self.names.index("Install the macOS cross toolchain")
@@ -581,6 +711,7 @@ class TestBuildPackageWorkflowCasWiring(unittest.TestCase):
                 self.assertEqual(step["env"]["TUI_BIN_CAS_SHIM_DIR"], "${{ steps.bin-cas-probe.outputs.shim_dir }}")
                 self.assertIn('export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"', step["run"])
 
+    @_fork_case("TestBuildPackageWorkflowCasWiring")
     def test_save_runs_only_on_feat_cmux_next_non_pr_before_cargo_strip(self) -> None:
         save_idx = self.names.index("Save per-binary CAS artifacts to R2")
         strip_idx = self.names.index("Strip the workspace's own output before the R2 save")
@@ -596,6 +727,9 @@ class TestBuildPackageWorkflowCasWiring(unittest.TestCase):
             "steps.bin-cas-probe.outputs.misses != ''",
         ):
             self.assertIn(required, cond)
+
+
+_FORK_CLASSES.update({"TestPerBinaryCasIsolation": TestPerBinaryCasIsolation, "TestProbeSaveAndCargoShimRoundtrip": TestProbeSaveAndCargoShimRoundtrip, "TestRealWorkspaceGraphIsolation": TestRealWorkspaceGraphIsolation, "TestBuildPackageWorkflowCasWiring": TestBuildPackageWorkflowCasWiring})
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import time
 
 import pq
@@ -130,15 +131,10 @@ def wait_idle(sid, timeout=240):
 
 
 def start_phone_chat(j, ws_name):
-    """+ > New Agent Chat With… > Claude Code > Start Chat, on the phone, in workspace `ws_name`."""
+    """+ > New Agent Chat (the Mac's default agent, Claude Code), on the phone, in workspace `ws_name`."""
     t.open_ws(j, ws_name)
     before = {s["sessionId"] for s in sessions()}
-    pq.plus_menu(j, "New Agent Chat With…")
-    row = j.sim.wait(prefix="Claude Code", kind="Button", timeout=15)
-    check(row, "no Claude Code row")
-    j.sim.tap_el(row)
-    time.sleep(0.8)
-    j.sim.tap_el(j.sim.wait(label="Start Chat", kind="Button", timeout=5))
+    pq.plus_menu(j, "New Agent Chat")
     pq.wait_opened(j, timeout=120)
     return before
 
@@ -318,7 +314,7 @@ def queue(j, label):
     # its own session id): the turn fails and acpmux holds the prompts behind it.
     agent = (session(sid) or {}).get("agentSessionId")
     check(agent, "no agent session id")
-    pids = pq.rsh(f"pgrep -f {shlex.quote(agent)} || true").stdout.split()
+    pids = pq.local_matching_pids(agent) if (pq.can_local_rsh() and sys.platform == "linux") else pq.rsh(f"pgrep -f {shlex.quote(agent)} || true").stdout.split()
     out = {"agent_pids": pids}
     check(pids, "the chat's agent process is not running")
     pq.rsh("kill -9 " + " ".join(pids))
@@ -490,6 +486,11 @@ print(json.dumps([{"author": m.get("author"), "seq": m.get("seq"),
 def chief_messages(limit=6):
     """The rig Mac Chief conversation's latest messages, read from its own session daemon."""
     tag_app = os.path.expanduser(f"{pq.RBASE}/rig/mac")
+    if pq.can_local_rsh() and sys.platform == "linux":
+        try:
+            return pq.local_chief_messages(tag_app, limit, text_cap=400, timeout=60)
+        except Exception as exc:
+            check(False, f"chief history: {str(exc)[:300]}")
     res = pq.rsh(f"python3 -c {shlex.quote(_CHIEF)} {shlex.quote(tag_app)} {limit}", timeout=60)
     check(res.returncode == 0, f"chief history: {res.stderr.strip()[:300]}")
     return json.loads(res.stdout)

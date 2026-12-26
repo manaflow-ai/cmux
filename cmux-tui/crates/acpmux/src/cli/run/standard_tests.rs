@@ -162,3 +162,17 @@ fn a_promptless_new_requires_a_terminal_unless_detached() {
     assert!(!new_requires_tty(true, true, false, false, false));
     assert!(new_requires_tty(false, true, false, false, true));
 }
+
+#[test]
+fn default_machine_local_pins_start_without_place_redirect() {
+    let eff = crate::cli::place::effective_host(None, Some("local"));
+    assert!(!super::asks_place_redirect(eff, false, false, false, false, false));
+    assert!(super::asks_place_redirect(
+        crate::cli::place::effective_host(None, None),
+        false,
+        false,
+        false,
+        false,
+        false,
+    ));
+}

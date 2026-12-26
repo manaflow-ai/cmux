@@ -151,7 +151,7 @@ extension AgentPaneImageCopies {
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
         let html = "<span data-cmux-composer-copy=\"\(copyID)\" style=\"white-space: pre-wrap\">\(escaped)</span>"
-        guard let order, let encoded = try? JSONEncoder().encode(files), let names = String(data: encoded, encoding: .utf8) else { return html }
+        guard let order, let encoded = try? JSONCoders.encode(files), let names = String(data: encoded, encoding: .utf8) else { return html }
         let metadata = [order, names].map {
             $0.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
                 .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
@@ -272,7 +272,8 @@ extension AgentPaneImageCopies {
     /// strips it), else an image type's own (``extensions``), else the one its type prefers, else
     /// `fallback`.
     nonisolated static func composerExtension(_ name: String, mimeType: String, fallback: String) -> String {
-        if let range = name.range(of: "\\.[A-Za-z0-9]{1,5}$", options: .regularExpression) {
+        if let match = extensionRegex?.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+           let range = Range(match.range, in: name) {
             return String(name[range].dropFirst())
         }
         if let ext = extensions[mimeType.lowercased()] { return ext }

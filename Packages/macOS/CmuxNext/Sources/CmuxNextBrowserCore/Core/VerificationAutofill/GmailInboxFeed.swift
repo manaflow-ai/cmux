@@ -22,33 +22,60 @@ public nonisolated struct GmailInboxFeed: Sendable, Hashable {
     /// Parses a feed document; nil when it is not a Gmail inbox feed (a sign-in page, an error).
     /// - Parameter data: The response body.
     public static func parse(_ data: Data) -> GmailInboxFeed? {
+        switch GmailInboxFeedFastPath.parseAtom(data) {
+        case .parsed(let feed): return feed
+        case .fallback: return parseSlowPath(data)
+        }
+    }
+
+    /// Reference `XMLParser` + `Date.ISO8601FormatStyle` path used as fallback and for parity tests.
+    package static func parseSlowPath(_ data: Data) -> GmailInboxFeed? {
         let reader = AtomReader()
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.delegate = reader
-        guard parser.parse(), reader.isFeed, let account = Self.address(in: reader.feedTitle) else { return nil }
+        guard parser.parse(), reader.isFeed, let account = Self.addressSlowPath(in: reader.feedTitle) else { return nil }
         let entries = reader.entries.compactMap { raw -> Entry? in
             guard let id = raw["id"], !id.isEmpty, let sender = raw["email"], sender.contains("@"),
-                  let issued = raw["issued"].flatMap(Self.date) ?? raw["modified"].flatMap(Self.date) else { return nil }
+                  let issued = raw["issued"].flatMap(Self.dateSlowPath) ?? raw["modified"].flatMap(Self.dateSlowPath) else { return nil }
             return Entry(id: id, subject: raw["title"] ?? "", snippet: raw["summary"] ?? "",
                          senderAddress: sender.trimmingCharacters(in: .whitespacesAndNewlines), receivedAt: issued)
         }
         return GmailInboxFeed(account: account, entries: entries)
     }
 
+    private static let emailAddressRegex = try? NSRegularExpression(pattern: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
+
     /// The first email address in `text`, lowercased.
-    static func address(in text: String) -> String? {
-        let pattern = #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#
-        guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
+    package static func address(in text: String) -> String? {
+        GmailInboxFeedFastPath.address(in: text)
+    }
+
+    /// Reference `NSRegularExpression` address extractor kept for parity tests.
+    package static func addressSlowPath(in text: String) -> String? {
+        guard let match = emailAddressRegex?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) else { return nil }
         return text[range].lowercased()
     }
 
-    private static func date(_ text: String) -> Date? {
+    package static func parseDate(_ text: String) -> Date? {
+        if let fast = text.utf8.withContiguousStorageIfAvailable({ buf in
+            BrowserCivilTime.parseISO8601(buf)
+        }) {
+            if let fast { return fast }
+        } else {
+            let bytes = Array(text.utf8)
+            if let fast = bytes.withUnsafeBufferPointer({ BrowserCivilTime.parseISO8601($0) }) {
+                return fast
+            }
+        }
+        return dateSlowPath(text)
+    }
+
+    private static func dateSlowPath(_ text: String) -> Date? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let formatter = ISO8601DateFormatter()
-        if let date = formatter.date(from: trimmed) { return date }
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: trimmed)
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(trimmed))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(trimmed))
     }
 }
 

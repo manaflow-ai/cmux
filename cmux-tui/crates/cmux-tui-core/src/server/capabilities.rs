@@ -10,6 +10,12 @@ use crate::server::agent_transfer::MuxAgentTransferExt;
 use crate::server::agent_transfer::agent_update::MuxAgentUpdateExt;
 use crate::server::page_listener::MuxPageListenerExt;
 
+/// The name a frontend's sidebar row shows for a workspace (its resolved auto-name: the front
+/// tab's chat, page or terminal title while the workspace keeps its default name):
+/// `set-workspace-label` and the `label` workspace field (mux/workspace_label.rs). In memory
+/// only; other clients (the iPhone app) show it as the workspace's name.
+pub const WORKSPACE_LABEL_CAPABILITY: &str = "workspace-label-v1";
+
 /// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
 pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
@@ -434,6 +440,7 @@ pub(super) fn advertised_capabilities(
         AGENT_PRESENCE_CAPABILITY,
         WORKSPACE_PIN_CAPABILITY,
         WORKSPACE_KEEP_AWAKE_CAPABILITY,
+        WORKSPACE_LABEL_CAPABILITY,
         NOTIFICATION_MARK_UNREAD_CAPABILITY,
         TAB_MARK_UNREAD_CAPABILITY,
         TAB_ATTENTION_CAPABILITY,
@@ -555,6 +562,7 @@ pub(super) fn advertised_capabilities(
         crate::state::tabs::TAB_GROUP_ICON_CAPABILITY,
         crate::state::sidebar_layout_store::CAPABILITY,
         crate::state::sidebar_doc_store::CAPABILITY,
+        crate::state::sidebar_doc_store::MIXED_MACHINES_CAPABILITY,
         crate::state::sidebar_doc_store::HOST_GROUP_OPTOUT_CAPABILITY,
         crate::state::placement_shift::CAPABILITY,
         SESSION_LIVE_CURSOR_CAPABILITY,

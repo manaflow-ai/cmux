@@ -323,17 +323,54 @@ export function visibleTasks(mirror: Mirror, pending: readonly Intent[]): Task[]
       }
     }
   }
-  let order = [...tasks.values()].filter((task) => !task.archived && !task.deleted).sort(byOrder);
-  for (const move of moves) {
-    const moving = order.find((task) => task.id === move.task);
-    if (!moving) continue;
-    order = order.filter((task) => task.id !== move.task);
-    const after = move.after ? order.findIndex((task) => task.id === move.after) : -1;
-    const before = move.before ? order.findIndex((task) => task.id === move.before) : -1;
-    const at = after >= 0 ? after + 1 : before >= 0 ? before : order.length;
-    order.splice(at, 0, moving);
+  const order = [...tasks.values()].filter((task) => !task.archived && !task.deleted).sort(byOrder);
+  if (moves.length === 0 || order.length === 0) return order;
+  type Node = { task: Task; prev: Node | null; next: Node | null };
+  const byId = new Map<string, Node>();
+  let head: Node | null = null;
+  let tail: Node | null = null;
+  for (const task of order) {
+    const node: Node = { task, prev: tail, next: null };
+    if (tail) tail.next = node;
+    else head = node;
+    tail = node;
+    byId.set(task.id, node);
   }
-  return order;
+  for (const move of moves) {
+    const moving = byId.get(move.task);
+    if (!moving) continue;
+    // Unlink moving first so self-referential after/before targets behave like filtering it out.
+    if (moving.prev) moving.prev.next = moving.next;
+    else head = moving.next;
+    if (moving.next) moving.next.prev = moving.prev;
+    else tail = moving.prev;
+    moving.prev = null;
+    moving.next = null;
+
+    const afterNode = move.after && move.after !== move.task ? byId.get(move.after) : undefined;
+    const beforeNode = !afterNode && move.before && move.before !== move.task ? byId.get(move.before) : undefined;
+    if (afterNode) {
+      moving.prev = afterNode;
+      moving.next = afterNode.next;
+      if (afterNode.next) afterNode.next.prev = moving;
+      else tail = moving;
+      afterNode.next = moving;
+    } else if (beforeNode) {
+      moving.next = beforeNode;
+      moving.prev = beforeNode.prev;
+      if (beforeNode.prev) beforeNode.prev.next = moving;
+      else head = moving;
+      beforeNode.prev = moving;
+    } else {
+      moving.prev = tail;
+      if (tail) tail.next = moving;
+      else head = moving;
+      tail = moving;
+    }
+  }
+  const reordered: Task[] = [];
+  for (let node = head; node; node = node.next) reordered.push(node.task);
+  return reordered;
 }
 
 function maxNumber(tasks: Map<string, Task>): number {
@@ -379,59 +416,82 @@ export interface InboxGroup {
   tasks: Task[];
 }
 
+function compareInboxTasks(a: Task, b: Task): number {
+  return priorityRank(a.priority) - priorityRank(b.priority) || (b.updated_at ?? 0) - (a.updated_at ?? 0);
+}
+
 /** Attention first: every visible open task lands in exactly one group, by priority then recency. */
 export function inboxGroups(tasks: readonly Task[], me: Principal | undefined): InboxGroup[] {
-  const groups: Record<InboxGroupId, Task[]> = { needsInput: [], review: [], failed: [], mine: [], rest: [] };
+  const needsInput: Task[] = [];
+  const review: Task[] = [];
+  const failed: Task[] = [];
+  const mineTasks: Task[] = [];
+  const rest: Task[] = [];
   const mine = stableId(me);
-  const open = tasks
-    .filter((task) => isOpen(task.category))
-    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || (b.updated_at ?? 0) - (a.updated_at ?? 0));
-  for (const task of open) {
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i]!;
+    if (!isOpen(task.category)) continue;
     switch (task.attention) {
       case "needs_input":
-        groups.needsInput.push(task);
+        needsInput.push(task);
         break;
       case "review":
-        groups.review.push(task);
+        review.push(task);
         break;
       case "failed":
-        groups.failed.push(task);
+        failed.push(task);
         break;
       default:
-        if (mine && stableId(task.assignee) === mine) groups.mine.push(task);
-        else groups.rest.push(task);
+        if (mine && stableId(task.assignee) === mine) mineTasks.push(task);
+        else rest.push(task);
     }
   }
-  return (Object.keys(groups) as InboxGroupId[]).map((id) => ({ id, tasks: groups[id] }));
+  if (needsInput.length > 1) needsInput.sort(compareInboxTasks);
+  if (review.length > 1) review.sort(compareInboxTasks);
+  if (failed.length > 1) failed.sort(compareInboxTasks);
+  if (mineTasks.length > 1) mineTasks.sort(compareInboxTasks);
+  if (rest.length > 1) rest.sort(compareInboxTasks);
+  return [
+    { id: "needsInput", tasks: needsInput },
+    { id: "review", tasks: review },
+    { id: "failed", tasks: failed },
+    { id: "mine", tasks: mineTasks },
+    { id: "rest", tasks: rest },
+  ];
+}
+
+/** Whether `candidate` beats `current`: live with lowest id, else terminal with highest id. */
+function isBetterSession(current: Session, candidate: Session): boolean {
+  const curLive = !isTerminal(current.status);
+  const candLive = !isTerminal(candidate.status);
+  if (candLive !== curLive) return candLive;
+  return candLive ? candidate.id < current.id : candidate.id >= current.id;
 }
 
 /** The task's active agent session, else its most recent one. */
 export function sessionFor(mirror: Mirror, task: string): Session | undefined {
-  return pickSession([...mirror.sessions.values()].filter((session) => session.task === task));
+  let best: Session | undefined;
+  for (const session of mirror.sessions.values()) {
+    if (session.task !== task) continue;
+    if (!best || isBetterSession(best, session)) best = session;
+  }
+  return best;
 }
 
 /** `sessionFor` for every task at once, in one pass over the sessions: a list draws each row's
  * session from it instead of every row scanning all sessions. */
 export function sessionsByTask(sessions: ReadonlyMap<string, Session>): Map<string, Session> {
-  const byTask = new Map<string, Session[]>();
-  for (const session of sessions.values()) {
-    const list = byTask.get(session.task);
-    if (list) list.push(session);
-    else byTask.set(session.task, [session]);
-  }
   const out = new Map<string, Session>();
-  for (const [task, list] of byTask) out.set(task, pickSession(list)!);
+  for (const session of sessions.values()) {
+    const existing = out.get(session.task);
+    if (!existing || isBetterSession(existing, session)) out.set(session.task, session);
+  }
   return out;
-}
-
-/** The live session with the lowest id, else the last one to end. */
-function pickSession(sessions: Session[]): Session | undefined {
-  sessions.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return sessions.find((session) => !isTerminal(session.status)) ?? sessions.at(-1);
 }
 
 /** Agents cmux launches (the Assignee control's agents when the mirror names none). */
 export const DEFAULT_AGENTS = ["claude", "codex", "opencode"];
+const DEFAULT_AGENT_SET = new Set(DEFAULT_AGENTS);
 
 export interface AssigneeChoices {
   /** The local person first, then everyone the mirror names, by id. */
@@ -444,20 +504,28 @@ export interface AssigneeChoices {
 export function assigneeChoices(mirror: Mirror, tasks: readonly Task[]): AssigneeChoices {
   const me = stableId(mirror.me);
   const others = new Set<string>();
-  for (const task of tasks) {
+  const extraAgents = new Set<string>();
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i]!;
     if (task.assignee?.kind === "user" && task.assignee.id) others.add(task.assignee.id);
-    if (task.delegate) others.add(task.delegate.on_behalf_of);
+    if (task.delegate) {
+      others.add(task.delegate.on_behalf_of);
+      if (!DEFAULT_AGENT_SET.has(task.delegate.harness)) extraAgents.add(task.delegate.harness);
+    }
   }
-  for (const session of mirror.sessions.values()) others.add(session.agent.on_behalf_of);
+  for (const session of mirror.sessions.values()) {
+    others.add(session.agent.on_behalf_of);
+    if (!DEFAULT_AGENT_SET.has(session.agent.harness)) extraAgents.add(session.agent.harness);
+  }
   others.delete(me);
   others.delete("");
   const agents = [...DEFAULT_AGENTS];
-  const seen = new Set<string>([
-    ...tasks.flatMap((task) => (task.delegate ? [task.delegate.harness] : [])),
-    ...[...mirror.sessions.values()].map((session) => session.agent.harness),
-  ]);
-  for (const harness of [...seen].sort()) if (!agents.includes(harness)) agents.push(harness);
-  return { people: [...(me ? [me] : []), ...[...others].sort()], agents };
+  if (extraAgents.size > 0) {
+    const sorted = [...extraAgents].sort();
+    for (let i = 0; i < sorted.length; i += 1) agents.push(sorted[i]!);
+  }
+  const people = me ? [me, ...[...others].sort()] : [...others].sort();
+  return { people, agents };
 }
 
 export type AssigneeChoice = { type: "person"; id: string } | { type: "agent"; harness: string } | { type: "nobody" };

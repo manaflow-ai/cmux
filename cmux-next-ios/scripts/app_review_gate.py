@@ -66,12 +66,10 @@ import ssl
 import subprocess
 import sys
 import tempfile
-import urllib.error
 import urllib.parse
-import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 SEVERITY_ORDER = {"blocker": 0, "warning": 1, "info": 2}
 
@@ -99,6 +97,34 @@ LOCALIZABLE_GLOB = "cmux-next-ios/CmuxMobileKit/Sources/*/Resources/Localizable.
 # dictation in CmuxMobileSupport) is still the app's prompt.
 LINKED_PACKAGE_ROOTS = ("cmux-next-ios/CmuxMobileKit",)
 PACKAGE_PATH_RE = re.compile(r'\.package\(\s*(?:name:\s*"[^"]*",\s*)?path:\s*"([^"]+)"')
+_EXTERNAL_PURCHASE_RE = re.compile(
+    r"(checkout\.stripe\.com|billing\.stripe\.com|buy\.stripe\.com|js\.stripe\.com"
+    r"|cmux\.com/pricing|cmux\.com/billing|/api/billing/(checkout|portal))"
+)
+_EXEC_PATTERNS = (
+    (re.compile(r"\bdlopen\("), "dlopen"),
+    (re.compile(r"Bundle\(url:[^)]*\)\??\.load\(\)"), "loading a bundle from a URL"),
+    (re.compile(r"\bNSClassFromString\([^\"]"), "dynamic class lookup from a non-literal"),
+    (re.compile(r"evaluateScript\("), "JavaScriptCore evaluateScript"),
+)
+_VPN_RE = re.compile(r"\b(NEVPNManager|NETunnelProviderManager|NEPacketTunnelProvider|NETunnelProviderSession)\b")
+_PLACEHOLDER_RE = re.compile(r"\b(TODO|FIXME|XXX)\b|(?i:lorem ipsum|coming soon|\bplaceholder text\b)")
+_RAW_ERROR_RE = re.compile(r"\?\?\s*String\(describing:\s*error\)")
+_LOG_LINE_RE = re.compile(r"\blog\.|Log\.|Logger\(|privacy:|telemetry|detail:")
+_URL_LITERAL_RE = re.compile(r"\"(https://[^\"\\\s]+)\"")
+_UNFINISHED_HINT_RE = re.compile(
+    r"still in progress|coming soon|not yet implemented|under construction|work in progress",
+    re.IGNORECASE,
+)
+_UNFINISHED_RE = re.compile(
+    r"(?:Text\(|Label\(|Button\(|defaultValue: )\"[^\"\n]*"
+    r"(?i:still in progress|coming soon|not yet implemented|under construction|work in progress)"
+)
+_IPV4_ONLY_RE = re.compile(r"\b(gethostbyname|inet_addr)\(|\"https?://\d{1,3}(?:\.\d{1,3}){3}[:/\"]")
+_PRE_PROMPT_RE = re.compile(r"Button\(\"Allow(?: [A-Z][a-z]+)?\"")
+_UIWEBVIEW_RE = re.compile(r"\bUIWebView\b")
+_IMPORT_STOREKIT_RE = re.compile(r"^\s*import StoreKit\b", re.M)
+_UNFINISHED_PHRASES = ("still in progress", "coming soon", "not yet implemented", "under construction", "work in progress")
 PROJECT_PACKAGE_PATH_RE = re.compile(r"^\s{4}path:\s*(\.\./Packages/\S+|CmuxMobileKit)\s*$", re.M)
 # The NEXT app's App Store review package (metadata, screenshots, reviewer
 # notes) and the rejection history live beside the app.
@@ -328,6 +354,8 @@ STORE_RULES = "scripts/cmux-next/check-app-store-rules.py"
 def billing_enabled(texts: dict[Path, str]) -> bool | None:
     """BillingGate.billingEnabled in the app's sources; None for a tree without the gate."""
     for text in texts.values():
+        if "billingEnabled" not in text:
+            continue
         match = BILLING_ENABLED.search(text)
         if match:
             return match.group(1) == "true"
@@ -336,7 +364,8 @@ def billing_enabled(texts: dict[Path, str]) -> bool | None:
 
 def apps_without_subscriptions(texts: dict[Path, str]) -> set[str]:
     """The bundle ids the app's sources list in appsWithoutSubscriptions."""
-    return {bundle for text in texts.values() for match in APPS_WITHOUT_SUBSCRIPTIONS.finditer(text)
+    return {bundle for text in texts.values() if "appsWithoutSubscriptions" in text
+            for match in APPS_WITHOUT_SUBSCRIPTIONS.finditer(text)
             for bundle in re.findall(r'"([\w.-]+)"', match.group(1))}
 
 
@@ -352,6 +381,82 @@ class Finding:
         return dataclasses.asdict(self)
 
 
+_STORE_RULES_CACHE: dict[tuple[Path, int], Any] = {}
+
+
+_META_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|lorem ipsum|coming soon)\b|<[A-Z][A-Z0-9_]{2,}>", re.I)
+_META_OTHER_PLATFORMS_RE = re.compile(r"\b(Android|Google Play|Windows Phone)\b")
+_META_DECORATION_RE = re.compile(r"(?i:\b(best|#1|number one|top[- ]rated|free)\b)|[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+_META_OTHERS_APPS_RE = re.compile(r"(?i:\b(ChatGPT|Claude|Codex|Copilot|Cursor|Gemini|Termius|Blink|iTerm|Warp|Apple|iPhone)\b)")
+_META_URL_RE = re.compile(r"https?://[^\s)\"']+")
+
+
+_EXT_PURCHASE_TOKS = ("stripe.com", "cmux.com/pricing", "cmux.com/billing", "/api/billing/")
+_VPN_TOKS = ("NEVPNManager", "NETunnelProvider", "NEPacketTunnelProvider")
+_UNFINISHED_ANCHORS = ('Text("', 'Label("', 'Button("', 'defaultValue: "')
+_THIRD_PARTY_TOKS = ('"Continue with Google"', '"Continue with GitHub"', "signIn(with: .google)", "signIn(with: .github)")
+_APPLE_SIGNIN_TOKS = ('"Continue with Apple"', "signInWithApple(", "ASAuthorizationAppleIDProvider")
+_PURPOSE_API_FAST: dict[str, tuple[tuple[str, ...], str | None, re.Pattern[str] | None]] = {
+    "NSCameraUsageDescription": (
+        ("AVCaptureDevice", "AVCaptureSession", "DataScannerViewController"),
+        "sourceType = .camera",
+        re.compile(r"sourceType = \.camera\b"),
+    ),
+    "NSMicrophoneUsageDescription": (
+        ("AVAudioRecorder", "AVAudioEngine", "requestRecordPermission"),
+        None,
+        None,
+    ),
+    "NSSpeechRecognitionUsageDescription": (("SFSpeechRecognizer",), None, None),
+    "NSPhotoLibraryUsageDescription": (
+        ("PHPhotoLibrary.requestAuthorization", "PHPhotoLibrary.shared"),
+        None,
+        None,
+    ),
+    "NSPhotoLibraryAddUsageDescription": (
+        ("UIImageWriteToSavedPhotosAlbum", "PHAssetChangeRequest"),
+        "UIActivityViewController(activityItems: [",
+        re.compile(
+            r"UIActivityViewController\(activityItems: \[[^\]]*\bimage\b|"
+            r"\blet (\w+)\b[^=\n]*=[^\n]*\bimage\b[^\n]*\n[^\n]*UIActivityViewController\(activityItems: \[\1\]"
+        ),
+    ),
+    "NSLocationWhenInUseUsageDescription": (("CLLocationManager",), None, None),
+    "NSContactsUsageDescription": (("CNContactStore",), None, None),
+    "NSCalendarsUsageDescription": (("EKEventStore",), None, None),
+    "NSBluetoothAlwaysUsageDescription": (("CBCentralManager", "CBPeripheralManager"), None, None),
+    "NSFaceIDUsageDescription": (
+        ("LAContext", "evaluatePolicy(.deviceOwnerAuthentication", "kSecAccessControlBiometry"),
+        ".biometry",
+        re.compile(r"\.biometry(Any|CurrentSet)\b"),
+    ),
+    "NSUserTrackingUsageDescription": (("ATTrackingManager",), None, None),
+    "NSLocalNetworkUsageDescription": (("NWBrowser", "NWListener", "NetServiceBrowser", "_udp", "Bonjour"), None, None),
+}
+
+
+def _purpose_api_matches(key: str, pattern: str, text: str) -> bool:
+    fast = _PURPOSE_API_FAST.get(key)
+    if fast is None:
+        return re.search(pattern, text) is not None
+    literals, anchor, rx = fast
+    if any(tok in text for tok in literals):
+        return True
+    if anchor is None or rx is None:
+        return False
+    if key == "NSPhotoLibraryAddUsageDescription":
+        start = 0
+        while True:
+            idx = text.find(anchor, start)
+            if idx == -1:
+                return False
+            win = text[max(0, idx - 512):idx + 256]
+            if rx.search(win) is not None:
+                return True
+            start = idx + len(anchor)
+    return anchor in text and rx.search(text) is not None
+
+
 class Lint:
     def __init__(self, root: Path, lane: str) -> None:
         self.root = root
@@ -361,7 +466,12 @@ class Lint:
         self.findings: list[Finding] = []
         self.checked: list[str] = []
         self._texts: dict[Path, str] | None = None
+        self._linked: dict[Path, str] | None = None
         self._shipped: dict[Path, str] | None = None
+        self._joined_texts_cache: str | None = None
+        self._joined_linked_cache: str | None = None
+        self._joined_shipped_cache: str | None = None
+        self._metadata_cache: dict[str, dict] | None = None
 
     def texts(self) -> dict[Path, str]:
         if self._texts is None:
@@ -402,35 +512,68 @@ class Lint:
 
     def linked_texts(self) -> dict[Path, str]:
         """The app's own folders plus every linked package's Sources."""
-        out = dict(self.texts())
-        dirs = [pkg / "Sources" for pkg in self.linked_package_dirs()]
-        for path in self.swift_files(dirs):
-            if path not in out:
-                try:
-                    out[path] = path.read_text(errors="ignore")
-                except OSError:
-                    continue
-        return out
+        if self._linked is None:
+            out = dict(self.texts())
+            dirs = [pkg / "Sources" for pkg in self.linked_package_dirs()]
+            for path in self.swift_files(dirs):
+                if path not in out:
+                    try:
+                        out[path] = path.read_text(errors="ignore")
+                    except OSError:
+                        continue
+            self._linked = out
+        return self._linked
+
+    def _joined_texts(self) -> str:
+        if self._joined_texts_cache is None:
+            self._joined_texts_cache = "\n".join(self.texts().values())
+        return self._joined_texts_cache
+
+    def _joined_linked(self) -> str:
+        if self._joined_linked_cache is None:
+            self._joined_linked_cache = "\n".join(self.linked_texts().values())
+        return self._joined_linked_cache
+
+    def _joined_shipped(self) -> str:
+        if self._joined_shipped_cache is None:
+            self._joined_shipped_cache = "\n".join(self.shipped_texts().values())
+        return self._joined_shipped_cache
 
     def swift_files(self, dirs: Iterable[Path] | None = None) -> Iterable[Path]:
         bases = list(dirs) if dirs is not None else [self.root / rel for rel in IOS_SOURCE_DIRS]
         for base in bases:
             if not base.is_dir():
                 continue
-            for path in base.rglob("*.swift"):
-                parts = set(path.parts)
-                if "Tests" in parts or any(p.endswith("Tests") for p in path.parts) or path.name == "Package.swift":
+            base_parts = base.parts
+            if any(p in ("Tests", "Debug", "Previews") or p.endswith("Tests") for p in base_parts):
+                continue
+            stack = [str(base)]
+            while stack:
+                cur = stack.pop()
+                subdirs: list[tuple[str, str]] = []
+                files: list[tuple[str, str]] = []
+                try:
+                    with os.scandir(cur) as it:
+                        for ent in it:
+                            name = ent.name
+                            try:
+                                if ent.is_dir(follow_symlinks=False):
+                                    if name not in ("Tests", "Debug", "Previews") and not name.endswith("Tests"):
+                                        subdirs.append((name, ent.path))
+                                elif name.endswith(".swift") and name != "Package.swift":
+                                    stem = name[:-6]
+                                    if not (stem.startswith("Mock") or stem.endswith("MockBackend") or stem in ("DemoDriver", "DemoDirector")):
+                                        files.append((name, ent.path))
+                            except OSError:
+                                continue
+                except OSError:
                     continue
-                if "Debug" in parts or "Previews" in parts:
-                    continue
-                # DEBUG-only mock content (MockAgentSession, ChiefMockBackend,
-                # DemoDriver): compiled out of shipping builds, and
-                # cmux-next-ios/scripts/check-production-binary.sh proves it on
-                # the binary.
-                stem = path.stem
-                if stem.startswith("Mock") or stem.endswith("MockBackend") or stem in ("DemoDriver", "DemoDirector"):
-                    continue
-                yield path
+                files.sort()
+                for _, fpath in files:
+                    yield Path(fpath)
+                subdirs.sort(reverse=True)
+                for _, dpath in subdirs:
+                    stack.append(dpath)
 
     def rel(self, path: Path) -> str:
         try:
@@ -443,14 +586,35 @@ class Lint:
     def metadata(self, report: bool = True) -> dict[str, dict]:
         """Every metadata JSON file; a file that does not parse is a finding
         when `report` (check_metadata reports it once; later readers skip it)."""
+        if not report and self._metadata_cache is not None:
+            return self._metadata_cache
         out: dict[str, dict] = {}
         base = self.root / METADATA_DIR
-        for path in sorted(base.rglob("*.json")):
+        paths: list[Path] = []
+        if base.is_dir():
+            stack = [str(base)]
+            while stack:
+                cur = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for ent in it:
+                            try:
+                                if ent.is_dir(follow_symlinks=False):
+                                    stack.append(ent.path)
+                                elif ent.name.endswith(".json"):
+                                    paths.append(Path(ent.path))
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+            paths.sort()
+        for path in paths:
             try:
                 out[self.rel(path)] = json.loads(path.read_text())
             except (OSError, json.JSONDecodeError) as exc:
                 if report:
                     self.add("metadata.parse", "2.3", "blocker", f"metadata file does not parse: {exc}", self.rel(path))
+        self._metadata_cache = out
         return out
 
     def check_metadata(self) -> list[tuple[str, str, str]]:
@@ -464,10 +628,6 @@ class Lint:
                      "support and privacy URLs) is unjudged until it is in the repo", METADATA_DIR)
             return urls
         limits = {"name": 30, "subtitle": 30, "promotionalText": 170, "keywords": 100, "description": 4000}
-        placeholder = re.compile(r"\b(TODO|TBD|FIXME|lorem ipsum|coming soon)\b|<[A-Z][A-Z0-9_]{2,}>", re.I)
-        other_platforms = re.compile(r"\b(Android|Google Play|Windows Phone)\b")
-        decoration = re.compile(r"(?i:\b(best|#1|number one|top[- ]rated|free)\b)|[\U0001F300-\U0001FAFF\u2600-\u27BF]")
-        others_apps = re.compile(r"(?i:\b(ChatGPT|Claude|Codex|Copilot|Cursor|Gemini|Termius|Blink|iTerm|Warp|Apple|iPhone)\b)")
         has_support = has_privacy = False
         for rel, body in meta.items():
             if not isinstance(body, dict):
@@ -478,22 +638,29 @@ class Lint:
                 if key in limits and len(value) > limits[key]:
                     self.add("metadata.length", "2.3.7", "blocker",
                              f"{key} is {len(value)} characters; App Store Connect allows {limits[key]}", rel)
-                if placeholder.search(value):
+                m = _META_PLACEHOLDER_RE.search(value)
+                if m:
                     self.add("metadata.placeholder", "2.1", "blocker",
-                             f"{key} contains placeholder text: {placeholder.search(value).group(0)!r}", rel)
-                if key in ("name", "subtitle") and decoration.search(value):
-                    self.add("metadata.decoration", "2.3.7", "blocker",
-                             f"{key} carries a ranking, price or emoji claim: {decoration.search(value).group(0)!r}", rel)
-                if key == "keywords" and others_apps.search(value):
-                    self.add("metadata.competitor-terms", "2.3.7", "blocker",
-                             f"keywords name another app or trademark: {others_apps.search(value).group(0)!r}", rel)
-                if other_platforms.search(value):
+                             f"{key} contains placeholder text: {m.group(0)!r}", rel)
+                if key in ("name", "subtitle"):
+                    m = _META_DECORATION_RE.search(value)
+                    if m:
+                        self.add("metadata.decoration", "2.3.7", "blocker",
+                                 f"{key} carries a ranking, price or emoji claim: {m.group(0)!r}", rel)
+                if key == "keywords":
+                    m = _META_OTHERS_APPS_RE.search(value)
+                    if m:
+                        self.add("metadata.competitor-terms", "2.3.7", "blocker",
+                                 f"keywords name another app or trademark: {m.group(0)!r}", rel)
+                m = _META_OTHER_PLATFORMS_RE.search(value)
+                if m:
                     self.add("metadata.other-platform", "2.3.10", "blocker",
-                             f"{key} names another platform: {other_platforms.search(value).group(0)!r}", rel)
-                if key.lower().endswith("url") and value:
+                             f"{key} names another platform: {m.group(0)!r}", rel)
+                is_url_key = key.lower().endswith("url")
+                if is_url_key and value:
                     urls.append((value, key, rel))
-                for url in re.findall(r"https?://[^\s)\"']+", value):
-                    if not key.lower().endswith("url"):
+                elif "http" in value:
+                    for url in _META_URL_RE.findall(value):
                         urls.append((url.rstrip(".,"), key, rel))
             has_support |= bool(body.get("supportUrl"))
             has_privacy |= bool(body.get("privacyPolicyUrl"))
@@ -510,7 +677,14 @@ class Lint:
             families.append("ipad")
         for family in families:
             shots = self.root / SCREENSHOTS_DIR / family
-            count = len([p for p in shots.glob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg")]) if shots.is_dir() else 0
+            count = 0
+            try:
+                with os.scandir(shots) as it:
+                    for ent in it:
+                        if ent.name.lower().endswith((".png", ".jpg", ".jpeg")):
+                            count += 1
+            except OSError:
+                pass
             if count == 0:
                 self.add("metadata.screenshots", "2.3.3", "blocker", f"no {family} screenshots", self.rel(shots))
         return urls
@@ -555,7 +729,7 @@ class Lint:
         self.ran("sources")
         urls: list[tuple[str, str, str]] = []
         texts = self.texts()
-        joined = "\n".join(texts.values())
+        joined = self._joined_texts()
 
         # 5.1.1(v): account deletion must be reachable in the app.
         if not re.search(r"settings\.deleteAccount|[Dd]elete [Aa]ccount", joined):
@@ -563,8 +737,8 @@ class Lint:
                      "no in-app account deletion found in the cmux-next-ios sources", APP_DIR)
 
         # 4.8: a third-party sign-in requires Sign in with Apple (or an equivalent).
-        third_party = re.search(r"\"Continue with (Google|GitHub)\"|signIn\(with: \.(google|github)\)", joined)
-        apple = re.search(r"\"Continue with Apple\"|signInWithApple\(|ASAuthorizationAppleIDProvider", joined)
+        third_party = any(tok in joined for tok in _THIRD_PARTY_TOKS)
+        apple = any(tok in joined for tok in _APPLE_SIGNIN_TOKS)
         if third_party and not apple:
             self.add("signin.apple", "4.8", "blocker",
                      "third-party sign-in is offered without Sign in with Apple", APP_DIR)
@@ -572,36 +746,37 @@ class Lint:
             self.check_apple_sign_in_ships()
 
         # 3.1.1 / 3.1.3: no external purchase routes in the App Store build.
-        external = re.compile(r"(checkout\.stripe\.com|billing\.stripe\.com|buy\.stripe\.com|js\.stripe\.com|cmux\.com/pricing|cmux\.com/billing|/api/billing/(checkout|portal))")
         for path, text in texts.items():
+            if not any(tok in text for tok in _EXT_PURCHASE_TOKS):
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
-                if external.search(line) and not line.lstrip().startswith("//"):
+                if not any(tok in line for tok in _EXT_PURCHASE_TOKS):
+                    continue
+                hit = _EXTERNAL_PURCHASE_RE.search(line)
+                if hit and not line.lstrip().startswith("//"):
                     self.add("iap.external-purchase", "3.1.1", "blocker",
-                             f"external purchase or billing route in an iOS source: {external.search(line).group(0)}",
+                             f"external purchase or billing route in an iOS source: {hit.group(0)}",
                              f"{self.rel(path)}:{lineno}")
 
         # 3.1.1 / 3.1.2 / 2.1(b): what an app that sells subscriptions owes the reviewer.
         self.check_subscriptions(texts)
 
         # 2.5.2: no downloaded or interpreted executable code.
-        exec_patterns = {
-            r"\bdlopen\(": "dlopen",
-            r"Bundle\(url:[^)]*\)\??\.load\(\)": "loading a bundle from a URL",
-            r"\bNSClassFromString\([^\"]": "dynamic class lookup from a non-literal",
-            r"evaluateScript\(": "JavaScriptCore evaluateScript",
-        }
         for path, text in texts.items():
-            for pattern, label in exec_patterns.items():
-                for match in re.finditer(pattern, text):
+            if not any(tok in text for tok in ("dlopen(", "Bundle(url:", "NSClassFromString(", "evaluateScript(")):
+                continue
+            for pattern, label in _EXEC_PATTERNS:
+                for match in pattern.finditer(text):
                     lineno = text.count("\n", 0, match.start()) + 1
                     self.add("exec.dynamic-code", "2.5.2", "warning",
                              f"{label}: confirm it never runs code that was not in the reviewed binary",
                              f"{self.rel(path)}:{lineno}")
 
         # Private and system APIs that already cost us a rejection.
-        vpn = re.compile(r"\b(NEVPNManager|NETunnelProviderManager|NEPacketTunnelProvider|NETunnelProviderSession)\b")
         for path, text in texts.items():
-            for match in vpn.finditer(text):
+            if not any(tok in text for tok in _VPN_TOKS):
+                continue
+            for match in _VPN_RE.finditer(text):
                 lineno = text.count("\n", 0, match.start()) + 1
                 window = text[max(0, match.start() - 4000):match.start()]
                 guarded = "CMUX_MOBILE_PRODUCTION" in window or "#if DEBUG" in window
@@ -612,7 +787,6 @@ class Lint:
 
         # 2.1: placeholder copy in user-facing strings (one catalog per kit module).
         # Case-sensitive TODO/FIXME: "Todo" is the name of a feature here.
-        bad = re.compile(r"\b(TODO|FIXME|XXX)\b|(?i:lorem ipsum|coming soon|\bplaceholder text\b)")
         for loc in sorted(self.root.glob(LOCALIZABLE_GLOB)):
             try:
                 strings = json.loads(loc.read_text())
@@ -621,18 +795,20 @@ class Lint:
                 continue
             for key, entry in (strings.get("strings") or {}).items():
                 value = (((entry or {}).get("localizations") or {}).get("en") or {}).get("stringUnit", {}).get("value", key)
-                if isinstance(value, str) and bad.search(value):
+                if isinstance(value, str) and _PLACEHOLDER_RE.search(value):
                     self.add("copy.placeholder", "2.1", "blocker", f"user-facing string looks unfinished: {value[:80]!r}", f"{self.rel(loc)} [{key}]")
 
         # 2.1 (completeness): a raw Swift error dump in user-facing text ("LinkError(code: ...)",
         # "The operation couldn't be completed. (... error 1.)"). Display sites use
         # UserFacingError.message(_:); logs and telemetry keep the raw error.
-        raw_error = re.compile(r"\?\?\s*String\(describing:\s*error\)")
-        log_line = re.compile(r"\blog\.|Log\.|Logger\(|privacy:|telemetry|detail:")
         for path, text in texts.items():
+            if "String(describing:" not in text:
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
+                if "String(describing:" not in line:
+                    continue
                 stripped = line.lstrip()
-                if stripped.startswith("//") or not raw_error.search(line) or log_line.search(line):
+                if stripped.startswith("//") or not _RAW_ERROR_RE.search(line) or _LOG_LINE_RE.search(line):
                     continue
                 self.add("ux.raw-error", "2.1", "warning",
                          "an error shown as String(describing:) reads as a Swift dump; use UserFacingError.message(_:)",
@@ -641,9 +817,10 @@ class Lint:
         self.check_ai_and_copy(texts, joined)
 
         # URLs the app opens.
-        url_literal = re.compile(r"\"(https://[^\"\\\s]+)\"")
         for path, text in texts.items():
-            for match in url_literal.finditer(text):
+            if '"https://' not in text:
+                continue
+            for match in _URL_LITERAL_RE.finditer(text):
                 url = match.group(1)
                 if self.ignorable_url(url):
                     continue
@@ -680,26 +857,30 @@ class Lint:
             if not re.search(r"ChiefReport\.open\(", joined):
                 self.add("ugc.report", "1.2", "blocker",
                          "no way to report an AI reply or a message (ChiefReport in Chief's menu and info page)", APP_DIR)
-        # 2.1 / 2.3.1: user-facing copy that says a feature is unfinished.
-        unfinished = re.compile(r"(?:Text\(|Label\(|Button\(|defaultValue: )\"[^\"\n]*"
-                                r"(?i:still in progress|coming soon|not yet implemented|under construction|work in progress)")
-        # 2.5.5: App Review runs on an IPv6-only network; IPv4-only lookups fail there.
-        ipv4_only = re.compile(r"\b(gethostbyname|inet_addr)\(|\"https?://\d{1,3}(?:\.\d{1,3}){3}[:/\"]")
-        # 5.1.1(iv): a pre-permission screen whose button says Allow reads as forcing consent.
-        pre_prompt = re.compile(r"Button\(\"Allow(?: [A-Z][a-z]+)?\"")
+        # 2.1 / 2.3.1 (unfinished copy), 2.5.5 (IPv4-only lookups), 5.1.1(iv) (pre-prompts).
+        # Whole-file regex prefilter skips line splitting for the vast majority of clean files.
         for path, text in texts.items():
+            has_unfinished = (
+                any(tok in text for tok in _UNFINISHED_ANCHORS)
+                and any(ph in text.lower() for ph in _UNFINISHED_PHRASES)
+                and _UNFINISHED_RE.search(text) is not None
+            )
+            has_ipv4 = ("gethostbyname(" in text or "inet_addr(" in text or '"http' in text) and _IPV4_ONLY_RE.search(text) is not None
+            has_pre = 'Button("Allow' in text
+            if not (has_unfinished or has_ipv4 or has_pre):
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
                 if line.lstrip().startswith("//"):
                     continue
-                if unfinished.search(line):
+                if has_unfinished and _UNFINISHED_RE.search(line):
                     self.add("copy.unfinished", "2.1", "blocker",
                              "user-facing copy says the feature is unfinished; ship it finished or leave it out",
                              f"{self.rel(path)}:{lineno}")
-                if ipv4_only.search(line):
+                if has_ipv4 and _IPV4_ONLY_RE.search(line):
                     self.add("net.ipv4-only", "2.5.5", "warning",
                              "an IPv4-only lookup or address; App Review's network is IPv6-only (NAT64)",
                              f"{self.rel(path)}:{lineno}")
-                if pre_prompt.search(line):
+                if has_pre and _PRE_PROMPT_RE.search(line):
                     self.add("privacy.pre-prompt", "5.1.1(iv)", "warning",
                              "a button titled Allow before a permission prompt; let the system prompt ask",
                              f"{self.rel(path)}:{lineno}")
@@ -725,7 +906,7 @@ class Lint:
         could not locate the in-app purchases). Nothing applies to an app
         without StoreKit."""
         storekit = [path for path, text in texts.items()
-                    if re.search(r"^\s*import StoreKit\b", text, re.M)]
+                    if "StoreKit" in text and _IMPORT_STOREKIT_RE.search(text)]
         if not storekit:
             return
         self.ran("subscriptions")
@@ -757,7 +938,7 @@ class Lint:
                          f"the review notes ({notes_rel}) {'; '.join(problems)}, but {bundle} offers no purchase "
                          "(appsWithoutSubscriptions): Settings > \"Plan\" shows the current plan read-only", notes_rel)
             return
-        joined = "\n".join(texts.values())
+        joined = self._joined_texts() if texts is self._texts else "\n".join(texts.values())
         where = self.rel(storekit[0])
         if not re.search(r"\"Restore Purchases\"", joined) or not re.search(r"\bAppStore\.sync\(\)", joined):
             self.add("iap.restore", "3.1.1", "blocker",
@@ -836,6 +1017,11 @@ class Lint:
         path = self.root / STORE_RULES
         if not path.is_file():
             return None
+        resolved = path.resolve()
+        cache_key = (resolved, resolved.stat().st_mtime_ns)
+        cached = _STORE_RULES_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
         import importlib.util  # noqa: PLC0415
         spec = importlib.util.spec_from_file_location("cmux_next_store_rules", path)
         if spec is None or spec.loader is None:
@@ -843,6 +1029,7 @@ class Lint:
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
+        _STORE_RULES_CACHE[cache_key] = module
         return module
 
     def project_info(self) -> dict:
@@ -891,19 +1078,21 @@ class Lint:
         (``binaries``), the microphone and speech keys follow what the binaries link
         (VOICE_BINARY_MARKERS): a Release build with voice compiled out carries neither (I56)."""
         self.ran("info-plist")
-        linked = self.linked_texts()
-        joined = "\n".join(linked.values())
-        shipped = "\n".join(self.shipped_texts().values())
+        joined = self._joined_linked()
+        shipped = self._joined_shipped()
+        binary_blobs: list[bytes] | None = None
         for key, (pattern, label) in PURPOSE_STRING_APIS.items():
             if key in VOICE_BINARY_MARKERS and binaries is not None:
-                uses = ships = any(marker in data for data in (b.read_bytes() for b in binaries if b.is_file())
+                if binary_blobs is None:
+                    binary_blobs = [b.read_bytes() for b in binaries if b.is_file()]
+                uses = ships = any(marker in data for data in binary_blobs
                                    for marker in VOICE_BINARY_MARKERS[key])
             elif key in VOICE_BINARY_MARKERS:
-                uses = ships = re.search(pattern, shipped) is not None
+                uses = ships = _purpose_api_matches(key, pattern, shipped)
             else:
                 # Missing: any linked source asks (DEBUG code too). Unused: only shipped code counts.
-                uses = re.search(pattern, joined) is not None
-                ships = re.search(pattern, shipped) is not None
+                uses = _purpose_api_matches(key, pattern, joined)
+                ships = _purpose_api_matches(key, pattern, shipped)
             value = plist.get(key)
             if uses and not value:
                 self.add("privacy.purpose-string", "5.1.1", "blocker",
@@ -1018,7 +1207,7 @@ class Lint:
             if manifest.get("NSPrivacyTracking") is True and not manifest.get("NSPrivacyTrackingDomains"):
                 self.add("privacy.tracking", "5.1.2", "blocker",
                          "NSPrivacyTracking is true but NSPrivacyTrackingDomains is empty", rel)
-            joined = "\n".join(self.linked_texts().values())
+            joined = self._joined_linked()
             if not re.search(r"\bATTrackingManager\b", joined):
                 self.add("privacy.tracking", "5.1.2", "blocker",
                          "the manifest declares tracking but the app never asks through App Tracking Transparency "
@@ -1029,7 +1218,7 @@ class Lint:
         compiles uses (an unused HealthKit, iCloud or Apple Pay capability is a rejection), and
         every key is one the gate knows (ENTITLEMENT_APIS, SIGNING_ENTITLEMENTS)."""
         self.ran("entitlements-used")
-        shipped = "\n".join(self.shipped_texts().values())
+        shipped = self._joined_shipped()
         for key in ents:
             pattern = ENTITLEMENT_APIS.get(key)
             if pattern is None:
@@ -1048,12 +1237,14 @@ class Lint:
         companies' names, and a listing that sells nothing the build lacks."""
         self.ran("common-rejection-rules")
         texts = self.linked_texts()
-        joined = "\n".join(texts.values())
+        joined = self._joined_linked()
         self.check_background_modes(plist, PROJECT_YML)
         # ITMS-90809 / 2.5.1: UIWebView is no longer accepted.
         for path, text in texts.items():
+            if "UIWebView" not in text:
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
-                if re.search(r"\bUIWebView\b", line) and not line.lstrip().startswith("//"):
+                if _UIWEBVIEW_RE.search(line) and not line.lstrip().startswith("//"):
                     self.add("api.uiwebview", "2.5.1", "blocker",
                              "UIWebView is deprecated and App Store Connect refuses it (ITMS-90809); use WKWebView",
                              f"{self.rel(path)}:{lineno}")

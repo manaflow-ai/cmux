@@ -3,12 +3,20 @@
 
 #![cfg(unix)]
 
+#[cfg(feature = "node")]
 mod ffi;
+#[cfg(feature = "node")]
 mod localapi;
+#[cfg(feature = "node")]
 mod node;
+#[cfg(test)]
+#[path = "../../cmux-unix-socket/src/one_test.rs"]
+mod one_test;
 mod types;
 
+#[cfg(feature = "node")]
 pub use localapi::Watch;
+#[cfg(feature = "node")]
 pub use node::{Listener, Node, NodeConfig};
 pub use types::{
     BackendState, Notify, PeerStatus, Status, TailnetInfo, UserProfile, WhoIs, WhoIsNode,

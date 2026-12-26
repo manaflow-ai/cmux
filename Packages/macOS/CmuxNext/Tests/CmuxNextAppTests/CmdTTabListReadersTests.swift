@@ -1,3 +1,4 @@
+import CmuxNextBridge
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextCompat
@@ -85,7 +86,7 @@ struct CmdTTabListReadersTests {
         await settings.reload()
         let keepAwake = KeepAwakeService()
         kept.append(keepAwake) // its power-source monitor has an unretained context: never freed in this process
-        keepAwake.start(settings: settings, store: store)
+        keepAwake.start(settings: settings, store: store, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) })
 
         let keys = [key(workspaces)] + (1..<workspaces).map(key)
         let controller = try #require(services.windows.openWindow(workspaces: keys, frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))

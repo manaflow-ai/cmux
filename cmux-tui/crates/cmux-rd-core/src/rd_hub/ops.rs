@@ -5,6 +5,7 @@
 
 use super::access::{Access, ApprovalChoice, Scope, hub_startup_message, scope_to_request};
 use super::host::{Host, HostEvent};
+use super::phone::PhoneRequest;
 use super::reason::{EndReason, HubError, HubReason, Refusal};
 use super::sharing::{default_sharing_step, sharing_state};
 use super::viewer::{Phase, Ticket, Viewer, ViewerEvent};
@@ -205,6 +206,10 @@ impl RdHub {
                 Ok(
                     json!({ "answer": encode(choice.answer(requested))?, "title": encode(choice.title())? }),
                 )
+            }
+            "rd_hub_phone_request" => {
+                let r: PhoneRequest = parse(request)?;
+                Ok(json!({ "why": encode(r.why())?, "answer": encode(r.answer())? }))
             }
             "rd_hub_access" => {
                 let levels: Vec<Value> = Access::ALL

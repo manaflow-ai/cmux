@@ -5,6 +5,7 @@
 // starts with the quick actions not shown as buttons. Before them: the branch's pull request with its
 // checks (cx-tcwj; PullRequestChip.tsx), when found. Every control renders at final size from the
 // first frame; data fills in place.
+import { sameJson } from "../sameJson";
 import { KeyHint } from "../../../ui/KeyHint";
 import {
   memo,
@@ -803,7 +804,7 @@ function customizeItems(
     id: "reset",
     label: t("header.quickActions.reset"),
     separatorBefore: true,
-    disabled: JSON.stringify(list) === JSON.stringify(QUICK_ACTION_DEFAULTS),
+    disabled: sameJson(list, QUICK_ACTION_DEFAULTS),
     onSelect: () => save(QUICK_ACTION_DEFAULTS),
   });
   return items;

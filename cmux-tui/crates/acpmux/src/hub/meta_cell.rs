@@ -34,6 +34,11 @@ impl MetaCell {
         self.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Never wait for a metadata writer under the turn lock.
+    pub(in crate::hub) fn at_revision(&self, expected: u64) -> bool {
+        self.0.try_lock().is_ok_and(|m| m.last_seq == expected)
+    }
+
     /// The metadata as it is now, without copying it: later changes leave this snapshot as is.
     pub fn shared(&self) -> Arc<SessionMeta> {
         Arc::clone(&self.lock_or_recover().0)

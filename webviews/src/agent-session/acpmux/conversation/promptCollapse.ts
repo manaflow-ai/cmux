@@ -80,8 +80,22 @@ export function promptHead(text: string, chars: number): string {
 }
 
 /// Whether a prompt is likely taller than the collapsed lines, before it is laid out.
-export const looksLongPrompt = (text: string) =>
-  text.length > LONG_PROMPT_CHARS || text.split("\n", COLLAPSED_PROMPT_LINES + 1).length > COLLAPSED_PROMPT_LINES;
+const WS_RUN_RE = /\s+/g;
+const TRAIL_WS_RE = /\s$/;
+const LEAD_WS_RE = /^\s/;
+const TRIM_BLANK_LINES_RE = /^(?:[ \t]*(?:\r\n|[\n\r\u2028\u2029]))+|(?:(?:\r\n|[\n\r\u2028\u2029])[ \t]*)+$/g;
+
+export function looksLongPrompt(text: string): boolean {
+  if (text.length > LONG_PROMPT_CHARS) return true;
+  let breaks = 0;
+  let at = text.indexOf("\n");
+  while (at >= 0) {
+    breaks += 1;
+    if (breaks >= COLLAPSED_PROMPT_LINES) return true;
+    at = text.indexOf("\n", at + 1);
+  }
+  return false;
+}
 
 /// A pasted block of a prompt's text: UTF-16 offsets, `start` inclusive, `end` exclusive.
 export type PasteRange = { start: number; end: number };
@@ -90,20 +104,28 @@ export type PasteRange = { start: number; end: number };
 /// prompt's text blocks the composer marked `_meta.cmux.pasted`: sorted, inside `text`, non-empty
 /// and not overlapping. Anything else is left out, so a malformed record draws plain text.
 export function pasteRanges(value: unknown, text: string): PasteRange[] {
-  if (!Array.isArray(value)) return [];
-  const ranges = value
-    .filter(
-      (range): range is PasteRange =>
-        typeof range === "object" &&
-        range !== null &&
-        Number.isInteger((range as PasteRange).start) &&
-        Number.isInteger((range as PasteRange).end),
-    )
-    .map(({ start, end }) => ({ start, end }))
-    .filter(({ start, end }) => start >= 0 && end <= text.length && start < end)
-    .sort((a, b) => a.start - b.start);
-  const kept: PasteRange[] = [];
-  for (const range of ranges) if (!kept.length || range.start >= kept.at(-1)!.end) kept.push(range);
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const textLen = text.length;
+  const ranges: PasteRange[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const raw = value[i];
+    if (typeof raw !== "object" || raw === null) continue;
+    const { start, end } = raw as PasteRange;
+    if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end <= textLen && start < end) {
+      ranges.push({ start, end });
+    }
+  }
+  if (ranges.length === 0) return [];
+  if (ranges.length > 1) ranges.sort((a, b) => a.start - b.start);
+  const kept: PasteRange[] = [ranges[0]!];
+  let lastEnd = ranges[0]!.end;
+  for (let i = 1; i < ranges.length; i += 1) {
+    const range = ranges[i]!;
+    if (range.start >= lastEnd) {
+      kept.push(range);
+      lastEnd = range.end;
+    }
+  }
   return kept;
 }
 
@@ -113,19 +135,22 @@ export type PromptPart = { kind: "text"; text: string } | { kind: "paste"; text:
 
 export function promptParts(text: string, ranges: readonly PasteRange[]): PromptPart[] {
   const parts: PromptPart[] = [];
+  const len = text.length;
   let at = 0;
-  const typed = (from: number, to: number) => {
-    let part = text.slice(from, to);
-    if (from > 0) part = part.replace(/^\n/, "");
-    if (to < text.length) part = part.replace(/\n$/, "");
-    if (part) parts.push({ kind: "text", text: part });
+  const pushTyped = (from: number, to: number) => {
+    let start = from;
+    let end = to;
+    if (from > 0 && start < end && text.charCodeAt(start) === 10) start += 1;
+    if (to < len && start < end && text.charCodeAt(end - 1) === 10) end -= 1;
+    if (end > start) parts.push({ kind: "text", text: start === 0 && end === len ? text : text.slice(start, end) });
   };
-  ranges.forEach((range, index) => {
-    typed(at, range.start);
+  for (let index = 0; index < ranges.length; index += 1) {
+    const range = ranges[index]!;
+    pushTyped(at, range.start);
     parts.push({ kind: "paste", text: text.slice(range.start, range.end), index });
     at = range.end;
-  });
-  typed(at, text.length);
+  }
+  pushTyped(at, len);
   return parts;
 }
 
@@ -135,17 +160,62 @@ export function promptParts(text: string, ranges: readonly PasteRange[]): Prompt
 export const PASTE_LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/g;
 
 /// A paste chip's name: the paste's first words, on one line.
+const PASTE_BREAK_EXEC = /\r\n|[\n\r\u2028\u2029]/g;
+
 export function pasteName(text: string): string {
-  const line = text.split(PASTE_LINE_BREAK).find((candidate) => candidate.trim()) ?? "";
-  const words = line.trim().replace(/\s+/g, " ");
+  const len = text.length;
+  let line = "";
+  let start = 0;
+  PASTE_BREAK_EXEC.lastIndex = 0;
+  for (;;) {
+    const match = PASTE_BREAK_EXEC.exec(text);
+    const end = match ? match.index : len;
+    if (end > start) {
+      const candidate = text.slice(start, end).trim();
+      if (candidate) {
+        line = candidate;
+        break;
+      }
+    }
+    if (!match) break;
+    start = end + match[0].length;
+  }
+  if (!line) return "";
+  const words = line.replace(WS_RUN_RE, " ");
   return words.length > 40 ? `${sliceWhole(words, 39).trimEnd()}…` : words;
 }
 
 /// A paste's line count (a final line break ends its last line, not a new one). Counts every break
 /// PASTE_LINE_BREAK names, so text whose lines end in \r or U+2028 is not "1 line".
 export function pasteLines(text: string): number {
-  const body = text.replace(/(?:\r\n|[\n\r\u2028\u2029])$/, "");
-  return (body.match(PASTE_LINE_BREAK)?.length ?? 0) + 1;
+  let end = text.length;
+  if (end > 0) {
+    const last = text.charCodeAt(end - 1);
+    if (last === 10) {
+      end -= end >= 2 && text.charCodeAt(end - 2) === 13 ? 2 : 1;
+    } else if (last === 13 || last === 0x2028 || last === 0x2029) {
+      end -= 1;
+    }
+  }
+  if (end === 0) return 1;
+  // Fast native SIMD indexOf path when the paste uses only LF or CRLF (no lone CR or Unicode separators).
+  if (!text.includes("\u2028") && !text.includes("\u2029")) {
+    const hasCr = text.includes("\r");
+    if (!hasCr) {
+      let count = 1;
+      let at = text.indexOf("\n");
+      while (at >= 0 && at < end) {
+        count += 1;
+        at = text.indexOf("\n", at + 1);
+      }
+      return count;
+    }
+  }
+  const body = end === text.length ? text : text.slice(0, end);
+  let count = 1;
+  PASTE_BREAK_EXEC.lastIndex = 0;
+  while (PASTE_BREAK_EXEC.exec(body) !== null) count += 1;
+  return count;
 }
 
 /// How the runs of one sent message's text join where a paste meets typed text or another paste
@@ -164,19 +234,32 @@ export type BodyRun = { text: string; typed: boolean };
 /// `paragraph` and `line` drop the blank lines at each run's ends and runs of only space, and put a
 /// blank line or one line break between the rest.
 export function joinRuns(runs: readonly BodyRun[], join: PasteJoin, between: string): string {
-  if (join === "typed")
-    return runs.reduce((text, run, index) => {
-      if (index === 0) return run.text;
-      const last = runs[index - 1]!;
-      const asDrafted = (last.typed || run.typed) && (/\s$/.test(last.text) || /^\s/.test(run.text));
-      return text + (between || asDrafted ? between : "\n") + run.text;
-    }, "");
-  return runs
-    .map(({ text }) =>
-      text.replace(/^(?:[ \t]*(?:\r\n|[\n\r\u2028\u2029]))+|(?:(?:\r\n|[\n\r\u2028\u2029])[ \t]*)+$/g, ""),
-    )
-    .filter((text) => text.trim() !== "")
-    .join(join === "paragraph" ? "\n\n" : "\n");
+  const len = runs.length;
+  if (len === 0) return "";
+  if (join === "typed") {
+    let text = runs[0]!.text;
+    for (let i = 1; i < len; i += 1) {
+      const last = runs[i - 1]!;
+      const run = runs[i]!;
+      if (between) {
+        text += between + run.text;
+      } else {
+        const asDrafted = (last.typed || run.typed) && (TRAIL_WS_RE.test(last.text) || LEAD_WS_RE.test(run.text));
+        text += (asDrafted ? "" : "\n") + run.text;
+      }
+    }
+    return text;
+  }
+  const sep = join === "paragraph" ? "\n\n" : "\n";
+  let out = "";
+  let hasOut = false;
+  for (let i = 0; i < len; i += 1) {
+    const cleaned = runs[i]!.text.replace(TRIM_BLANK_LINES_RE, "");
+    if (cleaned.trim() === "") continue;
+    out = hasOut ? out + sep + cleaned : cleaned;
+    hasOut = true;
+  }
+  return out;
 }
 
 /// A sent message's parts with each run of typed text and the person's pastes made one text part:
@@ -228,7 +311,16 @@ export const recordedBody = (text: string, pasted: readonly PasteRange[], join: 
 /// the bubble starts a new line (InlinePromptContent.tsx; a paste apart is a block of its own). An
 /// attachment draws only as its chip, so a text file's body is not in it.
 export function bodyText(body: readonly { kind: string; text?: string }[]): string {
-  return body.flatMap((part) => (part.kind === "text" || part.kind === "pasted" ? (part.text ?? []) : [])).join("\n");
+  let out = "";
+  let has = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const part = body[i]!;
+    if ((part.kind === "text" || part.kind === "pasted") && part.text !== undefined) {
+      out = has ? `${out}\n${part.text}` : part.text;
+      has = true;
+    }
+  }
+  return out;
 }
 
 /// What Find reads of a body `drawnBody` gave: its `bodyText`, and each text file's body where its
@@ -237,15 +329,23 @@ export function bodyText(body: readonly { kind: string; text?: string }[]): stri
 /// opens to, never the name and fence it went with (SentUIPick.tsx). The fold measures `bodyText`
 /// alone: closed, a file's body takes no room.
 export function findBodyText(body: readonly PromptContentPart[]): string {
-  return body
-    .flatMap((part) => {
-      if (part.kind === "text") return sentPromptFindText(part.text);
-      if (part.kind === "pasted") return part.text ?? [];
-      if (part.kind !== "file") return [];
+  let out = "";
+  let has = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const part = body[i]!;
+    let piece: string | undefined;
+    if (part.kind === "text") piece = sentPromptFindText(part.text);
+    else if (part.kind === "pasted") piece = part.text;
+    else if (part.kind === "file") {
       const stored = blockText(part);
-      return stored === undefined ? [] : (sentUIPick(stored)?.text ?? stored);
-    })
-    .join("\n");
+      if (stored !== undefined) piece = sentUIPick(stored)?.text ?? stored;
+    }
+    if (piece !== undefined) {
+      out = has ? `${out}\n${piece}` : piece;
+      has = true;
+    }
+  }
+  return out;
 }
 
 /// A placed prompt's text as Find reads it (`findBodyText` of its `drawnBody`), so typed words and
@@ -289,12 +389,34 @@ export const drawnBody = (parts: readonly PromptContentPart[], join: PasteJoin) 
 /// marked an attachment so, or text follows an attachment, which the old shape never has. A placed
 /// prompt's attachment the composer left in the strip (unmarked) draws in the band, not the bubble.
 export function inlineBubbleParts(parts: readonly PromptContentPart[]): PromptContentPart[] | undefined {
-  const firstMedia = parts.findIndex((part) => part.kind !== "text");
+  let firstMedia = -1;
+  let placed = false;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.kind !== "text") {
+      if (firstMedia < 0) firstMedia = i;
+      if (part.placed === true) placed = true;
+    }
+  }
   if (firstMedia < 0) return undefined;
-  const placed = parts.some((part) => part.kind !== "text" && part.placed === true);
-  const interleaved = placed
-    ? parts.some((part) => !isStripMedia(part))
-    : parts.slice(firstMedia + 1).some((part) => part.kind === "text");
-  if (!interleaved) return undefined;
-  return placed ? parts.filter((part) => !isStripMedia(part) || part.placed === true) : [...parts];
+  if (placed) {
+    let interleaved = false;
+    for (let i = 0; i < parts.length; i += 1) {
+      if (!isStripMedia(parts[i]!)) {
+        interleaved = true;
+        break;
+      }
+    }
+    if (!interleaved) return undefined;
+    const out: PromptContentPart[] = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i]!;
+      if (!isStripMedia(part) || part.placed === true) out.push(part);
+    }
+    return out;
+  }
+  for (let i = firstMedia + 1; i < parts.length; i += 1) {
+    if (parts[i]!.kind === "text") return parts.slice();
+  }
+  return undefined;
 }

@@ -44,7 +44,19 @@ HOT_FUNC_RE = re.compile(
 WAKEUP_ANNOTATION_RE = re.compile(r"\b(?:wakeup-allow|task-owner)\s*:")
 
 
+_ASSIGN_EQ_RE = re.compile(r"=\s*$")
+_GUARD_EXISTING_RE = re.compile(r"==\s*nil|!=\s*nil|trackingAreas\.contains")
+
+
+def _should_scan_raw(rel: str, raw: str) -> bool:
+    if "updateTrackingAreas" in raw and "NSTrackingArea" in raw and ".inVisibleRect" in raw:
+        return True
+    return "Task.sleep" in raw
+
+
 def _scan_tracking_areas(rel: str, masked: str) -> list[Finding]:
+    if "updateTrackingAreas" not in masked or "NSTrackingArea" not in masked or ".inVisibleRect" not in masked:
+        return []
     findings: list[Finding] = []
     spec = RULE_BY_ID["swift-tracking-area-invisiblerect"]
 
@@ -65,7 +77,7 @@ def _scan_tracking_areas(rel: str, masked: str) -> list[Finding]:
             if ".inVisibleRect" not in args:
                 continue
             removes = "removeTrackingArea" in body
-            guards_existing = bool(re.search(r"==\s*nil|!=\s*nil|trackingAreas\.contains", body[: tm.start()]))
+            guards_existing = bool(_GUARD_EXISTING_RE.search(body, 0, tm.start()))
             if not removes and guards_existing:
                 continue
             ln = line_number_at(masked, open_brace + tm.start())
@@ -93,12 +105,25 @@ def _is_managed_task(masked: str, raw: str, task_start: int, task_end: int, encl
         return True
     # Assigned to a stored handle AND cancelled somewhere in the enclosing scope
     prefix = masked[enclosing_start:task_start]
-    assigned = bool(re.search(r"=\s*$", prefix[-120:]))
+    assigned = bool(_ASSIGN_EQ_RE.search(prefix[-120:]))
     cancels = ".cancel()" in prefix or "?.cancel()" in prefix
     return assigned and cancels
 
 
 def _scan_task_sleep(rel: str, raw: str, masked: str) -> list[Finding]:
+    if "Task.sleep" not in masked:
+        return []
+    sleeping_tasks: list[tuple[int, int]] = []
+    for tm in TASK_SPAWN_RE.finditer(masked):
+        ob = tm.end() - 1
+        cb = find_matching_delimiter(masked, ob, "{", "}")
+        if cb == -1:
+            continue
+        if TASK_SLEEP_RE.search(masked, ob, cb + 1):
+            sleeping_tasks.append((tm.start(), cb))
+    if not sleeping_tasks:
+        return []
+
     findings: list[Finding] = []
     spec = RULE_BY_ID["swift-task-sleep-in-chunk-or-loop"]
     seen_lines: set[int] = set()
@@ -125,21 +150,14 @@ def _scan_task_sleep(rel: str, raw: str, masked: str) -> list[Finding]:
     if not hot_spans:
         return findings
 
-    for tm in TASK_SPAWN_RE.finditer(masked):
-        ob = tm.end() - 1
-        cb = find_matching_delimiter(masked, ob, "{", "}")
-        if cb == -1:
-            continue
-        task_body = masked[ob : cb + 1]
-        if not TASK_SLEEP_RE.search(task_body):
-            continue
-        containing = [(s, e, label) for (s, e, label) in hot_spans if s < tm.start() < e]
+    for task_start, cb in sleeping_tasks:
+        containing = [(s, e, label) for (s, e, label) in hot_spans if s < task_start < e]
         if not containing:
             continue
         enclosing_start = min(s for (s, _, _) in containing)
-        if _is_managed_task(masked, raw, tm.start(), cb, enclosing_start):
+        if _is_managed_task(masked, raw, task_start, cb, enclosing_start):
             continue
-        ln = line_number_at(masked, tm.start())
+        ln = line_number_at(masked, task_start)
         if ln in seen_lines:
             continue
         seen_lines.add(ln)
@@ -169,4 +187,5 @@ PACK = DoctorPack(
     rules=RULES,
     scan_file=scan_file,
     prefilter_pattern=r"updateTrackingAreas|Task\.sleep",
+    should_scan_raw=_should_scan_raw,
 )

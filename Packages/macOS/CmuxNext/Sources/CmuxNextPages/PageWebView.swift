@@ -847,7 +847,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         let theme = currentTheme()
         if force || theme.payloadJSON != appliedTheme {
             appliedTheme = theme.payloadJSON
-            evaluateInPage(theme.applyScript)
+            evaluateInPage(force ? theme.ensureAndApplyScript(seeThrough: chromiumSession != nil) : theme.applyScript)
         }
         // After the theme, which sets `data-glass`; a forced push is a new document, which has no still yet.
         glassFeed.refresh(newDocument: force)

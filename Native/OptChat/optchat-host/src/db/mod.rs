@@ -638,6 +638,45 @@ impl Store for Db {
         }
     }
 
+    fn message_kind(&self, i: u64) -> Kind {
+        self.conn
+            // Chief logs reports as User, but only conversation input has
+            // a key. Allocate reports a note slot without changing their text.
+            .prepare_cached("SELECT CASE WHEN kind = 'user' AND conv_msg IS NULL THEN 'note' ELSE kind END FROM messages WHERE id = ?1")
+            .and_then(|mut s| s.query_row([i as i64], |r| r.get::<_, String>(0)))
+            .ok()
+            .and_then(|kind| Kind::parse(&kind))
+            .unwrap_or_else(|| Store::message(self, i).0)
+    }
+
+    fn recent_people(&self, parts: &[NodeId], count: usize) -> Vec<NodeId> {
+        let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
+            return Vec::new();
+        };
+        let read = || -> rusqlite::Result<Vec<NodeId>> {
+            let mut query = self.conn.prepare_cached(
+                "SELECT id FROM messages WHERE id BETWEEN ?1 AND ?2 AND conv_msg IS NOT NULL AND kind = 'user' ORDER BY id DESC"
+            )?;
+            let mut rows = query.query(params![first.start() as i64, (last.end() - 1) as i64])?;
+            let mut ids = Vec::new();
+            while let Some(row) = rows.next()? {
+                let id = NodeId::new(0, row.get::<_, i64>(0)? as u64);
+                let end = parts.partition_point(|p| p.start() <= id.i);
+                if let Some(part) = parts[..end]
+                    .last()
+                    .filter(|p| p.end() > id.i && ids.last() != Some(*p))
+                {
+                    ids.push(*part);
+                    if ids.len() == count {
+                        break;
+                    }
+                }
+            }
+            Ok(ids)
+        };
+        read().unwrap_or_default()
+    }
+
     fn node_size(&self, id: NodeId) -> Option<usize> {
         self.conn
             .prepare_cached(

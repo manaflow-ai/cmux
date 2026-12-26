@@ -244,9 +244,17 @@ final class ScriptedChiefMac: @unchecked Sendable {
         #expect(session.engineReport?.engine.model == "opus")
         // use() reads once on its own; the watch read three times.
         #expect(mac.engineReads >= 3)
-        #expect(ChiefSession.retryDelay(attempt: 0) == .seconds(2))
-        #expect(ChiefSession.retryDelay(attempt: 3) == .seconds(16))
-        #expect(ChiefSession.retryDelay(attempt: 9) == .seconds(30))
+    }
+
+    @Test func engineAndCloudShareBackoffAfterTheCloudFirstRetry() {
+        // The same wait sequence as send_outbox_tests.rs, with a 1 s head start for a socket.
+        let attempts = [Int.min, -1, 0, 1, 2, 3, 4, 5, 6, Int.max]
+        let engineSeconds = [2, 2, 2, 4, 8, 16, 30, 30, 30, 30]
+        let cloudSeconds = [1, 1, 1, 2, 4, 8, 16, 30, 30, 30]
+        for (index, attempt) in attempts.enumerated() {
+            #expect(ChiefSession.retryDelay(attempt: attempt) == .seconds(engineSeconds[index]))
+            #expect(ChiefCloudBackend.Core.retryDelay(attempt: attempt) == .seconds(cloudSeconds[index]))
+        }
     }
 
     @Test func watchingStopsOnARefusal() async throws {

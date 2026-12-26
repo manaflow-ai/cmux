@@ -1,4 +1,4 @@
-public import Observation
+import Observation
 
 /// `withObservationTracking` for a computation that also runs for reasons it does not observe (a notification, a
 /// stale read), keeping one registration armed at a time. The registration has no cancel: it stays on every value the

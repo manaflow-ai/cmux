@@ -43,7 +43,7 @@ struct NativeBrowserPage: View {
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
                 .padding(12)
                 .padding(.bottom, insets.bottom)
                 .padding(.trailing, insets.trailing)

@@ -33,7 +33,7 @@ def load_workflow(path: Path) -> dict:
     # It resolves anchors/aliases without executing workflows or reading secrets.
     sys.path.insert(0, str(ROOT / "scripts/ci/_vendor"))
     import yaml
-    return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+    return yaml.load(path.read_text(), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
 
 
 def inventory(workflow: str, definition: dict, jobs: set[str] | None = None) -> list[dict]:

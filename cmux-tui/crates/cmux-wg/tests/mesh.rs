@@ -1,6 +1,6 @@
 //! Several WireGuard peers on one UDP socket: routing, accept keys, echo.
 
-mod mesh_support;
+use crate::mesh_support;
 
 use std::net::SocketAddr;
 use std::time::Duration;

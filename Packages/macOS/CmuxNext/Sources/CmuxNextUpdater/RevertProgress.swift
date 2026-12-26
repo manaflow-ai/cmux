@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The build Go back would take, as the card and the menu name it.
 nonisolated public struct RevertTarget: Equatable, Sendable {

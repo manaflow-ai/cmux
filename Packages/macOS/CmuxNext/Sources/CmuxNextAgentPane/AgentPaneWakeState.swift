@@ -1,5 +1,6 @@
-public import Foundation
+import Foundation
 import WebKit
+import CmuxNextCompat
 
 /// What a chat page holds that acpmux does not (#20162 follow-up): the composer's attachments,
 /// shell mode with its unrun command, and where the transcript rests. A hidden chat whose page
@@ -50,9 +51,11 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
         public var opened: [String]?
         /// The "Worked for" folds toggled in the Thinking and Verbose views, by view.
         public var viewToggles: [String: [String]]?
+        /// When these folds were captured (ms since 1970) so stale tool folds close after time away.
+        public var savedAt: Double?
 
-        public init(session: String? = nil, expanded: [String]? = nil, opened: [String]? = nil, viewToggles: [String: [String]]? = nil) {
-            (self.session, self.expanded, self.opened, self.viewToggles) = (session, expanded, opened, viewToggles)
+        public init(session: String? = nil, expanded: [String]? = nil, opened: [String]? = nil, viewToggles: [String: [String]]? = nil, savedAt: Double? = nil) {
+            (self.session, self.expanded, self.opened, self.viewToggles, self.savedAt) = (session, expanded, opened, viewToggles, savedAt)
         }
 
         /// Nothing open, nothing toggled.
@@ -157,7 +160,7 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
     init(page value: Any?) {
         guard let object = value as? [String: Any], JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object),
-              let state = try? JSONDecoder().decode(Self.self, from: data) else {
+              let state = try? JSONCoders.decode(Self.self, from: data) else {
             self.init()
             return
         }

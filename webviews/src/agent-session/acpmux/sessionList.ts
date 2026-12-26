@@ -7,6 +7,7 @@ import { parseSessionIcon, type HarnessIconSpec } from "../shared/harnessIcons";
 import { senderSessionName } from "./senderIdentity";
 import { replacedSince } from "./sessionIndex";
 import { type SessionUsageStats, usageStatsOf } from "./usageStats";
+import { sameJson } from "../../sameJson";
 
 /** A session as the sidebar sees it, cut from acpmux's session summary. */
 export type AcpmuxSessionEntry = {
@@ -206,8 +207,17 @@ export const listed = (session: AcpmuxSessionEntry) => !session.archived && !ses
 
 /** `entries` minus chats folded under another (`spawnedBy`). A child whose parent is absent (gone, archived, filtered) or that waits on the user lists itself, so no chat is hidden everywhere. */
 export function withoutChildren(entries: AcpmuxSessionEntry[]): AcpmuxSessionEntry[] {
-  const parents = new Set(entries.filter((entry) => !entry.spawnedBy).map((entry) => entry.sessionId));
-  return entries.filter((entry) => !folded(entry, parents));
+  const parents = new Set<string>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (!entry.spawnedBy) parents.add(entry.sessionId);
+  }
+  const out: AcpmuxSessionEntry[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (!folded(entry, parents)) out.push(entry);
+  }
+  return out;
 }
 
 /** A child with a live ask stays discoverable though its dot says "working". Home inbox and sidebar share this rule; acpmux may report a pending permission or question before the indicator moves to "input". A lost host cannot answer old asks. */
@@ -243,10 +253,26 @@ const CHIEF_PARENT_TAG = "mux.parent";
 const CHIEF_CHILDREN_TAG = "mux.children";
 const CHIEF_PARTICIPANT_TAG = "cmux.chief.participant";
 
+function isChiefHome(value: string): boolean {
+  return value === "optchat-chief" || value.startsWith("optchat-chief:");
+}
+
+function isChiefParticipant(value: string): boolean {
+  const len = value.length;
+  if (len < 7 || len > 64 || !value.startsWith("agent_")) return false;
+  for (let i = 6; i < len; i += 1) {
+    const c = value.charCodeAt(i);
+    if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95 || c === 45)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function chiefTurn(tags: unknown): { home: string; participant: string } | undefined {
   const home = tagValue(tags, CHIEF_CHILDREN_TAG);
   const participant = tagValue(tags, CHIEF_PARTICIPANT_TAG);
-  return home && participant && /^optchat-chief(?::|$)/.test(home) && /^agent_[A-Za-z0-9_-]{1,58}$/.test(participant)
+  return home && participant && isChiefHome(home) && isChiefParticipant(participant)
     ? { home, participant }
     : undefined;
 }
@@ -254,7 +280,7 @@ function chiefTurn(tags: unknown): { home: string; participant: string } | undef
 function chiefParent(tags: unknown): boolean {
   if (typeof tags !== "object" || tags === null || Array.isArray(tags)) return false;
   const value = (tags as Record<string, unknown>)[CHIEF_PARENT_TAG];
-  return typeof value === "string" && /^optchat-chief(?::|$)/.test(value);
+  return typeof value === "string" && isChiefHome(value);
 }
 
 /** Tag acpmux sets on a chat while its sub-session waits for folder trust (hub/trust_wait.rs). */
@@ -263,19 +289,23 @@ const TRUST_PENDING_TAG = "trust.pending:";
 /** Folder a chat's waiting sub-session needs trusted, from its tags. */
 function trustPending(tags: unknown): string | undefined {
   if (typeof tags !== "object" || tags === null || Array.isArray(tags)) return undefined;
-  for (const [key, value] of Object.entries(tags)) {
-    if (key.startsWith(TRUST_PENDING_TAG) && typeof value === "string" && value) return value;
+  const record = tags as Record<string, unknown>;
+  for (const key in record) {
+    if (key.startsWith(TRUST_PENDING_TAG)) {
+      const value = record[key];
+      if (typeof value === "string" && value) return value;
+    }
   }
   return undefined;
 }
 
 /** acpmux's status dots (`SessionSummary.indicator`). */
 export type SessionIndicator = "input" | "working" | "failed" | "lost" | "done";
-const INDICATORS: readonly string[] = ["input", "working", "failed", "lost", "done"];
+const INDICATOR_SET: ReadonlySet<unknown> = new Set<SessionIndicator>(["input", "working", "failed", "lost", "done"]);
 
 /** acpmux's lane states (`SessionSummary.lane.state`). */
 export type SessionLane = "working" | "input" | "failed" | "lost" | "idle";
-const LANES: readonly string[] = ["working", "input", "failed", "lost", "idle"];
+const LANE_SET: ReadonlySet<unknown> = new Set<SessionLane>(["working", "input", "failed", "lost", "idle"]);
 
 /** Running turn's line: latest tool, else what the turn was asked (`lane.step`). */
 function doingLine(session: Record<string, any>): string | undefined {
@@ -304,9 +334,16 @@ export function sessionWaiting(session: Record<string, any>): SessionWaiting | u
 
 /** `formerNames` (oldest first), non-blank strings only; absent for none. */
 export function formerNamesOf(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const names = value.filter((name): name is string => typeof name === "string" && name.trim() !== "");
-  return names.length > 0 ? names : undefined;
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  let names: string[] | undefined;
+  for (let i = 0; i < value.length; i += 1) {
+    const name = value[i];
+    if (typeof name === "string" && name.trim() !== "") {
+      if (!names) names = [name];
+      else names.push(name);
+    }
+  }
+  return names;
 }
 
 /** Newest former name ("fka claude-sr2-coord-old"), unless it is the current name. */
@@ -320,16 +357,39 @@ export type SessionMark = "input" | "running" | "error" | "unread" | undefined;
 
 /** Cuts acpmux's session summary to the fields the pane uses. */
 export function sessionEntry(session: Record<string, any> & { sessionId: string }): AcpmuxSessionEntry {
-  const pending = Number(session.pendingPermissions ?? 0);
-  const turn = chiefTurn(session.tags);
-  const cold = coldArchive(session.coldArchive);
-  const auto = autoSessionOf(session.autoSession);
-  return {
+  const rawPending = session.pendingPermissions;
+  const pending = rawPending === undefined ? 0 : Number(rawPending);
+  const tags = session.tags;
+  const tagObj =
+    typeof tags === "object" && tags !== null && !Array.isArray(tags) ? (tags as Record<string, unknown>) : undefined;
+  const tagArr = tagObj === undefined && Array.isArray(tags) ? (tags as unknown[]) : undefined;
+  const turn = tagObj !== undefined ? chiefTurn(tagObj) : undefined;
+  const cold = session.coldArchive != null ? coldArchive(session.coldArchive) : undefined;
+  const auto = session.autoSession != null ? autoSessionOf(session.autoSession) : undefined;
+  const preview = shown(session.preview);
+  const lastMsgText = session.lastMessage?.text;
+  const lastMessage = lastMsgText === session.preview ? preview : (shown(lastMsgText) ?? preview);
+  const hasArchivedTag =
+    tagObj !== undefined ? ARCHIVED_TAG in tagObj : tagArr !== undefined && tagArr.includes(ARCHIVED_TAG);
+  const settledReason = tagObj !== undefined ? text(tagObj[SETTLED_TAG]) : undefined;
+  const settled: SettleReason | undefined =
+    settledReason === undefined || !hasArchivedTag
+      ? undefined
+      : (SETTLE_REASONS as readonly string[]).includes(settledReason)
+        ? (settledReason as SettleReason)
+        : "manual";
+  const autoSettle = tagObj !== undefined && tagObj[AUTO_SETTLE_TAG] === "never" ? ("never" as const) : undefined;
+  const chiefHomeVal = tagObj !== undefined ? tagObj[CHIEF_PARENT_TAG] : undefined;
+  const isChiefChild = typeof chiefHomeVal === "string" && isChiefHome(chiefHomeVal);
+  const queuedNum = session.queued !== undefined ? Number(session.queued) : 0;
+  const laneState = session.lane?.state;
+  const workingLane = laneState === "working";
+  const entry: AcpmuxSessionEntry = {
     sessionId: session.sessionId,
     displayTitle: sessionTitle(session),
     displayName: text(session.displayName),
     formerNames: formerNamesOf(session.formerNames),
-    icon: parseSessionIcon(session.icon),
+    icon: session.icon != null ? parseSessionIcon(session.icon) : undefined,
     title: session.title,
     titleSource: text(session.titleSource),
     name: session.name,
@@ -347,63 +407,71 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     unread: session.unread === true,
     unreadTurns: count(session.unreadTurns),
     seenSeq: count(session.seenSeq),
-    indicator: INDICATORS.includes(session.indicator) ? session.indicator : undefined,
+    indicator: INDICATOR_SET.has(session.indicator) ? session.indicator : undefined,
     host: text(session.host),
     peer: text(session.peer),
     where: peerWhere(session.where),
     hostKind: hostKind(session.hostKind),
     branch: text(session.branch),
     worktree: text(session.worktree),
-    pinned: session.pinned === true || tagged(session.tags, PINNED_TAG),
-    archived: session.archived === true || tagged(session.tags, ARCHIVED_TAG),
-    ...settleTags(session.tags),
+    pinned:
+      session.pinned === true ||
+      (tagObj !== undefined ? PINNED_TAG in tagObj : tagArr !== undefined && tagArr.includes(PINNED_TAG)),
+    archived: session.archived === true || hasArchivedTag,
     // A side question's throwaway copy (`aside`, hub/aside.rs) is never listed.
-    side: session.side === true || tagged(session.tags, SIDE_TAG) || tagged(session.tags, ASIDE_TAG),
-    pullRequest: pullRequest(session.pullRequest),
+    side:
+      session.side === true ||
+      (tagObj !== undefined
+        ? SIDE_TAG in tagObj || ASIDE_TAG in tagObj
+        : tagArr !== undefined && (tagArr.includes(SIDE_TAG) || tagArr.includes(ASIDE_TAG))),
+    pullRequest: session.pullRequest != null ? pullRequest(session.pullRequest) : undefined,
     pullRequestUrls: pullRequestUrls(session.pullRequests),
     // Relayed message text holds the broker's agent label (conversation/relayEnvelope.ts); previews read the message.
-    preview: shown(session.preview),
-    lastMessage: shown(session.lastMessage?.text) ?? shown(session.preview),
-    ...(cold && { coldArchive: cold }),
+    preview,
+    lastMessage,
     parentId: text(session.parentId),
     spawnedBy: text(session.spawnedBy),
     startedBy: text(session.startedBy),
-    reportsTo: tagValue(session.tags, REPORTS_TO_TAG),
-    ...(chiefParent(session.tags) && {
-      chiefChild: true as const,
-      chiefHome: tagValue(session.tags, CHIEF_PARENT_TAG),
-    }),
-    ...(turn && { chiefTurn: turn }),
+    reportsTo: tagObj !== undefined ? text(tagObj[REPORTS_TO_TAG]) : undefined,
     shortName: text(session.shortName),
-    lane: LANES.includes(session.lane?.state) ? session.lane.state : undefined,
-    queued: Number(session.queued) > 0 ? Number(session.queued) : undefined,
-    ...(session.waitsForSlot === true && { waitsForSlot: true as const }),
-    doing: doingLine(session),
-    doingTool: session.lane?.state === "working" ? text(session.turn?.activity) : undefined,
-    waitingOn: sessionWaiting(session),
+    lane: LANE_SET.has(laneState) ? laneState : undefined,
+    queued: queuedNum > 0 ? queuedNum : undefined,
+    doing: workingLane ? (text(session.turn?.activity) ?? text(session.lane?.step)) : undefined,
+    doingTool: workingLane ? text(session.turn?.activity) : undefined,
+    waitingOn: session.waitingOn !== undefined ? sessionWaiting(session) : undefined,
     forkSeq: typeof session.forkSeq === "number" ? session.forkSeq : undefined,
-    ...(typeof session.forksAnyTurn === "boolean" && { forksAnyTurn: session.forksAnyTurn }),
     turnCount: typeof session.turnCount === "number" ? session.turnCount : undefined,
     unsent:
       session.lastPrompt === null &&
       !(typeof session.turnCount === "number" && session.turnCount > 0) &&
       // A first prompt waiting in the queue, a turn, or the person is sent.
-      !(Number(session.queued) > 0) &&
-      !(Number(session.pendingPermissions) > 0) &&
+      !(queuedNum > 0) &&
+      !(pending > 0) &&
       session.inputSince == null &&
       // Running or waiting means a first turn is under way; other states (agent gone) do not.
       session.status !== "running" &&
       session.status !== "waiting",
     worked: session.lastTurn?.status === "completed",
-    ...(session.lastTurn?.status === "cancelled" && { stoppedAt: time(session.lastTurn.endedAt) ?? 0 }),
-    lifecycleReceipt: lifecycleReceipt(session.lifecycleReceipt),
-    trustPending: trustPending(session.tags),
-    retry: readRetry(session.retry) ?? undefined,
-    ...(session.retryDeciding === true && { retryDeciding: true as const }),
+    lifecycleReceipt: session.lifecycleReceipt != null ? lifecycleReceipt(session.lifecycleReceipt) : undefined,
+    trustPending: tagObj !== undefined ? trustPending(tagObj) : undefined,
+    retry: session.retry != null ? (readRetry(session.retry) ?? undefined) : undefined,
     laneError: text(session.lane?.error),
-    usageStats: usageStatsOf(session.usageStats),
-    ...(auto && { autoSession: auto }),
+    usageStats: session.usageStats != null ? usageStatsOf(session.usageStats) : undefined,
   };
+  if (settled !== undefined) entry.settled = settled;
+  if (autoSettle !== undefined) entry.autoSettle = autoSettle;
+  if (cold) entry.coldArchive = cold;
+  if (isChiefChild) {
+    entry.chiefChild = true;
+    entry.chiefHome = chiefHomeVal as string;
+  }
+  if (turn) entry.chiefTurn = turn;
+  if (session.waitsForSlot === true) entry.waitsForSlot = true;
+  if (typeof session.forksAnyTurn === "boolean") entry.forksAnyTurn = session.forksAnyTurn;
+  if (session.lastTurn?.status === "cancelled") entry.stoppedAt = time(session.lastTurn.endedAt) ?? 0;
+  if (session.retryDeciding === true) entry.retryDeciding = true;
+  if (auto) entry.autoSession = auto;
+  return entry;
 }
 
 /** `settled` reason and `autoSettle` override from tags. A reason counts only on an archived chat: un-settling (`_acpmux/archive` false) drops both, so a reason without the archive is stale. An unknown reason (newer acpmux) reads as `manual`. */
@@ -455,9 +523,16 @@ function lifecycleReceipt(value: unknown): LifecycleReceipt | undefined {
 }
 
 function pullRequestUrls(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const urls = value.filter((url): url is string => typeof url === "string" && url.startsWith("https://"));
-  return urls.length ? urls : undefined;
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  let urls: string[] | undefined;
+  for (let i = 0; i < value.length; i += 1) {
+    const url = value[i];
+    if (typeof url === "string" && url.startsWith("https://")) {
+      if (!urls) urls = [url];
+      else urls.push(url);
+    }
+  }
+  return urls;
 }
 
 function pullRequest(value: any): SessionPullRequest | undefined {
@@ -473,21 +548,142 @@ function pullRequest(value: any): SessionPullRequest | undefined {
   };
 }
 
+function isHexChar(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+function isAsciiAlnum(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+function isHexRun(s: string, start: number, count: number): boolean {
+  for (let i = 0; i < count; i += 1) {
+    if (!isHexChar(s.charCodeAt(start + i))) return false;
+  }
+  return true;
+}
+
+function isUuidOrUuidSlash(s: string, start: number, end: number): boolean {
+  const len = end - start;
+  if (len < 36) return false;
+  if (len > 36) {
+    if (s.charCodeAt(start + 36) !== 47) return false;
+    for (let i = start + 37; i < end; i += 1) {
+      const c = s.charCodeAt(i);
+      if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) return false;
+    }
+  }
+  return (
+    s.charCodeAt(start + 8) === 45 &&
+    s.charCodeAt(start + 13) === 45 &&
+    s.charCodeAt(start + 18) === 45 &&
+    s.charCodeAt(start + 23) === 45 &&
+    isHexRun(s, start, 8) &&
+    isHexRun(s, start + 9, 4) &&
+    isHexRun(s, start + 14, 4) &&
+    isHexRun(s, start + 19, 4) &&
+    isHexRun(s, start + 24, 12)
+  );
+}
+
+function isTooluTail(s: string, start: number, end: number): boolean {
+  if (end - start < 7) return false;
+  let i = end;
+  while (i > start && isAsciiAlnum(s.charCodeAt(i - 1))) i -= 1;
+  if (i === end) return false;
+  const prefixStart = i - 6;
+  if (prefixStart < start) return false;
+  if (prefixStart > start && s.charCodeAt(prefixStart - 1) !== 47) return false;
+  return s.startsWith("toolu_", prefixStart);
+}
+
 /// A raw id instead of a name: session or thread UUID ("01a18a35-b1e8-7951-ba2f-…"), Claude's `<session>/<tool call>` or bare `toolu_…` id.
 export function isRawId(text: string): boolean {
   const value = text.trim();
-  return (
-    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/.*)?$/iu.test(value) || /(?:^|\/)toolu_[0-9A-Za-z]+$/u.test(value)
-  );
+  const len = value.length;
+  if (len < 7) return false;
+  return isUuidOrUuidSlash(value, 0, len) || isTooluTail(value, 0, len);
 }
 
 /// A name that reads as an id or counter (`session_name::opaque_reason`, AgentTurnStates.swift `isOpaqueName`): Chief machine name (`optchat-sub-6b68ac4a-a26`), trailing counter (`cloud-item-14`), or hex run of 6+ with a digit (`dispatch-019a3f2e`).
 /// The title reads instead (Leo 2026-11-02: "that's the agents naming them like that").
 export function isOpaqueName(bare: string): boolean {
   if (bare.startsWith("optchat-")) return true;
-  const parts = bare.split(/[-_.]/u).filter(Boolean);
-  if (parts.length > 1 && /^\d+$/u.test(parts[parts.length - 1]!)) return true;
-  return parts.some((part) => part.length >= 6 && /^[0-9a-f]+$/iu.test(part) && /\d/u.test(part));
+  const len = bare.length;
+  let partCount = 0;
+  let lastAllDigits = false;
+  let i = 0;
+  while (i < len) {
+    while (i < len) {
+      const c = bare.charCodeAt(i);
+      if (c === 45 || c === 95 || c === 46) i += 1;
+      else break;
+    }
+    if (i >= len) break;
+    const pStart = i;
+    let allDigits = true;
+    let allHex = true;
+    let hasDigit = false;
+    while (i < len) {
+      const c = bare.charCodeAt(i);
+      if (c === 45 || c === 95 || c === 46) break;
+      if (c >= 48 && c <= 57) {
+        hasDigit = true;
+      } else {
+        allDigits = false;
+        if (!((c >= 65 && c <= 70) || (c >= 97 && c <= 102))) allHex = false;
+      }
+      i += 1;
+    }
+    const pLen = i - pStart;
+    partCount += 1;
+    lastAllDigits = allDigits;
+    if (pLen >= 6 && allHex && hasDigit) return true;
+  }
+  return partCount > 1 && lastAllDigits;
+}
+
+/// Zero-regex check for `bare.startsWith(agent) && /^(?:-(?:fork|\d+))*$/.test(bare.slice(agent.length))`.
+function isGeneratedFrom(bare: string, agent: string | undefined): boolean {
+  if (!agent || !bare.startsWith(agent)) return false;
+  let i = agent.length;
+  const len = bare.length;
+  while (i < len) {
+    if (bare.charCodeAt(i) !== 45) return false;
+    i += 1;
+    if (i >= len) return false;
+    const c = bare.charCodeAt(i);
+    if (c >= 48 && c <= 57) {
+      i += 1;
+      while (i < len) {
+        const d = bare.charCodeAt(i);
+        if (d >= 48 && d <= 57) i += 1;
+        else break;
+      }
+    } else if (bare.startsWith("fork", i)) {
+      i += 4;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Zero-alloc check for `Array.from(text).length > limit` (surrogate-aware code-point count).
+function hasMoreCodePointsThan(text: string, limit: number): boolean {
+  const len = text.length;
+  if (len <= limit) return false;
+  let count = 0;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+    if (count > limit) return true;
+  }
+  return false;
 }
 
 /**
@@ -514,13 +710,12 @@ export function sessionTitle(
   // so forks, including a model change that forks the tab's chat, keep the chat's name (Lucas, 2026-11-28).
   const kept = session.titleSource === "kept" ? session.title?.trim() : undefined;
   if (kept) return kept;
-  const name = senderSessionName(session.name ?? "", session.peer);
-  const bare = name.split("/").pop() ?? name;
-  // acpmux names sessions `agent` or `agent-N`, forks `<name>-fork`, made unique with `-N`.
-  const generatedFrom = (agent: string | undefined) =>
-    !!agent && bare.startsWith(agent) && /^(?:-(?:fork|\d+))*$/.test(bare.slice(agent.length));
+  const rawName = session.name ?? "";
+  const name = session.peer ? senderSessionName(rawName, session.peer) : rawName.trim();
+  const slash = name.lastIndexOf("/");
+  const bare = slash >= 0 ? name.slice(slash + 1) : name;
   // A name that is only a raw id (the session's UUID) is no name: the title reads instead.
-  if (name && !generatedFrom(session.harness) && !generatedFrom(session.family) && !isRawId(bare)) {
+  if (name && !isGeneratedFrom(bare, session.harness) && !isGeneratedFrom(bare, session.family) && !isRawId(bare)) {
     // A name that reads as an id or counter (`cloud-item-14`) yields to the chat's title, but still
     // beats "New chat" while there is none.
     if (!isOpaqueName(bare)) return name;
@@ -539,7 +734,8 @@ const LAST_PROMPT_CHARS = 200;
 /// inside itself holds none of the message and titles nothing (cmux#38642 review).
 const firstPrompt = (prompt: string | undefined) => {
   const line = prompt?.trim() ?? "";
-  const cut = line.endsWith("…") && Array.from(line).length > LAST_PROMPT_CHARS;
+  if (!line) return "";
+  const cut = line.charCodeAt(line.length - 1) === 0x2026 && hasMoreCodePointsThan(line, LAST_PROMPT_CHARS);
   return (cut ? withoutRelayLabel(line) : withoutRelayLabelOfMessage(line)).trim();
 };
 
@@ -549,6 +745,10 @@ const shown = (value: unknown): string | undefined => {
   return read === undefined ? undefined : withoutRelayLabel(read).trim() || undefined;
 };
 
+const APP_SUPPORT_MARKER = "/Library/Application Support/";
+const AGENT_HOME_MARKER = "/agent-home";
+const PEER_SCRATCH_MARKER = "acpmux-peer-scratch-";
+
 /**
  * A folderless workspace's private chat folder: `~/Library/Application Support/cmux/agent-home/<workspace-id>`
  * (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE), DEV's `cmux-next/builds/<key>/agent-home/<id>` (BuildStatePaths
@@ -556,9 +756,29 @@ const shown = (value: unknown): string | undefined => {
  * Not a project, so never shown by id (cmux#53226).
  */
 export function isAgentHome(cwd: string | undefined): boolean {
-  return /\/Library\/Application Support\/(?:cmux|cmux-next|cmux-next\/builds\/[^/]+)\/agent-home(?:\/|$)/.test(
-    cwd ?? "",
-  );
+  if (!cwd) return false;
+  let from = 0;
+  const len = cwd.length;
+  while (true) {
+    const idx = cwd.indexOf(APP_SUPPORT_MARKER, from);
+    if (idx < 0) return false;
+    const after = idx + APP_SUPPORT_MARKER.length;
+    let ahPos = -1;
+    if (cwd.startsWith("cmux-next/builds/", after)) {
+      const keyStart = after + 17;
+      const keyEnd = cwd.indexOf("/", keyStart);
+      if (keyEnd > keyStart) ahPos = keyEnd;
+    } else if (cwd.startsWith("cmux-next/", after)) {
+      ahPos = after + 9;
+    } else if (cwd.startsWith("cmux/", after)) {
+      ahPos = after + 4;
+    }
+    if (ahPos >= 0 && cwd.startsWith(AGENT_HOME_MARKER, ahPos)) {
+      const end = ahPos + AGENT_HOME_MARKER.length;
+      if (end === len || cwd.charCodeAt(end) === 47) return true;
+    }
+    from = idx + 1;
+  }
 }
 
 /**
@@ -568,7 +788,29 @@ export function isAgentHome(cwd: string | undefined): boolean {
  * folder or a start suggestion (Leo 2026-12-08: "errant suggestions flicker in and out").
  */
 export function isPeerScratch(cwd: string | undefined): boolean {
-  return /(?:^|\/)acpmux-peer-scratch-\d+-[0-9a-f]+(?:\/|$)/.test(cwd ?? "");
+  if (!cwd) return false;
+  let from = 0;
+  const len = cwd.length;
+  while (true) {
+    const idx = cwd.indexOf(PEER_SCRATCH_MARKER, from);
+    if (idx < 0) return false;
+    if (idx === 0 || cwd.charCodeAt(idx - 1) === 47) {
+      let i = idx + PEER_SCRATCH_MARKER.length;
+      const dStart = i;
+      while (i < len && cwd.charCodeAt(i) >= 48 && cwd.charCodeAt(i) <= 57) i += 1;
+      if (i > dStart && i < len && cwd.charCodeAt(i) === 45) {
+        i += 1;
+        const hStart = i;
+        while (i < len) {
+          const c = cwd.charCodeAt(i);
+          if ((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) i += 1;
+          else break;
+        }
+        if (i > hStart && (i === len || cwd.charCodeAt(i) === 47)) return true;
+      }
+    }
+    from = idx + 1;
+  }
 }
 
 /// A folder no list offers as a place to work: an agent-home folder or a peer's scratch folder.
@@ -576,12 +818,21 @@ export function isInternalFolder(cwd: string | undefined): boolean {
   return isAgentHome(cwd) || isPeerScratch(cwd);
 }
 
+function matchesFolderPrefix(cwd: string, prefix: string): boolean {
+  return cwd.startsWith(prefix) && (cwd.length === prefix.length || cwd.charCodeAt(prefix.length) === 47);
+}
+
 /**
  * A system temporary folder (`/tmp`, `/private/tmp`, `/var/folders`, under `/private/var`): scratch
  * runs, never a project (cmux#49610: New Tab started on "tmp" instead of the last folder used).
  */
 export function isTemporaryFolder(cwd: string | undefined): boolean {
-  return /^\/(?:tmp|var\/tmp|var\/folders|private\/tmp|private\/var)(?:\/|$)/.test(cwd ?? "");
+  if (!cwd || cwd.charCodeAt(0) !== 47) return false;
+  const c1 = cwd.charCodeAt(1);
+  if (c1 === 116) return matchesFolderPrefix(cwd, "/tmp");
+  if (c1 === 118) return matchesFolderPrefix(cwd, "/var/tmp") || matchesFolderPrefix(cwd, "/var/folders");
+  if (c1 === 112) return matchesFolderPrefix(cwd, "/private/tmp") || matchesFolderPrefix(cwd, "/private/var");
+  return false;
 }
 
 /// Folder of the most recently used chat on this Mac (Leo 2026-10-18): where a New Tab with no
@@ -615,16 +866,26 @@ export class SessionsBy {
     this.last = sessions;
     if (previous && previous.length === sessions.length) {
       // Both immutable lists hold the entries: compare only changed ones, with no per-session key.
-      const positions = replacedSince(previous, sessions) ?? sessions.keys();
-      for (const at of positions) {
-        const entry = sessions[at]!;
-        const before = previous[at]!;
-        if (before === entry) continue;
-        if (
-          before.sessionId !== entry.sessionId ||
-          JSON.stringify(this.fields(before)) !== JSON.stringify(this.fields(entry))
-        )
-          return (this.kept = sessions);
+      const replaced = replacedSince(previous, sessions);
+      if (replaced) {
+        for (let i = 0; i < replaced.length; i += 1) {
+          const at = replaced[i]!;
+          const entry = sessions[at]!;
+          const before = previous[at]!;
+          if (before === entry) continue;
+          if (before.sessionId !== entry.sessionId || !sameJson(this.fields(before), this.fields(entry))) {
+            return (this.kept = sessions);
+          }
+        }
+      } else {
+        for (let at = 0; at < sessions.length; at += 1) {
+          const entry = sessions[at]!;
+          const before = previous[at]!;
+          if (before === entry) continue;
+          if (before.sessionId !== entry.sessionId || !sameJson(this.fields(before), this.fields(entry))) {
+            return (this.kept = sessions);
+          }
+        }
       }
       return this.kept!;
     }
@@ -660,21 +921,37 @@ export function recentLocalFolders(sessions: readonly AcpmuxSessionEntry[], limi
 /// Folders `folderOf` names, newest chat first, each once (ties keep list order). One pass keeps
 /// each folder's newest chat, then sorts only folders: sorting all chats on every local change took
 /// the scrolled page's frames (bench/session-scale-scroll.bench.ts).
+function stripTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  return end === path.length ? path : path.slice(0, end);
+}
+
+function stripTrailingSlashesKeepRoot(path: string): string {
+  let end = path.length;
+  while (end > 1 && path.charCodeAt(end - 1) === 47 && path.charCodeAt(end - 2) !== 10) end -= 1;
+  return end === path.length ? path : path.slice(0, end);
+}
+
 export function recentFolders(
   sessions: readonly AcpmuxSessionEntry[],
   folderOf: (session: AcpmuxSessionEntry) => string | undefined,
   limit = Infinity,
 ): string[] {
   const newest = new Map<string, { at: number; index: number }>();
-  sessions.forEach((session, index) => {
+  for (let index = 0; index < sessions.length; index += 1) {
+    const session = sessions[index]!;
     const folder = folderOf(session);
-    if (folder === undefined) return;
+    if (folder === undefined) continue;
     const at = activityTime(session) ?? 0;
     const kept = newest.get(folder);
     if (!kept || at > kept.at) newest.set(folder, { at, index });
-  });
+  }
   const folders = [...newest].sort(([, left], [, right]) => right.at - left.at || left.index - right.index);
-  return folders.slice(0, limit).map(([folder]) => folder);
+  const count = limit < folders.length ? limit : folders.length;
+  const out: string[] = new Array(count);
+  for (let i = 0; i < count; i += 1) out[i] = folders[i]![0];
+  return out;
 }
 
 /// The folder `recentLocalFolders` lists a session under, else undefined. Only chats the person
@@ -715,9 +992,12 @@ export function pickedFolder(session: AcpmuxSessionEntry): string | undefined {
 }
 
 export function localFolder(session: AcpmuxSessionEntry): string | undefined {
-  const cwd = session.cwd?.replace(/\/+$/, "");
+  if (session.peer || (session.hostKind && session.hostKind !== "local") || !listed(session)) return undefined;
+  const raw = session.cwd;
+  if (!raw) return undefined;
+  const cwd = stripTrailingSlashes(raw);
   if (!cwd || cwd === "~" || isInternalFolder(cwd)) return undefined;
-  return !session.peer && (!session.hostKind || session.hostKind === "local") && listed(session) ? cwd : undefined;
+  return cwd;
 }
 
 /// `recentFolders` kept incrementally: a local chat working moves its folder to the front without
@@ -802,9 +1082,17 @@ export function firstProject(
   known?: readonly string[] | null,
 ): string | undefined {
   if (known === null) return undefined;
-  const projects = known?.length ? new Set(known.map((path) => path.replace(/(.)\/+$/, "$1"))) : undefined;
-  const homeFolder = home?.replace(/\/+$/, "");
-  return folders.find((cwd) => cwd !== homeFolder && !isTemporaryFolder(cwd) && (!projects || projects.has(cwd)));
+  let projects: Set<string> | undefined;
+  if (known && known.length > 0) {
+    projects = new Set<string>();
+    for (let i = 0; i < known.length; i += 1) projects.add(stripTrailingSlashesKeepRoot(known[i]!));
+  }
+  const homeFolder = home !== undefined ? stripTrailingSlashes(home) : undefined;
+  for (let i = 0; i < folders.length; i += 1) {
+    const cwd = folders[i]!;
+    if (cwd !== homeFolder && !isTemporaryFolder(cwd) && (!projects || projects.has(cwd))) return cwd;
+  }
+  return undefined;
 }
 
 /**
@@ -812,16 +1100,48 @@ export function firstProject(
  * at all reads No folder.
  */
 export function projectLabel(cwd: string | undefined, t: Translate = translate): string {
-  const trimmed = (cwd ?? "").replace(/\/+$/, "");
-  if (!trimmed) return cwd ? "/" : t("project.noFolder");
-  const parts = trimmed.split("/").filter(Boolean);
-  if (parts.length === 2 && (parts[0] === "Users" || parts[0] === "home")) return "~";
-  return parts[parts.length - 1] ?? trimmed;
+  if (!cwd) return t("project.noFolder");
+  let end = cwd.length;
+  while (end > 0 && cwd.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return "/";
+  let segCount = 0;
+  let firstStart = 0;
+  let firstEnd = 0;
+  let lastStart = 0;
+  let lastEnd = 0;
+  let i = 0;
+  while (i < end) {
+    while (i < end && cwd.charCodeAt(i) === 47) i += 1;
+    if (i >= end) break;
+    const s = i;
+    while (i < end && cwd.charCodeAt(i) !== 47) i += 1;
+    if (segCount === 0) {
+      firstStart = s;
+      firstEnd = i;
+    }
+    lastStart = s;
+    lastEnd = i;
+    segCount += 1;
+  }
+  if (segCount === 2) {
+    const fLen = firstEnd - firstStart;
+    if ((fLen === 5 && cwd.startsWith("Users", firstStart)) || (fLen === 4 && cwd.startsWith("home", firstStart))) {
+      return "~";
+    }
+  }
+  return lastStart === 0 && lastEnd === cwd.length ? cwd : cwd.slice(lastStart, lastEnd);
 }
 
 /** A folder for display, home prefix written `~`. */
 export function homePath(path: string): string {
-  return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+  let prefixLen = 0;
+  if (path.startsWith("/Users/")) prefixLen = 7;
+  else if (path.startsWith("/home/")) prefixLen = 6;
+  else return path;
+  if (path.length === prefixLen) return path;
+  const next = path.indexOf("/", prefixLen);
+  if (next === prefixLen) return path;
+  return next < 0 ? "~" : `~${path.slice(next)}`;
 }
 
 /** The remote machine a session runs on. A host not marked local counts as remote; this Mac is never named. */

@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `browser.open_split` (`cmux open <url>`, `cmux open -`, cmux-chat):

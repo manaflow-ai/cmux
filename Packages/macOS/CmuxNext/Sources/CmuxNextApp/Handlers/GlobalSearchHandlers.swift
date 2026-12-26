@@ -112,7 +112,7 @@ enum GlobalSearchHandlers {
                 for pane in screen.panes {
                     for tab in pane.tabs where !tab.dead {
                         let isTerminal = tab.kind == .pty && tab.remote == nil
-                        let terminal = isTerminal ? connection.map { TerminalTextSearch.Target(tabID: tab.id, surface: tab.surface, connection: $0) } : nil
+                        let terminal: (@Sendable () async -> [String]?)? = isTerminal ? connection.map { c in let target = TerminalTextSearch.Target(tabID: tab.id, surface: tab.surface, connection: c); return { await TerminalTextSearch.lines(of: target) } } : nil
                         let name = titles.title(tab)
                         let source = GlobalSearchCorpus.Source(
                             tabID: tab.id, title: searchText(name, of: tab, in: workspace), terminal: terminal,

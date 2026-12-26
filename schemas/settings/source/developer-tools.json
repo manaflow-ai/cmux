@@ -107,6 +107,61 @@
           "swift_owner": "InternalDeveloperModeSetting"
         }
       ]
+    },
+    {
+      "name": "helpers",
+      "section": "advanced",
+      "group": {
+        "key": "settings.group.helpers",
+        "text": "Helpers"
+      },
+      "note": "Settings > Privacy and Security > Helpers: trust requirements for remote layer helper processes.",
+      "rows": [
+        {
+          "key": "helpers.allowedSources",
+          "note": "Any (the default): unsealed code follows the approval and Preview flow. Developer ID: only helpers with a valid Developer ID signature and sealed code start; Show Once cannot bypass this rule.",
+          "title": {
+            "key": "settings.helpers.allowedSources",
+            "text": "Helpers: Allowed Sources"
+          },
+          "help": {
+            "key": "settings.helpers.allowedSources.help",
+            "text": "Choose which signed helpers may start in cmux panes."
+          },
+          "kind": "choice",
+          "swift_enum": {
+            "name": "RemoteLayerHelperAllowedSources",
+            "generated": false
+          },
+          "choices": [
+            {
+              "value": "any",
+              "title": {
+                "key": "settings.choice.helpersAllowedSourcesAny",
+                "text": "Any"
+              }
+            },
+            {
+              "value": "developerID",
+              "title": {
+                "key": "settings.choice.helpersAllowedSourcesDeveloperID",
+                "text": "Developer ID only"
+              }
+            }
+          ],
+          "default": "any",
+          "keywords": [
+            "helpers",
+            "helper",
+            "remote layer",
+            "signed",
+            "signature",
+            "developer id",
+            "sealed",
+            "trust"
+          ]
+        }
+      ]
     }
   ]
 }

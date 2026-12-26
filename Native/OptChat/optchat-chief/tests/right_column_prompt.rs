@@ -68,7 +68,7 @@ fn every_chief_prompt_opens_things_in_workspaces_and_links_them() {
             "{name}: owner's workspace not first: {rule}"
         );
         assert!(
-            rule.contains("cmux --json workspace create --name"),
+            rule.contains(r#""${CMUX_BUNDLED_CLI_PATH:-cmux}" --json workspace create --name"#),
             "{name}: no new, named workspace: {rule}"
         );
         assert!(

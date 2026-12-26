@@ -5,7 +5,7 @@
 //! again when its task turn really starts (a cancel that reached acpmux
 //! before the prompt was lost); a cancel refused then is told to the Chief.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;

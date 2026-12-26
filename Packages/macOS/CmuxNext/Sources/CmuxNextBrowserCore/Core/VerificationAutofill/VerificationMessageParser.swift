@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Reads a verification email's codes, origin-bound line and https links
 /// (plans/cmux-next/email-verification-autofill/DESIGN.md). It reports what
@@ -18,16 +18,24 @@ public nonisolated struct VerificationMessageParser: Sendable {
     /// - Returns: Its codes, origin-bound code and safe links.
     public func parse(_ email: VerificationEmail) -> VerificationMessage {
         var message = VerificationMessage()
-        let bodyLines = email.body.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        message.originBoundCode = bodyLines.last.flatMap(Self.originBoundCode)
+        let bodyLines: [Substring]
+        if let fastLines = VerificationMessageParserFastPath.splitNonEmptyLines(email.body) {
+            bodyLines = fastLines
+        } else {
+            bodyLines = email.body.components(separatedBy: .newlines)
+                .map { Substring($0.trimmingCharacters(in: .whitespaces)) }
+                .filter { !$0.isEmpty }
+        }
+        message.originBoundCode = bodyLines.last.flatMap(VerificationMessageParserFastPath.originBoundCode)
 
         var codes: [String] = []
-        func collect(_ line: String) {
-            for code in Self.codes(in: line) where !codes.contains(code) { codes.append(code) }
+        func collect(_ line: Substring) {
+            for code in VerificationMessageParserFastPath.codes(in: line) where !codes.contains(code) {
+                codes.append(code)
+            }
         }
-        if Self.hasCodeWord(email.subject) { collect(email.subject) }
+        let subjectSlice = Substring(email.subject)
+        if Self.hasCodeWord(subjectSlice) { collect(subjectSlice) }
         var previousHasCodeWord = false
         for line in bodyLines {
             let hasCodeWord = Self.hasCodeWord(line)
@@ -35,7 +43,33 @@ public nonisolated struct VerificationMessageParser: Sendable {
             previousHasCodeWord = hasCodeWord
         }
         message.codes = codes
-        message.links = Self.safeLinks(email.links + Self.links(in: email.body))
+        let bodyLinks = Self.links(in: email.body)
+        message.links = Self.safeLinks(email.links, extra: bodyLinks)
+        return message
+    }
+
+    /// Reference `NSRegularExpression` + uncached `NSDataDetector` implementation kept for parity
+    /// verification and benchmarking.
+    package func parseSlowPath(_ email: VerificationEmail) -> VerificationMessage {
+        var message = VerificationMessage()
+        let bodyLines = email.body.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        message.originBoundCode = bodyLines.last.flatMap(Self.originBoundCodeSlowPath)
+
+        var codes: [String] = []
+        func collect(_ line: String) {
+            for code in Self.codesSlowPath(in: line) where !codes.contains(code) { codes.append(code) }
+        }
+        if Self.hasCodeWordSlowPath(email.subject) { collect(email.subject) }
+        var previousHasCodeWord = false
+        for line in bodyLines {
+            let hasCodeWord = Self.hasCodeWordSlowPath(line)
+            if hasCodeWord || previousHasCodeWord { collect(line) }
+            previousHasCodeWord = hasCodeWord
+        }
+        message.codes = codes
+        message.links = Self.safeLinks(email.links + Self.linksSlowPath(in: email.body))
         return message
     }
 
@@ -55,7 +89,14 @@ public nonisolated struct VerificationMessageParser: Sendable {
         options: [.caseInsensitive]
     )
 
-    private static func hasCodeWord(_ line: String) -> Bool {
+    private static func hasCodeWord(_ line: Substring) -> Bool {
+        if let fast = VerificationMessageParserFastPath.hasCodeWordASCII(line) {
+            return fast
+        }
+        return hasCodeWordSlowPath(String(line))
+    }
+
+    package static func hasCodeWordSlowPath(_ line: String) -> Bool {
         let range = NSRange(line.startIndex..., in: line)
         guard let codeWord, let notACodeWord, codeWord.firstMatch(in: line, range: range) != nil else { return false }
         // A line whose only code words are excluded ones ("zip code 94107") has none.
@@ -73,7 +114,7 @@ public nonisolated struct VerificationMessageParser: Sendable {
     /// Google's `G-123456`: the prefix names the sender, the digits are the code.
     private static let senderPrefix = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9])G-(?=[0-9]{4,8}(?![0-9]))"#)
 
-    private static func codes(in rawLine: String) -> [String] {
+    package static func codesSlowPath(in rawLine: String) -> [String] {
         guard let candidate else { return [] }
         let line = senderPrefix?.stringByReplacingMatches(in: rawLine, range: NSRange(rawLine.startIndex..., in: rawLine), withTemplate: "") ?? rawLine
         return candidate.matches(in: line, range: NSRange(line.startIndex..., in: line)).compactMap { match in
@@ -94,7 +135,7 @@ public nonisolated struct VerificationMessageParser: Sendable {
     /// (`@top #code @frame`) has more after the code and does not match.
     private static let originBound = try? NSRegularExpression(pattern: #"^@([A-Za-z0-9.-]+) #([A-Za-z0-9]{4,12})$"#)
 
-    private static func originBoundCode(_ line: String) -> OriginBoundCode? {
+    package static func originBoundCodeSlowPath(_ line: String) -> OriginBoundCode? {
         guard let match = originBound?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
               let hostRange = Range(match.range(at: 1), in: line), let codeRange = Range(match.range(at: 2), in: line)
         else { return nil }
@@ -103,19 +144,46 @@ public nonisolated struct VerificationMessageParser: Sendable {
 
     // MARK: - Links
 
+    private static func cachedLinkDetector() -> NSDataDetector? {
+        let dict = Thread.current.threadDictionary
+        let key = "cmux.VerificationMessageParser.linkDetector"
+        if let existing = dict[key] as? NSDataDetector { return existing }
+        guard let created = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        dict[key] = created
+        return created
+    }
+
     private static func links(in text: String) -> [URL] {
+        guard VerificationMessageParserFastPath.containsHTTPSMarker(text),
+              let detector = cachedLinkDetector()
+        else { return [] }
+        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url)
+    }
+
+    private static func linksSlowPath(in text: String) -> [URL] {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
         return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url)
     }
 
     /// https only, a host, no user info, the default port; each link once.
-    private static func safeLinks(_ links: [URL]) -> [URL] {
+    private static func safeLinks(_ links: [URL], extra: [URL] = []) -> [URL] {
+        guard !links.isEmpty || !extra.isEmpty else { return [] }
         var seen = Set<String>()
-        return links.filter { url in
-            guard url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
-                  url.user == nil, url.password == nil, url.port == nil || url.port == 443
-            else { return false }
-            return seen.insert(url.absoluteString).inserted
+        var result: [URL] = []
+        func consider(_ list: [URL]) {
+            for url in list {
+                guard let scheme = url.scheme, scheme.utf8.count == 5,
+                      scheme.caseInsensitiveCompare("https") == .orderedSame,
+                      let host = url.host, !host.isEmpty,
+                      url.user == nil, url.password == nil, url.port == nil || url.port == 443
+                else { continue }
+                if seen.insert(url.absoluteString).inserted {
+                    result.append(url)
+                }
+            }
         }
+        consider(links)
+        consider(extra)
+        return result
     }
 }

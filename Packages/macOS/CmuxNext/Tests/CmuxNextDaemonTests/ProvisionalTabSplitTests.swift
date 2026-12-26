@@ -122,6 +122,53 @@ struct ProvisionalTabSplitTests {
         #expect(store.mirrorViolations.isEmpty)
     }
 
+    /// Open as Page right after Edit Source opened nothing: the editor's split had settled, but the window still held
+    /// the stand-in pane's record (a snapshot brings the daemon's pane as a new one), and a create on that handle was
+    /// refused as "the pane it was for was not created". It names the daemon's pane, however that pane came, until the
+    /// pane closes.
+    @Test(arguments: [true, false])
+    func aCreateOnTheStandInAfterTheMoveSettledNamesTheDaemonsPane(_ bySnapshot: Bool) async throws {
+        let store = Self.store()
+        let provisional = ProvisionalPane(), transaction = ClientTransactionID.generate(), made = PaneID(rawValue: 9)
+        store.intend(.splitTab(surface: Self.second, pane: Self.pane, target: Self.pane, direction: .right, provisional: provisional),
+                     transaction: transaction)
+        if !bySnapshot {
+            _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .paneAdded(PaneDelta(
+                workspace: WorkspaceHandle(rawValue: 1), screen: ScreenID(rawValue: 2), pane: made, index: 1,
+                entity: PaneSnapshot(id: made, resourceID: ResourceID(rawValue: provisional.paneID), tabs: []),
+                clientTransactionID: nil)))])
+        }
+        let layout = LayoutNode.split(id: SplitID(rawValue: 10), resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(Self.pane), b: .leaf(made))
+        store.apply(snapshot: DaemonTree(workspaceRevision: 2, workspaces: [WorkspaceSnapshot(
+            id: WorkspaceHandle(rawValue: 1), key: Self.key, name: "1",
+            screens: [ScreenSnapshot(id: ScreenID(rawValue: 2), active: true, activePane: made, layout: layout,
+                                     panes: [PaneSnapshot(id: Self.pane, tabs: [TabSnapshot(surface: Self.first)]),
+                                             PaneSnapshot(id: made, resourceID: ResourceID(rawValue: provisional.paneID),
+                                                          tabs: [TabSnapshot(surface: Self.second)])])])]))
+        store.noteSettled(transaction, at: 0)
+        #expect(store.pendingIntents.isEmpty, "the move still waits after the daemon placed its pane")
+
+        #expect(try await store.daemonTarget(provisional.handle) == made, "a create on the settled stand-in lost its pane")
+        #expect(store.daemonPane(takingOver: provisional.handle) == made)
+
+        // The pane closed since: nothing to name, so the create is refused, never sent elsewhere.
+        store.apply(snapshot: DaemonTree(workspaceRevision: 3, workspaces: [WorkspaceSnapshot(
+            id: WorkspaceHandle(rawValue: 1), key: Self.key, name: "1",
+            screens: [ScreenSnapshot(id: ScreenID(rawValue: 2), active: true, activePane: Self.pane, layout: .leaf(Self.pane),
+                                     panes: [PaneSnapshot(id: Self.pane, tabs: [TabSnapshot(surface: Self.first)])])])]))
+        await #expect(throws: PendingPaneNotCreated.self) { try await store.daemonTarget(provisional.handle) }
+    }
+
+    /// A create on the stand-in of a refused move stays refused: no daemon pane was made for it.
+    @Test func aCreateOnTheStandInOfARefusedMoveIsRefused() async throws {
+        let store = Self.store()
+        let provisional = ProvisionalPane(), transaction = ClientTransactionID.generate()
+        store.intend(.splitTab(surface: Self.second, pane: Self.pane, target: Self.pane, direction: .right, provisional: provisional),
+                     transaction: transaction)
+        store.rejectIntent(transaction)
+        await #expect(throws: PendingPaneNotCreated.self) { try await store.daemonTarget(provisional.handle) }
+    }
+
     /// A refusal that comes after the daemon's records moved on (another client's tab arrived in the pane) still puts
     /// the tab back in its pane and takes the stand-in out.
     @Test func aRefusalAfterTheRecordsChangedStillPutsTheTabBack() throws {

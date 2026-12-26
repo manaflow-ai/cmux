@@ -69,7 +69,7 @@ struct AgentPaneReplyRenderTests {
 
         let secret = rig.home.appendingPathComponent(".ssh/leak.html")
         try "<html>secret</html>".write(to: secret, atomically: true, encoding: .utf8)
-        #expect(Self.errorCode(await rig.load(secret.path)) == "path_denied")
+        #expect(Self.errorCode(await rig.load(secret.path)) == AgentPaneReplyError.pathDenied.rawValue)
 
         let huge = rig.project.appendingPathComponent("huge.html")
         try String(repeating: "a", count: AgentPaneReplyRender.maximumBytes + 1).write(to: huge, atomically: true, encoding: .utf8)

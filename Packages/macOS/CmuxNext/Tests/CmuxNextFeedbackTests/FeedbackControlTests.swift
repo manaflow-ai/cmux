@@ -1,5 +1,3 @@
-import CmuxNextControl
-import CmuxNextSettings
 import Foundation
 import Testing
 @testable import CmuxNextFeedback
@@ -15,7 +13,8 @@ import Testing
     }
 
     @Test func itIsServedAsFeedbackSubmit() {
-        #expect(control(FeedbackRequestLog()).methods().map(\.name) == ["feedback.submit"])
+        #expect(FeedbackControl.methodName == "feedback.submit")
+        #expect(FeedbackControl.deadline == .seconds(70))
     }
 
     @Test func aSubmitPostsTheReportWithItsImagesAndCountsThem() async throws {
@@ -25,7 +24,7 @@ import Testing
         let log = FeedbackRequestLog()
         let answer = try await control(log).submit(email: " you@example.com ", body: "The sidebar flickers.",
                                                    imagePaths: [image.path], metadata: metadata)
-        #expect(answer == ["submitted": true, "attachment_count": 1])
+        #expect(answer == 1)
         let request = try #require(await log.requests.first)
         let body = try #require(request.httpBody).lossyText
         #expect(multipartField("email", in: body) == "you@example.com")
@@ -42,7 +41,7 @@ import Testing
             ("you@example.com", "Hi", Array(repeating: "/tmp/a.png", count: 11), "You can attach up to 10 files."),
         ]
         for item in cases {
-            await #expect(throws: ControlError(code: "invalid_params", message: item.message)) {
+            await #expect(throws: FeedbackControlError(code: "invalid_params", message: item.message)) {
                 try await control(log).submit(email: item.email, body: item.body, imagePaths: item.paths, metadata: metadata)
             }
         }
@@ -53,15 +52,15 @@ import Testing
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let log = FeedbackRequestLog()
-        await #expect(throws: ControlError(code: "invalid_params", message: "One of the selected files could not be attached.",
-                                           data: ["path": .string(folder.path)])) {
+        await #expect(throws: FeedbackControlError(code: "invalid_params", message: "One of the selected files could not be attached.",
+                                           invalidPath: folder.path)) {
             try await control(log).submit(email: "you@example.com", body: "Hi", imagePaths: [folder.path], metadata: metadata)
         }
         #expect(await log.requests.isEmpty)
     }
 
     @Test func aRefusedPostIsRequestFailedWithTheComposersWords() async {
-        await #expect(throws: ControlError(code: "request_failed", message: "Too many feedback attempts. Please try again later.")) {
+        await #expect(throws: FeedbackControlError(code: "request_failed", message: "Too many feedback attempts. Please try again later.")) {
             try await control(FeedbackRequestLog(), status: 429).submit(email: "you@example.com", body: "Hi",
                                                                          imagePaths: [], metadata: metadata)
         }

@@ -1,17 +1,16 @@
-// A revision's change to a text file as unified hunks: the common prefix and suffix are trimmed, the
-// rest is a linear-space Myers O((N+M)D) shortest-edit-script diff, and each hunk keeps a few lines
-// of context. One work budget covers the whole diff: frontier steps (they grow with the square of the
-// edit count) and matched-line steps (see `searchLimit` and `WALK_STEPS`). A span still unsolved when
-// either runs out gets the exact LCS table when the whole differing middle fits in `MAX_CELLS` (as it
-// did before Myers, so the result is never longer), else shows as removed then added. A large rewrite
-// so costs about what the table's fallback did, while sparse edits in large files stay minimal.
+// A revision's change to a text file as unified hunks: the common prefix and suffix are trimmed at
+// the character level via SIMD substring galloping before splitting any lines, the middle is a
+// linear-space Myers O((N+M)D) shortest-edit-script diff directly over split strings (no per-line
+// wrapper objects and reusable frontier buffers), and each hunk keeps a few lines of context. One
+// work budget covers the whole diff: frontier steps (they grow with the square of the edit count)
+// and matched-line steps (see `searchLimit` and `WALK_STEPS`). A span still unsolved when either
+// runs out gets the exact LCS table when the whole differing middle fits in `MAX_CELLS` (as it did
+// before Myers, so the result is never longer), else shows as removed then added.
+import { EMPTY_STRINGS, extractFirstLines, extractLastLines, trimCommonLineSpans } from "../../diffTextTrim";
 
 /** `noNewline`: the file ends on this line with no newline after it, as git's "\\ No newline at end of file". */
 export type DiffLine = { type: "context" | "add" | "del"; text: string; noNewline?: boolean };
 export type DiffHunk = DiffLine[];
-
-/** A line of one side: its text, and whether the file ends on it with no newline after it. */
-type Line = { text: string; noNewline: boolean };
 
 const CONTEXT = 3;
 /** Half-edit-distance bound for Myers divide-and-conquer (max total edits = 2 * MAX_HALF_D = 8,192).
@@ -32,6 +31,11 @@ const WALK_PER_LINE = 2;
 /** Table cells for the exact LCS fallback, offered only when the whole differing middle fits. */
 const MAX_CELLS = 4_000_000;
 
+/** Reusable module-level forward/reverse frontier buffers (64 KiB fixed total). */
+const FRONTIER_BUF_LEN = 2 * MAX_HALF_D + 3;
+const sharedVf = new Int32Array(FRONTIER_BUF_LEN);
+const sharedVb = new Int32Array(FRONTIER_BUF_LEN);
+
 /** Work for one diff: past the search or walk limit, every span not yet solved falls back to the
  *  LCS table while `cells` stays within `cellLimit`, then to remove/add. */
 type Budget = {
@@ -46,7 +50,10 @@ type Budget = {
 const newBudget = (): Budget => ({ search: 0, searchLimit: 0, walk: 0, walkLimit: 0, cells: 0, cellLimit: 0 });
 
 export function lineHunks(before: string, after: string, context = CONTEXT): DiffHunk[] {
-  const lines = lineDiff(split(before), split(after), newBudget());
+  if (before === after) return [];
+  const pad = Math.max(0, context);
+  const lines = lineDiffStrings(before, after, newBudget(), pad);
+  if (lines.length === 0) return [];
   // The index of the next change at or after each line, read from the end once.
   const nextChanges = new Int32Array(lines.length);
   let upcoming = -1;
@@ -57,64 +64,76 @@ export function lineHunks(before: string, after: string, context = CONTEXT): Dif
   const hunks: DiffHunk[] = [];
   let hunk: DiffHunk | undefined;
   let since = Infinity;
-  lines.forEach((line, index) => {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
     if (line.type !== "context") {
       if (!hunk) {
-        hunk = lines.slice(Math.max(0, index - context), index);
+        hunk = lines.slice(Math.max(0, index - pad), index);
         hunks.push(hunk);
       }
       hunk.push(line);
       since = 0;
-      return;
+      continue;
     }
     since += 1;
-    if (!hunk) return;
+    if (!hunk) continue;
     // Context after a change, then a gap wider than two contexts closes the hunk.
     const nextChange = nextChanges[index]!;
-    if (since <= context || (nextChange !== -1 && nextChange - index <= context)) hunk.push(line);
+    if (since <= pad || (nextChange !== -1 && nextChange - index <= pad)) hunk.push(line);
     else hunk = undefined;
-  });
+  }
   return hunks;
 }
 
-/** Its lines; the last one says when no newline follows it, so adding or dropping one is a change. */
-function split(text: string): Line[] {
-  if (!text) return [];
-  const parts = text.split("\n");
-  const ends = parts.at(-1) === "";
-  if (ends) parts.pop();
-  return parts.map((part, index) => ({ text: part, noNewline: !ends && index === parts.length - 1 }));
-}
-
-const same = (a: Line, b: Line) => a.text === b.text && a.noNewline === b.noNewline;
-
-function makeDiffLine(type: DiffLine["type"], { text, noNewline }: Line): DiffLine {
-  return noNewline ? { type, text, noNewline } : { type, text };
+function makeDiffLine(type: DiffLine["type"], text: string, noNewline: boolean): DiffLine {
+  return noNewline ? { type, text, noNewline: true } : { type, text };
 }
 
 /** Steps the snake search spent diffing `before` against `after`, for tests that pin the work bound. */
 export function lineDiffWork(before: string, after: string): { search: number; walk: number; cells: number } {
   const budget = newBudget();
-  lineDiff(split(before), split(after), budget);
+  if (before !== after) lineDiffStrings(before, after, budget, 0);
   return { search: budget.search, walk: budget.walk, cells: budget.cells };
 }
 
-function lineDiff(a: Line[], b: Line[], budget: Budget): DiffLine[] {
-  let start = 0;
-  while (start < a.length && start < b.length && same(a[start]!, b[start]!)) start += 1;
-  let end = 0;
-  while (end < a.length - start && end < b.length - start && same(a[a.length - 1 - end]!, b[b.length - 1 - end]!))
-    end += 1;
+function lineDiffStrings(before: string, after: string, budget: Budget, keepContext: number): DiffLine[] {
+  if (!before) {
+    const ends = after.charCodeAt(after.length - 1) === 10;
+    const parts = (ends ? after.slice(0, -1) : after).split("\n");
+    const out: DiffLine[] = [];
+    const last = parts.length - 1;
+    for (let j = 0; j < parts.length; j += 1) out.push(makeDiffLine("add", parts[j]!, !ends && j === last));
+    return out;
+  }
+  if (!after) {
+    const ends = before.charCodeAt(before.length - 1) === 10;
+    const parts = (ends ? before.slice(0, -1) : before).split("\n");
+    const out: DiffLine[] = [];
+    const last = parts.length - 1;
+    for (let i = 0; i < parts.length; i += 1) out.push(makeDiffLine("del", parts[i]!, !ends && i === last));
+    return out;
+  }
+
+  const trimmed = trimCommonLineSpans(before, after, true, false);
+  if (trimmed.identical) return [];
+
   const out: DiffLine[] = [];
-  for (let i = 0; i < start; i += 1) out.push(makeDiffLine("context", a[i]!));
-  const a1 = a.length - end;
-  const b1 = b.length - end;
-  const n = a1 - start;
-  const m = b1 - start;
+  if (trimmed.prefixEndChar >= 0 && keepContext > 0) {
+    const preCtx = extractLastLines(trimmed.prefixSrc, trimmed.prefixEndChar, keepContext);
+    for (let i = 0; i < preCtx.length; i += 1) out.push({ type: "context", text: preCtx[i]! });
+  }
+
+  const aMidTexts = trimmed.aHasMid ? before.slice(trimmed.aMidStart, trimmed.aMidEnd).split("\n") : EMPTY_STRINGS;
+  const bMidTexts = trimmed.bHasMid ? after.slice(trimmed.bMidStart, trimmed.bMidEnd).split("\n") : EMPTY_STRINGS;
+  const n = aMidTexts.length;
+  const m = bMidTexts.length;
+  const aNoNlIdx = trimmed.aHasMid && trimmed.suffixStartChar < 0 && trimmed.aNoNl ? n - 1 : -1;
+  const bNoNlIdx = trimmed.bHasMid && trimmed.suffixStartChar < 0 && trimmed.bNoNl ? m - 1 : -1;
+
   if (n === 0) {
-    for (let j = start; j < b1; j += 1) out.push(makeDiffLine("add", b[j]!));
+    for (let j = 0; j < m; j += 1) out.push(makeDiffLine("add", bMidTexts[j]!, j === bNoNlIdx));
   } else if (m === 0) {
-    for (let i = start; i < a1; i += 1) out.push(makeDiffLine("del", a[i]!));
+    for (let i = 0; i < n; i += 1) out.push(makeDiffLine("del", aMidTexts[i]!, i === aNoNlIdx));
   } else {
     budget.cellLimit = (n + 1) * (m + 1) <= MAX_CELLS ? n * m : 0;
     const fallbackSteps =
@@ -122,12 +141,18 @@ function lineDiff(a: Line[], b: Line[], budget: Budget): DiffLine[] {
     budget.searchLimit = Math.min(SEARCH_STEPS, Math.max(SEARCH_MIN, Math.floor(fallbackSteps)));
     budget.walkLimit = WALK_STEPS + WALK_PER_LINE * (n + m);
     const maxStep = Math.min(Math.ceil((n + m) / 2), MAX_HALF_D);
-    const bufLen = 2 * maxStep + 3;
-    const vf = new Int32Array(bufLen);
-    const vb = new Int32Array(bufLen);
-    diffRange(a, start, a1, b, start, b1, vf, vb, maxStep, budget, out);
+    diffRange(aMidTexts, aNoNlIdx, 0, n, bMidTexts, bNoNlIdx, 0, m, sharedVf, sharedVb, maxStep, budget, out);
   }
-  for (let i = a1; i < a.length; i += 1) out.push(makeDiffLine("context", a[i]!));
+
+  if (trimmed.suffixStartChar >= 0 && keepContext > 0) {
+    const { lines: sufCtx, reachedEnd } = extractFirstLines(before, trimmed.suffixStartChar, trimmed.aEnd, keepContext);
+    const lastNoNl = reachedEnd && trimmed.aNoNl;
+    const last = sufCtx.length - 1;
+    for (let i = 0; i < sufCtx.length; i += 1) {
+      out.push(makeDiffLine("context", sufCtx[i]!, lastNoNl && i === last));
+    }
+  }
+
   normalizeEditBlocks(out);
   return out;
 }
@@ -163,18 +188,13 @@ function normalizeEditBlocks(lines: DiffLine[]): void {
 }
 
 type MiddleSplit = {
-  /** End of the left recursive subproblem (relative to `a0`, `b0`). */
   leftA: number;
   leftB: number;
-  /** Start of the right recursive subproblem (relative to `a0`, `b0`). */
   rightA: number;
   rightB: number;
-  /** Whether the single middle edit occurs before or after the diagonal snake. */
   editBeforeSnake: boolean;
   editType: "del" | "add";
-  /** Relative index in `a` (for `del`) or `b` (for `add`) of the middle edit line. */
   editIndex: number;
-  /** Relative start and length of the middle diagonal snake (context lines). */
   snakeA: number;
   snakeLen: number;
 };
@@ -185,10 +205,12 @@ type MiddleSplit = {
  * step so both recursive subproblems strictly shrink in edit distance.
  */
 function findMiddleSplit(
-  a: Line[],
+  aTexts: readonly string[],
+  aNoNlIdx: number,
   a0: number,
   a1: number,
-  b: Line[],
+  bTexts: readonly string[],
+  bNoNlIdx: number,
   b0: number,
   b1: number,
   vf: Int32Array,
@@ -210,19 +232,31 @@ function findMiddleSplit(
   let walk = budget.walk;
   const searchLimit = budget.searchLimit;
   const walkLimit = budget.walkLimit;
+  const hasNoNl = (aNoNlIdx >= a0 && aNoNlIdx < a1) || (bNoNlIdx >= b0 && bNoNlIdx < b1);
   let found: MiddleSplit | null = null;
 
   frontiers: for (let d = 0; d <= limit; d += 1) {
-    // Forward frontier: diagonal k = x - y.
     for (let k = -d; k <= d; k += 2) {
       const goDown = k === -d || (k !== d && vf[offset + k - 1]! < vf[offset + k + 1]!);
       const sx = goDown ? vf[offset + k + 1]! : vf[offset + k - 1]! + 1;
       const sy = sx - k;
       let ex = sx;
       let ey = sy;
-      while (ex < n && ey < m && same(a[a0 + ex]!, b[b0 + ey]!)) {
-        ex += 1;
-        ey += 1;
+      if (!hasNoNl) {
+        while (ex < n && ey < m && aTexts[a0 + ex] === bTexts[b0 + ey]) {
+          ex += 1;
+          ey += 1;
+        }
+      } else {
+        while (
+          ex < n &&
+          ey < m &&
+          aTexts[a0 + ex] === bTexts[b0 + ey] &&
+          (a0 + ex === aNoNlIdx) === (b0 + ey === bNoNlIdx)
+        ) {
+          ex += 1;
+          ey += 1;
+        }
       }
       vf[offset + k] = ex;
       search += 1;
@@ -247,16 +281,27 @@ function findMiddleSplit(
       if (search >= searchLimit || walk >= walkLimit) break frontiers;
     }
 
-    // Reverse frontier: u = n - x, v = m - y, reverse diagonal rk = u - v = delta - k.
     for (let rk = -d; rk <= d; rk += 2) {
       const goUp = rk === -d || (rk !== d && vb[offset + rk - 1]! < vb[offset + rk + 1]!);
       const su = goUp ? vb[offset + rk + 1]! : vb[offset + rk - 1]! + 1;
       const sv = su - rk;
       let eu = su;
       let ev = sv;
-      while (eu < n && ev < m && same(a[a1 - 1 - eu]!, b[b1 - 1 - ev]!)) {
-        eu += 1;
-        ev += 1;
+      if (!hasNoNl) {
+        while (eu < n && ev < m && aTexts[a1 - 1 - eu] === bTexts[b1 - 1 - ev]) {
+          eu += 1;
+          ev += 1;
+        }
+      } else {
+        while (
+          eu < n &&
+          ev < m &&
+          aTexts[a1 - 1 - eu] === bTexts[b1 - 1 - ev] &&
+          (a1 - 1 - eu === aNoNlIdx) === (b1 - 1 - ev === bNoNlIdx)
+        ) {
+          eu += 1;
+          ev += 1;
+        }
       }
       vb[offset + rk] = eu;
       search += 1;
@@ -289,10 +334,12 @@ function findMiddleSplit(
 }
 
 function diffRange(
-  a: Line[],
+  aTexts: readonly string[],
+  aNoNlIdx: number,
   a0: number,
   a1: number,
-  b: Line[],
+  bTexts: readonly string[],
+  bNoNlIdx: number,
   b0: number,
   b1: number,
   vf: Int32Array,
@@ -301,17 +348,27 @@ function diffRange(
   budget: Budget,
   out: DiffLine[],
 ): void {
-  // Trim common prefix and suffix on every subproblem before searching.
   let prefixEnd = 0;
-  while (a0 + prefixEnd < a1 && b0 + prefixEnd < b1 && same(a[a0 + prefixEnd]!, b[b0 + prefixEnd]!)) {
-    out.push(makeDiffLine("context", a[a0 + prefixEnd]!));
+  while (
+    a0 + prefixEnd < a1 &&
+    b0 + prefixEnd < b1 &&
+    aTexts[a0 + prefixEnd] === bTexts[b0 + prefixEnd] &&
+    (a0 + prefixEnd === aNoNlIdx) === (b0 + prefixEnd === bNoNlIdx)
+  ) {
+    const idx = a0 + prefixEnd;
+    out.push(makeDiffLine("context", aTexts[idx]!, idx === aNoNlIdx));
     prefixEnd += 1;
   }
   a0 += prefixEnd;
   b0 += prefixEnd;
 
   let suffixLen = 0;
-  while (a1 - suffixLen > a0 && b1 - suffixLen > b0 && same(a[a1 - 1 - suffixLen]!, b[b1 - 1 - suffixLen]!)) {
+  while (
+    a1 - suffixLen > a0 &&
+    b1 - suffixLen > b0 &&
+    aTexts[a1 - 1 - suffixLen] === bTexts[b1 - 1 - suffixLen] &&
+    (a1 - 1 - suffixLen === aNoNlIdx) === (b1 - 1 - suffixLen === bNoNlIdx)
+  ) {
     suffixLen += 1;
   }
   const origA1 = a1;
@@ -319,73 +376,166 @@ function diffRange(
   b1 -= suffixLen;
 
   if (a0 === a1) {
-    for (let j = b0; j < b1; j += 1) out.push(makeDiffLine("add", b[j]!));
+    for (let j = b0; j < b1; j += 1) out.push(makeDiffLine("add", bTexts[j]!, j === bNoNlIdx));
   } else if (b0 === b1) {
-    for (let i = a0; i < a1; i += 1) out.push(makeDiffLine("del", a[i]!));
+    for (let i = a0; i < a1; i += 1) out.push(makeDiffLine("del", aTexts[i]!, i === aNoNlIdx));
   } else {
-    const split = findMiddleSplit(a, a0, a1, b, b0, b1, vf, vb, maxStep, budget);
+    const split = findMiddleSplit(aTexts, aNoNlIdx, a0, a1, bTexts, bNoNlIdx, b0, b1, vf, vb, maxStep, budget);
     if (split === null) {
-      // Spans left unsolved are disjoint, so their tables together never outgrow the whole middle's.
       const cells = (a1 - a0) * (b1 - b0);
       if (budget.cells + cells <= budget.cellLimit) {
         budget.cells += cells;
-        lcsRange(a, a0, a1, b, b0, b1, out);
+        lcsRange(aTexts, aNoNlIdx, a0, a1, bTexts, bNoNlIdx, b0, b1, out);
       } else {
-        for (let i = a0; i < a1; i += 1) out.push(makeDiffLine("del", a[i]!));
-        for (let j = b0; j < b1; j += 1) out.push(makeDiffLine("add", b[j]!));
+        for (let i = a0; i < a1; i += 1) out.push(makeDiffLine("del", aTexts[i]!, i === aNoNlIdx));
+        for (let j = b0; j < b1; j += 1) out.push(makeDiffLine("add", bTexts[j]!, j === bNoNlIdx));
       }
     } else {
-      diffRange(a, a0, a0 + split.leftA, b, b0, b0 + split.leftB, vf, vb, maxStep, budget, out);
+      diffRange(
+        aTexts,
+        aNoNlIdx,
+        a0,
+        a0 + split.leftA,
+        bTexts,
+        bNoNlIdx,
+        b0,
+        b0 + split.leftB,
+        vf,
+        vb,
+        maxStep,
+        budget,
+        out,
+      );
       if (split.editBeforeSnake) {
-        out.push(
-          split.editType === "del"
-            ? makeDiffLine("del", a[a0 + split.editIndex]!)
-            : makeDiffLine("add", b[b0 + split.editIndex]!),
-        );
+        if (split.editType === "del") {
+          const idx = a0 + split.editIndex;
+          out.push(makeDiffLine("del", aTexts[idx]!, idx === aNoNlIdx));
+        } else {
+          const idx = b0 + split.editIndex;
+          out.push(makeDiffLine("add", bTexts[idx]!, idx === bNoNlIdx));
+        }
         for (let s = 0; s < split.snakeLen; s += 1) {
-          out.push(makeDiffLine("context", a[a0 + split.snakeA + s]!));
+          const idx = a0 + split.snakeA + s;
+          out.push(makeDiffLine("context", aTexts[idx]!, idx === aNoNlIdx));
         }
       } else {
         for (let s = 0; s < split.snakeLen; s += 1) {
-          out.push(makeDiffLine("context", a[a0 + split.snakeA + s]!));
+          const idx = a0 + split.snakeA + s;
+          out.push(makeDiffLine("context", aTexts[idx]!, idx === aNoNlIdx));
         }
-        out.push(
-          split.editType === "del"
-            ? makeDiffLine("del", a[a0 + split.editIndex]!)
-            : makeDiffLine("add", b[b0 + split.editIndex]!),
-        );
+        if (split.editType === "del") {
+          const idx = a0 + split.editIndex;
+          out.push(makeDiffLine("del", aTexts[idx]!, idx === aNoNlIdx));
+        } else {
+          const idx = b0 + split.editIndex;
+          out.push(makeDiffLine("add", bTexts[idx]!, idx === bNoNlIdx));
+        }
       }
-      diffRange(a, a0 + split.rightA, a1, b, b0 + split.rightB, b1, vf, vb, maxStep, budget, out);
+      diffRange(
+        aTexts,
+        aNoNlIdx,
+        a0 + split.rightA,
+        a1,
+        bTexts,
+        bNoNlIdx,
+        b0 + split.rightB,
+        b1,
+        vf,
+        vb,
+        maxStep,
+        budget,
+        out,
+      );
     }
   }
 
   for (let i = origA1 - suffixLen; i < origA1; i += 1) {
-    out.push(makeDiffLine("context", a[i]!));
+    out.push(makeDiffLine("context", aTexts[i]!, i === aNoNlIdx));
   }
 }
 
-/** The exact O(N*M) LCS of one span, for a span the Myers budget left unsolved. */
-function lcsRange(a: Line[], a0: number, a1: number, b: Line[], b0: number, b1: number, out: DiffLine[]): void {
-  const x = a.slice(a0, a1);
-  const y = b.slice(b0, b1);
-  // lcs[i][j]: the common subsequence length of x[i..] and y[j..], one row per line of x.
-  const width = y.length + 1;
-  const lcs = new Uint32Array((x.length + 1) * width);
-  for (let i = x.length - 1; i >= 0; i--)
-    for (let j = y.length - 1; j >= 0; j--)
-      lcs[i * width + j] = same(x[i]!, y[j]!)
-        ? lcs[(i + 1) * width + j + 1]! + 1
-        : Math.max(lcs[(i + 1) * width + j]!, lcs[i * width + j + 1]!);
+/** The exact O(N*M) LCS of one span, for a span the Myers budget left unsolved.
+ *  Interns the span's lines to signed 32-bit IDs once so the O(N*M) DP loop compares integers. */
+function lcsRange(
+  aTexts: readonly string[],
+  aNoNlIdx: number,
+  a0: number,
+  a1: number,
+  bTexts: readonly string[],
+  bNoNlIdx: number,
+  b0: number,
+  b1: number,
+  out: DiffLine[],
+): void {
+  const n = a1 - a0;
+  const m = b1 - b0;
+  const ids = new Map<string, number>();
+  const aIds = new Int32Array(n);
+  const bIds = new Int32Array(m);
+  let nextId = 1;
+  for (let i = 0; i < n; i += 1) {
+    const idx = a0 + i;
+    const text = aTexts[idx]!;
+    let id = ids.get(text);
+    if (id === undefined) {
+      id = nextId++;
+      ids.set(text, id);
+    }
+    aIds[i] = idx === aNoNlIdx ? -id : id;
+  }
+  for (let j = 0; j < m; j += 1) {
+    const idx = b0 + j;
+    const id = ids.get(bTexts[idx]!);
+    if (idx === bNoNlIdx) {
+      bIds[j] = id === undefined ? -nextId : -id;
+    } else {
+      bIds[j] = id === undefined ? 0 : id;
+    }
+  }
+
+  // `lcsRange` only runs when `n * m <= MAX_CELLS` (4,000,000), so `min(n, m) <= 2,000 < 65,535`.
+  // Monomorphic `Uint16Array` halves table bandwidth and avoids polymorphic typed-array deopts.
+  const width = m + 1;
+  const lcs = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i -= 1) {
+    const ai = aIds[i];
+    const rowOff = i * width;
+    const nextRowOff = rowOff + width;
+    let right = 0;
+    let diag = 0;
+    for (let j = m - 1; j >= 0; j -= 1) {
+      const down = lcs[nextRowOff + j]!;
+      if (ai === bIds[j]) {
+        right = diag + 1;
+      } else if (down > right) {
+        right = down;
+      }
+      lcs[rowOff + j] = right;
+      diag = down;
+    }
+  }
   let i = 0;
   let j = 0;
-  while (i < x.length && j < y.length) {
-    if (same(x[i]!, y[j]!)) {
-      out.push(makeDiffLine("context", x[i]!));
+  while (i < n && j < m) {
+    if (aIds[i] === bIds[j]) {
+      const idx = a0 + i;
+      out.push(makeDiffLine("context", aTexts[idx]!, idx === aNoNlIdx));
       i += 1;
       j += 1;
-    } else if (lcs[(i + 1) * width + j]! >= lcs[i * width + j + 1]!) out.push(makeDiffLine("del", x[i++]!));
-    else out.push(makeDiffLine("add", y[j++]!));
+    } else if (lcs[(i + 1) * width + j]! >= lcs[i * width + j + 1]!) {
+      const idx = a0 + i++;
+      out.push(makeDiffLine("del", aTexts[idx]!, idx === aNoNlIdx));
+    } else {
+      const idx = b0 + j++;
+      out.push(makeDiffLine("add", bTexts[idx]!, idx === bNoNlIdx));
+    }
   }
-  while (i < x.length) out.push(makeDiffLine("del", x[i++]!));
-  while (j < y.length) out.push(makeDiffLine("add", y[j++]!));
+  while (i < n) {
+    const idx = a0 + i++;
+    out.push(makeDiffLine("del", aTexts[idx]!, idx === aNoNlIdx));
+  }
+  while (j < m) {
+    const idx = b0 + j++;
+    out.push(makeDiffLine("add", bTexts[idx]!, idx === bNoNlIdx));
+  }
 }

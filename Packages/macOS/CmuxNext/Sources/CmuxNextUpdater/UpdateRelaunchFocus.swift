@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 public import Foundation
 
 /// An update never pulls the user into the app. Sparkle relaunches into an installed update through
@@ -51,7 +52,7 @@ public nonisolated struct UpdateRelaunchFocus: Codable, Equatable, Sendable {
     /// Writes `record` (a relaunch that stays behind), or removes any record (nil: a relaunch that
     /// activates as before).
     public static func write(_ record: UpdateRelaunchFocus?, defaults: UserDefaults) {
-        guard let record, let data = try? JSONEncoder().encode(record) else {
+        guard let record, let data = try? JSONCoders.encode(record) else {
             defaults.removeObject(forKey: key)
             return
         }
@@ -71,7 +72,7 @@ public nonisolated struct UpdateRelaunchFocus: Codable, Equatable, Sendable {
                                reopenedBehind: Bool = false) -> UpdateRelaunchFocus? {
         let data = defaults.data(forKey: key)
         if data != nil { defaults.removeObject(forKey: key) }
-        let record = data.flatMap { try? JSONDecoder().decode(UpdateRelaunchFocus.self, from: $0) }
+        let record = data.flatMap { try? JSONCoders.decode(UpdateRelaunchFocus.self, from: $0) }
         if reopenedBehind {
             return record ?? UpdateRelaunchFocus(targetBuild: nil, recordedAt: now, frontmostPID: nil, frontmostBundleID: nil)
         }
@@ -107,7 +108,7 @@ public nonisolated struct UpdateRelaunchFront: Codable, Equatable, Sendable {
     }
 
     public static func write(_ record: UpdateRelaunchFront?, defaults: UserDefaults) {
-        guard let record, let data = try? JSONEncoder().encode(record) else {
+        guard let record, let data = try? JSONCoders.encode(record) else {
             defaults.removeObject(forKey: key)
             return
         }
@@ -119,7 +120,7 @@ public nonisolated struct UpdateRelaunchFront: Codable, Equatable, Sendable {
     public static func consume(defaults: UserDefaults = .standard, build: String, now: Date = Date()) -> UpdateRelaunchFront? {
         let data = defaults.data(forKey: key)
         if data != nil { defaults.removeObject(forKey: key) }
-        guard let record = data.flatMap({ try? JSONDecoder().decode(UpdateRelaunchFront.self, from: $0) }),
+        guard let record = data.flatMap({ try? JSONCoders.decode(UpdateRelaunchFront.self, from: $0) }),
               record.applies(toBuild: build, now: now) else { return nil }
         return record
     }

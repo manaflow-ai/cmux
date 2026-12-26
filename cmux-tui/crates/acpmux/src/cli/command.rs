@@ -700,9 +700,9 @@ pub enum Command {
         /// waits), result or action (work you finished, or work for it; the default for one that
         /// does not wait) or fyi. The session that started the receiver or gave it its first
         /// work sends a prompt, its own turn. Anyone else's message goes into the receiver's
-        /// inbox: blockers and questions wake an idle receiver, actions only from that session,
-        /// FYIs never. A send that waits and would not wake the idle receiver fails at once
-        /// (exit 1, send.not_woken), and nothing is delivered.
+        /// inbox. Blockers and questions wake an idle receiver now. Actions and FYIs wait for
+        /// its next turn or their deadline (15 and 60 minutes respectively). A waiting send
+        /// that would leave it idle fails without delivery (exit 1, send.not_woken).
         #[arg(long, value_name = "CLASS", value_parser = ["block", "question", "result", "fyi", "blocker", "action"])]
         class: Option<String>,
         #[command(flatten)]

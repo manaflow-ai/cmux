@@ -12,7 +12,7 @@ import WebKit
 /// again in the new page after a navigation. `browser.page.screenshot`
 /// captures the viewport, the whole page, or one element. Before, neither
 /// existed for app browser tabs.
-@Suite(.timeLimit(.minutes(1))) struct BrowserPageWaitTests {
+@Suite(.timeLimit(.minutes(1)), .closesItsWindows) struct BrowserPageWaitTests {
     final class ScriptedEngine: BrowserPageEngine {
         let calls = Mutex<[BrowserPageOperation]>([])
         let respond: @Sendable (BrowserPageOperation, Int) throws -> JSONValue

@@ -89,6 +89,13 @@ public final class StreamedBrowserDirectory {
         return nil
     }
 
+    /// The Mac's link for its files (a Mac file's page and everything it loads), now or once it
+    /// comes up within ``localhostLinkWait``: a tab restored at launch reads its page as soon as the
+    /// link is up instead of failing at once.
+    public func fileLink(macID: String?) async -> (any MacLink)? {
+        await linkWhenUp(macID: macID) as? any MacLink
+    }
+
     /// Returns at the next new link (``linkChanged(macID:)``, a new opener) or at `deadline`.
     private func nextLink(until deadline: ContinuousClock.Instant) async {
         linkWaiterCount += 1
@@ -140,8 +147,8 @@ public final class StreamedBrowserDirectory {
     /// became real (``rename(tab:to:)``): pages opened on the iPhone follow them.
     public var tabsRetained: (@MainActor (Set<String>) -> Void)?
     public var tabRenamed: (@MainActor (_ old: String, _ new: String) -> Void)?
-    /// Hears one Mac's browser tabs each time it lists its workspaces: a tab new since
-    /// the last list opens where Settings → Browser → Open New Pages says.
+    /// Hears one Mac's browser tabs each time it lists its workspaces: a tab not placed yet
+    /// opens where Settings → Browser → Open New Pages says.
     /// `resources`: each tab's `tab_` resource id (it outlives the Mac's restarts; tab ids don't).
     public var browserTabsListed: (@MainActor (_ macID: String, _ tabs: [(id: String, url: URL?)], _ resources: [String: String]) -> Void)?
 

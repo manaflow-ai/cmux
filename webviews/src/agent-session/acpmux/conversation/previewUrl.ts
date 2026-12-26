@@ -31,29 +31,42 @@ const API_PATH = /^\/(?:v\d+(?:\/|$)|api(?:\/|$)|graphql(?:\/|$)|rpc(?:\/|$)|hea
 
 /// The latest loopback page in `texts`, normalized (trailing punctuation dropped, 0.0.0.0 as
 /// localhost), or nil. Settings' values and API routes are not pages (SETTING_BEFORE, API_PATH).
+const TRAILING_URL_PUNCT = /[.,;:!?*_]+$/;
+
 export function latestLocalUrl(texts: readonly (string | undefined)[]): string | undefined {
-  let found: string | undefined;
-  for (const text of texts) {
+  for (let i = texts.length - 1; i >= 0; i -= 1) {
+    const text = texts[i];
     if (!text) continue;
     // Dev servers colour the address itself (`localhost:\x1b[1m5173`).
     const plain = stripAnsi(text);
-    for (const match of plain.matchAll(LOCAL_URL)) {
+    if (!plain.includes("://")) continue;
+    let found: string | undefined;
+    LOCAL_URL.lastIndex = 0;
+    for (let match = LOCAL_URL.exec(plain); match !== null; match = LOCAL_URL.exec(plain)) {
       const before = plain.slice(Math.max(0, match.index - 64), match.index);
-      if (SETTING_BEFORE.some((setting) => setting.test(before))) continue;
-      const url = parse(match[0].replace(/[.,;:!?*_]+$/, ""));
-      if (url && !API_PATH.test(new URL(url).pathname)) found = url;
+      let isSetting = false;
+      for (let s = 0; s < SETTING_BEFORE.length; s += 1) {
+        if (SETTING_BEFORE[s]!.test(before)) {
+          isSetting = true;
+          break;
+        }
+      }
+      if (isSetting) continue;
+      const url = parsePageUrl(match[0].replace(TRAILING_URL_PUNCT, ""));
+      if (url) found = url;
     }
+    if (found) return found;
   }
-  return found;
+  return undefined;
 }
 
-function parse(text: string): string | undefined {
+function parsePageUrl(text: string): string | undefined {
   try {
     const url = new URL(text);
     if (url.hostname === "0.0.0.0") url.hostname = "localhost";
     const port = url.port ? Number(url.port) : undefined;
     if (port !== undefined && (port < 1 || port > 65_535)) return undefined;
-    return url.href;
+    return API_PATH.test(url.pathname) ? undefined : url.href;
   } catch {
     return undefined;
   }

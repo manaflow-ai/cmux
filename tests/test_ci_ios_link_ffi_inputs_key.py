@@ -112,20 +112,32 @@ class KeyTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
-    def test_both_jobs_reuse_only_on_a_pull_request_and_skip_only_on_a_hit(self):
+    def test_both_jobs_reuse_only_on_a_pull_request_and_seed_on_base_push(self):
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         for name in ("linkage", "pair-skew"):
             with self.subTest(job=name):
                 steps = jobs[name]["steps"]
                 by_id = {s.get("id"): s for s in steps if s.get("id")}
                 self.assertIn("github.event_name == 'pull_request'", by_id["inputs-key"]["if"])
+                self.assertIn("github.event_name == 'push'", by_id["inputs-key"]["if"])
                 self.assertEqual(by_id["inputs"]["with"]["mode"], "restore")
+                self.assertIn("github.event_name == 'pull_request'", by_id["inputs"]["if"])
                 self.assertIn("steps.inputs.outputs.hit != 'true'", by_id["tested"]["if"])
                 saves = [s for s in steps if s.get("with", {}).get("mode") == "save"]
                 self.assertEqual(len(saves), 1)
                 self.assertIn("steps.tested.outcome == 'success'", saves[0]["if"])
                 self.assertIn("github.event_name == 'pull_request'", saves[0]["if"])
+                self.assertIn("github.event_name == 'push'", saves[0]["if"])
                 self.assertEqual(saves[0]["with"]["job"], by_id["inputs"]["with"]["job"])
+                self.assertIn("next-cache-writer", jobs[name].get("environment", ""))
+                self.assertIn("github.event_name == 'push'", jobs[name].get("environment", ""))
+
+    def test_pair_skew_skips_swift_and_uses_sparse_nightly_checkout(self):
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["pair-skew"]["steps"]
+        self.assertFalse(any("ensure-swift.sh" in str(s.get("run", "")) for s in steps))
+        nightly_co = [s for s in steps if s.get("with", {}).get("path") == ".nightly-tree"]
+        self.assertEqual(len(nightly_co), 1)
+        self.assertIn("cmux-next-ios/rust", nightly_co[0]["with"].get("sparse-checkout", ""))
 
 
 if __name__ == "__main__":

@@ -627,3 +627,28 @@ impl HeadlessServer {
         Self::start_with_options(name, config_contents, launch_cwd, &combined)
     }
 }
+
+#[test]
+fn a_child_on_a_different_harness_does_not_inherit_the_parents_model() {
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-child-engine");
+    let mut home = Conn::open(&server.socket);
+    let lead = make(
+        &mut home,
+        "make-lead",
+        json!({
+            "display_name":"Lead", "tools":["chiefs","tell"], "harnesses":["claude","codex"],
+            "harness":"codex","model":"astra","effort":"high"
+        }),
+    );
+    let mut chief = as_chief(&server, &mut home, lead["id"].as_str().unwrap());
+    let same = make(&mut chief, "same", json!({"display_name":"Same","harness":"codex"}));
+    let other = make(&mut chief, "other", json!({"display_name":"Other","harness":"claude"}));
+    let explicit = make(
+        &mut chief,
+        "named",
+        json!({"display_name":"Named","harness":"claude","model":"sonnet"}),
+    );
+    assert_eq!(same["engine"], lead["engine"]);
+    assert_eq!(other["engine"], json!({"harness":"claude"}));
+    assert_eq!(explicit["engine"], json!({"harness":"claude","model":"sonnet"}));
+}

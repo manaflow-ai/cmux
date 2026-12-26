@@ -1,6 +1,9 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextDaemon
+import CmuxNextDesign
+@testable import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextHomeEngine
 import CmuxNextTestSupport
 import Foundation
@@ -38,6 +41,66 @@ struct RelaunchBeforeHomeEnsuredTests {
     /// `ensure_home` fails before the restore starts and names no Home, while the daemon is
     /// connected and could ensure Home (so the launch does not wait for one).
     private enum RelaunchHome { case late, failed }
+
+    @Test(arguments: [NewTabTemplate.terminal, .minimal])
+    func firstLaunchUsesSavedWorkStyleAndRelaunchReusesItsWorkspace(style: NewTabTemplate) async throws {
+        try await Self.withDaemon { launcher in
+            let first = try await Self.launch(launcher, home: nil, workStyle: style)
+            var savedID: String?
+            let seeded = await Self.capture {
+                let workspace = try #require(first.windows.active?.content?.workspace)
+                savedID = workspace.id
+                #expect(!workspace.isAnyHome)
+                #expect(first.daemon.store.workspaces.filter { !$0.isAnyHome }.count == 1)
+                let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
+                if style == .terminal {
+                    #expect(tabs.contains { $0.kind == .pty })
+                } else {
+                    #expect(tabs.contains { first.agentTabs.isNewTabPage($0.id) })
+                }
+                await first.windows.prepareForTermination()
+            }
+            await Self.quit(first, endingDaemon: (try? seeded.get()) == nil)
+            try seeded.get()
+
+            let second = try await Self.launch(launcher, home: .late, workStyle: style)
+            #expect(second.windows.active?.state.workspaceID == savedID)
+            #expect(second.daemon.store.workspaces.filter { !$0.isAnyHome }.count == 1)
+            await Self.quit(second, endingDaemon: true)
+        }
+    }
+
+    /// A simulated sidebar notice starts on a workspace. Once the person
+    /// chooses Chief, the next notice leaves their saved selection intact.
+    @Test func sidebarNoticePreservesAnExplicitSelectionOfChief() async throws {
+        try await Self.withDaemon { launcher in
+            let before = try await Self.launch(launcher, home: nil, notice: true)
+            var savedID: String?
+            var selectedChief: String?
+            let seeded = await Self.capture {
+                let window = try #require(before.windows.active)
+                let workspace = try #require(window.content?.workspace)
+                #expect(!workspace.isAnyHome)
+                #expect(window.state.workspaceID == workspace.id)
+                #expect(window.state.page == nil)
+                #expect(before.daemon.store.workspaces.filter { !$0.isAnyHome }.count == 1)
+                savedID = workspace.id
+                let home = try #require(before.home.homeWorkspace)
+                selectedChief = home.id
+                before.windows.select(home.id, in: window.state)
+                window.showWorkspace(requested: home.id)
+                #expect(window.state.workspaceID == home.id)
+                await before.windows.prepareForTermination()
+            }
+            await Self.quit(before, endingDaemon: (try? seeded.get()) == nil)
+            try seeded.get()
+            let after = try await Self.launch(launcher, home: .late, notice: true)
+            #expect(after.windows.active?.state.workspaceID == selectedChief)
+            #expect(after.windows.active?.content?.workspace.id == selectedChief)
+            #expect(after.daemon.store.workspaces.filter { !$0.isAnyHome }.map(\.id) == [savedID].compactMap { $0 })
+            await Self.quit(after, endingDaemon: true)
+        }
+    }
 
     /// The saved front is a workspace of the person's own (a terminal tab).
     @Test func aRelaunchBeforeHomeIsEnsuredReopensTheSavedWorkspace() async throws {
@@ -111,9 +174,25 @@ struct RelaunchBeforeHomeEnsuredTests {
     /// The app's services on `launcher`'s daemon, once restore ended and Home is listed. No `home`
     /// (the first launch): `ensure_home` is in flight before the restore starts. Else as
     /// ``RelaunchHome`` says.
-    private static func launch(_ launcher: DaemonLauncher, home: RelaunchHome?) async throws -> AppServices {
+    private static func launch(_ launcher: DaemonLauncher, home: RelaunchHome?, notice: Bool = false,
+                               workStyle: NewTabTemplate? = nil) async throws -> AppServices {
         _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
+        var environment = AppEnvironment.current([:])
+        environment.offersWorkStyle = notice
+        // In the notice test no sidebar snapshot exists on disk. The live daemon's
+        // saved windows must still win on relaunch.
+        environment.needsInitialWorkspace = notice || (workStyle != nil && home == nil)
+        let services = AppServices(environment: environment)
+        if let workStyle {
+            services.agentTabs.localHost = AgentSessionRef.host(installID: "workspace-launch")
+            let file = FileManager.default.temporaryDirectory.appending(path: "launch-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try JSONSerialization.data(withJSONObject: ["tabs": ["newTabTemplate": workStyle.rawValue]]).write(to: file)
+            let settings = SettingsController(registry: services.registry, design: DesignSettings(), fileURL: file,
+                                              managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+            await settings.reload()
+            services.settings = settings
+        }
         services.home.ensure.ensuresAtLaunch = true // as AppDelegate: the launch starts Home, maybe after its first frame
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false

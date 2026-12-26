@@ -461,3 +461,24 @@ fn gemini_no_browser_and_code_assist_refusals_stop_probe_retries() {
     assert!(probe_needs_person(unsupported));
     assert!(!probe_wants_sign_in(unsupported));
 }
+
+#[test]
+fn uniichat_signed_out_needs_person_and_missing_executable_does_not_offer_sign_in() {
+    let unii = "UniiChat: this computer is not signed in to uniichat.com. Run `unii login`.";
+    assert!(probe_needs_person(unii));
+    assert!(probe_wants_sign_in(unii));
+    assert!(!probe_missing_executable(unii));
+
+    for missing in [
+        "Internal error: Could not start pi: executable not found",
+        "pi is not installed or not on the daemon's PATH",
+        "pi was not found (waited 2s in case an update was replacing it)",
+        "spawn failed: No such file or directory (os error 2)",
+    ] {
+        assert!(probe_missing_executable(missing), "expected missing executable: {missing}");
+        assert!(!probe_needs_person(missing), "must not classify as sign-in: {missing}");
+        assert!(!probe_wants_sign_in(missing), "must not show Sign In button: {missing}");
+    }
+
+    assert!(!probe_missing_executable("HTTP 503: upstream unavailable, executable not found"));
+}

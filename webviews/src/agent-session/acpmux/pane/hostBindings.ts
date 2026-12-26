@@ -7,6 +7,7 @@ import {
   registerComposerHost,
   registerComposerRingHost,
   registerDictationSourceHost,
+  registerFollowUpModeHost,
 } from "../composerSettings";
 import { registerChatDisplayHost } from "../chatDisplay";
 import { callNative } from "../callNative";
@@ -30,6 +31,7 @@ if (typeof window !== "undefined")
 registerAttachmentViewHost((view) => callNative("pane.setAttachmentView", { view }));
 registerComposerRingHost((ring) => callNative("pane.setComposerRing", { ring }));
 registerDictationSourceHost((source) => callNative("pane.setDictationSource", { source }));
+registerFollowUpModeHost((mode) => callNative("pane.setFollowUpMode", { mode }));
 registerChatDisplayHost((key, value) => void callNative("pane.setDisplay", { key, value }).catch(() => undefined));
 /// A folder's `git.status` from the native host, named by the folder: a new chat has no session to
 /// name it by (the header's worktree pill, cx-lyqio.3b).

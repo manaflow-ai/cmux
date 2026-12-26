@@ -489,7 +489,7 @@ def _check_xcode_notary_stapler(
             expected="selected Xcode with notarytool + stapler",
             actual=sel.stderr.strip() or f"xcode-select exit {sel.returncode}",
             summary="no active Xcode developer directory selected",
-            fix_command="sudo xcode-select -s /Applications/Xcode.app/Contents/Developer",
+            fix_command="export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer",
         )
 
     missing_tools: list[str] = []

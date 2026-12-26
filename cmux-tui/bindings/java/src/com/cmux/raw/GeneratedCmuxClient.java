@@ -1401,6 +1401,11 @@ public abstract class GeneratedCmuxClient {
         return EmptyResult.fromWire(result);
     }
 
+    public final Object setWorkspaceLabel(SetWorkspaceLabelRequest request) throws CmuxException {
+        Object result = execute(Commands.SET_WORKSPACE_LABEL, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
     public final Object setWorkspaceMetadata(SetWorkspaceMetadataRequest request) throws CmuxException {
         Object result = execute(Commands.SET_WORKSPACE_METADATA, request.toWire());
         return Wire.immutableJson(result);

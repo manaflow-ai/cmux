@@ -96,7 +96,7 @@ where
         return Ok(value);
     }
     // The dial queued the whole bound against a holder that served before: that time counts as
-    // unanswered in `wait_on_holder`, and the holder is not a start in progress to wait for.
+    // unanswered in `wait_on_holder_in`, and the holder is not a start in progress to wait for.
     let hung_since =
         (matches!(first, Some(Err(_))) && serving_holder(current_home)).then_some(dialed);
     // A daemon that holds the home and is not serving yet (a restart or an update mid-dial):
@@ -124,7 +124,7 @@ where
     if let Some(value) = managed_unit_connect_with(systemctl, current_home, path, &connect).await? {
         return Ok(value);
     }
-    start_and_connect(path, connect, hung_since).await
+    start_and_connect(current_home, path, connect, hung_since).await
 }
 
 /// One dial of the daemon (connect and its hello), which has no limit of its own: the serving
@@ -138,22 +138,47 @@ pub(super) const DIAL_BOUND: Duration = Duration::from_secs(15);
 /// How often a command tries again while another daemon holds the lock.
 pub(super) const HANDOVER_RETRY: Duration = Duration::from_millis(250);
 
+#[derive(Clone, Copy)]
+struct ConnectTiming {
+    dial_bound: Duration,
+    probe_bound: Duration,
+    retry_delay: Duration,
+    handover_budget: Duration,
+}
+
+impl ConnectTiming {
+    fn current() -> Self {
+        #[cfg(unix)]
+        let (probe_bound, base_budget) = {
+            let bounds = hung_holder::Bounds::current();
+            (bounds.probe, bounds.starting + hung_holder::TERM_WAIT * 2 + bounds.probe * 4)
+        };
+        #[cfg(not(unix))]
+        let (probe_bound, base_budget) = (DIAL_BOUND, DIAL_BOUND * 4);
+        let handover_budget = if crate::client_deadline::armed().is_some() {
+            base_budget.min(crate::client_deadline::bound())
+        } else {
+            base_budget
+        };
+        Self { dial_bound: DIAL_BOUND, probe_bound, retry_delay: HANDOVER_RETRY, handover_budget }
+    }
+}
+
 /// Starts a daemon and connects. When the started daemon found the lock taken (its readiness
 /// line says `lockHeld`), another daemon is stopping or starting: the command connects once that
 /// one serves, or starts the next daemon once it has exited.
 pub(super) async fn start_and_connect<T, F, Fut>(
+    current_home: &std::path::Path,
     path: &std::path::Path,
     connect: F,
-    #[cfg_attr(not(unix), allow(unused_variables, unused_mut))] mut hung_since: Option<
-        tokio::time::Instant,
-    >,
+    hung_since: Option<tokio::time::Instant>,
 ) -> Result<T>
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<T>>,
 {
     if !EXPLICIT_START.load(std::sync::atomic::Ordering::Relaxed) {
-        check_autostart(&home(), path)?;
+        check_autostart(current_home, path)?;
     }
     exe_path::check_start()?;
     // A config.json the daemon would refuse (a network listen without its opt-in, WireGuard
@@ -164,23 +189,105 @@ where
     }
     // The lock's holder serves this home at another socket: a start would wait out its own
     // handover for it (`handover::wait`), and no wait makes it serve this one.
-    if let Some(other) = holder_elsewhere(path).await {
-        return Err(serves_elsewhere(path, &other));
+    #[cfg(unix)]
+    if let Some(other) = holder_elsewhere_in(current_home, path).await {
+        return Err(serves_elsewhere_in(current_home, path, &other));
     }
+    start_and_connect_loop(
+        current_home,
+        path,
+        connect,
+        start_daemon,
+        hung_since,
+        ConnectTiming::current(),
+    )
+    .await
+}
+
+fn handover_budget_exceeded(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
+    waited: Duration,
+) -> anyhow::Error {
+    #[cfg(unix)]
+    let holder_pid = lock::live_holder_pid(&current_home.join("daemon.lock"));
+    #[cfg(not(unix))]
+    let holder_pid = None;
+    if crate::client_deadline::armed().is_some() {
+        crate::client_deadline::not_answering(
+            &format!("a dial of {} while another daemon holds the lock", path.display()),
+            waited,
+            holder_pid,
+        )
+    } else {
+        let holder = holder_pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default();
+        anyhow!(
+            "timed out after {waited:?} waiting for lock holder{holder} at {} to answer {}; `acpmux daemon restart` replaces it",
+            current_home.join("daemon.lock").display(),
+            path.display()
+        )
+    }
+}
+
+async fn start_and_connect_loop<T, F, Fut, S, StartFut>(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
+    connect: F,
+    mut start: S,
+    #[cfg_attr(not(unix), allow(unused_variables, unused_mut))] mut hung_since: Option<
+        tokio::time::Instant,
+    >,
+    timing: ConnectTiming,
+) -> Result<T>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+    S: FnMut() -> StartFut,
+    StartFut: std::future::Future<Output = Result<String>>,
+{
+    // timeout: hazard is repeated `lockHeld` retries against a permanently wedged lock holder
+    // (for example on Windows or when no live pid is recorded in `daemon.lock`); fallback is
+    // failing with a bounded timeout error.
+    let loop_began = tokio::time::Instant::now();
     loop {
         // A live holder: this command never starts one more `daemon run` behind it (13 queued on
         // one Mac, 2026-11-27); it waits for that one, replacing it once it is proven hung.
         #[cfg(unix)]
-        if let Some(c) = wait_on_holder(&connect, hung_since.take()).await? {
+        if let Some(c) = wait_on_holder_in(current_home, path, &connect, hung_since.take()).await? {
             return Ok(c);
         }
-        let ready = start_daemon().await?;
-        let error = match connect().await {
-            Ok(c) => return Ok(c),
-            Err(e) => e,
+        let ready = start().await?;
+        let held = lock_held(&ready);
+        let post_start_bound = if held { timing.probe_bound } else { timing.dial_bound };
+        // timeout: hazard is a newly started daemon or racing lock holder whose accept loop is
+        // wedged; fallback is `not_ready` (no lock held) or the lock-holder wait loop.
+        #[cfg(unix)]
+        let dialed = tokio::time::Instant::now();
+        let error = match tokio::time::timeout(post_start_bound, connect()).await {
+            Ok(Ok(c)) => return Ok(c),
+            Ok(Err(e)) => e,
+            Err(_) => {
+                #[cfg(unix)]
+                if held && serving_holder(current_home) {
+                    hung_since.get_or_insert(dialed);
+                }
+                anyhow!(
+                    "timed out after {post_start_bound:?} waiting for {} to answer",
+                    path.display()
+                )
+            }
         };
-        if !lock_held(&ready) {
+        if !held {
             return Err(not_ready(path, &ready, &error));
+        }
+        let effective_budget = if crate::client_deadline::armed().is_some() {
+            timing.handover_budget.min(crate::client_deadline::bound())
+        } else {
+            timing.handover_budget
+        };
+        let waited = loop_began.elapsed();
+        if waited >= effective_budget {
+            return Err(handover_budget_exceeded(current_home, path, waited));
         }
         // Another start already waits for the holder and replaces it if it hung
         // (`daemon/hung_holder.rs`): wait with it rather than start one more every retry.
@@ -190,7 +297,7 @@ where
             // 2026-11-29: refused 14,196 times); past the budget the command says so.
             let budget = hung_holder::Bounds::current().starting;
             let began = tokio::time::Instant::now();
-            while hung_holder::waiter_stands(&home()) {
+            while hung_holder::waiter_stands(current_home) {
                 let waited = began.elapsed();
                 let bound = crate::client_deadline::bound();
                 if waited >= budget
@@ -199,24 +306,41 @@ where
                     return Err(crate::client_deadline::not_answering(
                         &format!("a dial of {} while another start waits on it", path.display()),
                         waited,
-                        lock::live_holder_pid(&home().join("daemon.lock")),
+                        lock::live_holder_pid(&current_home.join("daemon.lock")),
                     ));
                 }
-                tokio::time::sleep(HANDOVER_RETRY).await;
+                tokio::time::sleep(timing.retry_delay).await;
                 // Bounded: the holder may be the hung one, whose queue nobody accepts from.
-                if let Ok(Ok(c)) = tokio::time::timeout(hung_holder::PROBE_BOUND, connect()).await {
+                if let Ok(Ok(c)) = tokio::time::timeout(timing.probe_bound, connect()).await {
                     return Ok(c);
                 }
             }
             continue;
         }
         // The lock's holder serves this home at another socket: no wait makes it serve this one.
-        if let Some(other) = holder_elsewhere(path).await {
-            return Err(serves_elsewhere(path, &other));
+        #[cfg(unix)]
+        if let Some(other) = holder_elsewhere_in(current_home, path).await {
+            return Err(serves_elsewhere_in(current_home, path, &other));
         }
-        tokio::time::sleep(HANDOVER_RETRY).await;
-        if let Ok(c) = connect().await {
-            return Ok(c);
+        tokio::time::sleep(timing.retry_delay).await;
+        // timeout: hazard is a lock holder whose accept loop is wedged; fallback is looping back
+        // to `wait_on_holder_in` so the stall bound and client deadline apply.
+        #[cfg(unix)]
+        let dialed = tokio::time::Instant::now();
+        match tokio::time::timeout(timing.probe_bound, connect()).await {
+            Ok(Ok(c)) => return Ok(c),
+            Ok(Err(_)) => {}
+            Err(_) =>
+            {
+                #[cfg(unix)]
+                if serving_holder(current_home) {
+                    hung_since.get_or_insert(dialed);
+                }
+            }
+        }
+        let waited = loop_began.elapsed();
+        if waited >= effective_budget {
+            return Err(handover_budget_exceeded(current_home, path, waited));
         }
     }
 }
@@ -250,7 +374,9 @@ fn serving_holder(_home: &std::path::Path) -> bool {
 /// (`hung_holder::replace`); a command finding another waiter standing keeps waiting for it.
 /// `Ok(None)`: no live holder now (none, or it was replaced): the caller may start one.
 #[cfg(unix)]
-pub(super) async fn wait_on_holder<T, F, Fut>(
+pub(super) async fn wait_on_holder_in<T, F, Fut>(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
     connect: &F,
     mut hung_since: Option<tokio::time::Instant>,
 ) -> Result<Option<T>>
@@ -258,7 +384,7 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<T>>,
 {
-    let home = home();
+    let home = current_home.to_path_buf();
     let lock = home.join("daemon.lock");
     let bounds = hung_holder::Bounds::current();
     // timeout: hazard is a holder that keeps beating and never answers; fallback is the error,
@@ -291,7 +417,7 @@ where
             let bound = crate::client_deadline::bound();
             if unanswered >= bound {
                 return Err(crate::client_deadline::not_answering(
-                    &format!("a dial of {}", socket_path().display()),
+                    &format!("a dial of {}", path.display()),
                     unanswered,
                     Some(pid),
                 ));
@@ -334,7 +460,7 @@ where
                 "daemon {pid} holds {} and has not answered {} for {}s; `acpmux daemon restart` \
                  replaces it",
                 lock.display(),
-                socket_path().display(),
+                path.display(),
                 (now - began).as_secs()
             ));
         }
@@ -350,7 +476,7 @@ where
     }
 }
 
-/// Whether this command may replace a home's stalled lock holder from [`wait_on_holder`]: only
+/// Whether this command may replace a home's stalled lock holder from [`wait_on_holder_in`]: only
 /// `acpmux daemon start` ([`EXPLICIT_START`]).
 #[cfg(unix)]
 pub(super) fn may_replace_holder() -> bool {
@@ -403,10 +529,20 @@ pub async fn saved_start_refusal() -> Option<String> {
 }
 
 /// The refusal when this home's daemon serves `other`, not `path`.
+#[cfg(unix)]
 pub(super) fn serves_elsewhere(path: &std::path::Path, other: &std::path::Path) -> anyhow::Error {
+    serves_elsewhere_in(&home(), path, other)
+}
+
+#[cfg(unix)]
+fn serves_elsewhere_in(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
+    other: &std::path::Path,
+) -> anyhow::Error {
     anyhow!(
         "the acpmux daemon that holds {} serves {}, not {}; unset ACPMUX_SOCKET or set it to {}",
-        home().join("daemon.lock").display(),
+        current_home.join("daemon.lock").display(),
         other.display(),
         path.display(),
         other.display()
@@ -418,42 +554,55 @@ pub(super) fn serves_elsewhere(path: &std::path::Path, other: &std::path::Path) 
 /// status that it is this home's (`home`, `socket`).
 #[cfg(unix)]
 pub(super) async fn holder_elsewhere(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    let home = home();
+    holder_elsewhere_in(&home(), path).await
+}
+
+#[cfg(unix)]
+async fn holder_elsewhere_in(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let home = current_home.to_path_buf();
     // A keeper holds the socket and no daemon holds the lock (a restart mid-swap): a dial would
     // sit in the keeper backlog until its bound, and no daemon serves elsewhere.
     if keeper_without_daemon(&home) {
         return None;
     }
-    let mut candidates = Vec::new();
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     for socket in lock::holder_socket(&home.join("daemon.lock"))
         .into_iter()
         .chain([crate::config::socket_path_for(&home, None)])
     {
-        if socket != path && !candidates.contains(&socket) {
+        if !lock::same_path(&socket, path)
+            && !candidates.iter().any(|existing| lock::same_path(existing, &socket))
+        {
             candidates.push(socket);
         }
     }
+    let probe_bound = hung_holder::Bounds::current().probe;
     for socket in candidates {
-        // The connect too: a stopped (suspended) daemon accepts and never answers `initialize`.
-        let Ok(client) = Client::connect(&socket).await else { continue };
-        let Ok(status) =
-            client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})).await
+        // timeout: hazard is a stopped (suspended) or wedged daemon that accepts and never answers
+        // `initialize` or `MUX_STATUS`; fallback is skipping the candidate.
+        let Ok(Ok(client)) = tokio::time::timeout(probe_bound, Client::connect(&socket)).await
+        else {
+            continue;
+        };
+        let Ok(Ok(status)) = tokio::time::timeout(
+            probe_bound,
+            client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})),
+        )
+        .await
         else {
             continue;
         };
         let serves =
             |key: &str| status.get(key).and_then(Value::as_str).map(std::path::PathBuf::from);
-        if serves("home").as_deref() == Some(home.as_path())
-            && let Some(serving) = serves("socket").filter(|s| s != path)
+        if serves("home").as_deref().is_some_and(|h| lock::same_path(h, &home))
+            && let Some(serving) = serves("socket").filter(|s| !lock::same_path(s, path))
         {
             return Some(serving);
         }
     }
-    None
-}
-
-#[cfg(not(unix))]
-pub(super) async fn holder_elsewhere(_path: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }
 
@@ -619,3 +768,7 @@ pub(super) fn not_ready(
         home().join("daemon.log").display()
     )
 }
+
+#[cfg(all(test, acpmux_tests_rest, unix))]
+#[path = "connect_tests.rs"]
+mod tests;

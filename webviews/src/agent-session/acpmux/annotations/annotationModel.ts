@@ -1087,13 +1087,17 @@ export function untrackSentAnnotations(session: string | undefined, annotations:
   emitPending();
 }
 
-/** Marks a cited annotation answered, removing it from the running sequence. */
+/** Marks a cited annotation answered, removing it and any earlier uncited annotations before it from the running sequence. */
 export function markAnnotationAnswered(index: number, id?: string) {
   const annotation = sentAnnotation(index, id);
   if (!annotation) return;
   let changed = false;
   for (const [key, current] of pendingSent) {
-    const next = current.filter((item) => item.id !== annotation.id);
+    const answered = current.find((item) => item.id === annotation.id);
+    if (!answered) continue;
+    // Prune both the cited annotation and any earlier uncited items in this session's sequence
+    // so an uncited #1/#2 never pins every subsequent single annotation to #3 forever.
+    const next = current.filter((item) => item.number > answered.number);
     if (next.length !== current.length) {
       changed = true;
       if (next.length) pendingSent.set(key, next);

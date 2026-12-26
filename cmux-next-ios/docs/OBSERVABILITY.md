@@ -10,7 +10,10 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 - **Who sends:** In the main app (`com.cmux.app`, including its TestFlight distribution), Share diagnostics
   defaults to off for new installations and upgrades without a saved choice. An explicit choice survives an update
   (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). Find the switch in Settings or Settings → Help → Diagnostics.
-  Sharing is always on for cmux team accounts and the separate cmux INTERNAL build (`dev.cmux.app.internal`).
+  Every build and every account has the switch, and a saved choice decides on all of them. Until a choice is saved,
+  cmux team accounts and the separate cmux INTERNAL build (`dev.cmux.app.internal`) share by default, and developer
+  builds share only with their developer switch (which still sends after "off"). Setup asks once, on every build and
+  account, while no choice is saved (a simulator only with `CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE=1`).
   Here, `TestFlight` in a build configuration means cmux INTERNAL.
 - **Identification and retention:** The mobile service verifies the account and attaches an account ID only for
   team accounts. Each usage or diagnostic record carries a random installation ID, even before sign-in. Axiom

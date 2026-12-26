@@ -128,8 +128,10 @@ pub fn read_file(path: &Path, home: &str) -> Result<Option<Snapshot>, Error> {
 /// one names.
 pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Snapshot, Error> {
     limits::validate_encoded(data, limits::MAX_SNAPSHOT_BYTES)?;
-    let root: Value =
+    let mut root: Value =
         serde_json::from_slice(data).map_err(|error| Error::Json(error.to_string()))?;
+    let mut budget = Budget::default();
+    limits::trim_json(&mut root, &mut budget)?;
     let Some(object) = root.as_object() else { return Err(Error::NotASnapshot) };
     let windows = objects(object.get("windows")).unwrap_or_default();
     if windows.len() > limits::MAX_WINDOWS {
@@ -154,8 +156,6 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     }
     let docks: Vec<Option<&Map<String, Value>>> =
         windows.iter().map(|window| window.get("dock").and_then(Value::as_object)).collect();
-    let mut budget = Budget::default();
-    limits::validate_json(&root, &mut budget)?;
     for workspace in &all {
         limits::validate_workspace(workspace, &mut budget)?;
     }
@@ -167,7 +167,9 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     let mut all_containers = all.clone();
     all_containers.extend(docks.iter().flatten().copied());
     let mut scrollback = Checkpoints {
-        folder: checkpoints.filter(|_| !carries_scrollback(&all_containers)).map(Path::to_path_buf),
+        folder: checkpoints
+            .filter(|_| !budget.dropped_scrollback && !carries_scrollback(&all_containers))
+            .map(Path::to_path_buf),
         spent: 0,
     };
     let clues: Vec<names::Clues> =
@@ -297,11 +299,14 @@ impl Checkpoints {
 
 /// `8-4-4-4-12` hexadecimal digits.
 fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
-            group.len() == length && group.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(idx, &b)| match idx {
+        8 | 13 | 18 | 23 => b == b'-',
+        _ => b.is_ascii_hexdigit(),
+    })
 }
 
 fn decode_dock(
@@ -358,6 +363,7 @@ fn decode_dock(
     Some(Workspace {
         key: names::dock_key(window_id, window_index, value),
         name: "Dock".to_string(),
+        named: false,
         working_directory,
         layout: decoded_layout,
         remote: None,
@@ -410,6 +416,7 @@ fn workspace(
     Workspace {
         key: names::key(value, &name, home),
         name,
+        named: names::named_by_person(value),
         working_directory: names::directory(value, home),
         layout,
         remote: remote(value),
@@ -502,15 +509,26 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
         .and_then(Value::as_object)
         .and_then(|launch| account_directory(launch, kind))
         .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
+    let recorded = text(value, &["workingDirectory", "working_directory"]);
+    let launched = value
+        .get("launchCommand")
+        .and_then(Value::as_object)
+        .and_then(|launch| text(launch, &["workingDirectory"]));
+    // Claude files a conversation under the folder it started in, and
+    // `claude --resume <id>` finds it only from there. Classic's binding pins
+    // that folder (`AgentResumeWorkingDirectory`); the agent's own folder
+    // follows Claude's later `cd`s. Other harnesses reopen where they worked.
+    let working_directory = if kind == "claude" {
+        binding.filter(|_| matching).and_then(|b| text(b, &["cwd"])).or(launched).or(recorded)
+    } else {
+        recorded.or(launched)
+    };
     Some(Agent {
         auto_resume,
         account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
-        working_directory: text(value, &["workingDirectory", "working_directory"])
-            .or_else(|| text(value.get("launchCommand")?.as_object()?, &["workingDirectory"]))
-            .or(directory)
-            .map(str::to_string),
+        working_directory: working_directory.or(directory).map(str::to_string),
     })
 }
 

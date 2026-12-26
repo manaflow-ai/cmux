@@ -155,14 +155,13 @@ on:
       - libs/vm-instance-identity/**
       - .github/workflows/cmux-vm.yml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      # Not the Cloud journey's own scripts: this push deploys production, and an edit to the journey changes nothing the
+      # Worker serves (run 51865075355 deployed for one, over a newer image roll). The next deploy runs the new journey.
       - images/cmux-vm/auto-roll.ts
       - images/cmux-vm/image-roll-push.sh
       - images/cmux-vm/image-roll-record.sh
       - scripts/ci/job-own-home.sh
       - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/cloud-journey-ci.sh
-      - scripts/cmux-next/cloud-journey-proof-record.sh
-      - scripts/cmux-next/cloud-journey.ts
       - scripts/cmux-next/release/db-connections.ts
       - scripts/cmux-next/release/db-release.ts
       - scripts/cmux-next/release/lint.ts
@@ -205,6 +204,11 @@ on:
         description: tail-production and tail-staging only, minutes to stream the Worker's events (at most 25)
         type: string
         default: "10"
+      older_reason:
+        description: deploy-staging and deploy-production only, why this commit may replace a serving commit that is newer, unrelated or unreadable (written to the log)
+        required: false
+        type: string
+        default: ""
       # image-roll-settle dispatches these: a rollback whose production deploy was not verified is deployed
       # again (auto-roll.ts ROLLBACK_DEPLOYS bounds it), and this run's settle checks it the same way.
       image_rollback:
@@ -250,7 +254,8 @@ env:
 jobs:
   check:
     # A label event re-runs it only for cmux-vm-breaking-change-ok.
-    if: ${{ ((github.event_name != 'workflow_dispatch' || inputs.action == 'deploy-staging' || inputs.action == 'deploy-production')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
+    # A pull request into feat-cmux-next runs ci/steps.d/cmux-vm-check.toml in the step-table linux job instead.
+    if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && (((github.event_name != 'workflow_dispatch' || inputs.action == 'deploy-staging' || inputs.action == 'deploy-production')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     # actions: read finds an earlier run's check for an image roll commit (step roll).
@@ -264,6 +269,22 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &cmux-vm-sparse |
+            /.gitmodules
+            /.github/actions/
+            /.github/workflows/cmux-vm.yml
+            /.node-version
+            /scripts/ci/
+            /workers/cmux-vm/
+            /libs/svix-webhook/
+            /libs/vm-instance-identity/
+            /images/cmux-vm/
+            /web/scripts/cmux-vm-image/
+            /scripts/cmux-next/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials/
+            /tests/fixtures/model-stub/
       # An image roll or rollback commit (cloud-vm-image-roll.yml, image-roll-settle; the subject migrate-production
       # skips on) gets the short check: the boot image lists, the bundle dry run and its size budget, not the 2.7 min
       # of typecheck, lint and tests (goal cloud-fix-to-machine). Only when the push changes nothing but
@@ -500,6 +521,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version-file: .node-version
@@ -541,6 +565,9 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -618,6 +645,9 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -692,6 +722,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bun ../../scripts/cmux-next/release/worker-release.ts previous --worker cmux-vm-staging --wrangler node_modules/.bin/wrangler --out "$RUNNER_TEMP/cmux-vm-previous-version"
+      # As in deploy-production: an older run can reach this point after a newer one has deployed.
+      - name: Stop if staging serves a newer commit
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          URL: ${{ vars.CMUX_VM_STAGING_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OLDER_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.older_reason || '' }}
+        run: |
+          base="${URL:-https://vm-staging.cmux.dev}"
+          bun ../../scripts/cmux-next/release/worker-release.ts guard --worker cmux-vm-staging --serving-url "${base%/}/healthz" \
+            --candidate "$GITHUB_SHA" --branch feat-cmux-next --older-reason "$OLDER_REASON"
       - name: Deploy and set secrets
         id: deploy
         if: steps.gate.outputs.enabled == 'true'
@@ -805,6 +846,9 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -888,7 +932,9 @@ jobs:
         working-directory: .
         env:
           ENABLED: ${{ vars.CMUX_VM_DEPLOY_ENABLED }}
+          JOURNEY: ${{ secrets.CMUX_JOURNEY_PROD_STACK_EMAIL != '' && secrets.CMUX_JOURNEY_PROD_STACK_PASSWORD != '' }}
         run: |
+          echo "journey=$JOURNEY" >> "$GITHUB_OUTPUT"
           if [ "$ENABLED" = 1 ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
@@ -900,6 +946,9 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -949,7 +998,7 @@ jobs:
       # changes, and smoke-production's product create boots the new image.
       - name: Cloud journey baseline (before the deploy)
         if: >-
-          steps.gate.outputs.enabled == 'true' &&
+          steps.gate.outputs.enabled == 'true' && steps.gate.outputs.journey == 'true' &&
           !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == ''
         continue-on-error: true
         working-directory: .
@@ -969,6 +1018,20 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bun ../../scripts/cmux-next/release/worker-release.ts previous --worker cmux-vm-production --wrangler node_modules/.bin/wrangler --out "$RUNNER_TEMP/cmux-vm-previous-version" ${{ inputs.first_production_deploy && '--allow-first-deploy' || '' }}
+      # Image rolls and other pushes run in different groups, so an older run can reach this point after a newer one has
+      # deployed (2026-12-26: run 51865075355 put an older commit over an image roll, whose smoke then failed and took a
+      # good image out). A stop fails this job before its upload, which image-roll-settle reads as "never deployed".
+      - name: Stop if production serves a newer commit
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          URL: ${{ vars.CMUX_VM_PRODUCTION_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FIRST: ${{ inputs.first_production_deploy == true && '--allow-first-deploy' || '' }}
+          OLDER_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.older_reason || '' }}
+        run: |
+          base="${URL:-https://vm.cmux.dev}"
+          bun ../../scripts/cmux-next/release/worker-release.ts guard --worker cmux-vm-production --serving-url "${base%/}/healthz" \
+            --candidate "$GITHUB_SHA" --branch feat-cmux-next --older-reason "$OLDER_REASON" ${FIRST:+"$FIRST"}
       - name: Deploy and set secrets
         id: deploy
         if: steps.gate.outputs.enabled == 'true'
@@ -1020,8 +1083,15 @@ jobs:
           --wrangler node_modules/.bin/wrangler
       # A step green before the deploy and red after it (exit 3) rolls the Worker back to the recorded
       # version; a red that was already red before is reported in the summary and does not.
+      # With no test account the journey step ended green on "not run" (every deploy to 2026-12-26). It is skipped now, and
+      # this step says so. journey-production still judges the deploy, but rolls nothing back.
+      - name: "NOT TESTED: no Cloud journey in this job, so no rollback on its red"
+        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' && steps.gate.outputs.journey != 'true' }}
+        run: |
+          echo "::warning title=Cloud journey not run in deploy-production::this environment has no journey test account, so a deploy that breaks the journey is not rolled back"
+          echo "**Not tested here:** the Cloud journey, and the rollback on its red. This environment has no test account." >> "$GITHUB_STEP_SUMMARY"
       - name: Cloud journey after the deploy; roll back on a new red
-        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' }}
+        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' && steps.gate.outputs.journey == 'true' }}
         env:
           JOURNEY_PHASE: after
           JOURNEY_MODEL: stub
@@ -1211,6 +1281,9 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -1330,6 +1403,9 @@ jobs:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
           fetch-depth: 50
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -1661,6 +1737,9 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -1725,6 +1804,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -1777,6 +1859,9 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -1846,6 +1931,9 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -1959,6 +2047,12 @@ jobs:
       - name: Install the release rails
         working-directory: scripts/cmux-next/release
         run: bun install --frozen-lockfile
+      - name: Restore pscale 0.349.0 archive cache
+        id: pscale_cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/pscale-archive
+          key: pscale-0.349.0-linux-${{ runner.arch }}-139dc952-c319e1f1
       - name: Install pscale 0.349.0 (checksum pinned)
         run: |
           set -euo pipefail
@@ -1967,14 +2061,23 @@ jobs:
             aarch64|arm64) arch=arm64; sum=c319e1f1c6699e0fc1ec455329be241c0c555ef244b0edb0f90751eb5cc13f09 ;;
             *) echo "::error::no pinned pscale for $(uname -m)"; exit 1 ;;
           esac
+          archive_dir="$RUNNER_TEMP/pscale-archive"
+          tarball="$archive_dir/pscale.tar.gz"
           dir="$RUNNER_TEMP/pscale"
-          mkdir -p "$dir"
-          tarball="$dir/pscale.tar.gz"
-          curl -fsSL --retry 3 -o "$tarball" "https://github.com/planetscale/cli/releases/download/v0.349.0/pscale_0.349.0_linux_${arch}.tar.gz"
+          mkdir -p "$archive_dir" "$dir"
+          if ! echo "$sum  $tarball" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -o "$tarball" "https://github.com/planetscale/cli/releases/download/v0.349.0/pscale_0.349.0_linux_${arch}.tar.gz"
+          fi
           echo "$sum  $tarball" | sha256sum -c -
           tar -xzf "$tarball" -C "$dir" pscale
           "$dir/pscale" version
           echo "PSCALE_BIN=$dir/pscale" >> "$GITHUB_ENV"
+      - name: Save pscale 0.349.0 archive cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.pscale_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/pscale-archive
+          key: pscale-0.349.0-linux-${{ runner.arch }}-139dc952-c319e1f1
       # The pool cap goes first: migrate needs a free slot, and a Worker pool bigger than the server takes them all
       # (53300), which stopped this job before the deploy that carries the cap (run 46202349281, cmux#65722,
       # 2026-11-28). cap reaches only the Cloudflare API, and changes and restarts nothing when the limit is already
@@ -2030,6 +2133,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -2089,6 +2195,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -2156,6 +2265,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -2221,6 +2333,9 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cmux-vm-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
@@ -2245,6 +2360,12 @@ jobs:
       - name: Install the release rails
         working-directory: scripts/cmux-next/release
         run: bun install --frozen-lockfile
+      - name: Restore pscale 0.349.0 archive cache
+        id: pscale_cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/pscale-archive
+          key: pscale-0.349.0-linux-${{ runner.arch }}-139dc952-c319e1f1
       - name: Install pscale 0.349.0 (checksum pinned)
         run: |
           set -euo pipefail
@@ -2253,14 +2374,23 @@ jobs:
             aarch64|arm64) arch=arm64; sum=c319e1f1c6699e0fc1ec455329be241c0c555ef244b0edb0f90751eb5cc13f09 ;;
             *) echo "::error::no pinned pscale for $(uname -m)"; exit 1 ;;
           esac
+          archive_dir="$RUNNER_TEMP/pscale-archive"
+          tarball="$archive_dir/pscale.tar.gz"
           dir="$RUNNER_TEMP/pscale"
-          mkdir -p "$dir"
-          tarball="$dir/pscale.tar.gz"
-          curl -fsSL --retry 3 -o "$tarball" "https://github.com/planetscale/cli/releases/download/v0.349.0/pscale_0.349.0_linux_${arch}.tar.gz"
+          mkdir -p "$archive_dir" "$dir"
+          if ! echo "$sum  $tarball" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -o "$tarball" "https://github.com/planetscale/cli/releases/download/v0.349.0/pscale_0.349.0_linux_${arch}.tar.gz"
+          fi
           echo "$sum  $tarball" | sha256sum -c -
           tar -xzf "$tarball" -C "$dir" pscale
           "$dir/pscale" version
           echo "PSCALE_BIN=$dir/pscale" >> "$GITHUB_ENV"
+      - name: Save pscale 0.349.0 archive cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.pscale_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/pscale-archive
+          key: pscale-0.349.0-linux-${{ runner.arch }}-139dc952-c319e1f1
       - name: ${{ (github.event_name == 'workflow_dispatch' && inputs.action == 'migrate-staging' && inputs.dry_run) && 'Plan (dry run; staging unchanged)' || 'Apply to cmux-prod staging as cmux_vm_migrator' }}
         working-directory: scripts/cmux-next/release
         env:

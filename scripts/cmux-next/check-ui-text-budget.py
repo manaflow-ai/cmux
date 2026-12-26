@@ -39,6 +39,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from functools import cached_property
 from dataclasses import dataclass
 from typing import Callable
 
@@ -99,6 +102,8 @@ WORD = re.compile(r"[A-Za-z0-9'\u2019]+")
 # printf specifiers (%@, %lld, %1$@) and {named} placeholders: one word each.
 PLACEHOLDER = re.compile(r"%(?:\d+\$)?[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|q|L|z|t|j)?[@dDuUxXoOfFeEgGcCsSpaAi]|\{[^{}]*\}")
 CAMEL = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+KEY_VALID = re.compile(r"[A-Za-z0-9_.\-]+")
+KEY_SPLIT = re.compile(r"[._\-]+")
 
 
 @dataclass(frozen=True)
@@ -108,7 +113,7 @@ class Text:
     value: str
     kind: str
 
-    @property
+    @cached_property
     def words(self) -> int:
         return count_words(self.value)
 
@@ -118,11 +123,46 @@ class Text:
 
 
 def count_words(value: str) -> int:
-    return len(WORD.findall(PLACEHOLDER.sub(" X ", value)))
+    text = PLACEHOLDER.sub(" X ", value) if ("%" in value or "{" in value) else value
+    return len(WORD.findall(text))
 
 
 def key_tokens(segment: str) -> list[str]:
     return [token.lower() for token in CAMEL.findall(segment)]
+
+
+def _classify_key(key: str) -> tuple[str, list[list[str]] | None]:
+    if not key or " " in key or KEY_VALID.fullmatch(key) is None:
+        return "text", None
+    segments = [s for s in KEY_SPLIT.split(key) if s]
+    if not segments:
+        return "text", None
+    tokens_by_segment = [key_tokens(s) for s in segments]
+    if segments[0].lower() in CLI_FIRST_SEGMENTS or any(s.lower() == "cli" for s in segments):
+        return "cli", tokens_by_segment
+    found = None
+    for tokens in reversed(tokens_by_segment):
+        for token in reversed(tokens):
+            if token in KIND_WORDS:
+                found = KIND_WORDS[token]
+                break
+        if found:
+            break
+        if len(tokens) > 1:
+            for i in range(len(tokens) - 2, -1, -1):
+                joined = tokens[i] + tokens[i + 1]
+                if joined in KIND_WORDS:
+                    found = KIND_WORDS[joined]
+                    break
+            if found:
+                break
+    if found is None:
+        return "text", tokens_by_segment
+    if found == "label" and any(t in NOT_LABEL_WORDS for t in tokens_by_segment[-1]):
+        return "status", tokens_by_segment
+    if found in ("hint", "text") and any(t in DIALOG_WORDS for tokens in tokens_by_segment for t in tokens):
+        return "dialog", tokens_by_segment
+    return found, tokens_by_segment
 
 
 def kind_of(key: str) -> str:
@@ -130,37 +170,15 @@ def kind_of(key: str) -> str:
     legal, privacy or consent copy is `legal`."""
     if key in LEGAL_KEYS:
         return "legal"
-    kind = base_kind_of(key)
-    if kind in PROSE_KINDS and re.fullmatch(r"[A-Za-z0-9_.\-]+", key or ""):
-        tokens = {t for s in re.split(r"[._\-]", key) if s for t in key_tokens(s)}
-        if tokens & LEGAL_WORDS:
+    kind, tokens_by_segment = _classify_key(key)
+    if kind in PROSE_KINDS and tokens_by_segment is not None:
+        if any(t in LEGAL_WORDS for tokens in tokens_by_segment for t in tokens):
             return "legal"
     return kind
 
 
 def base_kind_of(key: str) -> str:
-    if not key or re.search(r"\s", key) or not re.fullmatch(r"[A-Za-z0-9_.\-]+", key):
-        return "text"
-    segments = [s for s in re.split(r"[._\-]", key) if s]
-    tokens_by_segment = [key_tokens(s) for s in segments]
-    if segments[0].lower() in CLI_FIRST_SEGMENTS or any(s.lower() == "cli" for s in segments):
-        return "cli"
-    found = None
-    for tokens in reversed(tokens_by_segment):
-        joined = [a + b for a, b in zip(tokens, tokens[1:])]
-        for token in reversed(joined + tokens):
-            if token in KIND_WORDS:
-                found = KIND_WORDS[token]
-                break
-        if found:
-            break
-    if found is None:
-        return "text"
-    if found == "label" and NOT_LABEL_WORDS & set(tokens_by_segment[-1]):
-        return "status"
-    if found in ("hint", "text") and any(t in DIALOG_WORDS for tokens in tokens_by_segment for t in tokens):
-        return "dialog"
-    return found
+    return _classify_key(key)[0]
 
 
 def english(entry: object, key: str) -> str:
@@ -179,13 +197,26 @@ def english(entry: object, key: str) -> str:
 
 
 def tables(root: str) -> list[str]:
-    found = []
-    for top in TABLE_ROOTS:
-        base = os.path.join(root, top)
-        for directory, dirs, files in os.walk(base):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-            found += [os.path.join(directory, f) for f in files if f.endswith(".xcstrings")]
-    return sorted(found)
+    found: list[str] = []
+    stack = [os.path.join(root, top) for top in TABLE_ROOTS]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIRS:
+                                stack.append(entry.path)
+                        elif name.endswith(".xcstrings"):
+                            found.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort()
+    return found
 
 
 def schema_texts(root: str) -> tuple[list[Text], set[str]]:
@@ -213,20 +244,55 @@ def schema_texts(root: str) -> tuple[list[Text], set[str]]:
     return texts, owned
 
 
-def collect(root: str) -> list[Text]:
-    texts, owned = schema_texts(root)
-    for path in tables(root):
-        rel = os.path.relpath(path, root)
+_COLLECT_CTX: tuple[str, set[str]] | None = None
+
+
+def _collect_table_chunk(paths: list[str]) -> list[Text]:
+    assert _COLLECT_CTX is not None
+    root, owned = _COLLECT_CTX
+    prefix = root if root.endswith(os.sep) else root + os.sep
+    prefix_len = len(prefix)
+    out: list[Text] = []
+    for path in paths:
+        rel = path[prefix_len:] if path.startswith(prefix) else os.path.relpath(path, root)
         # An entry file of a one-file-per-key table (<Table>.xcstrings.d/<key>.xcstrings,
         # scripts/cmux-next/string_catalogs.py) is judged and listed as its table's.
-        if os.path.basename(os.path.dirname(rel)).endswith(".xcstrings.d"):
-            rel = os.path.dirname(rel)[: -len(".d")]
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
+        slash = rel.rfind(os.sep)
+        if slash > 0 and rel.endswith(".xcstrings.d", 0, slash):
+            rel = rel[: slash - 2]
+        with open(path, "rb") as handle:
+            data = json.loads(handle.read())
         for key, entry in (data.get("strings") or {}).items():
             if key in owned:
                 continue
-            texts.append(Text(rel, key, english(entry, key), kind_of(key)))
+            out.append(Text(rel, key, english(entry, key), kind_of(key)))
+    return out
+
+
+def collect(root: str) -> list[Text]:
+    texts, owned = schema_texts(root)
+    all_tables = tables(root)
+    global _COLLECT_CTX
+    _COLLECT_CTX = (root, owned)
+    workers = min(os.cpu_count() or 1, 16)
+    try:
+        if (len(all_tables) >= 128 and workers >= 2
+                and getattr(sys.modules.get(__name__), "_collect_table_chunk", None) is _collect_table_chunk):
+            chunks = [all_tables[i:i + 128] for i in range(0, len(all_tables), 128)]
+            if sys.platform.startswith("linux") and threading.active_count() == 1:
+                import multiprocessing
+                from concurrent.futures import ProcessPoolExecutor
+                with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                    for group in pool.map(_collect_table_chunk, chunks):
+                        texts.extend(group)
+            else:
+                with ThreadPoolExecutor(max_workers=min(workers, 8)) as pool:
+                    for group in pool.map(_collect_table_chunk, chunks):
+                        texts.extend(group)
+        else:
+            texts.extend(_collect_table_chunk(all_tables))
+    finally:
+        _COLLECT_CTX = None
     return texts
 
 
@@ -317,10 +383,10 @@ def judge(texts: list[Text], rows: dict[Row, tuple[int, int]],
     current: dict[Row, Text] = {}
     for text in texts:
         current.setdefault((text.path, text.key), text)
-    for row, text in sorted(current.items()):
+    over_budget = [(row, text) for row, text in current.items() if text.words > text.budget]
+    over_budget.sort(key=lambda item: item[0])
+    for row, text in over_budget:
         words = text.words
-        if words <= text.budget:
-            continue
         listed = rows.get(row)
         message = f"{text.path}: {text.key}: {words} words, budget {text.budget} for {text.kind} {LEO}"
         if listed is None:

@@ -1,6 +1,49 @@
 use super::*;
 use crate::config::StoreMode;
 
+/// OpenCode's initial session answer can precede provider discovery. On the
+/// same session a model selection can already see the extra provider.
+#[tokio::test]
+async fn a_provider_loaded_during_the_probe_survives_the_effort_walk() {
+    let script = r#"
+import json, sys
+initial = ["local/a", "local/b"]
+def options(model, ids):
+    return [{"id":"model", "type":"select", "category":"model", "currentValue":model,
+             "options":[{"value":v,"name":v} for v in ids]},
+            {"id":"effort", "type":"select", "category":"thought_level", "currentValue":"low",
+             "options":[{"value":v,"name":v} for v in (["low","high"] if model=="late/c" else ["low"])]}]
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg: continue
+    method = msg["method"]
+    if method == "initialize":
+        result = {"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}
+    elif method == "session/new":
+        result = {"sessionId":"s1","configOptions":options("local/a", initial)}
+    elif method == "session/set_config_option":
+        selection = msg["params"]["value"]
+        result = {"configOptions":options(selection, initial+["late/c"])}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":result}), flush=True)
+"#;
+    let hub = hub_with_harnesses(json!({"acme": {
+        "argv":["python3","-c",script], "family":"opencode",
+    }}));
+    let profile = hub.config.read().await.harnesses["acme"].clone();
+    hub.probe_one("acme", &profile).await.unwrap();
+    let listed = hub.model_lists.acp_list("acme").unwrap();
+    assert_eq!(
+        listed.models.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+        ["local/a", "local/b", "late/c"]
+    );
+    assert_eq!(
+        listed.efforts.get("late/c").map(Vec::as_slice),
+        Some(&["low", "high"].map(str::to_owned)[..])
+    );
+}
+
 fn hub(argv: &[&str]) -> Arc<Hub> {
     let mut cfg: Config =
         serde_json::from_value(json!({"harnesses": {"acme": {"argv": argv}}})).unwrap();
@@ -763,18 +806,6 @@ async fn an_updated_agy_whose_probe_failed_is_probed_again_once() {
     let changed = hub.changed_acp_fingerprints().await;
     assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per update");
-}
-
-/// The picker's reason for an Antigravity CLI too old for `agy acp` names its version and
-/// `agy update`, not the error its missing subcommand gave; a newer or unknown one keeps it.
-#[test]
-fn an_agy_older_than_its_acp_server_says_to_update() {
-    let hint = super::agy_too_old("antigravity", Some("1.4.12")).unwrap();
-    assert!(hint.contains("1.4.12") && hint.contains("agy update"), "{hint}");
-    assert_eq!(super::agy_too_old("antigravity", Some("1.5.0")), None);
-    assert_eq!(super::agy_too_old("antigravity", Some("1.5.24")), None);
-    assert_eq!(super::agy_too_old("antigravity", None), None);
-    assert_eq!(super::agy_too_old("gemini", Some("0.9.0")), None);
 }
 
 /// Signing into an ACP harness or switching accounts on disk (creating or modifying its auth file)

@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import AVFoundation
 import CmuxConversationGeometry
+import CmuxStreamingVideo
 import UIKit
 
 /// Messages' full-screen photo viewer.
@@ -41,6 +42,22 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     private let forwardButton = UIButton(type: .system)
     private let scrubberBar = UIView()
     private let scrubber = UISlider()
+    /// The scrubber's track: the part that has arrived drawn lighter (a streamed video's bytes as they come).
+    private let bufferedTrack = ConversationBufferedTrack()
+    private var statusObservation: NSKeyValueObservation?
+    /// The "Can't Play Video" alert shows once, from whichever says so first.
+    private var reportedFailure = false
+    /// The scrubber's and skip buttons' seeks, one at a time to the newest target.
+    private lazy var seekChaser = SeekChaser { [weak self] seconds, exact, done in
+        guard let player = self?.player else { return done() }
+        let tolerance: CMTime = exact ? .zero : .positiveInfinity
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in
+            Task { @MainActor in done() }
+        }
+    }
+    #if DEBUG
+    private var hud: StreamingVideoHUD?
+    #endif
     private let elapsedLabel = UILabel()
     private let remainingLabel = UILabel()
     private var timeObserver: Any?
@@ -218,8 +235,13 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
 
     private func setUpVideo() {
         guard let videoURL else { return }
-        let player = AVPlayer(url: videoURL)
+        let player = StreamingVideo.player(for: videoURL)
         player.actionAtItemEnd = .pause
+        // A stream that cannot go on (the Mac went away past the wait, the file changed) says so.
+        statusObservation = player.currentItem?.observe(\.status, options: [.new]) { @Sendable [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in self?.videoFailed() }
+        }
         self.player = player
         // The video draws over its poster, inside the photo's view: it flies, drags and shrinks with it.
         videoSurface.playerLayer?.player = player
@@ -260,15 +282,39 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         elapsedLabel.textAlignment = .left
         remainingLabel.textAlignment = .right
         scrubber.minimumTrackTintColor = .white
-        scrubber.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.3)
+        // The track behind is drawn by `bufferedTrack`, the arrived part lighter.
+        scrubber.maximumTrackTintColor = .clear
+        bufferedTrack.isUserInteractionEnabled = false
+        bufferedTrack.accessibilityIdentifier = "conversation.video.buffered"
+        #if DEBUG
+        // A plain view is not in the UI test's tree; the streaming runs read the arrived spans.
+        // VoiceOver keeps AVKit's behaviour (no buffered element) everywhere else.
+        bufferedTrack.isAccessibilityElement = StreamingVideoHUD.isEnabled
+        #endif
+        scrubberBar.addSubview(bufferedTrack)
         scrubber.setThumbImage(UIImage(), for: .normal)
         scrubber.accessibilityLabel = ConversationVideoStrings.position
         scrubber.addAction(UIAction { [weak self] _ in self?.isScrubbing = true }, for: .touchDown)
         scrubber.addAction(UIAction { [weak self] _ in self?.scrubbed() }, for: .valueChanged)
-        scrubber.addAction(UIAction { [weak self] _ in self?.isScrubbing = false }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        scrubber.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.isScrubbing = false
+            // The drag's last value, now exactly (the drag's seeks stopped at keyframes).
+            self.scrubbed()
+        }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
         scrubberBar.addSubview(scrubber)
         view.addSubview(scrubberBar)
         NotificationCenter.default.addObserver(self, selector: #selector(playedToEnd), name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
+        // A stream's failed read may only stall the item, never fail it: the stream says so itself.
+        NotificationCenter.default.addObserver(self, selector: #selector(streamFailed(_:)), name: StreamingVideo.didFail, object: nil)
+        #if DEBUG
+        if StreamingVideoHUD.isEnabled {
+            let hud = StreamingVideoHUD()
+            hud.attach(player, url: videoURL)
+            view.addSubview(hud)
+            self.hud = hud
+        }
+        #endif
         refreshTransport()
     }
 
@@ -318,6 +364,7 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         // U+2212, the minus Messages draws before the time left.
         remainingLabel.text = "\u{2212}" + ConversationVideoViewerLayout.clock(max(0, duration - time))
         if !isScrubbing { scrubber.value = duration > 0 ? Float(time / duration) : 0 }
+        bufferedTrack.spans = StreamingVideoBuffer.fractions(of: player.currentItem)
         let playing = player.rate > 0
         guard playing != showsPause else { return }
         showsPause = playing
@@ -344,15 +391,20 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
 
     private func skip(by seconds: Double) {
         let target = ConversationVideoViewerLayout.skipTarget(from: videoTime, by: seconds, duration: videoDuration)
-        player?.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        chase(to: CMTime(seconds: target, preferredTimescale: 600), exact: true)
         refreshTransport()
     }
 
     private func scrubbed() {
         let target = Double(scrubber.value) * videoDuration
-        player?.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // While the finger moves, the nearest keyframe (no decode from it); on release, the frame.
+        chase(to: CMTime(seconds: target, preferredTimescale: 600), exact: !isScrubbing)
         elapsedLabel.text = ConversationVideoViewerLayout.clock(target)
         remainingLabel.text = "\u{2212}" + ConversationVideoViewerLayout.clock(max(0, videoDuration - target))
+    }
+
+    private func chase(to time: CMTime, exact: Bool) {
+        seekChaser.chase(to: time.seconds, exact: exact)
     }
 
     @objc private func playedToEnd() {
@@ -373,6 +425,30 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         elapsedLabel.frame = CGRect(x: 16, y: 0, width: 52, height: bar.height)
         remainingLabel.frame = CGRect(x: bar.width - 16 - 58, y: 0, width: 58, height: bar.height)
         scrubber.frame = CGRect(x: elapsedLabel.frame.maxX + 6, y: 0, width: max(0, remainingLabel.frame.minX - 6 - elapsedLabel.frame.maxX - 6), height: bar.height)
+        bufferedTrack.frame = scrubber.convert(scrubber.trackRect(forBounds: scrubber.bounds), to: scrubberBar)
+        #if DEBUG
+        if let hud {
+            let size = hud.sizeThatFits(CGSize(width: view.bounds.width - 32, height: 80))
+            hud.frame = CGRect(x: 16, y: scrubberBar.frame.minY - size.height - 12, width: min(size.width, view.bounds.width - 32), height: size.height)
+        }
+        #endif
+    }
+
+    /// Posted from the stream's read task, off the main thread.
+    @objc nonisolated private func streamFailed(_ note: Notification) {
+        guard let failed = StreamingVideo.failedStream(note) else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let videoURL = self.videoURL, StreamingVideo.stream(failed, isBehind: videoURL) else { return }
+            self.videoFailed()
+        }
+    }
+
+    private func videoFailed() {
+        guard !reportedFailure else { return }
+        reportedFailure = true
+        player?.pause()
+        refreshTransport()
+        presentVideoAlert(title: ConversationVideoStrings.unplayableTitle, message: ConversationVideoStrings.unplayableMessage)
     }
 
     override func viewDidLayoutSubviews() {
@@ -533,6 +609,41 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         let activity = UIActivityViewController(activityItems: [item], applicationActivities: nil)
         activity.popoverPresentationController?.sourceView = shareButton
         present(activity, animated: true)
+    }
+}
+
+/// The viewer scrubber's track: white at 30% where nothing has arrived, at 55% where it has
+/// (AVKit's buffered bar), under the slider's white played part.
+final class ConversationBufferedTrack: UIView {
+    var spans: [ClosedRange<Double>] = [] {
+        didSet {
+            guard spans != oldValue else { return }
+            setNeedsDisplay()
+            accessibilityValue = spans.map { "\(Int(($0.lowerBound * 100).rounded()))-\(Int(($0.upperBound * 100).rounded()))" }.joined(separator: ",")
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        let track = bounds
+        let radius = track.height / 2
+        UIColor.white.withAlphaComponent(0.3).setFill()
+        UIBezierPath(roundedRect: track, cornerRadius: radius).fill()
+        UIColor.white.withAlphaComponent(0.55).setFill()
+        for span in spans {
+            let x = track.minX + track.width * span.lowerBound
+            let width = track.width * (span.upperBound - span.lowerBound)
+            UIBezierPath(roundedRect: CGRect(x: x, y: track.minY, width: width, height: track.height), cornerRadius: radius).fill()
+        }
     }
 }
 

@@ -13,12 +13,17 @@ newer commit wrote itself, and its own cases are in scripts/cmux-next/tests/base
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import multiprocessing
 import os
 import re
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 
 import sys
@@ -27,6 +32,12 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -37,7 +48,7 @@ import workflow_jobs  # noqa: E402
 from cmux_next_step_text import inline_steps  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
+DOC = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
 PUSH_SCRIPT = ROOT / "scripts/cmux-next/base-autofix-push.sh"
 SETTINGS = "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Settings.swift"
 EXPORT = "schemas/settings/settings-schema.json"
@@ -64,6 +75,105 @@ class BaseAutofixFinishes(unittest.TestCase):
         # A newer push still replaces a pending autofix, so at most one waits.
         self.assertFalse(DOC["jobs"]["autofix"]["concurrency"]["cancel-in-progress"])
 
+    def test_a_failed_repair_lands_the_others_and_ends_red(self):
+        # One failed repair (cargo fmt, 2026-12-21 to 12-25) ended the job before the commit, so nothing landed.
+        steps = DOC["jobs"]["autofix"]["steps"]
+        names = [s.get("name") for s in steps]
+        repair, push, red, marker = (names.index(n) for n in (
+            "Repair", "Push the repairs", "Name the repairs that failed", "Write the own-exports marker"))
+        self.assertTrue(repair < push < red < marker)
+        self.assertEqual(steps[red]["if"], "${{ !cancelled() }}")
+        for word in ("always()", "cancelled()", "failure()"):
+            self.assertNotIn(word, steps[marker]["if"], "the marker needs a green job, so the next run repeats a failed repair")
+
+        def run(index, cwd, temp):
+            env = {**os.environ, "RUNNER_TEMP": str(temp), "GITHUB_WORKSPACE": str(cwd), "GITHUB_SHA": "a" * 40,
+                   "GITHUB_STEP_SUMMARY": str(temp / "summary.md")}
+            return subprocess.run(["bash", "-c", steps[index]["run"]], cwd=cwd, env=env, capture_output=True, text=True)
+
+        for status, repair_code, red_code in ((0, 0, 0), (3, 0, 1), (1, 1, None)):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                cwd, temp = Path(folder) / "repo", Path(folder) / "temp"
+                (cwd / "scripts/cmux-next").mkdir(parents=True)
+                temp.mkdir()
+                script = cwd / "scripts/cmux-next/base-autofix-repair.sh"
+                named = "echo 'failed: cargo fmt in cmux-tui: broke'\n" if status == 3 else ""
+                script.write_text(f"#!/bin/sh\necho 'fixed: regenerated x'\n{named}exit {status}\n")
+                script.chmod(0o755)
+                self.assertEqual(run(repair, cwd, temp).returncode, repair_code)
+                if red_code is not None:
+                    done = run(red, cwd, temp)
+                    self.assertEqual(done.returncode, red_code, done.stderr)
+                    self.assertEqual("cargo fmt in cmux-tui: broke" in done.stdout, status == 3)
+
+    def test_the_batch_window_counts_only_a_finished_main_push(self):
+        # base-autofix-window.sh reads the step by name. The CI target graph's own commit held the next runs for 120
+        # minutes after a main push that landed nothing (run 51885991602, 2026-12-26).
+        steps = DOC["jobs"]["autofix"]["steps"]
+        names = [s.get("name") for s in steps]
+        self.assertIn("The main push finished", names)
+        push, finished = names.index("Push the repairs"), names.index("The main push finished")
+        self.assertEqual(finished, push + 1)
+        self.assertEqual(steps[push]["id"], "push")
+        self.assertEqual(steps[finished]["if"], "steps.push.outcome == 'success' && steps.push.outputs.left != 'true'"
+                                                " && vars.CMUX_NEXT_BASE_AUTOFIX == '1'")
+        window = (ROOT / "scripts/cmux-next/base-autofix-window.sh").read_text()
+        self.assertIn('finished_step="The main push finished"\n', window)
+        others = [s.get("name") for name, job in DOC["jobs"].items() if name != "autofix" for s in job.get("steps", [])]
+        self.assertNotIn("The main push finished", others)
+
+    def test_a_refused_settings_schema_leaves_the_other_repairs(self):
+        steps = DOC["jobs"]["autofix"]["steps"]
+        gate = next(s for s in steps if s.get("name") == "The daemon parses the regenerated settings schema")
+        push = next(s for s in steps if s.get("name") == "Push the repairs")
+        self.assertIn(f"steps.{gate['id']}.outputs.empty != 'true'", push["if"])
+        keys, reference = "schemas/settings/published-keys.txt", "web/data/next-docs/settings-reference.generated.json"
+        for others in (True, False):
+            with self.subTest(others=others), tempfile.TemporaryDirectory() as folder:
+                repo, temp = Path(folder) / "repo", Path(folder) / "temp"
+                (temp / "bin").mkdir(parents=True)
+
+                def write(path, text):
+                    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                    (repo / path).write_text(text)
+
+                write("cmux-tui/Cargo.toml", "[workspace]\n")
+                write("scripts/cmux-next/settings-exports.txt", f"# the exports\n{EXPORT}\n")
+                # The snapshot is made from both exports, as defaults_guard.py makes it.
+                write("scripts/ci/defaults_guard.py", "from pathlib import Path\n"
+                      f"Path({SNAPSHOT!r}).write_text(Path({EXPORT!r}).read_text() + Path({SURFACES!r}).read_text())\n")
+                for path in (EXPORT, SURFACES, keys, reference):
+                    write(path, "old\n")
+                write(SNAPSHOT, "old\nold\n")
+                git(repo, "init", "-q")
+                git(repo, "config", "user.name", "t")
+                git(repo, "config", "user.email", "t@t")
+                git(repo, "add", "-A")
+                git(repo, "commit", "-qm", "base")
+                for path in (EXPORT, keys, reference):
+                    write(path, "refused\n")
+                if others:
+                    write(SURFACES, "new\n")
+                write(SNAPSHOT, "refused\n" + ("new\n" if others else "old\n"))
+                git(repo, "commit", "-qam", f"chore(next): base autofix\n\n- regenerated {EXPORT}\n- regenerated {SURFACES}")
+                cargo = temp / "bin/cargo"
+                cargo.write_text(f"#!/bin/sh\ngrep -q refused ../{EXPORT} || exit 0\necho 'test schema::parses ... FAILED'\nexit 1\n")
+                cargo.chmod(0o755)
+                done = subprocess.run(["bash", "-c", gate["run"]], cwd=repo, capture_output=True, text=True, env={
+                    **os.environ, "PATH": f"{temp / 'bin'}:{os.environ['PATH']}", "RUNNER_TEMP": str(temp),
+                    "GITHUB_OUTPUT": str(temp / "output"), "GITHUB_STEP_SUMMARY": str(temp / "summary.md")})
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn("settings schema: ", (temp / "base-autofix-failed.txt").read_text())
+                output = (temp / "output").read_text() if (temp / "output").exists() else ""
+                self.assertEqual("empty=true" in output, not others)
+                if others:
+                    self.assertEqual(git(repo, "diff", "--name-only", "HEAD~1", "HEAD").split(), [SURFACES, SNAPSHOT])
+                    self.assertEqual(git(repo, "show", f"HEAD:{SNAPSHOT}"), "old\nnew")
+                    self.assertEqual(git(repo, "status", "--porcelain"), "")
+                    message = git(repo, "log", "-1", "--format=%B")
+                    self.assertIn(SURFACES, message)
+                    self.assertNotIn(EXPORT, message)
+
     def test_a_queued_mac_export_job_keeps_its_place(self):
         # 2026-10-21 11:15-11:36Z: with the Mac runners saturated, every run's Mac job waited minutes for a
         # runner and the next push replaced it while pending, so none ever started (no export after 02:14Z).
@@ -77,6 +187,43 @@ class BaseAutofixFinishes(unittest.TestCase):
         self.assertIn("$GITHUB_RUN_ID", busy["run"])
         self.assertIn("GITHUB_OUTPUT", busy["run"])
         self.assertIn("needs.action-areas.outputs.mac_busy != 'true'", DOC["jobs"]["action-exports"]["if"])
+
+    def test_a_push_lands_its_quick_repairs_without_the_exports(self):
+        # One group for the whole workflow let the exports (a wait of up to 45 minutes, then a Mac) hold every quick
+        # repair: 65 to 116 minutes a run on 2026-12-25. A push run leaves them to a dispatched run of its own group.
+        self.assertIn("workflow_dispatch", DOC[True])
+        self.assertIn("github.event_name == 'workflow_dispatch' && '-exports'", DOC["concurrency"]["group"])
+        self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", DOC["jobs"]["window"]["if"])
+        busy = next(s for s in DOC["jobs"]["action-areas"]["steps"] if s.get("id") == "busy")
+        start = next(s for s in DOC["jobs"]["mac-exports-deferred"]["steps"] if "gh workflow run" in s.get("run", ""))
+        self.assertIn("github.event_name == 'push'", start["if"])
+        self.assertEqual(DOC["jobs"]["mac-exports-deferred"]["permissions"], {"actions": "write"})
+
+        def run(step, repo, **env):
+            return subprocess.run(["bash", "-e", "-c", step["run"]], cwd=repo, capture_output=True, text=True, env={
+                **os.environ, "PATH": f"{repo / 'bin'}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(repo / "output"),
+                "GITHUB_STEP_SUMMARY": str(repo / "summary.md"), "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7",
+                "GITHUB_REF_NAME": "feat-cmux-next", "COALESCE": "", **env})
+
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            for path, text in (("scripts/cmux-next/base-autofix-mac-busy.sh", "echo mac_busy=false\n"),
+                               ("bin/gh", 'echo "$@" >> gh.log\n[ ! -e refuse ]\n')):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(f"#!/bin/sh\n{text}")
+                (repo / path).chmod(0o755)
+            for event, coalesce, left in (("push", "", "true"), ("push", "0", "false"), ("workflow_dispatch", "", "false")):
+                with self.subTest(event=event, coalesce=coalesce):
+                    (repo / "output").write_text("")
+                    done = run(busy, repo, GITHUB_EVENT_NAME=event, COALESCE=coalesce)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual((repo / "output").read_text(), f"mac_busy={left}\n")
+            self.assertEqual(run(start, repo).returncode, 0)
+            self.assertEqual((repo / "gh.log").read_text().split(),
+                             "workflow run cmux-next-base-autofix.yml -R o/r --ref feat-cmux-next".split())
+            # Nothing else would make the exports, so a refused start is red.
+            (repo / "refuse").touch()
+            self.assertNotEqual(run(start, repo).returncode, 0)
 
     def test_a_deferred_run_is_not_red(self):
         # While the Mac runners are saturated most runs defer, and base-red-watch would blame each red one
@@ -687,6 +834,53 @@ sys.exit(subprocess.run(["jq", "-r", sys.argv[4], {str(data)!r}]).returncode)
 
 
 
+class ExportsWaitToken(unittest.TestCase):
+    """The up to 45-minute wait can outlive the CI pool token it started with."""
+
+    def reads(self, spare: str) -> tuple[list[str], str]:
+        """Three reads while the pool token expires after the first: the tokens GitHub saw, and the miss."""
+        import email.message
+        import urllib.error
+        from unittest import mock
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts/cmux-next"), *sys.path]):
+            import base_autofix_pushed_exports as px
+        seen: list[str] = []
+
+        class Answer(io.BytesIO):
+            headers = email.message.Message()
+
+        def urlopen(request, timeout):
+            seen.append(request.get_header("Authorization").removeprefix("Bearer "))
+            if seen[-1] == "pool" and len(seen) > 1:
+                raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", email.message.Message(), io.BytesIO())
+            return Answer(b'{"id": 1}')
+
+        api = px.Api("pool", "o/r", "https://api.invalid", time.monotonic() + 60, **({"spare": spare} if spare else {}))
+        with mock.patch.object(px.urllib.request, "urlopen", urlopen), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                for run in range(3):
+                    self.assertEqual(api.json(f"actions/runs/{run}"), {"id": 1})
+            except px.Miss as why:
+                return seen, str(why)
+        return seen, ""
+
+    def test_an_expired_pool_token_goes_on_with_the_spare(self):
+        self.assertEqual(self.reads("spare"), (["pool", "pool", "spare", "spare"], ""))
+
+    def test_without_a_spare_an_expired_token_ends_the_wait(self):
+        seen, miss = self.reads("")
+        self.assertEqual(seen, ["pool", "pool"])
+        self.assertIn("401", miss)
+
+    def test_the_wait_gets_a_spare_only_beside_a_pool_token(self):
+        steps = {step.get("id"): step for step in DOC["jobs"]["pushed-exports"]["steps"]}
+        self.assertIn("read-token-spare", steps)
+        spare = steps["read-token-spare"]
+        self.assertIn("steps.read-token-pool.outputs.token != ''", spare["if"])
+        self.assertEqual(spare["with"]["permission-actions"], "read")
+        self.assertEqual(steps["lookup"]["env"]["GH_TOKEN_SPARE"], "${{ steps.read-token-spare.outputs.token }}")
+
+
 class CompileGate(unittest.TestCase):
     """scripts/cmux-next/base-autofix-compile-gate.sh against a local remote and a fake gh."""
 
@@ -782,7 +976,7 @@ class ObjcProbeFlag(unittest.TestCase):
 
 def workflow_docs():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        yield path.name, yaml.safe_load(path.read_text())
+        yield path.name, _safe_load_yaml(path.read_text())
 
 
 def pushes_the_branch(step: dict) -> bool:
@@ -847,7 +1041,142 @@ class BotPushesStartWorkflows(unittest.TestCase):
                 self.assertTrue(message.startswith(SELF_COMMIT_PREFIXES), message)
 
 
-DOC_NEXT = yaml.safe_load(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()))
+DOC_NEXT = _safe_load_yaml(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()))
+
+
+def _available_cpus_base_autofix():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_base_autofix(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_base_autofix_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_base_autofix():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+
+    workers = min(len(work), min(_available_cpus_base_autofix(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_base_autofix(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_base_autofix_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
 
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CMUX_NEXT_BASE_AUTOFIX_FINISHES_SERIAL") != "1"
+        and _available_cpus_base_autofix() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_base_autofix())
     unittest.main()

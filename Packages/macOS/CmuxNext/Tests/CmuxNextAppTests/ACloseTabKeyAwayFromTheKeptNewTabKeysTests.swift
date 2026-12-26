@@ -3,6 +3,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextFocusUI
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -41,7 +42,7 @@ import Testing
 ///   not run: a split that the daemon makes with no stand-in pane (the same-tree daemon makes each split with a
 ///   stand-in).
 /// - A failure of a line that starts with `setup:` is no result.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"), .inTreePagesOff)
+@MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"), .inTreePagesOff, .closesItsWindows)
 struct ACloseTabKeyAwayFromTheKeptNewTabKeysTests {
     private typealias Rows = ACloseTabKeyAfterKeptNewTabKeysTests
     private typealias Counts = AHoldsEndCountsItsTabKeyPairsAndLostCloseKeysTests

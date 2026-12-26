@@ -5,7 +5,7 @@ import Foundation
 /// (`conversation-attachment-*`) and the Cloud proxy (`cloud-attachment-*`)
 /// take the same steps; `Upload` and `Read` name the commands, the
 /// timeouts how long each step may take (a Cloud `commit` sends the bytes on).
-struct AttachmentTransfer<Upload: AttachmentUploadStep, Read: AttachmentReadStep> {
+struct AttachmentTransfer<Upload: AttachmentUploadStep, Read: AttachmentReadStep>: Sendable {
     let connection: DaemonConnection
     /// `begin`'s deadline; nil: the connection's default.
     var beginTimeout: Duration?
@@ -18,8 +18,8 @@ struct AttachmentTransfer<Upload: AttachmentUploadStep, Read: AttachmentReadStep
     /// conversation already holds returns the kept record without sending
     /// bytes. `progress` gets the fraction sent, 0...1. A failure after
     /// `begin` cancels the upload on the daemon (best effort).
-    func upload(conversation: String, attachment: ConversationAttachment, file: URL, posterFile: URL?, previewFile: URL?,
-                progress: (Double) -> Void) async throws -> StoredConversationAttachment {
+    @concurrent func upload(conversation: String, attachment: ConversationAttachment, file: URL, posterFile: URL?, previewFile: URL?,
+                            progress: @Sendable (Double) -> Void) async throws -> StoredConversationAttachment {
         let beginStep = Upload(step: .begin(conversation: conversation, attachment: attachment))
         let begun = if let beginTimeout {
             try await connection.request(beginStep, timeout: beginTimeout)
@@ -78,7 +78,7 @@ struct AttachmentTransfer<Upload: AttachmentUploadStep, Read: AttachmentReadStep
     /// atomically: the bytes land in a temporary file beside it that moves
     /// into place only when complete, so a cancelled read leaves nothing.
     /// Returns the variant's mime type.
-    func download(conversation: String, hash: String, variant: ConversationAttachmentVariant, to destination: URL) async throws -> String {
+    @concurrent func download(conversation: String, hash: String, variant: ConversationAttachmentVariant, to destination: URL) async throws -> String {
         let directory = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).partial")

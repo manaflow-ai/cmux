@@ -36,7 +36,7 @@ struct BrowserSettingsPage: View {
             } header: {
                 Text("Open New Pages")
             } footer: {
-                Text("For browser tabs opened from now on, here or on the Mac. A tab's menu still switches it with Open on \(CmuxMobileDevice.name) or Mirror from Mac.")
+                Text(verbatim: String(localized: "mobile.settings.browser.openDefaultFooter", defaultValue: "Every browser tab follows this, open ones too. A tab you move with Open on \(CmuxMobileDevice.name) or Mirror from Mac stays put.", bundle: .module))
             }
             if settings.browserOpenDefault == .automatic {
                 Section {

@@ -466,6 +466,36 @@ impl Sum {
     }
 }
 
+#[derive(Default)]
+struct NodeTotals {
+    count: u64,
+    failed: u64,
+    ms: u64,
+    prompts: u64,
+    sum: Sum,
+}
+
+impl NodeTotals {
+    fn add(&mut self, e: &Value) {
+        self.count += 1;
+        self.failed += u64::from(e["ok"] != true);
+        self.ms += n(e, "ms");
+        self.prompts += n(e, "prompts");
+        self.sum.add(&e["usage"]);
+        self.sum.cost(e.get("cost_usd").and_then(Value::as_f64));
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "count": self.count,
+            "failed": self.failed,
+            "mean_ms": self.ms.checked_div(self.count).unwrap_or(0),
+            "prompts": self.prompts,
+            "totals": self.sum.json(),
+        })
+    }
+}
+
 type Tools = BTreeMap<String, (u64, u64, u64)>;
 
 fn add_tool(tools: &mut Tools, e: &Value) {
@@ -500,13 +530,10 @@ pub fn stats(events: &[Value]) -> Value {
     let mut turn_tools: BTreeMap<String, Tools> = BTreeMap::new();
     let mut all_tools = Tools::new();
     let mut sub_tools = Tools::new();
-    let (mut turn_sum, mut first_sum, mut node_sum, mut sub_sum) = (
-        Sum::default(),
-        Sum::default(),
-        Sum::default(),
-        Sum::default(),
-    );
-    let (mut nodes, mut nodes_failed, mut node_ms, mut node_prompts) = (0u64, 0u64, 0u64, 0u64);
+    let (mut turn_sum, mut first_sum, mut sub_sum) =
+        (Sum::default(), Sum::default(), Sum::default());
+    let mut nodes = NodeTotals::default();
+    let mut auxiliary = BTreeMap::<&str, NodeTotals>::new();
     let (mut spawns, mut subs_started, mut subs_done, mut reports, mut tells, mut inputs) =
         (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let mut workspace_failures = 0u64;
@@ -578,14 +605,11 @@ pub fn stats(events: &[Value]) -> Value {
                 t.insert("ttft_ms".into(), e["ttft_ms"].clone());
             }
             "node" => {
-                nodes += 1;
-                if e["ok"] != true {
-                    nodes_failed += 1;
+                if let Some(name) = crate::trace::auxiliary(e) {
+                    auxiliary.entry(name).or_default().add(e);
+                } else {
+                    nodes.add(e);
                 }
-                node_ms += n(e, "ms");
-                node_prompts += n(e, "prompts");
-                node_sum.add(&e["usage"]);
-                node_sum.cost(e.get("cost_usd").and_then(Value::as_f64));
             }
             "spawn" => spawns += 1,
             "subagent.start" => subs_started += 1,
@@ -631,13 +655,8 @@ pub fn stats(events: &[Value]) -> Value {
             "tools": tools_json(&all_tools),
             "rows": rows,
         },
-        "nodes": {
-            "count": nodes,
-            "failed": nodes_failed,
-            "mean_ms": node_ms.checked_div(nodes).unwrap_or(0),
-            "prompts": node_prompts,
-            "totals": node_sum.json(),
-        },
+        "nodes": nodes.json(),
+        "auxiliary": auxiliary.into_iter().map(|(name, totals)| (name, totals.json())).collect::<BTreeMap<_, _>>(),
         "subagents": {
             "spawns": spawns,
             "started": subs_started,
@@ -743,6 +762,19 @@ pub fn stats_text(s: &Value, dir: &Path) -> String {
         n(nd, "prompts"),
         sum_line(&nd["totals"])
     ));
+    if let Some(groups) = s["auxiliary"].as_object() {
+        for (name, group) in groups {
+            out.push_str(&format!(
+                "\n{} {} ({} failed), mean {} ms, {} prompt(s)\n  {}\n",
+                name.replace('_', " ").to_uppercase(),
+                n(group, "count"),
+                n(group, "failed"),
+                n(group, "mean_ms"),
+                n(group, "prompts"),
+                sum_line(&group["totals"])
+            ));
+        }
+    }
     let sb = &s["subagents"];
     out.push_str(&format!(
         "\nSUBAGENTS spawns {}, started {}, finished {}, reports logged {}, tells {}, user messages {}, workspace failures {}\n  requests: {}\n  tool calls: {}\n",

@@ -106,3 +106,24 @@ fn an_agent_chat_repl_call_gets_its_own_session() {
     let session = long["session"].as_str().unwrap();
     assert!(session.starts_with("agent-abxx") && session.len() == 64, "{session}");
 }
+
+#[test]
+fn a_chief_repl_uses_its_session_workspace_even_in_another_apps_terminal() {
+    use serde_json::json;
+    for call in ["browser.repl.eval", "browser.repl.open", "browser.repl.reset"] {
+        for expected in [None, Some("39CD8983-228F-4E0F-9121-1658180FABC9")] {
+            let env = |key: &str| match key {
+                "CMUX_CHIEF_OWNER_SOCKET" => Some("/a/owner.sock".into()),
+                "CMUX_TUI_TERMINAL_ID" | "CMUX_WORKSPACE_ID" => Some("launcher".into()),
+                "CMUX_CHIEF_BROWSER_WORKSPACE" => expected.map(str::to_owned),
+                "CMUX_AGENT_SESSION_ID" => Some("child".into()),
+                _ => None,
+            };
+            let params =
+                with_caller_identity(call, json!({"workspace":"other","terminal":"other"}), env);
+            assert_eq!(params["session"], "agent-child");
+            assert!(params.get("terminal").is_none());
+            assert_eq!(params.get("workspace").and_then(Value::as_str), expected);
+        }
+    }
+}

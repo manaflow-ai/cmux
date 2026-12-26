@@ -5,6 +5,8 @@
 //! `CmuxSettings` `BrowserExternalURLPolicy`), with its exact bounds and its
 //! exact accept and refuse rules for a regex ([`regex_accepts`]).
 
+use std::borrow::Cow;
+
 use regex::{Regex, RegexBuilder};
 
 /// The longest target a matcher considers, in UTF-8 bytes.
@@ -55,23 +57,104 @@ impl Matcher {
 
     /// Whether a rule matches `target` (a URL's absolute string).
     pub fn matches(&self, target: &str) -> bool {
-        if target.len() > MAXIMUM_TARGET_LENGTH {
+        if target.len() > MAXIMUM_TARGET_LENGTH || self.compiled.is_empty() {
             return false;
         }
-        let needs_normalized = self.compiled.iter().any(|c| matches!(c, Compiled::Wildcard(_)));
-        let normalized = if needs_normalized { target.to_lowercase() } else { String::new() };
-        let characters: Vec<char> = normalized.chars().collect();
-        let lowered_target = target.to_lowercase();
+        let lowered = lowercase_cow(target);
+        let mut characters: Option<Vec<char>> = None;
         self.compiled.iter().any(|pattern| {
             let mut budget = MAXIMUM_MATCH_OPERATIONS_PER_PATTERN;
-            pattern.matches(target, &lowered_target, &characters, &normalized, &mut budget)
+            pattern.matches(target, &lowered, &mut characters, &mut budget)
         })
     }
 }
 
-/// Whether one rule list matches `target`.
+#[inline]
+fn lowercase_cow(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            Cow::Owned(text.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(text)
+        }
+    } else {
+        Cow::Owned(text.to_lowercase())
+    }
+}
+
+#[inline]
+fn contains_lowercase_needle(lowered_haystack: &str, pattern: &str) -> bool {
+    if pattern.is_empty() {
+        return true;
+    }
+    if pattern.is_ascii() {
+        if !pattern.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return lowered_haystack.contains(pattern);
+        }
+        let needle = pattern.as_bytes();
+        return lowered_haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle));
+    }
+    lowered_haystack.contains(pattern.to_lowercase().as_str())
+}
+
+/// Whether one rule list matches `target` without eagerly compiling patterns after the first match
+/// or allocating `Compiled` / `String` structures for plain literal rules.
 pub fn matches<S: AsRef<str>>(patterns: &[S], target: &str) -> bool {
-    Matcher::new(patterns).matches(target)
+    if target.len() > MAXIMUM_TARGET_LENGTH || patterns.is_empty() {
+        return false;
+    }
+    let lowered = lowercase_cow(target);
+    let mut characters: Option<Vec<char>> = None;
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut count = 0usize;
+    let mut total = 0usize;
+    for value in patterns.iter().take(MAXIMUM_INPUT_VALUE_COUNT) {
+        if total >= MAXIMUM_TOTAL_PATTERN_LENGTH {
+            return false;
+        }
+        let raw = value.as_ref();
+        let bounded: Cow<'_, str> = if raw.len() <= MAXIMUM_TOTAL_PATTERN_LENGTH {
+            Cow::Borrowed(raw)
+        } else {
+            Cow::Owned(raw.chars().take(MAXIMUM_TOTAL_PATTERN_LENGTH).collect())
+        };
+        for token in bounded.split(is_newline) {
+            let normalized = token.trim();
+            if normalized.is_empty() || normalized.starts_with('#') {
+                continue;
+            }
+            if count > 0 && seen.contains(normalized) {
+                continue;
+            }
+            let length =
+                if normalized.is_ascii() { normalized.len() } else { normalized.chars().count() };
+            if count >= MAXIMUM_PATTERN_COUNT || total + length > MAXIMUM_TOTAL_PATTERN_LENGTH {
+                return false;
+            }
+            count += 1;
+            total += length;
+            if normalized.len() <= MAXIMUM_PATTERN_LENGTH {
+                let is_re =
+                    normalized.get(..3).is_some_and(|prefix| prefix.eq_ignore_ascii_case("re:"));
+                if !is_re && !normalized.contains(['*', '?']) && !is_regex_shaped(normalized) {
+                    if contains_lowercase_needle(&lowered, normalized) {
+                        return true;
+                    }
+                } else {
+                    let compiled = compile(normalized);
+                    let mut budget = MAXIMUM_MATCH_OPERATIONS_PER_PATTERN;
+                    if compiled.matches(target, &lowered, &mut characters, &mut budget) {
+                        return true;
+                    }
+                }
+            }
+            seen.insert(normalized.to_owned());
+        }
+    }
+    false
 }
 
 #[derive(Debug, Clone)]
@@ -90,12 +173,11 @@ impl Compiled {
         &self,
         target: &str,
         lowered_target: &str,
-        characters: &[char],
-        normalized: &str,
+        characters: &mut Option<Vec<char>>,
         budget: &mut i64,
     ) -> bool {
         match self {
-            Self::Wildcard(wildcard) => wildcard.matches(characters, normalized, budget),
+            Self::Wildcard(wildcard) => wildcard.matches(lowered_target, characters, budget),
             Self::Literal(literal) => lowered_target.contains(literal.as_str()),
             Self::LiteralFallback(literal, regex) => {
                 lowered_target.contains(literal.as_str())
@@ -145,8 +227,9 @@ fn make_regex(expression: &str) -> Option<Regex> {
 }
 
 fn is_regex_shaped(pattern: &str) -> bool {
-    pattern.chars().any(|c| "\\^$+()[]{}|".contains(c))
-        || pattern.contains(".*")
+    pattern.as_bytes().iter().any(|&b| {
+        matches!(b, b'\\' | b'^' | b'$' | b'+' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'|')
+    }) || pattern.contains(".*")
         || pattern.contains(".+")
 }
 
@@ -257,22 +340,30 @@ fn normalized_patterns<S: AsRef<str>>(values: &[S]) -> Vec<String> {
         if total >= MAXIMUM_TOTAL_PATTERN_LENGTH {
             return result;
         }
-        let bounded: String = value.as_ref().chars().take(MAXIMUM_TOTAL_PATTERN_LENGTH).collect();
+        let raw = value.as_ref();
+        let bounded: Cow<'_, str> = if raw.len() <= MAXIMUM_TOTAL_PATTERN_LENGTH {
+            Cow::Borrowed(raw)
+        } else {
+            Cow::Owned(raw.chars().take(MAXIMUM_TOTAL_PATTERN_LENGTH).collect())
+        };
         for token in bounded.split(is_newline) {
             let normalized = token.trim();
             if normalized.is_empty() || normalized.starts_with('#') {
                 continue;
             }
-            if !seen.insert(normalized.to_owned()) {
+            if seen.contains(normalized) {
                 continue;
             }
-            let length = normalized.chars().count();
+            let length =
+                if normalized.is_ascii() { normalized.len() } else { normalized.chars().count() };
             if result.len() >= MAXIMUM_PATTERN_COUNT
                 || total + length > MAXIMUM_TOTAL_PATTERN_LENGTH
             {
                 return result;
             }
-            result.push(normalized.to_owned());
+            let owned = normalized.to_owned();
+            seen.insert(owned.clone());
+            result.push(owned);
             total += length;
         }
     }
@@ -354,38 +445,92 @@ impl Wildcard {
         Some(Self { literal_anchor, tokens })
     }
 
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "positions come from the value's own length or search, so they are in range"
-    )]
-    fn matches(&self, characters: &[char], normalized: &str, budget: &mut i64) -> bool {
+    fn matches(
+        &self,
+        normalized: &str,
+        characters_slot: &mut Option<Vec<char>>,
+        budget: &mut i64,
+    ) -> bool {
         if let Some(anchor) = &self.literal_anchor
             && !normalized.contains(anchor.as_str())
         {
             return false;
         }
+        if normalized.is_ascii() {
+            return self.matches_ascii(normalized.as_bytes(), budget);
+        }
+        let characters = characters_slot.get_or_insert_with(|| normalized.chars().collect());
+        self.matches_chars(characters, budget)
+    }
+
+    fn matches_ascii(&self, bytes: &[u8], budget: &mut i64) -> bool {
         let tokens = &self.tokens;
         let mut token = 0;
         let mut character = 0;
         let mut last_star: Option<usize> = None;
         let mut star_match = 0;
-        while character < characters.len() {
+        while let Some(&byte) = bytes.get(character) {
             *budget -= 1;
             if *budget < 0 {
                 return false;
             }
-            if token < tokens.len() {
-                let matched = match tokens[token] {
+            if let Some(&tok) = tokens.get(token) {
+                let matched = match tok {
                     Token::Star => false,
                     Token::One => true,
-                    Token::Literal(literal) => literal == characters[character],
+                    Token::Literal(literal) => literal == char::from(byte),
                 };
                 if matched {
                     token += 1;
                     character += 1;
                     continue;
                 }
-                if tokens[token] == Token::Star {
+                if tok == Token::Star {
+                    last_star = Some(token);
+                    token += 1;
+                    star_match = character;
+                    continue;
+                }
+            }
+            if let Some(star) = last_star
+                && star_match < bytes.len()
+            {
+                token = star + 1;
+                star_match += 1;
+                character = star_match;
+                continue;
+            }
+            return false;
+        }
+        while tokens.get(token) == Some(&Token::Star) {
+            token += 1;
+        }
+        token == tokens.len()
+    }
+
+    fn matches_chars(&self, characters: &[char], budget: &mut i64) -> bool {
+        let tokens = &self.tokens;
+        let mut token = 0;
+        let mut character = 0;
+        let mut last_star: Option<usize> = None;
+        let mut star_match = 0;
+        while let Some(&ch) = characters.get(character) {
+            *budget -= 1;
+            if *budget < 0 {
+                return false;
+            }
+            if let Some(&tok) = tokens.get(token) {
+                let matched = match tok {
+                    Token::Star => false,
+                    Token::One => true,
+                    Token::Literal(literal) => literal == ch,
+                };
+                if matched {
+                    token += 1;
+                    character += 1;
+                    continue;
+                }
+                if tok == Token::Star {
                     last_star = Some(token);
                     token += 1;
                     star_match = character;
@@ -402,7 +547,7 @@ impl Wildcard {
             }
             return false;
         }
-        while token < tokens.len() && tokens[token] == Token::Star {
+        while tokens.get(token) == Some(&Token::Star) {
             token += 1;
         }
         token == tokens.len()

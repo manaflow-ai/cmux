@@ -1,6 +1,17 @@
-package import CmuxNextControl
-package import CmuxNextSettings
 import Foundation
+
+/// A typed refusal or failure from ``FeedbackControl/submit(email:body:imagePaths:metadata:)``.
+package nonisolated struct FeedbackControlError: Error, Equatable, Sendable {
+    package let code: String
+    package let message: String
+    package let invalidPath: String?
+
+    package init(code: String, message: String, invalidPath: String? = nil) {
+        self.code = code
+        self.message = message
+        self.invalidPath = invalidPath
+    }
+}
 
 /// `feedback.submit {email, body, image_paths}`: sends a report without the composer, as cmux Classic's
 /// `cmux feedback --email E --body B [--image P ...]` did, and answers `{submitted: true, attachment_count}`.
@@ -9,11 +20,12 @@ import Foundation
 /// `request_failed`. Each message is the composer's own red line. It shows nothing and moves no focus. Not in
 /// a remote relay allowlist: it emails the team from this Mac.
 package nonisolated struct FeedbackControl: Sendable {
+    package static let methodName = "feedback.submit"
     /// Covers video preparation + the 60 s upload timeout in FeedbackClient.
     package static let deadline: Duration = .seconds(70)
 
     let client: FeedbackClient
-    let metadata: @MainActor @Sendable () -> FeedbackAppMetadata
+    package let metadata: @MainActor @Sendable () -> FeedbackAppMetadata
 
     package init(client: FeedbackClient = FeedbackClient(),
                  metadata: @escaping @MainActor @Sendable () -> FeedbackAppMetadata = { FeedbackAppMetadata.current() }) {
@@ -21,28 +33,16 @@ package nonisolated struct FeedbackControl: Sendable {
         self.metadata = metadata
     }
 
-    package func methods() -> [ControlMethod] {
-        [
-            .mainActor("feedback.submit") { [self] call in
-                let email = call.params["email"]?.stringValue ?? ""
-                let body = call.params["body"]?.stringValue ?? ""
-                let paths = call.params["image_paths"]?.arrayValue?.compactMap(\.stringValue) ?? []
-                let metadata = self.metadata()
-                return .followUp { try await self.submit(email: email, body: body, imagePaths: paths, metadata: metadata) }
-            }.withDeadline(.fixed(Self.deadline)),
-        ]
-    }
-
     /// Checks the draft as the composer's Send does, reads the images, then posts.
     @concurrent
     package func submit(email: String, body: String, imagePaths: [String],
-                        metadata: FeedbackAppMetadata) async throws(ControlError) -> JSONValue {
+                        metadata: FeedbackAppMetadata) async throws(FeedbackControlError) -> Int {
         var draft = FeedbackDraft(email: email, message: body)
         if let problem = draft.problem(client.settings) { throw Self.invalid(FeedbackStrings.message(for: problem)) }
         if imagePaths.count > client.settings.maxAttachmentCount { throw Self.invalid(FeedbackStrings.tooManyFiles) }
         for item in await FeedbackAttachment.read(imagePaths.map { URL(fileURLWithPath: $0) }) {
             guard let attachment = item.attachment else {
-                throw Self.invalid(FeedbackStrings.invalidImageSelection, data: ["path": .string(item.url.path)])
+                throw Self.invalid(FeedbackStrings.invalidImageSelection, invalidPath: item.url.path)
             }
             draft.attachments.append(attachment)
         }
@@ -50,12 +50,12 @@ package nonisolated struct FeedbackControl: Sendable {
         do throws(FeedbackSubmissionError) {
             try await client.submit(draft, metadata: metadata)
         } catch {
-            throw ControlError(code: "request_failed", message: FeedbackStrings.message(for: error))
+            throw FeedbackControlError(code: "request_failed", message: FeedbackStrings.message(for: error))
         }
-        return ["submitted": .bool(true), "attachment_count": .number(Double(draft.attachments.count))]
+        return draft.attachments.count
     }
 
-    private static func invalid(_ message: String, data: JSONValue? = nil) -> ControlError {
-        ControlError(code: "invalid_params", message: message, data: data)
+    private static func invalid(_ message: String, invalidPath: String? = nil) -> FeedbackControlError {
+        FeedbackControlError(code: "invalid_params", message: message, invalidPath: invalidPath)
     }
 }

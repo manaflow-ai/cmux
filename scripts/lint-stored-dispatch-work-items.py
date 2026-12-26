@@ -12,6 +12,8 @@ audited when their pinned revisions change.
 from __future__ import annotations
 
 import collections
+import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -574,7 +576,43 @@ def compare_allowances(
     return (actual - allowed, allowed - actual)
 
 
+_SWIFTUI_HANDLES = SWIFTUI_STATE_AUDITED_HANDLE_TYPES
+_SWIFTUI_HANDLES_B = tuple(s.encode("ascii") for s in _SWIFTUI_HANDLES)
+_STATE_ATTR_B = re.compile(rb"@\s*State\b")
+_STATE_ATTR_S = re.compile(r"@\s*State\b")
+
+
+def _may_have_declarations_bytes(raw: bytes, path: str) -> bool:
+    if b"var" not in raw:
+        return False
+    if b"DispatchWorkItem" in raw:
+        return True
+    return (
+        path.startswith(MACOS_SWIFTUI_SOURCE_PREFIXES)
+        and b"@" in raw
+        and b"State" in raw
+        and any(h in raw for h in _SWIFTUI_HANDLES_B)
+        and _STATE_ATTR_B.search(raw) is not None
+    )
+
+
+def _may_have_declarations_str(source: str, path: str) -> bool:
+    if "var" not in source:
+        return False
+    if "DispatchWorkItem" in source:
+        return True
+    return (
+        path.startswith(MACOS_SWIFTUI_SOURCE_PREFIXES)
+        and "@" in source
+        and "State" in source
+        and any(h in source for h in _SWIFTUI_HANDLES)
+        and _STATE_ATTR_S.search(source) is not None
+    )
+
+
 def scan_declarations(source: str, path: str) -> list[Declaration]:
+    if not _may_have_declarations_str(source, path):
+        return []
     tokens = tokenize_swift(source)
     scopes: list[Scope] = []
     declarations: list[Declaration] = []
@@ -623,14 +661,37 @@ def declarations() -> list[Declaration]:
     found: list[Declaration] = []
     source_roots = [IOS_ROOT]
     source_roots.extend(sorted(PACKAGES_ROOT.glob("*/*/Sources")))
-    paths = {
-        path
-        for source_root in source_roots
-        for path in source_root.rglob("*.swift")
-    }
-    for path in sorted(paths):
-        relative = path.relative_to(REPO_ROOT).as_posix()
-        found.extend(scan_declarations(path.read_text(encoding="utf-8"), relative))
+    root_str = str(REPO_ROOT)
+    prefix_len = len(root_str.rstrip(os.sep)) + 1
+    seen: set[str] = set()
+    for source_root in source_roots:
+        if not source_root.is_dir():
+            continue
+        stack = [os.fspath(source_root)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.name.endswith(".swift"):
+                                seen.add(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    for full in sorted(seen, key=lambda s: s.split(os.sep)):
+        relative = full[prefix_len:].replace(os.sep, "/")
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        if not _may_have_declarations_bytes(raw, relative):
+            continue
+        source = raw.decode("utf-8")
+        if "\r" in source:
+            source = source.replace("\r\n", "\n").replace("\r", "\n")
+        found.extend(scan_declarations(source, relative))
     return found
 
 

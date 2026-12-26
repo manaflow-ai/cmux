@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileChief
 import CmuxMobileFeed
 import CmuxMobileModel
 import Observation
@@ -10,14 +11,20 @@ import Observation
 /// times a second, and each update dropped frames from whatever the person was scrolling, the
 /// Settings list included. The first change after a quiet second shows at once; later ones in
 /// that second wait for its end, so the badge always settles on the latest count.
+///
+/// Chief's badge counts the main Chief's unread messages (``ChiefSources/tabBadge``), drawn as
+/// Workspaces' is: a reply that came while the person was on another tab, until they open Chief.
 @MainActor
 @Observable
 final class TabBadges {
     private(set) var workspaces: Int
     private(set) var feed: Int
+    private(set) var chief: Int
 
     @ObservationIgnored private let store: AppStore
     @ObservationIgnored private let feedStore: FeedStore
+    /// The Chief tab's count, read under observation (``ChiefSources/tabBadge``); the tests give their own.
+    @ObservationIgnored private let chiefCount: @MainActor () -> Int
     @ObservationIgnored private let interval: Duration
     /// The clock and the wait for a second's end: the tests step both.
     @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
@@ -25,16 +32,19 @@ final class TabBadges {
     @ObservationIgnored private var lastApplied: ContinuousClock.Instant?
     @ObservationIgnored private var pending = false
 
-    init(store: AppStore, feedStore: FeedStore = .shared, interval: Duration = .seconds(1),
+    init(store: AppStore, feedStore: FeedStore = .shared,
+         chief: @escaping @MainActor () -> Int = { ChiefSources.shared.tabBadge }, interval: Duration = .seconds(1),
          now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
          wait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.store = store
         self.feedStore = feedStore
+        chiefCount = chief
         self.interval = interval
         self.now = now
         self.wait = wait
         workspaces = store.attentionCount
         feed = feedStore.needsYouCount
+        self.chief = chief()
         follow()
     }
 
@@ -42,6 +52,7 @@ final class TabBadges {
         withObservationTracking {
             _ = store.attentionCount
             _ = feedStore.needsYouCount
+            _ = chiefCount()
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -68,8 +79,10 @@ final class TabBadges {
         lastApplied = now()
         let workspaces = store.attentionCount
         let feed = feedStore.needsYouCount
+        let chief = chiefCount()
         if workspaces != self.workspaces { self.workspaces = workspaces }
         if feed != self.feed { self.feed = feed }
+        if chief != self.chief { self.chief = chief }
     }
 }
 #endif

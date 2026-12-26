@@ -1,5 +1,5 @@
 public import QuartzCore
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 extension MotionGate {
     /// A one-shot settle for a mark that just reached its end state (a sidebar row's spinner

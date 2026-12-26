@@ -1,4 +1,4 @@
-public import CmuxNextWakeups
+import CmuxNextWakeups
 public import Observation
 
 /// A drop's grace (`DaemonStore.dropGrace`): active for `duration` after a connection that was up

@@ -27,12 +27,26 @@ pub struct Text {
     ends: Vec<usize>,
 }
 
+#[inline]
+fn push_lowercase_bytes(out: &mut Vec<u8>, text: &str) {
+    if text.is_ascii() {
+        let start = out.len();
+        out.extend_from_slice(text.as_bytes());
+        if let Some(slice) = out.get_mut(start..) {
+            slice.make_ascii_lowercase();
+        }
+    } else {
+        out.extend_from_slice(text.to_lowercase().as_bytes());
+    }
+}
+
 impl Text {
     pub fn new<S: AsRef<str>>(lines: &[S]) -> Self {
-        let mut bytes = Vec::new();
+        let capacity: usize = lines.iter().map(|line| line.as_ref().len().saturating_add(1)).sum();
+        let mut bytes = Vec::with_capacity(capacity);
         let mut ends = Vec::with_capacity(lines.len());
         for line in lines {
-            bytes.extend_from_slice(line.as_ref().to_lowercase().as_bytes());
+            push_lowercase_bytes(&mut bytes, line.as_ref());
             ends.push(bytes.len());
             bytes.push(b'\n');
         }
@@ -56,9 +70,29 @@ impl Text {
         self.bytes.get(start..end).unwrap_or_default()
     }
 
-    /// The lines holding `first` and every one of `rest`, oldest first: one pass over the
-    /// buffer for `first`, resuming after the line of each hit, then the other words in it.
-    fn lines_with(&self, first: &memmem::Finder<'_>, rest: &[memmem::Finder<'_>]) -> Vec<usize> {
+    /// The lines holding every finder in `finders`, oldest first: drives the SIMD pass with the
+    /// longest needle (fewest false hits, preserving left-to-right order on ties), resumes after
+    /// each matched line, and jumps over wide gaps in `ends` via `partition_point`.
+    fn lines_with_finders(&self, finders: &[&memmem::Finder<'_>]) -> Vec<usize> {
+        let Some(&first_candidate) = finders.first() else {
+            return Vec::new();
+        };
+        let mut best_pos = 0usize;
+        let mut first = first_candidate;
+        for (pos, &finder) in finders.iter().enumerate().skip(1) {
+            if finder.needle().len() > first.needle().len() {
+                best_pos = pos;
+                first = finder;
+            }
+        }
+        let mut rest_buf: smallvec::SmallVec<[&memmem::Finder<'_>; 8]> =
+            smallvec::SmallVec::with_capacity(finders.len().saturating_sub(1));
+        for (pos, &finder) in finders.iter().enumerate() {
+            if pos != best_pos {
+                rest_buf.push(finder);
+            }
+        }
+        let rest = rest_buf.as_slice();
         let mut found: Vec<usize> = Vec::new();
         let mut from = 0usize;
         let mut index = 0usize;
@@ -68,11 +102,19 @@ impl Text {
             .and_then(|tail| first.find(tail))
             .map(|at| at.saturating_add(from))
         {
-            // Hits only move forward, and walking `ends` costs less than the bytes `find` skipped.
-            while self.ends.get(index).is_some_and(|&end| end < at) {
-                index = index.saturating_add(1);
+            if self.ends.get(index.saturating_add(8)).is_some_and(|&end| end < at) {
+                if let Some(tail) = self.ends.get(index..) {
+                    index = index.saturating_add(tail.partition_point(|&end| end < at));
+                }
+            } else {
+                while self.ends.get(index).is_some_and(|&end| end < at) {
+                    index = index.saturating_add(1);
+                }
             }
-            if rest.iter().all(|word| word.find(self.line(index)).is_some()) {
+            if rest.is_empty() || {
+                let line = self.line(index);
+                rest.iter().all(|word| word.find(line).is_some())
+            } {
                 found.push(index);
             }
             let Some(&end) = self.ends.get(index) else { break };
@@ -83,7 +125,7 @@ impl Text {
     }
 
     /// The ones of `lines` that hold every one of `words`.
-    fn keep(&self, lines: &[usize], words: &[memmem::Finder<'_>]) -> Vec<usize> {
+    fn keep(&self, lines: &[usize], words: &[&memmem::Finder<'_>]) -> Vec<usize> {
         lines
             .iter()
             .copied()
@@ -153,7 +195,11 @@ pub struct Corpus {
 
 /// The query's words: lowercased, split at whitespace.
 pub fn words(query: &str) -> Vec<String> {
-    query.to_lowercase().split_whitespace().map(str::to_owned).collect()
+    if query.is_ascii() {
+        query.split_ascii_whitespace().map(str::to_ascii_lowercase).collect()
+    } else {
+        query.to_lowercase().split_whitespace().map(str::to_owned).collect()
+    }
 }
 
 fn extends(previous: &[String], words: &[String]) -> bool {
@@ -166,9 +212,11 @@ impl Corpus {
     pub fn new<S: AsRef<str>>(titles: &[S]) -> Self {
         let documents = titles
             .iter()
-            .map(|title| Document {
-                title: title.as_ref().to_lowercase().into_bytes(),
-                texts: Vec::new(),
+            .map(|title| {
+                let raw = title.as_ref();
+                let mut lowered = Vec::with_capacity(raw.len());
+                push_lowercase_bytes(&mut lowered, raw);
+                Document { title: lowered, texts: Vec::new() }
             })
             .collect();
         Self { documents, narrowing: Narrowing::default() }
@@ -202,19 +250,19 @@ impl Corpus {
         let narrows = extends(&self.narrowing.words, words);
         let finders: Vec<memmem::Finder<'_>> =
             words.iter().map(|word| memmem::Finder::new(word.as_bytes())).collect();
+        let all_finder_refs: Vec<&memmem::Finder<'_>> = finders.iter().collect();
+        let mut lacking: Vec<&memmem::Finder<'_>> = Vec::with_capacity(finders.len());
         let mut scanned: u64 = 0;
         let mut titled = Vec::new();
         let mut others = Vec::new();
         let mut reach = Vec::with_capacity(self.documents.len());
         for (index, document) in self.documents.iter().enumerate() {
-            let in_title: Vec<bool> =
-                finders.iter().map(|word| word.find(&document.title).is_some()).collect();
-            let lacking: Vec<memmem::Finder<'_>> = finders
-                .iter()
-                .zip(&in_title)
-                .filter(|(_, titled)| !**titled)
-                .map(|(word, _)| word.clone())
-                .collect();
+            lacking.clear();
+            for finder in &finders {
+                if finder.find(&document.title).is_none() {
+                    lacking.push(finder);
+                }
+            }
             let title_matched = lacking.is_empty();
             let previous = if narrows {
                 self.narrowing.reach.get(index).and_then(Option::as_ref)
@@ -230,31 +278,27 @@ impl Corpus {
                     .and_then(Option::as_ref)
                     .filter(|lines| text.sparse(lines));
                 // `None`: the title holds every word, so every line is in reach.
-                let lines = match (prior, lacking.split_first()) {
+                let lines = match (prior, lacking.is_empty()) {
                     (Some(lines), _) => {
                         scanned = scanned.saturating_add(lines.len() as u64);
                         Some(text.keep(lines, &lacking))
                     }
-                    (None, Some((first, rest))) => {
+                    (None, false) => {
                         scanned = scanned.saturating_add(text.len() as u64);
-                        Some(text.lines_with(first, rest))
+                        Some(text.lines_with_finders(&lacking))
                     }
-                    (None, None) => None,
+                    (None, true) => None,
                 };
                 // The title holds every word: the lines that count hold every word too.
                 let matched: Cow<'_, [usize]> = match (&lines, title_matched) {
                     (Some(lines), false) => Cow::Borrowed(lines),
                     (Some(lines), true) => {
                         scanned = scanned.saturating_add(lines.len() as u64);
-                        Cow::Owned(text.keep(lines, &finders))
+                        Cow::Owned(text.keep(lines, &all_finder_refs))
                     }
                     (None, _) => {
                         scanned = scanned.saturating_add(text.len() as u64);
-                        Cow::Owned(
-                            finders.split_first().map_or_else(Vec::new, |(first, rest)| {
-                                text.lines_with(first, rest)
-                            }),
-                        )
+                        Cow::Owned(text.lines_with_finders(&all_finder_refs))
                     }
                 };
                 count = count.saturating_add(matched.len());

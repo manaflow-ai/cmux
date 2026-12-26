@@ -130,12 +130,29 @@ export function recoverStrings(doc: Document | undefined = globalThis.document, 
   return true;
 }
 
+export const MAX_PLURAL_RULES = 32;
 const pluralRules = new Map<PaneLanguage, Intl.PluralRules>();
+
+export function pluralRulesCacheSizeForTest(): number {
+  return pluralRules.size;
+}
+
+export function resetPluralRulesCacheForTest(): void {
+  pluralRules.clear();
+}
+
 /** `key`, or for a plural string the form `lang`'s plural rules pick for `values.n`. */
 function formKey(key: string, values: StringValues, lang: PaneLanguage): string {
   if (!(`${key}#other` in (tables().en ?? {}))) return key;
   let rules = pluralRules.get(lang);
-  if (!rules) {
+  if (rules) {
+    pluralRules.delete(lang);
+    pluralRules.set(lang, rules);
+  } else {
+    if (pluralRules.size >= MAX_PLURAL_RULES) {
+      const oldest = pluralRules.keys().next().value;
+      if (oldest !== undefined) pluralRules.delete(oldest);
+    }
     rules = intl.PluralRules(lang);
     pluralRules.set(lang, rules);
   }

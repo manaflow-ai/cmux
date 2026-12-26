@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import MessagesLabHome
 
 /// Chief's photo on Meet Chief's customize step, as the lab's `.identity-avatar-btn`: a 42 point circle on the
 /// monogram's grey gradient with the name's initials (15: the type scale's step for the lab's 16.5), which hover dims under "Edit" (black at 48 %).
@@ -11,6 +12,7 @@ final class HomeChiefOnboardingAvatar: NSView {
     private let edit = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.editPhoto)
     private var scale: CGFloat = 1
     private var isHovered = false { didSet { if isHovered != oldValue { paintHover() } } }
+    private var tracking: NSTrackingArea?
     var onClick: () -> Void = {}
 
     static let side: CGFloat = 42
@@ -41,11 +43,9 @@ final class HomeChiefOnboardingAvatar: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    /// The initials of `name` (up to two letters), as the lab's monogram.
+    /// The initials of `name` (up to two letters), reusing `MessagesLabHome`'s ``MonogramAvatar``.
     func show(name: String) {
-        let words = name.split(whereSeparator: \.isWhitespace)
-        let letters = words.count > 1 ? words.prefix(2).compactMap(\.first).map(String.init).joined() : String(name.prefix(2))
-        initials.stringValue = letters.uppercased()
+        initials.stringValue = MonogramAvatar(name: String(name.prefix(64))).initials
         needsLayout = true
     }
 
@@ -84,8 +84,7 @@ final class HomeChiefOnboardingAvatar: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

@@ -209,3 +209,37 @@ fn the_feature_is_listed_with_its_switches() {
     assert!(super::super::harness_magic::FEATURES.iter().any(|f| f.name == FEATURE));
     assert_eq!(super::super::harness_magic::env_key(FEATURE), "ACPMUX_HM_SIDECARS");
 }
+
+#[test]
+fn forget_if_no_pending_preserves_owed_reminders_and_drops_idle_state() {
+    let key = "forget-if-no-pending-regression-test";
+    forget(key);
+    // Queue a pending reminder on the chat and simulate idle eviction.
+    with_state(key, |st| {
+        st.pending.push(Fired { rule: "unpushed", text: "push branch before stopping".into() });
+    });
+    forget_if_no_pending(key);
+    assert!(
+        STATES.lock().unwrap_or_else(|e| e.into_inner()).contains_key(key),
+        "eviction must preserve sidecars_turn state while a reminder is still owed"
+    );
+
+    // Next prompt receives the reminder exactly once.
+    let delivered = start_with(key);
+    assert!(delivered.as_deref().is_some_and(|t| t.contains("push branch before stopping")));
+    assert_eq!(start_with(key), None);
+
+    // Once delivered, idle eviction removes the now-empty state entry.
+    forget_if_no_pending(key);
+    assert!(
+        !STATES.lock().unwrap_or_else(|e| e.into_inner()).contains_key(key),
+        "eviction must drop sidecars_turn state when no pending reminder remains"
+    );
+
+    // Unconditional close cleanup drops state even if a reminder was pending.
+    with_state(key, |st| {
+        st.pending.push(Fired { rule: "unpushed", text: "discard on close".into() });
+    });
+    forget(key);
+    assert!(!STATES.lock().unwrap_or_else(|e| e.into_inner()).contains_key(key));
+}

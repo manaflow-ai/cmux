@@ -29,6 +29,18 @@ cd cmux-tui
 cargo build -p cmux-tui
 ```
 
+## Linux packages
+
+Published Linux builds for x86_64 and arm64 are available as signed `.deb` and
+`.rpm` packages. The static installer can configure the package-manager source,
+stage the archive keyring, and install the exact package named by the signed
+release file with `--system`; without it, the installer keeps the binary in the
+user's `~/.cmux/bin` directory.
+
+```bash
+curl -fsSL https://cmux.com/tui/install-static.sh | sh -s -- --system
+```
+
 ## Run
 
 `machine-agent` is available only on Unix platforms.

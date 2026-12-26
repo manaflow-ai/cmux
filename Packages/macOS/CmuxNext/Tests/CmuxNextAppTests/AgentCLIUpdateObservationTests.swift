@@ -55,7 +55,7 @@ struct AgentCLIUpdateObservationTests {
     @Test func settingsObservesTheOriginalTerminalWithoutRefreshOrAnotherDispatch() async throws {
         let h = Harness(); let (actions, registry) = h.make()
         _ = try await actions.runSettings(id: "work-profile",
-            context: .init(page: "cmux.settings", opid: "original", userGesture: true, gestureEvent: 1), registry: registry)
+            context: .init(authorized: true, opid: "original"), registry: registry)
         await h.finish(actions)
         let job = try #require(actions.state.arrayValue?.first)
         #expect(job["state"] == "exited" && job["exit_code"] == 23)
@@ -123,7 +123,7 @@ struct AgentCLIUpdateObservationTests {
     func aFollowedTerminalThatClosesSettles(code: String) async throws {
         let h = Harness(); let (actions, registry) = h.make()
         _ = try await actions.runSettings(id: "work-profile",
-            context: .init(page: "cmux.settings", opid: "original", userGesture: true, gestureEvent: 1), registry: registry)
+            context: .init(authorized: true, opid: "original"), registry: registry)
         h.owner.observeError = .command(cmd: "terminal.wait_exit", message: "gone", code: code,
             details: CmuxNextDaemon.JSONValue.object(["scope": .string("terminal")]))
         await h.finish(actions)
@@ -131,7 +131,7 @@ struct AgentCLIUpdateObservationTests {
         #expect(h.ledger.rows.isEmpty)
         #expect(actions.state.arrayValue?.first?["state"] == "exited")
         _ = try await actions.runSettings(id: "work-profile",
-            context: .init(page: "cmux.settings", opid: "after-close", userGesture: true, gestureEvent: 2), registry: registry)
+            context: .init(authorized: true, opid: "after-close"), registry: registry)
         #expect(h.owner.starts.map(\.1) == ["original", "after-close"])
     }
 
@@ -164,7 +164,7 @@ struct AgentCLIUpdateObservationTests {
         let actions = AgentCLIUpdateActions(capture: { _ in c.route() }, persistence: c.ledger.port)
         let registry = ActionRegistry.standard(); actions.bind(into: registry)
         _ = try await actions.runSettings(id: "work-profile",
-            context: .init(page: "cmux.settings", opid: "original", userGesture: true, gestureEvent: 1), registry: registry)
+            context: .init(authorized: true, opid: "original"), registry: registry)
         await c.waitForObservations(1)
         #expect(c.subscriptions.count == 1 && c.owner.observations == 1)
         let firstFollow = try #require(actions.intents["original"]?.following)
@@ -200,7 +200,7 @@ struct AgentCLIUpdateObservationTests {
     func withdrawnRoutesAndFailedReadsNeverInventCompletion(mode: String) async throws {
         let h = Harness(); let (actions, registry) = h.make()
         _ = try await actions.runSettings(id: "work-profile",
-            context: .init(page: "cmux.settings", opid: "original", userGesture: true, gestureEvent: 1), registry: registry)
+            context: .init(authorized: true, opid: "original"), registry: registry)
         if mode == "before" { h.owner.current = false }
         if mode == "during" { h.retireDuringRead = true }
         if mode == "failed-read" { h.fail = true }

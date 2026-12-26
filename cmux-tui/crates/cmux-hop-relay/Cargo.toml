@@ -6,31 +6,54 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "hop/1 UDP relay PoP: per-leg repair and latest-wins (RFD 0142 R4, R5)"
+autotests = false
 
 [lints]
 workspace = true
 
+[features]
+# Default enables the full UDP relay PoP server, forwarder, handoff, STUN checker, and bench.
+# Callers that only need pure hop/1 wire classification and HMAC-SHA256 admission tickets
+# (`wire`, `ticket`) can opt out of `server` to avoid pulling `tokio`, `cmux-scope`,
+# `cmux-unix-socket`, `anyhow`, `serde_json`, and `getrandom`.
+default = ["server"]
+server = [
+    "dep:anyhow",
+    "dep:cmux-scope",
+    "dep:cmux-unix-socket",
+    "dep:getrandom",
+    "dep:serde_json",
+    "dep:tokio",
+]
+
 [[bin]]
 name = "cmux-hop-relay"
 path = "src/main.rs"
+required-features = ["server"]
 
 [[bin]]
 name = "hop-bench"
 path = "src/bin/hop-bench.rs"
+required-features = ["server"]
 
 [dependencies]
-anyhow.workspace = true
+anyhow = { workspace = true, optional = true }
 base64.workspace = true
-cmux-scope = { path = "../cmux-scope" }
-cmux-transport = { path = "../cmux-transport" }
-getrandom.workspace = true
+cmux-scope = { path = "../cmux-scope", optional = true }
+cmux-transport = { path = "../cmux-transport", default-features = false }
+getrandom = { workspace = true, optional = true }
 hmac.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 sha2.workspace = true
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
-cmux-unix-socket.workspace = true
+cmux-unix-socket = { workspace = true, optional = true }
 
 [dev-dependencies]
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+required-features = ["server"]

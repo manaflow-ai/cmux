@@ -13,11 +13,13 @@ import Testing
         #expect(CEFChatRendererRecycle.isEnabled([:]))
     }
 
-    @Test func boundIsTwiceTheBaselineAndAtLeastTheFloorMore() {
+    @Test func boundIsTwiceTheBaselineClampedBetweenFloorAndCeiling() {
         #expect(CEFChatRendererRecycle.bound(baseline: 100 * mb) == 228 * mb)
-        #expect(CEFChatRendererRecycle.bound(baseline: 150 * mb) == 300 * mb)
-        #expect(CEFChatRendererRecycle.bound(baseline: 300 * mb) == 600 * mb)
         #expect(CEFChatRendererRecycle.bound(baseline: 128 * mb) == 256 * mb)
+        #expect(CEFChatRendererRecycle.bound(baseline: 150 * mb) == 300 * mb)
+        #expect(CEFChatRendererRecycle.bound(baseline: 256 * mb) == 512 * mb)
+        #expect(CEFChatRendererRecycle.bound(baseline: 300 * mb) == 556 * mb)
+        #expect(CEFChatRendererRecycle.bound(baseline: 739 * mb) == 995 * mb)
         #expect(CEFChatRendererRecycle.bound(baseline: -1) == 128 * mb)
     }
 
@@ -133,5 +135,18 @@ import Testing
         #expect(CEFChatRendererRecycle.settledRenderer(live: [6], before: [6, 32]) == nil)
         // Single-renderer fallback still settles when only one renderer exists.
         #expect(CEFChatRendererRecycle.settledRenderer(live: [6], before: [6]) == 6)
+    }
+
+    @Test func highSettledBaselineTracksLowWaterMarkAndCapsAllowedGrowth() {
+        var state = CEFChatRendererRecycle()
+        let now = ContinuousClock.now
+        // Cold-hydration spike settles high (739 MB): growth is capped at +256 MB (995 MB), not 2x (1478 MB).
+        state.settled(renderer: 15, resident: 739 * mb)
+        do { let due = state.isDue(renderer: 15, resident: 994 * mb, now: now, live: [15]); #expect(!due) }
+        do { let due = state.isDue(renderer: 15, resident: 995 * mb, now: now, live: [15]); #expect(due) }
+        // Once GC or hidden-tab release lowers the renderer to 350 MB, the baseline lowers to 350 MB (bound 606 MB).
+        do { let due = state.isDue(renderer: 15, resident: 350 * mb, now: now, live: [15]); #expect(!due) }
+        do { let due = state.isDue(renderer: 15, resident: 605 * mb, now: now, live: [15]); #expect(!due) }
+        do { let due = state.isDue(renderer: 15, resident: 606 * mb, now: now, live: [15]); #expect(due) }
     }
 }

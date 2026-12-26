@@ -1,4 +1,6 @@
 #if os(iOS)
+import CmuxAgentBrands
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -14,6 +16,8 @@ private let theme = CmuxMobileTheme.standard
 struct MacFolderPrompts: ViewModifier {
     let folders: MacFolderBrowsing
     var startsAgents: (_ macID: String) -> Bool = { _ in false }
+    /// A folder chosen for a task (`Session.choosing`): the inline composer's folder chip.
+    var choose: (_ path: String, _ macID: String) -> Void = { _, _ in }
     let open: (_ path: String, _ macID: String, _ agent: Bool) -> Void
 
     func body(content: Content) -> some View {
@@ -37,7 +41,7 @@ struct MacFolderPrompts: ViewModifier {
             .sheet(item: Binding(get: { folders.browsing }, set: { folders.browsing = $0 })) { session in
                 MacFolderBrowser(folders: folders, session: session, startsAgents: startsAgents(session.macID)) { path, agent in
                     folders.browsing = nil
-                    open(path, session.macID, agent)
+                    if session.choosing { choose(path, session.macID) } else { open(path, session.macID, agent) }
                 }
             }
     }
@@ -146,6 +150,8 @@ struct MacFolderPage: View {
     }
 
     @State private var load: Load = .loading
+    /// Search: narrows the open folder's items by name (Aziz, 2026-12-21).
+    @State private var query = ""
     /// A failure that heals by itself (`MacFolderRetry.isTransient`) is said only once it has lasted
     /// the shared bound; until then the page keeps what it showed while it reads again.
     @State private var quiet = QuietStatusGate()
@@ -165,6 +171,8 @@ struct MacFolderPage: View {
         content
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: Text("Search \(title)"))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -180,7 +188,7 @@ struct MacFolderPage: View {
                     .accessibilityIdentifier("folders.more")
                 }
             }
-            .safeAreaBar(edge: .bottom) { openBar }
+            .cmuxMobileSafeAreaBar(edge: .bottom) { openBar }
             // Reads until it has an answer, again and again with backoff while the page is shown
             // (no Try Again: `MacFolderRetry`); leaving the page cancels it.
             .task(id: showsHidden) { await keepReading() }
@@ -210,6 +218,9 @@ struct MacFolderPage: View {
                 ContentUnavailableView("Empty Folder", systemImage: "folder",
                                        description: Text(showsHidden ? "This folder has no items." : "This folder has no visible items."))
                     .accessibilityIdentifier("folders.empty")
+            } else if listing.matching(query).isEmpty {
+                ContentUnavailableView.search(text: query)
+                    .accessibilityIdentifier("folders.noMatches")
             } else {
                 rows(listing)
             }
@@ -219,7 +230,7 @@ struct MacFolderPage: View {
     private func rows(_ listing: MacFolderListing) -> some View {
         List {
             Section {
-                ForEach(listing.entries) { entry in
+                ForEach(listing.matching(query)) { entry in
                     row(entry, in: listing)
                 }
             } header: {
@@ -249,7 +260,7 @@ struct MacFolderPage: View {
     @ViewBuilder private func footer(_ listing: MacFolderListing) -> some View {
         let lines = Self.footerLines(listing, macName: session.macName)
         if !lines.isEmpty {
-            // At most three lines, each its own sentence: one Text, not a list.
+            // A few lines, each its own sentence or settings path: one Text, not a list.
             Text(lines.joined(separator: "\n\n"))
             .accessibilityIdentifier("folders.footer")
         }
@@ -263,7 +274,33 @@ struct MacFolderPage: View {
     /// items, so there a bordered New Agent Chat drew a second fill inside the item's glass and was
     /// cut to "…", and at large text sizes New Terminal went into the bar's "…" overflow.
     /// `safeAreaBar` keeps the scroll edge effect under them.
-    private var openBar: some View {
+    @ViewBuilder private var openBar: some View {
+        if session.choosing { chooseBar } else { startBar }
+    }
+
+    /// Choosing a folder for a task: one button, Use This Folder, that hands the folder on screen
+    /// back to the composer (its task starts there when it is sent).
+    private var chooseBar: some View {
+        Button {
+            if let listing { open(listing.path, true) }
+        } label: {
+            Text(Self.useFolderTitle)
+                .multilineTextAlignment(.center)
+                .modifier(OnAccentInk())
+                .frame(maxWidth: .infinity)
+        }
+        .cmuxMobileGlassButtonStyle(prominent: true)
+        .buttonBorderShape(.capsule)
+        .tint(theme.colors.accent.color)
+        .disabled(listing == nil)
+        .controlSize(.large)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("folders.choose")
+        .accessibilityHint(Text(Self.useFolderHint))
+    }
+
+    private var startBar: some View {
         ViewThatFits(in: .horizontal) {
             EqualButtons(axis: .horizontal, spacing: 12) {
                 if startsAgents { agentChatButton }
@@ -285,11 +322,18 @@ struct MacFolderPage: View {
         Button {
             if let listing { open(listing.path, true) }
         } label: {
-            Text(Self.newAgentChatTitle)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The person's most used agents' trio leads the title, as on every New Agent Chat button.
+            HStack(spacing: 8) {
+                let agents = NewChatTrios.shared.agents(mac: session.macID)
+                if !agents.isEmpty {
+                    AgentTrioMark(agents: agents, size: 15)
+                }
+                Text(Self.newAgentChatTitle)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(.glass)
+        .cmuxMobileGlassButtonStyle()
         .disabled(listing == nil)
         .accessibilityIdentifier("folders.openAgent")
         .accessibilityHint(Text(Self.newAgentChatHint(session.macName)))
@@ -304,13 +348,21 @@ struct MacFolderPage: View {
                 .modifier(OnAccentInk())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(.glassProminent)
+        .cmuxMobileGlassButtonStyle(prominent: true)
         // The accent fill and its ink, a pair: the default accent is white in dark mode, where the
         // style's own white title vanished on it.
         .tint(theme.colors.accent.color)
         .disabled(listing == nil)
         .accessibilityIdentifier("folders.open")
         .accessibilityHint(Text(Self.newTerminalHint(session.macName)))
+    }
+
+    static var useFolderTitle: String {
+        String(localized: "mobile.folders.useFolder", defaultValue: "Use This Folder", bundle: .module)
+    }
+
+    static var useFolderHint: String {
+        String(localized: "mobile.folders.useFolder.hint", defaultValue: "The new task runs in this folder", bundle: .module)
     }
 
     static var newAgentChatTitle: String {
@@ -334,7 +386,19 @@ struct MacFolderPage: View {
     /// Why some items don't open, and what the Mac left out.
     static func footerLines(_ listing: MacFolderListing, macName: String) -> [String] {
         var lines: [String] = []
-        if listing.entries.contains(where: { $0.locked == .privacy }) {
+        let locked = listing.entries.compactMap { entry in entry.privacyAccess.map { (entry, $0) } }
+        // Folders their own Files & Folders switch opens (a Mac that names it): which ones, and where.
+        var named: [String] = []
+        for (entry, access) in locked {
+            guard case .filesAndFolders(let kind) = access else { continue }
+            let name = kind.flatMap(MacPrivacyAccess.folderName(kind:)) ?? entry.name
+            if !named.contains(name) { named.append(name) }
+        }
+        if !named.isEmpty {
+            lines.append(MacPrivacyAccess.allowTitle(folders: named, macName: macName))
+            lines.append(MacPrivacyAccess.filesAndFolders(kind: nil).settingsPath)
+        }
+        if locked.contains(where: { $0.1 == .fullDisk }) {
             lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access."))
         }
         if listing.truncated {
@@ -347,6 +411,7 @@ struct MacFolderPage: View {
         switch error.code {
         case "off": String(localized: "Folder Browsing Is Off")
         case "unknown_service": String(localized: "Update cmux on Your Mac")
+        case "privacy" where error.access != .fullDisk && error.access != nil: MacPrivacyAccess.needsFilesAndFolders
         case "privacy": String(localized: "Needs Full Disk Access")
         case "not_found": String(localized: "Folder Not Found")
         case "offline", "timeout": String(localized: "Can't Reach Your Mac")
@@ -439,7 +504,9 @@ struct MacFolderRow: View {
 
     private var detail: String? {
         switch entry.locked {
-        case .privacy: return String(localized: "Needs Full Disk Access")
+        case .privacy:
+            if case .filesAndFolders = entry.privacyAccess { return MacPrivacyAccess.needsFilesAndFolders }
+            return String(localized: "Needs Full Disk Access")
         case nil: break
         }
         var parts: [String] = []

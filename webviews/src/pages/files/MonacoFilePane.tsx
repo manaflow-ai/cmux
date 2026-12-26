@@ -1,5 +1,6 @@
 // Lazily mounts Monaco Editor (monaco-editor 0.57 + Monarch syntax grammars) edge-to-edge inside
 // the Files main stage with transparent cmux themes, indent guides, and Cmd+S save.
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import { useEffect, useRef } from "react";
 import type * as Monaco from "monaco-editor/editor/editor.api.js";
 import { installStickyScrollClip } from "../editor/stickyScrollClip";
@@ -180,11 +181,11 @@ export function MonacoFilePane({
     const scheme = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
     const syncTheme = () => monacoRef.current?.editor.setTheme(currentTheme());
     scheme?.addEventListener("change", syncTheme);
-    const observer = typeof MutationObserver === "function" ? new MutationObserver(syncTheme) : null;
-    observer?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["style", "class", "data-theme"],
-    });
+    const stopRoot = observeRootAttributes(
+      typeof document !== "undefined" ? document : undefined,
+      ["style", "class", "data-theme"],
+      syncTheme,
+    );
 
     void loadMonaco()
       .then((monaco) => {
@@ -234,7 +235,7 @@ export function MonacoFilePane({
     return () => {
       cancelled = true;
       scheme?.removeEventListener("change", syncTheme);
-      observer?.disconnect();
+      stopRoot();
       for (const d of disposables) d.dispose();
       const editor = editorRef.current;
       const model = editor?.getModel();

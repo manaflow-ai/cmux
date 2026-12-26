@@ -89,11 +89,10 @@ final class HomeChiefActionButton: HomeChiefCardButton {
             layer?.backgroundColor = fill.cgColor
             layer?.borderColor = border?.cgColor
             layer?.borderWidth = border == nil ? 0 : Metrics.lineWidth(1 / scale)
-            let style = NSMutableParagraphStyle()
-            style.alignment = .center
-            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
         }
     }
+    private static let centeredStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.alignment = .center; return s }()
 }
 
 /// Quiet inline button for V3 Connections (`Connect` / `Disconnect`) and Automations (`Pause` / `Resume` / `Delete`).
@@ -152,11 +151,10 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
             } else {
                 Palette.textSecondary
             }
-            let style = NSMutableParagraphStyle()
-            style.alignment = .center
-            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
         }
     }
+    private static let centeredStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.alignment = .center; return s }()
 }
 
 /// The `More settings…` button: a quiet text button, or (`card`) the popover's last card, one row

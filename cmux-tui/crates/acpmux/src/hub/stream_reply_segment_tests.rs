@@ -36,3 +36,24 @@ fn a_cut_reuses_segment_for_same_message_id_and_splits_different_or_unnamed() {
     st.reply_segment = None;
     assert_eq!(st.reply_segment_for(Some("t1"), None, "b"), "t1.b.4");
 }
+
+#[test]
+fn active_reply_stream_expires_after_window_or_usage_clear() {
+    let mut st = StreamState::default();
+    assert!(!st.is_reply_streaming_actively());
+    st.reply_segment_for(Some("t1"), None, "b");
+    st.reply_streaming_active = true;
+    st.last_reply_chunk_at = Some(std::time::Instant::now());
+    assert!(st.is_reply_streaming_actively());
+
+    // Stale chunk beyond AGY_ACTIVE_STREAM_WINDOW is no longer actively streaming.
+    st.last_reply_chunk_at =
+        std::time::Instant::now().checked_sub(std::time::Duration::from_secs(3));
+    assert!(!st.is_reply_streaming_actively());
+
+    // Fresh chunk activates again, then clearing reply_streaming_active (usage_update) stops it.
+    st.last_reply_chunk_at = Some(std::time::Instant::now());
+    assert!(st.is_reply_streaming_actively());
+    st.reply_streaming_active = false;
+    assert!(!st.is_reply_streaming_actively());
+}

@@ -4076,6 +4076,20 @@ pub type SetWindowTitleResult = T::EmptyResult;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SetWorkspaceLabelRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub key: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub label: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub workspace: Optional<T::Id>,
+}
+
+#[rustfmt::skip]
+pub type SetWorkspaceLabelResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SetWorkspaceMetadataRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub color: Optional<String>,
@@ -6399,6 +6413,10 @@ impl CmuxClient {
 
     pub fn set_window_title(&mut self, request: SetWindowTitleRequest) -> Result<SetWindowTitleResult> {
         self.execute(&SET_WINDOW_TITLE_METADATA, &request)
+    }
+
+    pub fn set_workspace_label(&mut self, request: SetWorkspaceLabelRequest) -> Result<SetWorkspaceLabelResult> {
+        self.execute(&SET_WORKSPACE_LABEL_METADATA, &request)
     }
 
     pub fn set_workspace_metadata(&mut self, request: SetWorkspaceMetadataRequest) -> Result<SetWorkspaceMetadataResult> {

@@ -7,20 +7,25 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use memchr::memmem;
 use serde_json::Value;
 
 use super::{PathRole, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::lines::{contains, fold_lines, read_first_record, read_whole_json};
+use crate::lines::{OpenedSession, fold_lines, read_whole_json};
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
-use crate::text::{prompt_text, title_line};
-use crate::time::parse_rfc3339_ms;
+use crate::text::title_line;
+use crate::time::{parse_rfc3339_bytes, parse_rfc3339_ms};
 
+mod decode;
 mod rows;
 mod threads;
+use decode::{
+    SessionIndexLine, UserMessageLine, parse_first_line, parse_typed_prompt, request_from_str,
+};
 pub use rows::{CodexThreadRow, thread_rows};
 pub use threads::forget;
 use threads::query_threads;
@@ -29,6 +34,13 @@ const ARCHIVED: &str = "archived_sessions";
 /// The folders that hold rollouts ([`classify`]'s sessions); every other file of the root that
 /// [`classify`] reads is the root's own entry.
 pub(super) const SESSION_FOLDERS: &[&str] = &["sessions", ARCHIVED];
+
+static USER_MESSAGE_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""type":"user_message""#));
+static USER_TEXT_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""user.text""#));
+static ROLE_USER_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""role":"user""#));
 
 pub(super) fn list(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
@@ -54,29 +66,36 @@ fn is_rollout(name: &str) -> bool {
         && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst") || name.ends_with(".json"))
 }
 
-/// The prefix the Codex IDE extension puts before the typed request.
-const REQUEST_MARKER: &str = "## My request for Codex:";
-
 /// The typed request of a user message, without the IDE preamble.
 fn request_text(content: &Value) -> Option<String> {
-    let joined;
-    let text = match content {
-        Value::String(text) => text.as_str(),
+    match content {
+        Value::String(text) => request_from_str(text),
         Value::Array(parts) => {
-            let texts: Vec<&str> = parts
-                .iter()
-                .filter(|part| {
-                    matches!(part.get("type").and_then(Value::as_str), Some("input_text" | "text"))
-                })
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect();
-            joined = texts.join("\n");
-            joined.as_str()
+            let mut single: Option<&str> = None;
+            let mut joined: Option<String> = None;
+            for part in parts {
+                if matches!(part.get("type").and_then(Value::as_str), Some("input_text" | "text"))
+                    && let Some(text) = part.get("text").and_then(Value::as_str)
+                {
+                    if let Some(buf) = &mut joined {
+                        buf.push('\n');
+                        buf.push_str(text);
+                    } else if let Some(first) = single {
+                        let mut buf = String::with_capacity(first.len() + 1 + text.len());
+                        buf.push_str(first);
+                        buf.push('\n');
+                        buf.push_str(text);
+                        joined = Some(buf);
+                    } else {
+                        single = Some(text);
+                    }
+                }
+            }
+            let text = joined.as_deref().or(single).unwrap_or_default();
+            request_from_str(text)
         }
-        _ => return None,
-    };
-    let request = text.find(REQUEST_MARKER).map_or(text, |at| &text[at + REQUEST_MARKER.len()..]);
-    prompt_text(&Value::String(request.to_owned()))
+        _ => None,
+    }
 }
 
 pub(super) fn read(
@@ -115,48 +134,57 @@ pub(super) fn read(
         let entry = read_typescript_rollout(path, entry)?;
         return Ok(FileRead { entry, state: whole });
     }
-    let first = read_first_record(path)?;
+    let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
+    let first = {
+        let bytes = session.first_line_bytes()?;
+        parse_first_line(&bytes)
+    };
     // Rollouts before rust-v0.32.0 have no RolloutLine wrapper: line 1 is
     // `{"id","timestamp","instructions"}` and then bare response items.
-    let wrapped = first.as_ref().is_some_and(|record| record.get("payload").is_some());
-    if let Some(meta) = first.as_ref().filter(|record| record_type(record) == Some("session_meta"))
+    let wrapped = first.as_ref().is_some_and(|record| record.has_payload);
+    if let Some(meta) =
+        first.as_ref().filter(|record| record.kind.as_deref() == Some("session_meta"))
     {
-        let payload = &meta["payload"];
-        if is_subagent(payload) {
-            return Ok(FileRead { entry: None, state: whole });
+        if let Some(payload) = meta.payload.as_ref() {
+            if payload.source_subagent || payload.thread_source.as_deref() == Some("subagent") {
+                return Ok(FileRead { entry: None, state: whole });
+            }
+            if let Some(id) = payload.id.as_deref() {
+                id.clone_into(&mut entry.session_id);
+            }
+            entry.cwd = payload.cwd.as_deref().filter(|t| !t.is_empty()).map(str::to_owned);
+            entry.originator =
+                payload.originator.as_deref().filter(|t| !t.is_empty()).map(str::to_owned);
+            let started = payload.timestamp.as_deref().or(meta.timestamp.as_deref());
+            entry.created_ms = started.and_then(parse_rfc3339_ms).or(entry.created_ms);
+        } else {
+            entry.created_ms =
+                meta.timestamp.as_deref().and_then(parse_rfc3339_ms).or(entry.created_ms);
         }
-        if let Some(id) = payload.get("id").and_then(Value::as_str) {
-            id.clone_into(&mut entry.session_id);
-        }
-        entry.cwd = string(payload.get("cwd"));
-        entry.originator = string(payload.get("originator"));
-        let started = payload.get("timestamp").or_else(|| meta.get("timestamp"));
-        entry.created_ms =
-            started.and_then(Value::as_str).and_then(parse_rfc3339_ms).or(entry.created_ms);
     } else if let Some(meta) = first.as_ref().filter(|_| !wrapped)
-        && let Some(id) = meta.get("id").and_then(Value::as_str).filter(|id| !id.is_empty())
+        && let Some(id) = meta.id.as_deref().filter(|id| !id.is_empty())
     {
         id.clone_into(&mut entry.session_id);
     }
-    let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
-    let offset = fold_lines(path, from, |line| {
+    let (from, mut tally) = session.resume_point(prev, &stamp);
+    let offset = session.fold_from(from, |line| {
         if wrapped {
-            if contains(line, br#""type":"user_message""#) {
+            if USER_MESSAGE_FINDER.find(line).is_some() {
                 tally.messages += 1;
-                if tally.first_prompt.is_none() {
-                    let record: Option<Value> = serde_json::from_slice(line).ok();
-                    tally.first_prompt = record
-                        .as_ref()
-                        .and_then(|record| record.pointer("/payload/message"))
-                        .and_then(request_text);
+                if tally.first_prompt.is_none()
+                    && let Ok(record) = serde_json::from_slice::<UserMessageLine>(line)
+                {
+                    tally.first_prompt = record.payload.and_then(|p| p.message.0);
                 }
-            } else if contains(line, br#""user.text""#)
-                && let Some(prompt) = typed_prompt(line)
+            } else if USER_TEXT_FINDER.find(line).is_some()
+                && let Some(prompt) = parse_typed_prompt(line, tally.first_prompt.is_none())
             {
                 tally.messages += 1;
-                tally.first_prompt.get_or_insert(prompt);
+                if let Some(title) = prompt {
+                    tally.first_prompt.get_or_insert(title);
+                }
             }
-        } else if contains(line, br#""role":"user""#) {
+        } else if ROLE_USER_FINDER.find(line).is_some() {
             let Ok(item) = serde_json::from_slice::<Value>(line) else { return };
             if item.get("type").and_then(Value::as_str) != Some("message") {
                 return;
@@ -177,58 +205,27 @@ pub(super) fn read(
     if entry.cwd.is_none() {
         entry.cwd.clone_from(&tally.cwd);
     }
-    let state = FileState::folded(path, stamp, offset, tally);
+    let state = session.folded_state(stamp, offset, tally);
     Ok(FileRead { entry: (!entry.session_id.is_empty()).then_some(entry), state })
-}
-
-/// A prompt of current Codex, which writes no `user_message` events: a `user` message item
-/// whose content items are the person's own (`user.text`, maybe `user.image`), not injected
-/// context.
-/// Older rollouts carry no item kinds and are counted from their events, so none counts twice.
-fn typed_prompt(line: &[u8]) -> Option<String> {
-    let record: Value = serde_json::from_slice(line).ok()?;
-    let payload =
-        record.get("payload").filter(|_| record_type(&record) == Some("response_item"))?;
-    if payload.get("type").and_then(Value::as_str) != Some("message")
-        || payload.get("role").and_then(Value::as_str) != Some("user")
-    {
-        return None;
-    }
-    let kinds = payload
-        .pointer("/internal_chat_message_metadata_passthrough/content_item_kinds")?
-        .as_array()?;
-    // The person's own text, maybe with images, never injected context.
-    let typed = kinds.iter().any(|kind| kind.as_str() == Some("user.text"))
-        && kinds.iter().all(|kind| kind.as_str().is_some_and(|kind| kind.starts_with("user.")));
-    if !typed {
-        return None;
-    }
-    request_text(payload.get("content")?)
-}
-
-/// `source: {"subagent": ...}` or `thread_source: "subagent"`: a review,
-/// compaction or spawned thread, not a chat.
-fn is_subagent(payload: &Value) -> bool {
-    payload.pointer("/source/subagent").is_some()
-        || payload.get("thread_source").and_then(Value::as_str) == Some("subagent")
 }
 
 /// `<cwd>/path</cwd>` inside an `<environment_context>` user message.
 fn environment_cwd(content: &Value) -> Option<String> {
-    let texts: Vec<&str> = match content {
-        Value::String(text) => vec![text.as_str()],
-        Value::Array(parts) => {
-            parts.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect()
-        }
-        _ => return None,
-    };
-    texts.into_iter().find_map(|text| {
+    let extract = |text: &str| -> Option<String> {
         let body = text.trim_start().strip_prefix("<environment_context>")?;
         let start = body.find("<cwd>")? + "<cwd>".len();
-        let len = body[start..].find("</cwd>")?;
-        let cwd = body[start..start + len].trim();
+        let len = body.get(start..)?.find("</cwd>")?;
+        let cwd = body.get(start..start + len)?.trim();
         (!cwd.is_empty()).then(|| cwd.to_owned())
-    })
+    };
+    match content {
+        Value::String(text) => extract(text),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .find_map(extract),
+        _ => None,
+    }
 }
 
 fn read_typescript_rollout(path: &Path, mut entry: ChatEntry) -> io::Result<Option<ChatEntry>> {
@@ -249,10 +246,18 @@ fn read_typescript_rollout(path: &Path, mut entry: ChatEntry) -> io::Result<Opti
         item.get("type").and_then(Value::as_str) == Some("message")
             && item.get("role").and_then(Value::as_str) == Some("user")
     });
-    let prompts: Vec<String> =
-        users.filter_map(|item| item.get("content").and_then(request_text)).collect();
-    entry.message_count = Some(prompts.len() as u64);
-    entry.title = prompts.into_iter().next();
+    let mut count = 0u64;
+    let mut first_title = None;
+    for item in users {
+        if let Some(prompt) = item.get("content").and_then(request_text) {
+            count += 1;
+            if first_title.is_none() {
+                first_title = Some(prompt);
+            }
+        }
+    }
+    entry.message_count = Some(count);
+    entry.title = first_title;
     entry.title_source = entry.title.as_ref().map(|_| TitleSource::Prompt);
     // The TypeScript CLI had no resume; show it read-only.
     entry.resume = Resume::ReadOnly;
@@ -269,13 +274,40 @@ fn parse_rollout_name(name: &str) -> Option<(String, Option<i64>)> {
         .or_else(|| stem.strip_suffix(".jsonl"))
         .or_else(|| stem.strip_suffix(".json"))?;
     if stem.as_bytes().get(10) == Some(&b'-') {
+        let date = stem.get(..10)?;
         let id = stem.get(11..).filter(|id| !id.is_empty())?;
-        return Some((id.to_owned(), parse_rfc3339_ms(&format!("{}T00:00:00Z", stem.get(..10)?))));
+        let created = if date.len() == 10 {
+            let mut buf = [0u8; 20];
+            let (dst, rest) = buf.split_at_mut(10);
+            dst.copy_from_slice(date.as_bytes());
+            rest.copy_from_slice(b"T00:00:00Z");
+            parse_rfc3339_bytes(&buf)
+        } else {
+            None
+        };
+        return Some((id.to_owned(), created));
     }
     let (stamp, rest) = (stem.get(..19)?, stem.get(20..)?);
     let id = rest.split('_').next().filter(|id| !id.is_empty())?;
-    let iso = format!("{}:{}:{}", stamp.get(..13)?, stamp.get(14..16)?, stamp.get(17..19)?);
-    Some((id.to_owned(), parse_rfc3339_ms(&iso)))
+    let head = stamp.get(..13)?;
+    let mid = stamp.get(14..16)?;
+    let tail = stamp.get(17..19)?;
+    let created = if head.len() == 13 && mid.len() == 2 && tail.len() == 2 {
+        let mut buf = [b':'; 19];
+        if let Some(dst) = buf.get_mut(..13) {
+            dst.copy_from_slice(head.as_bytes());
+        }
+        if let Some(dst) = buf.get_mut(14..16) {
+            dst.copy_from_slice(mid.as_bytes());
+        }
+        if let Some(dst) = buf.get_mut(17..19) {
+            dst.copy_from_slice(tail.as_bytes());
+        }
+        parse_rfc3339_bytes(&buf)
+    } else {
+        None
+    };
+    Some((id.to_owned(), created))
 }
 
 pub(super) fn read_store(root: &Path) -> io::Result<Option<Vec<ChatEntry>>> {
@@ -342,25 +374,17 @@ fn session_index_names(index: &Path) -> Option<Arc<Names>> {
     }
     let mut names = Names::new();
     fold_lines(index, 0, |line| {
-        if let Ok(record) = serde_json::from_slice::<Value>(line)
-            && let Some(id) = record.get("id").and_then(Value::as_str)
+        if let Ok(record) = serde_json::from_slice::<SessionIndexLine<'_>>(line)
+            && let Some(id) = record.id
         {
-            let name = record.get("thread_name").and_then(Value::as_str).and_then(title_line);
-            names.insert(id.to_owned(), name);
+            let name = record.thread_name.as_deref().and_then(title_line);
+            names.insert(id.into_owned(), name);
         }
     })
     .ok()?;
     let names = Arc::new(names);
     known.insert(index.to_path_buf(), (stamp, names.clone()));
     Some(names)
-}
-
-fn record_type(record: &Value) -> Option<&str> {
-    record.get("type").and_then(Value::as_str)
-}
-
-fn string(value: Option<&Value>) -> Option<String> {
-    value.and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
 pub(super) fn classify(parts: &[&str]) -> PathRole {

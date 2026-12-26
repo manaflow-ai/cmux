@@ -115,7 +115,7 @@ struct RightDockToggleTests {
 
             // Classic migration docks the restored Dock on the right, hidden by default.
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
-            f.controller.frameDockWhenReported("k0", at: .right, hidden: true)
+            f.controller.frameDockWhenReported("k0", at: .right, hidden: true, isSidebarPanel: false)
             f.frame()
             f.controller.root.rightDockMotion.animation.motionSettle()
 

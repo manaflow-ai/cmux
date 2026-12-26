@@ -14,6 +14,11 @@ import sys
 import unittest
 from pathlib import Path
 
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_ci_label_has_provider as providers  # noqa: E402
 import test_ci_runs_on_live_set as live  # noqa: E402
@@ -56,11 +61,10 @@ class GlaedaLabelRatchet(unittest.TestCase):
         self.assertEqual(missing, [], f"{GUARD} {missing}: a runs-on label with no live runner behind it")
 
     def test_no_glaeda_label_in_workflow_dispatch_choices(self):
-        import yaml
         workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
         hits = []
         for wf in sorted(workflows.glob("*.y*ml")):
-            doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+            doc = _safe_load_yaml(wf.read_text(encoding="utf-8")) or {}
             on_block = doc.get("on") or doc.get(True) or {}
             if not isinstance(on_block, dict):
                 continue

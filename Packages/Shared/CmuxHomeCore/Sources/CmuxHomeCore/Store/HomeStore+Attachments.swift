@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 // HomeStore's attachments: preparing local files, sending with attachments,
 // and fetching blobs (local stand-ins first).

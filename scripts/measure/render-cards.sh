@@ -50,7 +50,7 @@ for i in "${!labels[@]}"; do
 done
 mkdir -p artifacts/render-cards
 status=0
-python3 scripts/cmux-next/render-cards-bench.py "${arms[@]}" --rounds "$rounds" --renders "$renders" --turns "$turns" \
+python3 scripts/cmux-next/render-cards-bench.py ${arms[@]+"${arms[@]}"} --rounds "$rounds" --renders "$renders" --turns "$turns" \
   --idle-s "$idle_s" --json artifacts/render-cards/report.json --md artifacts/render-cards/table.md \
   --shots artifacts/render-cards || status=$?
 tar czf artifacts/render-cards.tgz -C artifacts render-cards

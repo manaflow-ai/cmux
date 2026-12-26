@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_invite">邀请</string>
+    <string name="team_invite_to">邀请加入%1$s</string>
+    <string name="team_invite_action">邀请加入团队</string>
+    <string name="team_invite_message">对方将收到邀请加入团队的电子邮件。</string>
+    <string name="team_invite_email">电子邮件</string>
+    <string name="team_invite_invalid_email">请输入有效的电子邮件地址。</string>
+    <string name="team_invite_sent">邀请已发送</string>
+    <string name="team_invite_failed">无法发送邀请。</string>
+    <string name="team_invite_unavailable">邀请链接需要 cmux 服务。</string>
+    <string name="team_appearance_action">更改颜色和图标</string>
+    <string name="team_copy_name">复制团队名称</string>
+</resources>

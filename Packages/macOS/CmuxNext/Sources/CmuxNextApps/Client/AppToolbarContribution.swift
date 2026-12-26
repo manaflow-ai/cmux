@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One app item of the window's toolbar band (`contributes.toolbarItems`), as the daemon resolves it
 /// (`apps.toolbar.list`, cmux-tui-core `apps/toolbar.rs`): only installed, enabled and visible apps'

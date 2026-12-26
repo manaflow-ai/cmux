@@ -22,7 +22,8 @@ env:
 
 jobs:
   dispatch:
-    if: github.repository == 'manaflow-ai/cmux'
+    # Native-timer cutover switch: set repo variable CMUX_NEXT_DEV_DAILY_DISPATCH_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.CMUX_NEXT_DEV_DAILY_DISPATCH_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       actions: write

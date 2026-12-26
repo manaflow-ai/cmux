@@ -878,10 +878,10 @@ final class MessageCell: UICollectionViewCell {
         return TimestampDrawerPhysics.drawerWidth(widestReferenceTime: widest, margin: timestampDrawerMargin)
     }
 
+    /// "1 Reply", "3 Replies": one plural entry in the catalog, so each locale
+    /// picks its own form for the count. VoiceOver reads the same words.
     static func repliesText(_ count: Int) -> String {
-        count == 1
-            ? String(localized: "conversation.message.oneReply", defaultValue: "1 Reply", bundle: .module)
-            : String(format: String(localized: "conversation.message.replies", defaultValue: "%d Replies", bundle: .module), count)
+        String(localized: "conversation.message.replyCount", defaultValue: "\(count) Replies", bundle: .module)
     }
 
     /// 58 pt with "11:00 AM" at 50.07 pt, as Messages on an iPhone 17 Pro.

@@ -239,7 +239,7 @@ final class ClosedUnderYouUITests: XCTestCase {
 
     /// Every other permutation of the audit, light and dark, each with a still of where it landed:
     /// a shell that exited (close on exit), scrolled back, a browser page, the overview grid, the
-    /// workspace closed on a chat page, with a draft, under a sheet (rename, palette, new tab), a
+    /// workspace closed on a chat page, with a draft, under a sheet (rename, palette), a
     /// tab then its workspace in a burst, a close missed while reconnecting, this phone's own close
     /// (says nothing) and a chat opened over the Chief tab's root (from Home until 2026-12-06).
     @MainActor func testEveryOtherPermutationLandsAndSaysSo() {
@@ -262,7 +262,6 @@ final class ClosedUnderYouUITests: XCTestCase {
             Scene(demo: "closed-workspace-draft", line: "“strip” was closed on Mac Studio", lands: "workspaces", types: true),
             Scene(demo: "closed-workspace-rename", line: "“strip” was closed on Mac Studio", lands: "workspaces"),
             Scene(demo: "closed-workspace-palette", line: "“strip” was closed on Mac Studio", lands: "workspaces"),
-            Scene(demo: "closed-workspace-newtab", line: "“strip” was closed on Mac Studio", lands: "workspaces"),
             Scene(demo: "closed-burst", line: "“strip” was closed on Mac Studio", lands: "workspaces"),
             Scene(demo: "closed-reconnecting", line: "“server” is no longer on Mac Studio", lands: "t-strip-tests", within: 40),
             Scene(demo: "closed-this-phone", line: nil, lands: nil, within: 12),

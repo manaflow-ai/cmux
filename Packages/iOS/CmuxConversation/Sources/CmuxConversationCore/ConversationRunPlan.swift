@@ -233,6 +233,34 @@ public struct ConversationRunPlan: Sendable, Equatable {
         return nil
     }
 
+    /// The message a reply thread opened from `opened` starts at: the oldest loaded message up its
+    /// chain of replies, itself when what it answers is not loaded.
+    public static func loadedThreadRoot(of opened: ConversationMessage, message: (String) -> ConversationMessage?) -> ConversationMessage {
+        var root = opened
+        // A chain of replies is short; the bound stops a cycle in bad data.
+        for _ in 0..<64 {
+            guard let parent = root.replyToID.flatMap(message) else { return root }
+            root = parent
+        }
+        return opened
+    }
+
+    /// The messages of the thread under `rootID`, in the order of `messages`: the root and every
+    /// message that answers it, directly or through another reply. Threads are flat, but each
+    /// message records the one it answers, so a reply to a reply names the reply and not the root.
+    public static func threadMessages(rootID: String, in messages: [ConversationMessage], message: (String) -> ConversationMessage?) -> [ConversationMessage] {
+        messages.filter { candidate in
+            if candidate.id == rootID { return true }
+            var next = candidate.replyToID
+            for _ in 0..<64 {
+                guard let id = next else { return false }
+                if id == rootID { return true }
+                next = message(id)?.replyToID
+            }
+            return false
+        }
+    }
+
     /// The thread state of `message` under `previous`, given the state of
     /// `previous` itself. A timestamp section between them starts a new block.
     static func threadState(of message: ConversationMessage, previous: ConversationMessage, previousState: ThreadState) -> ThreadState {

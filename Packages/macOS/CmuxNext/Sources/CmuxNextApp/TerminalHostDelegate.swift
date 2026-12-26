@@ -6,6 +6,7 @@ import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextTerminal
+import struct CmuxNextBrowser.TerminalCommitLink
 import struct CmuxNextBrowser.TerminalLinkResolver
 import enum CmuxNextBrowser.TerminalLinkTarget
 
@@ -164,7 +165,9 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
         // text may name there is underlined, and the click asks the machine (``openMachineLink``).
         if let services, fileMachine(session, services: services) != nil {
             return { text, cwd in
-                !TerminalLinkResolver().remoteCandidates(text, cwd: cwd ?? start).isEmpty
+                // A hash names a commit of that machine's repository, which this Mac cannot read.
+                guard !TerminalCommitLink.isHash(TerminalLinkResolver().trim(text)) else { return false }
+                return !TerminalLinkResolver().remoteCandidates(text, cwd: cwd ?? start).isEmpty
                     || TerminalLinkResolver().resolve(text, cwd: nil, allowsLocalFiles: false) != nil
             }
         }

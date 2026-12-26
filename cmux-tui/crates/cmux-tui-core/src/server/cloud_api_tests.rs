@@ -2,7 +2,7 @@
 //! client (`cmux::raw::Client::request_raw`), and each call family against a fake Cloud API on a
 //! local port. Covers the result shapes, the scrub of a refusal and refused fields.
 
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -548,7 +548,9 @@ fn no_record_or_log_of_the_daemon_holds_a_credential() {
 fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
     // Hold more concurrent long-polls than the old 32/64 thread caps on the shared async runtime,
     // and verify that a short owner call still completes immediately and every wait succeeds.
+    // Several on each connection, as the app sends them: the daemon serves 64 connections at once.
     const CONCURRENT_WAITS: usize = 70;
+    const CONNECTIONS: usize = 10;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let wait_origin = format!("http://{}", listener.local_addr().unwrap());
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
@@ -586,23 +588,22 @@ fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
 
     let (short_origin, _) =
         fake(|_| (200, r#"{"handoffs":[{"id":"h"}],"nextCursor":null}"#.into()));
-    let daemon = Arc::new(Daemon::start("async-runtime-no-cap"));
+    let daemon = Daemon::start("async-runtime-no-cap");
 
-    let mut handles = Vec::with_capacity(CONCURRENT_WAITS);
-    for _ in 0..CONCURRENT_WAITS {
-        let wait_daemon = Arc::clone(&daemon);
-        let origin = wait_origin.clone();
-        handles.push(std::thread::spawn(move || {
-            wait_daemon.send(
-                "cloud.owner.handoff_wait",
-                params(
-                    &origin,
-                    "owner",
-                    json!({"id": "ho_0123456789abcdef0123", "after": 0, "timeoutMs": 5000}),
-                ),
-                None,
-            )
-        }));
+    let mut connections = Vec::with_capacity(CONNECTIONS);
+    for _ in 0..CONNECTIONS {
+        let mut stream = std::os::unix::net::UnixStream::connect(&daemon.socket).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        for id in 0..CONCURRENT_WAITS / CONNECTIONS {
+            let args = json!({"id": "ho_0123456789abcdef0123", "after": 0, "timeoutMs": 5000});
+            let mut params = params(&wait_origin, "owner", args);
+            params["machine"] = json!("current");
+            params["session"] = json!("current");
+            let request = json!({"protocol": "cmux.protocol/2", "type": "request",
+                "id": id.to_string(), "operation": "cloud.owner.handoff_wait", "params": params});
+            stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+        }
+        connections.push(std::io::BufReader::new(stream));
     }
 
     for i in 0..CONCURRENT_WAITS {
@@ -620,9 +621,95 @@ fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
         *lock.lock().unwrap() = true;
         cvar.notify_all();
     }
-    for (i, handle) in handles.into_iter().enumerate() {
-        let wait_result =
-            handle.join().unwrap().unwrap_or_else(|err| panic!("handoff_wait {i} failed: {err:?}"));
-        assert_eq!(wait_result["handoff"]["version"], 4);
+    for connection in connections {
+        for line in connection.lines().take(CONCURRENT_WAITS / CONNECTIONS) {
+            let reply: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            assert_eq!(reply["result"]["handoff"]["version"], 4, "{reply}");
+        }
+    }
+}
+
+#[test]
+fn read_ops_keep_raw_body_for_default_and_non_vm_calls_even_with_backend_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let raw = String::from_utf8_lossy(&buf[..n]);
+            let line = raw.lines().next().unwrap_or_default();
+            let body = if line.contains("/v1/handoffs") {
+                r#"{"handoffs":[{"id":"h1"}],"nextCursor":null}"#
+            } else {
+                r#"{"team":"team_1","mesh":"mesh_1","ipv4_cidr":"10.0.0.0/24"}"#
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nx-cmux-resolved-cloud-backend: v3\r\nx-cmux-cloud-cohort-reason: header_override\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+
+    let daemon = Daemon::start("read-op-contract");
+    let expected_net = json!([{
+        "id": "team_1",
+        "meshId": "mesh_1",
+        "cidr": "10.0.0.0/24",
+        "cidrV6": null,
+        "scope": "team",
+    }]);
+
+    // 1) Non-VM read op (`cloud.owner.handoffs`) returns raw JSON array even when `cloud_backend`
+    //    was passed AND upstream sets `X-Cmux-Resolved-Cloud-Backend: v3`.
+    let mut non_vm_params = params(&origin, "owner", json!({}));
+    non_vm_params["cloud_backend"] = json!("v3");
+    let non_vm = daemon.send("cloud.owner.handoffs", non_vm_params, None);
+    assert_eq!(non_vm, Ok(json!([{"id": "h1"}])));
+
+    // 2) Default VM read op (`cloud.vm.networks` with no `cloud_backend` override) returns raw
+    //    JSON body even when upstream sets `X-Cmux-Resolved-Cloud-Backend: v3`.
+    let default_vm = daemon.send("cloud.vm.networks", params(&origin, "worker", json!({})), None);
+    assert_eq!(default_vm, Ok(expected_net.clone()));
+
+    // 3) Debug non-prod VM read op with explicit `cloud_backend: "v1"` wraps with diagnostics.
+    // The stand-in names `v3` as the backend that answered, whatever was asked: this checks that
+    // its answer is passed on, not which backend is right.
+    let mut v1_vm_params = params(&origin, "worker", json!({}));
+    v1_vm_params["cloud_backend"] = json!("v1");
+    let v1_vm = daemon.send("cloud.vm.networks", v1_vm_params, None).unwrap();
+    assert_eq!(v1_vm["__cmux_cloud_api_envelope"], json!(true));
+    assert_eq!(v1_vm["value"], expected_net);
+    assert_eq!(v1_vm["cloud_backend_diagnostics"]["resolved_backend"], json!("v3"));
+
+    // 4) The same op with `cloud_backend: "v3"` has no route there: the caller is told so.
+    let mut v3_vm_params = params(&origin, "worker", json!({}));
+    v3_vm_params["cloud_backend"] = json!("v3");
+    let refused = daemon.send("cloud.vm.networks", v3_vm_params, None).unwrap_err();
+    assert!(refused.1.contains("not available on Cloud v3 yet"), "{refused:?}");
+}
+
+/// A client may write any `cloud_backend` beside any address: the daemon keeps it for a
+/// development address only, and never for production.
+#[test]
+fn the_daemon_drops_a_backend_named_for_a_production_address() {
+    let operation: ResourceOperation = serde_json::from_value(json!("cloud.vm.networks")).unwrap();
+    let kept = |api: &str| {
+        let mut fields = params(api, "worker", json!({}));
+        fields["cloud_backend"] = json!("v1");
+        calls::parse(operation, fields.as_object().unwrap()).unwrap().0.cloud_backend
+    };
+    for api in ["https://cloud-api.cmux.dev", " https://vm.cmux.dev. ", "https://api.cmux.com"] {
+        assert_eq!(kept(api), None, "{api}");
+    }
+    assert_eq!(kept("https://vm-staging.cmux.dev").as_deref(), Some("v1"));
+    // v3 has no route for this call: refused at every address, never sent on without the choice.
+    for api in ["https://cloud-api.cmux.dev", "https://vm-staging.cmux.dev"] {
+        let mut fields = params(api, "worker", json!({}));
+        fields["cloud_backend"] = json!("v3");
+        let refused = calls::parse(operation, fields.as_object().unwrap()).unwrap_err();
+        assert!(refused.message.contains("not available on Cloud v3 yet"), "{api}");
     }
 }

@@ -572,7 +572,7 @@ describe("after sign-in native handoff", () => {
 
     const confirmed = await GET(confirmFromPage(html, response));
     expect(confirmed.status).toBe(307);
-    expect(defaultCreateSession).toHaveBeenCalledWith({ expiresInMillis: 30 * 24 * 60 * 60 * 1000 });
+    expect(defaultCreateSession).toHaveBeenCalledWith({ expiresInMillis: 365 * 24 * 60 * 60 * 1000 });
     const callbackURL = new URL(confirmed.headers.get("location")!);
     expect(callbackURL.searchParams.get("cmux_auth_state")).toBe("state-123");
     expect(callbackURL.searchParams.get("stack_refresh")).toBe("minted-refresh");

@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
+import type { TiaWorkerEntry, TiaWorkerResult } from "./extractWorker";
 
 export type ImportKind = "value" | "type" | "asset" | "css" | "dynamic";
 
@@ -387,7 +389,7 @@ export function extractRawDependencies(
     scanSucceeded = false;
   }
 
-  const stripped = stripComments(text);
+  const stripped = text.includes("//") || text.includes("/*") ? stripComments(text) : text;
 
   if (!scanSucceeded) {
     for (const m of stripped.matchAll(STATIC_IMPORT_RE)) {
@@ -400,15 +402,19 @@ export function extractRawDependencies(
   }
 
   // Bun.Transpiler strips type-only imports; capture them so type-only edits still invalidate dependents.
-  for (const m of stripped.matchAll(TYPE_IMPORT_RE)) {
-    const spec = m[1] ?? m[2];
-    if (spec) addSpec(spec, "type");
+  if (stripped.includes("type")) {
+    for (const m of stripped.matchAll(TYPE_IMPORT_RE)) {
+      const spec = m[1] ?? m[2];
+      if (spec) addSpec(spec, "type");
+    }
   }
 
   // Static template-literal dynamic imports: import(`./foo.ts`)
-  for (const m of stripped.matchAll(TEMPLATE_IMPORT_RE)) {
-    const spec = m[1];
-    if (spec) addSpec(spec, "dynamic");
+  if (stripped.includes("`")) {
+    for (const m of stripped.matchAll(TEMPLATE_IMPORT_RE)) {
+      const spec = m[1];
+      if (spec) addSpec(spec, "dynamic");
+    }
   }
 
   const untracked =
@@ -777,6 +783,82 @@ function saveFastSnapshot(snapPath: string, fastKey: string, graph: TiaGraph): v
   }
 }
 
+export function resolveTiaWorkerCount(
+  missCount: number,
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const MIN_ITEMS_PER_WORKER = 128;
+  if (missCount < MIN_ITEMS_PER_WORKER * 2) return 1;
+  const host = Math.max(
+    1,
+    typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length,
+  );
+  const rawBudget = env.CMUX_CI_CPU_BUDGET?.trim();
+  const cpuBudget =
+    rawBudget && /^[1-9]\d*$/.test(rawBudget) ? Math.max(1, Math.min(host, Number.parseInt(rawBudget, 10))) : host;
+  const maxCap = Math.max(1, Math.min(cpuBudget, 8));
+  const rawOverride = env.CMUX_TIA_WORKERS?.trim();
+  let requested = maxCap;
+  if (rawOverride && /^\d+$/.test(rawOverride)) {
+    const parsed = Number.parseInt(rawOverride, 10);
+    if (parsed <= 1) return 1;
+    requested = Math.min(parsed, maxCap);
+  }
+  return Math.max(1, Math.min(requested, Math.floor(missCount / MIN_ITEMS_PER_WORKER)));
+}
+
+export async function extractMissesInWorkers(
+  webviewsRoot: string,
+  misses: ReadonlyArray<{ relPath: string; hash: string }>,
+  workerCount: number,
+  workerUrl: URL | string = new URL("./extractWorker.ts", import.meta.url),
+): Promise<Array<TiaWorkerResult | null>> {
+  if (misses.length === 0) return [];
+  const normalized = Number.isFinite(workerCount) ? Math.floor(workerCount) : 1;
+  const actualWorkers = Math.min(Math.max(1, normalized), misses.length);
+  const buckets: TiaWorkerEntry[][] = Array.from({ length: actualWorkers }, () => []);
+  for (let i = 0; i < misses.length; i += 1) {
+    buckets[i % actualWorkers]!.push({ index: i, relPath: misses[i]!.relPath });
+  }
+  const workers: Worker[] = [];
+  try {
+    const chunks = await Promise.all(
+      buckets.map(
+        (bucket) =>
+          new Promise<Array<TiaWorkerResult | null>>((resolve, reject) => {
+            const worker = new Worker(workerUrl, { workerData: { webviewsRoot, entries: bucket } });
+            workers.push(worker);
+            let settled = false;
+            worker.on("message", (payload: Array<TiaWorkerResult | null>) => {
+              if (settled) return;
+              settled = true;
+              resolve(payload);
+            });
+            worker.on("error", (err) => {
+              if (settled) return;
+              settled = true;
+              reject(err);
+            });
+            worker.on("exit", (code) => {
+              if (settled) return;
+              settled = true;
+              reject(new Error(`TIA extract worker exited with code ${code} before posting a result`));
+            });
+          }),
+      ),
+    );
+    const out: Array<TiaWorkerResult | null> = Array.from({ length: misses.length }, () => null);
+    for (const chunk of chunks) {
+      for (const item of chunk) {
+        if (item !== null) out[item.index] = item;
+      }
+    }
+    return out;
+  } finally {
+    await Promise.allSettled(workers.map((worker) => worker.terminate()));
+  }
+}
+
 export async function buildTiaGraph(options: BuildGraphOptions): Promise<TiaGraph> {
   const t0 = performance.now();
   const webviewsRoot = path.resolve(options.webviewsRoot);
@@ -828,30 +910,48 @@ export async function buildTiaGraph(options: BuildGraphOptions): Promise<TiaGrap
     }
   }
 
-  const BATCH_SIZE = 128;
-  for (let i = 0; i < misses.length; i += BATCH_SIZE) {
-    const batch = misses.slice(i, i + BATCH_SIZE);
-    const contents = await Promise.all(
-      batch.map(async (item) => {
-        try {
-          const text = await readFile(path.join(webviewsRoot, item.relPath), "utf8");
-          return { ...item, text };
-        } catch {
-          return { ...item, text: null as string | null };
-        }
-      }),
-    );
-    for (const item of contents) {
-      if (item.text === null) continue;
-      const extracted = extractRawDependencies(item.relPath, item.text);
-      nextCacheEntries[item.relPath] = {
-        hash: item.hash,
-        bytes: Buffer.byteLength(item.text, "utf8"),
-        tier: extracted.tier,
-        explicitTimeoutSec: extracted.explicitTimeoutSec,
-        untracked: extracted.untracked,
-        rawDeps: extracted.specifiers,
+  const workerCount = resolveTiaWorkerCount(misses.length);
+  if (workerCount > 1) {
+    const extracted = await extractMissesInWorkers(webviewsRoot, misses, workerCount);
+    for (let i = 0; i < misses.length; i += 1) {
+      const item = extracted[i];
+      if (!item) continue;
+      const miss = misses[i]!;
+      nextCacheEntries[miss.relPath] = {
+        hash: miss.hash,
+        bytes: item.bytes,
+        tier: item.tier,
+        explicitTimeoutSec: item.explicitTimeoutSec,
+        untracked: item.untracked,
+        rawDeps: item.rawDeps,
       };
+    }
+  } else {
+    const BATCH_SIZE = 128;
+    for (let i = 0; i < misses.length; i += BATCH_SIZE) {
+      const batch = misses.slice(i, i + BATCH_SIZE);
+      const contents = await Promise.all(
+        batch.map(async (item) => {
+          try {
+            const text = await readFile(path.join(webviewsRoot, item.relPath), "utf8");
+            return { ...item, text };
+          } catch {
+            return { ...item, text: null as string | null };
+          }
+        }),
+      );
+      for (const item of contents) {
+        if (item.text === null) continue;
+        const extracted = extractRawDependencies(item.relPath, item.text);
+        nextCacheEntries[item.relPath] = {
+          hash: item.hash,
+          bytes: Buffer.byteLength(item.text, "utf8"),
+          tier: extracted.tier,
+          explicitTimeoutSec: extracted.explicitTimeoutSec,
+          untracked: extracted.untracked,
+          rawDeps: extracted.specifiers,
+        };
+      }
     }
   }
 

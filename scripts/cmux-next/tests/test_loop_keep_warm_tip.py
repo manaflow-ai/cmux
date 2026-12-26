@@ -85,8 +85,15 @@ class KeepWarmTip(unittest.TestCase):
 
     def test_a_tip_that_moved_during_the_build_is_built_again_at_once(self):
         self.busy(False)
-        self.keep_warm([STALE + 4, 0])  # after the first build the slot is 6 behind, after the second at the tip
+        # After the first build the slot is past the serve limit, after the second at the tip.
+        self.keep_warm([loop.CLAIM_NEAR_COMMITS + 1, 0])
         self.assertEqual(self.refresh.call_count, 2)
+
+    def test_a_tip_that_moved_inside_the_serve_limit_is_not_built_again(self):
+        # A lease takes a slot this near and builds the small diff itself (#85785).
+        self.busy(False)
+        self.keep_warm([loop.CLAIM_NEAR_COMMITS, 0])
+        self.assertEqual(self.refresh.call_count, 1)
 
     # 2026-12-16: a stale slot built the tip past "host busy" with swap nearly full, rustc 4-12 GB each. Deep in swap
     # nothing builds, stale, idle or always-on.

@@ -107,6 +107,8 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("newTab", "create", 101)], ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "tab new-page",
+        // A person can invoke this from a full-window page, so leave that page before finding the pane.
+        opens_workspace_content: true,
         ..Action::DEFAULT
     },
     Action {
@@ -174,9 +176,8 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.openBrowser", "New Browser Tab"),
         keywords: &["tab", "web", "create"],
-        // Shift-Cmd-L is New Tab's second key (bindings::SCOPED_DEFAULTS): both open the New Tab
-        // page with its omnibar (Lawrence 2026-11-23).
-        default_shortcut: None,
+        // Shift-Cmd-L opens a new browser tab from every surface, including a terminal.
+        default_shortcut: Some(Shortcut { key: "l", modifiers: SHIFT | CMD }),
         category: "tab",
         symbol: "globe.badge.chevron.backward",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
@@ -196,7 +197,8 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "macwindow",
         surfaces: PALETTE,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), ..SurfacePlan::DEFAULT },
+        // Not in the pane's right-click menu (#76346 cut it down); Screen Sharing's picker lists this Mac's windows too.
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         // `app` (a name, bundle id or window title) or `window` (a CGWindowID from `cmux app-pane list`) names
         // the window, `window` first; neither, from the palette, shows This Mac's windows to pick one.
         // `device`: another of your Macs (Screen Sharing), named with `window`; none is this Mac.

@@ -4,6 +4,7 @@
 // opaque and the chat's own: the selection fit to the page as the chat fits it to its page
 // (ui/adaptiveSelection.ts), and the annotation wash laid on the page. pierre-options.ts reads them
 // inside Pierre's shadow roots.
+import { observeRootAttributes } from "../ui/rootAttributeObserver";
 import type { RGBA } from "../backdrop";
 import { SELECTION_BASE } from "../ui/adaptiveSelection";
 import { fitHighlightOn, HIGHLIGHT_FLOORS, highlightCss, over, resolveCssColor } from "../ui/highlightContrast";
@@ -45,10 +46,9 @@ function paint(doc: Document): void {
 /** Keeps both fills current (a theme change sets the root's style) until the returned stop runs. */
 export function followSolidAnnotationFills(doc: Document): () => void {
   paint(doc);
-  const observer = new MutationObserver(() => paint(doc));
-  observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+  const stop = observeRootAttributes(doc, ["style", "class"], () => paint(doc));
   return () => {
-    observer.disconnect();
+    stop();
     doc.documentElement.style.removeProperty(SOLID_SELECTION);
     doc.documentElement.style.removeProperty(SOLID_WASH);
   };

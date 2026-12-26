@@ -12,4 +12,4 @@ workspace = true
 
 [dependencies]
 libc.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { version = "1", default-features = false, features = ["sync"] }

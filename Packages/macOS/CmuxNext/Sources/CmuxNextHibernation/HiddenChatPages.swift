@@ -1,5 +1,4 @@
 package import CmuxNextCompat
-package import CmuxNextBridge
 package import CmuxNextSettings
 import os
 
@@ -103,7 +102,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     private weak var host: Host?
     private var turnObservation: Task<Void, Never>?
     /// The turn store `followTurns` follows, and the pages whose turns it observes now.
-    private var turns: AgentTurnStateStore?
+    private var turns: (any AgentTurnWatchSource)?
     private var turnKeys: Set<String> = []
     /// Replans run (tests: a turn of a chat that is not hidden replans nothing).
     package private(set) var replans = 0
@@ -161,7 +160,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
 
     /// Re-plan only when the watch or the turn of a hidden or frozen page changes, never for another chat's turn:
     /// one agent's step in a shown chat replanned every hidden page (O(hidden) filters and a sort per event).
-    package func followTurns(_ turns: AgentTurnStateStore) {
+    package func followTurns(_ turns: any AgentTurnWatchSource) {
         self.turns = turns
         observeTurns(of: [], replanFirst: true)
     }

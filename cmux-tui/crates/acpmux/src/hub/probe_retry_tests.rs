@@ -280,3 +280,59 @@ fn a_later_transient_failure_after_a_sign_in_refusal_is_retried() {
     ));
     assert_eq!(state.view("kiro"), (None, false, true));
 }
+
+/// Missing executables (`pi`) and signed-out harnesses (`unii`) stand immediately without entering
+/// the 10 s / 30 s retry loop, and their re-probe age backs off exponentially (1 m -> 2 m -> 10 m
+/// -> 30 m) across consecutive failures until an answer clears the streak.
+#[test]
+fn missing_executable_and_uniichat_signed_out_stand_and_back_off_exponentially() {
+    for (harness, reason) in [
+        ("pi", "Internal error: Could not start pi: executable not found"),
+        ("unii", "UniiChat: this computer is not signed in to uniichat.com. Run `unii login`."),
+    ] {
+        let mut state = ProbeState::default();
+        for (idx, expected_age) in FAILED_REPROBE_BACKOFF.iter().copied().enumerate() {
+            let (_, generation) =
+                state.started_with_generation(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
+            assert_eq!(
+                state.failed_for_generation(harness, ProbeKind::Acp, generation, reason),
+                Some(AfterFailure::Stands { changed: idx == 0 }),
+                "{harness} attempt {idx}: must stand immediately without 10 s / 30 s retry"
+            );
+            assert_eq!(
+                state.view(harness),
+                (Some(reason.into()), true, false),
+                "{harness} attempt {idx}: never reads Checking"
+            );
+            state.ended(harness, ProbeKind::Acp);
+            assert_eq!(
+                state.reprobe_ages().get(harness).copied(),
+                Some(expected_age),
+                "{harness} attempt {idx}: backoff mismatch"
+            );
+        }
+        // Further failures stay capped at the maximum backoff (30 m).
+        let (_, generation) =
+            state.started_with_generation(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
+        state.failed_for_generation(harness, ProbeKind::Acp, generation, reason);
+        state.ended(harness, ProbeKind::Acp);
+        assert_eq!(
+            state.reprobe_ages().get(harness).copied(),
+            FAILED_REPROBE_BACKOFF.last().copied(),
+            "{harness}: stays capped"
+        );
+        // Once the harness answers (installed or signed in), its streak and backoff clear.
+        assert!(state.answered(harness, Some(ProbeKind::Acp)));
+        assert!(!state.reprobe_ages().contains_key(harness));
+        // A future failure starts back at the first backoff step (60 s).
+        let (_, generation) =
+            state.started_with_generation(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
+        state.failed_for_generation(harness, ProbeKind::Acp, generation, reason);
+        state.ended(harness, ProbeKind::Acp);
+        assert_eq!(
+            state.reprobe_ages().get(harness).copied(),
+            Some(FAILED_REPROBE_AGE),
+            "{harness}: streak reset after answer"
+        );
+    }
+}

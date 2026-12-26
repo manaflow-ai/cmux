@@ -52,7 +52,13 @@ public final class AgentActivityHostView: NSView {
         bridge.view = self
         model.onChange = { [weak self] in self?.scheduleStatePush() }
         addSubview(webView)
-        if let page = Self.bundledPage { webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent()) }
+        if let page = Self.bundledPage {
+            if FileManager.checked.fileExists(atPath: page.path) {
+                webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+            } else if let html = Self.loadBundledHTML(at: page) {
+                webView.loadHTMLString(html, baseURL: page.deletingLastPathComponent())
+            }
+        }
     }
 
     /// Compatibility initializer for prototype snapshot callers.
@@ -61,8 +67,28 @@ public final class AgentActivityHostView: NSView {
         self.init(model: model, source: AgentActivityMockSource())
     }
 
-    /// The bundled Activity page.
-    public static var bundledPage: URL? { Bundle.module.url(forResource: "index", withExtension: "html", subdirectory: "agent-activity") }
+    /// The bundled Activity page (logical `index.html` URL even when app builds pack it as `index.html.deflate`,
+    /// which `PageSchemeHandler`, `CEFShim`, and ``loadBundledHTML(at:)`` inflate on demand).
+    public static var bundledPage: URL? { bundledPage(in: Bundle.module) }
+
+    nonisolated static func bundledPage(in bundle: Bundle) -> URL? {
+        if let raw = bundle.url(forResource: "index", withExtension: "html", subdirectory: "agent-activity") {
+            return raw
+        }
+        return bundle.url(forResource: "index.html", withExtension: "deflate", subdirectory: "agent-activity")?
+            .deletingPathExtension()
+    }
+
+    nonisolated static func loadBundledHTML(at page: URL) -> String? {
+        if let raw = try? Data(blockingContentsOf: page), let html = String(data: raw, encoding: .utf8) {
+            return html
+        }
+        let packed = URL(fileURLWithPath: page.path + ".deflate").standardizedFileURL.resolvingSymlinksInPath()
+        guard packed.deletingLastPathComponent().path == page.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent().path,
+              let stored = try? Data(blockingContentsOf: packed),
+              let inflated = try? (stored as NSData).decompressed(using: .zlib) as Data else { return nil }
+        return String(data: inflated, encoding: .utf8)
+    }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

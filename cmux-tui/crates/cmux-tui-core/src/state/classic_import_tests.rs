@@ -750,6 +750,42 @@ fn the_newest_channel_is_read_and_a_broken_one_falls_back() {
     assert_eq!(keys(&fallback).len(), 4);
 }
 
+/// The stable app updated in place while classic NIGHTLY stays open and saved last: stable's own
+/// workspaces come over instead of the launch waiting for NIGHTLY to quit. With NIGHTLY closed,
+/// the newest save still wins.
+#[cfg(unix)]
+#[test]
+fn an_open_other_channel_does_not_hold_back_the_updated_apps_own_save() {
+    let mux = Mux::new_for_test("classic-import-other-open", SurfaceOptions::default());
+    let home = home(true);
+    let nightly = home.session().with_file_name("session-com.cmuxterm.app.nightly.json");
+    std::fs::copy(home.session(), &nightly).unwrap();
+    let now = std::time::SystemTime::now();
+    std::fs::File::options().write(true).open(&nightly).unwrap().set_modified(now).unwrap();
+    let old = now - std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(home.session()).unwrap().set_modified(old).unwrap();
+    assert_eq!(
+        plan(&mux, &home, Mode::Automatic)["source"]["bundleID"],
+        "com.cmuxterm.app.nightly"
+    );
+
+    let lock = home.0.join(".local/state/cmux/cmux-nightly.sock.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    let holder = cmux_file_lock::FileLock::try_take(
+        std::fs::File::open(&lock).unwrap(),
+        cmux_file_lock::Kind::Exclusive,
+    )
+    .unwrap();
+    let own = plan(&mux, &home, Mode::Automatic);
+    assert_eq!(own["source"]["bundleID"], BUNDLE, "{own}");
+    assert_eq!(own["decision"], json!({"decision": "first_run"}));
+    assert_eq!(keys(&own).len(), 4);
+    // By hand the person still gets the newest save.
+    assert_eq!(plan(&mux, &home, Mode::Manual)["source"]["bundleID"], "com.cmuxterm.app.nightly");
+    drop(holder);
+}
+
 /// `outline: true` plans the same workspaces with every tab's scrollback left
 /// out; without it a terminal's scrollback is its replay text.
 /// The way back for a Claude tab an earlier import left at a shell: close
@@ -1088,4 +1124,72 @@ fn this_apps_own_preferences_file_is_not_classic_settings() {
     // Review of the first-run fixes: the stamp a ledger records still counts the app's own
     // file, as earlier builds did, so a person who already decided is not asked again.
     assert_eq!(probe["observed"], own_only, "the observed stamp is the one earlier builds wrote");
+}
+
+/// The Mac or the daemon can stop before an imported session is typed on its
+/// new prompt: the terminal's relaunch record already names it, with its
+/// account, so the terminal's respawn resumes it.
+#[test]
+fn an_imported_session_is_kept_for_the_next_respawn_before_it_is_typed() {
+    let session = super::tests::Session::new("classic-resume-kept");
+    let mux = session.open();
+    let created = super::tests::mutate(
+        &mux,
+        "workspace.create",
+        json!({"name": "imported", "initial_content": "terminal"}),
+        "create-imported",
+    );
+    let id = created["workspace_id"].as_str().unwrap();
+    let key = mux
+        .with_state(|state| {
+            let mut all = state.workspaces.iter();
+            all.find(|workspace| workspace.public_id.as_str() == id).map(|w| w.key.clone())
+        })
+        .unwrap();
+    let terminal: String = mux
+        .read_registry_state(|connection| {
+            Ok(connection.query_row(
+                "SELECT terminal_id FROM terminal_hosts WHERE workspace_key = ?1",
+                [&key],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    let surface = mux.with_state(|state| *state.surfaces.keys().next().unwrap());
+    let agent = |harness: &str, account: Option<&str>| cmux_classic_import::model::Agent {
+        harness: harness.into(),
+        session_id: "0000-not-a-session".into(),
+        account_directory: account.map(Into::into),
+        working_directory: None,
+        auto_resume: true,
+    };
+    let record = |mux: &Mux| {
+        let registry = mux.workspace_registry.lock().unwrap();
+        let record = registry.terminal_relaunch_record(&terminal).unwrap();
+        (record.expect("a relaunch record"), registry.relaunch_agent_is_pending(&terminal).unwrap())
+    };
+    mux.resume_classic_terminal(&key, surface, &agent("codex", Some("/account one")));
+    let (kept, pending) = record(&mux);
+    assert!(pending, "not typed yet");
+    assert_eq!(kept.agent, Some(("codex".into(), "0000-not-a-session".into())));
+    assert_eq!(
+        kept.agent_launch.unwrap().env,
+        vec![("CODEX_HOME".to_string(), "/account one".to_string())]
+    );
+    // A CLI resumed by its fixed command only is kept too.
+    mux.resume_classic_terminal(&key, surface, &agent("pi", None));
+    let (kept, pending) = record(&mux);
+    assert!(pending && kept.agent_launch.is_some());
+    assert_eq!(kept.agent, Some(("pi".into(), "0000-not-a-session".into())));
+    // Typed: an ordinary record, which a later start does not type again by itself.
+    let public_id = mux.surface(surface).unwrap().terminal_public_id().unwrap().clone();
+    mux.workspace_registry
+        .lock()
+        .unwrap()
+        .settle_pending_relaunch_agent(public_id.as_str())
+        .unwrap();
+    let (kept, pending) = record(&mux);
+    assert!(!pending);
+    assert_eq!(kept.agent, Some(("pi".into(), "0000-not-a-session".into())));
+    mux.shutdown();
 }

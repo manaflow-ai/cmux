@@ -433,7 +433,7 @@ final class LineTransport: Sendable {
         guard count > 0 else { return false }
         let head = buffer.prefix(count)
         guard let line = head.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first,
-              (try? JSONDecoder().decode(RefusalLine.self, from: Data(line))) == RefusalLine(type: "refused", code: "server.busy")
+              (try? JSONCoders.decode(RefusalLine.self, from: Data(line))) == RefusalLine(type: "refused", code: "server.busy")
         else { return false }
         return true
     }

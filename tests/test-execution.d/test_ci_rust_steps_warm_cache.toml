@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_rust_steps_warm_cache.py"
+lane = "linux-guard"

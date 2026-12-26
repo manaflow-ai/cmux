@@ -25,7 +25,7 @@ cmux-browser-grants.workspace = true
 # The REPL and page agent scripts compiled in compressed (build.rs, src/host.rs).
 cmux-embed.workspace = true
 # The one rule for which browser host a client reaches (browser_host_socket).
-cmux-tui-platform.workspace = true
+cmux-tui-platform = { path = "../cmux-tui-platform", default-features = false, features = ["browser-host-socket"] }
 base64.workspace = true
 serde.workspace = true
 # raw_value only (a9): script values keep the page's key order. Never

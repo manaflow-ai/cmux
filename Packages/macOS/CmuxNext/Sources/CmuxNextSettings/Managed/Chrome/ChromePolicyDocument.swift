@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Chrome enterprise policies an organization deployed for Google Chrome
 /// (plans/cmux-next/chrome-enterprise-policy-DESIGN.md). Keys are Chrome's
@@ -35,6 +35,8 @@ public nonisolated struct ChromePolicyDocument: Sendable, Equatable {
         "DefaultSearchProviderEnabled", "DefaultSearchProviderSearchURL", "DefaultSearchProviderSuggestURL",
         "DefaultSearchProviderName", "NewTabPageLocation", "PasswordManagerEnabled",
         "URLBlocklist", "URLAllowlist", "ExtensionInstallForcelist",
+        // These policies also need to reach cmux-owned menus and WebKit tabs.
+        "DeveloperToolsAvailability", "IncognitoModeAvailability", "DownloadRestrictions",
     ]
 
     public var isEmpty: Bool { mandatory.isEmpty && recommended.isEmpty }

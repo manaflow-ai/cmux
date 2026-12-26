@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// `appearance.twoTone` in cmux-next.json (Settings > Appearance > Panes, Two-Tone): "off" (the default), "auto" or
 /// a pairing (`TwoTone`), under any chrome style and any theme, and a theme-file key like any other `appearance.*`

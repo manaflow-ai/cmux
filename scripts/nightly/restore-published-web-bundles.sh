@@ -53,7 +53,7 @@ local_entry="$local_cache_root/$key"
 if [ -d "$local_entry" ] && has_all_outputs "$local_entry"; then
   rm -rf "$out"
   mkdir -p "$(dirname "$out")"
-  cp -R "$local_entry" "$out"
+  cp -cR "$local_entry" "$out" 2>/dev/null || { rm -rf "$out"; cp -R "$local_entry" "$out"; }
   if has_all_outputs "$out"; then
     echo "restore-published-web-bundles: hit local host cache ($local_entry) in $((SECONDS - started)) s"
     set_hit true
@@ -92,7 +92,7 @@ mv "$stage" "$out"
 if mkdir -p "$local_cache_root" 2>/dev/null && [ ! -d "$local_entry" ]; then
   cache_stage="$(mktemp -d "$local_cache_root/.stage-$key.XXXXXX" 2>/dev/null || true)"
   if [ -n "$cache_stage" ]; then
-    if cp -R "$out/." "$cache_stage/" 2>/dev/null && has_all_outputs "$cache_stage"; then
+    if { cp -cR "$out/." "$cache_stage/" 2>/dev/null || cp -R "$out/." "$cache_stage/" 2>/dev/null; } && has_all_outputs "$cache_stage"; then
       mv "$cache_stage" "$local_entry" 2>/dev/null || rm -rf "$cache_stage"
     else
       rm -rf "$cache_stage"

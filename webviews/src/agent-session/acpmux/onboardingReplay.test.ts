@@ -2,11 +2,18 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { AcpmuxRow } from "./model";
+import { onboardingPrompt, onboardingPromptText } from "./onboardingPrompt";
 import { startOnboardingReplay } from "./onboardingReplay";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 
 let happyWindow: Window | undefined;
-const GLOBAL_KEYS = ["window", "document", "requestAnimationFrame", "cancelAnimationFrame"] as const;
+const GLOBAL_KEYS = [
+  "window",
+  "document",
+  "getComputedStyle",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+] as const;
 const savedGlobals = new Map<string, unknown>();
 
 let rafQueue: FrameRequestCallback[] = [];
@@ -18,6 +25,7 @@ beforeEach(() => {
   happyWindow = new Window();
   globals.window = happyWindow;
   globals.document = happyWindow.document;
+  globals.getComputedStyle = happyWindow.getComputedStyle.bind(happyWindow);
   rafQueue = [];
   globals.requestAnimationFrame = ((cb: FrameRequestCallback) => {
     rafQueue.push(cb);
@@ -124,4 +132,60 @@ test("onboarding replay keeps unchanged row references and versions stable acros
     expect(afterSendRows[i]).toBe(initialRows[i]);
     expect(afterSendRows[i]!.version).toBe(initialRows[i]!.version);
   }
+});
+
+function mountNewTabField() {
+  const field = document.createElement("div");
+  field.className = "nt-field acpmux-md-field";
+  field.style.visibility = "visible";
+  Object.defineProperties(field, { offsetWidth: { value: 330 }, offsetHeight: { value: 44 } });
+  document.body.appendChild(field);
+  return field;
+}
+
+test("tour lays out only the typed prefix and replaces the placeholder with the first letter", () => {
+  const field = mountNewTabField();
+  const editor = document.createElement("div");
+  field.appendChild(editor);
+  expect(onboardingPrompt.prepare()).toBe(true);
+  const layer = field.querySelector<HTMLElement>(".cmux-onb-prompt")!;
+  expect(layer.textContent).toBe("");
+  expect(layer.hasAttribute("data-remaining")).toBe(false);
+  expect(onboardingPrompt.start()).toBe(true);
+  expect(layer.textContent).toBe("A");
+  expect(layer.hasAttribute("data-remaining")).toBe(false);
+  expect(onboardingPrompt.typedLength()).toBe(-1);
+  rafQueue.shift()!(performance.now() + 5000);
+  expect(layer.textContent).toBe(onboardingPromptText);
+  expect(onboardingPrompt.typedLength()).toBe(onboardingPromptText.length);
+  expect(field.style.minHeight).toBe("");
+  startOnboardingReplay(() => undefined, "webapp");
+  expect(layer.isConnected).toBe(false);
+  expect(editor.isConnected).toBe(true);
+});
+
+test("tour waits for a visible New Tab and restages if its field was replaced during the pause", () => {
+  const hidden = mountNewTabField();
+  hidden.style.visibility = "hidden";
+  expect(onboardingPrompt.prepare()).toBe(false);
+  const first = mountNewTabField();
+  expect(onboardingPrompt.prepare()).toBe(true);
+  first.remove();
+  const replacement = mountNewTabField();
+  expect(onboardingPrompt.start()).toBe(true);
+  expect(hidden.children).toHaveLength(0);
+  expect(replacement.textContent).toBe("A");
+  startOnboardingReplay(() => undefined, "webapp-blank");
+  flushRafs();
+  expect(replacement.children).toHaveLength(0);
+});
+
+test("the tour also types in the Classic New Tab field with design A enabled", () => {
+  const field = mountNewTabField();
+  field.classList.replace("nt-field", "acpmux-newtab-field");
+  expect(onboardingPrompt.prepare()).toBe(true);
+  expect(onboardingPrompt.start()).toBe(true);
+  expect(field.textContent).toBe("A");
+  rafQueue.shift()!(performance.now() + 5000);
+  expect(onboardingPrompt.typedLength()).toBe(onboardingPromptText.length);
 });

@@ -62,6 +62,7 @@ public final class HomeChiefSettingsView: NSView {
     let effort = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Default or Fast; its row shows only where the turns' harness runs Fast (``HomeChiefEngineTitles/offersFast``).
     let speed = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
+    let compactor = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Kept for backward-compatible wiring by `CmuxNextApp`; Vault is cut from the V3 popover.
     public let vault = HomeChiefVaultSection()
     /// Gmail and Google Calendar (cmux issue 34263); the app sets ``HomeChiefConnectionsSection/source``.
@@ -78,7 +79,7 @@ public final class HomeChiefSettingsView: NSView {
     let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
     let appearanceHeader = ThemedLabel(labelWithString: HomeEngineStrings.appearanceSection)
     let appearanceRows = HomeChiefFormGroup()
-    /// The engine's card: Harness, Model, Effort and Speed.
+    /// The engine's card: Harness, Model, Effort, Speed and Memory summaries.
     let engineCard = HomeChiefFormGroup(list: true)
     /// The quick controls' card under the engine's: (Cloud) `Primary Chief`.
     let quickRows = HomeChiefFormGroup(list: true)
@@ -112,6 +113,8 @@ public final class HomeChiefSettingsView: NSView {
     /// An older read must not replace a newer result or a pick made while it waited.
     var engineReadID = UUID()
     /// Apply picks in click order. Only the last write can update the controls.
+    var summaryRead: Task<Void, Never>?
+    var pendingSummaryRead = false
     var engineWrite: Task<Void, Never>?
     var engineWriteID = UUID()
     var engineSourceID = UUID()
@@ -196,62 +199,7 @@ public final class HomeChiefSettingsView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityRole(.group)
         setAccessibilityLabel(HomeEngineStrings.title)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = Metrics.space1
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        let topConstraint = stack.topAnchor.constraint(equalTo: topAnchor)
-        let bottomConstraint = stack.bottomAnchor.constraint(equalTo: bottomAnchor)
-        stackTopConstraint = topConstraint
-        stackBottomConstraint = bottomConstraint
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: Self.width),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            topConstraint,
-            bottomConstraint,
-        ])
-        buildHeader()
-        addFullWidth(headerView)
-        failure.font = Typography.caption
-        failure.ink = .danger
-        failure.preferredMaxLayoutWidth = Self.width - 2 * Self.inset - 16
-        failure.isHidden = true
-        let failureWrap = HomeChiefQuietRowView.inset(failure, horizontal: 8, top: 2, bottom: 4)
-        failureContainer = failureWrap
-        addFullWidth(failureWrap)
-        for tab in HomeChiefProfileTab.allCases {
-            let section = sections[tab]
-            section.orientation = .vertical
-            section.alignment = .leading
-            section.spacing = 2
-            section.setAccessibilityIdentifier("cmux.home.chief.section.\(tab.rawValue)")
-            addFullWidth(section)
-        }
-        sections[.details].isHidden = true
-        filling = .settings
-        addEngineCard()
-        addPrimaryRow(to: quickRows)
-        addFullWidth(quickRows)
-        sections[.settings].setCustomSpacing(Self.cardGap, after: quickRows)
-        addFullWidth(connectionsDivider)
-        connections.onResize = { [weak self] in
-            self?.syncDividers()
-            self?.onResize()
-        }
-        addFullWidth(connections)
-        addFullWidth(automationsDivider)
-        addFullWidth(automationsHeader)
-        automationRows.onAction = { [weak self] id, action in self?.changeAutomation(id, action) }
-        addFullWidth(automationRows)
-        showsAutomations = false
-        filling = .computer
-        addComputerRow()
-        filling = nil
-        addFullWidth(footerBar)
-        syncDividers()
-        showHarnessRow()
+        buildContents()
         refresh()
     }
 

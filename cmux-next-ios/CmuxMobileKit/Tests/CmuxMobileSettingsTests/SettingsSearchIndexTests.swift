@@ -9,7 +9,7 @@ import Testing
 @MainActor @Suite struct SettingsSearchIndexTests {
     private let everything = SettingsSearchAvailability(
         team: "Manaflow", screenSharing: true, chiefCalls: true, longPressMenus: true, matchMacTheme: true,
-        cloud: true, internalSettings: true, developer: true, diagnosticsChoice: true)
+        cloud: true, internalSettings: true, developer: true)
 
     @Test func everyRootPageHasAnEntry() {
         let roots = Set(SettingsSearchIndex.entries(everything).filter { $0.trail == nil }.compactMap(\.path.first))
@@ -31,7 +31,9 @@ import Testing
                                       .developer, .internalSettings] {
             #expect(!routes.contains(hidden), "\(hidden) shows without its gate")
         }
-        #expect(!entries.contains { $0.id == "appearance.matchMac" || $0.id == "privacy.diagnostics" })
+        #expect(!entries.contains { $0.id == "appearance.matchMac" })
+        // Share diagnostics has no gate: every build and account has the switch.
+        #expect(entries.contains { $0.id == "privacy.diagnostics" })
     }
 
     @Test func nestedSettingsPushTheirParentFirst() {
@@ -87,15 +89,17 @@ import Testing
         let entries = SettingsSearchIndex.entries(everything)
         let hit = SettingsSearchIndex.results("app icon", in: entries).first
         #expect(hit?.id == "appearance.appIcon")
-        #expect(hit?.path == [.appearance, .appIcon])
+        #expect(hit?.path == [.appearance])
         #expect(SettingsSearchIndex.results("home screen", in: entries).map(\.id).contains("appearance.appIcon"))
     }
 
     @Test func routeNamesOpenTheNewPages() {
         for (name, route) in [("general", SettingsRoute.general), ("appearance", .appearance), ("privacy", .privacy),
-                              ("about", .about), ("appIcon", .appIcon)] {
+                              ("about", .about)] {
             #expect(SettingsRoute(name: name) == route)
         }
+        // The App Icon picker is on Appearance; it has no page of its own.
+        #expect(SettingsRoute(name: "appIcon") == nil)
     }
 }
 #endif

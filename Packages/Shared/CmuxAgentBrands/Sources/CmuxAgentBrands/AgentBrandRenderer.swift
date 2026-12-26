@@ -1,5 +1,5 @@
 #if canImport(CoreGraphics)
-import CoreGraphics
+public import CoreGraphics
 
 /// Draws marks with Core Graphics, so AppKit, UIKit and SwiftUI share one renderer.
 public struct AgentBrandRenderer {
@@ -69,6 +69,8 @@ public struct AgentBrandRenderer {
     ///   - dark: whether the surface behind the mark is dark; picks the brand tone for that side.
     ///   - flipped: true when the context's origin is top-left (UIKit, flipped NSView, SwiftUI);
     ///     false for a bitmap context, whose origin is bottom-left.
+    ///   - paintsTile: false leaves out the brand style's tile (still placed by it) for a caller
+    ///     that has painted its own tile in the brand's colour, so the two edges never stack.
     public static func draw(
         _ spec: AgentBrandSpec,
         in context: CGContext,
@@ -76,7 +78,8 @@ public struct AgentBrandRenderer {
         style: AgentBrandStyle,
         dark: Bool,
         monoColor: CGColor,
-        flipped: Bool = true
+        flipped: Bool = true,
+        paintsTile: Bool = true
     ) {
         let tile = style == .brand ? spec.tile : nil
         guard let transform = transform(for: spec, in: rect, style: style, flipped: flipped) else { return }
@@ -86,7 +89,7 @@ public struct AgentBrandRenderer {
         // Art may run past its view box (Hermes Agent's portrait is cropped by its owner's framing).
         let box = tile?.viewBox ?? spec.viewBox
         context.clip(to: CGRect(x: box.x, y: box.y, width: box.width, height: box.height))
-        if let tile {
+        if let tile, paintsTile {
             let tileRect = CGRect(x: tile.viewBox.x, y: tile.viewBox.y, width: tile.viewBox.width, height: tile.viewBox.height)
             context.addPath(CGPath(roundedRect: tileRect, cornerWidth: tile.radius, cornerHeight: tile.radius, transform: nil))
             context.setFillColor(color(tile.tone.rgb(dark: dark)))

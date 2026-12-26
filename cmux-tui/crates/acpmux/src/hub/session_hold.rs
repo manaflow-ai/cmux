@@ -9,7 +9,7 @@
 //! awake again within 1 to 3 hours.
 //!
 //! - What a hold keeps: every prompt no connection proved the person's
-//!   (`PromptOptions::human_authenticated`): another agent's message, a tool's notice, its own
+//!   (`PromptOptions::persons_own`): another agent's message, a tool's notice, its own
 //!   background task's end, a workflow step, a loop. Each goes into the chat's inbox, whole and
 //!   searchable, as a surge-held message (`inbox_surge.rs`), and no turn starts: the prompt is
 //!   answered `end_turn` with `sessionHeld` in its receipt. acpmux's own inbox notice and digest,
@@ -243,6 +243,48 @@ fn tag_of(session: &Session) -> Option<String> {
 /// Whether a prompt only points at messages already in the inbox: acpmux's inbox notice or digest.
 fn points_at_inbox(provenance: Option<&Value>) -> bool {
     super::inbox::is_notice(provenance) || super::digest::inbox_digest::is_digest(provenance)
+}
+
+/// Whether the prompt is its person's ask to run a held chat. Their own message does not bring an
+/// archived chat back: they unarchive it first.
+pub(in crate::hub) fn lifts(session: &Session, opts: &PromptOptions) -> bool {
+    opts.after_turn.is_none()
+        && (opts.human_authenticated
+            || (opts.persons_own && !super::inactive_archive::is_archived(session)))
+}
+
+/// What a stopped chat answers a message not proven its person's.
+fn stopped_error(session: &Session) -> RpcError {
+    let closed = super::queue::closed_error(session);
+    // A chat that moved, or is moving, still says where to.
+    if closed.data.as_ref().and_then(|d| d.get("reason")) != Some(&json!("session.closing")) {
+        return closed;
+    }
+    RpcError::invalid_params("This chat was stopped, so your message was not sent. The person it belongs to can continue it.")
+        .with_data(json!({"reason": "session_held", "closing": true, "sessionId": session.id}))
+}
+
+/// What a held chat answers its owner's terminal.
+fn terminal_error(session: &Session, stopped: bool) -> RpcError {
+    if stopped {
+        let error = stopped_error(session);
+        if error.data.as_ref().and_then(|d| d.get("reason")) != Some(&json!("session_held")) {
+            return error;
+        }
+    }
+    let state = if stopped { "stopped" } else { "on hold" };
+    // People copy the command into a shell: a name a shell would read otherwise gives way to the id.
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let name = session.read_meta(|m| m.name.clone());
+    let name = if name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.chars().all(plain) {
+        name
+    } else {
+        session.id.clone()
+    };
+    RpcError::invalid_params(format!(
+        "This chat is {state}, so your message was not sent. To continue it, run `acpmux session release {name}`, then send it again."
+    ))
+    .with_data(json!({"reason": "session_held", "closing": stopped, "sessionId": session.id}))
 }
 
 impl Hub {
@@ -575,8 +617,19 @@ impl Hub {
         blocks: &[Value],
         opts: &PromptOptions,
     ) -> Result<Option<Value>, RpcError> {
-        if opts.human_authenticated || !self.session_held(session) {
+        if !self.session_held(session) || lifts(session, opts) {
             return Ok(None);
+        }
+        if opts.persons_own
+            || (opts.unproven_owner && super::inactive_archive::is_archived(session))
+        {
+            return Err(RpcError::invalid_params(
+                "This chat is archived. Unarchive it to continue.",
+            )
+            .with_data(json!({"reason": "session_archived", "sessionId": session.id})));
+        }
+        if opts.steer_only && opts.interrupt_turn.is_some() {
+            return Err(super::turn_cap::steer_unavailable(false));
         }
         if opts.after_turn.is_some() {
             return Err(RpcError::invalid_params(
@@ -588,6 +641,16 @@ impl Hub {
         if points_at_inbox(provenance) {
             return Ok(Some(json!({"sessionId": session.id, "promptId": prompt_id,
                 "sessionHeld": true, "dropped": true, "queued": false})));
+        }
+        let stopped =
+            session.status() == SessionStatus::Closed && tag_of(session).as_deref() == Some(HELD);
+        // The owner's terminal, which proves no person: in the inbox their words would wait where
+        // nobody looks for them.
+        if opts.unproven_owner {
+            return Err(terminal_error(session, stopped));
+        }
+        if stopped {
+            return Err(stopped_error(session));
         }
         let from = super::digest::agent_sender(provenance, opts.agent.as_deref())
             .or_else(|| {

@@ -1,8 +1,8 @@
 #if canImport(CoreGraphics) && canImport(CoreText) && canImport(Network)
-import CmuxVNC
+public import CmuxVNC
 import CoreGraphics
 import Foundation
-import Network
+public import Network
 
 /// A loopback RFB 3.8 server over `DemoScene`, for tests and offline demos.
 /// It speaks no authentication or VNC password authentication, sends Raw or

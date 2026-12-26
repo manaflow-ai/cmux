@@ -48,7 +48,9 @@ export interface ActiveFileState {
   text: string;
   savedText: string;
   hash: string;
-  /** Incremented only on disk loads (`readFile`), never on `saveActive`, so saves keep editor state. */
+  /** Incremented only on file navigation (`readFile`), never on draft recovery or saves. */
+  navSeq: number;
+  /** Incremented when the editor must reload text (disk loads or recovered drafts), never on typing or normal saves. */
   loadSeq: number;
   size: number;
   binary: boolean;
@@ -71,6 +73,7 @@ export interface SearchHit {
 
 export interface FilesSnapshot {
   loaded: boolean;
+  rootEpoch: number;
   root?: RootInfo;
   homeDir?: string;
   recentFolders: readonly RecentFolderItem[];
@@ -133,6 +136,7 @@ export class FilesStore {
   private requests = new Map<string, number>();
   private lastRequest = 0;
   private readSeq = 0;
+  private editorReloadSeq = 0;
   private folders = new Map<string, FolderState>();
   private expanded = new Set<string>();
   private selected?: string;
@@ -142,6 +146,10 @@ export class FilesStore {
   private history: Array<{ folder: string; file: string | null }> = [];
   private historyIndex = -1;
   private drafts = new Map<string, { text: string; baseHash: string }>();
+  private pendingReadSaves: {
+    readSeq: number;
+    entries: Array<{ path: string; baseHash: string; hash: string; text: string }>;
+  } | null = null;
   private gitStatuses: Record<string, GitBadge> = {};
   private gitStatusEpoch = 0;
   private gitVersion = 0;
@@ -154,6 +162,7 @@ export class FilesStore {
   private copyAttempt = 0;
   private snapshot: FilesSnapshot = {
     loaded: false,
+    rootEpoch: 0,
     recentFolders: [],
     rows: [],
     folders: this.folders,
@@ -315,7 +324,7 @@ export class FilesStore {
       window.addEventListener("pointerup", endDrag, true);
       window.addEventListener("pointercancel", endDrag, true);
       window.addEventListener("pointerdown", endDrag, true);
-      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointermove", onMove, { capture: true, passive: true });
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("blur", endDrag);
     }
@@ -343,6 +352,7 @@ export class FilesStore {
     this.readSeq++;
     this.activeFile = null;
     this.drafts.clear();
+    this.pendingReadSaves = null;
     if (pushHistory) {
       const cur = this.history[this.historyIndex];
       if (!cur || cur.folder !== folder || cur.file !== null) {
@@ -392,31 +402,69 @@ export class FilesStore {
     }
   }
 
+  private readonly entryNameLowerCache = new WeakMap<readonly FileEntry[], string[]>();
+
+  private lowerNamesFor(entries: readonly FileEntry[]): string[] {
+    let cached = this.entryNameLowerCache.get(entries);
+    if (cached && cached.length === entries.length) return cached;
+    cached = entries.map((entry) => entry.name.toLowerCase());
+    this.entryNameLowerCache.set(entries, cached);
+    return cached;
+  }
+
   searchEntries(query: string): SearchHit[] {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    const wantsHidden = q.startsWith(".");
-    const scored: Array<{ hit: SearchHit; rank: number; hidden: number; depth: number }> = [];
+    const wantsHidden = q.charCodeAt(0) === 46;
+    const qHasSlash = q.includes("/");
+    const scored: Array<{
+      entry: FileEntry;
+      folder: string;
+      path: string;
+      rank: number;
+      hidden: number;
+      depth: number;
+    }> = [];
     for (const [folder, state] of this.folders.entries()) {
-      for (const entry of state.entries ?? []) {
-        const path = joinPath(folder, entry.name);
-        const nameLower = entry.name.toLowerCase();
-        const pathLower = path.toLowerCase();
-        if (!pathLower.includes(q)) continue;
-        const isHidden = path.split("/").some((segment) => segment.startsWith("."));
+      const entries = state.entries;
+      if (!entries || entries.length === 0) continue;
+      const folderLower = folder ? folder.toLowerCase() : "";
+      const folderHidden = folder.length > 0 && (folder.charCodeAt(0) === 46 || folder.includes("/."));
+      const folderHasQ = folderLower.length > 0 && folderLower.includes(q);
+      const folderPrefixLower = folderLower ? `${folderLower}/` : "";
+      let depth = 0;
+      if (folder.length > 0) {
+        depth = 1;
+        for (let pos = folder.indexOf("/"); pos >= 0; pos = folder.indexOf("/", pos + 1)) depth += 1;
+      }
+      const lowerNames = this.lowerNamesFor(entries);
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        const nameLower = lowerNames[i]!;
+        const isHidden = folderHidden || entry.name.charCodeAt(0) === 46 || entry.name.includes("/.");
         if (isHidden && !wantsHidden && !nameLower.startsWith(q)) continue;
-        let rank = 4;
-        if (nameLower === q) rank = 0;
-        else if (nameLower.startsWith(q)) rank = 1;
-        else if (nameLower.includes(q)) {
-          const idx = nameLower.indexOf(q);
-          const prev = idx > 0 ? nameLower[idx - 1] : "";
-          rank = prev === "-" || prev === "_" || prev === "." || prev === " " ? 2 : 3;
+        let idx = -1;
+        if (folderHasQ) {
+          idx = nameLower.indexOf(q);
+        } else if (!qHasSlash) {
+          idx = nameLower.indexOf(q);
+          if (idx < 0) continue;
+        } else {
+          const pathLower = folderPrefixLower ? `${folderPrefixLower}${nameLower}` : nameLower;
+          if (!pathLower.includes(q)) continue;
+          idx = nameLower.indexOf(q);
         }
-        const depth = folder ? folder.split("/").length : 0;
-        const git = entry.git ?? this.gitBadgeFor(path);
+        let rank = 4;
+        if (idx === 0) {
+          rank = nameLower.length === q.length ? 0 : 1;
+        } else if (idx > 0) {
+          const prev = nameLower.charCodeAt(idx - 1);
+          rank = prev === 45 || prev === 95 || prev === 46 || prev === 32 ? 2 : 3;
+        }
         scored.push({
-          hit: { path, name: entry.name, folder, kind: entry.kind, ...(git ? { git } : {}) },
+          entry,
+          folder,
+          path: joinPath(folder, entry.name),
           rank,
           hidden: isHidden ? 1 : 0,
           depth,
@@ -428,10 +476,23 @@ export class FilesStore {
         a.hidden - b.hidden ||
         a.rank - b.rank ||
         a.depth - b.depth ||
-        a.hit.name.length - b.hit.name.length ||
-        a.hit.path.localeCompare(b.hit.path),
+        a.entry.name.length - b.entry.name.length ||
+        a.path.localeCompare(b.path),
     );
-    return scored.slice(0, 40).map((item) => item.hit);
+    const limit = Math.min(40, scored.length);
+    const out: SearchHit[] = [];
+    for (let i = 0; i < limit; i += 1) {
+      const item = scored[i]!;
+      const git = item.entry.git ?? this.gitBadgeFor(item.path);
+      out.push({
+        path: item.path,
+        name: item.entry.name,
+        folder: item.folder,
+        kind: item.entry.kind,
+        ...(git ? { git } : {}),
+      });
+    }
+    return out;
   }
 
   select(path: string | undefined): void {
@@ -469,6 +530,7 @@ export class FilesStore {
   goHome({ pushHistory = true }: { pushHistory?: boolean } = {}): void {
     this.stashActiveDraft();
     this.readSeq++;
+    this.pendingReadSaves = null;
     this.activeFile = null;
     if (pushHistory && this.root) {
       const cur = this.history[this.historyIndex];
@@ -595,6 +657,7 @@ export class FilesStore {
   async saveActive(): Promise<void> {
     const file = this.activeFile;
     if (!file || !this.client || file.readOnly || file.saving || !file.dirty) return;
+    const epoch = this.rootEpoch;
     const targetPath = file.path;
     const textToSave = file.text;
     const baseHash = file.hash;
@@ -607,27 +670,82 @@ export class FilesStore {
         text: textToSave,
         baseHash,
       });
-      if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
-      const stillDirty = this.activeFile.text !== textToSave;
-      if (!stillDirty) this.drafts.delete(targetPath);
-      this.notice = undefined;
-      this.activeFile = {
-        ...this.activeFile,
-        hash: saved.hash,
-        savedText: textToSave,
-        saving: false,
-        dirty: stillDirty,
-        error: undefined,
-      };
-      this.emit();
+      if (this.rootEpoch !== epoch) return;
+      const isSameRead = this.readSeq === seq && this.activeFile?.path === targetPath;
+      const isReloadedSameBase =
+        !isSameRead &&
+        this.activeFile?.path === targetPath &&
+        !this.activeFile.loading &&
+        this.activeFile.hash === baseHash;
+      if (isSameRead || isReloadedSameBase) {
+        const active = this.activeFile!;
+        const stillDirty = active.text !== textToSave;
+        if (!stillDirty) this.drafts.delete(targetPath);
+        else if (this.drafts.get(targetPath)?.baseHash === baseHash) {
+          this.drafts.set(targetPath, { text: active.text, baseHash: saved.hash });
+        }
+        this.notice = undefined;
+        this.activeFile = {
+          ...active,
+          hash: saved.hash,
+          savedText: textToSave,
+          saving: isSameRead ? false : active.saving,
+          dirty: stillDirty,
+          error: undefined,
+        };
+        this.emit();
+        void this.fetchGitStatus();
+        return;
+      }
+      // The user switched files while this save was in flight: drop the stashed draft if it
+      // matches what just saved, or rebase any post-save edits onto the new on-disk hash.
+      const stashed = this.drafts.get(targetPath);
+      if (stashed && stashed.baseHash === baseHash) {
+        if (stashed.text === textToSave) {
+          this.drafts.delete(targetPath);
+        } else {
+          this.drafts.set(targetPath, { text: stashed.text, baseHash: saved.hash });
+          // If a reopen read already landed with the new saved hash before this reply arrived,
+          // it skipped the un-rebased draft; restore the post-save edits onto the clean view.
+          if (
+            this.activeFile?.path === targetPath &&
+            !this.activeFile.loading &&
+            !this.activeFile.readOnly &&
+            !this.activeFile.saving &&
+            this.activeFile.hash === saved.hash &&
+            !this.activeFile.dirty
+          ) {
+            this.activeFile = {
+              ...this.activeFile,
+              text: stashed.text,
+              loadSeq: ++this.editorReloadSeq,
+              dirty: true,
+            };
+            this.emit();
+          }
+        }
+      }
+      // If a read for this same file is already in flight, it may return pre-save disk contents
+      // after this rebase; record the hash transition for that read so it upgrades instead of
+      // discarding the rebased draft.
+      if (this.activeFile?.path === targetPath && this.activeFile.loading) {
+        const entry = { path: targetPath, baseHash, hash: saved.hash, text: textToSave };
+        if (this.pendingReadSaves?.readSeq === this.readSeq) {
+          this.pendingReadSaves.entries.push(entry);
+        } else {
+          this.pendingReadSaves = { readSeq: this.readSeq, entries: [entry] };
+        }
+      }
       void this.fetchGitStatus();
     } catch (error) {
-      if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
+      if (this.rootEpoch !== epoch) return;
       this.notice = userMessage(error, SENTENCES);
-      this.activeFile = {
-        ...this.activeFile,
-        saving: false,
-      };
+      if (this.readSeq === seq && this.activeFile?.path === targetPath) {
+        this.activeFile = {
+          ...this.activeFile,
+          saving: false,
+        };
+      }
       this.emit();
     }
   }
@@ -731,16 +849,26 @@ export class FilesStore {
     }
   }
 
+  private consumePendingReadSaves(seq: number) {
+    const pending = this.pendingReadSaves;
+    if (!pending || pending.readSeq !== seq) return undefined;
+    this.pendingReadSaves = null;
+    return pending.entries;
+  }
+
   private async readFile(path: string, name: string): Promise<void> {
     if (!this.client) return;
     const seq = ++this.readSeq;
+    const loadSeq = ++this.editorReloadSeq;
+    this.pendingReadSaves = null;
     this.activeFile = {
       path,
       name,
       text: "",
       savedText: "",
       hash: "",
-      loadSeq: seq,
+      navSeq: seq,
+      loadSeq,
       size: 0,
       binary: false,
       readOnly: true,
@@ -753,15 +881,27 @@ export class FilesStore {
       const result = await this.client.call<FileReadResult>(FilesOps.read, { path });
       if (this.readSeq !== seq) return;
       const resolvedPath = result.path || path;
+      const completedSaves = this.consumePendingReadSaves(seq);
+      let effectiveText = result.text;
+      let effectiveHash = result.hash;
+      if (completedSaves && !result.binary && !result.readOnly) {
+        for (const save of completedSaves) {
+          if (save.path === resolvedPath && save.baseHash === effectiveHash) {
+            effectiveHash = save.hash;
+            effectiveText = save.text;
+          }
+        }
+      }
       const stashed = !result.binary && !result.readOnly ? this.drafts.get(resolvedPath) : undefined;
-      const restored = stashed && stashed.baseHash === result.hash ? stashed.text : undefined;
+      const restored = stashed && stashed.baseHash === effectiveHash ? stashed.text : undefined;
       this.activeFile = {
         path: resolvedPath,
         name: result.name || name,
-        text: restored ?? result.text,
-        savedText: result.text,
-        hash: result.hash,
-        loadSeq: seq,
+        text: restored ?? effectiveText,
+        savedText: effectiveText,
+        hash: effectiveHash,
+        navSeq: seq,
+        loadSeq,
         size: result.size,
         binary: result.binary,
         readOnly: result.readOnly,
@@ -769,18 +909,20 @@ export class FilesStore {
         ...(result.dataUrl ? { dataUrl: result.dataUrl } : {}),
         loading: false,
         saving: false,
-        dirty: restored !== undefined && restored !== result.text,
+        dirty: restored !== undefined && restored !== effectiveText,
       };
       this.emit();
     } catch (error) {
       if (this.readSeq !== seq) return;
+      this.consumePendingReadSaves(seq);
       this.activeFile = {
         path,
         name,
         text: "",
         savedText: "",
         hash: "",
-        loadSeq: seq,
+        navSeq: seq,
+        loadSeq,
         size: 0,
         binary: false,
         readOnly: true,
@@ -905,6 +1047,7 @@ export class FilesStore {
     this.lastGitVersion = this.gitVersion;
     this.snapshot = {
       loaded: this.loaded,
+      rootEpoch: this.rootEpoch,
       root: this.root,
       homeDir: this.homeDir,
       recentFolders: this.recentFolders,

@@ -14,6 +14,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 
@@ -62,13 +68,6 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         frozenset({"webviews/**"}),
         "the replay's rows move with each web publish on the base; pull requests "
         "run it only for the replay's own inputs",
-    ),
-    # relay_deploy_plan.py: journey-staging gates the deploy, so a journey fix on the base retries it (#59812).
-    "cloudflare-relay.yml": (
-        "paths",
-        frozenset({"scripts/cmux-next/cloud-journey*"}),
-        "journey-staging gates the relay deploy; a push that fixes the journey retries the deploy "
-        "(#59812), which a pull request has nothing to deploy for",
     ),
     "cmux-next.yml": (
         "paths",
@@ -121,6 +120,18 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         "(backend_push_scope.py, api_workerd_key.py); a pull request runs no staging deploy, so these would start "
         "the Worker tests for nothing (#71268)",
     ),
+    # Bot cmux-vm image roll commits and markdown-only docs pushes touch neither iOS nor
+    # webviews; pull_request already scopes to its own paths allowlist.
+    "test-ios.yml": (
+        "paths-ignore",
+        frozenset({"images/cmux-vm/inputs.lock.json", "workers/cmux-vm/wrangler.jsonc", "docs/**.md", "*.md"}),
+        "skip non-iOS bot cmux-vm image roll and markdown-only base pushes; pull_request already uses paths",
+    ),
+    "webviews-base-verdict.yml": (
+        "paths-ignore",
+        frozenset({"images/cmux-vm/inputs.lock.json", "workers/cmux-vm/wrangler.jsonc", "docs/**.md", "*.md"}),
+        "skip non-webview bot cmux-vm image roll and markdown-only base pushes; pull_request already uses paths",
+    ),
 }
 
 # name -> (filter, pull-request-only patterns, why). The mirror allowance: only
@@ -143,6 +154,15 @@ PULL_REQUEST_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         }),
         "a pull request of plan docs no Swift target names starts no run (tests/test_ci_docs_only_prs.py)",
     ),
+    "cmux-vm.yml": (
+        "paths",
+        frozenset({
+            "scripts/cmux-next/cloud-journey-ci.sh", "scripts/cmux-next/cloud-journey-proof-record.sh",
+            "scripts/cmux-next/cloud-journey.ts",
+        }),
+        "the push deploys production, and the Cloud journey's own scripts change nothing the Worker serves; a pull "
+        "request that edits them still runs the workflow's checks",
+    ),
 }
 
 FILTERS = ("paths", "paths-ignore")
@@ -158,7 +178,7 @@ def workflow_files():
 
 def triggers(path):
     """Return the workflow's `on:` mapping, or None if it has no usable one."""
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document = _safe_load_yaml(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
         return None
     # YAML 1.1 reads a bare `on:` key as the boolean True.

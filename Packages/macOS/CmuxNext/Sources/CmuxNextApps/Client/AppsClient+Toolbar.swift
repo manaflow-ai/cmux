@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The toolbar band's app items (`contributes.toolbarItems`). The daemon decides which apps contribute
 /// and in what order (cmux-tui-core `apps/toolbar.rs`); the client keeps its answer, lists again on every

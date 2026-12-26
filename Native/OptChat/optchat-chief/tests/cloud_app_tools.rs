@@ -39,6 +39,11 @@ fn the_remote_app_socket_reaches_the_turn_as_its_app_socket() {
         env.get("CMUX_SOCKET_PATH").map(String::as_str),
         Some("/home/chief/mac-app.sock")
     );
+    let pins = optchat_chief::cmux_env::pinned_subset(&env);
+    assert_eq!(
+        pins.get(REMOTE_APP_KEY).map(String::as_str),
+        Some("/home/chief/mac-app.sock")
+    );
     // The daemon stays the host's own: only app requests go to the relay.
     assert_eq!(
         env.get("CMUX_TUI_SOCKET").map(String::as_str),
@@ -56,6 +61,7 @@ fn an_app_terminal_socket_wins_over_the_remote_app_socket() {
         env.get("CMUX_SOCKET_PATH").map(String::as_str),
         Some("/tmp/local-app.sock")
     );
+    assert!(!optchat_chief::cmux_env::pinned_subset(&env).contains_key(REMOTE_APP_KEY));
 }
 
 #[test]

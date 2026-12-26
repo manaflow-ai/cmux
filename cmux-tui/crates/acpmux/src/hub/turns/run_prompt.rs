@@ -48,7 +48,7 @@ impl Hub {
                 .await;
         }
         use super::prompt_admission::{Admission, Stage, Unanswered};
-        let unanswered = Unanswered::of(&blocks, client, &mut opts);
+        let unanswered = Unanswered::of(&blocks, client, steer, &mut opts);
         let admission = opts.admission.take().unwrap_or_else(|| Admission::new(session));
         let mut setup = Box::pin(async {
             admission.acquire(session, &self.scope).await;

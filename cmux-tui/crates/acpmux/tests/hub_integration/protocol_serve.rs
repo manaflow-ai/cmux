@@ -42,7 +42,7 @@ async fn the_daemon_describes_methods_and_serves_llms() {
 }
 
 /// `session/signature` through the daemon: a glyph for a live session and for an unknown id, the
-/// one `cmux_wallpaper::glyph` makes; more than 512 ids are refused.
+/// one `cmux_wallpaper_signature::glyph` makes; more than 512 ids are refused.
 #[tokio::test]
 async fn the_daemon_answers_session_signatures() {
     let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
@@ -54,7 +54,7 @@ async fn the_daemon_answers_session_signatures() {
         .await
         .unwrap();
     for id in [live.as_str(), "not-a-session"] {
-        let mut want = serde_json::to_value(cmux_wallpaper::glyph(id)).unwrap();
+        let mut want = serde_json::to_value(cmux_wallpaper_signature::glyph(id)).unwrap();
         let mut got = reply["signatures"][id].clone();
         // The seed is an f64 of 17 digits, which a JSON parse may read an ulp off; the rest are
         // 4-place decimals, read exactly.

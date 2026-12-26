@@ -236,7 +236,7 @@ async fn a_prompt_copied_back_into_the_queue_keeps_its_sender() {
             drop(hub.pairing.issue_phone("phone").unwrap());
         }
         let unread = json!({"error": {"message": crate::claude_stdio::STEER_NO_TURN}});
-        hub.steer_answered_unread(&s, Some("steer"), &unread);
+        hub.steer_answered_unread(&s, Some("steer"), &unread, false);
         let events = hub.events(&s.id, 0, 10_000).unwrap();
         let copy = events.iter().find(|e| e.kind == "queued" && e.msg["promptId"] == "steer");
         let copy = copy.expect("copied back");

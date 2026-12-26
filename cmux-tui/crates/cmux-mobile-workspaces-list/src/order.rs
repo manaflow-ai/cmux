@@ -4,8 +4,13 @@
 //! calls the Mac app's sidebar reads, then each group's sort
 //! (`sidebar_doc_listing::ordered`).
 //!
-//! - **Pinned**: the Pinned band's workspaces of this Mac, in document
-//!   order (a pinned group's members too, after their group's place).
+//! - **Pinned**: this Mac's workspaces at the top level of the Pinned band,
+//!   in document order, as the Mac's Pinned section draws them. A member
+//!   pinned inside its group (`extra.pinned`) stays in its group, marked; a
+//!   pinned group's members list under their group.
+//! - **Pinned groups**: a group of the Pinned band that holds this Mac's live
+//!   workspaces lists first among the rows, its members under it, where the
+//!   Mac draws it (above its machine section).
 //! - **Rows**: the Mac's machine section as the Mac lists it: a loose
 //!   workspace, a group header with its workspace members right after it
 //!   (in the group's sort), a nested group after its parent's members, as
@@ -26,7 +31,9 @@ use std::sync::Arc;
 
 use cmux_layout_reducer::sidebar_doc::project::{self, Node};
 use cmux_layout_reducer::sidebar_doc::view::{self, LiveWorkspace, ViewRequest, WindowFilter};
-use cmux_layout_reducer::sidebar_doc::{Doc, PINNED_SECTION_ID, machine_section_id};
+use cmux_layout_reducer::sidebar_doc::{
+    Body, Doc, GroupSort, Item, PINNED_SECTION_ID, machine_section_id,
+};
 use cmux_layout_reducer::sidebar_doc_listing::{self, Sort, SortMember};
 
 /// A live workspace of one Mac, as the order reads it.
@@ -77,42 +84,251 @@ pub struct MacOrder {
 /// The phone's folds of one Mac: group item id -> folded.
 pub type Folds = HashMap<String, bool>;
 
-/// Finder-like order of two titles: case-insensitive, digit runs by value.
-pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+#[inline]
+fn compare_digit_runs(ab: &[u8], i: &mut usize, bb: &[u8], j: &mut usize) -> std::cmp::Ordering {
+    let i_start = *i;
+    *i += 1;
+    while ab.get(*i).is_some_and(u8::is_ascii_digit) {
+        *i += 1;
+    }
+    let j_start = *j;
+    *j += 1;
+    while bb.get(*j).is_some_and(u8::is_ascii_digit) {
+        *j += 1;
+    }
+    let mut li = i_start;
+    while li < *i && ab.get(li) == Some(&b'0') {
+        li += 1;
+    }
+    let mut rj = j_start;
+    while rj < *j && bb.get(rj) == Some(&b'0') {
+        rj += 1;
+    }
+    let l = ab.get(li..*i).unwrap_or_default();
+    let r = bb.get(rj..*j).unwrap_or_default();
+    l.len().cmp(&r.len()).then_with(|| l.cmp(r))
+}
+
+#[cold]
+fn natural_cmp_unicode(
+    full_a: &str,
+    full_b: &str,
+    mut i: usize,
+    mut j: usize,
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let (ab, bb) = (full_a.as_bytes(), full_b.as_bytes());
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
+        match (ab.get(i).copied(), bb.get(j).copied()) {
+            (None, None) => return full_a.cmp(full_b),
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let mut left = String::new();
-                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
-                    left.push(c);
-                    x.next();
-                }
-                let mut right = String::new();
-                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
-                    right.push(d);
-                    y.next();
-                }
-                let (l, r) = (left.trim_start_matches('0'), right.trim_start_matches('0'));
-                let by_value = l.len().cmp(&r.len()).then_with(|| l.cmp(r));
+            (Some(cb), Some(db)) if cb.is_ascii_digit() && db.is_ascii_digit() => {
+                let by_value = compare_digit_runs(ab, &mut i, bb, &mut j);
                 if by_value != Ordering::Equal {
                     return by_value;
                 }
             }
-            (Some(c), Some(d)) => {
+            (Some(cb), Some(db)) if cb < 0x80 && db < 0x80 => {
+                let by_char = cb.to_ascii_lowercase().cmp(&db.to_ascii_lowercase());
+                if by_char != Ordering::Equal {
+                    return by_char;
+                }
+                i += 1;
+                j += 1;
+            }
+            _ => {
+                let Some(c) = full_a.get(i..).and_then(|tail| tail.chars().next()) else {
+                    return Ordering::Less;
+                };
+                let Some(d) = full_b.get(j..).and_then(|tail| tail.chars().next()) else {
+                    return Ordering::Greater;
+                };
                 let by_char = c.to_lowercase().cmp(d.to_lowercase());
                 if by_char != Ordering::Equal {
                     return by_char;
                 }
-                x.next();
-                y.next();
+                i += c.len_utf8();
+                j += d.len_utf8();
             }
         }
     }
+}
+
+/// Finder-like order of two titles: case-insensitive, digit runs by value.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len() {
+        return Ordering::Equal;
+    }
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0usize, 0usize);
+    loop {
+        match (ab.get(i).copied(), bb.get(j).copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(cb), Some(db)) if cb.is_ascii_digit() && db.is_ascii_digit() => {
+                let by_value = compare_digit_runs(ab, &mut i, bb, &mut j);
+                if by_value != Ordering::Equal {
+                    return by_value;
+                }
+            }
+            (Some(cb), Some(db)) if cb < 0x80 && db < 0x80 => {
+                let by_char = cb.to_ascii_lowercase().cmp(&db.to_ascii_lowercase());
+                if by_char != Ordering::Equal {
+                    return by_char;
+                }
+                i += 1;
+                j += 1;
+            }
+            _ => return natural_cmp_unicode(a, b, i, j),
+        }
+    }
+}
+
+/// Whether a view row is a tile of the Pinned section: a workspace at the top level of the Pinned
+/// band. Pins inside a group (`extra.pinned`) and a pinned group's members are not.
+fn is_pinned(row: &view::Row) -> bool {
+    row.section == PINNED_SECTION_ID && row.parent.is_none()
+}
+
+/// One Mac's view of the Pinned band's groups.
+struct Band<'d, 'a> {
+    doc: &'d Doc,
+    session: &'d str,
+    by_resource: &'d HashMap<&'a str, &'a LiveRow>,
+    folds: &'d Folds,
+}
+
+impl<'a> Band<'_, 'a> {
+    /// The live workspace of this Mac that `item` places.
+    fn member(&self, item: &Item) -> Option<&'a LiveRow> {
+        let reference = item.body.workspace()?;
+        if reference.session_id != self.session {
+            return None;
+        }
+        self.by_resource.get(reference.workspace_id.as_str()).copied()
+    }
+
+    /// Whether `group`'s subtree holds one of this Mac's live workspaces not listed yet.
+    fn holds(&self, group: &Item, listed: &HashSet<&'a str>, level: usize) -> bool {
+        level <= MAX_DEPTH
+            && self.doc.list(PINNED_SECTION_ID, Some(group.id.as_str())).any(|child| {
+                if child.body.is_group() {
+                    self.holds(child, listed, level + 1)
+                } else {
+                    self.member(child).is_some_and(|live| !listed.contains(live.id.as_ref()))
+                }
+            })
+    }
+
+    /// `group`'s header, its members in its sort, then its nested groups, as a machine section's.
+    #[allow(clippy::too_many_arguments)]
+    fn group(
+        &self,
+        group: &Item,
+        depth: u8,
+        parent: Option<usize>,
+        hidden: bool,
+        listed: &mut HashSet<&'a str>,
+        out: &mut MacOrder,
+        level: usize,
+    ) {
+        let Body::Group { name, collapsed, .. } = &group.body else { return };
+        if level > MAX_DEPTH {
+            return;
+        }
+        let folded = self.folds.get(&group.id).copied().unwrap_or(*collapsed);
+        let at = out.rows.len();
+        out.rows.push(Entry::Group {
+            item: Arc::from(group.id.as_str()),
+            name: Arc::from(name.as_str()),
+            depth,
+            folded,
+            hidden,
+            parent,
+        });
+        let children: Vec<&Item> =
+            self.doc.list(PINNED_SECTION_ID, Some(group.id.as_str())).collect();
+        let mut members: Vec<(&'a LiveRow, SortMember)> = children
+            .iter()
+            .filter_map(|child| {
+                let live = self.member(child)?;
+                Some((
+                    live,
+                    SortMember {
+                        pinned: child.pinned_in_group(),
+                        archived: child.archived() || group.archived(),
+                        name_rank: 0,
+                        last_activity: live.last_activity,
+                    },
+                ))
+            })
+            .collect();
+        let sort = match group.group_sort() {
+            GroupSort::Name => Some(Sort::Name),
+            GroupSort::Recent => Some(Sort::Recent),
+            _ => None,
+        };
+        if let Some(sort) = sort {
+            members = sorted(sort, members);
+        }
+        for (live, _) in members {
+            if listed.insert(live.id.as_ref()) {
+                out.rows.push(Entry::Workspace {
+                    id: live.id.clone(),
+                    depth: depth.saturating_add(1),
+                    hidden: hidden || folded,
+                    group: Some(at),
+                });
+            }
+        }
+        for child in children.into_iter().filter(|child| child.body.is_group()) {
+            self.group(
+                child,
+                depth.saturating_add(1),
+                Some(at),
+                hidden || folded,
+                listed,
+                out,
+                level + 1,
+            );
+        }
+    }
+}
+
+/// Deepest group nesting followed (a cycle is not).
+const MAX_DEPTH: usize = 16;
+
+/// `members` in a group's `sort` (`sidebar_doc_listing::ordered`); equal titles share a name rank.
+fn sorted(sort: Sort, mut members: Vec<(&LiveRow, SortMember)>) -> Vec<(&LiveRow, SortMember)> {
+    if members.len() <= 1 {
+        return members;
+    }
+    if sort == Sort::Name {
+        let mut by_name: Vec<usize> = (0..members.len()).collect();
+        by_name.sort_by(|&a, &b| {
+            let ta = members.get(a).map_or("", |(r, _)| r.title.as_ref());
+            let tb = members.get(b).map_or("", |(r, _)| r.title.as_ref());
+            natural_cmp(ta, tb)
+        });
+        let mut rank = 0i64;
+        let mut previous: Option<&str> = None;
+        for idx in by_name {
+            if let Some((row, key)) = members.get_mut(idx) {
+                let title = row.title.as_ref();
+                if previous.is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal) {
+                    rank += 1;
+                }
+                key.name_rank = rank;
+                previous = Some(title);
+            }
+        }
+    }
+    let keys: Vec<SortMember> = members.iter().map(|(_, key)| key.clone()).collect();
+    let order = sidebar_doc_listing::ordered(sort, &keys);
+    order.into_iter().filter_map(|i| members.get(i).cloned()).collect()
 }
 
 /// `session`'s order in `doc` over its live rows (in the app's live order).
@@ -147,7 +363,8 @@ pub fn mac_order<'a>(
                 })
             })
             .collect(),
-        window: WindowFilter { room: None, sessions: Some(vec![session.to_owned()]) },
+        // Every section: another machine's list may hold a workspace of this Mac (Elsewhere below).
+        window: WindowFilter { room: None, sessions: None },
         filter: None,
         // Every group open: the phone folds its own.
         collapsed: Some(Vec::new()),
@@ -158,10 +375,10 @@ pub fn mac_order<'a>(
     let mut listed: HashSet<&'a str> = HashSet::new();
     let mut out = MacOrder::default();
 
-    // Pinned: this Mac's live workspaces in the Pinned band, in document order.
-    for row in rows.iter().filter(|row| row.section == PINNED_SECTION_ID && !row.dimmed) {
+    // Pinned: this Mac's live pinned workspaces, in display order.
+    for row in rows.iter().filter(|row| !row.dimmed) {
         let Some(reference) = &row.reference else { continue };
-        if reference.session_id != session {
+        if reference.session_id != session || !is_pinned(row) {
             continue;
         }
         if let Some(live) = by_resource.get(reference.workspace_id.as_str())
@@ -211,6 +428,13 @@ pub fn mac_order<'a>(
     let nodes = projection.machines.get(session).map(Vec::as_slice).unwrap_or_default();
     // Group item -> its header's entry index and whether its members are hidden.
     let mut headers: HashMap<&str, (usize, bool)> = HashMap::new();
+    // The Pinned band's groups that hold this Mac's live workspaces, above its section.
+    for top in doc.list(PINNED_SECTION_ID, None).filter(|item| item.body.is_group()) {
+        let band = Band { doc, session, by_resource: &by_resource, folds };
+        if band.holds(top, &listed, 0) {
+            band.group(top, 0, None, false, &mut listed, &mut out, 0);
+        }
+    }
     for node in nodes {
         match node {
             Node::Workspace { reference, item } => {
@@ -267,28 +491,7 @@ pub fn mac_order<'a>(
                     })
                     .collect();
                 if let Some(&sort) = sorts.get(group.id.as_str()) {
-                    if sort == Sort::Name {
-                        // Equal titles share a rank; each new title is the next rank.
-                        let mut by_name: Vec<&mut (&LiveRow, SortMember)> =
-                            members.iter_mut().collect();
-                        by_name.sort_by(|a, b| natural_cmp(&a.0.title, &b.0.title));
-                        let mut rank = 0i64;
-                        let mut previous: Option<&str> = None;
-                        for member in by_name {
-                            let title = member.0.title.as_ref();
-                            if previous
-                                .is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal)
-                            {
-                                rank += 1;
-                            }
-                            member.1.name_rank = rank;
-                            previous = Some(title);
-                        }
-                    }
-                    let keys: Vec<SortMember> =
-                        members.iter().map(|(_, key)| key.clone()).collect();
-                    let order = sidebar_doc_listing::ordered(sort, &keys);
-                    members = order.into_iter().filter_map(|i| members.get(i).cloned()).collect();
+                    members = sorted(sort, members);
                 }
                 for (live, _) in members {
                     if listed.insert(live.id.as_ref()) {

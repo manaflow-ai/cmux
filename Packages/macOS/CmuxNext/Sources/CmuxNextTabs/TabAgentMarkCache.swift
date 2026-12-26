@@ -3,6 +3,7 @@ import CmuxAgentBrands
 
 /// Agent brand marks drawn in the tab's tint (the mono style), cached per brand, tint, and scale.
 final class TabAgentMarkCache {
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     static let shared = TabAgentMarkCache()
     private var cache: [String: CGImage] = [:]
 
@@ -18,7 +19,7 @@ final class TabAgentMarkCache {
         let pixels = Int((size * scale).rounded())
         guard pixels > 0, let context = CGContext(
             data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            space: Self.srgbSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         if terminal {
             let box = CGRect(x: 0, y: 0, width: pixels, height: pixels)

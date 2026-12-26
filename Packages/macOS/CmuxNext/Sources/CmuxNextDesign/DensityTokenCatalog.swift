@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Foundation
+import Foundation
 import CmuxNextDesignTokens
 
 /// Every value a density sets, as the Density Playground lists it (Lawrence 2026-11-17: "make a density playground cmd

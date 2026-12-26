@@ -26,7 +26,7 @@ import {
   subscribePullRequests,
   type PullRequestAnswer,
 } from "../chips/pullRequestStore";
-import type { ChangeKind, SessionInfoPullRequestStatus, LineCounts } from "./changesSectionModel";
+import type { ChangeKind, SessionInfoPullRequestStatus } from "./changesSectionModel";
 
 /// The most links the host prefetches per `link.inspect` (AgentReplyPullRequests.maximumRegistered,
 /// AgentPaneReplyRequest.maximumInspect).
@@ -45,16 +45,27 @@ export function refreshChanges(urls: readonly string[], now = Date.now()): void 
   if (hidden()) return;
   // A registration older than a minute is due again anyway, so it need not be kept.
   for (const [url, at] of registered) if (now - at >= REGISTER_EVERY_MS) registered.delete(url);
-  const due = urls.filter((url) => !registered.has(url));
+  const due: string[] = [];
+  const dueSet = new Set<string>();
+  for (let i = 0; i < urls.length; i += 1) {
+    const url = urls[i]!;
+    if (!registered.has(url)) {
+      due.push(url);
+      dueSet.add(url);
+    }
+  }
   for (let start = 0; start < due.length; start += REGISTER_BATCH) {
     const batch = due.slice(start, start + REGISTER_BATCH);
-    for (const url of batch) registered.set(url, now);
+    for (let i = 0; i < batch.length; i += 1) registered.set(batch[i]!, now);
     void callChipHost("link.inspect", { paths: [], urls: batch }).then(() => {
-      for (const url of batch) askPullRequest(url);
+      for (let i = 0; i < batch.length; i += 1) askPullRequest(batch[i]!);
     });
   }
   // A link registered lately that the page has no answer for yet (another chat registered it).
-  for (const url of urls) if (!due.includes(url) && !pullRequestAnswer(url)) askPullRequest(url);
+  for (let i = 0; i < urls.length; i += 1) {
+    const url = urls[i]!;
+    if (!dueSet.has(url) && !pullRequestAnswer(url)) askPullRequest(url);
+  }
 }
 
 const BREAKDOWN: Record<string, ChangeKind> = {
@@ -70,12 +81,25 @@ const BREAKDOWN: Record<string, ChangeKind> = {
 export function changesStatus(answer: PullRequestAnswer | undefined): SessionInfoPullRequestStatus | undefined {
   const pr = answer?.pullRequest;
   if (!pr) return undefined;
-  const failing = pr.checkList.filter((check) => check.state === "failed").length;
-  const breakdown: Partial<Record<ChangeKind, LineCounts>> = {};
-  for (const total of kindTotals(pr.files ?? [])) {
+  let failing = 0;
+  const checks = pr.checkList;
+  for (let i = 0; i < checks.length; i += 1) {
+    if (checks[i]!.state === "failed") failing += 1;
+  }
+  const breakdown: Partial<Record<ChangeKind, { additions: number; deletions: number }>> = {};
+  let kindCount = 0;
+  const totals = kindTotals(pr.files ?? []);
+  for (let i = 0; i < totals.length; i += 1) {
+    const total = totals[i]!;
     const kind = BREAKDOWN[total.kind] ?? "code";
-    const was = breakdown[kind] ?? { additions: 0, deletions: 0 };
-    breakdown[kind] = { additions: was.additions + total.additions, deletions: was.deletions + total.deletions };
+    const existing = breakdown[kind];
+    if (existing) {
+      existing.additions += total.additions;
+      existing.deletions += total.deletions;
+    } else {
+      breakdown[kind] = { additions: total.additions, deletions: total.deletions };
+      kindCount += 1;
+    }
   }
   return {
     ...(pr.title ? { title: pr.title } : {}),
@@ -85,7 +109,7 @@ export function changesStatus(answer: PullRequestAnswer | undefined): SessionInf
       ? { additions: pr.additions, deletions: pr.deletions }
       : {}),
     // One kind is the totals again: the hover only helps with two or more.
-    ...(Object.keys(breakdown).length > 1 ? { breakdown } : {}),
+    ...(kindCount > 1 ? { breakdown } : {}),
     ...(typeof pr.comments === "number" ? { comments: pr.comments } : {}),
     checks: pr.checks.state,
     ...(failing > 0 ? { failing } : {}),

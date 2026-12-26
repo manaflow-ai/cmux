@@ -56,7 +56,7 @@ struct ShellTabs: View {
             shell: shell,
             tabs: RootTab.shown(feedEnabled: shell.feedEnabled),
             selected: shell.tab,
-            badges: [.workspaces: shell.tabBadges.workspaces, .feed: shell.tabBadges.feed],
+            badges: [.chief: shell.tabBadges.chief, .workspaces: shell.tabBadges.workspaces, .feed: shell.tabBadges.feed],
             icons: icons,
             page: { [store, billing, toastSlot] tab in
                 AnyView(ShellTabPage(shell: shell, tab: tab)
@@ -202,13 +202,18 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
         self.page = page
         super.init(nibName: nil, bundle: nil)
         delegate = self
-        tabBarMinimizeBehavior = .never
+        if #available(iOS 26.0, *) { configureIOS26TabBar() }
         // The app's tint (`label`), as `cmuxMobileTint()` gives the SwiftUI pages.
         view.tintColor = UIColor(CmuxMobileTheme.standard.tint)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @available(iOS 26.0, *)
+    private func configureIOS26TabBar() {
+        tabBarMinimizeBehavior = .never
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

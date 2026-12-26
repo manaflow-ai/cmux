@@ -12,6 +12,7 @@
 //   policy keeps that from loading.
 // The frame shares the pane's origin (allow-same-origin without allow-scripts), only so the card can
 // read the picture's height and grow to it, up to a cap past which it scrolls.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { renderFrameCSS } from "../conversation/renderBase";
 import {
@@ -44,11 +45,10 @@ export function HtmlPreview({ html, title }: { html: string; title: string }) {
       if (root) setHeight(clampHeight(root.getBoundingClientRect().height));
     };
     element.addEventListener("load", measure);
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    const stopResize = observeElementResize(element, measure);
     return () => {
       element.removeEventListener("load", measure);
-      observer.disconnect();
+      stopResize();
     };
   }, [srcDoc]);
   return (

@@ -41,7 +41,7 @@ fn every_surface_names_what_this_build_has() {
         }
     }
     for (name, page) in RECIPES {
-        if let Some(interface) = interface_of(page) {
+        if let Some(interface) = interface_of(page.get()) {
             assert!(
                 schema.extension_points.iter().any(|point| point.interface == interface),
                 "{name}: {interface} is not an interface of this build"

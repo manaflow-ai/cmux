@@ -453,22 +453,6 @@ extension LiveCoordinator {
         focused.servedLink as? any BrowserStreamOpening
     }
 
-    /// A Mac's own link, for its streamed browser tabs (never another Mac's).
-    /// An HTML file on a Mac (a browser tab's `file:///…/report.html`) for a tab this
-    /// iPhone shows itself: read over that Mac's link (`file-preview`; the Mac confines it
-    /// to its workspace roots), as Files and Links previews read files.
-    public func macHTMLPage(_ url: URL, macID: String?) async throws -> String {
-        let owner = macID.flatMap { sessions[$0] } ?? focused
-        let source = LinkFileArtifactSource(macName: owner.name, baseDirectory: nil) { [weak owner] in
-            await owner?.servedLink
-        }
-        let artifact = TerminalArtifact(reference: url.path(percentEncoded: false), kind: .html)
-        switch try await source.load(artifact) {
-        case .text(let html): return html
-        default: throw ArtifactUnavailable("\(url.lastPathComponent) is too large or isn't text.")
-        }
-    }
-
     public func browserLink(macID: String) async -> (any BrowserStreamOpening)? {
         openSurface(macID: macID)
         return sessions[macID]?.servedLink as? any BrowserStreamOpening

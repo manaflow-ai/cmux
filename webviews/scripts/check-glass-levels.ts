@@ -53,8 +53,21 @@ function allowed(lines: string[], line: number): boolean {
 
 /// `file:line: declaration` for each raw blur in `css`.
 export function rawBlursInCss(css: string, file: string): string[] {
-  const lines = css.split("\n");
+  if (!/blur|frost/i.test(css)) return [];
   const text = blank(blank(css, GENERATED), /\/\*[\s\S]*?\*\//g);
+  let lines: string[] | undefined;
+  let cursor = 0;
+  let cursorLine = 0;
+  const lineAt = (index: number) => {
+    while (cursor < index) {
+      const nl = text.indexOf("\n", cursor);
+      if (nl === -1 || nl >= index) break;
+      cursorLine++;
+      cursor = nl + 1;
+    }
+    cursor = index;
+    return cursorLine;
+  };
   const out: string[] = [];
   for (const match of text.matchAll(/(--[\w-]+|[a-z-]+)\s*:\s*([^;{}]*)/gi)) {
     const [, property, value] = match as unknown as [string, string, string];
@@ -62,7 +75,8 @@ export function rawBlursInCss(css: string, file: string): string[] {
     const raw =
       RAW_BLUR.test(value) || (property.startsWith("--") && /blur|frost/i.test(property) && BARE_LENGTH.test(value));
     if (!raw) continue;
-    const line = text.slice(0, match.index).split("\n").length - 1;
+    lines ??= css.split("\n");
+    const line = lineAt(match.index);
     if (allowed(lines, line)) continue;
     out.push(`${file}:${line + 1}: ${property}: ${value.trim()}`);
   }
@@ -71,6 +85,8 @@ export function rawBlursInCss(css: string, file: string): string[] {
 
 /// `file:line: text` for each backdrop filter a script writes as a raw blur string.
 export function rawBlursInScript(source: string, file: string): string[] {
+  if (!source.includes("blur(") || (!source.includes("backdrop-filter") && !source.includes("backdropFilter")))
+    return [];
   const lines = source.split("\n");
   const out: string[] = [];
   lines.forEach((text, line) => {
@@ -108,6 +124,7 @@ function* swiftFiles(dir: string): Generator<string> {
 /// `file:line: text` for each native glass view or tint scale in `source` outside the levels.
 export function rawNativeGlass(source: string, file: string): string[] {
   if (GLASS_BUILDERS.has(file)) return [];
+  if (!NATIVE_RAW.test(source) && !TINT_SCALE.test(source)) return [];
   const out: string[] = [];
   source.split("\n").forEach((text, line) => {
     if (/^\s*\/\//.test(text) || NATIVE_ALLOW.test(text)) return;

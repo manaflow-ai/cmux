@@ -40,9 +40,13 @@ fn declared_event(stream: &str) -> Option<(&'static str, &'static Value, Option<
         std::sync::OnceLock::new();
     TABLE
         .get_or_init(|| {
-            let table: Value =
-                serde_json::from_str(include_str!("../../../cmux-app-host/schema/v2/events.json"))
-                    .unwrap_or_default();
+            let table: Value = serde_json::from_str(
+                &cmux_embed::packed_str!(include_str!(
+                    "../../../cmux-app-host/schema/v2/events.json"
+                ))
+                .inflate(),
+            )
+            .unwrap_or_default();
             table["events"]
                 .as_object()
                 .map(|events| {

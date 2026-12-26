@@ -137,6 +137,20 @@ pub(crate) fn shutdown_cause(reason: &str, restart: bool) -> StopCause {
     }
 }
 
+/// While the daemon still holds its home lock, leave restart state for the
+/// next owner. An exec in place keeps the pid file and owner record so that
+/// `start` can claim the next epoch under the same pid.
+pub(super) fn release(home: &Path, hub: &crate::hub::Hub, handing_off: bool) {
+    if !hub.ends_agents_at_shutdown() {
+        #[cfg(unix)]
+        crate::config::chief_builtins::handoff::leave(home, &super::socket_path());
+    }
+    if !handing_off {
+        finish(home, super::exit_status());
+        let _ = crate::home_fs::remove_file(home.join("daemon.pid"));
+    }
+}
+
 /// At the end of `run`, before the process exits: write this daemon's end and count it.
 pub(super) fn finish(home: &Path, exit_status: i32) {
     let Some(owner) = OWNER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else {

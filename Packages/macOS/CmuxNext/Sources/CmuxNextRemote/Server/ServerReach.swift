@@ -1,5 +1,5 @@
 import CryptoKit
-public import Foundation
+import Foundation
 
 /// A paired server's cmux session that the app shows next to local, SSH and
 /// Cloud machines (reach `server`; plans/cmux-next/server-reach.md). The
@@ -79,7 +79,7 @@ public struct ServerReach: Hashable, Sendable {
     /// the Chief home id (8 lowercase hex, optchat-chief `paths::home_id`).
     /// - Throws: ``Invalid`` when `homeID`, `socket` or `name` is not valid.
     public static func localChief(homeID: String, socket: String, name: String) throws(Invalid) -> ServerReach {
-        guard homeID.count == 8, homeID.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "0123456789abcdef").contains($0) })
+        guard homeID.count == 8, homeID.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) })
         else { throw Invalid(field: "home") }
         return try ServerReach(hostID: localChiefPrefix.host + homeID, installID: localChiefPrefix.install + homeID,
                                name: name, route: .unix(socket))
@@ -142,9 +142,10 @@ public struct ServerReach: Hashable, Sendable {
                 if !out.hasSuffix("-") { out.append("-") }
             }
         }
-        let label = out.trimmingCharacters(in: CharacterSet(charactersIn: "-."))
+        let label = out.trimmingCharacters(in: Self.labelTrimSet)
         return label.isEmpty ? nil : label
     }
+    private static let labelTrimSet = CharacterSet(charactersIn: "-.")
 
     /// The registry `transport` object: the paired host and the route.
     public var transportFields: [String: String] {

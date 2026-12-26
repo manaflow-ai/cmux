@@ -108,7 +108,10 @@ function swiftCode(text: string): string {
 
 function transparentOverlayHosts(): string[] {
   return swiftFiles(SWIFT_SOURCES)
-    .filter((path) => /requiresWebKit:\s*\.transparentOverlay\b/.test(swiftCode(readFileSync(path, "utf8"))))
+    .filter((path) => {
+      const text = readFileSync(path, "utf8");
+      return text.includes("transparentOverlay") && /requiresWebKit:\s*\.transparentOverlay\b/.test(swiftCode(text));
+    })
     .map((path) => relative(REPO, path))
     .sort();
 }
@@ -136,8 +139,9 @@ test("a pending popup document is a listed page that still fails the scan", () =
   for (const file of Object.keys(PENDING)) {
     expect(listed).toContain(file);
     // Once its fix lands the document passes: drop it from PENDING so the scan covers it.
-    expect(findOpaquePopupPageRoots([file]).length).toBeGreaterThan(0);
-    expect(findOpaquePopupPageRoots([file])).not.toContain(`${file}: no such stylesheet under src/`);
+    const findings = findOpaquePopupPageRoots([file]);
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings).not.toContain(`${file}: no such stylesheet under src/`);
   }
 });
 

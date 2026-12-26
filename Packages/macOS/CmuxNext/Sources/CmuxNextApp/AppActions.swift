@@ -40,7 +40,7 @@ enum AppActions {
         WorkspaceVerbHandlers.bind(into: registry, context: context); laps.lap("WorkspaceVerbHandlers.bind")
         WorkspaceStructureHandlers.bind(into: registry, context: context); laps.lap("WorkspaceStructureHandlers.bind")
         WorkspaceMetadataHandlers.bind(into: registry, context: context); laps.lap("WorkspaceMetadataHandlers.bind")
-        WorkspaceActivityNameActions(host: services).bind(into: registry); laps.lap("WorkspaceActivityNameActions")
+        WorkspaceActivityNameActions(host: services, bridge: .live()).bind(into: registry); laps.lap("WorkspaceActivityNameActions")
         WorkspaceNotesHandlers.bind(into: registry, context: context); laps.lap("WorkspaceNotesHandlers.bind")
         WorkspaceChecklistHandlers.bind(into: registry, context: context); laps.lap("WorkspaceChecklistHandlers.bind")
         WorkspaceGroupHandlers.bind(into: registry, context: context); laps.lap("WorkspaceGroupHandlers.bind")
@@ -209,8 +209,17 @@ enum AppActions {
         registry.bind("quitEndSessions") { services.quit.requestQuit(.explicit(.endKeepLayout)) }
         registry.bind("quitEndEverything") { services.quit.requestQuit(.explicit(.endEverything)) }
         // action-wait-allow: a window opens only once the daemon reports its first workspace (as New Window always did); the new space is created there first.
-        registry.bind("newWindow", invoke: { RoomHandlers.newWindow($0, AppActionContext(services: services)) })
-        registry.bind("newIncognitoWindow") { services.windows.newIncognitoWindow() }
+        registry.bind("newWindow", invoke: { invocation in
+            if ChromeBrowserPolicy.incognitoMode(services.settings?.managedPolicy ?? [:]) == .forced {
+                services.windows.newIncognitoWindow()
+            } else {
+                RoomHandlers.newWindow(invocation, AppActionContext(services: services))
+            }
+        })
+        registry.bind("newIncognitoWindow", unavailable: {
+            ChromeBrowserPolicy.incognitoMode(services.settings?.managedPolicy ?? [:]) == .disabled
+                ? "Incognito mode is disabled by your organization." : nil
+        }) { _ in services.windows.newIncognitoWindow() }
         registry.bind("closeWindow", isEnabled: { services.windows.active != nil }) {
             services.windows.active?.window?.closeWithoutButtonFlash()
         }

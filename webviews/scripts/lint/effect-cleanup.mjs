@@ -15,7 +15,8 @@ export const intervalCleanup = {
     const source = context.sourceCode;
     // Every report starts at an identifier named setInterval. Escaped identifiers
     // also qualify. Preserve the parser and its diagnostics on every file.
-    if (typeof source.text === "string" && !source.text.includes("setInterval") && !source.text.includes("\\u")) return {};
+    if (typeof source.text === "string" && !source.text.includes("setInterval") && !source.text.includes("\\u"))
+      return {};
     const intervals = [];
     const effects = [];
     const variable = (node) => {

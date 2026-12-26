@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import React, { useEffect, useId, useSyncExternalStore } from "react";
 import { agentBrand, AGENT_BRANDS, type AgentBrandSpec, type BrandTone } from "./agentBrand";
 import { AGENT_BRAND_SMALL_POINT_SIZE } from "./agentBrands.generated";
@@ -29,26 +30,14 @@ export function knownMark(...candidates: (string | undefined)[]): string | undef
 
 // The root attributes marks follow: data-theme, which applyAgentTheme sets from the
 // background-against-text luminance, and data-agent-marks. One observer for every mark.
-const listeners = new Set<() => void>();
-let observer: MutationObserver | undefined;
 function subscribe(listener: () => void) {
-  listeners.add(listener);
-  if (!observer && typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-    observer = new MutationObserver(() => listeners.forEach((notify) => notify()));
-    observer.observe(document.documentElement, {
-      attributes: true,
-      // `style`: pages without data-theme (Settings) take the theme's lightness from the
-      // root's color-scheme, which window.cmuxTheme.apply sets (WebTheme.swift).
-      attributeFilter: ["data-theme", "data-agent-marks", "style"],
-    });
-  }
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      observer?.disconnect();
-      observer = undefined;
-    }
-  };
+  // `style`: pages without data-theme (Settings) take the theme's lightness from the
+  // root's color-scheme, which window.cmuxTheme.apply sets (WebTheme.swift).
+  return observeRootAttributes(
+    typeof document !== "undefined" ? document : undefined,
+    ["data-theme", "data-agent-marks", "style"],
+    listener,
+  );
 }
 // The pane is dark, in brand color, until told otherwise.
 const appearance = () => {

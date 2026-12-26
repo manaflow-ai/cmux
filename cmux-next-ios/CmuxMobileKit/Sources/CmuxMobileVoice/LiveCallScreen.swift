@@ -51,8 +51,8 @@ public struct LiveCallScreen: View {
                 // The header is the captions' top bar, so the captions scrolling under it take the
                 // system's soft scroll edge (no mask drawn by hand at the top, Aziz 2026-12-05).
                 captions
-                    .safeAreaBar(edge: .top, spacing: 0) { topChrome }
-                    .scrollEdgeEffectStyle(.soft, for: .top)
+                    .cmuxMobileSafeAreaBar(edge: .top, spacing: 0) { topChrome }
+                    .cmuxMobileScrollEdgeEffect(.soft, for: .top)
             }
             if typing, session.isLive { composer }
             controls

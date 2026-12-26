@@ -2,7 +2,7 @@ import CmuxNextActions
 package import CmuxNextDesign
 package import CmuxNextPalette
 package import CmuxNextSettings
-package import Foundation
+import Foundation
 import os
 
 /// Every palette-exposed schema setting as a palette row (R93): the one

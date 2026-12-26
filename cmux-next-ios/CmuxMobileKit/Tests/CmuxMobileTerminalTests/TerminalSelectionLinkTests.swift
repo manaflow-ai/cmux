@@ -108,7 +108,8 @@ import Testing
     }
 
     @Test func wordsWithSlashesAreNotPaths() {
-        for text in ["and/or", "src/main.rs", "/s", "a // comment", "1/2 done", "~/notes.md"] {
+        // `~/notes.md` is a path now, under the Mac's home folder (T124, TerminalSelectionOpenLinkTests).
+        for text in ["and/or", "src/main.rs", "/s", "a // comment", "1/2 done", "~notes/x"] {
             #expect(link([text], columns: 80, .init(row: 0, column: 0), .init(row: 0, column: 79)) == nil, "\(text)")
         }
         // A URL's path is the URL's, not a file.

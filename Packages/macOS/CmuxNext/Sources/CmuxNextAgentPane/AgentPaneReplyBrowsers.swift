@@ -60,11 +60,13 @@ public extension AgentPaneBrowserApps {
     /// Each app's icon PNG, by path. The "Open in" menu asked for up to 16 icons on every open,
     /// each a draw and a PNG encode on the main actor. No stat to notice an app update (that is
     /// disk I/O on the main actor): an updated browser shows its old icon until the pane reopens.
+    private static let maxIcons = 64
     private var icons: [String: Data?] = [:]
 
     public func iconPNG(of app: URL) -> Data? {
         if let cached = icons[app.path] { return cached }
         let png = Self.render(workspace.icon(forFile: app.path))
+        if icons.count >= Self.maxIcons { icons.removeAll(keepingCapacity: true) }
         icons[app.path] = png
         return png
     }
