@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51895523105",
+  "recorded_at": "2026-12-26T04:29:19Z",
+  "reason": "cmux-tui bdff95475e5c changes the image's cmux-tui (pinned d8a614514cca)",
+  "dry_run": false,
+  "cmux_tui": "bdff95475e5c89678123da4a0cc120fb80937dd6",
+  "fixes": [
+    {
+      "sha": "8cfa668dce4b0b5419a6cd3eba93aeaec2a8a3fd",
+      "mergedAt": "2026-12-25T19:44:57-08:00",
+      "subject": "Move the hosted carrier relay's code and deploy to cmux-platform (#44872)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T04:29:19Z",
+    "snapshot_id": "sh-adc10d35718f4073870e4db10702e05d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51895523105): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ca1cf227a24e449f63c4db41cd1ee7eec6aefb07",
+    "image": "cloud-native-auto-bdff9547-51895523105-1",
+    "revision": "ci-51895523105-1",
+    "at": "2026-12-26T04:29:19Z"
+  },
+  "rolled_back": false
+}
