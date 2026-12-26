@@ -1,0 +1,11 @@
+{
+  "id": "connect-mac-address-unhyphenated",
+  "title": "On a German phone Connect your Mac's step 1 shows the account address as it is typed: never hyphenated inside a word (\"manaf-low.dev\")",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileShellTests/AccountAddressHyphenationTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectMac.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/AccountAddressHyphenationTests.swift"
+  ]
+}
