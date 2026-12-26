@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ios_live_idle_slots.py"
+lane = "linux-guard"
