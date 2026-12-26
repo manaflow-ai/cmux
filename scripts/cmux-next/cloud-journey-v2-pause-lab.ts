@@ -2,7 +2,7 @@
  * What wakes a paused Cloud v2 machine that nobody asked for (cloud-journey.ts --v2-pause-lab ROUNDS, staging only).
  *
  * A paused VM is resumed by any packet that arrives for it (cmuxterm-hq docs/handbook/paused-machine-woken-by-inbound-traffic.md).
- * Five machines of the run's own are paused side by side, each its own way, and nobody asks them for anything for HOLD_MS:
+ * Six machines of the run's own are paused side by side, each its own way, and nobody asks them for anything for HOLD_MS:
  *   today    as the platform pauses: the machine is told, its links close, and it is frozen a moment later
  *   settled  told some seconds earlier, so every close is answered at least 2 s before the freeze
  *   cut      told earlier too, then every connection left is ended and no new one can be opened
