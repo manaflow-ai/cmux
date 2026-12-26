@@ -46,7 +46,12 @@ export const inviteLinkSchema = z.object({
 }) satisfies z.ZodType<TeamInviteLink>;
 
 export const teamDetailSchema = z.object({
-  team: z.object({ id: z.string(), displayName: z.string(), profileImageUrl: z.string().nullable() }),
+  team: z.object({
+    id: z.string(),
+    displayName: z.string(),
+    profileImageUrl: z.string().nullable(),
+    personalCloud: z.literal(true).optional(),
+  }),
   viewer: z.object({ userId: z.string(), role: teamRoleSchema, permissions: permissionsSchema }),
   members: z.array(memberSchema),
   invitations: z.array(invitationSchema),

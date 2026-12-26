@@ -15,6 +15,7 @@ import {
   type TeamStackApp,
 } from "./stack";
 import type { TeamPermissionName, TeamRole, TeamViewerPermissions } from "./types";
+import { personalCloudHasPlan } from "../billing/personalCloudPlan";
 import { isPersonalCloudTeam } from "./personalCloud";
 
 /** A verified member's view of one team, loaded in three Stack calls. */
@@ -25,6 +26,8 @@ export type TeamAccess = {
   readonly grants: ReadonlyMap<string, ReadonlySet<string>>;
   readonly role: TeamRole;
   readonly permissions: TeamViewerPermissions;
+  /** The team behind a personal Cloud account, here only to show its running plan. */
+  readonly personalCloud?: true;
 };
 
 export type TeamAccessRefusal =
@@ -41,6 +44,8 @@ export type TeamAccessOptions = {
   readonly permission?: TeamPermissionName;
   /** Require the admin role in addition to any permission. */
   readonly admin?: boolean;
+  /** Only shows the team. Any other use refuses the team behind a personal Cloud account. */
+  readonly view?: true;
   readonly stack?: TeamStackApp;
 };
 
@@ -65,7 +70,7 @@ export async function requireTeamAccess(
 
   let access: TeamAccess | null;
   try {
-    access = await loadTeamAccess(user.id, teamId, options.stack ?? defaultTeamStackApp());
+    access = await loadTeamAccess(user.id, teamId, options.stack ?? defaultTeamStackApp(), options.view);
   } catch (error) {
     // Deleted while this request ran: the same refusal as any missing team.
     if (error instanceof TeamGoneError) return refuse(TEAM_NOT_FOUND);
@@ -85,20 +90,24 @@ export async function requireTeamAccess(
 
 /**
  * Load a team, its members, and every member's recursive grants. The team behind a personal Cloud account reads as
- * no team, so no route can show, change, leave or delete it.
+ * no team, so no route can change, leave or delete it. Only while it has a running plan can it be shown (`view`).
  */
 export async function loadTeamAccess(
   userId: string,
   teamId: string,
   stack: TeamStackApp,
+  view?: true,
 ): Promise<TeamAccess | null> {
   const team = await withStackDeadline(() => stack.getTeam(teamId));
-  if (!team || isPersonalCloudTeam(team.clientReadOnlyMetadata)) return null;
+  if (!team) return null;
+  const personalCloud = isPersonalCloudTeam(team.clientReadOnlyMetadata);
+  if (personalCloud && !view) return null;
   const [members, rows] = await Promise.all([
     withStackDeadline(() => team.listUsers()),
     withStackDeadline(() => stack.listTeamMemberPermissions(teamId, { recursive: true })),
   ]);
   if (!members.some((member) => member.id === userId)) return null;
+  if (personalCloud && !(await personalCloudHasPlan(teamId))) return null;
   const grants = grantsByUser(rows);
   const viewerGrants = grants.get(userId) ?? new Set<string>();
   return {
@@ -107,7 +116,10 @@ export async function loadTeamAccess(
     members,
     grants,
     role: roleFromGrants(viewerGrants),
-    permissions: viewerPermissionsFromGrants(viewerGrants),
+    permissions: personalCloud
+      ? { ...viewerPermissionsFromGrants(new Set()), manageBilling: roleFromGrants(viewerGrants) === "admin" }
+      : viewerPermissionsFromGrants(viewerGrants),
+    ...(personalCloud ? { personalCloud } : {}),
   };
 }
 

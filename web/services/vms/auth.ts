@@ -67,7 +67,7 @@ export type AuthedTeam = {
   billingSeats: number | null;
   /** The team's custom Cloud VM deal (`cmuxEntitlementOverride`); absent means none. */
   entitlementOverride?: TeamEntitlementOverride | null;
-  /** The team behind this person's personal Cloud account: in no team list and not selectable. */
+  /** The team behind this person's personal Cloud account: in no team list unless it has a running plan. */
   personalCloud?: true;
 };
 

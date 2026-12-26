@@ -36,6 +36,8 @@ const signOut = mock(async () => {});
 let hostedCutoverReady = true;
 const hostedSubrouterCutoverReadyForTeam = mock(async () => hostedCutoverReady);
 
+let personalCloudPlan = false;
+mock.module("../services/billing/personalCloudPlan", () => ({ personalCloudHasPlan: async () => personalCloudPlan }));
 mock.module("../app/lib/stack", () => ({
   getStackServerApp: () => ({ getUser, getAuthJson, getTeam, createTeam }),
   getNonRedirectingStackServerApp: () => ({ getUser, signOut }),
@@ -167,6 +169,15 @@ describe("CodeRouter organization catalog latency", () => {
     );
     expect(select.status).toBe(403);
     expect(updateUser).not.toHaveBeenCalled();
+
+    // Its running plan keeps it in sight, or nobody would find the way to cancel it.
+    personalCloudPlan = true;
+    try {
+      const listed = await (await teamsRoute.GET(request("/api/subrouter/teams"))).json() as { teams: { id: string }[] };
+      expect(listed.teams.map((team) => team.id)).toEqual(["team-cloud", "team-0", "user-1"]);
+    } finally {
+      personalCloudPlan = false;
+    }
   });
 
   test("membership catalog remains available when API-key permission lookups fail", async () => {

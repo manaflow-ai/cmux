@@ -29,6 +29,7 @@ import {
   billingCatalogTeams,
   type TeamCatalogBilling,
 } from "../../../../services/billing/teamCatalog";
+import { personalCloudHasPlan } from "../../../../services/billing/personalCloudPlan";
 import type { AuthorizedSubrouterTeam } from "../../../../services/subrouter/routeHelpers";
 
 type CatalogTeam = AuthorizedSubrouterTeam & Partial<TeamCatalogBilling>;
@@ -101,7 +102,7 @@ export async function PATCH(request: Request): Promise<Response> {
       });
       if (!user) return unauthorized();
 
-      if (!teamId || (!user.teamIds.includes(teamId) && teamId !== user.id) || personalCloudTeamIds(user).has(teamId)) {
+      if (!teamId || (!user.teamIds.includes(teamId) && teamId !== user.id) || (await hiddenTeamIds(user)).has(teamId)) {
         return jsonResponse({ error: "team_not_found" }, 403);
       }
 
@@ -142,8 +143,8 @@ export async function organizationsGet(request: Request,
       });
       if (!user) return unauthorized();
 
-      const hidden = personalCloudTeamIds(user);
-      const authorized = (await listTeams(user, signal)).filter((team) => !hidden.has(team.teamId));
+      const [hidden, listed] = await Promise.all([hiddenTeamIds(user), listTeams(user, signal)]);
+      const authorized = listed.filter((team) => !hidden.has(team.teamId));
       let selectedTeamId: string | null = null;
       let stackSelectedTeamId: string | null = null;
       const teams = [];
@@ -185,9 +186,11 @@ export async function organizationsGet(request: Request,
   }
 }
 
-/** The teams behind personal Cloud accounts: no list shows them and none can be selected. */
-function personalCloudTeamIds(user: AuthedUser): ReadonlySet<string> {
-  return new Set(user.teams.filter((team) => team.personalCloud).map((team) => team.id));
+/** The teams behind personal Cloud accounts, except one with a running plan: not listed and not selectable. */
+async function hiddenTeamIds(user: AuthedUser): Promise<ReadonlySet<string>> {
+  const marked = user.teams.filter((team) => team.personalCloud);
+  const plans = await Promise.all(marked.map((team) => personalCloudHasPlan(team.id)));
+  return new Set(marked.filter((_team, index) => !plans[index]).map((team) => team.id));
 }
 
 /** Report a Stack authorization failure (deadline, outage, or misconfiguration)

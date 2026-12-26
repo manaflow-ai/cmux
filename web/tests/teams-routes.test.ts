@@ -203,8 +203,36 @@ describe("team routes", () => {
         expect((await answer.json() as { error: { code: string } }).error.code).toBe("team_not_found");
       }
       expect([...stack.teams.get(PERSONAL_CLOUD_TEAM_ID)!.members]).toEqual([userId]);
-      expect(stack.calls.filter((call) => !call.startsWith("getTeam:"))).toEqual([]);
+      expect(stack.calls.filter((call) => !/^(getTeam|list)/.test(call))).toEqual([]);
     }
+  });
+
+  test("with a running plan the team behind a personal Cloud account is shown, and still only shown", async () => {
+    stack.addTeam(PERSONAL_CLOUD_TEAM_ID, "Personal", { cmuxVmPersonalTenant: true })
+      .addMember(PERSONAL_CLOUD_TEAM_ID, ADMIN_ID, ADMIN_GRANTS);
+    activeSubscription = true;
+    const path = `/api/teams/${PERSONAL_CLOUD_TEAM_ID}`;
+    const team = params({ teamId: PERSONAL_CLOUD_TEAM_ID });
+    const self = params({ teamId: PERSONAL_CLOUD_TEAM_ID, userId: ADMIN_ID });
+
+    const shown = await teamRoute.GET(browserRequest(path), team);
+    expect(shown.status).toBe(200);
+    expect(await shown.json()).toMatchObject({
+      team: { id: PERSONAL_CLOUD_TEAM_ID, personalCloud: true },
+      viewer: { permissions: { manageBilling: true, updateTeam: false, deleteTeam: false, inviteMembers: false, removeMembers: false } },
+      billing: { hasActiveSubscription: true },
+    });
+    for (const refused of [
+      await teamRoute.PATCH(browserRequest(path, { method: "PATCH", body: { displayName: "Mine" } }), team),
+      await linksRoute.POST(browserRequest(`${path}/links`, { method: "POST", body: {} }), team),
+      await memberRoute.DELETE(browserRequest(`${path}/members/${ADMIN_ID}`, { method: "DELETE" }), self),
+      await teamRoute.DELETE(browserRequest(path, { method: "DELETE" }), team),
+    ]) expect(refused.status).toBe(403);
+    expect([...stack.teams.get(PERSONAL_CLOUD_TEAM_ID)!.members]).toEqual([ADMIN_ID]);
+
+    // Somebody who is not in it still learns nothing.
+    currentUserId = OUTSIDER_ID;
+    expect((await teamRoute.GET(browserRequest(path), team)).status).toBe(403);
   });
 
   test("the owner can't leave the team behind their personal Cloud account", async () => {

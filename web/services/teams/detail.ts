@@ -40,6 +40,7 @@ export async function loadTeamDetail(access: TeamAccess, dependencies: TeamDetai
       id: access.team.id,
       displayName: access.team.displayName,
       profileImageUrl: access.team.profileImageUrl ?? null,
+      ...(access.personalCloud ? { personalCloud: true as const } : {}),
     },
     viewer: { userId: access.userId, role: access.role, permissions: access.permissions },
     members: visibleMembers.map((member) => toTeamMember(access, member)),
