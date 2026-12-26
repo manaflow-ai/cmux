@@ -604,6 +604,17 @@ are migrated when they are resumed: any finite legacy idle timeout is cleared be
 
 ### Idle auto-pause
 
+**Real-idle switch (`CMUX_VM_IDLE_PAUSE_V2=1`, `services/vms/idlePausePolicy.ts`).** On in staging, off in
+production until a staging soak. With it on: a machine without its own idle setting pauses after 5 minutes
+of real idleness (its own 15/30/60/120 or Off stays); a terminal running a command is busy only while its pty
+had output or input within the timeout (an agent CLI idle at its own prompt is idle, a mid-turn one redraws
+every second and is busy; an unreadable pty time stays busy); the status cron reads the provider's whole VM
+list each run, so a paused row whose machine was woken by traffic is found and paused again (ordering by
+`updated_at` alone revisits the same unchanged rows every run and never reaches a machine woken later);
+running machines get the provider idle timer as a 30 minute backstop (none for a machine set to Off), and new
+machines are created with that backstop and `automaticRestart: false`.
+
+
 Freestyle's idle timer stays off (it counts only network and exec traffic, so it would pause
 a machine whose agent is mid-turn and quiet). The server pauses idle machines instead
 (`services/vms/idlePause.ts`, `idlePauseJob.ts`):

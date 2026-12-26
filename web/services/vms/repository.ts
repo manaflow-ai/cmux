@@ -704,6 +704,11 @@ export type VmRepositoryShape = Partial<VmHealthRepositoryMethods> & {
   readonly reconciliationCandidates: (input: {
     readonly limit: number;
   }) => Effect.Effect<CloudVmRow[], VmDatabaseError>;
+  /** Live (not destroyed) rows of one provider for these provider VM ids, at most 1000 ids a call. */
+  readonly liveRowsByProviderVmIds?: (input: {
+    readonly provider: ProviderId;
+    readonly providerVmIds: readonly string[];
+  }) => Effect.Effect<CloudVmRow[], VmDatabaseError>;
   /** Terminal rows whose external credential or owned-volume cleanup is still pending. */
   readonly observedDestroyCleanupCandidates?: (input: {
     readonly limit: number;
@@ -3688,6 +3693,19 @@ export const vmRepositoryLiveShape: VmRepositoryShape = {
         ))
         .orderBy(asc(cloudVms.billingTeamId), asc(cloudVms.provider))
         .limit(input.limit);
+    }),
+
+  liveRowsByProviderVmIds: (input) =>
+    dbEffect("liveRowsByProviderVmIds", async () => {
+      if (input.providerVmIds.length === 0) return [];
+      return await cloudDb()
+        .select()
+        .from(cloudVms)
+        .where(and(
+          eq(cloudVms.provider, input.provider),
+          ne(cloudVms.status, "destroyed"),
+          inArray(cloudVms.providerVmId, [...input.providerVmIds].slice(0, 1000)),
+        ));
     }),
 
   reconciliationCandidates: (input) =>
