@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { LAB_HOLD_MS, LAB_VARIANTS, type LabGap, labRound, labText, parseLabRounds, v2PauseLab } from "./cloud-journey-v2-pause-lab";
+import { LAB_HOLD_MS, LAB_VARIANTS, type LabGap, type LabVariant, labRound, labText, parseLabRounds, v2PauseLab } from "./cloud-journey-v2-pause-lab";
 import { V2_PREFIX, type V2Call } from "./cloud-journey-v2-start";
 
 const gap = (from_ms: number, to_ms: number, who = "cmux-host"): LabGap => ({
@@ -31,13 +31,13 @@ function plane(wakes: Partial<Record<string, number[]>>, refuse = new Set<string
     }
     return { status: method === "GET" ? 404 : 200, body: { code: 0, stdout: "", stderr: "" } };
   };
-  // One clock for all four: each waits by itself, so time is counted per machine from its own waits.
   return { call, deleted, pauses };
 }
 
-const lab = (p: ReturnType<typeof plane>, rounds: number) => {
-  let waited = 0;
-  return v2PauseLab(p.call, { rounds, name: "lab", recorder: Buffer.from("x"), now: () => waited, pause: async (ms) => { waited += ms; } });
+// One variant at a time, so that its waits are the only ones on the clock.
+const lab = (p: ReturnType<typeof plane>, variant: LabVariant) => {
+  let t = 0;
+  return v2PauseLab(p.call, { rounds: 1, name: "lab", variants: [variant], recorder: Buffer.from("x"), now: () => t, pause: async (ms) => { t += ms; } });
 };
 
 describe("the pause lab", () => {
@@ -60,9 +60,8 @@ describe("the pause lab", () => {
   });
   test("a wake nobody asked for is counted for its variant only", async () => {
     const p = plane({ today: [10_300, 57_000] });
-    const rounds = (await v2PauseLab(p.call, { rounds: 1, name: "lab", variants: ["today"], recorder: Buffer.from("x"), ...(() => { let t = 0; return { now: () => t, pause: async (ms: number) => { t += ms; } }; })() }));
-    expect(rounds[0]!.gaps.map((g) => g.to_ms)).toEqual([10_300, 57_000]);
-    expect((await lab(plane({}), 1)).every((r) => r.gaps.length === 0)).toBe(true);
+    expect((await lab(p, "today"))[0]!.gaps.map((g) => g.to_ms)).toEqual([10_300, 57_000]);
+    for (const v of LAB_VARIANTS.slice(1)) expect((await lab(p, v))[0]).toMatchObject({ slept: true, asleep: true, gaps: [] });
   });
   test("rounds are 1 to 10", () => {
     expect(parseLabRounds("10")).toBe(10);
