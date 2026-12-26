@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52026142743",
+  "recorded_at": "2026-12-26T23:51:56Z",
+  "reason": "cmux-tui a0c10a15ced9 changes the image's cmux-tui (pinned 2c83a5dcd08e)",
+  "dry_run": false,
+  "cmux_tui": "a0c10a15ced911b23ceb54a67bacfa918dd130cb",
+  "fixes": [
+    {
+      "sha": "a0c10a15ced911b23ceb54a67bacfa918dd130cb",
+      "mergedAt": "2026-12-26T14:55:44-08:00",
+      "subject": "feat(next): Ollama harness in the model picker, on local models, ollama signin or an API key (#88697)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T23:51:56Z",
+    "snapshot_id": "sh-6301b648f67a4adebbb85d19f6342612",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52026142743): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6aca2d084070bafcfa35abc9db33d02e03f48ec0",
+    "image": "cloud-native-auto-a0c10a15-52026142743-1",
+    "revision": "ci-52026142743-1",
+    "at": "2026-12-26T23:51:56Z"
+  },
+  "rolled_back": false
+}
