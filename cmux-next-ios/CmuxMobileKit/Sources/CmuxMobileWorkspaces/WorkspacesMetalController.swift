@@ -670,6 +670,9 @@ final class WorkspacesMetalController: NSObject {
     }
 
     @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
+        #if DEBUG
+        WorkspacesMetalDragHoldProbe.page("press state=\(gesture.state.rawValue) dragging=\(list?.engine.isDragging ?? false)")
+        #endif
         guard let list else { return }
         switch gesture.state {
         case .began:

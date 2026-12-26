@@ -463,6 +463,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        ListRenderTrace.event("menu-config")
         guard !engine.isDragging, let row = engine.row(at: convert(location, from: scrollView)),
               let menu = contextMenu?(row.id) else { return nil }
         return UIContextMenuConfiguration(identifier: row.id as NSString, previewProvider: nil) { _ in menu }
@@ -472,6 +473,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
                                        configuration: UIContextMenuConfiguration,
                                        highlightPreviewForItemWithIdentifier identifier: any NSCopying)
         -> UITargetedPreview? {
+        ListRenderTrace.event("menu-highlight-preview")
         preview(for: identifier)
     }
 

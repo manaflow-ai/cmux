@@ -21,6 +21,9 @@ extension WorkspacesMetalController {
     /// Shows the press fill on `id` (nil: lets it go, fading). The engine's clock is moved to now first: it stands at
     /// the last frame drawn, and an idle list's fade started there was already part done when the next frame came.
     func showPress(_ id: String?) {
+        #if DEBUG
+        WorkspacesMetalDragHoldProbe.page("fill \(id ?? "none")")
+        #endif
         guard let list else { return }
         list.engine.advance(to: CACurrentMediaTime())
         list.engine.setPressed(id)
