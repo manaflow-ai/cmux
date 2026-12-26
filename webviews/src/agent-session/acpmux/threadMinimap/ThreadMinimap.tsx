@@ -394,7 +394,10 @@ function ThreadMinimapView({
     counted.current = undefined;
     // Every row the model reads, before folding or filtering: the count stands in for the same rows
     // (model.ts `withEarlier`).
-    const totalSeen = (read.earlier?.length ?? 0) + read.turns.length + (read.later?.length ?? 0);
+    const totalSeen =
+      PromptHeads.total(read.earlier ?? PromptHeads.EMPTY) +
+      read.turns.length +
+      PromptHeads.total(read.later ?? PromptHeads.EMPTY);
     if (was && was.sessionId === sessionId && !read.pendingCount && totalSeen > 0)
       learnPromptCount(sessionId, was.count, totalSeen);
   }, [turnReader, read, sessionId, summaryCount]);
@@ -432,7 +435,7 @@ function ThreadMinimapView({
     const kept = railEntries(read.turns, read.ticks, 0, show);
     const keptIndexed = keepsIndexed(show) ? persons.earlier : PromptHeads.EMPTY;
     const keptNewer = keepsIndexed(show) ? persons.later : PromptHeads.EMPTY;
-    if (kept.ticks.length || keptIndexed.length || keptNewer.length)
+    if (kept.ticks.length || PromptHeads.total(keptIndexed) > 0 || PromptHeads.total(keptNewer) > 0)
       return { ...own(kept, true), earlier: keptIndexed, later: keptNewer, gaps: true };
     return prompts();
   }, [show, read]);
@@ -441,7 +444,7 @@ function ThreadMinimapView({
   }, [named]);
   // Prompts known only by count have no sender yet: a filtered rail draws none.
   const pendingCount = named.filtered ? 0 : (read.pendingCount ?? 0);
-  const loadedStart = pendingCount + named.earlier.length;
+  const loadedStart = pendingCount + PromptHeads.total(named.earlier);
   const turns = useMemo(
     () => turnRows(named.turns, pendingCount, sessionId, named.earlier, named.later),
     [named.turns, pendingCount, sessionId, named.earlier, named.later],
