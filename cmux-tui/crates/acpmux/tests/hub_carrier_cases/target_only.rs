@@ -105,7 +105,7 @@ async fn reached(world: &World, from: &HubCarrier) -> (Vec<CircuitService>, Vec<
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_target_only_machine_reaches_no_service_of_a_mac_that_lets_the_others_in() {
-    for kept in [true, false] {
+    for (kept, direct) in [(true, false), (false, false), (true, true)] {
         let (world, mac) = mac_with_other_macs_on(LONG).await;
         world.b.serve_kept_circuits(kept);
         let cloud = public(&world.key_a);
@@ -115,12 +115,20 @@ async fn a_target_only_machine_reaches_no_service_of_a_mac_that_lets_the_others_
         assert!(carries(&mut session).await, "kept={kept}: the person's own Mac got no session");
 
         let a = world.machine(world.key_a);
+        // On a direct connection too, which needs no ticket from the platform.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let listening = world.b.serve_direct(listener);
+        if direct {
+            a.set_direct_route(&world.b_id, address);
+        }
         let (reached, refused) = reached(&world, &a).await;
-        assert!(reached.is_empty(), "kept={kept}: a target-only machine reached {reached:?}");
+        assert!(reached.is_empty(), "kept={kept}, direct={direct}: it reached {reached:?}");
         for refusal in refused {
             assert!(refusal.contains("machine.target_only"), "kept={kept}: {refusal}");
         }
         assert!(carries(&mut session).await, "kept={kept}: the person's own Mac lost its session");
+        listening.abort();
     }
 }
 

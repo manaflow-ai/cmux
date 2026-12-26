@@ -101,6 +101,8 @@ pub(super) struct Held {
     book: Option<HashSet<[u8; 32]>>,
     /// Those a later read no longer listed, and when: removed from the account.
     removed: HashMap<[u8; 32], Asked>,
+    /// The machines that are target only (`hub_carrier_target_only.rs`).
+    pub(super) targets: target_only::Targets,
 }
 
 impl Held {
@@ -133,6 +135,8 @@ impl Allowed {
     pub(super) fn set(&self, answer: &CarrierAnswer, asked: Asked) {
         {
             let mut held = self.held.write().unwrap_or_else(|e| e.into_inner());
+            // An answer from before a later one still counts for this.
+            let targets = held.targets.stated(answer);
             if held.asked.is_some_and(|last| last.after(&asked)) {
                 return;
             }
@@ -140,6 +144,7 @@ impl Allowed {
             let mut keys: HashMap<_, _> =
                 unread.filter_map(|key| Some((key, *held.keys.get(&key)?))).collect();
             keys.extend(answer.peers.iter().filter_map(|k| Some((key_bytes(k)?, asked))));
+            keys.extend(targets.map(|key| (key, asked)));
             held.keys = keys;
             held.asked = Some(asked);
             held.removed.retain(|_, at| asked.since(at) <= ANSWER_REUSE);
@@ -294,7 +299,7 @@ impl HubCarrier {
         let mut keys: Vec<String> = held
             .keys
             .keys()
-            .filter(|key| !held.removed(key))
+            .filter(|key| !held.removed(key) && !held.targets.holds(key))
             .map(|k| base64::engine::general_purpose::STANDARD.encode(k))
             .collect();
         keys.sort();
