@@ -64,7 +64,9 @@ export const chooseTeam = (user: string, team: string, kept: Pick<Storage, "setI
 /** Another account opened the app: what the one before it left in this browser goes. */
 export function takeOver(a: Account, local: Store, session: Store): void {
   const mine = userPrefix(a.user.id);
-  dropSaved([local, session], (key) => key.startsWith(mine));
+  // The name is written over, never removed first: other tabs hear a removal as a sign-out, start
+  // again, and would remove it for this one in turn.
+  dropSaved([local, session], (key) => key === ACCOUNT_KEY || key.startsWith(mine));
   local.setItem(ACCOUNT_KEY, a.user.id);
 }
 

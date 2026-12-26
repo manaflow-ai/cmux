@@ -367,6 +367,33 @@ test("another account that signs in finds nothing of the one before, and the old
   expect(Socket.all.every((s) => s.readyState === 3)).toBe(true);
 });
 
+test("a second tab of the same account tells the first one nothing", () => {
+  const heard: [string, string | null][] = [];
+  // What a browser tells the other tabs: each value that changed, and each that went.
+  const kept = new Kept();
+  const { setItem, removeItem } = kept;
+  kept.setItem = (k, v) => {
+    if (kept.getItem(k) !== v) heard.push([k, v]);
+    setItem(k, v);
+  };
+  kept.removeItem = (k) => {
+    heard.push([k, null]);
+    removeItem(k);
+  };
+  app.account.takeOver(ANN, kept, new Kept());
+  heard.length = 0;
+  app.account.takeOver(ANN, kept, new Kept());
+  expect(heard).toEqual([]);
+  // Another account is one change, never a removal in between.
+  app.account.takeOver(BEN, kept, new Kept());
+  expect(heard).toEqual([[app.account.ACCOUNT_KEY, BEN.user.id]]);
+});
+
+test("an error page of a proxy is not shown as a message", async () => {
+  reply = () => new Response("<!doctype html><title>Internal Server Error</title>", { status: 500 });
+  expect(await app.http.request("GET", "/v1/machines")).toMatchObject({ ok: false, status: 500, error: "The server answered 500." });
+});
+
 test("a tab that finds another account in the cookie, or its team gone, starts again", async () => {
   for (const now of [BEN, { ...ANN, teams: [ANN.teams[1]!] }]) {
     went = [];

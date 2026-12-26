@@ -84,7 +84,8 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   }
   if (r.ok && j !== undefined) return { ok: true, data: j as T };
   const said = j as { error?: string; code?: unknown } | undefined;
-  const error = said?.error ?? (text.slice(0, 200) || r.statusText);
+  // A proxy's error page is not a message: its HTML must not be shown as one.
+  const error = said?.error ?? ((/^\s*</.test(text) ? `The server answered ${r.status}.` : text.slice(0, 200)) || r.statusText);
   // A missing route answers plain "not found"; a missing record answers JSON from its feature.
   const unavailable = r.status === 501 || r.status === 405 || (r.status === 404 && (j === undefined || error.startsWith("unknown action")));
   return { ok: false, status: r.status, error, unavailable, unauthorized: r.status === 401, ...(typeof said?.code === "string" ? { code: said.code } : {}) };
