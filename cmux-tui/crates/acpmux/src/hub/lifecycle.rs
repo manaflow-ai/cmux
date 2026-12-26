@@ -125,6 +125,7 @@ impl Hub {
             stop_condition,
             restricted,
             opened_for_person,
+            fresh_start,
             person,
             wait_start,
             throwaway,
@@ -386,6 +387,7 @@ impl Hub {
             (meta.stop_condition.is_some(), "stop_condition"),
             (meta.restricted, "restricted"),
             (checked_cwd.is_some(), "checked_cwd"),
+            (fresh_start, "fresh_start"),
         ]
         .into_iter()
         .filter_map(|(fails, why)| fails.then_some(why))

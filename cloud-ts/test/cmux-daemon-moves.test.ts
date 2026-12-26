@@ -68,6 +68,8 @@ async function connect() {
     events.length = 0;
     const r = await request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text }], _meta: { acpmux: { promptId: crypto.randomUUID() } } });
     expect(r.stopReason).toBe("end_turn");
+    // The answer to the prompt and the text's event are written apart: the text can come a moment later.
+    await until(() => texts("agent_message_chunk").length > 0, 10_000);
     return texts("agent_message_chunk").join("");
   };
   return { request, events, texts, prompt, close: () => sock.end() };
@@ -195,4 +197,43 @@ test.skipIf(!BIN)(
     page.close();
   },
   600_000,
+);
+
+test.skipIf(!BIN)(
+  "a moved chat shows its history when the daemon already holds a warm Cloud session for the folder",
+  async () => {
+    const page = await connect();
+    const repo = at("warm");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "a.txt"), "a1\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "first");
+    const local = (await page.request<{ sessionId: string }>("session/new", { cwd: repo, mcpServers: [], _meta: { acpmux: { harness: "fake-local" } } })).sessionId;
+    await page.request("_acpmux/attach", { sessionId: local, eventStream: true });
+    expect(await page.prompt(local, "the word is wren")).toBe("turn 1: the word is wren");
+    await page.request("_acpmux/rename", { sessionId: local, newName: "find-the-wren" });
+    // What a new Cloud chat somebody is about to open, or the one opened last, leaves behind.
+    const warmed = await page.request("_acpmux/prewarm", { harness: "cloud-v2", cwd: repo, wait: true });
+    expect(warmed).toMatchObject({ accepted: true, superseded: false });
+
+    const up = await cli("move", "--session", local, "--on", "cloud");
+    expect(up).toMatchObject({ code: 0, status: "moved", place: "cloud" });
+    // Nobody is signed in here: the chat's past must not wait for a sign-in (25 s) that a load at cmux's start waits for.
+    expect(up.steps.find((s: { step: string }) => s.step === "show_in_cloud_chat").ms).toBeLessThan(15_000);
+    const cloud = up.cloudSession as string;
+    page.events.length = 0;
+    const attached = await page.request<{ events: Event[] }>("_acpmux/attach", { sessionId: cloud, eventStream: true });
+    const shown = () => [...page.texts("agent_message_chunk", attached.events), ...page.texts("agent_message_chunk")];
+    await until(() => shown().includes("turn 1: the word is wren"), 20_000);
+    // The person's own words are drawn from `user_message` alone, and the chat keeps a name from them.
+    const said = attached.events.filter((e) => e.kind === "user_message").map((e) => (e.msg as { text?: string }).text);
+    expect(said).toEqual(["the word is wren"]);
+    const listed = (await page.request<{ sessions: { sessionId: string; title?: string }[] }>("_acpmux/sessions", {})).sessions;
+    // It keeps the name the person knows it by, not its first message.
+    expect(listed.find((s) => s.sessionId === cloud)?.title).toBe("find-the-wren");
+    expect(await page.prompt(cloud, "and now in cloud")).toBe("turn 2: and now in cloud");
+    page.close();
+  },
+  300_000,
 );

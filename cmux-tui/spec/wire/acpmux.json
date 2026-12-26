@@ -36,6 +36,7 @@
     "field:_meta.acpmux#features",
     "field:_meta.acpmux#forceAdmit",
     "field:_meta.acpmux#forwardProjection",
+    "field:_meta.acpmux#freshStart",
     "field:_meta.acpmux#fromAgent",
     "field:_meta.acpmux#fromHarness",
     "field:_meta.acpmux#fromSessionId",
