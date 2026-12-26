@@ -1,6 +1,7 @@
 //! Who a circuit to the hub carrier may come from: this person's other live machines, per the
 //! platform's Register answer, asked for again as each circuit arrives (`HubCarrier::admits`).
 
+use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
 use super::*;
@@ -28,6 +29,39 @@ const ASK_LATE: f32 = 0.8;
 /// 6 min while it does not. A machine the hub's address book dropped stays out this long,
 /// whatever an answer says, unless the book lists it again.
 const ANSWER_REUSE: Duration = Duration::from_secs(360);
+
+/// The asks a listed machine's circuits may cause at once; after them, one each
+/// [`LISTED_ASK_EVERY`]. Circuits that arrive together share one ask.
+const LISTED_ASKS: u32 = 10;
+const LISTED_ASK_EVERY: Duration = Duration::from_secs(1);
+
+/// What paces the asks for arriving circuits.
+#[derive(Default)]
+pub(super) struct Asks {
+    /// The last ask for a key no answer listed.
+    unlisted: Option<Instant>,
+    /// When the last ask failed, until one is answered.
+    failed: Option<Instant>,
+    /// When each listed key that asked lately has all its [`LISTED_ASKS`] again.
+    full: HashMap<[u8; 32], Instant>,
+}
+
+impl Asks {
+    /// Takes one of `key`'s asks, or says how long until it has one.
+    fn take(&mut self, key: &[u8; 32]) -> Result<(), Duration> {
+        let now = Instant::now();
+        self.full.retain(|_, at| *at > now);
+        let full = self.full.get(key).copied().unwrap_or(now);
+        let wait = (full + LISTED_ASK_EVERY).saturating_duration_since(now);
+        match wait.checked_sub(LISTED_ASK_EVERY * LISTED_ASKS) {
+            Some(over) if !over.is_zero() => Err(over),
+            _ => {
+                self.full.insert(*key, full + LISTED_ASK_EVERY);
+                Ok(())
+            }
+        }
+    }
+}
 
 /// When the platform was asked for an answer: before the ask, so a removal it does not show
 /// happened later. By both clocks, as the monotonic one stands still while a Mac sleeps.
@@ -142,38 +176,59 @@ impl HubCarrier {
     /// The answer that lets a circuit from `key` in, or None. The platform is asked now. While
     /// it does not answer, its last answer decides, at most [`Timings::lapse`] old. A key that
     /// answer does not list asks at most once per [`PEER_REFRESH_EVERY`], and is refused
-    /// between.
+    /// between. A listed key that dials faster than [`Asks`] allows waits for its next ask, and
+    /// only a new answer lets it in.
     pub(super) async fn admits(&self, key: &[u8; 32]) -> Option<Asked> {
         let came = Asked::now();
         let listed = self.allowed.held().listed(key).is_some();
         let wait = if listed { LISTED_WAIT } else { PEER_REFRESH_WAIT };
         let wait = wait.min(self.timings.handshake / 2);
+        let paced = AtomicBool::new(false);
         // timeout: `wait`, above; the last answer decides then.
-        if tokio::time::timeout(wait, self.ask_since(came, listed)).await.is_err() {
+        if tokio::time::timeout(wait, self.ask_since(came, key, listed, &paced)).await.is_err() {
             tracing::debug!("hub carrier: asking for peers again took over {wait:?}");
         }
         let asked = self.allowed.held().listed(key)?;
-        let new = !came.after(&asked);
-        (new || self.lapse().is_none_or(|lapse| asked.age() <= lapse)).then_some(asked)
+        let stands_in = || {
+            !paced.load(Ordering::SeqCst) && self.lapse().is_none_or(|lapse| asked.age() <= lapse)
+        };
+        (!came.after(&asked) || stands_in()).then_some(asked)
     }
 
     /// Ask the platform for this machine's peers, unless an answer asked for since `came` is
-    /// held: circuits that arrive together share one ask.
-    async fn ask_since(&self, came: Asked, listed: bool) {
+    /// held: circuits that arrive together share one ask. `paced` says that `key` had none left.
+    async fn ask_since(&self, came: Asked, key: &[u8; 32], listed: bool, paced: &AtomicBool) {
         // A pausing machine makes no call (`pause_quiet.rs`).
         if crate::pause_quiet::quiet() {
             return;
         }
-        let mut last = self.peer_refresh.lock().await;
-        if self.allowed.held().asked.is_some_and(|asked| !came.after(&asked))
-            || (!listed && last.is_some_and(|at| at.elapsed() < PEER_REFRESH_EVERY))
-        {
-            return;
+        loop {
+            let mut asks = self.peer_refresh.lock().await;
+            if self.allowed.held().asked.is_some_and(|asked| !came.after(&asked)) {
+                return;
+            }
+            let wait = if listed {
+                // The platform just failed: its last answer stands in without another ask.
+                if asks.failed.is_some_and(|at| at.elapsed() < LISTED_ASK_EVERY) {
+                    return;
+                }
+                asks.take(key).err()
+            } else {
+                if asks.unlisted.is_some_and(|at| at.elapsed() < PEER_REFRESH_EVERY) {
+                    return;
+                }
+                asks.unlisted = Some(Instant::now());
+                None
+            };
+            let Some(wait) = wait else {
+                self.ask(&mut asks).await;
+                return;
+            };
+            drop(asks);
+            paced.store(true, Ordering::SeqCst);
+            // timeout: at most `LISTED_ASK_EVERY`, inside the wait of `admits`.
+            tokio::time::sleep(wait).await;
         }
-        if !listed {
-            *last = Some(Instant::now());
-        }
-        self.ask().await;
     }
 
     /// Whether the platform is asked now for the open circuits, the oldest of which rests on an
@@ -193,8 +248,7 @@ impl HubCarrier {
     /// Ask the platform for this machine's peers now, for the circuits that are open.
     pub(super) async fn ask_for_peers(&self) {
         let ask = async {
-            let _one = self.peer_refresh.lock().await;
-            self.ask().await;
+            self.ask(&mut *self.peer_refresh.lock().await).await;
         };
         // timeout: `PEER_REFRESH_WAIT`; the watch asks again at its next look.
         if tokio::time::timeout(PEER_REFRESH_WAIT, ask).await.is_err() {
@@ -202,15 +256,19 @@ impl HubCarrier {
         }
     }
 
-    async fn ask(&self) {
+    async fn ask(&self, asks: &mut Asks) {
         let asked = Asked::now();
         self.allowed.held.write().unwrap_or_else(|e| e.into_inner()).tried = Some(asked);
         match self.tickets.register().await {
             Ok(answer) => {
+                asks.failed = None;
                 self.allowed.set(&answer, asked);
                 set_peer_services(&self.peer_services, &answer);
             }
-            Err(e) => tracing::debug!("hub carrier: asking for peers again failed: {e}"),
+            Err(e) => {
+                asks.failed = Some(Instant::now());
+                tracing::debug!("hub carrier: asking for peers again failed: {e}");
+            }
         }
     }
 

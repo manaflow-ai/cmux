@@ -833,7 +833,7 @@ pub struct HubCarrier {
     /// When a circuit from a key [`Self::allowed`] did not hold last asked the platform for
     /// this machine's peers again ([`Self::admits`]); held across every ask, so one runs at a
     /// time.
-    peer_refresh: tokio::sync::Mutex<Option<Instant>>,
+    peer_refresh: tokio::sync::Mutex<peers::Asks>,
     timings: Timings,
     stats: Arc<Stats>,
     key_check: Option<KeyCheck>,
@@ -917,7 +917,7 @@ impl HubCarrier {
             live: live::Live::new(me.clone()),
             outages_kept: std::sync::atomic::AtomicBool::new(false),
             peer_services: Arc::default(),
-            peer_refresh: tokio::sync::Mutex::new(None),
+            peer_refresh: tokio::sync::Mutex::default(),
             timings,
             stats: Arc::default(),
             key_check,
