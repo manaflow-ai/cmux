@@ -475,6 +475,7 @@ test("two chats in one folder reopen separately after one return conflicts and t
     const home = await move(b.page);
     expect(home.move).toMatchObject({ state: "done", to: "local" });
     expect(home.moved).toMatchObject({ local: b.chat, place: "local" });
+    expect(first.told(a.page).some(({ move }) => move?.to === "local" && move.state === "done")).toBe(false);
     first.disconnect();
 
     const second = bridge(local, "shared-bridge");
