@@ -2085,10 +2085,14 @@ jobs:
           fi
           echo "::add-mask::$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           remote="https://github.com/$GITHUB_REPOSITORY.git"
-          # timeout-minutes (65) less 8 for the last round's push and the steps after it.
-          if [[ -n "${AUTOFIX_JOB_STARTED:-}" ]]; then
-            export CMUX_BASE_AUTOFIX_AGAIN_DEADLINE=$((AUTOFIX_JOB_STARTED + (65 - 8) * 60))
+          # The rounds on a moved tip end 20 minutes after this step starts; what they have not made is left to the
+          # next run by name (CMUX_BASE_AUTOFIX_LEFT). Never past timeout-minutes (65) less 8 for the last push and
+          # the steps after it.
+          again_deadline=$(($(date +%s) + 20 * 60))
+          if [[ -n "${AUTOFIX_JOB_STARTED:-}" ]] && ((AUTOFIX_JOB_STARTED + (65 - 8) * 60 < again_deadline)); then
+            again_deadline=$((AUTOFIX_JOB_STARTED + (65 - 8) * 60))
           fi
+          export CMUX_BASE_AUTOFIX_AGAIN_DEADLINE="$again_deadline"
           # Lands the repair on the newest tip file by file (base-autofix-push.sh): a file whose input areas
           # the tip changed, or that a newer commit wrote, waits (with its export and what is built from it).
           # A held file this job makes itself (the CI target graph, say) is made again on the new tip and
