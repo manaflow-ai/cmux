@@ -148,8 +148,28 @@ print([lab.silence(seen, c, w, b) for c, w, b in (("a", 10, 1), ("b", 11, 2), ("
   });
 
   test("rounds are 1 to 10", () => {
-    expect(parseLabRounds("10")).toBe(10);
-    for (const bad of ["", "0", "11", "x"]) expect(() => parseLabRounds(bad)).toThrow("1 to 10");
+    expect(parseLabRounds("10")).toEqual({ rounds: 10, variants: [...LAB_VARIANTS] });
+    for (const bad of ["", "0", "11", "x", "2:", ":cut"]) expect(() => parseLabRounds(bad)).toThrow("1 to 10");
+  });
+  test("a run can take some variants alone, each once", () => {
+    expect(parseLabRounds("10:today,hung")).toEqual({ rounds: 10, variants: ["today", "hung"] });
+    for (const bad of ["2:cute", "2:cut,cut", "2:cut,"]) expect(() => parseLabRounds(bad)).toThrow("once");
+  });
+  test("one machine at a time: the next is made once the last is deleted, also when one cannot be made", async () => {
+    const p = plane({});
+    let now = 0;
+    let most = 0;
+    let made = 0;
+    const rounds = await v2PauseLab(async (m, r, b: any, t) => {
+      if (r === `${V2_PREFIX}/v1/machines`) {
+        if (++made === 2) return { status: 503, body: { code: "full" } };
+        most = Math.max(most, ++now);
+      }
+      if (r.endsWith("/delete")) now--;
+      return p.call(m, r, b, t);
+    }, { rounds: 1, name: "lab", recorder: Buffer.from("x"), now: () => 0, pause: async () => {} });
+    expect({ most, left: now, made }).toEqual({ most: 1, left: 0, made: LAB_VARIANTS.length });
+    expect(rounds.map((r) => r.variant)).toEqual(LAB_VARIANTS.filter((v) => v !== "settled"));
   });
   test("the recorder reads a frame's headers and names no address", () => {
     const py = `

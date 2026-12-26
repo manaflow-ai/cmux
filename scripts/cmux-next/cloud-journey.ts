@@ -49,8 +49,8 @@
  *   ready standby is claimed and the guest confirms its CPU, memory, and disk before the stub starts.
  *   --v2-wakes SHORT,LONG (as in 8,5) on the same leg: once the v2 chat has its reply, its machine is paused and woken
  *   by a message to that chat this often, after a short pause and after a long one (cloud-journey-v2-start.ts). A message with no answer is red. About 17 minutes for 8,5.
- *   --v2-pause-lab ROUNDS (1 to 10, staging only) on the same leg: five machines of its own are paused side by side, each its own way,
- *   and left alone for 90 s. Each wake nobody asked for is printed with the packets around it (cloud-journey-v2-pause-lab.ts). 19 minutes for 10.
+ *   --v2-pause-lab ROUNDS[:VARIANT,...] (1 to 10, staging only) on the same leg: machines of its own are paused one after another, each its own way,
+ *   and left alone for 90 s. Each wake nobody asked for is printed with the packets around it (cloud-journey-v2-pause-lab.ts). About 2 minutes a round and variant.
  *   A machine that does not stay paused is red too. --v2-wake-pauses N (2 to 5) with it, to time the wakes all the same:
  *   it is paused again, N times at most for each wake, and each time is printed with what the machine says of it.
  *
@@ -7524,7 +7524,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (v2StandbyShape && (!v2Eligible || preclaim || argv.includes("--app-cli"))) {
     throw new Error("--v2-standby-size requires a fresh Cloud v2 Claude stub journey with --preclaim-login");
   }
-  const v2LabRounds = argv.includes("--v2-pause-lab") ? parseLabRounds(argValue("--v2-pause-lab", argv) ?? "") : 0;
+  const v2LabRounds = argv.includes("--v2-pause-lab") ? parseLabRounds(argValue("--v2-pause-lab", argv) ?? "") : null;
   if (v2LabRounds && (!v2Eligible || preclaim || backendName !== "staging")) throw new Error("--v2-pause-lab requires a fresh Cloud v2 Claude stub journey on staging");
   const v2WakeCounts = argv.includes("--v2-wakes") ? parseV2Wakes(argValue("--v2-wakes", argv) ?? "") : null;
   const v2WakePauses = argv.includes("--v2-wake-pauses") ? parseV2WakePauses(argValue("--v2-wake-pauses", argv) ?? "") : 1;
@@ -8402,7 +8402,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       J.record({ step: "start via", status: outcome.via === "v2" ? "pass" : "skip", ms: Date.now() - t0, detail: outcome.via === "v2" ? "cloud v2: the standby claim (POST /v1/prewarm, then POST /v1/threads)" : `cloud v1 machine create: the v2 start did not finish: ${scrub(outcome.why, J.secrets)}` });
       if (v2LabRounds) {
         await J.step("pause lab", async () => {
-          const rounds = await v2PauseLab(call, { rounds: v2LabRounds, name: `${machineName} lab`, onRound: (r) => console.log(`V2_PAUSE_LAB ${JSON.stringify(r)}`) });
+          const rounds = await v2PauseLab(call, { ...v2LabRounds, name: `${machineName} lab`, onRound: (r) => console.log(`V2_PAUSE_LAB ${JSON.stringify(r)}`) });
           return { value: null, detail: labText(rounds) };
         }).catch(() => undefined);
       }

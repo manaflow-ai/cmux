@@ -2,7 +2,8 @@
  * What wakes a paused Cloud v2 machine that nobody asked for (cloud-journey.ts --v2-pause-lab ROUNDS, staging only).
  *
  * A paused VM is resumed by any packet that arrives for it (cmuxterm-hq docs/handbook/paused-machine-woken-by-inbound-traffic.md).
- * Six machines of the run's own are paused side by side, each its own way, and nobody asks them for anything for HOLD_MS:
+ * Machines of the run's own are paused one after another (the next is made once the last is deleted), each its own way,
+ * and nobody asks them for anything for HOLD_MS:
  *   today    as the platform pauses: the machine is told, its links close, and it is frozen a moment later
  *   settled  told some seconds earlier, so every close is answered at least 2 s before the freeze
  *   cut      told earlier too, then every connection left is ended and no new one can be opened
@@ -45,10 +46,15 @@ export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: R
 /** One pause. `gaps`: each sleep that ended before we asked the machine anything, so each is a wake nobody asked for. `asleep`: it slept when we asked. `agents`: the Cloud agents running as it froze; only a pause with exactly one counts. */
 export type LabRound = { variant: LabVariant; round: number; refused?: string; error?: string; slept: boolean; asleep: boolean; agents?: number; gaps: LabGap[]; held?: LabGap };
 
-export function parseLabRounds(value: string): number {
-  const n = Number(value);
-  if (!/^\d{1,2}$/.test(value) || n < 1 || n > 10) throw new Error("--v2-pause-lab takes 1 to 10 rounds");
-  return n;
+/** `ROUNDS` for every variant, or `ROUNDS:today,hung` for those alone. */
+export function parseLabRounds(value: string): { rounds: number; variants: readonly LabVariant[] } {
+  const [, rounds, only] = /^(\d{1,2})(?::([a-z,]+))?$/.exec(value) ?? [];
+  const n = Number(rounds ?? 0);
+  if (n < 1 || n > 10) throw new Error("--v2-pause-lab takes 1 to 10 rounds");
+  const names = only?.split(",") ?? [...LAB_VARIANTS];
+  const bad = names.find((v) => !LAB_VARIANTS.includes(v as LabVariant));
+  if (bad !== undefined || new Set(names).size !== names.length) throw new Error(`--v2-pause-lab takes each of ${LAB_VARIANTS.join(", ")} once`);
+  return { rounds: n, variants: names as LabVariant[] };
 }
 
 /** The recorder's lines, as a round: the last sleep is ended by our own question (`askedMs`, on the recorder's clock) and is no unasked wake. */
@@ -123,7 +129,13 @@ export async function v2PauseLab(call: V2Call, o: {
     }
     return rounds;
   };
-  const done = await Promise.allSettled((o.variants ?? LAB_VARIANTS).map(one));
-  for (const d of done) if (d.status === "rejected") console.log(`V2_PAUSE_LAB_LOST ${String((d.reason as Error)?.message).slice(0, 200)}`);
-  return done.flatMap((d) => (d.status === "fulfilled" ? d.value : []));
+  const rounds: LabRound[] = [];
+  for (const variant of o.variants ?? LAB_VARIANTS) {
+    try {
+      rounds.push(...(await one(variant)));
+    } catch (e) {
+      console.log(`V2_PAUSE_LAB_LOST ${String((e as Error)?.message).slice(0, 200)}`);
+    }
+  }
+  return rounds;
 }
