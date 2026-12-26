@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51901713673",
+  "recorded_at": "2026-12-26T05:30:53Z",
+  "reason": "cmux-tui 391a7edfc492 changes the image's cmux-tui (pinned 84f2e3ced8d1)",
+  "dry_run": false,
+  "cmux_tui": "391a7edfc4928ed153c1827dfa2f08c2d83fdedc",
+  "fixes": [
+    {
+      "sha": "391a7edfc4928ed153c1827dfa2f08c2d83fdedc",
+      "mergedAt": "2026-12-26T04:52:49Z",
+      "subject": "perf(cmux-signed-envelope): cache shipped ML-DSA-87 partners, zero-alloc hex/base64/envelope borrows, direct config-ring flags, and single-read ratchets (#89517)"
+    },
+    {
+      "sha": "14a002084134f78e7ce0daf53fe77987be353f52",
+      "mergedAt": "2026-12-26T04:47:34Z",
+      "subject": "acpmux tests: the stand-in agents show a sender line to the tests that check it (#89477)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T05:30:53Z",
+    "snapshot_id": "sh-f1b5735a929b4a51abcbbac4e325badb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51901713673): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "158e293bb765d6ff3a25f7ee9b0f5680eed7d64e",
+    "image": "cloud-native-auto-391a7edf-51901713673-1",
+    "revision": "ci-51901713673-1",
+    "at": "2026-12-26T05:30:53Z"
+  },
+  "rolled_back": false
+}
