@@ -2,13 +2,14 @@
 /// Cloud chat, as after the button (cloudV2Moves.ts): only that tab, no new tab, no focus change, and nothing while the
 /// person has text there or reads further up.
 
+import { IN_CLOUD_KIND } from "./attachParams";
 import type { EventRecord } from "./direct/records";
 import type { ScrollAnchor } from "./transcript/scrollAnchors";
 
 /// The chat that shows in Cloud what `event`'s chat was here: the daemon's record of a move that names it
 /// (acpmux `hub/in_cloud.rs`). None for a chat that came home, and for a move that named no chat.
 export function cloudChatOf(event: Pick<EventRecord, "dir" | "kind" | "msg">): string | undefined {
-  if (event.dir !== "mux" || event.kind !== "in_cloud" || event.msg?.here) return undefined;
+  if (event.dir !== "mux" || event.kind !== IN_CLOUD_KIND || event.msg?.here) return undefined;
   const chat: unknown = event.msg?.shownIn;
   return typeof chat === "string" && chat ? chat : undefined;
 }
@@ -21,7 +22,7 @@ export async function stillTheLastMove(
   read: (params: { sessionId: string; afterSeq: number; limit: number; kinds: string[] }) => Promise<unknown>,
 ): Promise<boolean> {
   if (!event.sessionId) return false;
-  const later = await read({ sessionId: event.sessionId, afterSeq: event.seq, limit: 1, kinds: ["in_cloud"] }).catch(
+  const later = await read({ sessionId: event.sessionId, afterSeq: event.seq, limit: 1, kinds: [IN_CLOUD_KIND] }).catch(
     () => undefined,
   );
   const events = (later as { events?: unknown } | undefined)?.events;

@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { plainAttach } from "./attachParams";
+import { HOLD_KINDS } from "./rows/holdKinds";
 
 /// The params the host lets through for `method`: the one contract, schemas/agent-pane/methods.json,
 /// which AcpmuxPaneMethodContractsTests holds knownParams equal to. Read there, never a list copied
@@ -35,4 +36,16 @@ test("the host lets every param of the plain attach through", () => {
   const params = plainAttach("chat-1", { settled: true, visible: true, attending: true, local: true, maxBytes: 1 });
   const allowed = new Set(hostParams("_acpmux/attach"));
   for (const key of Object.keys(params)) expect(allowed.has(key)).toBe(true);
+});
+
+test("a chat of this computer hears its move to Cloud, however its rows are drawn", () => {
+  // acpmux sends an attached page only the kinds it named, and `in_cloud` is in no category: a page that does not
+  // name it keeps showing the chat that moved (followToCloud.ts).
+  const kinds = (local: boolean) =>
+    plainAttach("chat-1", { settled: true, visible: true, local, maxBytes: 1 }).kinds ?? [];
+  expect(kinds(true)).toContain("in_cloud");
+  expect(HOLD_KINDS).toContain("in_cloud");
+  // An older remote cmux-tui refuses more than 8 kinds.
+  expect(kinds(false)).not.toContain("in_cloud");
+  expect(kinds(false).length).toBeLessThanOrEqual(8);
 });
