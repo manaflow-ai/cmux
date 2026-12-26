@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[path = "tool_inventory.rs"]
+mod tool_inventory;
+pub use tool_inventory::{ToolInventory, ToolRow};
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
@@ -418,6 +422,10 @@ pub struct SessionMeta {
     /// and `resolve` follows it there (`hub/locate.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<Value>,
+    /// The chat runs in Cloud, or is on its way there (`hub/in_cloud.rs`): it takes no turn and
+    /// starts no agent here until it is brought back. Unlike `moved_to` the chat stays open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_cloud: Option<crate::hub::in_cloud::InCloud>,
     /// The profile whose Claude store (its CLAUDE_CONFIG_DIR) holds the current Claude
     /// conversation: the one that started or forked it. A respawn on another profile (a failover)
     /// resumes only when that profile's store has the conversation, else starts fresh (E1).
@@ -818,51 +826,6 @@ impl TurnUsage {
         self.cache_write_tokens = sum(self.cache_write_tokens, turn.cache_write_tokens);
         self.cache_write_1h_tokens = sum(self.cache_write_1h_tokens, turn.cache_write_1h_tokens);
     }
-}
-
-/// The tools a chat has (`hub/tools.rs`): cmux's own, recorded at each
-/// spawn, then what Claude Code's system/init reports.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ToolInventory {
-    #[serde(default)]
-    pub rows: SharedRows,
-    /// The chat can turn MCP servers off (Claude Code, through
-    /// `--disallowedTools` at each start); ACP harnesses take their tools at
-    /// session start only.
-    #[serde(default)]
-    pub mutable: bool,
-    /// The rows (`mcp:<server>`) this chat turned off. Every start of its
-    /// Claude Code disallows their tools; a fork keeps them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub off: Vec<String>,
-}
-
-impl ToolInventory {
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && !self.mutable && self.off.is_empty()
-    }
-}
-
-/// One row of a chat's tool list (the summary's `tools`).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "camelCase")]
-pub struct ToolRow {
-    /// `mcp:<server>`, `skill:<name>` or `plugin:<name>`, unique in the chat.
-    pub id: String,
-    pub name: String,
-    /// `mcp`, `skill`, `plugin`, or `cmux` for cmux's own tools.
-    pub kind: String,
-    /// What gives it: `cmux`, or the harness that reported it (`claude`).
-    pub source: String,
-    pub enabled: bool,
-    /// `_acpmux/set_tools` can turn it on or off in this chat.
-    pub can_toggle: bool,
-    /// An MCP server's status in the harness's own word (Claude Code's
-    /// `connected`, `failed`, `pending`, `needs-auth`, `disabled`), as its
-    /// last report gave it; none for a server no harness reported.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
 }
 
 /// How many earlier native ids a chat keeps (`SessionMeta::retired_agent_session_ids`).

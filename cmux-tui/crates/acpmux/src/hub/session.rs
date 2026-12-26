@@ -164,11 +164,11 @@ pub struct Session {
     /// Fired when the queue's head may have changed (a prompt left the queue,
     /// a turn ended): queued prompts wait on it for their turn (`queue.rs`).
     pub(super) queue_moved: Notify,
-    /// Being moved to another daemon (`transfer_out.rs`): the transfer id. It takes no prompt
-    /// and starts nothing queued until the move commits (it closes) or aborts.
+    /// Its transfer's id while it moves (`transfer_out.rs`): it takes no prompt and starts nothing.
     pub(super) moving: FastMutex<Option<String>>,
-    /// Fencing epoch for the daemon that owns this session. A move increments it; transfer
-    /// requests carry the value so a delayed writer from the previous owner cannot mutate state.
+    /// The last move to Cloud its mover gave up, by its id (`in_cloud.rs` `give_up_move`).
+    pub(super) given_up_move: FastMutex<Option<String>>,
+    /// Raised by each move and carried by transfer requests, so a previous owner's are refused.
     pub(super) ownership_epoch: AtomicU64,
     /// Cleared when durable transfer history cannot be read; ownership must fail closed until
     /// the daemon can establish the fencing floor.

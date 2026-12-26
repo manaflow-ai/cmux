@@ -365,6 +365,7 @@ import {
   windowReplyAsPage,
 } from "./direct/turnWindow";
 import { composerSettingsSnapshot } from "./composerSettings";
+import { cloudChatOf } from "./followToCloud";
 import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
@@ -8167,6 +8168,9 @@ export class AcpmuxDirectClient {
     // A turn-opening record arms the watch; an ending one stops it (`followQuietWatch`).
     this.followQuietWatch();
     this.noticeRefusal(event);
+    // Live only: a chat opened later, whose log has the move, stays as it was opened.
+    const cloudChat = cloudChatOf(event);
+    if (cloudChat) this.onMovedToCloud?.(cloudChat);
     // `tool_call_update` waits for a hidden page to show, like text: a busy agent drew a hidden tab up
     // to 20 times a second (Leo, 2026-11-18, "Why should non visible thing even affect the renderer thread anyways?").
     // A new tool call still draws within 50 ms: a subagent's start opens its pane.
@@ -16837,6 +16841,8 @@ export class AcpmuxDirectClient {
   /** Called when this client adopts a chat as the tab's (`adopted`) after connect: a fork, Open
    *  Anyway, or an adopt retried after Trust. The host keeps it so restoring the tab reopens it. */
   onAdopted?: (sessionId: string) => void;
+  /** The shown chat was moved to Cloud outside this page; `sessionId` shows it now (followToCloud.ts). */
+  onMovedToCloud?: (sessionId: string) => void;
   private markAdopted(sessionId: string): void {
     this.adopted = sessionId;
     this.onAdopted?.(sessionId);
