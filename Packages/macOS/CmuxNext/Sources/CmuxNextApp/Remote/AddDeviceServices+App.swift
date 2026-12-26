@@ -83,7 +83,7 @@ extension PairingTicketsModel {
         return PairingTicketsModel(services: PairingTicketsServices(call: { [weak services] method, params in
             guard let environment = services.flatMap(QuitAgents.environment) else { return nil }
             return await session.call(environment, method: method, params: params, enrolling: true)
-        }, copyConcealed: AddDeviceServices.app(services).copyConcealed, revoked: { [weak services] in await services?.devices.refresh() }))
+        }, copyConcealed: { [weak services] line in if let services { AddDeviceServices.app(services).copyConcealed(line) } }, revoked: { [weak services] in await services?.devices.refresh() }))
     }
 }
 
