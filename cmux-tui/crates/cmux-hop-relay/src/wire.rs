@@ -52,9 +52,12 @@ pub fn plain_class(datagram: &[u8]) -> u8 {
 
 pub fn encode_bind(ticket: &[u8]) -> Vec<u8> {
     let len = u16::try_from(ticket.len()).unwrap_or(u16::MAX);
-    let mut out = vec![MAGIC, T_BIND];
+    let payload = ticket.get(..usize::from(len)).unwrap_or(ticket);
+    let mut out = Vec::with_capacity(4 + payload.len());
+    out.push(MAGIC);
+    out.push(T_BIND);
     out.extend_from_slice(&len.to_be_bytes());
-    out.extend_from_slice(ticket.get(..usize::from(len)).unwrap_or(ticket));
+    out.extend_from_slice(payload);
     out
 }
 
@@ -66,7 +69,13 @@ pub fn decode_bind(datagram: &[u8]) -> Option<&[u8]> {
 }
 
 pub fn encode_bind_ok(relayed: SocketAddr, lifetime_s: u32) -> Vec<u8> {
-    let mut out = vec![MAGIC, T_BIND_OK];
+    let cap = match relayed.ip() {
+        IpAddr::V4(_) => 13,
+        IpAddr::V6(_) => 25,
+    };
+    let mut out = Vec::with_capacity(cap);
+    out.push(MAGIC);
+    out.push(T_BIND_OK);
     match relayed.ip() {
         IpAddr::V4(ip) => {
             out.push(4);
