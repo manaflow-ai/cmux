@@ -4,7 +4,7 @@
 //   ui/scrollEdges, ui/revealCover, ui/anchor, ui/pointerMenuPosition, ui/glass/lens
 // - GlassLens 4x->1x batched readColors() + single-pass ancestor walk in refresh()
 // - PointerLight zero-allocation pointermove target updates
-// - DepthLayer rAF-coalesced pointermove + cached rect + deduped CSS variable writes
+// - DepthLayer rAF-coalesced pointermove + fresh per-frame rect + deduped CSS variable writes
 // - Bounded LRU RAM caches in headerState, restoredDraft, and newChatEntrance
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, useRef } from "react";
@@ -453,37 +453,24 @@ describe("Wave 42: GlassLens batched readColors, single-pass refresh, and zero-a
   });
 });
 
-describe("Wave 42: DepthLayer rAF-coalesced pointermove & cached rect", () => {
-  test("coalesces 100 pointermove events per frame, reuses cached rect across frames, and invalidates on resize/ancestor scroll", async () => {
-    const { win, doc } = installDom(
-      "<!doctype html><html><body><div id='scroller'><main id='root'></main></div></body></html>",
-    );
+describe("Wave 42: DepthLayer rAF-coalesced pointermove & deduped writes", () => {
+  test("coalesces 100 pointermove events per frame, measures fresh rect once per queued frame (tracking shifts without resize), and skips unchanged writes", async () => {
+    const { win, doc } = installDom("<!doctype html><html><body><main id='root'></main></body></html>");
     const raf = makeControllableRaf(win);
     win.matchMedia = (() => ({ matches: false })) as never;
 
-    let roCallback: ResizeObserverCallback | undefined;
-    class MockRO {
-      constructor(cb: ResizeObserverCallback) {
-        roCallback = cb;
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-    win.ResizeObserver = MockRO as unknown as typeof ResizeObserver;
-    scope.ResizeObserver = MockRO;
-
     const mount = doc.getElementById("root")!;
     let rectReads = 0;
+    let rectLeft = 0;
     let rectWidth = 200;
     mount.getBoundingClientRect = () => {
       rectReads += 1;
       return {
-        x: 0,
+        x: rectLeft,
         y: 0,
-        left: 0,
+        left: rectLeft,
         top: 0,
-        right: rectWidth,
+        right: rectLeft + rectWidth,
         bottom: 100,
         width: rectWidth,
         height: 100,
@@ -518,41 +505,27 @@ describe("Wave 42: DepthLayer rAF-coalesced pointermove & cached rect", () => {
     expect(layer.style.getPropertyValue("--ui-depth-x")).toBe("1.000");
     expect(layer.style.getPropertyValue("--ui-depth-y")).toBe("1.000");
 
-    // Frame 2 with identical coordinates: 0 rect reads, 0 redundant setProperty calls!
+    // Frame 2 with identical coordinates: 1 fresh rect read, 0 redundant setProperty calls!
     mount.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 200, clientY: 100, bubbles: true }));
     raf.flush();
-    expect(rectReads).toBe(1);
+    expect(rectReads).toBe(2);
     expect(setPropertyCalls).toBe(2);
 
-    // Frame 3 with different coordinates: 0 additional rect reads (cached rect reused), 2 style writes.
-    mount.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 100, clientY: 50, bubbles: true }));
+    // Surface shifts horizontally via sibling/transform without resizing: next queued frame sees the new left!
+    rectLeft = 100;
+    mount.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 200, clientY: 50, bubbles: true }));
     raf.flush();
-    expect(rectReads).toBe(1);
-    expect(setPropertyCalls).toBe(4);
+    expect(rectReads).toBe(3);
     expect(layer.style.getPropertyValue("--ui-depth-x")).toBe("0.000");
     expect(layer.style.getPropertyValue("--ui-depth-y")).toBe("0.000");
 
-    // Unrelated sibling scroll must NOT invalidate the cached rect.
-    const sibling = doc.createElement("div");
-    doc.body.appendChild(sibling);
-    sibling.dispatchEvent(new win.Event("scroll", { bubbles: false }));
-    mount.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 0, clientY: 0, bubbles: true }));
-    raf.flush();
-    expect(rectReads).toBe(1);
-
-    // ResizeObserver invalidates cached rect -> next frame re-reads once with updated width.
-    rectWidth = 400;
-    roCallback?.([{ target: mount } as unknown as ResizeObserverEntry], {} as ResizeObserver);
-    mount.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 200, clientY: 50, bubbles: true }));
-    raf.flush();
-    expect(rectReads).toBe(2);
-    expect(layer.style.getPropertyValue("--ui-depth-x")).toBe("0.000");
-
-    // Ancestor scroll invalidates cached rect too.
-    doc.getElementById("scroller")!.dispatchEvent(new win.Event("scroll", { bubbles: false }));
-    mount.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 400, clientY: 100, bubbles: true }));
-    raf.flush();
-    expect(rectReads).toBe(3);
+    // Pointer leave cancels any queued frame and resets to 0 without redundant writes.
+    mount.dispatchEvent(new win.MouseEvent("pointermove", { clientX: 300, clientY: 100, bubbles: true }));
+    expect(raf.pendingCount()).toBe(1);
+    mount.dispatchEvent(new win.MouseEvent("pointerleave", { bubbles: false }));
+    expect(raf.pendingCount()).toBe(0);
+    expect(layer.style.getPropertyValue("--ui-depth-x")).toBe("0");
+    expect(layer.style.getPropertyValue("--ui-depth-y")).toBe("0");
   });
 });
 
