@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51898987729",
+  "recorded_at": "2026-12-26T04:59:57Z",
+  "reason": "cmux-tui ca1cf227a24e changes the image's cmux-tui (pinned 8f58088b1e22)",
+  "dry_run": false,
+  "cmux_tui": "ca1cf227a24e449f63c4db41cd1ee7eec6aefb07",
+  "fixes": [
+    {
+      "sha": "f6225e9ecb3a5b6efb000b9a9122e3d4b6a8a597",
+      "mergedAt": "2026-12-26T04:22:51Z",
+      "subject": "cmux-host: a turn cut while an update restarts the agent service counts as lost (#89483)"
+    },
+    {
+      "sha": "e685222bc926385cc2d602887295c9fd267d4ab1",
+      "mergedAt": "2026-12-26T04:18:52Z",
+      "subject": "perf(cmux-link): O(1) carrier-grant expiry/seal, stack JWS decode, zero-clone stamp encode, and zero-DOM brain identity (#89504)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T04:59:57Z",
+    "snapshot_id": "sh-0a8035312f164f7ca38f5068a0d3b24a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51898987729): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3a8deca77a22f3b70c62c01efd6e1059480eca55",
+    "image": "cloud-native-auto-ca1cf227-51898987729-1",
+    "revision": "ci-51898987729-1",
+    "at": "2026-12-26T04:59:57Z"
+  },
+  "rolled_back": false
+}
