@@ -27,6 +27,10 @@
 # (nothing to do on a clean system); a try the deadline cut after dpkg started (every package had downloaded: the
 # archive answered) installs again without moving the mirror; and "dpkg was interrupted" is retried.
 #
+# Two steps of one job can install at the same moment. DPkg::Lock::Timeout waits for dpkg's lock but not for the package
+# lists' (/var/lib/apt/lists/lock): on 2026-12-26 a second `apt-get update` failed at once there and stopped its job. So
+# a lock another process holds is waited for, up to APT_RETRY_LOCK_S in all, without using up a try.
+#
 # Usage: apt-retry.sh INSTALL_ARGS...   e.g. apt-retry.sh -y -qq --no-install-recommends python3 zlib1g-dev
 # Runs as root directly, else through `sudo -n`.
 set -uo pipefail
@@ -46,6 +50,7 @@ pause="${APT_RETRY_PAUSE_S:-15}"
 # deadline that cuts dpkg itself (a slow disk) is retried below without moving the mirror, so a big install still ends.
 update_s="${APT_RETRY_UPDATE_S:-60}"
 install_s="${APT_RETRY_INSTALL_S:-150}"
+lock_s="${APT_RETRY_LOCK_S:-150}"
 # Ubuntu mirrors outside Canonical's archive hosts, tried in order after the archive stops answering.
 read -r -a mirrors < <(printf '%s\n' "${APT_RETRY_MIRRORS-http://azure.archive.ubuntu.com/ubuntu http://mirrors.edge.kernel.org/ubuntu}")
 sources_dir="${APT_RETRY_SOURCES_DIR:-/etc/apt}"
@@ -53,6 +58,7 @@ bound=(bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh" --kill-after=10)
 opts=(-o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=120)
 mirror_sync='unexpected size|Mirror sync in progress|Hash Sum mismatch|File has unexpected size|Release file for .* is not valid yet|Some index files failed to download'
 unreachable='Connection failed|Could not connect|Unable to connect|Could not resolve|Temporary failure resolving|Connection timed out|Network is unreachable|No route to host'
+locked='Could not get lock|Unable to lock directory|Unable to acquire the dpkg frontend lock'
 # dpkg's own lines: apt prints them only after every package was downloaded.
 dpkg_ran='^(Preparing to unpack|Unpacking|Setting up) '
 export DEBIAN_FRONTEND=noninteractive
@@ -113,6 +119,7 @@ finish_dpkg() {
 }
 
 next_mirror=0
+lock_waited=0
 for (( try = 1; try <= tries; try++ )); do
   rc=0
   finish_dpkg
@@ -122,6 +129,13 @@ for (( try = 1; try <= tries; try++ )); do
   } 2>&1 | tee "$log"
   rc=${PIPESTATUS[0]}
   (( rc == 0 )) && exit 0
+  if (( lock_waited < lock_s )) && grep -Eq "$locked" "$log"; then
+    echo "apt-retry: another install holds apt's lock (waited ${lock_waited}s of ${lock_s}s); trying again in 5s" >&2
+    sleep 5
+    lock_waited=$(( lock_waited + 5 ))
+    try=$(( try - 1 ))
+    continue
+  fi
   (( try < tries )) || break
   if (( rc == 124 || rc == 137 )) && grep -Eq "$dpkg_ran" "$log"; then
     echo "apt-retry: the ${install_s}s deadline cut dpkg mid-install (try $try of $tries); the archive answered, so finishing dpkg and installing again" >&2

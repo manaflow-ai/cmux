@@ -2394,6 +2394,10 @@ mkdir -p node_modules/.bin
         # and no pass was recorded: these pass-cache tests judged every retry again. They test the cache, not the
         # typecheck: skip it, as a person can, unless a test asks for it.
         settings.setdefault("CMUX_PREPUSH_TYPECHECK_SKIP_REASON", "a pass-cache test")
+        # The hook samples the host's CPU for each push, and a pass made on a busy host answers only another busy run.
+        # With the first push read busy and the retry idle, the retry was judged again ("4 != 2", 2026-12-26). So a
+        # test's pushes read idle, unless it names the sample itself.
+        settings.setdefault("CMUX_PREPUSH_CPU_BUSY_FOR_TEST", "0")
         env = dict(self.env, CMUX_PREPUSH_QUEUE_DIR=str(self.root), **settings)
         return subprocess.run([str(hook), "origin", url], cwd=self.repo, env=env, text=True,
                               input=f"refs/heads/topic {head} refs/heads/topic {'0' * 40}\n", capture_output=True,
@@ -2409,7 +2413,7 @@ mkdir -p node_modules/.bin
         self.assertEqual(len(self.runs(log)), 2, first.stderr)
         again = self.push_hook(hook, head)
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertEqual(len(self.runs(log)), 2, "a retry of a judged push ran the checks again")
+        self.assertEqual(len(self.runs(log)), 2, f"a retry of a judged push ran the checks again:\n{again.stderr}")
         self.assertIn("not judged again", again.stderr)
         self.assertIn("pass-cache", again.stderr)
         self.assertNotIn("waiting for a turn", again.stderr)

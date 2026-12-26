@@ -58,7 +58,8 @@ fi
 if [ "${#missing[@]}" -gt 0 ]; then
   # apt-retry.sh bounds the package-list refresh and the install, rotates mirrors on a mid-sync mirror and heals an
   # interrupted dpkg (tests/test_ci_workflow_apt_mirror_sync.py), so this script keeps no retry loop of its own.
-  bash "$(dirname "${BASH_SOURCE[0]}")/apt-retry.sh" -y -qq --no-install-recommends "${missing[@]}" ||
+  # To stderr: callers read the bin directory off stdout, so apt's reason for a failure would be lost there.
+  bash "$(dirname "${BASH_SOURCE[0]}")/apt-retry.sh" -y -qq --no-install-recommends "${missing[@]}" >&2 ||
     { echo "::error::ensure-swift: could not install ${missing[*]}" >&2; exit 1; }
 fi
 

@@ -225,6 +225,40 @@ exit 0
         self.assertEqual((rc, updates), (100, 1))
 
 
+    # 2026-12-26: two steps of one job installed at the same moment. DPkg::Lock::Timeout does not cover the package
+    # lists' lock, so the second one's update failed at once and its whole job went red.
+    LISTS_LOCK = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 4956 (apt-get)"
+
+    def test_another_steps_lock_is_waited_for_beyond_the_tries(self) -> None:
+        rc, updates, installs = self.run_script([self.LISTS_LOCK] * 7)
+        self.assertEqual((rc, updates), (0, 8))
+        self.assertIn("-y python3", installs)
+
+    def test_a_lock_that_never_frees_stays_red(self) -> None:
+        rc, updates, _ = self.run_script([self.LISTS_LOCK] * 100)
+        self.assertEqual(rc, 100)
+        self.assertLess(updates, 60)
+
+
+class EnsureSwiftSaysWhyAnInstallFailed(unittest.TestCase):
+    def test_apts_own_error_reaches_stderr(self) -> None:
+        """Callers read the bin dir off stdout (`$(... | tail -n 1)`), so an error printed there is lost."""
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts, stubs = Path(tmp) / "ci", Path(tmp) / "bin"
+            scripts.mkdir()
+            stubs.mkdir()
+            (scripts / "ensure-swift.sh").write_text((ROOT / "scripts/ci/ensure-swift.sh").read_text(encoding="utf-8"), encoding="utf-8")
+            write_stub(scripts, "apt-retry.sh", 'echo "E: the reason"; exit 100\n')
+            write_stub(stubs, "uname", "echo x86_64\n")
+            write_stub(stubs, "id", "echo 0\n")
+            write_stub(stubs, "dpkg", "exit 1\n")
+            env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin"}
+            result = subprocess.run(["bash", str(scripts / "ensure-swift.sh")], env=env, text=True,
+                                    capture_output=True, check=False, stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("E: the reason", result.stderr)
+        self.assertEqual(result.stdout, "")
+
 
 class AptRetryUnreachableArchive(unittest.TestCase):
     """2026-11-30 13:02-14:02Z: archive.ubuntu.com stalled ~20 min per `apt-get update` from the runner pools."""
