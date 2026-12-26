@@ -225,6 +225,11 @@ final class MachineRegistry {
     }
 }
 
+extension DaemonService {
+    /// Whether this app may change something there that nobody asked for now (``MachineUse/act``).
+    var takesAutomaticChanges: Bool { MachineUse.act.reaches(machineID: machineID) }
+}
+
 /// An agent tab whose record names a machine other than the daemon whose tree lists it: its chat
 /// is not run, read or shown through that daemon (``MachineRegistry/agentDaemon(forTab:)``).
 nonisolated struct MachineRoutingRefusal: Error, Equatable {

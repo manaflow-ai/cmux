@@ -199,7 +199,8 @@ extension WorkspaceContentController {
     private func sendGesture(_ transaction: LayoutTransactionID, label: String, layoutSizing: Bool = false, sizeWrite: Bool = false,
                              _ body: @escaping DaemonCommandBody) {
         let coordinator = layoutSizing ? services.machines.reopenCoordinator : nil
-        if coordinator?.isReopeningTabs(machineID: daemon.machineID) == true {
+        // Sizes nobody dragged (a pane closed there): another of the person's Macs lays out its own panes.
+        if layoutSizing && !daemon.takesAutomaticChanges || coordinator?.isReopeningTabs(machineID: daemon.machineID) == true {
             gestureTransactions.answered(transaction); return layoutModel.rejectTransaction(transaction)
         }
         coordinator?.beginCloseSizing(machineID: daemon.machineID)

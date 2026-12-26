@@ -1,8 +1,12 @@
-import CmuxNextBrowserTabs
+import AppKit
 @testable import CmuxNextApp
+import CmuxNextBridge
+import CmuxNextBrowserTabs
 @testable import CmuxNextDaemon
-import CmuxNextDaemonService
+@testable import CmuxNextDaemonService
+@testable import CmuxNextLayout
 import CmuxNextRemote
+import CmuxNextServer
 import Foundation
 import Testing
 
@@ -11,6 +15,10 @@ import Testing
 @MainActor @Suite(.serialized)
 struct MachineUseTests {
     private typealias Harness = ServerReachAdmissionTests.Harness
+    private static let joinedID: String = {
+        let reach = try? ServerReach.signedInMachine(.init(peer: "peer-studio", machine: "m_studio", account: ServerReach.accountDigest("u")), name: "Studio")
+        return reach?.machineID ?? ""
+    }()
 
     private func open(_ h: Harness) throws -> ServerMachineSession {
         let studio = JoinedMachine(id: "m_studio", name: "Studio", state: .online, platform: "macos")
@@ -21,9 +29,9 @@ struct MachineUseTests {
     private func fill(_ daemon: DaemonService, _ keys: [String]) {
         daemon.store.apply(snapshot: DaemonTree(workspaces: keys.enumerated().map { index, key in
             let n = UInt64(index + 1)
-            let pane = PaneSnapshot(id: PaneID(rawValue: n), tabs: [TabSnapshot(surface: SurfaceID(rawValue: n), title: "shell")])
-            return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: n), key: WorkspaceKey(rawValue: key), name: key,
-                                     screens: [ScreenSnapshot(id: ScreenID(rawValue: n), layout: .leaf(PaneID(rawValue: n)), panes: [pane])])
+            let pane = PaneSnapshot(id: .init(rawValue: n), tabs: [TabSnapshot(surface: .init(rawValue: n), title: "shell")])
+            return WorkspaceSnapshot(id: .init(rawValue: n), key: WorkspaceKey(rawValue: key), name: key,
+                                     screens: [ScreenSnapshot(id: .init(rawValue: n), layout: .leaf(.init(rawValue: n)), panes: [pane])])
         }))
     }
 
@@ -86,6 +94,70 @@ struct MachineUseTests {
         ownService.writeRecordURL(Page.c, for: ownTab)
         await ownService.flushRecords()
         #expect(own.writes == [Page.c.absoluteString], "this Mac's own page is not recorded")
+    }
+
+    /// Three panes side by side; the last one's shell ends on the machine that runs it.
+    private static func columns(_ count: UInt64) -> DaemonTree {
+        let panes = (1...count).map { PaneSnapshot(id: .init(rawValue: $0), tabs: [TabSnapshot(surface: .init(rawValue: $0), title: "shell")]) }
+        let last: LayoutNode = count == 2 ? .leaf(2) : .split(id: 2, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(2), b: .leaf(3))
+        let layout: LayoutNode = .split(id: 1, resourceID: nil, direction: .right, ratio: 0.3, a: .leaf(1), b: last)
+        return DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: WorkspaceKey(rawValue: "w1"), name: "w1", screens: [ScreenSnapshot(id: 1, layout: layout, panes: panes)])])
+    }
+
+    /// The automatic size intents a pane's end makes here, and how many of them went to `daemon`.
+    private func sizesAfterAPaneEnds(on daemon: DaemonService, in services: AppServices) async throws -> (made: Int, sent: Int) {
+        daemon.store.apply(snapshot: Self.columns(3))
+        let workspace = try #require(daemon.store.workspaces.first)
+        let state = WindowState(record: try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8)))
+        let content = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state)
+        defer { content.teardown() }
+        content.contentView.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        content.applyCurrent()
+        let model = content.layoutModel, coordinator = services.machines.reopenCoordinator
+        model.atomicCloseSizing = false
+        model.splitSizingOverride = .even
+        var made = 0, sent = 0
+        let handle = try #require(model.intentHandler)
+        model.intentHandler = { intent in
+            let automatic = LayoutSizingBatch.isEmitting(in: model), before = coordinator.activeCloseSizing[daemon.machineID, default: 0]
+            handle(intent)
+            guard automatic else { return }
+            made += 1
+            sent += coordinator.activeCloseSizing[daemon.machineID, default: 0] - before
+        }
+        daemon.store.apply(snapshot: Self.columns(2))
+        content.applyCurrent()
+        for _ in 0..<50 where model.screens.first?.panes.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(model.screens.first?.panes.count == 2, "the ended pane still shows")
+        return (made, sent)
+    }
+
+    @Test func aPaneThatEndsOnAnotherMacSendsItNoSizes() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let mac = DaemonService(machineID: Self.joinedID), box = DaemonService(machineID: "ssh-1")
+        let there = try await sizesAfterAPaneEnds(on: mac, in: services)
+        #expect(there.made > 0 && there.sent == 0, "made \(there.made), sent \(there.sent) to the other Mac")
+        let other = try await sizesAfterAPaneEnds(on: box, in: services)
+        #expect(other.made > 0 && other.sent == other.made, "an SSH machine's panes are still sized from here")
+    }
+
+    /// A look reads nothing there and starts nothing there; a click is the person's.
+    @Test func onlyAClickReadsANotificationOnAnotherMac() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let mac = DaemonService(machineID: Self.joinedID)
+        let marker = TabNotification(notification: NotificationID(rawValue: 7), unread: true, level: .info, source: "terminal")
+        let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, tabResourceID: "tab_there", title: "~", notification: marker)])
+        mac.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: WorkspaceKey(rawValue: "w"), name: "w",
+                                                                            screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])])]))
+        mac.store.noteHandshake(try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s","generation":"g1","capabilities":["state-resources-v1","notification-ack-v1"]}"#.utf8)))
+        let tab = try #require(mac.store.workspaces.first?.screens.first?.panes.first?.tabs.first)
+        services.notifications.interacted(.focus, tab: tab, owner: mac)
+        #expect(tab.hasUnread, "a look here read the other Mac's notification")
+        services.notifications.interacted(.click, tab: tab, owner: mac)
+        #expect(!tab.hasUnread)
+        #expect(!mac.takesAutomaticChanges && services.daemon.takesAutomaticChanges)
     }
 
     /// Each place in the app that reaches another of the person's Macs, by file: how many loops name a use, and how many

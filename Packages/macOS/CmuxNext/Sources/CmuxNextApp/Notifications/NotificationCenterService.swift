@@ -399,7 +399,7 @@ final class NotificationCenterService {
             if DesignSettings.shared.attention.flashesOnEntry(trigger) { entryReads.insert(tab.id) }
         }
         readMark(trigger, tab: tab, owner: owner)
-        guard tab.hasUnread else { return }
+        guard tab.hasUnread, trigger != .focus || owner?.takesAutomaticChanges != false else { return } // a look reads nothing on another Mac
         guard NotificationPolicy(prefs: preferences).clears(trigger, for: source(of: tab)), trigger != .keystroke || tab.keyMayRead() else { return }
         if let owner, !local, !owner.supports(DaemonCapability.notificationAck.rawValue) {
             return note("\(trigger.rawValue) cannot read \(tab.id) on \(owner.machineID): no notification-ack-v1")
