@@ -122,7 +122,9 @@ jobs:
       group: cmux-next-base-linux-${{ github.ref_name }}-${{ matrix.key }}-${{ ((endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '3') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '7') || endsWith(format('{0}', github.run_number), '9')) && '1' || '0') }}
       cancel-in-progress: false
     if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && needs.coalesce.outputs.run != 'false' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Its own size, not the shared label: these builds fill tens of GiB, and a host that is full of them takes no more
+    # by leaving the size out (tests/test_ci_linux_overflow_switch_read.py LargeJobsAskForTheirSize).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux-8vcpu' }}
     # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
     container: ${{ '' }}
     # The save step's R2 write keys are next-cache-writer's secrets (deployment branches: feat-cmux-next), so only a
