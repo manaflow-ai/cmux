@@ -4172,8 +4172,8 @@ dependents = ["acpmux", "cmux-cloud-handlers", "cmux-cloud-machine", "cmux-tui",
 [[unit]]
 name = "rust:cmux-cloud-environment"
 paths = ["cmux-tui/crates/cmux-cloud-environment/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cloud-environment", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-cloud-client -p cmux-cloud-config -p cmux-daemon-launch-core -p cmux-host -p cmux-server -p cmux-tui -p cmux-tui-cloud-conversations -p cmux-tui-lib"]
-dependents = ["acpmux", "cmux-cloud-client", "cmux-cloud-config", "cmux-daemon-launch-core", "cmux-host", "cmux-server", "cmux-tui", "cmux-tui-cloud-conversations", "cmux-tui-lib"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cloud-environment", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-cloud-api -p cmux-cloud-client -p cmux-cloud-config -p cmux-daemon-launch-core -p cmux-host -p cmux-server -p cmux-tui -p cmux-tui-cloud-conversations -p cmux-tui-lib"]
+dependents = ["acpmux", "cmux-cloud-api", "cmux-cloud-client", "cmux-cloud-config", "cmux-daemon-launch-core", "cmux-host", "cmux-server", "cmux-tui", "cmux-tui-cloud-conversations", "cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-cloud-handlers"
@@ -5390,15 +5390,6 @@ paths = ["cmux-tui/patches/**"]
 [[unit]]
 name = "cmux-tui:persisted-formats"
 paths = ["cmux-tui/persisted-formats/**"]
-
-[[unit]]
-name = "cmux-tui:relays"
-paths = ["cmux-tui/relays/**"]
-
-[[unit]]
-name = "cargo:cmux-tui/relays/cloudflare-do"
-paths = ["cmux-tui/relays/cloudflare-do/**"]
-tests = ["cargo test --manifest-path cmux-tui/relays/cloudflare-do/Cargo.toml"]
 
 [[unit]]
 name = "cmux-tui:rings"

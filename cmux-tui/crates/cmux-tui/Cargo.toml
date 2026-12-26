@@ -200,7 +200,9 @@ rusqlite.workspace = true
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
 # The daemon's allocator on musl Linux, the shipped packages (src/bin/cmux-tui.rs), as acpmux's
 # (acpmux-standalone, RFD 0156); gnu builds keep glibc's malloc and its tuning (malloc_arenas.rs).
-mimalloc = { version = "0.1", default-features = false }
+# `override`: C code (SQLite, libghostty-vt) allocates from it too. Zig links these builds, and its
+# malloc never gives a 64 KB slab back: 1.3 GB on day 40 at 100 items (src/one_allocator.rs checks).
+mimalloc = { version = "0.1", default-features = false, features = ["override"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 cmux-computer-use = { workspace = true, features = ["desktop", "server"] }

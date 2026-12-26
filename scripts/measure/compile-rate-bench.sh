@@ -118,8 +118,8 @@ main() {
       ( while sleep 300; do note "COMPILE-RATE-SEED mode=$mode building $((SECONDS - seed_start))s"; done ) &
       hb=$!
       cargo build --locked --release --offline -p "$crate" -j "$jobs" >/dev/null 2>"$target.log" ||
-        { kill "$hb" 2>/dev/null; tail -n 40 "$target.log" >&2; echo "compile-rate-bench.sh: seeding build failed" >&2; exit 1; }
-      kill "$hb" 2>/dev/null; wait "$hb" 2>/dev/null || true
+        { kill -KILL "$hb" 2>/dev/null; tail -n 40 "$target.log" >&2; echo "compile-rate-bench.sh: seeding build failed" >&2; exit 1; }
+      kill -KILL "$hb" 2>/dev/null; wait "$hb" 2>/dev/null || true
       note "COMPILE-RATE-SEED mode=$mode done wall_s=$((SECONDS - seed_start))"
       mv "$target" "$target-$mode"
     done

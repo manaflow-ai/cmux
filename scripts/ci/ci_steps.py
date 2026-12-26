@@ -2,7 +2,7 @@
 """Route a diff to the step table's steps and run one job's steps (ci/steps.toml).
 
   ci/run route --paths-file F            the routed steps by job, as JSON
-  ci/run run --job JOB [--paths-file F] [--label NAME] [--only NAMES] [--pr-scope] [--tier pr|full]
+  ci/run run --job JOB [--paths-file F] [--label NAME] [--only NAMES] [--pr-scope] [--tier pr|push|full]
   ci/run step NAME                       run that one step here, whatever routes it, and exit with its verdict
 
 `ci/run` is the entry (it calls this file). `run` starts the job's routed steps, as many at
@@ -128,12 +128,18 @@ wrong_pass stays 0 over a window. Off: CI_STEP_SHADOW=off.
 from __future__ import annotations
 
 import argparse
+import ast
+import shlex
+import bisect
 import hashlib
 import json
 import os
 import platform
 import re
+import shutil
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -143,7 +149,7 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -175,6 +181,8 @@ from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
+OIDC_TOKEN_TTL = 120.0
+POST_WORKERS = 4
 # A store call that timed out, could not connect or met a gateway's 5xx (Cloudflare's 530: origin unreachable) is
 # asked once more, with RETRY_TIMEOUT, before that phase (lookups, writes) leaves the store alone.
 RETRY_CALLS = 2
@@ -190,7 +198,9 @@ EVENT_VARS = (
     "GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "SERVER", "FEED_URL", "GITHUB_SHA", "GITHUB_RUN_ID",
 )
 MACHINE_VARS = ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "DEVELOPER_DIR")
-PIPELINE_PATHS = ("ci/steps.toml", "ci/run", "scripts/ci/ci_steps.py", ".github/workflows/pr-pipeline.yml")
+STEPS_TOML_PATH = "ci/steps.toml"
+PIPELINE_PATHS = (STEPS_TOML_PATH, "ci/run", "scripts/ci/ci_steps.py", ".github/workflows/pr-pipeline.yml")
+NON_TABLE_PIPELINE_PATHS = tuple(p for p in PIPELINE_PATHS if p != STEPS_TOML_PATH)
 ADVISORY_JOB = "advisory"
 # The OS (platform.system()) a job's steps run on, for `step`; a job not listed runs on Linux. `verdict` has no
 # machine, so `step` refuses its steps.
@@ -228,7 +238,9 @@ class Step:
     # False: a pull request's --pr-scope route keeps every input of this step (security-holes: a secret or a
     # workflow hole must not land to be found post-merge).
     pr_scope: bool = True
-    # "push": the pull request's own run leaves the step to the push tier (`--tier pr` skips it, `full` runs it).
+    # "push": the pull request's own run leaves the step to the push tier (`--tier pr` skips it, `push` and `full` run it).
+    # "full": only `--tier full` runs it (a pull request with full-ci). For a step whose check another job already makes
+    # on each base commit: the base legs and the post-merge batch run `--tier push`, which leaves it out.
     tier: str = "pr"
     # The nightly.yml steps this step runs the same check as (`nightly.yml:<job>:<step>`; the module's docs).
     nightly: tuple[str, ...] = ()
@@ -254,7 +266,8 @@ class Step:
     contended_retry: bool = True
 
 
-TIERS = ("pr", "push", "manual")
+TIERS = ("pr", "push", "full", "manual")
+RUN_TIERS = ("pr", "push", "full")  # what `--tier` asks for
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
 # result_key.UNKEYED_FIELDS lists the same fields but pr_scope and remote (tests/test_ci_result_key.py).
@@ -268,6 +281,31 @@ class Table:
     steps: dict[str, Step]
     setup: dict[str, str]
     tools: dict[str, str] = field(default_factory=dict)
+    source: Path | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class StepsTomlDiff:
+    """Sections of ci/steps.toml that changed between base and head.
+
+    Fails open (`all_steps=True`) on parse/git errors, non-merge commits, synthetic tables,
+    or `[jobs]` / unknown top-level table changes.
+    """
+    all_steps: bool = False
+    jobs: frozenset[str] = frozenset()
+    tools: frozenset[str] = frozenset()
+    steps: frozenset[str] = frozenset()
+
+    def matches(self, step: Step, narrow: bool = False) -> bool:
+        if self.all_steps:
+            return not narrow
+        if step.name in self.steps:
+            return True
+        if any(tool in self.tools for tool in step.needs):
+            return True
+        if not narrow and step.job in self.jobs:
+            return True
+        return False
 
 
 @lru_cache(maxsize=4096)
@@ -294,6 +332,33 @@ def glob_pattern(glob: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z")
 
 
+@lru_cache(maxsize=1024)
+def _compile_input_matcher(globs: tuple[str, ...]) -> Callable[[str], bool]:
+    literals: set[str] = set()
+    wildcards: list[str] = []
+    for glob in globs:
+        if "*" in glob or "?" in glob:
+            wildcards.append(glob_pattern(glob).pattern)
+        else:
+            literals.add(glob)
+    if not wildcards:
+        return literals.__contains__
+    match_fn = re.compile("|".join(f"(?:{p})" for p in wildcards)).match
+    if not literals:
+        return lambda path: match_fn(path) is not None
+    return lambda path: path in literals or match_fn(path) is not None
+
+
+def input_matcher(globs: Iterable[str]) -> Callable[[str], bool]:
+    """Match exact paths by membership; compile only patterns containing * or ?.
+
+    The derived Python and shell input maps contain many literal paths.
+    These have the same semantics as glob_pattern(g).match(path), including
+    regex punctuation and the exact end-of-string boundary.
+    """
+    return _compile_input_matcher(globs if isinstance(globs, tuple) else tuple(globs))
+
+
 # An `inputs_from` built where it is used, not committed (Leo, 2026-10-21: "don't commit generatable files";
 # cmuxterm-hq RFD 0048): name -> the scripts/ci module whose derived_inputs(root) lists its globs from the tree. Their
 # committed copies (ci/test-reads.txt, ci/shell-guard-reads.txt) drifted whenever feat-cmux-next was merged into a
@@ -317,40 +382,135 @@ BUILT_INPUTS_SPARSE = (
     "scripts/**/*.bash",
     ".github/workflows/ci-guards.yml",
 )
+_BUILT_INPUTS_CONTENT_GLOBS: dict[str, tuple[str, ...]] = {
+    "ci/test-reads.txt": (
+        "scripts/ci/python_tests_reading_changes.py",
+        "scripts/ci/focused_tests.py",
+        "scripts/ci/run_python_test_lane.py",
+        "scripts/ci/test_execution_registry.py",
+        "tests/**/*.py",
+        "tests/test-execution.toml",
+        "tests/test-execution.d/**",
+        "scripts/tests/test_*.py",
+    ),
+    "ci/shell-guard-reads.txt": (
+        "scripts/ci/shell_guards_reading_changes.py",
+        "scripts/ci/ci_process_tree.py",
+        "tests/**/*.sh",
+        "tests/**/*.bash",
+        "scripts/**/*.sh",
+        "scripts/**/*.bash",
+        ".github/workflows/ci-guards.yml",
+    ),
+}
 _built_inputs: dict[tuple[str, str], tuple[str, ...]] = {}
-# The Python map parses every test (about 4 s); a tree seen before reads it back. The key is the tree itself: git's
-# index (every tracked path and blob) plus the bytes of each changed or untracked file, so a stale entry cannot match.
+# The Python map parses every test (about 4 s); a tree seen before reads it back. The key hashes every tracked path
+# (path existence/counts affect derived globs) plus blob SHAs and working-tree bytes only for files the builder reads,
+# so unrelated source edits hit the cache while any relevant edit or tracked path change misses.
 BUILT_INPUTS_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "cmux-ci-built-inputs"
 
 
-def _tree_key(root: Path, name: str) -> str | None:
-    """A digest of the tree's contents as the builders read them, or None without git."""
+def _built_inputs_content_matcher(name: str) -> Callable[[str], bool]:
+    globs = _BUILT_INPUTS_CONTENT_GLOBS.get(name)
+    if globs is None:
+        globs = tuple(f"{g}**" if g.endswith("/") else g for g in BUILT_INPUTS_SPARSE)
+        module = BUILT_INPUTS.get(name)
+        if module:
+            globs += (f"scripts/ci/{module}.py",)
+    return input_matcher(globs)
+
+
+def _git_tree_snapshot(root: Path) -> tuple[list[tuple[bytes, bytes, str]], list[tuple[bytes, str]]] | None:
+    """Read git index entries and dirty/untracked builder paths once per checkout snapshot."""
     def git(*args: str) -> bytes:
         return run_bounded(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
 
     try:
-        digest = hashlib.sha256(f"{name}\0".encode())
-        digest.update(git("ls-files", "-s", "-z"))
-        changed = git("status", "--porcelain", "-z", "--untracked-files=no").split(b"\0")
-        changed = [c[3:] for c in changed if len(c) > 3] + git(
-            "ls-files", "-o", "--exclude-standard", "-z", "--", "tests", "scripts").split(b"\0")
+        index_entries: list[tuple[bytes, bytes, str]] = []
+        for entry in git("ls-files", "-s", "-z").split(b"\0"):
+            if not entry:
+                continue
+            meta, sep, path_bytes = entry.partition(b"\t")
+            if not sep:
+                continue
+            index_entries.append((meta, path_bytes, path_bytes.decode("utf-8", "replace")))
+        status_entries = git("status", "--porcelain", "-z", "--untracked-files=no").split(b"\0")
+        changed: list[bytes] = []
+        i = 0
+        while i < len(status_entries):
+            entry = status_entries[i]
+            i += 1
+            if len(entry) <= 3:
+                continue
+            xy = entry[:2]
+            changed.append(entry[3:])
+            if b"R" in xy or b"C" in xy:
+                if i < len(status_entries) and status_entries[i]:
+                    changed.append(status_entries[i])
+                i += 1
+        changed.extend(
+            git("ls-files", "-o", "--exclude-standard", "-z", "--",
+                "tests", "scripts", ".github/workflows/ci-guards.yml").split(b"\0")
+        )
     except (OSError, subprocess.SubprocessError):
         return None
-    for path in sorted(c for c in changed if c):
-        digest.update(b"\0" + path + b"\0")
+    dirty_paths = [(pb, pb.decode("utf-8", "replace")) for pb in sorted({c for c in changed if c})]
+    return index_entries, dirty_paths
+
+
+def _tree_key(root: Path, name: str,
+              _snapshot: tuple[list[tuple[bytes, bytes, str]], list[tuple[bytes, str]]] | None = None) -> str | None:
+    """A digest of the tree's contents as the builders read them, or None without git."""
+    snap = _git_tree_snapshot(root) if _snapshot is None else _snapshot
+    if snap is None:
+        return None
+    index_entries, dirty_paths = snap
+    content_matches = _built_inputs_content_matcher(name)
+    digest = hashlib.sha256(f"v2\0{name}\0".encode())
+    upd = digest.update
+    for meta, path_bytes, path in index_entries:
+        if content_matches(path):
+            upd(b"M\0")
+            upd(meta)
+            upd(b"\t")
+            upd(path_bytes)
+            upd(b"\0")
+        else:
+            upd(b"P\0")
+            upd(path_bytes)
+            upd(b"\0")
+    buf = bytearray(65536) if dirty_paths else None
+    mv = memoryview(buf) if buf is not None else None
+    for path_bytes, path in dirty_paths:
+        if not content_matches(path):
+            continue
+        upd(b"\0D\0")
+        upd(path_bytes)
+        upd(b"\0")
         try:
-            digest.update((root / path.decode("utf-8", "replace")).read_bytes())
+            with (root / path).open("rb") as fh:
+                while True:
+                    n = fh.readinto(mv)  # type: ignore[arg-type]
+                    if not n:
+                        break
+                    upd(mv[:n])  # type: ignore[index]
         except OSError:
-            digest.update(b"-")
+            upd(b"-")
     return digest.hexdigest()
 
 
-def built_inputs(name: str, root: Path = ROOT) -> tuple[str, ...]:
+def built_inputs(name: str, root: Path = ROOT,
+                 _snapshot_box: list | None = None) -> tuple[str, ...]:
     """The globs BUILT_INPUTS[name] derives from the tree at ROOT, once a process and once a tree (BUILT_INPUTS_CACHE).
     The tree's own builder runs (a base table is built by the base's script)."""
     key = (str(root), name)
     if key not in _built_inputs:
-        tree = _tree_key(root, name)
+        if _snapshot_box is not None:
+            if not _snapshot_box:
+                _snapshot_box.append(_git_tree_snapshot(root))
+            tree = _tree_key(root, name, _snapshot=_snapshot_box[0])
+        else:
+            tree = _tree_key(root, name)
         cached = BUILT_INPUTS_CACHE / f"{tree}.txt" if tree else None
         try:
             if cached and cached.is_file():
@@ -403,6 +563,8 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"[tools] {tool}: a command")
     steps: dict[str, Step] = {}
     known = set(Step.__dataclass_fields__) - {"name", "klass"} | {"class"}
+    tree_snapshot_box: list = []
+    static_inputs_cache: dict[str, tuple[str, ...]] = {}
     for name, raw in (doc.get("step") or {}).items():
         unknown = set(raw) - known
         if unknown:
@@ -445,14 +607,19 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
         if not isinstance(step.reads_diff, bool) or (step.key == "diff" and not step.reads_diff):
             raise TableError(f"step {name}: `reads_diff` is true or false, and a key = \"diff\" step reads the diff")
         if step.inputs_from in BUILT_INPUTS:
-            step = replace(step, inputs=step.inputs + built_inputs(step.inputs_from, root))
+            step = replace(step, inputs=step.inputs + built_inputs(step.inputs_from, root,
+                                                                   _snapshot_box=tree_snapshot_box))
         elif step.inputs_from:
-            listed = root / step.inputs_from
-            if not listed.is_file():
-                raise TableError(f"step {name}: `inputs_from` {step.inputs_from} is not a file")
-            step = replace(step, inputs=step.inputs + tuple(
-                line.strip() for line in listed.read_text(encoding="utf-8").splitlines()
-                if line.strip() and not line.startswith("#")))
+            cached_lines = static_inputs_cache.get(step.inputs_from)
+            if cached_lines is None:
+                listed = root / step.inputs_from
+                if not listed.is_file():
+                    raise TableError(f"step {name}: `inputs_from` {step.inputs_from} is not a file")
+                cached_lines = tuple(
+                    line.strip() for line in listed.read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.startswith("#"))
+                static_inputs_cache[step.inputs_from] = cached_lines
+            step = replace(step, inputs=step.inputs + cached_lines)
         if step.workflow and (not isinstance(step.workflow, str) or not re.fullmatch(
                 r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", step.workflow)):
             raise TableError(f"step {name}: `workflow` names the .github/workflows/ file that runs it")
@@ -479,8 +646,8 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `nightly` lists a blocking step's nightly*.yml:<job>:<step> counterparts")
         if not isinstance(step.land_gate, bool) or (step.land_gate and not step.blocks):
             raise TableError(f"step {name}: `land_gate` is true or false, on a blocking step")
-        if step.tier == "manual" and (step.nightly or step.land_gate):
-            raise TableError(f"step {name}: a manual step cannot have a nightly or landing gate")
+        if step.tier in ("manual", "full") and (step.nightly or step.land_gate):
+            raise TableError(f"step {name}: a {step.tier} step cannot have a nightly or landing gate")
         if step.klass not in CLASSES:
             raise TableError(f"step {name}: class {step.klass!r} is not one of {CLASSES}")
         if not step.blocks and (step.job != ADVISORY_JOB or step.klass != "idle"):
@@ -503,6 +670,9 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
 def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
     """The table's document with each `steps.d/NAME.toml` text (ENTRIES) merged in as its step NAME."""
     steps = dict(doc.get("step") or {})
+    entry_before = doc.get("entry_before") or {}
+    if not isinstance(entry_before, dict):
+        raise TableError("entry_before is a map of step-file names to existing step names")
     for name, text in sorted(entries.items()):
         where = f"ci/{ENTRIES}/{name}.toml"
         if not ENTRY_NAME.fullmatch(name):
@@ -515,7 +685,18 @@ def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
             raise TableError(f"{where}: holds the one table [step.{name}] and nothing else")
         if name in steps:
             raise TableError(f"step {name}: in both ci/steps.toml and {where}")
-        steps[name] = raw["step"][name]
+        before = entry_before.get(name)
+        if before is None:
+            steps[name] = raw["step"][name]
+            continue
+        if not isinstance(before, str) or before not in steps:
+            raise TableError(f"entry_before[{name!r}] names no existing step {before!r}")
+        ordered = {}
+        for key, value in steps.items():
+            if key == before:
+                ordered[name] = raw["step"][name]
+            ordered[key] = value
+        steps = ordered
     return {**doc, "step": steps}
 
 
@@ -538,8 +719,11 @@ def table_texts(path: Path = TABLE) -> list[str]:
 
 
 def load(path: Path = TABLE) -> Table:
-    return parse(merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path)),
-                 root=path.resolve().parent.parent)
+    resolved = Path(path).resolve()
+    table = parse(merge_entries(tomllib.loads(resolved.read_text(encoding="utf-8")), entry_texts(resolved)),
+                  root=resolved.parent.parent)
+    table.source = resolved
+    return table
 
 
 def own_inputs(name: str, path: Path = TABLE) -> list[str]:
@@ -569,20 +753,91 @@ def input_lines_to_add(inputs: list[str] | tuple[str, ...], files: list[str]) ->
     return [f'  "{d}",' for d in dirs]
 
 
-def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
+def diff_steps_toml(base_text: str, head_text: str) -> StepsTomlDiff:
+    """Compare two ci/steps.toml texts section by section; fail open on parse error or [jobs] change."""
+    try:
+        base_doc = tomllib.loads(base_text)
+        head_doc = tomllib.loads(head_text)
+    except Exception:  # noqa: BLE001
+        return StepsTomlDiff(all_steps=True)
+    known = {"jobs", "setup", "tools", "step"}
+    for key in (set(base_doc) | set(head_doc)) - known:
+        if base_doc.get(key) != head_doc.get(key):
+            return StepsTomlDiff(all_steps=True)
+    if base_doc.get("jobs") != head_doc.get("jobs"):
+        return StepsTomlDiff(all_steps=True)
+    base_setup = base_doc.get("setup") or {}
+    head_setup = head_doc.get("setup") or {}
+    base_tools = base_doc.get("tools") or {}
+    head_tools = head_doc.get("tools") or {}
+    base_steps = base_doc.get("step") or {}
+    head_steps = head_doc.get("step") or {}
+    if not all(isinstance(d, dict) for d in (base_setup, head_setup, base_tools, head_tools, base_steps, head_steps)):
+        return StepsTomlDiff(all_steps=True)
+    changed_jobs = frozenset(j for j in (set(base_setup) | set(head_setup)) if base_setup.get(j) != head_setup.get(j))
+    changed_tools = frozenset(t for t in (set(base_tools) | set(head_tools)) if base_tools.get(t) != head_tools.get(t))
+    changed_steps = frozenset(s for s in (set(base_steps) | set(head_steps)) if base_steps.get(s) != head_steps.get(s))
+    return StepsTomlDiff(all_steps=False, jobs=changed_jobs, tools=changed_tools, steps=changed_steps)
+
+
+def steps_toml_diff_from_git(root: Path | None, rel: str = STEPS_TOML_PATH,
+                             base_ref: str | None = None, head_ref: str | None = None) -> StepsTomlDiff:
+    """Section-level diff of ci/steps.toml in git at ROOT.
+
+    Without explicit refs, reads HEAD^1..HEAD only on a two-parent PR merge commit (HEAD^2 exists),
+    so multi-commit push ranges never under-route. Any git/read error or identical bytes fails open.
+    """
+    if root is None:
+        return StepsTomlDiff(all_steps=True)
+    try:
+        if base_ref is None and head_ref is None:
+            merge = subprocess.run(["git", "-C", str(root), "rev-parse", "-q", "--verify", "HEAD^2"],
+                                   capture_output=True, timeout=10)
+            if merge.returncode != 0:
+                return StepsTomlDiff(all_steps=True)
+            base_ref, head_ref = "HEAD^1", "HEAD"
+        elif base_ref is None or head_ref is None:
+            return StepsTomlDiff(all_steps=True)
+        base = subprocess.run(["git", "-C", str(root), "show", f"{base_ref}:{rel}"],
+                              capture_output=True, text=True, timeout=10)
+        head = subprocess.run(["git", "-C", str(root), "show", f"{head_ref}:{rel}"],
+                              capture_output=True, text=True, timeout=10)
+        if base.returncode != 0 or head.returncode != 0 or base.stdout == head.stdout:
+            return StepsTomlDiff(all_steps=True)
+        return diff_steps_toml(base.stdout, head.stdout)
+    except Exception:  # noqa: BLE001
+        return StepsTomlDiff(all_steps=True)
+
+
+def _resolve_steps_toml_diff(table: Table, paths: list[str] | None,
+                             steps_toml_diff: StepsTomlDiff | None = None) -> StepsTomlDiff | None:
+    if steps_toml_diff is not None or not paths or STEPS_TOML_PATH not in paths:
+        return steps_toml_diff
+    root = table.source.parent.parent if table.source is not None else None
+    return steps_toml_diff_from_git(root)
+
+
+def routed(step: Step, paths: list[str] | None, pr_scope: bool = False,
+           steps_toml_diff: StepsTomlDiff | None = None) -> bool:
     """Whether a diff of `paths` needs the step. No inputs, or an unknown diff, routes it. PR_SCOPE: only the step's
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
     if step.tier == "manual":
         return False
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
-    if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
+    if not step.inputs or paths is None:
         return True
+    if not narrow and any(p in NON_TABLE_PIPELINE_PATHS for p in paths):
+        return True
+    if STEPS_TOML_PATH in paths:
+        diff = steps_toml_diff if steps_toml_diff is not None else StepsTomlDiff(all_steps=True)
+        if diff.matches(step, narrow=narrow):
+            return True
     # A step's own file routes that step, and only it: a change to one step reruns that step, not the table.
     if any(step_file(p) == step.name for p in paths):
         return True
-    patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
+    matches = input_matcher(g for g in step.inputs if not narrow or named_input(g))
     kept = ignore_filter(step)
-    return any(p.match(path) and kept(path) for path in paths for p in patterns)
+    return any(matches(path) and kept(path) for path in paths)
 
 
 def ignore_filter(step: Step):
@@ -596,11 +851,14 @@ def ignore_filter(step: Step):
     return kept
 
 
-def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, ...] | list[str] = ()) -> list[str]:
+def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, ...] | list[str] = (),
+                       steps_toml_diff: StepsTomlDiff | None = None) -> list[str]:
     """The steps with a `nightly` counterpart or `land_gate` a diff of PATHS routes (every input kept), in JOBS when
     given."""
+    diff = _resolve_steps_toml_diff(table, paths, steps_toml_diff)
     return [step.name for step in table.steps.values()
-            if not step.workflow and (step.nightly or step.land_gate) and (not jobs or step.job in jobs) and routed(step, paths, pr_scope=True)]
+            if not step.workflow and (step.nightly or step.land_gate) and (not jobs or step.job in jobs)
+            and routed(step, paths, pr_scope=True, steps_toml_diff=diff)]
 
 
 def controller_land_gates(table: Table, paths: list[str] | None) -> list[str]:
@@ -617,25 +875,108 @@ def controller_land_gates(table: Table, paths: list[str] | None) -> list[str]:
 
 
 def route(table: Table, paths: list[str] | None, label: str | None = None,
-          pr_scope: bool = False, tier: str = "full") -> dict[str, list[str]]:
-    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"` but not a `land_gate` one; "full"
-    keeps every step.
+          pr_scope: bool = False, tier: str = "full",
+          steps_toml_diff: StepsTomlDiff | None = None) -> dict[str, list[str]]:
+    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"` but not a `land_gate` one; "pr" and
+    "push" leave out those marked `tier = "full"`; "full" keeps every step.
 
     A land_gate step is the merge's check, so the pr tier keeps it: cmux#70405's landing head found the step table
     unreadable on the router's sparse checkout, ran the whole linux route with no --only list at `--tier pr`, and so
     never ran webviews-checks (push tier, land_gate); it merged 15 unused string keys onto feat-cmux-next
     (tests/test_ci_step_table.py LandGateStepsInThePrTierTest)."""
+    diff = _resolve_steps_toml_diff(table, paths, steps_toml_diff)
     jobs: dict[str, list[str]] = {}
     for step in table.steps.values():
         if step.workflow:
             continue  # its own workflow runs it (Step.workflow)
         if tier == "pr" and step.tier == "push" and not step.land_gate:
             continue
+        if tier != "full" and step.tier == "full":
+            continue
         if label is not None and label not in step.labels:
             continue
-        if routed(step, paths, pr_scope):
+        if routed(step, paths, pr_scope, steps_toml_diff=diff):
             jobs.setdefault(step.job, []).append(step.name)
     return jobs
+
+
+# File path exported to each step: scripts/ci/new_red_only.sh writes a line here whenever it excuses a head failure
+# against HEAD^1. Empty/absent on a clean head pass, so ci_steps.py distinguishes clean head passes from base-excused
+# passes and never caches a base-excused pass under a tree key.
+EXCUSED_FILE_ENV = "CI_NEW_RED_ONLY_EXCUSED_FILE"
+# Substrings in a step's `run` indicating it reads a git diff, base revision, or changed-paths list directly even on
+# a clean head pass; excluded from automatic `@shadow-clean` tree-key measurement.
+_DIFF_READ_MARKERS = (
+    "HEAD^",
+    "HEAD~",
+    "CI_PATHS_FILE",
+    "--changed-range",
+    "python_tests_reading_changes.py",
+    "shell_guards_reading_changes.py",
+    "acpmux_protocol_ir_gate.py",
+    "test_ci_owned_pool_sources.py",
+    "react-apps-check-fleet.sh",
+    "git diff",
+)
+
+
+def uses_new_red_only(step: Step) -> bool:
+    """Whether STEP wraps its command in scripts/ci/new_red_only.sh."""
+    return "new_red_only.sh" in step.run
+
+
+# Defense-in-depth stdout markers emitted by fast_gate_webviews_checks.py whenever a failing head check is
+# excused (base comparison, new-check transition, optional-only typecheck, or nightly advisory), in addition
+# to CI_NEW_RED_ONLY_EXCUSED_FILE.
+_WEBVIEWS_EXCUSED_OUTPUT_MARKERS = (
+    "and this adds nothing to it",
+    "adds errors only in optional units",
+    "base has no command, so this transition is not charged",
+    "never fails the nightly",
+)
+
+
+def _uses_webviews_typecheck_gate(step: Step) -> bool:
+    """Whether STEP runs fast_gate_webviews_checks.py exclusively for whole-tree `typecheck` (never `--skip`
+    or lint checks that honor CMUX_WEB_LINT_CHANGED_FILES, so a clean head pass depends only on the head tree)."""
+    if "fast_gate_webviews_checks.py" not in step.run or "--skip" in step.run:
+        return False
+    only_args = re.findall(r"--only(?:=|\s+)(\S+)", step.run)
+    return bool(only_args) and all(arg == "typecheck" for arg in only_args)
+
+
+def _new_red_only_tree_candidate(step: Step) -> bool:
+    """A new_red_only.sh step whose run does not itself name a git diff or base revision: a clean head pass
+    (never excused by HEAD^1) depends only on the head tree and is measured under `@shadow-clean`."""
+    return uses_new_red_only(step) and not any(marker in step.run for marker in _DIFF_READ_MARKERS)
+
+
+# Pure-tree steps gated by `python3 -I scripts/ci/web_subareas.py has <subarea> || exit 0`:
+# when the diff does not touch <subarea>, web_subareas.py prints `web subarea <subarea>: not routed by N changed paths`
+# and exits 1 (short-circuiting to exit 0 without running tests). Those unrun skips are marked `Result.not_routed=True`
+# and NEVER stored as passes (nor counted as false-hit evictions on audit), while a full routed pass depends only on the
+# head tree (e.g. agent-pane-real-acpmux, chat-flow-shift-budget, web-tests-1..4, web-production-build, web-instant-navigation).
+_WEB_SUBAREAS_HAS_RE = re.compile(r"web_subareas\.py\s+has\s+([a-z0-9_]+)\s*\|\|\s*exit\s+0")
+_WEB_SUBAREAS_NOT_ROUTED_RE = re.compile(r"^web subarea [a-z0-9_]+: not routed by \d+ changed paths$", re.M)
+
+
+def _uses_web_subareas_gate(step: Step) -> bool:
+    """Whether STEP short-circuits via `web_subareas.py has <subarea> || exit 0` and otherwise runs a pure-tree
+    check with no diff/base reads (excludes react-apps-check-fleet.sh via _DIFF_READ_MARKERS)."""
+    return bool(_WEB_SUBAREAS_HAS_RE.search(step.run)) and not any(
+        marker in step.run for marker in _DIFF_READ_MARKERS
+    )
+
+
+def _clean_head_tree_candidate(step: Step) -> bool:
+    """A diff-gated or base-fallback step whose genuine full-tree pass depends only on the head tree:
+    pure-tree new_red_only.sh steps, fast_gate_webviews_checks.py --only typecheck, and pure-tree
+    web_subareas.py has <subarea> || exit 0 steps."""
+    return (
+        _new_red_only_tree_candidate(step)
+        or _uses_webviews_typecheck_gate(step)
+        or _uses_web_subareas_gate(step)
+    )
 
 
 @dataclass
@@ -646,6 +987,8 @@ class Result:
     output: str
     reused: str = ""  # the run whose pass this step reused; empty when it ran
     skipped: bool = False  # an alone step not started, or a remote one stopped: a blocking step had failed
+    excused: bool = False  # True when new_red_only.sh excused a head failure against HEAD^1
+    not_routed: bool = False  # True when web_subareas.py has <area> || exit 0 skipped without running tests
 
     @property
     def ok(self) -> bool:
@@ -659,6 +1002,32 @@ def reusable(step: Step) -> bool:
     return not any(re.search(r"\$\{?" + var + r"\b", step.run) for var in EVENT_VARS)
 
 
+_MODE_INTERN = {"100644": "100644", "100755": "100755", "120000": "120000", "160000": "160000"}
+
+
+def _parse_ls_tree_z(out: str) -> list[tuple[str, str, str]]:
+    """Parse `git ls-tree -r -z` output into [(path, mode, oid), ...] with minimal string/tuple allocations."""
+    files: list[tuple[str, str, str]] = []
+    append = files.append
+    intern_mode = _MODE_INTERN.get
+    for entry in out.split("\0"):
+        if not entry:
+            continue
+        tab = entry.find("\t")
+        if tab > 12 and entry[6] == " " and entry[11] == " ":
+            # Fast path for the 99.99% standard `100644 blob <oid>\t<path>` entry (6-char mode, 4-char kind).
+            raw_mode = entry[:6]
+            mode = intern_mode(raw_mode, raw_mode)
+            append((entry[tab + 1:], mode, entry[12:tab]))
+        elif tab != -1:
+            mode, _kind, oid = entry[:tab].split(" ", 2)
+            append((entry[tab + 1:], intern_mode(mode, mode), oid))
+        else:
+            mode, _kind, oid = entry.split(" ", 2)
+            append(("", intern_mode(mode, mode), oid))
+    return files
+
+
 def tracked_files(root: Path) -> list[tuple[str, str, str]] | None:
     """(path, mode, object id) of every tracked path of the checkout's HEAD; None when git cannot say."""
     try:
@@ -666,14 +1035,7 @@ def tracked_files(root: Path) -> list[tuple[str, str, str]] | None:
                              timeout=60, check=True).stdout.decode("utf-8", "surrogateescape")
     except (OSError, subprocess.SubprocessError):
         return None
-    files = []
-    for entry in out.split("\0"):
-        if not entry:
-            continue
-        meta, _, path = entry.partition("\t")
-        mode, _kind, oid = meta.split(" ", 2)
-        files.append((path, mode, oid))
-    return files
+    return _parse_ls_tree_z(out)
 
 
 def head_tree(root: Path) -> str | None:
@@ -748,26 +1110,621 @@ def _result_key():
     return module
 
 
-def pipeline_files(files: list[tuple[str, str, str]], job: str, blocks: Mapping[str, str] | None) -> dict[str, str]:
+def _deadline_http():
+    """scripts/ci/deadline_http.py, beside this file: bounded HTTP transport for prism-blobs /ac/ calls."""
+    import importlib.util
+
+    if "deadline_http" in sys.modules:
+        return sys.modules["deadline_http"]
+    spec = importlib.util.spec_from_file_location("deadline_http", Path(__file__).resolve().parent / "deadline_http.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sys.modules["deadline_http"] = module
+    return module
+
+
+_PIPELINE_KEY_PATHS = tuple(p for p in PIPELINE_PATHS if p != "ci/steps.toml")
+_PIPELINE_KEY_PATH_SET = frozenset(_PIPELINE_KEY_PATHS)
+
+
+def _prefix_upper_bound(prefix: str) -> str | None:
+    """Smallest string strictly greater than every string starting with PREFIX, or None if unrepresentable."""
+    code = ord(prefix[-1])
+    if code >= 0x10FFFF:
+        return None
+    return prefix[:-1] + chr(code + 1)
+
+
+def _glob_literal_prefix(glob: str) -> str:
+    """Leading literal path prefix before the first `*` or `?` wildcard in GLOB."""
+    star = glob.find("*")
+    qmark = glob.find("?")
+    if star == -1:
+        cut = qmark
+    elif qmark == -1:
+        cut = star
+    else:
+        cut = min(star, qmark)
+    return glob if cut == -1 else glob[:cut]
+
+
+def _classify_unanchored_glob(glob: str) -> tuple[str, str] | None:
+    """Classify common unanchored globs for O(1) index lookup (when paths have no newlines):
+    - `**/<literal>` (no `*`, `?`, `/` in literal) -> `("basename", literal)`
+    - `**/*<suffix>` (no `*`, `?`, `/` in suffix, starting with `.`) -> `("ext", suffix)`
+    Returns None for any other pattern (handled by full regex fallback)."""
+    if not glob.startswith("**/"):
+        return None
+    tail = glob[3:]
+    if not tail or "/" in tail:
+        return None
+    if "*" not in tail and "?" not in tail:
+        return ("basename", tail)
+    if tail.startswith("*.") and "*" not in tail[1:] and "?" not in tail[1:]:
+        return ("ext", tail[1:])
+    return None
+
+
+def _digest_with_files_json(doc_without_files: dict, files_json_bytes: bytes) -> str:
+    """Compute the exact same SHA-256 as `result_key.digest({**doc_without_files, 'files': matched})`
+    without re-serializing `matched` through `json.dumps`."""
+    sentinel = f"__CMUX_FILES_JSON_SLOT_{id(doc_without_files)}__"
+    doc_stub = dict(doc_without_files)
+    doc_stub["files"] = sentinel
+    raw = json.dumps(doc_stub, sort_keys=True, separators=(",", ":"), default=list)
+    quoted = f'"{sentinel}"'
+    first = raw.find(quoted)
+    if first == -1 or raw.find(quoted, first + len(quoted)) != -1:
+        # Impossible in practice, fail-safe to standard digest via decoded JSON.
+        doc_stub["files"] = json.loads(files_json_bytes.decode("utf-8"))
+        return _result_key().digest(doc_stub)
+    h = hashlib.sha256()
+    h.update(raw[:first].encode("utf-8", "surrogateescape"))
+    h.update(files_json_bytes)
+    h.update(raw[first + len(quoted):].encode("utf-8", "surrogateescape"))
+    return h.hexdigest()
+
+
+# Printable ASCII (0x20..0x7e) excluding `"` (0x22) and `\` (0x5c): safe for direct JSON string bytes
+# without escaping, 100% bit-identical to `json.dumps([path, mode, oid], separators=(",", ":"))`.
+_SAFE_JSON_ASCII_RE = re.compile(r"^[\x20\x21\x23-\x5b\x5d-\x7e]+$")
+
+
+def _encode_file_entry_json(path: str, mode: str, oid: str) -> bytes:
+    if (
+        _SAFE_JSON_ASCII_RE.match(path) is not None
+        and _SAFE_JSON_ASCII_RE.match(mode) is not None
+        and _SAFE_JSON_ASCII_RE.match(oid) is not None
+    ):
+        return f'["{path}","{mode}","{oid}"]'.encode("ascii")
+    return json.dumps([path, mode, oid], separators=(",", ":")).encode("utf-8", "surrogateescape")
+
+
+class TrackedFilesIndex:
+    """Single-pass in-memory index over `tracked_files(root)` for O(1) literal/basename/ext/pipeline
+    lookups, O(log N + K) prefix-bisect glob matching, and memoized `(inputs, ignore)` JSON payloads
+    across `step_key()` and `shadow_keys()`. Guaranteed bit-exact with linear scans over `files`."""
+
+    __slots__ = (
+        "files",
+        "by_path",
+        "sorted_paths",
+        "sorted_indices",
+        "has_newline",
+        "has_duplicates",
+        "_pipeline_oids",
+        "_by_basename",
+        "_by_ext",
+        "_entry_json",
+        "_match_cache",
+        "_match_json_cache",
+        "_lock",
+    )
+
+    def __init__(self, files: list[tuple[str, str, str]]) -> None:
+        self.files = files
+        by_path: dict[str, tuple[int, str, str]] = {}
+        has_newline = False
+        has_duplicates = False
+        pipeline_oids: dict[str, str] = {}
+        wanted = _PIPELINE_KEY_PATH_SET
+        paths_in_order: list[str] = []
+        is_sorted = True
+        prev_path = ""
+
+        for idx, (path, mode, oid) in enumerate(files):
+            if "\n" in path:
+                has_newline = True
+            if path in by_path:
+                has_duplicates = True
+            by_path[path] = (idx, mode, oid)
+            if path in wanted:
+                pipeline_oids[path] = oid
+            if is_sorted and idx > 0 and path < prev_path:
+                is_sorted = False
+            prev_path = path
+            paths_in_order.append(path)
+
+        if is_sorted:
+            self.sorted_paths = paths_in_order
+            self.sorted_indices = list(range(len(files)))
+        else:
+            # C-level tuple Timsort: zero Python key-lambda callbacks across 90k+ paths.
+            pairs = sorted((path, idx) for idx, path in enumerate(paths_in_order))
+            self.sorted_paths = [p for p, _ in pairs]
+            self.sorted_indices = [i for _, i in pairs]
+        self.by_path = by_path
+        self.has_newline = has_newline
+        self.has_duplicates = has_duplicates
+        self._pipeline_oids = pipeline_oids
+        self._by_basename: dict[str, list[int]] | None = None
+        self._by_ext: dict[str, list[int]] | None = None
+        self._entry_json: list[bytes | None] = [None] * len(files)
+        self._match_cache: dict[tuple[tuple[str, ...], tuple[str, ...]], list[list[str]]] = {}
+        self._match_json_cache: dict[tuple[tuple[str, ...], tuple[str, ...]], bytes] = {}
+        self._lock = threading.Lock()
+
+    def _ensure_tail_indexes(self) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+        by_base = self._by_basename
+        by_ext = self._by_ext
+        if by_base is not None and by_ext is not None:
+            return by_base, by_ext
+        by_base = {}
+        by_ext = {}
+        for idx, (path, _mode, _oid) in enumerate(self.files):
+            slash = path.rfind("/")
+            base = path if slash == -1 else path[slash + 1:]
+            by_base.setdefault(base, []).append(idx)
+            dot = base.rfind(".")
+            if dot != -1:
+                by_ext.setdefault(base[dot:], []).append(idx)
+        with self._lock:
+            if self._by_basename is None:
+                self._by_basename = by_base
+                self._by_ext = by_ext
+            return self._by_basename, self._by_ext
+
+    def pipeline_files(self, job: str, blocks: Mapping[str, str] | None) -> dict[str, str]:
+        pipeline = {p: self._pipeline_oids.get(p, "") for p in _PIPELINE_KEY_PATHS}
+        if blocks and job in blocks:
+            pipeline[WORKFLOW_PATH] = f"job:{blocks[job]}"
+        return pipeline
+
+    def head_state(self, path: str) -> str:
+        entry = self.by_path.get(path)
+        return f"{entry[1]} {entry[2]}" if entry is not None else ""
+
+    def _match_indices(self, inputs: tuple[str, ...], ignore: tuple[str, ...]) -> list[int]:
+        files = self.files
+        if not inputs:
+            return []
+        literals: list[str] = []
+        pure_prefixes: list[str] = []
+        prefix_suffixes: dict[str, list[str]] = {}
+        prefix_wildcards: dict[str, list[str]] = {}
+        basename_globs: list[str] = []
+        ext_globs: list[str] = []
+        unanchored_wildcards: list[str] = []
+        match_all = False
+
+        for glob in inputs:
+            if "*" not in glob and "?" not in glob:
+                literals.append(glob)
+            elif glob == "**" and not self.has_newline:
+                match_all = True
+                break
+            else:
+                prefix = _glob_literal_prefix(glob)
+                if (
+                    not self.has_newline
+                    and prefix
+                    and glob == prefix + "**"
+                    and _prefix_upper_bound(prefix) is not None
+                ):
+                    pure_prefixes.append(prefix)
+                elif (
+                    not self.has_newline
+                    and prefix
+                    and prefix.endswith("/")
+                    and glob.startswith(prefix + "**/*.")
+                    and "*" not in glob[len(prefix) + 4:]
+                    and "?" not in glob[len(prefix) + 4:]
+                    and "/" not in glob[len(prefix) + 4:]
+                    and _prefix_upper_bound(prefix) is not None
+                ):
+                    prefix_suffixes.setdefault(prefix, []).append(glob[len(prefix) + 4:])
+                elif prefix and _prefix_upper_bound(prefix) is not None:
+                    prefix_wildcards.setdefault(prefix, []).append(glob_pattern(glob).pattern)
+                else:
+                    classified = None if self.has_newline else _classify_unanchored_glob(glob)
+                    if classified is not None:
+                        kind, val = classified
+                        if kind == "basename":
+                            basename_globs.append(val)
+                        else:
+                            ext_globs.append(val)
+                    else:
+                        unanchored_wildcards.append(glob_pattern(glob).pattern)
+
+        if match_all:
+            if ignore:
+                ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+                return [
+                    idx
+                    for idx, (path, _mode, _oid) in enumerate(files)
+                    if next((back for back, pat in ignored if pat.match(path)), True)
+                ]
+            return list(range(len(files)))
+        if unanchored_wildcards or self.has_duplicates:
+            matches = input_matcher(inputs)
+            if ignore:
+                ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+                return [
+                    idx
+                    for idx, (path, _mode, _oid) in enumerate(files)
+                    if matches(path) and next((back for back, pat in ignored if pat.match(path)), True)
+                ]
+            return [idx for idx, (path, _mode, _oid) in enumerate(files) if matches(path)]
+
+        matched_indices: set[int] = set()
+        by_path = self.by_path
+        for lit in literals:
+            hit = by_path.get(lit)
+            if hit is not None:
+                matched_indices.add(hit[0])
+
+        if basename_globs or ext_globs:
+            by_base, by_ext = self._ensure_tail_indexes()
+            for name in basename_globs:
+                hits = by_base.get(name)
+                if hits:
+                    matched_indices.update(hits)
+            for ext in ext_globs:
+                if ext.count(".") == 1:
+                    hits = by_ext.get(ext)
+                    if hits:
+                        matched_indices.update(hits)
+                else:
+                    last_ext = ext[ext.rfind("."):]
+                    hits = by_ext.get(last_ext)
+                    if hits:
+                        for idx in hits:
+                            path = files[idx][0]
+                            slash = path.rfind("/")
+                            base = path if slash == -1 else path[slash + 1:]
+                            if base.endswith(ext):
+                                matched_indices.add(idx)
+
+        sorted_paths = self.sorted_paths
+        sorted_indices = self.sorted_indices
+
+        # Prune redundant pure prefixes (e.g. "a/b/" when "a/" is already present).
+        if len(pure_prefixes) > 1:
+            pure_prefixes.sort()
+            pruned: list[str] = []
+            for pref in pure_prefixes:
+                if not pruned or not pref.startswith(pruned[-1]):
+                    pruned.append(pref)
+            pure_prefixes = pruned
+
+        for pref in pure_prefixes:
+            lo = bisect.bisect_left(sorted_paths, pref)
+            hi_key = _prefix_upper_bound(pref)
+            hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+            if lo < hi:
+                matched_indices.update(sorted_indices[lo:hi])
+
+        for pref, suffixes in prefix_suffixes.items():
+            lo = bisect.bisect_left(sorted_paths, pref)
+            hi_key = _prefix_upper_bound(pref)
+            hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+            if lo >= hi:
+                continue
+            suf_tuple = tuple(suffixes)
+            for pos in range(lo, hi):
+                if sorted_paths[pos].endswith(suf_tuple):
+                    matched_indices.add(sorted_indices[pos])
+
+        for pref, pats in prefix_wildcards.items():
+            lo = bisect.bisect_left(sorted_paths, pref)
+            hi_key = _prefix_upper_bound(pref)
+            hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+            if lo >= hi:
+                continue
+            rx = re.compile("|".join(f"(?:{pat})" for pat in pats)).match
+            for pos in range(lo, hi):
+                if rx(sorted_paths[pos]) is not None:
+                    matched_indices.add(sorted_indices[pos])
+
+        ordered = sorted(matched_indices)
+        if not ignore:
+            return ordered
+        ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+        return [
+            idx
+            for idx in ordered
+            if next((back for back, pat in ignored if pat.match(files[idx][0])), True)
+        ]
+
+    def match(self, inputs: Iterable[str], ignore: Iterable[str] = ()) -> list[list[str]]:
+        inputs = tuple(inputs)
+        ignore = tuple(ignore)
+        cache_key = (inputs, ignore)
+        with self._lock:
+            cached = self._match_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        files = self.files
+        ordered = self._match_indices(inputs, ignore)
+        result = [[files[idx][0], files[idx][1], files[idx][2]] for idx in ordered]
+        with self._lock:
+            self._match_cache[cache_key] = result
+        return result
+
+    def match_json_bytes(self, inputs: Iterable[str], ignore: Iterable[str] = ()) -> bytes:
+        """Cached UTF-8 JSON array bytes for `self.match(inputs, ignore)`.
+
+        Lazily encodes each matched file entry once across all steps in this index without
+        allocating intermediate `[path, mode, oid]` lists per step.
+        """
+        inputs = tuple(inputs)
+        ignore = tuple(ignore)
+        # Normalize match-all without ignore to a single shared cache key `("**",)` so every
+        # `**`-input step shares ONE serialized 90k-file JSON payload!
+        norm_key = (("**",), ignore) if (not self.has_newline and "**" in inputs) else (inputs, ignore)
+        with self._lock:
+            cached = self._match_json_cache.get(norm_key)
+        if cached is not None:
+            return cached
+        ordered = self._match_indices(norm_key[0], norm_key[1])
+        if not ordered:
+            encoded = b"[]"
+        else:
+            files = self.files
+            entry_json = self._entry_json
+            parts: list[bytes] = []
+            append = parts.append
+            for idx in ordered:
+                piece = entry_json[idx]
+                if piece is None:
+                    path, mode, oid = files[idx]
+                    piece = _encode_file_entry_json(path, mode, oid)
+                    entry_json[idx] = piece
+                append(piece)
+            encoded = b"[" + b",".join(parts) + b"]"
+        with self._lock:
+            self._match_json_cache[norm_key] = encoded
+        return encoded
+
+
+def build_files_index(files: list[tuple[str, str, str]]) -> TrackedFilesIndex:
+    """Build a reusable [`TrackedFilesIndex`] over `tracked_files(root)`."""
+    return TrackedFilesIndex(files)
+
+
+def pipeline_files(files: list[tuple[str, str, str]], job: str, blocks: Mapping[str, str] | None,
+                   _index: TrackedFilesIndex | None = None) -> dict[str, str]:
     """The pipeline's own files every key holds (their blob ids; pr-pipeline.yml by its job block with BLOCKS)."""
-    oids = {path: oid for path, _mode, oid in files}
-    pipeline = {p: oids.get(p, "") for p in PIPELINE_PATHS if p != "ci/steps.toml"}
+    if _index is not None:
+        return _index.pipeline_files(job, blocks)
+    oids: dict[str, str] = {}
+    wanted = _PIPELINE_KEY_PATH_SET
+    for path, _mode, oid in files:
+        if path in wanted:
+            oids[path] = oid
+    pipeline = {p: oids.get(p, "") for p in _PIPELINE_KEY_PATHS}
     if blocks and job in blocks:
         pipeline[WORKFLOW_PATH] = f"job:{blocks[job]}"
     return pipeline
 
 
+COVERED_PYTHON_TESTS_ENV = "CI_COVERED_PYTHON_TESTS"
+_PYTHON_TEST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_./-])tests/test_[A-Za-z0-9_]+\.py\b")
+_FOR_LIST_RE = re.compile(r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([^;]+?);\s*do\b")
+_CHECKS_GROUP_RE = re.compile(r"\bg=([A-Za-z0-9_-]+)\b.*scripts/ci/cmux-next-slow-checks\.txt")
+
+
+def _unconditional_python_tests_in_step(
+    step: Step,
+    root: Path = ROOT,
+    *,
+    _slow_checks_cache: list[str] | None = None,
+) -> set[str]:
+    """tests/test_*.py files that STEP unconditionally executes when routed in this job.
+
+    Conservative by design (fail-closed toward keeping a test in python-tests-reading-changes):
+    - Advisory (`not step.blocks`), `alone`, `remote`, and `python-tests-reading-changes*` steps cover nothing.
+    - Steps with dynamic PR-scope selectors (`tooling_steps.py` or `want ` helpers) cover nothing.
+    - Lines starting with `if`/`elif` or inside conditional branches are skipped.
+    """
+    if (
+        not step.blocks
+        or step.alone
+        or step.remote
+        or step.name.startswith("python-tests-reading-changes")
+    ):
+        return set()
+    run = step.run or ""
+    if "tooling_steps.py" in run or "want " in run:
+        return set()
+
+    # Join shell line continuations (`\` + newline) and drop comments.
+    logical_lines: list[str] = []
+    buf = ""
+    for raw_line in run.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            if buf:
+                logical_lines.append(buf)
+                buf = ""
+            continue
+        if stripped.endswith("\\"):
+            buf += stripped[:-1] + " "
+        else:
+            logical_lines.append(buf + stripped)
+            buf = ""
+    if buf:
+        logical_lines.append(buf)
+
+    found: set[str] = set()
+    loop_vars: dict[str, list[str]] = {}
+    in_if_depth = 0
+    for line in logical_lines:
+        # Track simple top-level if/fi depth so tests inside conditional `if ...; then` blocks are not assumed covered.
+        if re.match(r"^(?:if|elif)\b", line):
+            if not re.search(r"\bfi\b\s*$", line):
+                in_if_depth += 1
+            continue
+        if re.match(r"^fi\b", line):
+            in_if_depth = max(0, in_if_depth - 1)
+            continue
+        if in_if_depth > 0:
+            continue
+
+        m_for = _FOR_LIST_RE.match(line)
+        if m_for:
+            var, items = m_for.group(1), m_for.group(2).split()
+            loop_vars[var] = [item.strip("\"'") for item in items if item.strip("\"'")]
+            for item in loop_vars[var]:
+                if _PYTHON_TEST_PATH_RE.fullmatch(item):
+                    found.add(item)
+            continue
+
+        # Expand `python3 "tests/test_ci_$t.py"` from an unconditional `for t in ...; do` loop.
+        for var, items in loop_vars.items():
+            for pat_m in re.finditer(
+                r"tests/(test_[A-Za-z0-9_]*)(?:\$" + re.escape(var) + r"|\$\{" + re.escape(var) + r"\})([A-Za-z0-9_]*\.py)",
+                line,
+            ):
+                prefix, suffix = pat_m.group(1), pat_m.group(2)
+                for item in items:
+                    cand = f"tests/{prefix}{item}{suffix}"
+                    if _PYTHON_TEST_PATH_RE.fullmatch(cand):
+                        found.add(cand)
+
+        # Direct `python3 ... tests/test_*.py` or `new_red_only.sh ... -- python3 tests/test_*.py` invocations.
+        if "python3" in line:
+            for match in _PYTHON_TEST_PATH_RE.findall(line):
+                found.add(match)
+
+        # Named group from scripts/ci/cmux-next-slow-checks.txt (e.g. `checks-structure`).
+        m_grp = _CHECKS_GROUP_RE.search(line)
+        if m_grp:
+            group_name = m_grp.group(1)
+            if _slow_checks_cache is not None and _slow_checks_cache:
+                slow_text = _slow_checks_cache[0]
+            else:
+                slow_path = root / "scripts" / "ci" / "cmux-next-slow-checks.txt"
+                try:
+                    slow_text = slow_path.read_text(encoding="utf-8")
+                except OSError:
+                    slow_text = ""
+                if _slow_checks_cache is not None:
+                    _slow_checks_cache.append(slow_text)
+            on = False
+            for sline in slow_text.splitlines():
+                s = sline.strip()
+                if s.startswith("["):
+                    on = (s == f"[{group_name}]")
+                    continue
+                if on and s and not s.startswith("#") and "python3" in s:
+                    for match in _PYTHON_TEST_PATH_RE.findall(s):
+                        found.add(match)
+
+    return found
+
+
+def covered_python_tests(steps: list[Step], root: Path = ROOT) -> set[str]:
+    """Every tests/test_*.py unconditionally executed by blocking sibling steps in STEPS."""
+    covered: set[str] = set()
+    slow_checks_cache: list[str] = []
+    for step in steps:
+        covered.update(_unconditional_python_tests_in_step(step, root, _slow_checks_cache=slow_checks_cache))
+    return covered
+
+
+def _step_built_inputs(step: Step) -> tuple[str, ...]:
+    raw = getattr(step, "built_inputs", ())
+    if not raw:
+        return ()
+    return tuple(str(p) for p in raw if p)
+
+
+def _has_unbuilt_inputs(step: Step, root: Path) -> bool:
+    built = _step_built_inputs(step)
+    return bool(built) and any(not (root / p).is_file() for p in built)
+
+
+def _sha256_file(path: Path) -> str:
+    """Stream-hash PATH without allocating whole-file bytes in Python heap (C file_digest on 3.11+)."""
+    with path.open("rb") as fh:
+        file_digest = getattr(hashlib, "file_digest", None)
+        if file_digest is not None:
+            return file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        buf = bytearray(65536)
+        mv = memoryview(buf)
+        while True:
+            n = fh.readinto(mv)
+            if not n:
+                break
+            h.update(mv[:n])
+        return h.hexdigest()
+
+
+def _built_inputs_digest(
+    step: Step,
+    root: Path,
+    *,
+    _digest_cache: dict[tuple[str, int, int, int], str] | None = None,
+) -> list[list[str]] | None:
+    built = _step_built_inputs(step)
+    if not built:
+        return []
+    digests: list[list[str]] = []
+    for rel in sorted(set(built)):
+        target = root / rel
+        try:
+            st = target.stat()
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            stat_key = (rel, st.st_size, st.st_mtime_ns, st.st_ino)
+            hex_digest = _digest_cache.get(stat_key) if _digest_cache is not None else None
+            if hex_digest is None:
+                hex_digest = _sha256_file(target)
+                if _digest_cache is not None:
+                    _digest_cache[stat_key] = hex_digest
+        except OSError:
+            return None
+        digests.append([rel, hex_digest])
+    return digests
+
+
 def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: str, paths: list[str] | None,
-             env: dict[str, str], blocks: Mapping[str, str] | None = None) -> str:
+             env: Mapping[str, str], blocks: Mapping[str, str] | None = None,
+             covered: list[str] | None = None,
+             built_hashes: list[list[str]] | None = None,
+             _index: TrackedFilesIndex | None = None) -> str:
     """The step's input hash: what it runs, where, and every tracked file its inputs match. BLOCKS (job_blocks)
     keys pr-pipeline.yml by the step's job block instead of the file's blob id."""
     result_key = _result_key()
-    pipeline = pipeline_files(files, step.job, blocks)
+    pipeline = pipeline_files(files, step.job, blocks, _index=_index)
+    files_json_bytes: bytes | None = None
     if step.inputs:
-        pattern = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in step.inputs))
-        kept = ignore_filter(step)
-        matched: list | str = [[path, mode, oid] for path, mode, oid in files if pattern.match(path) and kept(path)]
-        changed = None if paths is None else sorted(p for p in paths if pattern.match(p) and kept(p))
+        if _index is not None:
+            files_json_bytes = _index.match_json_bytes(step.inputs, step.ignore)
+            matched: list | str = ""
+            if paths is None:
+                changed = None
+            else:
+                matches = input_matcher(step.inputs)
+                kept = ignore_filter(step) if step.ignore else None
+                changed = sorted(p for p in paths if matches(p) and (kept is None or kept(p)))
+        else:
+            matches = input_matcher(step.inputs)
+            kept = ignore_filter(step)
+            matched = [[path, mode, oid] for path, mode, oid in files if matches(path) and kept(path)]
+            changed = None if paths is None else sorted(p for p in paths if matches(p) and kept(p))
     else:
         matched = tree
         changed = None if paths is None else sorted(paths)
@@ -781,6 +1738,12 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         "files": matched,
         "changed": changed,
     }
+    if covered and step.name.startswith("python-tests-reading-changes"):
+        doc["covered"] = covered
+    if built_hashes:
+        doc["built_inputs"] = built_hashes
+    if files_json_bytes is not None:
+        return _digest_with_files_json(doc, files_json_bytes)
     return result_key.digest(doc)
 
 
@@ -809,40 +1772,733 @@ def diff_base_states(root: Path, base: str, paths: list[str]) -> dict[str, str] 
 
 def shadow_keys(step: Step, table: Table, files: list[tuple[str, str, str]], tree: str, paths: list[str] | None,
                 env: Mapping[str, str], blocks: Mapping[str, str] | None,
-                base_states: Mapping[str, str] | None) -> dict[str, str]:
+                base_states: Mapping[str, str] | None,
+                *, skip_nodiff: bool = False, skip_clean: bool = False,
+                _index: TrackedFilesIndex | None = None) -> dict[str, str]:
     """The step's shadow keys (the module's "Shadow keys"): `nodiff` and `diff`, each only where it applies; a kind
     whose key cannot be had is absent. BASE_STATES: `mode oid` at the diff's base of the changed paths."""
     real = dict(env)
     out: dict[str, str] = {}
     if not step.reads_diff:
-        # The real key's document with no changed list: steps keyed on an unknown diff (None) already have none.
-        out["nodiff"] = hash_doc({"shadow": "nodiff", "of": step_key(step, table, files, tree, None, real, blocks)})
+        if not skip_nodiff:
+            # The real key's document with no changed list: steps keyed on an unknown diff (None) already have none.
+            out["nodiff"] = hash_doc(
+                {"shadow": "nodiff", "of": step_key(step, table, files, tree, None, real, blocks, _index=_index)}
+            )
+    elif step.key != "diff" and _clean_head_tree_candidate(step):
+        if not skip_clean:
+            # A new_red_only.sh step whose head passes cleanly (not excused by HEAD^1) is a function of the head tree
+            # alone; measure its diff-free hit rate and wrong_pass under `@shadow-clean` before promoting to reads_diff=false.
+            out["clean"] = hash_doc(
+                {"shadow": "clean", "of": step_key(step, table, files, tree, None, real, blocks, _index=_index)}
+            )
     if step.key == "diff" and paths is not None and base_states is not None:
-        pattern = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in step.inputs)) if step.inputs else None
-        head = {path: f"{mode} {oid}" for path, mode, oid in files}
-        changed = sorted(p for p in paths if pattern is None or pattern.match(p))
-        diff = [[p, base_states.get(p, ""), head.get(p, "")] for p in changed]
+        matches = input_matcher(step.inputs) if step.inputs else None
+        changed = sorted(p for p in paths if matches is None or matches(p))
+        if _index is not None:
+            diff = [[p, base_states.get(p, ""), _index.head_state(p)] for p in changed]
+        else:
+            changed_set = set(changed)
+            head = {path: f"{mode} {oid}" for path, mode, oid in files if path in changed_set}
+            diff = [[p, base_states.get(p, ""), head.get(p, "")] for p in changed]
         # A path the diff names that is the same at both ends: the base is not the diff's, so the key would lie.
         if all(b != h for _p, b, h in diff):
             own = step.key_inputs or tuple(g for g in step.inputs if "**" not in g)
-            keep = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in own)) if own else None
+            if not own:
+                own_files: list[list[str]] = []
+            elif _index is not None:
+                own_files = _index.match(own)
+            else:
+                keep = input_matcher(own)
+                own_files = [[p, m, o] for p, m, o in files if keep(p)]
             doc = {"shadow": "diff", "v": STEP_KEY_VERSION,
                    "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about")},
                    "setup": table.setup.get(step.job, ""),
                    "tools": {t: table.tools[t] for t in sorted(step.needs)},
-                   "pipeline": pipeline_files(files, step.job, blocks),
+                   "pipeline": pipeline_files(files, step.job, blocks, _index=_index),
                    "machine": {v: env.get(v, "") for v in MACHINE_VARS},
-                   "own": [] if keep is None else [[p, m, o] for p, m, o in files if keep.match(p)],
+                   "own": own_files,
                    "diff": diff}
             out["diff"] = hash_doc(doc)
     return out
+
+
+PRISM_AC_SCOPE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+PRISM_AC_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+PRISM_AC_MAX_BYTES = 64 * 1024
+PRISM_AC_HAS_BATCH = 1000
+PRISM_AC_TTL_S = 14 * 24 * 3600
+PRISM_DAEMON_HAS_BATCH = 256
+PRISM_DAEMON_TIMEOUT_S = 0.25
+
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+
+
+class _MockAwareHttpPool:
+    """Thin wrapper around deadline_http.ConnectionPool that honors patched urllib.request.urlopen in tests."""
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool) -> None:
+        self._pool = pool
+
+    def request(self, req, seconds: float = 30.0, *, follow_redirects: bool = True,
+                max_bytes: int | None = None, raise_errors: bool = False):
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            try:
+                with opener(req, timeout=seconds) as resp:
+                    raw = resp.read(max_bytes + 1) if max_bytes is not None else resp.read()
+                    if max_bytes is not None and len(raw) > max_bytes:
+                        raise ValueError(f"response over {max_bytes} bytes")
+                    return getattr(resp, "status", 200), raw, getattr(resp, "headers", {})
+            except urllib.error.HTTPError as err:
+                if raise_errors:
+                    raise
+                raw = err.read(max_bytes) if getattr(err, "fp", None) is not None else b""
+                return err.code, raw, getattr(err, "headers", {})
+        return self._pool.request(
+            req,
+            seconds=seconds,
+            follow_redirects=follow_redirects,
+            max_bytes=max_bytes,
+            raise_errors=raise_errors,
+        )
+
+    def close(self) -> None:
+        close = getattr(self._pool, "close", None)
+        if close is not None:
+            close()
+
+    def __getattr__(self, name: str):
+        return getattr(self._pool, name)
+
+
+def _make_http_pool(max_per_host: int = 16):
+    """Return a keep-alive deadline_http.ConnectionPool, falling back to deadline_http on older overlays."""
+    http = _deadline_http()
+    pool_cls = getattr(http, "ConnectionPool", None)
+    pool = pool_cls(max_per_host=max_per_host) if pool_cls is not None else http
+    return _MockAwareHttpPool(pool)
+
+
+def _decode_chunked_bytes(data: bytes, max_bytes: int) -> bytes | None:
+    out = bytearray()
+    pos = 0
+    n = len(data)
+    while True:
+        crlf = data.find(b"\r\n", pos)
+        if crlf == -1:
+            return None
+        size_line = data[pos:crlf].split(b";", 1)[0].strip()
+        try:
+            chunk_len = int(size_line, 16)
+        except ValueError:
+            return None
+        if chunk_len < 0:
+            return None
+        pos = crlf + 2
+        if chunk_len == 0:
+            return bytes(out)
+        if len(out) + chunk_len > max_bytes or pos + chunk_len + 2 > n:
+            return None
+        out.extend(data[pos : pos + chunk_len])
+        pos += chunk_len
+        if data[pos : pos + 2] != b"\r\n":
+            return None
+        pos += 2
+
+
+def _prismd_uds_request(
+    sock_path: str,
+    method: str,
+    path: str,
+    *,
+    body: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = PRISM_DAEMON_TIMEOUT_S,
+    max_bytes: int = PRISM_AC_MAX_BYTES,
+) -> tuple[int, bytes] | None:
+    """Bounded HTTP/1.1 call over AF_UNIX to local prismd L1 Action Cache (fail-open -> None)."""
+    deadline = time.monotonic() + max(0.01, timeout)
+    req_lines = [f"{method} {path} HTTP/1.1", "Host: localhost", "Connection: close"]
+    if headers:
+        for k, v in headers.items():
+            req_lines.append(f"{k}: {v}")
+    payload = body if body is not None else b""
+    if body is not None:
+        req_lines.append(f"Content-Length: {len(payload)}")
+    raw_req = ("\r\n".join(req_lines) + "\r\n\r\n").encode("ascii") + payload
+    max_resp = max_bytes + 8192
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        sock.settimeout(left)
+        sock.connect(sock_path)
+        view = memoryview(raw_req)
+        sent = 0
+        while sent < len(raw_req):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            sock.settimeout(left)
+            n = sock.send(view[sent:])
+            if n <= 0:
+                return None
+            sent += n
+        chunks: list[bytes] = []
+        total = 0
+        while total <= max_resp:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            sock.settimeout(left)
+            chunk = sock.recv(8192)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > max_resp:
+            return None
+    except (OSError, TimeoutError):
+        return None
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    raw_resp = b"".join(chunks)
+    head, sep, rest = raw_resp.partition(b"\r\n\r\n")
+    if not sep:
+        return None
+    header_lines = head.split(b"\r\n")
+    if not header_lines:
+        return None
+    parts = header_lines[0].decode("latin1", "replace").split(" ", 2)
+    if len(parts) < 2 or not parts[1].isdigit():
+        return None
+    status = int(parts[1])
+    resp_headers: dict[str, str] = {}
+    for hline in header_lines[1:]:
+        if b":" in hline:
+            k, v = hline.split(b":", 1)
+            resp_headers[k.decode("latin1", "replace").strip().lower()] = v.decode("latin1", "replace").strip()
+    if resp_headers.get("transfer-encoding", "").lower() == "chunked":
+        decoded = _decode_chunked_bytes(rest, max_bytes)
+        return (status, decoded) if decoded is not None else None
+    if "content-length" in resp_headers:
+        try:
+            clen = int(resp_headers["content-length"])
+        except ValueError:
+            return None
+        if clen < 0 or clen > max_bytes or len(rest) < clen:
+            return None
+        return status, rest[:clen]
+    if len(rest) > max_bytes:
+        return None
+    return status, rest
+
+
+def prism_ac_scope(step_name: str, tenant: str = "") -> str:
+    """Map STEP_NAME (and optional TENANT prefix) into prism-blobs AC_SCOPE (`^[a-z0-9][a-z0-9._-]{0,63}$`)."""
+    raw = re.sub(r"[^a-z0-9._-]+", "-", (step_name or "").strip().lower()).strip("._-")
+    if not raw:
+        raw = "step"
+    if not raw[0].isalnum():
+        raw = "s-" + raw
+    base = f"step.{raw}"
+    t_clean = (tenant or "").strip().lower()
+    if t_clean.startswith("x/"):
+        t_clean = t_clean[2:]
+    t_clean = re.sub(r"[^a-z0-9_-]+", "-", t_clean).strip("_-")
+    full = f"x.{t_clean}.{base}" if t_clean else base
+    if len(full) <= 64 and PRISM_AC_SCOPE_RE.match(full):
+        return full
+    digest = hashlib.sha256(full.encode("utf-8")).hexdigest()[:8]
+    prefix = full[:55].rstrip("._-")
+    if not prefix or not prefix[0].isalnum():
+        prefix = "s"
+    return f"{prefix}-{digest}"[:64]
+
+
+def _read_token_file(path_str: str) -> str:
+    if not path_str:
+        return ""
+    try:
+        return Path(path_str).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+class PrismActionCache:
+    """Plain-HTTPS (443) Buck2 action-cache client for workers/prism-blobs (`/ac/<scope>/<digest64>` + `POST /ac/has`).
+
+    Designed for Cloud VMs and external tenants without Tailscale, SSH, or controller connectivity:
+    - Uses Bearer auth (`PRISM_TOKEN` for read-write, `PRISM_READ_TOKEN` for read-only, `TENANT_TOKENS` for isolated
+      `x/<tenant>/ac/` namespaces) over `deadline_http.request` (no bare urlopen).
+    - Supports batch `POST /ac/has` pre-filtering so multi-step jobs avoid wasted 404 GETs.
+    - Gracefully ignores HTTP 403 on PUT/DELETE (latching read-only without failing the job).
+    - Evicts stale cached entries via `DELETE /ac/<scope>/<digest64>` on audited failures (fail-closed).
+    """
+
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        *,
+        write: bool = True,
+        read_only: bool = False,
+        tenant: str = "",
+        meta: dict[str, str] | None = None,
+        timeout: float = 4.0,
+        write_headers: dict[str, str] | None = None,
+        daemon_socket: str | None = None,
+        daemon_timeout: float = PRISM_DAEMON_TIMEOUT_S,
+    ) -> None:
+        self.url = url.rstrip("/")
+        self.token = token
+        self.write = bool(write) and not bool(read_only)
+        self.read_only = bool(read_only) or not bool(write)
+        self.tenant = tenant.strip()
+        self.meta = dict(meta or {})
+        self.timeout = timeout
+        self.write_headers = dict(write_headers or {})
+        self.daemon_socket = (daemon_socket or "").strip() or None
+        self.daemon_timeout = daemon_timeout
+        self.error = ""
+        self.down = False
+        self.write_down = False
+        self.stored = 0
+        # Standalone PrismActionCache does not pollute R2 /ac/ with @shadow-* keys.
+        self.shadow = False
+        self.nodiff_reuse = os.environ.get("CI_STEP_NODIFF_REUSE", "1").lower() not in ("off", "0", "false")
+        self.clean_reuse = os.environ.get("CI_STEP_CLEAN_REUSE", "1").lower() not in ("off", "0", "false")
+        self._state_lock = threading.Lock()
+        self._pool = _make_http_pool(max_per_host=16)
+
+    @classmethod
+    def from_env(
+        cls,
+        env: Mapping[str, str],
+        *,
+        meta: dict[str, str] | None = None,
+        write_allowed: bool = True,
+    ) -> "PrismActionCache | None":
+        url = (env.get("CI_PRISM_AC_URL") or env.get("CMUX_PRISM_AC_URL") or "").strip()
+        if not url:
+            return None
+        token = ""
+        inferred_ro = False
+        for key_file in ("CI_PRISM_AC_TOKEN_FILE", "CMUX_PRISM_AC_TOKEN_FILE"):
+            tok = _read_token_file((env.get(key_file) or "").strip())
+            if tok:
+                token = tok
+                break
+        if not token:
+            for var, ro in (
+                ("CI_PRISM_AC_TOKEN", False),
+                ("CMUX_PRISM_AC_TOKEN", False),
+                ("PRISM_TOKEN", False),
+                ("PRISM_READ_TOKEN", True),
+            ):
+                val = (env.get(var) or "").strip()
+                if val:
+                    token = val
+                    inferred_ro = ro
+                    break
+        ro_raw = (env.get("CI_PRISM_AC_READ_ONLY") or env.get("CMUX_PRISM_AC_READ_ONLY") or "").strip().lower()
+        if ro_raw in ("1", "true", "on", "yes"):
+            read_only = True
+        elif ro_raw in ("0", "false", "off", "no"):
+            read_only = False
+        else:
+            read_only = inferred_ro
+        if not write_allowed:
+            read_only = True
+        tenant = (env.get("CI_PRISM_AC_TENANT") or env.get("CMUX_PRISM_AC_TENANT") or "").strip()
+        guest_class = (env.get("CI_PRISM_AC_GUEST_CLASS") or env.get("CMUX_PRISM_AC_GUEST_CLASS") or "").strip()
+        w_tok = ""
+        for kf in ("CI_PRISM_AC_WRITE_TOKEN_FILE", "CMUX_PRISM_AC_WRITE_TOKEN_FILE"):
+            w_tok = _read_token_file((env.get(kf) or "").strip())
+            if w_tok:
+                break
+        if not w_tok:
+            w_tok = (env.get("CI_PRISM_AC_WRITE_TOKEN") or env.get("CMUX_PRISM_AC_WRITE_TOKEN") or "").strip()
+        write_headers = (
+            {"X-Prism-Guest-Class": guest_class, "X-Prism-Write-Token": w_tok}
+            if guest_class and w_tok
+            else {}
+        )
+        daemon_socket = (env.get("PRISM_DAEMON_SOCKET") or "").strip() or None
+        return cls(
+            url,
+            token,
+            write=not read_only,
+            read_only=read_only,
+            tenant=tenant,
+            meta=meta,
+            write_headers=write_headers,
+            daemon_socket=daemon_socket,
+        )
+
+    def _failed(self, what: str, err: object) -> None:
+        with self._state_lock:
+            if not self.error:
+                self.error = f"{what} failed: {str(err)[:160]}"
+
+    def _headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        hdrs = {"User-Agent": USER_AGENT}
+        if self.token:
+            hdrs["Authorization"] = f"Bearer {self.token}"
+        if extra:
+            hdrs.update(extra)
+        return hdrs
+
+    def _call_timeout(self, attempt: int) -> float:
+        return self.timeout if attempt == 0 else max(self.timeout * 3, RETRY_TIMEOUT)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        max_bytes: int | None = None,
+        is_write: bool = False,
+    ) -> tuple[int | None, bytes]:
+        if (is_write and self.write_down) or (not is_write and self.down):
+            return None, b""
+        hdrs = self._headers(extra_headers)
+        url = f"{self.url}{path}"
+        for attempt in range(RETRY_CALLS):
+            if (is_write and self.write_down) or (not is_write and self.down):
+                return None, b""
+            req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+            try:
+                status, data, _resp_headers = self._pool.request(
+                    req,
+                    seconds=self._call_timeout(attempt),
+                    follow_redirects=False,
+                    max_bytes=max_bytes,
+                    raise_errors=False,
+                )
+            except (OSError, ValueError) as err:
+                if isinstance(err, OSError) and attempt + 1 < RETRY_CALLS:
+                    continue
+                self._failed(f"prism-ac {method.lower()}", err)
+                if isinstance(err, OSError):
+                    if is_write:
+                        self.write_down = True
+                    else:
+                        self.down = True
+                return None, b""
+            if status in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                continue
+            return status, data
+        return None, b""
+
+    def has_many(self, items: list[tuple[str, str]]) -> set[tuple[str, str]]:
+        """Batch-probe `POST /ac/has` for (key, step) pairs; returns the subset present in R2."""
+        if self.down or not items:
+            return set()
+        line_to_pairs: dict[str, list[tuple[str, str]]] = {}
+        lines: list[str] = []
+        for key, step in items:
+            if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+                continue
+            scope = prism_ac_scope(step, tenant=self.tenant)
+            line = f"{scope}/{key}"
+            if line not in line_to_pairs:
+                line_to_pairs[line] = []
+                lines.append(line)
+            line_to_pairs[line].append((key, step))
+        if not lines:
+            return set()
+        found: set[tuple[str, str]] = set()
+        for start in range(0, len(lines), PRISM_AC_HAS_BATCH):
+            chunk = lines[start : start + PRISM_AC_HAS_BATCH]
+            body = ("\n".join(chunk) + "\n").encode("utf-8")
+            status, raw = self._request(
+                "POST",
+                "/ac/has",
+                body=body,
+                extra_headers={"Content-Type": "text/plain; charset=utf-8"},
+                max_bytes=256 << 10,
+                is_write=False,
+            )
+            if status != 200:
+                if status is not None and status != 404:
+                    self._failed("prism-ac has", f"HTTP {status}")
+                continue
+            for resp_line in raw.decode("utf-8", errors="replace").splitlines():
+                entry = resp_line.strip()
+                if entry in line_to_pairs:
+                    for pair in line_to_pairs[entry]:
+                        found.add(pair)
+        return found
+
+    def _live_daemon_socket(self) -> str | None:
+        sock = self.daemon_socket
+        if not sock:
+            return None
+        try:
+            st = os.stat(sock)
+        except OSError:
+            return None
+        return sock if stat.S_ISSOCK(st.st_mode) else None
+
+    def _validate_doc(self, raw: bytes, key: str, step: str) -> dict | None:
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+        if not isinstance(doc, dict) or doc.get("key") != key or doc.get("step") != step or doc.get("outcome") != "pass":
+            return None
+        recorded_at = doc.get("recorded_at")
+        if recorded_at is not None:
+            try:
+                if time.time() - float(recorded_at) > PRISM_AC_TTL_S:
+                    return None
+            except (TypeError, ValueError):
+                return None
+        return doc
+
+    def _daemon_has_many(self, sock: str, items: list[tuple[str, str]]) -> set[tuple[str, str]]:
+        key_to_pairs: dict[str, list[tuple[str, str]]] = {}
+        keys_list: list[str] = []
+        for key, step in items:
+            if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+                continue
+            scope = prism_ac_scope(step, tenant=self.tenant)
+            entry = f"{scope}/{key}"
+            if entry not in key_to_pairs:
+                key_to_pairs[entry] = []
+                keys_list.append(entry)
+            key_to_pairs[entry].append((key, step))
+        if not keys_list:
+            return set()
+        found: set[tuple[str, str]] = set()
+        for start in range(0, len(keys_list), PRISM_DAEMON_HAS_BATCH):
+            chunk = keys_list[start : start + PRISM_DAEMON_HAS_BATCH]
+            body = json.dumps({"keys": chunk}, separators=(",", ":")).encode("utf-8")
+            resp = _prismd_uds_request(
+                sock,
+                "POST",
+                "/v1/ac/has",
+                body=body,
+                headers={"Content-Type": "application/json"},
+                timeout=self.daemon_timeout,
+                max_bytes=256 << 10,
+            )
+            if resp is None or resp[0] != 200:
+                return set()
+            try:
+                parsed = json.loads(resp[1].decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return set()
+            present = parsed.get("present") if isinstance(parsed, dict) else None
+            if not isinstance(present, list):
+                return set()
+            for entry in present:
+                if isinstance(entry, str) and entry in key_to_pairs:
+                    for pair in key_to_pairs[entry]:
+                        found.add(pair)
+        return found
+
+    def _daemon_get(self, sock: str, key: str, step: str) -> dict | None:
+        if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return None
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        resp = _prismd_uds_request(
+            sock,
+            "GET",
+            f"/v1/ac/{scope}/{key}",
+            timeout=self.daemon_timeout,
+            max_bytes=PRISM_AC_MAX_BYTES,
+        )
+        if resp is None or resp[0] != 200:
+            return None
+        return self._validate_doc(resp[1], key, step)
+
+    def _daemon_put(self, sock: str, key: str, step: str, body: bytes) -> bool:
+        if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return False
+        if not body or len(body) > PRISM_AC_MAX_BYTES:
+            return False
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        resp = _prismd_uds_request(
+            sock,
+            "PUT",
+            f"/v1/ac/{scope}/{key}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Prism-TTL-Seconds": str(PRISM_AC_TTL_S),
+            },
+            timeout=self.daemon_timeout,
+            max_bytes=8192,
+        )
+        return resp is not None and resp[0] in (200, 201, 204)
+
+    def _daemon_delete(self, sock: str, key: str, step: str) -> None:
+        if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        _prismd_uds_request(
+            sock,
+            "DELETE",
+            f"/v1/ac/{scope}/{key}",
+            timeout=self.daemon_timeout,
+            max_bytes=8192,
+        )
+
+    def _remote_lookup(self, key: str, step: str, *, backfill_sock: str | None = None) -> dict | None:
+        if self.down or "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return None
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        status, raw = self._request(
+            "GET",
+            f"/ac/{scope}/{key}",
+            extra_headers={"Accept": "application/json"},
+            max_bytes=PRISM_AC_MAX_BYTES,
+            is_write=False,
+        )
+        if status == 404 or status is None:
+            return None
+        if status != 200:
+            self._failed("prism-ac lookup", f"HTTP {status}")
+            return None
+        doc = self._validate_doc(raw, key, step)
+        if doc is not None and backfill_sock:
+            self._daemon_put(backfill_sock, key, step, raw)
+        return doc
+
+    def lookup(self, key: str, step: str, audit: bool = False) -> dict | None:
+        if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return None
+        sock = self._live_daemon_socket()
+        if sock:
+            local_hit = self._daemon_get(sock, key, step)
+            if local_hit is not None:
+                return local_hit
+        return self._remote_lookup(key, step, backfill_sock=sock)
+
+    def lookup_many(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
+        """Pre-probe local prismd AF_UNIX L1 (`/v1/ac/has`), then batch-probe remote `/ac/has` for misses."""
+        results: dict[str, dict | None] = {name: None for name, _key, _audit in items}
+        if not items:
+            return results
+        unique: list[tuple[str, str, bool]] = []
+        seen_pairs: set[tuple[str, str]] = set()
+        for name, key, is_audit in items:
+            if (name, key) not in seen_pairs:
+                seen_pairs.add((name, key))
+                unique.append((name, key, is_audit))
+
+        sock = self._live_daemon_socket()
+        if sock:
+            local_present = self._daemon_has_many(sock, [(key, name) for name, key, _audit in unique])
+            for name, key, _audit in unique:
+                if (key, name) in local_present:
+                    hit = self._daemon_get(sock, key, name)
+                    if hit is not None:
+                        results[name] = hit
+
+        missed = [(name, key, is_audit) for name, key, is_audit in unique if results.get(name) is None]
+        if self.down or not missed:
+            return results
+        present = self.has_many([(key, name) for name, key, _audit in missed])
+        to_fetch = [(name, key, is_audit) for name, key, is_audit in missed if (key, name) in present]
+        if not to_fetch:
+            return results
+        if len(to_fetch) == 1:
+            name, key, _audit = to_fetch[0]
+            results[name] = self._remote_lookup(key, name, backfill_sock=sock)
+            return results
+        with ThreadPoolExecutor(max_workers=min(16, len(to_fetch))) as pool:
+            fetched = list(pool.map(lambda it: self._remote_lookup(it[1], it[0], backfill_sock=sock), to_fetch))
+        for (name, _key, _audit), hit in zip(to_fetch, fetched):
+            results[name] = hit
+        return results
+
+    def prefetch(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
+        return self.lookup_many(items)
+
+    def post(self, key: str, step: str, outcome: str, seconds: float, audit: bool = False) -> None:
+        if "@shadow-" in step or not self.write or self.read_only or self.write_down:
+            return
+        if not PRISM_AC_HEX64_RE.match(key):
+            return
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        sock = self._live_daemon_socket()
+        if outcome == "fail":
+            # Fail-closed eviction on audited mismatch (local L1 + remote L2).
+            if sock:
+                self._daemon_delete(sock, key, step)
+            status, _ = self._request(
+                "DELETE",
+                f"/ac/{scope}/{key}",
+                extra_headers=self.write_headers,
+                is_write=True,
+            )
+            if status == 403:
+                with self._state_lock:
+                    self.read_only = True
+                    self.write = False
+            elif status is not None and status not in (200, 204, 404):
+                self._failed("prism-ac evict", f"HTTP {status}")
+            return
+        if outcome != "pass":
+            return
+        now_ts = time.time()
+        payload = {
+            "v": 1,
+            "key": key,
+            "step": step,
+            "outcome": "pass",
+            "seconds": round(seconds, 1),
+            "recorded_at": now_ts,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts)),
+            **self.meta,
+        }
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        if not body or len(body) > PRISM_AC_MAX_BYTES:
+            return
+        if sock:
+            self._daemon_put(sock, key, step, body)
+        extra = {"Content-Type": "application/json", **self.write_headers}
+        status, _ = self._request(
+            "PUT",
+            f"/ac/{scope}/{key}",
+            body=body,
+            extra_headers=extra,
+            is_write=True,
+        )
+        if status == 403:
+            # Read-only Cloud VM token or untrusted writer: degrade gracefully without erroring.
+            with self._state_lock:
+                self.read_only = True
+                self.write = False
+            return
+        if status is not None and 200 <= status < 300:
+            with self._state_lock:
+                self.stored += 1
+        elif status is not None:
+            self._failed("prism-ac write", f"HTTP {status}")
 
 
 class StepResults:
     """The fleet controller's step-result store. Every error is a miss and a write that did not happen."""
 
     def __init__(self, url: str, write: bool, meta: dict[str, str], timeout: float = 4.0,
-                 oidc: tuple[str, str] | None = None) -> None:
+                 oidc: tuple[str, str] | None = None, prism_ac: PrismActionCache | None = None,
+                 batch: bool | None = None) -> None:
         # With oidc (the job's ACTIONS_ID_TOKEN_REQUEST_URL and _TOKEN) the store is the controller's public route,
         # which takes a GitHub Actions OIDC token: the Linux runner pool is off the tailnet, so the tailnet route
         # timed out there and nothing was ever stored (2026-11-25).
@@ -861,47 +2517,86 @@ class StepResults:
         self.stored = 0  # writes the store took
         # Shadow keys (the module's "Shadow keys"): looked up and stored beside the real key, never a skip.
         self.shadow = os.environ.get("CI_STEP_SHADOW", "").lower() not in ("off", "0", "false")
+        # Proven nodiff real-key promotion: steps with `reads_diff = false` key directly on the diff-free tree key
+        # (paths=None) so passes reuse across any change list on the same matched input tree. Off: CI_STEP_NODIFF_REUSE=off.
+        self.nodiff_reuse = os.environ.get("CI_STEP_NODIFF_REUSE", "1").lower() not in ("off", "0", "false")
+        # Clean-head-pass tree-key reuse for pure-tree new_red_only.sh steps: when head passes cleanly
+        # (CI_NEW_RED_ONLY_EXCUSED_FILE empty), the verdict depends only on the head tree; base-excused passes
+        # are never stored and audited base-excused runs evict any stale pass. Off: CI_STEP_CLEAN_REUSE=off.
+        self.clean_reuse = os.environ.get("CI_STEP_CLEAN_REUSE", "1").lower() not in ("off", "0", "false")
+        self._oidc_lock = threading.Lock()
+        self._oidc_tokens: dict[str, tuple[str, float]] = {}
+        self._state_lock = threading.Lock()
+        self.prism_ac = prism_ac
+        self._pool = _make_http_pool(max_per_host=16)
+        self._batch_supported = (
+            bool(batch)
+            if batch is not None
+            else os.environ.get("CI_STEP_RESULTS_BATCH", "").lower() in ("1", "true", "on")
+        )
 
     def failed(self, what: str, err: Exception) -> None:
-        if not self.error:
-            code = getattr(err, "code", None)
-            reason = getattr(err, "reason", None) or err
-            self.error = f"{what} {'HTTP ' + str(code) if code else 'failed'}: {str(reason)[:160]}"
+        with self._state_lock:
+            if not self.error:
+                code = getattr(err, "code", None)
+                reason = getattr(err, "reason", None) or err
+                self.error = f"{what} {'HTTP ' + str(code) if code else 'failed'}: {str(reason)[:160]}"
 
-    def headers(self) -> dict[str, str]:
-        """A fresh OIDC token per call: one lives minutes, and a job's writes come at its end.
+    def _invalidate_oidc(self, phase: str, token: str | None = None) -> None:
+        with self._oidc_lock:
+            current = self._oidc_tokens.get(phase)
+            if current is not None and (token is None or current[0] == token):
+                self._oidc_tokens.pop(phase, None)
+
+    def headers(self, phase: str = "default") -> dict[str, str]:
+        """Reuse a minted OIDC token per phase ("lookup" vs "write") for OIDC_TOKEN_TTL seconds.
+
+        Keeping lookup and write phases separate ensures end-of-job writes get a fresh token while
+        reusing one mint across all calls in a phase.
 
         Always a named User-Agent: Cloudflare in front of gh-events.cmux.com refuses Python's default
         one ("Python-urllib/3.x") with 403, error code 1010, before the controller sees the request."""
         if not self.oidc:
             return {"User-Agent": USER_AGENT}
-        url, bearer = self.oidc
-        sep = "&" if "?" in url else "?"
-        req = urllib.request.Request(f"{url}{sep}audience={OIDC_AUDIENCE}", headers={"Authorization": f"bearer {bearer}"})
-        # user-agent: GitHub's OIDC token URL, no CDN of ours
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            token = json.loads(resp.read()).get("value") or ""
-        if not token:
-            raise ValueError("the OIDC token request returned no token")
-        return {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
+        with self._oidc_lock:
+            now = time.monotonic()
+            cached = self._oidc_tokens.get(phase)
+            if cached and cached[0] and now < cached[1]:
+                return {"Authorization": f"Bearer {cached[0]}", "User-Agent": USER_AGENT}
+            url, bearer = self.oidc
+            sep = "&" if "?" in url else "?"
+            req = urllib.request.Request(f"{url}{sep}audience={OIDC_AUDIENCE}", headers={"Authorization": f"bearer {bearer}"})
+            # user-agent: GitHub's OIDC token URL, no CDN of ours
+            _status, raw, _resp_headers = self._pool.request(
+                req,
+                seconds=self.timeout,
+                follow_redirects=False,
+                max_bytes=64 << 10,
+                raise_errors=True,
+            )
+            token = json.loads(raw).get("value") or ""
+            if not token:
+                raise ValueError("the OIDC token request returned no token")
+            self._oidc_tokens[phase] = (token, time.monotonic() + OIDC_TOKEN_TTL)
+            return {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
 
     @classmethod
-    def from_env(cls, env: dict[str, str]) -> "StepResults | None":
+    def from_env(cls, env: dict[str, str]) -> "StepResults | PrismActionCache | None":
         switch = env.get("CI_STEP_RESULTS", "").lower()
         if switch in ("off", "0", "false"):
             return None
         if env.get("GITHUB_ACTIONS") != "true":
-            # Off Actions only when asked: the build fleet's pool runs a pull request's fast tier as a controller
-            # job (cmuxterm-hq fast_verdict.sh), on the tailnet, and names its run and whether it may write.
-            if switch not in ("on", "1", "true"):
-                return None
             meta = {"repo": env.get("CI_STEP_RESULTS_REPO", ""), "sha": env.get("CI_STEP_RESULTS_SHA", ""),
                     "run_url": env.get("CI_STEP_RESULTS_RUN_URL", ""),
                     "runner": env.get("CI_STEP_RESULTS_RUNNER", "") or os.uname().nodename}
             write = env.get("CI_STEP_RESULTS_WRITE", "1").lower() not in ("off", "0", "false")
-            return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta)
-        if env.get("RUNNER_ENVIRONMENT") == "github-hosted":
-            return None  # a GitHub VM is not on the tailnet: every lookup would wait to fail
+            prism_ac = PrismActionCache.from_env(env, meta=meta, write_allowed=write)
+            # Off Actions: Cloud VMs with CI_PRISM_AC_URL / CMUX_PRISM_AC_URL hit prism-blobs /ac/ over plain HTTPS
+            # with zero Tailscale or controller dependency; fleet pool jobs with CI_STEP_RESULTS=on keep the controller.
+            if switch not in ("on", "1", "true"):
+                return prism_ac
+            batch = env.get("CI_STEP_RESULTS_BATCH", "1").lower() not in ("0", "false", "off")
+            return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac, batch=batch)
         write = True
         if env.get("GITHUB_EVENT_NAME", "").startswith("pull_request"):
             try:
@@ -916,59 +2611,196 @@ class StepResults:
             run_url += f"/attempts/{env['GITHUB_RUN_ATTEMPT']}"
         meta = {"repo": env.get("GITHUB_REPOSITORY", ""), "sha": env.get("GITHUB_SHA", ""), "run_url": run_url,
                 "runner": env.get("RUNNER_NAME", "")}
+        prism_ac = PrismActionCache.from_env(env, meta=meta, write_allowed=write)
+        if env.get("RUNNER_ENVIRONMENT") == "github-hosted":
+            # A GitHub VM is not on the tailnet, but can still hit public HTTPS prism-blobs /ac/ when configured.
+            return prism_ac
         oidc = (env.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""), env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""))
+        batch = env.get("CI_STEP_RESULTS_BATCH", "1").lower() not in ("0", "false", "off")
         if all(oidc):
-            return cls(env.get("CI_STEP_RESULTS_PUBLIC_URL") or PUBLIC_CONTROLLER, write, meta, oidc=oidc)
-        return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta)
+            return cls(env.get("CI_STEP_RESULTS_PUBLIC_URL") or PUBLIC_CONTROLLER, write, meta, oidc=oidc,
+                       prism_ac=prism_ac, batch=batch)
+        return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac, batch=batch)
 
     def lookup(self, key: str, step: str, audit: bool = False) -> dict | None:
         if self.down:
             return None
         query = urllib.parse.urlencode({"key": key, "step": step, **({"audit": "1"} if audit else {})})
+        found = None
         for attempt in range(RETRY_CALLS):
-            try:
-                req = urllib.request.Request(f"{self.url}?{query}", headers=self.headers())
-                with urllib.request.urlopen(req, timeout=self.call_timeout(attempt)) as resp:
-                    found = json.loads(resp.read())
-                break
-            except urllib.error.HTTPError as err:
-                if err.code == 404:  # 404 is the store's plain miss
-                    return None
-                if err.code in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
-                    continue
-                self.failed("lookup", err)
+            if self.down:
                 return None
+            hdrs: dict[str, str] = {}
+            try:
+                hdrs = self.headers("lookup")
+                req = urllib.request.Request(f"{self.url}?{query}", headers=hdrs)
+                status, raw, _resp_headers = self._pool.request(
+                    req,
+                    seconds=self.call_timeout(attempt),
+                    follow_redirects=False,
+                    max_bytes=2 << 20,
+                    raise_errors=False,
+                )
             except (OSError, ValueError) as err:
                 if isinstance(err, OSError) and not self.down and attempt + 1 < RETRY_CALLS:
                     continue
                 self.failed("lookup", err)
                 self.down = isinstance(err, OSError)
                 return None
+            if status == 404:  # 404 is the store's plain miss
+                return None
+            if status == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
+                self._invalidate_oidc("lookup", hdrs.get("Authorization", "").removeprefix("Bearer "))
+                continue
+            if status in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                continue
+            if status != 200:
+                self.failed("lookup", RuntimeError(f"HTTP {status}"))
+                return None
+            try:
+                found = json.loads(raw)
+            except ValueError as err:
+                self.failed("lookup", err)
+                return None
+            break
         return found if isinstance(found, dict) and found.get("key") == key else None
 
+    def _lookup_batch(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None] | None:
+        """Single-round-trip POST <url>/batch lookup via deadline_http; returns None to fall back to GETs."""
+        if self.down or not self._batch_supported or not items:
+            return None
+        payload = json.dumps({
+            "items": [{"step": name, "key": key, "audit": bool(is_audit)} for name, key, is_audit in items],
+        }).encode("utf-8")
+        batch_url = f"{self.url}/batch"
+        for attempt in range(RETRY_CALLS):
+            if self.down:
+                return None
+            hdrs: dict[str, str] = {}
+            try:
+                hdrs = self.headers("lookup")
+                req = urllib.request.Request(
+                    batch_url,
+                    data=payload,
+                    method="POST",
+                    headers={"Content-Type": "application/json", "Accept": "application/json", **hdrs},
+                )
+                status, raw, _resp_headers = self._pool.request(
+                    req,
+                    seconds=self.call_timeout(attempt),
+                    follow_redirects=False,
+                    max_bytes=2 << 20,
+                    raise_errors=False,
+                )
+            except (OSError, ValueError) as err:
+                if isinstance(err, OSError) and not self.down and attempt + 1 < RETRY_CALLS:
+                    continue
+                self.failed("batch lookup", err)
+                self.down = isinstance(err, OSError)
+                return None
+            if status in (404, 405, 501):
+                with self._state_lock:
+                    self._batch_supported = False
+                return None
+            if status == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
+                self._invalidate_oidc("lookup", hdrs.get("Authorization", "").removeprefix("Bearer "))
+                continue
+            if status in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                continue
+            if status != 200:
+                self.failed("batch lookup", RuntimeError(f"HTTP {status}"))
+                return None
+            try:
+                doc = json.loads(raw.decode("utf-8"))
+            except ValueError as err:
+                self.failed("batch lookup", err)
+                return None
+            raw_results = doc.get("results") if isinstance(doc, dict) else None
+            if not isinstance(raw_results, dict):
+                return None
+            out: dict[str, dict | None] = {}
+            for name, key, _is_audit in items:
+                hit = raw_results.get(name)
+                out[name] = hit if isinstance(hit, dict) and hit.get("key") == key else None
+            return out
+        return None
+
+    def lookup_many(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
+        """Look up candidates in the controller (single-round-trip /batch when enabled, else bounded parallel GETs),
+        short-circuiting cleanly when controller is down, and falling back to prism-blobs /ac/ (batched POST /ac/has)."""
+        if not items:
+            return {}
+        unique: list[tuple[str, str, bool]] = []
+        seen_names: set[str] = set()
+        for name, key, is_audit in items:
+            if name not in seen_names:
+                seen_names.add(name)
+                unique.append((name, key, is_audit))
+        found: dict[str, dict | None] = {name: None for name, _k, _a in unique}
+        if not self.down:
+            batched = self._lookup_batch(unique) if self._batch_supported and len(unique) > 1 else None
+            if batched is not None:
+                found.update(batched)
+            elif not self.down:
+                if len(unique) == 1:
+                    name, key, is_audit = unique[0]
+                    found[name] = self.lookup(key, name, is_audit)
+                else:
+                    with ThreadPoolExecutor(max_workers=min(16, len(unique))) as pool:
+                        found = dict(zip(
+                            (name for name, _k, _a in unique),
+                            pool.map(lambda it: self.lookup(it[1], it[0], it[2]), unique),
+                        ))
+        if self.prism_ac is not None:
+            missed = [it for it in unique if not found.get(it[0])]
+            if missed:
+                for name, hit in self.prism_ac.lookup_many(missed).items():
+                    if hit:
+                        found[name] = hit
+        return found
+
+    def prefetch(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
+        return self.lookup_many(items)
+
     def post(self, key: str, step: str, outcome: str, seconds: float, audit: bool = False) -> None:
+        if self.prism_ac is not None and "@shadow-" not in step:
+            self.prism_ac.post(key, step, outcome, seconds, audit)
         if not self.write or self.write_down:
             return
         body = json.dumps({"key": key, "step": step, "outcome": outcome, "seconds": round(seconds, 1),
                            "audit": audit, **self.meta}).encode()
         for attempt in range(RETRY_CALLS):
+            if self.write_down:
+                return
+            hdrs: dict[str, str] = {}
             try:
+                hdrs = self.headers("write")
                 req = urllib.request.Request(self.url, data=body, method="POST",
-                                             headers={"Content-Type": "application/json", **self.headers()})
-                urllib.request.urlopen(req, timeout=self.call_timeout(attempt)).close()
-                self.stored += 1
-                return
-            except urllib.error.HTTPError as err:
-                if err.code in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
-                    continue
-                self.failed("write", err)
-                return
+                                             headers={"Content-Type": "application/json", **hdrs})
+                status, _raw, _resp_headers = self._pool.request(
+                    req,
+                    seconds=self.call_timeout(attempt),
+                    follow_redirects=False,
+                    max_bytes=64 << 10,
+                    raise_errors=False,
+                )
             except (OSError, ValueError) as err:
-                if isinstance(err, OSError) and attempt + 1 < RETRY_CALLS:
+                if isinstance(err, OSError) and not self.write_down and attempt + 1 < RETRY_CALLS:
                     continue
                 self.failed("write", err)
                 self.write_down = isinstance(err, OSError)
                 return
+            if 200 <= status < 300:
+                with self._state_lock:
+                    self.stored += 1
+                return
+            if status == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
+                self._invalidate_oidc("write", hdrs.get("Authorization", "").removeprefix("Bearer "))
+                continue
+            if status in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                continue
+            self.failed("write", RuntimeError(f"HTTP {status}"))
+            return
 
     def call_timeout(self, attempt: int) -> float:
         """The first call's bound, then a longer one: a busy controller answers late, not never."""
@@ -1032,7 +2864,8 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
     print(infra_failure.warning(step.name, "step", p, "it passed on the second try" if second.code == 0
                                 else f"it failed again (exit {second.code})"), flush=True)
     return Result(step, second.code, result.seconds + second.seconds,
-                  f"{result.output}\n[infra retry: {p.name}]\n{second.output}")
+                  f"{result.output}\n[infra retry: {p.name}]\n{second.output}",
+                  skipped=second.skipped, excused=second.excused, not_routed=second.not_routed)
 
 
 def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
@@ -1041,37 +2874,64 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
     The step sees CI_STEP_DEADLINE, the epoch second it is stopped at, so a step with a second phase (new_red_only.sh's
     base re-run) can fit it in the time left or say it has no verdict instead of being cut red."""
     start = time.monotonic()
-    env = dict(os.environ if env is None else env, CI_STEP_DEADLINE=str(int(time.time() + step.timeout)))
-    proc = subprocess.Popen(
-        ["bash", "-euo", "pipefail", "-c", step.run],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        env=env, start_new_session=True,
+    base_env = os.environ if env is None else env
+    temp_dir = base_env.get("RUNNER_TEMP") or None
+    if temp_dir and not os.path.isdir(temp_dir):
+        temp_dir = None
+    excused_fd, excused_path = tempfile.mkstemp(
+        prefix="ci-new-red-only-excused-",
+        dir=temp_dir,
     )
+    os.close(excused_fd)
+    env = dict(base_env, CI_STEP_DEADLINE=str(int(time.time() + step.timeout)), **{EXCUSED_FILE_ENV: excused_path})
+    excused = False
     try:
-        if stop is None:
-            out, _ = proc.communicate(timeout=step.timeout)
-        else:
-            deadline = start + step.timeout
-            while True:
-                if stop.is_set():
-                    raise subprocess.TimeoutExpired(step.run, step.timeout)
-                try:
-                    out, _ = proc.communicate(timeout=max(0.0, min(1.0, deadline - time.monotonic())))
-                    break
-                except subprocess.TimeoutExpired:
-                    if time.monotonic() >= deadline:
-                        raise
-        code: int | None = proc.returncode
-    except subprocess.TimeoutExpired:
-        # The step's own process group, which start_new_session made: its children go with it. A group that is
-        # gone (ESRCH), or on macOS one whose processes are all zombies (EPERM), has nothing left to stop.
+        proc = subprocess.Popen(
+            ["bash", "-euo", "pipefail", "-c", step.run],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env=env, start_new_session=True,
+        )
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
+            if stop is None:
+                out, _ = proc.communicate(timeout=step.timeout)
+            else:
+                deadline = start + step.timeout
+                while True:
+                    if stop.is_set():
+                        raise subprocess.TimeoutExpired(step.run, step.timeout)
+                    try:
+                        out, _ = proc.communicate(timeout=max(0.0, min(1.0, deadline - time.monotonic())))
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= deadline:
+                            raise
+            code: int | None = proc.returncode
+        except subprocess.TimeoutExpired:
+            # The step's own process group, which start_new_session made: its children go with it. A group that is
+            # gone (ESRCH), or on macOS one whose processes are all zombies (EPERM), has nothing left to stop.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            out = drain(proc)
+            code = None
+        try:
+            excused = os.path.getsize(excused_path) > 0
+        except OSError:
+            excused = False
+        if not excused and _uses_webviews_typecheck_gate(step) and any(m in (out or "") for m in _WEBVIEWS_EXCUSED_OUTPUT_MARKERS):
+            excused = True
+        not_routed = (
+            code == 0
+            and _uses_web_subareas_gate(step)
+            and bool(_WEB_SUBAREAS_NOT_ROUTED_RE.search(out or ""))
+        )
+    finally:
+        try:
+            os.unlink(excused_path)
+        except OSError:
             pass
-        out = drain(proc)
-        code = None
-    return Result(step, code, time.monotonic() - start, out or "")
+    return Result(step, code, time.monotonic() - start, out or "", excused=excused, not_routed=not_routed)
 
 
 def contended_retries(results: list[Result], run, out=sys.stdout) -> list[Result]:
@@ -1222,25 +3082,94 @@ def parse_only(text: str | None) -> list[str]:
 
 def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None, store: StepResults,
                    env: dict[str, str], root: Path, files: list[tuple[str, str, str]], tree: str,
-                   blocks: Mapping[str, str], keys: Mapping[str, str], found: Mapping[str, dict | None]) -> dict:
+                   blocks: Mapping[str, str], keys: Mapping[str, str], found: Mapping[str, dict | None],
+                   *, skip_nodiff: bool = False, skip_clean: bool = False,
+                   _index: TrackedFilesIndex | None = None) -> dict:
     """Each candidate's shadow keys and whether the store has a pass under each (the module's "Shadow keys"):
     {step: {"key": real key, "hit": bool, "shadow": {kind: key}, "would": {kind: bool}}}. Nothing is skipped."""
     base_states = None
     if paths is not None and any(s.key == "diff" for s in candidates):
         base = env.get("CI_DIFF_BASE") or "HEAD^1"
         base_states = diff_base_states(root, base, sorted(set(paths)))
+    index = _index if _index is not None else (TrackedFilesIndex(files) if len(candidates) > 1 else None)
     records = {}
     for s in candidates:
-        kinds = shadow_keys(s, table, files, tree, paths, env, blocks, base_states)
+        kinds = shadow_keys(s, table, files, tree, paths, env, blocks, base_states,
+                            skip_nodiff=skip_nodiff, skip_clean=skip_clean, _index=index)
         if kinds:
             records[s.name] = {"key": keys[s.name], "hit": bool(found.get(s.name)), "shadow": kinds, "would": {}}
     asks = [(name, kind, key) for name, r in records.items() for kind, key in r["shadow"].items()]
-    if asks:
-        with ThreadPoolExecutor(max_workers=min(16, len(asks))) as pool:
-            hits = list(pool.map(lambda a: store.lookup(a[2], f"{a[0]}@shadow-{a[1]}"), asks))
-        for (name, kind, _key), hit in zip(asks, hits):
-            records[name]["would"][kind] = bool(hit)
+    if asks and not (getattr(store, "down", False) and getattr(store, "prism_ac", None) is None):
+        if hasattr(store, "lookup_many"):
+            batch_items = [(f"{name}@shadow-{kind}", key, False) for name, kind, key in asks]
+            batched = store.lookup_many(batch_items)
+            for name, kind, _key in asks:
+                records[name]["would"][kind] = bool(batched.get(f"{name}@shadow-{kind}"))
+        else:
+            with ThreadPoolExecutor(max_workers=min(16, len(asks))) as pool:
+                hits = list(pool.map(lambda a: store.lookup(a[2], f"{a[0]}@shadow-{a[1]}"), asks))
+            for (name, kind, _key), hit in zip(asks, hits):
+                records[name]["would"][kind] = bool(hit)
     return records
+
+
+def _rmtree_entry(entry: Path) -> None:
+    try:
+        if entry.is_symlink() or not entry.is_dir():
+            entry.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(entry, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _remove_base_worktrees(root: Path, base_cache: Path) -> None:
+    """Remove shared new_red_only.sh base worktrees in parallel before pruning git worktree metadata.
+
+    `git worktree remove --force` deletes all ~91k files single-threaded (42-89 s on Linux runners after
+    every step has already finished). Removing top-level and second-level entries across a bounded thread
+    pool and then running `git worktree prune` reclaims the same disk space 4-8x faster.
+    """
+    wt_dirs = [p for p in base_cache.glob("*.tree") if p.is_dir()]
+    if not wt_dirs:
+        return
+    entries: list[Path] = []
+    for wt_dir in wt_dirs:
+        try:
+            top = list(wt_dir.iterdir())
+        except OSError:
+            top = []
+        for child in top:
+            if child.is_dir() and not child.is_symlink():
+                try:
+                    sub = list(child.iterdir())
+                except OSError:
+                    sub = []
+                if sub:
+                    entries.extend(sub)
+                    continue
+            entries.append(child)
+    workers = min(max(2, usable_cpus()), 8, max(1, len(entries)))
+    if entries:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(_rmtree_entry, entries))
+    for wt_dir in wt_dirs:
+        shutil.rmtree(wt_dir, ignore_errors=True)
+        if wt_dir.exists():
+            subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt_dir)],
+                           capture_output=True, check=False)
+    subprocess.run(["git", "-C", str(root), "worktree", "prune"], capture_output=True, check=False)
+
+
+def _post_many(store: StepResults, posts: list[tuple[str, str, str, float, bool]]) -> None:
+    """Write end-of-job results with a bounded thread pool, preserving non-fatal and write_down semantics."""
+    if not posts or not getattr(store, "write", True) or getattr(store, "write_down", False):
+        return
+    if len(posts) == 1:
+        store.post(*posts[0])
+        return
+    with ThreadPoolExecutor(max_workers=min(POST_WORKERS, len(posts))) as pool:
+        list(pool.map(lambda item: store.post(*item), posts))
 
 
 def shadow_report(records: dict, results: list[Result], store: StepResults, out=sys.stdout) -> None:
@@ -1249,15 +3178,22 @@ def shadow_report(records: dict, results: list[Result], store: StepResults, out=
     path = os.environ.get("CI_STEP_SHADOW_OUT", "")
     totals: dict[str, dict[str, float]] = {}
     lines = []
+    posts: list[tuple[str, str, str, float, bool]] = []
     for r in results:
         rec = records.get(r.step.name)
-        if rec is None or r.reused or r.skipped or r.code is None:
+        if rec is None or r.reused or r.skipped or r.not_routed or r.code is None:
             continue
+        clean_pass = r.ok and not r.excused
         row = {"step": r.step.name, "full_key": rec["key"], "full_hit": rec["hit"], "actual": "pass" if r.ok else "fail",
                "seconds": round(r.seconds, 1)}
+        if r.excused:
+            row["excused"] = True
         for kind, key in rec["shadow"].items():
             would = rec["would"].get(kind, False)
-            wrong = would and not r.ok
+            # A tree-only pass (nodiff or clean) holds only on a clean head pass: a base-excused failure means head
+            # was red and a prior clean-head pass did not hold.
+            holds = clean_pass if kind in ("nodiff", "clean") else r.ok
+            wrong = would and not holds
             row[f"{kind}_key"] = key
             row[f"would_reuse_{kind}"] = would
             row[f"wrong_pass_{kind}"] = wrong
@@ -1265,14 +3201,15 @@ def shadow_report(records: dict, results: list[Result], store: StepResults, out=
             t["steps"] += 1
             t["would"] += would
             t["wrong_pass"] += wrong
-            t["seconds"] += r.seconds if would and r.ok and not rec["hit"] else 0.0
-            if r.ok:
-                store.post(key, f"{r.step.name}@shadow-{kind}", "pass", r.seconds)
+            t["seconds"] += r.seconds if would and holds and not rec["hit"] else 0.0
+            if clean_pass:
+                posts.append((key, f"{r.step.name}@shadow-{kind}", "pass", r.seconds, False))
             elif wrong:
-                store.post(key, f"{r.step.name}@shadow-{kind}", "fail", r.seconds, audit=True)
+                posts.append((key, f"{r.step.name}@shadow-{kind}", "fail", r.seconds, True))
         line = "step-key-shadow=" + json.dumps(row, sort_keys=True, separators=(",", ":"))
         lines.append(line)
         print(line, file=out)
+    _post_many(store, posts)
     if path and lines:
         try:
             with open(path, "a", encoding="utf-8") as f:
@@ -1287,29 +3224,100 @@ def shadow_report(records: dict, results: list[Result], store: StepResults, out=
 
 def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store: StepResults,
                  env: dict[str, str], root: Path, out=sys.stdout,
-                 shadow: dict | None = None) -> tuple[list[Result], dict[str, str], set[str]]:
+                 shadow: dict | None = None,
+                 tree_cache: dict[str, object] | None = None) -> tuple[list[Result], dict[str, str], set[str]]:
     """Ask the store for each reusable step's key: the reused results, every step's key, the audited names. SHADOW,
     a dict, is filled with shadow_lookups' records when the store does shadow keys."""
     candidates = [s for s in steps if reusable(s)]
-    files = tracked_files(root) if candidates else None
+    ready_candidates: list[Step] = []
+    deferred_candidates: list[Step] = []
+    ready_built_hashes: dict[str, list[list[str]]] = {}
+    built_digest_cache: dict[tuple[str, int, int, int], str] = {}
+    if tree_cache is not None:
+        existing_cache = tree_cache.get("built_digest_cache")
+        if isinstance(existing_cache, dict):
+            built_digest_cache = existing_cache
+        else:
+            tree_cache["built_digest_cache"] = built_digest_cache
+    for s in candidates:
+        if _has_unbuilt_inputs(s, root):
+            deferred_candidates.append(s)
+            continue
+        bh = _built_inputs_digest(s, root, _digest_cache=built_digest_cache)
+        if bh is None:
+            deferred_candidates.append(s)
+            continue
+        ready_candidates.append(s)
+        if bh:
+            ready_built_hashes[s.name] = bh
+    files = tracked_files(root) if ready_candidates else None
     tree = head_tree(root) if files is not None else None
     if files is None or tree is None:
+        if deferred_candidates:
+            print(f"step-results prefetch: 0/0 hits in 0 ms, {len(deferred_candidates)} deferred (built_inputs)",
+                  file=out)
         return [], {}, set()
-    blocks = job_blocks(root, env, (s.job for s in candidates))
-    keys = {s.name: step_key(s, table, files, tree, paths, env, blocks) for s in candidates}
-    with ThreadPoolExecutor(max_workers=min(16, len(candidates))) as pool:
-        found = dict(zip(keys, pool.map(lambda s: store.lookup(keys[s.name], s.name, audited(keys[s.name], env)),
-                                        candidates)))
+    blocks = job_blocks(root, env, (s.job for s in ready_candidates))
+    index = TrackedFilesIndex(files)
+    if tree_cache is not None:
+        tree_cache["files"] = files
+        tree_cache["tree"] = tree
+        tree_cache["blocks"] = blocks
+        tree_cache["index"] = index
+    covered = (
+        sorted(covered_python_tests(steps, root))
+        if env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0"
+        and any(s.name.startswith("python-tests-reading-changes") for s in ready_candidates)
+        else []
+    )
+    if tree_cache is not None and env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0" and any(
+        s.name.startswith("python-tests-reading-changes") for s in ready_candidates
+    ):
+        tree_cache["covered"] = covered
+    use_nodiff = bool(getattr(store, "nodiff_reuse", False))
+    use_clean = bool(getattr(store, "clean_reuse", False))
+    keys = {
+        s.name: step_key(
+            s, table, files, tree,
+            None if ((use_nodiff and not s.reads_diff)
+                     or (use_clean and s.key != "diff" and _clean_head_tree_candidate(s)))
+            else paths,
+            env, blocks,
+            covered=covered if s.name.startswith("python-tests-reading-changes") else None,
+            built_hashes=ready_built_hashes.get(s.name),
+            _index=index,
+        )
+        for s in ready_candidates
+    }
+    audit_flags = {s.name: audited(keys[s.name], env) for s in ready_candidates}
+    lookup_items = [(s.name, keys[s.name], audit_flags[s.name]) for s in ready_candidates]
+    t0 = time.monotonic()
+    found: dict[str, dict | None] = {}
+    try:
+        if hasattr(store, "lookup_many"):
+            found = store.lookup_many(lookup_items) or {}
+        else:
+            with ThreadPoolExecutor(max_workers=min(16, max(1, len(ready_candidates)))) as pool:
+                found = dict(zip(keys, pool.map(lambda it: store.lookup(it[1], it[0], it[2]), lookup_items)))
+    except Exception as err:  # fail-closed: prefetch errors never crash the job
+        print(f"::warning title=Step results::prefetch failed ({type(err).__name__}: {err}); running steps without reuse",
+              file=out)
+        found = {}
+    elapsed_ms = int(round((time.monotonic() - t0) * 1000))
+    hit_count = sum(1 for hit in found.values() if hit)
+    deferred_note = f", {len(deferred_candidates)} deferred (built_inputs)" if deferred_candidates else ""
+    print(f"step-results prefetch: {hit_count}/{len(lookup_items)} hits in {elapsed_ms} ms{deferred_note}", file=out)
     if shadow is not None and getattr(store, "shadow", False):
         try:
-            shadow.update(shadow_lookups(table, candidates, paths, store, env, root, files, tree, blocks, keys, found))
+            shadow.update(shadow_lookups(table, ready_candidates, paths, store, env, root, files, tree, blocks, keys,
+                                         found, skip_nodiff=use_nodiff, skip_clean=use_clean, _index=index))
         except Exception as err:  # a shadow is a measurement: it never fails the job
             print(f"::warning title=Step results::shadow keys not computed: {err}", file=out)
     reused, audit = [], set()
     for name, hit in found.items():
-        if not hit:
+        if not hit or name not in keys:
             continue
-        if audited(keys[name], env):
+        if audit_flags.get(name):
             audit.add(name)
             print(f"Step {name}: a pass under its key ({hit.get('run_url', '?')}); audited, so it runs anyway.",
                   file=out)
@@ -1364,12 +3372,15 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
     if not steps:
         print(f"No step of job {job} is routed for this change.", file=out)
         return 0
+    all_routed_steps = list(steps)
     results: list[Result] = []
     keys: dict[str, str] = {}
     audit: set[str] = set()
     shadow: dict = {}
+    shared_tree_cache: dict[str, object] = {}
     if store is not None:
-        reused, keys, audit = reuse_passes(table, steps, paths, store, dict(os.environ), root, out, shadow)
+        reused, keys, audit = reuse_passes(table, steps, paths, store, dict(os.environ), root, out, shadow,
+                                           tree_cache=shared_tree_cache)
         for r in reused:
             print_log(r, out)
         results += reused
@@ -1383,6 +3394,11 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
     with tempfile.TemporaryDirectory(prefix="ci-tools-", dir=os.environ.get("RUNNER_TEMP") or None,
                                      ignore_cleanup_errors=True) as tools:
         env = step_env(os.environ, tools)
+        base_cache: Path | None = None
+        if not env.get("NEW_RED_ONLY_BASE_CACHE") and env.get("NEW_RED_ONLY_SHARED_BASE", "1") != "0":
+            base_cache = Path(tools) / "new-red-only-base"
+            base_cache.mkdir(exist_ok=True)
+            env["NEW_RED_ONLY_BASE_CACHE"] = str(base_cache)
         if named_step is None:
             env.pop("CI_STEP_NAMED", None)
         else:
@@ -1394,6 +3410,21 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             listed = Path(tools) / "changed-paths.txt"
             listed.write_text("".join(f"{p}\n" for p in paths), encoding="utf-8")
             env["CI_PATHS_FILE"] = str(listed)
+        env.pop(COVERED_PYTHON_TESTS_ENV, None)
+        if (
+            env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0"
+            and any(s.name.startswith("python-tests-reading-changes") for s in steps)
+        ):
+            cached_covered = shared_tree_cache.get("covered")
+            covered_list = (
+                list(cached_covered)
+                if isinstance(cached_covered, list)
+                else sorted(covered_python_tests(all_routed_steps, root))
+            )
+            if covered_list:
+                covered_file = Path(tools) / "covered-python-tests.txt"
+                covered_file.write_text("".join(f"{p}\n" for p in covered_list), encoding="utf-8")
+                env[COVERED_PYTHON_TESTS_ENV] = str(covered_file)
         ready = True
         if job in table.setup:
             setup = run_step(Step(name=f"setup ({job})", job=job, run=table.setup[job], timeout=SETUP_TIMEOUT,
@@ -1453,6 +3484,73 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             remote_runs = [remote_pool.submit(run_remote, s) for s in remote] if remote_pool else []
             with ThreadPoolExecutor(max_workers=max(limit, 1)) as pool:
 
+                deferred_lock = threading.Lock()
+                deferred_tree_cache: dict[str, object] = shared_tree_cache
+
+                def check_deferred_reuse(step: Step) -> Result | None:
+                    if store is None or not _step_built_inputs(step) or not reusable(step):
+                        return None
+                    with deferred_lock:
+                        if step.name in keys:
+                            return None
+                    with deferred_lock:
+                        bcache = deferred_tree_cache.setdefault("built_digest_cache", {})
+                    bh = _built_inputs_digest(step, root, _digest_cache=bcache if isinstance(bcache, dict) else None)
+                    if not bh:
+                        return None
+                    with deferred_lock:
+                        if "files" not in deferred_tree_cache:
+                            deferred_tree_cache["files"] = tracked_files(root)
+                            deferred_tree_cache["tree"] = (
+                                head_tree(root) if deferred_tree_cache["files"] is not None else None
+                            )
+                            deferred_tree_cache["blocks"] = (
+                                job_blocks(root, env, (step.job,)) if deferred_tree_cache["files"] is not None else {}
+                            )
+                            deferred_tree_cache["index"] = (
+                                TrackedFilesIndex(deferred_tree_cache["files"])
+                                if deferred_tree_cache["files"] is not None
+                                else None
+                            )
+                        d_files = deferred_tree_cache["files"]
+                        d_tree = deferred_tree_cache["tree"]
+                        d_blocks = deferred_tree_cache["blocks"]
+                        d_index = deferred_tree_cache.get("index")
+                    if d_files is None or d_tree is None:
+                        return None
+                    use_nodiff = bool(getattr(store, "nodiff_reuse", False))
+                    use_clean = bool(getattr(store, "clean_reuse", False))
+                    k = step_key(
+                        step, table, d_files, d_tree,
+                        None if ((use_nodiff and not step.reads_diff)
+                                 or (use_clean and step.key != "diff" and _clean_head_tree_candidate(step)))
+                        else paths,
+                        env, d_blocks,
+                        built_hashes=bh,
+                        _index=d_index,
+                    )
+                    is_audit = audited(k, env)
+                    with deferred_lock:
+                        keys[step.name] = k
+                    try:
+                        hit = store.lookup(k, step.name, is_audit)
+                    except Exception as err:
+                        print(f"::warning title=Step results::deferred lookup for {step.name} failed ({err}); running step",
+                              file=out)
+                        return None
+                    if not hit:
+                        return None
+                    if is_audit:
+                        with deferred_lock:
+                            audit.add(step.name)
+                        print(f"Step {step.name}: a pass under its key ({hit.get('run_url', '?')}); audited, so it runs anyway.",
+                              file=out)
+                        return None
+                    where = f"ran {hit.get('at', '?')} on {hit.get('runner') or '?'}, {hit.get('seconds', '?')} s"
+                    return Result(step, 0, 0.0,
+                                  f"Reused: this step's inputs (key {k[:16]}) passed in {hit.get('run_url', '?')} "
+                                  f"({where}); it did not run again.", reused=hit.get("run_url") or "?")
+
                 def run_and_print(step: Step) -> Result:
                     # fail_fast: once a blocking step is red the job is red and the re-run runs every step again,
                     # so a step not yet started would only spend the machine (253 of 493 linux runs were red on
@@ -1463,6 +3561,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                         print(f"::notice title=Step table::step {step.name} skipped: blocking step "
                               f"{red_name[0]} failed (fail-fast)", file=out)
                         return Result(step, 0, 0.0, "", skipped=True)
+                    deferred_hit = check_deferred_reuse(step)
+                    if deferred_hit is not None:
+                        print_log(deferred_hit, out)
+                        return deferred_hit
                     stop = red if fail_fast and not alone_on_red else None
                     result = run_step(step, env, stop)
                     if stop is not None and result.code is None and stop.is_set() and red_name \
@@ -1542,16 +3644,26 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             if remote_pool is not None:
                 results += [f.result() for f in remote_runs]
                 remote_pool.shutdown()
+        if base_cache is not None and base_cache.is_dir():
+            _remove_base_worktrees(root, base_cache)
     if store is not None:
+        posts: list[tuple[str, str, str, float, bool]] = []
         for r in results:
             key = keys.get(r.step.name)
-            if not key or r.reused or r.skipped or r.code is None:
+            if not key or r.reused or r.skipped or r.not_routed or r.code is None:
                 continue
-            if r.ok or r.step.name in audit:
-                store.post(key, r.step.name, "pass" if r.ok else "fail", r.seconds, audit=r.step.name in audit)
-            if r.step.name in audit and not r.ok:
+            if r.ok and not r.excused:
+                posts.append((key, r.step.name, "pass", r.seconds, r.step.name in audit))
+            elif r.ok and r.excused:
+                if r.step.name in audit:
+                    posts.append((key, r.step.name, "fail", r.seconds, True))
+                    print(f"::warning title=Step results::step {r.step.name} was excused by the base during audit: "
+                          f"a stored clean pass of the same inputs did not hold (the key is evicted)", file=out)
+            elif r.step.name in audit:
+                posts.append((key, r.step.name, "fail", r.seconds, True))
                 print(f"::error title=Step results::step {r.step.name} failed its audit: a stored pass of the same "
                       f"inputs did not hold (the key is evicted)", file=out)
+        _post_many(store, posts)
         if shadow:
             try:
                 shadow_report(shadow, results, store, out)
@@ -1597,6 +3709,395 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
                    alone_on_red=True, strict=True, named_step=name)
 
 
+PRISM_CHECKOUT_INCLUDE_ENV = "PRISM_CHECKOUT_INCLUDE"
+# Explicit opt-out knob (CI_PRISM_SPARSE_CHECKOUT=0|false|off|no -> fail-closed full checkout).
+SPARSE_CHECKOUT_OPT_OUT_ENV = "CI_PRISM_SPARSE_CHECKOUT"
+SPARSE_CHECKOUT_ALLOWED_JOBS = frozenset(("linux", "advisory"))
+# Always required so `ci/run` (scripts/ci/ci_steps.py), ci/steps.toml + ci/steps.d/*, and setup helpers exist.
+SPARSE_CHECKOUT_BASE_PREFIXES = ("ci", "scripts/ci")
+SPARSE_CHECKOUT_MAX_PREFIXES = 64
+SPARSE_CHECKOUT_MAX_BYTES = 4096
+# Commands / markers indicating a step may read outside its declared inputs (diff/base checkout, workspace builds,
+# repo-wide walkers, or nested ci_steps invocations) -> fail closed to full checkout.
+_SPARSE_UNSAFE_RUN_MARKERS = (
+    *_DIFF_READ_MARKERS,
+    "new_red_only.sh",
+    "git ",
+    "affected_jobs.py",
+    "ci_steps.py",
+    "ci/run",
+    "--root",
+    "$PWD",
+    "${PWD}",
+    "cargo ",
+    "xcodebuild",
+    "swift ",
+    "bun ",
+    "npm ",
+    "npx ",
+    "pnpm ",
+    "yarn ",
+    "go ",
+    "zig ",
+    "make ",
+    "cmake ",
+    "find ",
+)
+_SHELL_OPS = frozenset(("&&", "||", ";", "|", "&", ">", ">>", "<", "2>&1", "1>&2"))
+_PATH_EXT_OR_DIR_RE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_.*?\-\[\]/]*/[A-Za-z0-9_.*?\-\[\]/]*$")
+
+
+@dataclass(frozen=True)
+class SparseCheckoutPlan:
+    """Result of planning PRISM_CHECKOUT_INCLUDE for a job's routed steps.
+
+    Empty `include` means fail-closed full checkout. `yielded=True` means Rule #0 Yield-If-Set honored a
+    caller-provided PRISM_CHECKOUT_INCLUDE verbatim (even when set to empty string).
+    """
+    prefixes: tuple[str, ...] = ()
+    include: str = ""
+    yielded: bool = False
+    reason: str = ""
+
+
+def validate_checkout_include_prefix(prefix: str) -> str | None:
+    """Validate and normalize one repo-relative PRISM_CHECKOUT_INCLUDE prefix (aligned with fast-checkout's
+    sanitize_checkout_include, plus strict rejection of glob metacharacters and ':'). Returns None when invalid."""
+    if not isinstance(prefix, str) or not prefix:
+        return None
+    if prefix.startswith("/") or any(c in prefix for c in ("\\", ":", "*", "?", "[", "]", " ", "\t", "\r", "\n", "\x00")):
+        return None
+    if any(ord(c) < 0x20 or ord(c) == 0x7f for c in prefix):
+        return None
+    trimmed = prefix.rstrip("/")
+    if not trimmed:
+        return None
+    if any(seg in ("", ".", "..") for seg in trimmed.split("/")):
+        return None
+    return trimmed
+
+
+def sanitize_prism_checkout_include(raw: str) -> tuple[int, str]:
+    """Validate a colon-separated PRISM_CHECKOUT_INCLUDE string (fail-closed -> (0, ''))."""
+    if not isinstance(raw, str) or not raw:
+        return 0, ""
+    clean: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(":"):
+        if not part:
+            continue
+        valid = validate_checkout_include_prefix(part)
+        if valid is None:
+            return 0, ""
+        if valid not in seen:
+            seen.add(valid)
+            clean.append(valid)
+    return (len(clean), ":".join(clean)) if clean else (0, "")
+
+
+def _glob_to_checkout_prefix(glob: str) -> str | None:
+    """Reduce a repo-relative input glob to its minimal valid literal directory/file prefix, or None (fail-closed)
+    when the glob can match repo-root paths or starts with a wildcard (e.g. '**', '*.md', '**/*.sh')."""
+    if not isinstance(glob, str) or not glob or glob.startswith(("/", "!")):
+        return None
+    wild = min((i for i, c in enumerate(glob) if c in "*?["), default=-1)
+    if wild == -1:
+        return validate_checkout_include_prefix(glob)
+    head = glob[:wild]
+    if not head:
+        return None
+    if head.endswith("/"):
+        return validate_checkout_include_prefix(head)
+    if "/" not in head:
+        return None
+    return validate_checkout_include_prefix(head.rsplit("/", 1)[0])
+
+
+def minimize_checkout_prefixes(prefixes: Iterable[str]) -> tuple[str, ...] | None:
+    """Return the minimal canonical sorted, ancestor-deduplicated tuple of validated prefixes, or None if any prefix
+    is invalid. Uses exact path-segment ancestor checks (never string-order tricks broken by '-' < '/')."""
+    valid: list[str] = []
+    for raw in prefixes:
+        clean = validate_checkout_include_prefix(raw)
+        if clean is None:
+            return None
+        valid.append(clean)
+    if not valid:
+        return ()
+    kept: list[str] = []
+    kept_set: set[str] = set()
+    for p in sorted(set(valid)):
+        parts = p.split("/")
+        if any("/".join(parts[:i]) in kept_set for i in range(1, len(parts))):
+            continue
+        kept.append(p)
+        kept_set.add(p)
+    return tuple(kept)
+
+
+def _prefix_covers(prefixes: Iterable[str], path: str) -> bool:
+    """Whether PATH (normalized repo-relative path) is covered by at least one prefix in PREFIXES."""
+    clean = validate_checkout_include_prefix(path)
+    if clean is None:
+        return False
+    return any(clean == p or clean.startswith(p + "/") for p in prefixes)
+
+
+def _table_load_prefixes(table: Table) -> tuple[str, ...] | None:
+    """Minimal prefixes needed for `ci/run` to load TABLE (ci/steps.toml, ci/steps.d, scripts/ci, and every
+    `inputs_from` file or BUILT_INPUTS_SPARSE closure that `parse()` reads when loading the table)."""
+    needed: list[str] = list(SPARSE_CHECKOUT_BASE_PREFIXES)
+    needs_built = False
+    for step in table.steps.values():
+        if not step.inputs_from:
+            continue
+        if step.inputs_from in BUILT_INPUTS:
+            needs_built = True
+        else:
+            valid = validate_checkout_include_prefix(step.inputs_from)
+            if valid is None:
+                return None
+            needed.append(valid)
+    if needs_built:
+        for glob in BUILT_INPUTS_SPARSE:
+            prefix = _glob_to_checkout_prefix(glob)
+            if prefix is None:
+                return None
+            needed.append(prefix)
+    return minimize_checkout_prefixes(needed)
+
+
+def _extract_run_path_refs(run: str) -> tuple[list[str], list[str]] | None:
+    """Extract (required_prefixes, invoked_py_scripts) referenced by STEP.run, or None (fail-closed) if STEP.run
+    uses unsafe shell constructs, heredocs, dynamic `cd`, parent traversal (`..`), or unparseable syntax."""
+    if not isinstance(run, str) or not run.strip():
+        return None
+    if "<<" in run or "`" in run or "$(" in run:
+        return None
+    refs: list[str] = []
+    py_scripts: list[str] = []
+    for raw_line in run.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(line, comments=True, posix=True)
+        except ValueError:
+            return None
+        expect_cd = False
+        for tok in tokens:
+            if tok in _SHELL_OPS:
+                expect_cd = False
+                continue
+            if expect_cd:
+                expect_cd = False
+                if tok.startswith(("/", "-", "$", "~")) or ".." in tok.split("/"):
+                    return None
+                clean_cd = validate_checkout_include_prefix(tok)
+                if clean_cd is None:
+                    return None
+                refs.append(clean_cd)
+                continue
+            if tok == "cd":
+                expect_cd = True
+                continue
+            if tok.startswith(("-", "/", "$", "~")) or "://" in tok:
+                continue
+            # Env assignment `KEY=VAL`: skip unless it looks like a relative path assignment containing '..'.
+            if "=" in tok and not tok.startswith("="):
+                lhs, rhs = tok.split("=", 1)
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", lhs):
+                    if ".." in rhs.split("/"):
+                        return None
+                    continue
+            if "/" not in tok:
+                continue
+            if ".." in tok.split("/"):
+                return None
+            if not _PATH_EXT_OR_DIR_RE.match(tok):
+                return None
+            prefix = _glob_to_checkout_prefix(tok)
+            if prefix is None:
+                return None
+            refs.append(prefix)
+            if tok.endswith(".py") and not any(c in tok for c in "*?["):
+                py_scripts.append(prefix)
+        if expect_cd:
+            return None
+    return refs, py_scripts
+
+
+def _verify_python_imports_covered(root: Path, py_scripts: Iterable[str], prefixes: tuple[str, ...]) -> str | None:
+    """Fail-closed static check: when ROOT holds an invoked Python script, verify every repo-local module it
+    statically imports (from its own directory, scripts/ci, tests, or repo root) is covered by PREFIXES.
+    Returns None when verified, else a failure reason."""
+    search_bases = (Path("scripts/ci"), Path("tests"), Path("scripts/cmux-next"), Path("."))
+    for rel in py_scripts:
+        script_path = root / rel
+        if not script_path.is_file():
+            return f"invoked script {rel} missing in root"
+        try:
+            tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=rel)
+        except (OSError, UnicodeDecodeError, SyntaxError) as err:
+            return f"could not parse {rel}: {type(err).__name__}"
+        script_dir = Path(rel).parent
+        candidate_roots = (script_dir, *search_bases)
+        imported_modules: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported_modules.add(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level > 0:
+                    # Relative import inside the script's package directory
+                    base = script_dir
+                    for _ in range(node.level - 1):
+                        base = base.parent
+                    if node.module:
+                        rel_mod = (base / Path(*node.module.split("."))).as_posix()
+                        for cand in (f"{rel_mod}.py", f"{rel_mod}/__init__.py"):
+                            if (root / cand).is_file() and not _prefix_covers(prefixes, cand):
+                                return f"{rel} imports {cand} outside sparse prefixes"
+                elif node.module:
+                    imported_modules.add(node.module)
+        for mod in imported_modules:
+            parts = mod.split(".")
+            for base in candidate_roots:
+                rel_base = (base / Path(*parts)).as_posix() if str(base) != "." else "/".join(parts)
+                for cand in (f"{rel_base}.py", f"{rel_base}/__init__.py"):
+                    if (root / cand).is_file() and not _prefix_covers(prefixes, cand):
+                        return f"{rel} statically imports {cand} outside sparse prefixes"
+    return None
+
+
+def _step_sparse_prefixes(step: Step) -> tuple[tuple[str, ...] | None, list[str], str]:
+    """Derive exact minimal prefixes for one self-contained narrow STEP, or (None, [], reason) to fail closed."""
+    if step.workflow:
+        return None, [], f"step {step.name}: workflow-backed step"
+    if step.job not in SPARSE_CHECKOUT_ALLOWED_JOBS:
+        return None, [], f"step {step.name}: unsupported job {step.job!r}"
+    if step.inputs_from in BUILT_INPUTS:
+        return None, [], f"step {step.name}: dynamic BUILT_INPUTS ({step.inputs_from})"
+    if step.needs:
+        return None, [], f"step {step.name}: needs external tools {list(step.needs)}"
+    if not step.inputs:
+        return None, [], f"step {step.name}: empty inputs (unbounded)"
+    for marker in _SPARSE_UNSAFE_RUN_MARKERS:
+        if marker in step.run:
+            return None, [], f"step {step.name}: run contains unsafe/repo-wide marker {marker!r}"
+    prefixes: list[str] = []
+    for glob in step.inputs:
+        prefix = _glob_to_checkout_prefix(glob)
+        if prefix is None:
+            return None, [], f"step {step.name}: unbounded or invalid input glob {glob!r}"
+        prefixes.append(prefix)
+    extracted = _extract_run_path_refs(step.run)
+    if extracted is None:
+        return None, [], f"step {step.name}: run command has dynamic/unverifiable shell paths"
+    run_refs, py_scripts = extracted
+    step_minimal = minimize_checkout_prefixes(prefixes)
+    if step_minimal is None:
+        return None, [], f"step {step.name}: invalid prefix set"
+    # Every path referenced in step.run must already be covered by the step's declared inputs or base ci/scripts/ci.
+    step_and_base = minimize_checkout_prefixes((*SPARSE_CHECKOUT_BASE_PREFIXES, *step_minimal))
+    if step_and_base is None:
+        return None, [], f"step {step.name}: invalid combined prefix set"
+    for ref in run_refs:
+        if not _prefix_covers(step_and_base, ref):
+            return None, [], f"step {step.name}: run references {ref!r} outside declared inputs"
+    return step_minimal, py_scripts, "ok"
+
+
+def plan_prism_checkout_include(
+    table: Table,
+    job: str,
+    paths: list[str] | None,
+    *,
+    label: str | None = None,
+    pr_scope: bool = False,
+    tier: str = "full",
+    only: list[str] | None = None,
+    shard: tuple[int, int] | None = None,
+    env: Mapping[str, str] | None = None,
+    root: Path | None = None,
+    steps_toml_diff: StepsTomlDiff | None = None,
+) -> SparseCheckoutPlan:
+    """Derive a sound, minimal, fail-closed `PRISM_CHECKOUT_INCLUDE` value for JOB's routed steps.
+
+    - Rule #0 (Yield-If-Set): if `PRISM_CHECKOUT_INCLUDE` is already present in `env` (even empty), yield verbatim
+      and never override it.
+    - Explicit opt-out: `CI_PRISM_SPARSE_CHECKOUT=0|false|off|no` returns empty (full checkout).
+    - Fail-closed: any unsupported job, unknown diff, dynamic/unbounded step input, external tool dependency,
+      unsafe/repo-wide run command, uncovered run path or Python static import, or size/count limit returns empty
+      (full checkout) with an explanatory reason.
+    """
+    try:
+        if env is not None and PRISM_CHECKOUT_INCLUDE_ENV in env:
+            return SparseCheckoutPlan(
+                prefixes=(),
+                include=env[PRISM_CHECKOUT_INCLUDE_ENV],
+                yielded=True,
+                reason="yielded: PRISM_CHECKOUT_INCLUDE already set",
+            )
+        if env is not None and env.get(SPARSE_CHECKOUT_OPT_OUT_ENV, "1").strip().lower() in ("0", "false", "off", "no"):
+            return SparseCheckoutPlan(
+                prefixes=(),
+                include="",
+                yielded=False,
+                reason=f"disabled: {SPARSE_CHECKOUT_OPT_OUT_ENV} opt-out",
+            )
+        if job not in SPARSE_CHECKOUT_ALLOWED_JOBS:
+            return SparseCheckoutPlan(reason=f"unsupported job {job!r}")
+        if paths is None and not only:
+            return SparseCheckoutPlan(reason="unknown diff (paths is None)")
+        base_prefixes = _table_load_prefixes(table)
+        if base_prefixes is None:
+            return SparseCheckoutPlan(reason="table load closure could not be bounded")
+        names = route(table, paths, label, pr_scope=pr_scope, tier=tier, steps_toml_diff=steps_toml_diff).get(job, [])
+        if shard is not None:
+            index, count = shard
+            owner = shard_of(table, job, count)
+            names = [n for n in names if owner.get(n) == index]
+        if only:
+            names = [n for n in names if n in only]
+        steps = [table.steps[n] for n in names]
+        collected: list[str] = list(base_prefixes)
+        all_py_scripts: list[str] = []
+        all_run_refs: list[str] = []
+        for step in steps:
+            step_prefixes, py_scripts, why = _step_sparse_prefixes(step)
+            if step_prefixes is None:
+                return SparseCheckoutPlan(reason=why)
+            collected.extend(step_prefixes)
+            all_py_scripts.extend(py_scripts)
+            extracted = _extract_run_path_refs(step.run)
+            if extracted is None:
+                return SparseCheckoutPlan(reason=f"step {step.name}: re-verification of run paths failed")
+            all_run_refs.extend(extracted[0])
+        minimal = minimize_checkout_prefixes(collected)
+        if not minimal:
+            return SparseCheckoutPlan(reason="prefix minimization produced invalid or empty set")
+        if len(minimal) > SPARSE_CHECKOUT_MAX_PREFIXES:
+            return SparseCheckoutPlan(reason=f"prefix count {len(minimal)} exceeds cap {SPARSE_CHECKOUT_MAX_PREFIXES}")
+        joined = ":".join(minimal)
+        if len(joined.encode("utf-8")) > SPARSE_CHECKOUT_MAX_BYTES:
+            return SparseCheckoutPlan(reason=f"serialized length exceeds {SPARSE_CHECKOUT_MAX_BYTES} bytes")
+        # Final fail-closed verification: sanitize round-trip + coverage of every required prefix & run reference.
+        count_ok, sanitized = sanitize_prism_checkout_include(joined)
+        if count_ok != len(minimal) or sanitized != joined:
+            return SparseCheckoutPlan(reason="sanitize_prism_checkout_include round-trip failed")
+        for req in (*base_prefixes, *all_run_refs):
+            if not _prefix_covers(minimal, req):
+                return SparseCheckoutPlan(reason=f"final verification failed: {req!r} not covered")
+        if root is not None and all_py_scripts:
+            import_err = _verify_python_imports_covered(root, all_py_scripts, minimal)
+            if import_err is not None:
+                return SparseCheckoutPlan(reason=f"import verification failed: {import_err}")
+        return SparseCheckoutPlan(prefixes=minimal, include=joined, yielded=False, reason="ok")
+    except Exception as err:  # noqa: BLE001 - fail-closed on any unexpected planner error
+        return SparseCheckoutPlan(reason=f"planner error: {type(err).__name__}: {err}")
+
+
 def read_paths(path: str | None) -> list[str] | None:
     if not path:
         return None
@@ -1615,8 +4116,23 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("route")
     r.add_argument("--paths-file")
     r.add_argument("--pr-scope", action="store_true", help="route by named inputs only (see the module's docs)")
-    r.add_argument("--tier", choices=("pr", "full"), default="full",
-                   help="pr: leave the steps marked `tier = \"push\"` to the push tier; full (default): every routed step")
+    r.add_argument("--tier", choices=RUN_TIERS, default="full",
+                   help="pr: leave the steps marked `tier = \"push\"` to the push tier; push: leave out only those marked "
+                        "`tier = \"full\"`; full (default): every routed step")
+    ci_inc = sub.add_parser(
+        "checkout-include",
+        help="derive a sound, fail-closed PRISM_CHECKOUT_INCLUDE sparse prefix list for a job's routed steps",
+    )
+    ci_inc.add_argument("--job", required=True)
+    ci_inc.add_argument("--paths-file")
+    ci_inc.add_argument("--label", default="")
+    ci_inc.add_argument("--only", default="")
+    ci_inc.add_argument("--pr-scope", action="store_true")
+    ci_inc.add_argument("--tier", choices=RUN_TIERS, default="full")
+    ci_inc.add_argument("--shard", default=os.environ.get("CI_RUN_SHARD", ""))
+    ci_inc.add_argument("--verify-root", action="store_true",
+                        help="also statically verify Python imports of invoked scripts against the current checkout")
+    ci_inc.add_argument("--json", action="store_true", help="emit plan details as JSON")
     one = sub.add_parser("step", help="run one step by name here and exit with its verdict (the module's docs)")
     one.add_argument("name")
     one.add_argument("--workers", type=int, default=0)
@@ -1625,8 +4141,9 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--paths-file")
     x.add_argument("--label", default="", help="the label of a labeled or unlabeled event; empty for other events")
     x.add_argument("--workers", type=int, default=0, help="steps at once (default: the machine's CPUs)")
-    x.add_argument("--tier", choices=("pr", "full"), default="full",
-                   help="pr: leave the steps marked `tier = \"push\"` to the push tier; full (default): every routed step")
+    x.add_argument("--tier", choices=RUN_TIERS, default="full",
+                   help="pr: leave the steps marked `tier = \"push\"` to the push tier; push: leave out only those marked "
+                        "`tier = \"full\"`; full (default): every routed step")
     x.add_argument("--only", default="", help="run only these routed steps (comma or space separated); empty: all")
     x.add_argument("--tools-only", action="store_true",
                    help="run the job's setup and the tools its routed steps need, then no step (a cache warm)")
@@ -1651,6 +4168,33 @@ def main(argv: list[str] | None = None) -> int:
     paths = read_paths(getattr(args, "paths_file", None))
     if args.command == "route":
         print(json.dumps(route(table, paths, pr_scope=args.pr_scope, tier=args.tier), indent=1, sort_keys=True))
+        return 0
+    if args.command == "checkout-include":
+        if args.job not in table.jobs:
+            parser.error(f"--job {args.job!r} is not one of {sorted(table.jobs)}")
+        try:
+            shard = parse_shard(args.shard)
+        except ValueError as err:
+            parser.error(str(err))
+        plan = plan_prism_checkout_include(
+            table,
+            args.job,
+            paths,
+            label=args.label or None,
+            pr_scope=args.pr_scope,
+            tier=args.tier,
+            only=parse_only(args.only),
+            shard=shard,
+            env=os.environ,
+            root=Path.cwd() if args.verify_root else None,
+        )
+        if args.json:
+            print(json.dumps(
+                {"include": plan.include, "prefixes": list(plan.prefixes), "yielded": plan.yielded, "reason": plan.reason},
+                sort_keys=True,
+            ))
+        else:
+            print(plan.include)
         return 0
     if args.command == "step":
         return run_named_step(table, args.name, workers=args.workers or None, root=Path.cwd())

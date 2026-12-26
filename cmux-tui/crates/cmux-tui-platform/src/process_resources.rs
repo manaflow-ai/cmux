@@ -148,14 +148,68 @@ pub fn process_start(pid: u32) -> Option<ProcessStart> {
 
 #[cfg(target_os = "linux")]
 mod start_imp {
+    use std::ffi::OsStr;
+    use std::io::{Cursor, Read, Write};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    /// Format `/proc/<pid>/<suffix>` into a stack buffer with zero heap allocation.
+    pub(super) fn proc_pid_path<'a>(
+        buf: &'a mut [u8; 32],
+        pid: u32,
+        suffix: &[u8],
+    ) -> Option<&'a Path> {
+        let mut cursor = Cursor::new(buf.as_mut_slice());
+        write!(cursor, "/proc/{pid}").ok()?;
+        cursor.write_all(suffix).ok()?;
+        let pos = usize::try_from(cursor.position()).ok()?;
+        let bytes = buf.get(..pos)?;
+        Some(Path::new(OsStr::from_bytes(bytes)))
+    }
+
     /// One process's parsed `/proc/<pid>/stat`, or None when it is gone.
     pub(super) fn read_stat(pid: u32) -> Option<super::ProcStat> {
-        super::parse_proc_stat(&super::stat_line(format!("/proc/{pid}/stat")).ok()?)
+        let mut path_buf = [0u8; 32];
+        let path = proc_pid_path(&mut path_buf, pid, b"/stat")?;
+        let mut file = std::fs::File::open(path).ok()?;
+        // Kernel procfs emits the complete ~200-350 byte stat line ending in `\n` in one read().
+        let mut buf = [0u8; 512];
+        let mut len = 0usize;
+        while let Some(slot) = buf.get_mut(len..) {
+            if slot.is_empty() {
+                break;
+            }
+            match file.read(slot) {
+                Ok(0) => {
+                    return super::tree::parse_proc_stat_bytes(buf.get(..len)?);
+                }
+                Ok(n) => {
+                    len += n;
+                    if len < buf.len()
+                        && buf.get(len - 1) == Some(&b'\n')
+                        && let Some(stat) = super::tree::parse_proc_stat_bytes(buf.get(..len)?)
+                    {
+                        return Some(stat);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        let mut full = Vec::with_capacity(1024);
+        full.extend_from_slice(&buf);
+        file.read_to_end(&mut full).ok()?;
+        super::tree::parse_proc_stat_bytes(&full)
     }
 
     pub(super) fn process_start(pid: u32) -> Option<u64> {
         read_stat(pid).map(|stat| stat.start_ticks)
     }
+}
+
+#[cfg(all(target_os = "linux", feature = "full"))]
+pub(crate) fn read_proc_stat_for_pid(pid: u32) -> Option<ProcStat> {
+    start_imp::read_stat(pid)
 }
 
 #[cfg(target_os = "macos")]
@@ -188,9 +242,30 @@ impl Default for Sampler {
 #[cfg(all(target_os = "linux", feature = "full"))]
 mod imp {
     use std::collections::HashMap;
-    use std::path::PathBuf;
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
 
-    use super::{ChildIndex, ProcStat, ProcessSample, parse_statm_resident_pages};
+    use super::{ChildIndex, ProcStat, ProcessSample};
+
+    fn ticks_per_second() -> u64 {
+        static TICKS: OnceLock<u64> = OnceLock::new();
+        *TICKS.get_or_init(|| {
+            // SAFETY: sysconf has no preconditions.
+            let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+            u64::try_from(ticks).ok().filter(|t| *t > 0).unwrap_or(100)
+        })
+    }
+
+    fn page_size() -> u64 {
+        static PAGE: OnceLock<u64> = OnceLock::new();
+        *PAGE.get_or_init(|| {
+            // SAFETY: sysconf has no preconditions.
+            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+            u64::try_from(page).ok().filter(|p| *p > 0).unwrap_or(4096)
+        })
+    }
 
     pub(super) fn monotonic_now_ns() -> u64 {
         // SAFETY: timespec is plain old data; all-zero is valid.
@@ -204,9 +279,53 @@ mod imp {
         secs.saturating_mul(1_000_000_000).saturating_add(nanos)
     }
 
+    fn read_statm_resident_pages(pid: u32) -> Option<u64> {
+        let mut path_buf = [0u8; 32];
+        let path = super::start_imp::proc_pid_path(&mut path_buf, pid, b"/statm")?;
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut buf = [0u8; 128];
+        let mut len = 0usize;
+        while let Some(slot) = buf.get_mut(len..) {
+            if slot.is_empty() {
+                break;
+            }
+            match file.read(slot) {
+                Ok(0) => {
+                    return super::tree::parse_statm_resident_pages_bytes(buf.get(..len)?);
+                }
+                Ok(n) => {
+                    len += n;
+                    if len < buf.len()
+                        && buf.get(len - 1) == Some(&b'\n')
+                        && let Some(pages) =
+                            super::tree::parse_statm_resident_pages_bytes(buf.get(..len)?)
+                    {
+                        return Some(pages);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        let mut full = Vec::with_capacity(256);
+        full.extend_from_slice(&buf);
+        file.read_to_end(&mut full).ok()?;
+        super::tree::parse_statm_resident_pages_bytes(&full)
+    }
+
+    fn sample_from_stat(pid: u32, name: String, cpu_ticks: u64) -> Option<ProcessSample> {
+        let pages = read_statm_resident_pages(pid)?;
+        let cpu_ns = u128::from(cpu_ticks) * 1_000_000_000 / u128::from(ticks_per_second());
+        Some(ProcessSample {
+            name,
+            cpu_ns: u64::try_from(cpu_ns).unwrap_or(u64::MAX),
+            memory_bytes: pages.saturating_mul(page_size()),
+        })
+    }
+
     pub(super) fn sample_process(pid: u32) -> Option<ProcessSample> {
         let stat = read_stat(pid)?;
-        Sampler { stats: HashMap::from([(pid, stat)]), ..Sampler::empty() }.sample(pid)
+        sample_from_stat(pid, stat.name, stat.cpu_ticks)
     }
 
     pub(super) fn parent_process(pid: u32) -> Option<u32> {
@@ -218,32 +337,27 @@ mod imp {
         super::start_imp::read_stat(pid)
     }
 
+    fn read_exe_link(path: &Path) -> Option<PathBuf> {
+        let link = std::fs::read_link(path).ok()?;
+        // After an in-place upgrade the link reads "<path> (deleted)".
+        let text = link.to_string_lossy();
+        Some(PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)))
+    }
+
+    type OwnExeInfo = (PathBuf, Option<(u64, u64)>);
+
     pub(super) struct Sampler {
         stats: HashMap<u32, ProcStat>,
         children: ChildIndex,
-        ticks_per_second: u64,
-        page_size: u64,
+        own_exe: OnceLock<Option<OwnExeInfo>>,
     }
 
     impl Sampler {
-        fn empty() -> Self {
-            // SAFETY: sysconf has no preconditions.
-            let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-            // SAFETY: sysconf has no preconditions.
-            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            Self {
-                stats: HashMap::new(),
-                children: ChildIndex::from_ppid_map(&HashMap::new()),
-                ticks_per_second: u64::try_from(ticks).ok().filter(|t| *t > 0).unwrap_or(100),
-                page_size: u64::try_from(page).ok().filter(|p| *p > 0).unwrap_or(4096),
-            }
-        }
-
         pub(super) fn new() -> Self {
-            let mut stats = HashMap::new();
+            let mut stats = HashMap::with_capacity(256);
             for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-                let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse().ok())
-                else {
+                let name = entry.file_name();
+                let Some(pid) = super::tree::parse_u32_ascii(name.as_encoded_bytes()) else {
                     continue;
                 };
                 // A process that exits during the scan has no stat file left.
@@ -251,17 +365,8 @@ mod imp {
                     stats.insert(pid, stat);
                 }
             }
-            let ppids = stats.iter().map(|(pid, stat)| (*pid, stat.ppid)).collect();
-            // SAFETY: sysconf has no preconditions.
-            let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-            // SAFETY: sysconf has no preconditions.
-            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            Self {
-                children: ChildIndex::from_ppid_map(&ppids),
-                stats,
-                ticks_per_second: u64::try_from(ticks).ok().filter(|t| *t > 0).unwrap_or(100),
-                page_size: u64::try_from(page).ok().filter(|p| *p > 0).unwrap_or(4096),
-            }
+            let children = ChildIndex::from_stats(&stats);
+            Self { children, stats, own_exe: OnceLock::new() }
         }
 
         pub(super) fn children(&self, pid: u32) -> Vec<u32> {
@@ -274,37 +379,39 @@ mod imp {
 
         pub(super) fn sample(&self, pid: u32) -> Option<ProcessSample> {
             let stat = self.stats.get(&pid)?;
-            let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
-            let pages = parse_statm_resident_pages(&statm)?;
-            let cpu_ns =
-                u128::from(stat.cpu_ticks) * 1_000_000_000 / u128::from(self.ticks_per_second);
-            Some(ProcessSample {
-                name: stat.name.clone(),
-                cpu_ns: u64::try_from(cpu_ns).unwrap_or(u64::MAX),
-                memory_bytes: pages.saturating_mul(self.page_size),
-            })
+            sample_from_stat(pid, stat.name.clone(), stat.cpu_ticks)
         }
 
         pub(super) fn runs_own_executable(&self, pid: u32) -> bool {
-            let exe = |path: String| -> Option<(PathBuf, Option<(u64, u64)>)> {
-                use std::os::unix::fs::MetadataExt;
-                let link = std::fs::read_link(&path).ok()?;
-                // After an in-place upgrade the link reads "<path> (deleted)".
-                let text = link.to_string_lossy();
-                let link = PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text));
-                let inode = std::fs::metadata(&path).ok().map(|meta| (meta.dev(), meta.ino()));
+            let own = self.own_exe.get_or_init(|| {
+                let path = Path::new("/proc/self/exe");
+                let link = read_exe_link(path)?;
+                let inode = std::fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
                 Some((link, inode))
+            });
+            let Some(own) = own.as_ref() else {
+                return false;
             };
-            let (Some(own), Some(other)) =
-                (exe("/proc/self/exe".to_string()), exe(format!("/proc/{pid}/exe")))
+            let mut path_buf = [0u8; 32];
+            let Some(other_path) = super::start_imp::proc_pid_path(&mut path_buf, pid, b"/exe")
             else {
                 return false;
             };
-            if own.0 == other.0 || (own.1.is_some() && own.1 == other.1) {
+            let Some(other_link) = read_exe_link(other_path) else {
+                return false;
+            };
+            if own.0 == other_link {
                 return true;
             }
+            if own.1.is_some() {
+                let other_inode =
+                    std::fs::metadata(other_path).ok().map(|meta| (meta.dev(), meta.ino()));
+                if own.1 == other_inode {
+                    return true;
+                }
+            }
             // A terminal host on the slim sibling (host_exe/linux.rs) runs this daemon's build too.
-            crate::host_exe::linux_sibling_in_use().is_some_and(|sibling| other.0 == sibling)
+            crate::host_exe::linux_sibling_in_use().is_some_and(|sibling| other_link == sibling)
         }
     }
 }

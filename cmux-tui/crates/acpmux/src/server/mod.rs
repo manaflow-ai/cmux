@@ -578,7 +578,7 @@ pub struct Conn {
     /// This connection's challenge nonce (`hub/person.rs`).
     pub(super) nonce: String,
     /// It proved the person key for its challenge.
-    person: AtomicBool,
+    person: tokio::sync::watch::Sender<bool>,
     /// A Cloud trigger connection is an explicitly scoped principal. It is
     /// never inferred from the local socket and it cannot become a person.
     /// The scope lives only for this connection and is never persisted.
@@ -823,7 +823,7 @@ impl Conn {
 
     /// Whether this connection is the person (`hub/person.rs`).
     pub(super) fn is_person(&self) -> bool {
-        self.person.load(Ordering::SeqCst) && !self.is_trigger()
+        *self.person.borrow() && !self.is_trigger()
     }
 
     pub(super) fn is_trigger(&self) -> bool {
@@ -835,7 +835,7 @@ impl Conn {
     /// deliveries while retaining its trigger principal.
     pub(super) fn admit_trigger(&self, scope: TriggerScope) -> Result<(), RpcError> {
         let mut current = self.trigger.lock_or_recover();
-        if self.person.load(Ordering::SeqCst) {
+        if *self.person.borrow() {
             return Err(RpcError::new(-32001, "a person connection cannot become a trigger"));
         }
         match current.as_ref() {
@@ -978,7 +978,7 @@ impl Conn {
             if proof.is_some_and(|p| {
                 hub.person.proves(self.person_transport(), &self.nonce, &self.id, p)
             }) {
-                self.person.store(true, Ordering::SeqCst);
+                self.person.send_replace(true);
             }
         }
     }
@@ -1019,7 +1019,7 @@ impl Conn {
         let keyed =
             hub.person.proves_when_keyed(self.person_transport(), &self.nonce, &self.id, proof);
         tokio::select! {
-            () = keyed => self.person.store(true, Ordering::SeqCst),
+            () = keyed => { self.person.send_replace(true); }
             () = self.closed() => {}
         }
         self.is_person()

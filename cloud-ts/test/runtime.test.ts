@@ -19,7 +19,8 @@ test("a periodic task that throws does not take the process down, and stops when
       processRuntime.timers.every(2, () => { syncRuns++; throw new Error("disk I/O error"); }),
       processRuntime.timers.every(2, async () => { asyncRuns++; throw new Error("disk I/O error"); }),
     ];
-    await new Promise((r) => setTimeout(r, 40));
+    // On a busy computer the first two ticks can take longer than any fixed wait.
+    for (const end = Date.now() + 10_000; Math.min(whenCalls, syncRuns, asyncRuns) < 2 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 2));
     expect(whenCalls).toBeGreaterThan(1); // it keeps ticking
     expect(syncRuns).toBeGreaterThan(1);
     expect(asyncRuns).toBeGreaterThan(1);
@@ -35,4 +36,4 @@ test("a periodic task that throws does not take the process down, and stops when
     process.off("uncaughtException", onUncaught);
     process.off("unhandledRejection", onUncaught);
   }
-});
+}, 20_000);

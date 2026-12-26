@@ -7,9 +7,9 @@ name: Cloud machine rollout step
 # the same build at the next share, re-signed and published through scripts/ci/cmux-machine-channel-point.sh
 # (web-ota-pointer.py newer takes a wider file of the same build, never a narrower one), or a hold and why.
 #
-# Before a step by hand: it re-signs the file with a new `published_at`, and the next build waits 3 hours from that
+# Before a step by hand: it re-signs the file with a new `published_at`, and the next build waits 12 hours from that
 # time (web-ota-pointer.py waits_for, FINISH_FIRST_SECONDS) unless this one is at every customer by then. So each step
-# below 100% starts those 3 hours again. docs/cloud-guest-upgrades.md, "Finish first", has the way past it.
+# below 100% starts those 12 hours again. docs/cloud-guest-upgrades.md, "Finish first", has the way past it.
 #
 # By hand, straight to one share of one build (scripts/cmux-next/cloud-machine-step-to.py): every check of the step
 # still decides but the 30 minutes and the one-step-at-a-time, and a channel that names another build is left alone.

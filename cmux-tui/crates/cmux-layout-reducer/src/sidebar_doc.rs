@@ -38,6 +38,7 @@ pub mod doc;
 mod drop_plan;
 #[cfg(test)]
 mod drop_table_tests;
+mod machine_rows;
 pub mod migrate;
 pub mod mirror;
 pub mod model;
@@ -71,6 +72,8 @@ mod view_cache_tests;
 mod host_group_tests;
 #[cfg(test)]
 mod machine_forget_tests;
+#[cfg(test)]
+mod mixed_machine_tests;
 #[cfg(test)]
 mod nested_group_tests;
 #[cfg(test)]

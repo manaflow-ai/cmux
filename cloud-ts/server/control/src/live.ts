@@ -1,12 +1,16 @@
-import type { ToControl, TypedAt, TypedFrom } from "@cloud-ts/protocol";
+import type { TermSeq, ToControl, TypedAt, TypedFrom } from "@cloud-ts/protocol";
 import { type Control, type Subscriber, visibleTo } from "./control.ts";
 
 /** A viewer's numbering of what it types, as far as it is one: nothing else of a client's goes along to the machine. */
 const place = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+const termSeq = (s: unknown): TermSeq | undefined => (Array.isArray(s) && typeof s[0] === "string" && s[0].length <= 64 && place(s[1]) ? [s[0], s[1]] : undefined);
+/** As many names as one terminal remembers (`TypedOnce`). */
+const ALSO_MAX = 16;
 const viewerId = (w: unknown): w is string => typeof w === "string" && w.length > 0 && w.length <= 64;
 function typedFrom(t: TypedFrom | undefined): TypedFrom | undefined {
   if (!t || !viewerId(t.w) || !place(t.from)) return undefined;
-  return { w: t.w, from: t.from, ...(t.known === true ? { known: true } : {}), ...(viewerId(t.instead) ? { instead: t.instead } : {}) };
+  const also = Array.isArray(t.also) ? t.also.slice(0, ALSO_MAX).filter(viewerId) : [];
+  return { w: t.w, from: t.from, ...(t.known === true ? { known: true } : {}), ...(viewerId(t.instead) ? { instead: t.instead } : {}), ...(also.length ? { also } : {}) };
 }
 function typedAt(t: TypedAt | undefined): TypedAt | undefined {
   if (!t || !viewerId(t.w) || !place(t.at)) return undefined;
@@ -55,7 +59,7 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       if (!control.mayTakeTerm(m.termId, sub)) return sub.send({ op: "error", message: "terminal id taken" });
       // A chat named with it places the terminal; one the caller may not see places nothing (and says nothing).
       const chat = typeof m.threadId === "string" ? control.getThread(m.threadId) : undefined;
-      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined, typedFrom(m.typed), m.wake !== false).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
+      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined, typedFrom(m.typed), m.wake !== false, termSeq(m.has)).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
     }
     case "term.input":
       if (!myTerm(m.termId)) return;
