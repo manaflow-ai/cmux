@@ -144,18 +144,30 @@ did not name.
 
 ### Path C: one pasted line (a Mac with the cmux app)
 
-```sh
-cmux acp host ticket new --role client --ttl 30m --json
-```
+Only the person makes a ticket on a Mac with the cmux app: a ticket lets
+another computer in, so the command line refuses to make one there
+(`person_required`). Tell the person:
 
-Where the same cmux app is installed, hand the person `join_command` from
-the result with the app's CLI path in front (`"/Applications/APP.app/
-Contents/Resources/bin/cmux" host join 'TICKET'`): it joins that machine to
-this Mac (role client: it uses this Mac's sessions). Do not hand out
-`install_command` yet: it installs the `main` branch's cmux, which cannot
-join (see Path A). The ticket works once and expires.
-`cmux acp host ticket ls --json` shows tickets and paired machines;
-`cmux acp host ticket revoke ID` ends one.
+1. In cmux on this Mac, open Settings > Devices, find **Pairing Tickets** and
+   click **Make Ticket and Copy Command**. It makes one ticket (role client:
+   the other computer uses this Mac's sessions) and copies its command.
+2. If the notice there names a port, forward that port first: on the other
+   computer, run the `ssh -N -L` line it shows and keep it open. The other
+   computer needs this forward whenever it uses this Mac's sessions.
+3. Paste the copied command in a terminal on the other computer, where the
+   same cmux app is installed. If `cmux` is not found there, put the app's CLI
+   path in its place (`"/Applications/APP.app/Contents/Resources/bin/cmux"
+   host join`).
+
+The ticket works once, for 15 minutes. It is a secret: never ask for it in
+chat, and do not read the clipboard for it.
+
+`cmux acp host ticket ls --json` shows tickets and paired machines, so you can
+check that the other computer joined; `cmux acp host ticket revoke ID` ends
+one, as Revoke in Pairing Tickets does. On a server without the cmux app,
+where nobody can click, `cmux acp host ticket new --role client --json` makes
+the ticket (hand the person its `join_command`, not its `install_command`: that
+installs the `main` branch's cmux, which cannot join; see Path A).
 
 ## 4. Tailscale: add a device
 

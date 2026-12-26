@@ -17,6 +17,22 @@ extension JoinConsentModel {
     /// ``ownsJoin(_:)`` after reading the join again (``readJoinForShare()``).
     public func readOwnJoin(_ auth: CloudAuth?) async -> Bool { await readJoinForShare()?.isOwn(signedIn: auth) ?? false }
 
+    /// Mac Screen's gate (``MacScreenHubHost/consentGate``): a fresh read, then what it allows.
+    public func macScreenGate(control: Bool, requester: String) async -> Bool {
+        guard enabled else { return true }
+        // SECURITY: a capture fixture (debug.join_consent) never authorizes a live session.
+        // Checked again after the read: a fixture set while it ran never authorizes either.
+        if fixtureActive() { return false }
+        let allowed = await allowsMacScreen(control: control, requester: requester)
+        return allowed && !fixtureActive()
+    }
+
+    /// What the last read allows a running Mac Screen session.
+    public func macScreenPermits(control: Bool) -> Bool {
+        guard enabled else { return true }
+        return !fixtureActive() && permitsMacScreen(control: control)
+    }
+
     /// The Labs switch turned on or off: what was read before no longer counts, then it reads.
     public func featureChanged() async {
         featureSwitched()

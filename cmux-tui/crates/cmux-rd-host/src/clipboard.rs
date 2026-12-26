@@ -51,6 +51,10 @@ pub enum MediaRead {
 pub trait Pasteboard {
     /// Grows on every change of the clipboard, by any app.
     fn change_count(&mut self) -> i64;
+    /// Whether the app that copied marked its copy as a secret (a password, a pairing ticket).
+    fn concealed(&mut self) -> bool {
+        false
+    }
     /// The clipboard's text, refused unread when over `max` UTF-8 bytes.
     fn read_text(&mut self, max: usize) -> TextRead;
     /// Replaces the clipboard with `text`.
@@ -71,6 +75,9 @@ pub trait Pasteboard {
         Err("this clipboard takes text only".into())
     }
 }
+
+/// nspasteboard.org's mark of a copy that is a secret: password managers and cmux's own tickets set it.
+pub const CONCEALED: &str = "org.nspasteboard.ConcealedType";
 
 /// Whether this host offers `clipboard.text`: only when the app that approved the session
 /// asked for it (`serve`'s setup `"clipboard": true`, which the app and `linux-host` send for
@@ -256,7 +263,12 @@ impl ClipboardChannel {
         }
     }
 
+    /// Offers the clipboard's copy, but never one its app marked concealed: a password or a pairing
+    /// ticket stays on this machine. Such a copy is not read, now or later.
     fn offer_current(&mut self) {
+        if self.board.concealed() {
+            return;
+        }
         if self.sync.media() {
             match self.board.read_media(MAX_CLIPBOARD_MEDIA) {
                 MediaRead::Item(item) => {

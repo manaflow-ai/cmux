@@ -41,6 +41,7 @@ import {
   type ChannelsState,
   type AccountsState,
   type DevicesJoinState,
+  type DevicesPairingState,
   type DevicesRelay,
   type SharesState,
   type TailnetState,
@@ -161,6 +162,8 @@ export type MockOptions = {
   themeOverrides?: ThemeOverride[];
   /** This Mac joined to a team (the host lists' `devices_join`); absent: not joined. */
   devicesJoin?: DevicesJoinState;
+  /** The host lists' `devices_pairing`; absent: no pairing group. */
+  devicesPairing?: DevicesPairingState;
   /** The customize library (`cmux customize library`); default a few entries with one conflict. */
   library?: LibraryListing;
   /** The CLI refuses every library change with this message (a preview is open). */
@@ -225,6 +228,20 @@ export const mockDevicesJoin: DevicesJoinState = {
       on: false,
     },
   ],
+};
+
+/** Settings > Devices' pairing tickets with one paired computer. */
+export const mockDevicesPairing: DevicesPairingState = {
+  title: "Pairing Tickets",
+  help: "A ticket lets one other computer use the agent chats on this Mac. It works once, for 15 minutes. The computer that uses it keeps its access until you revoke it.",
+  make_title: "Make Ticket and Copy Command",
+  busy: false,
+  list_title: "Tickets and Paired Computers",
+  empty: "No open tickets and no paired computers.",
+  revoke_title: "Revoke",
+  revoke_confirm_title: "Revoke Now",
+  revoke_help: "It stops working at once, and its open connections close.",
+  rows: [{ id: "dv_mini", kind: "credential", title: "mini", subtitle: "Can use this computer · Connected" }],
 };
 
 export const mockDomains: Domains = {
@@ -543,6 +560,7 @@ export class MockSettingsProvider {
     if (options.settingsFile !== undefined) this.host = { ...this.host, settings_file: options.settingsFile };
     if (options.themeOverrides) this.host = { ...this.host, theme_overrides: options.themeOverrides };
     if (options.devicesJoin) this.host = { ...this.host, devices_join: options.devicesJoin };
+    if (options.devicesPairing) this.host = { ...this.host, devices_pairing: options.devicesPairing };
     if (options.library) this.library = options.library;
     if (options.libraryRefusal) this.libraryRefusal = options.libraryRefusal;
     if (options.looks) this.looks = options.looks;
@@ -663,6 +681,38 @@ export class MockSettingsProvider {
           });
         return {};
       },
+      "cmux.settings.pairing.new": () => {
+        if (this.pairingRefusal) throw new ProtocolError("cmux.app.user_only", this.pairingRefusal);
+        const pairing = this.host.devices_pairing;
+        if (pairing)
+          this.setHost({
+            ...this.host,
+            devices_pairing: {
+              ...pairing,
+              made: "The command is copied. Run it on the other computer before 2:32 PM. It works once.",
+              rows: [
+                {
+                  id: "tk_new",
+                  kind: "ticket",
+                  title: "Ticket",
+                  subtitle: "Can use this computer · Not used, works until 2:32 PM",
+                },
+                ...pairing.rows,
+              ],
+            },
+          });
+        return {};
+      },
+      "cmux.settings.pairing.revoke": (params) => {
+        const pairing = this.host.devices_pairing;
+        if (pairing)
+          this.setHost({
+            ...this.host,
+            devices_pairing: { ...pairing, made: null, rows: pairing.rows.filter((r) => r.id !== params.id) },
+          });
+        return {};
+      },
+      "cmux.settings.pairing.refresh": () => ({}),
       "cmux.settings.devices.full_access": (params) => {
         const devices = this.host.devices;
         if (devices)
@@ -1527,6 +1577,9 @@ export class MockSettingsProvider {
       "cmux.settings.devices.remove",
       "cmux.settings.devices.full_access",
       "cmux.settings.devices.join_consent",
+      "cmux.settings.pairing.new",
+      "cmux.settings.pairing.revoke",
+      "cmux.settings.pairing.refresh",
       "cmux.settings.machines.vm_host",
       "cmux.settings.accounts.state",
       "cmux.settings.accounts.run",
@@ -2405,6 +2458,8 @@ export class MockSettingsProvider {
   switchedTo: string | null = null;
   /** The host's refusal of every join consent switch press (`cmux.app.user_only`); null: it runs. */
   joinConsentRefusal: string | null = null;
+  /** Refuses a new pairing ticket with this message (not the person's own click). */
+  pairingRefusal: string | null = null;
   /** The `error` a join consent switch press's reply carries (the host was busy with another write); null: it runs. */
   joinConsentReplyError: string | null = null;
   /** The host's refusal of every Switch; null: Switch runs. */

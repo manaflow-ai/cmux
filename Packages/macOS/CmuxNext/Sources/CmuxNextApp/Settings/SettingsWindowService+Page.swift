@@ -39,6 +39,8 @@ extension SettingsWindowService {
             section("devices") { ["devices": (try? JSONValue.parse($0.services.devices.pageData(phones: $0.services.iphone.devicePhones))) ?? .null] },
             // This Mac's one-line join consent (labs.machineJoin): null unless joined.
             section("devices_join") { ["devices_join": $0.services.joinConsent.pageData().flatMap { try? JSONValue.parse($0) } ?? .null] },
+            // Pairing tickets and the credentials they became: never a ticket's secret (PairingTicketsModel).
+            section("devices_pairing") { ["devices_pairing": $0.services.pairingTickets.pageData().flatMap { try? JSONValue.parse($0) } ?? .null] },
             section("browser_profiles") { window in
                 ["browser_profiles": .array(window.browserProfiles.map { profile in
                     [

@@ -93,6 +93,7 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         var urls: [URL] = []
         var png: Data?
         var imageIsFirst = false
+        var isConcealed = false
         var writtenFiles: [URL] = []
         func text() -> String? { current }
         func fileURLs() -> [URL] { urls }
@@ -120,6 +121,7 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
             urls = []
             png = nil
             imageIsFirst = false
+            isConcealed = false
             changeCount += 1
         }
         func copyElsewhere(_ text: String) {
@@ -175,6 +177,23 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         control = true
         bridge.checkNow()
         #expect(channel.offered.isEmpty)
+        bridge.stop()
+    }
+
+    /// A password or a pairing ticket (nspasteboard.org's concealed mark) stays on this Mac.
+    @Test func aConcealedCopyIsNeverSent() {
+        let pasteboard = FakePasteboard()
+        let channel = FakeChannel()
+        let bridge = RemoteClipboardBridge(channel: channel, pasteboard: pasteboard, holdsControl: { true })
+        bridge.start()
+        pasteboard.copyElsewhere("cmxt1.c2VjcmV0")
+        pasteboard.isConcealed = true
+        bridge.checkNow()
+        bridge.checkNow()
+        #expect(channel.offered.isEmpty)
+        pasteboard.copyElsewhere("plain")
+        bridge.checkNow()
+        #expect(channel.offered == [.text("plain")])
         bridge.stop()
     }
 

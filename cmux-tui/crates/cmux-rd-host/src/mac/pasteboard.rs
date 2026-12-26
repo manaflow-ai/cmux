@@ -4,7 +4,7 @@
 //! the rest of the host (sys.rs), so the CLI binary loads AppKit only for a session.
 
 use super::sys::{self, appkit, msg, release, sel, send_id, AutoreleasePool, Id, Sel};
-use crate::clipboard::{MediaRead, Pasteboard, TextRead};
+use crate::clipboard::{MediaRead, Pasteboard, TextRead, CONCEALED};
 use crate::clipboard_files::{self, Stage};
 use cmux_rd_proto::clipboard::{preferred, ClipboardItem, PreferredKind};
 use std::ffi::c_void;
@@ -292,6 +292,11 @@ fn is_image(kind: &str) -> bool {
 impl Pasteboard for MacPasteboard {
     fn media(&self) -> bool {
         true
+    }
+
+    fn concealed(&mut self) -> bool {
+        let _pool = AutoreleasePool::new();
+        self.types().iter().any(|t| t == CONCEALED)
     }
 
     fn read_media(&mut self, max: usize) -> MediaRead {

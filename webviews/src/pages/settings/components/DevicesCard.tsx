@@ -4,6 +4,7 @@
 // The host sends the screen as data with every text localized (`cmux.settings.devices.state`, live
 // through `cmux.settings.devices.changed`) and runs each gesture (`cmux.settings.devices.run`).
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { PairingTicketsGroup } from "./PairingTicketsGroup";
 import { RemoteHostsExperiment } from "./RemoteHostsExperiment";
 import { EmptyCallout } from "./EmptyCallout";
 import { Button } from "../../../ui/Button";
@@ -115,6 +116,7 @@ export function DevicesCard({ focus = null }: { focus?: string | null }) {
     <div className="devices" data-card="devices" ref={mounted}>
       {devices && <DevicesBody state={devices} join={join} focus={focus} />}
       {!devices && join && <JoinGroup join={join} focus={focus} />}
+      <PairingTicketsGroup />
       <RemoteHostsExperiment />
     </div>
   );

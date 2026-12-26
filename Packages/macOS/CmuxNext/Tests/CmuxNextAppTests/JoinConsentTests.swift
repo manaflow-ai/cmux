@@ -4,7 +4,6 @@ import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextDevices
 import CmuxNextPages
 @testable import CmuxNextServer
 @testable import CmuxNextSettings
@@ -617,24 +616,22 @@ import Testing
             },
             openLine: base.openLine, enabled: base.enabled, confirmOwner: base.confirmOwner, askShown: base.askShown,
             markAskShown: base.markAskShown))
-        let ticket = SessionTicket(sessionId: "s1", ticket: "a.b.c", signalURL: URL(string: "wss://hub.invalid/v1/sessions/s1/ws")!,
-                                   ice: [], peer: .init(id: "v1", name: "Studio", signingKey: "key"), role: .host, scope: .view)
         var fixture = false
         model.fixtureActive = { fixture }
-        #expect(await model.macScreenGate(ticket), "an unjoined Mac serves as before")
+        #expect(await model.macScreenGate(control: false, requester: "Studio"), "an unjoined Mac serves as before")
         // A fixture set while the ticket's read runs.
         held = true
-        let pending = Task { await model.macScreenGate(ticket) }
+        let pending = Task { await model.macScreenGate(control: false, requester: "Studio") }
         for _ in 0..<1000 where reads < 2 { await Task.yield() }
         fixture = true
         read.open()
         #expect(!(await pending.value))
         // And one set before.
-        #expect(!(await model.macScreenGate(ticket)))
-        #expect(!model.macScreenPermits(.view))
+        #expect(!(await model.macScreenGate(control: false, requester: "Studio")))
+        #expect(!model.macScreenPermits(control: false))
         // With the Labs switch off a fixture changes nothing: Mac Screen serves as it did.
         fake.enabled = false
-        #expect(await model.macScreenGate(ticket) && model.macScreenPermits(.full))
+        #expect(await model.macScreenGate(control: false, requester: "Studio") && model.macScreenPermits(control: true))
     }
     #endif
 

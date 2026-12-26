@@ -17,6 +17,8 @@ public nonisolated protocol RemoteClipboardChannel: AnyObject, Sendable {
 @MainActor
 public protocol RemoteClipboardPasteboard: AnyObject {
     var changeCount: Int { get }
+    /// Whether the app that copied marked the copy as a secret (a password, a pairing ticket).
+    var isConcealed: Bool { get }
     func text() -> String?
     /// The file URLs a copy of files names (Finder), in order; empty for any other copy.
     func fileURLs() -> [URL]
@@ -38,7 +40,10 @@ public final class SystemClipboardPasteboard: RemoteClipboardPasteboard {
     public static let shared = SystemClipboardPasteboard()
     private let pasteboard = NSPasteboard.general
     private static let imageTypes: Set<NSPasteboard.PasteboardType> = [.png, .tiff]
+    /// nspasteboard.org's mark: password managers and cmux's own tickets set it.
+    private static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     public var changeCount: Int { pasteboard.changeCount }
+    public var isConcealed: Bool { pasteboard.types?.contains(Self.concealedType) == true }
     public func text() -> String? { pasteboard.string(forType: .string) }
     public func fileURLs() -> [URL] {
         let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
@@ -158,7 +163,8 @@ public final class RemoteClipboardBridge {
         guard count != seenChangeCount else { return }
         // Seen even while view only: a copy made then is not sent when control comes later.
         seenChangeCount = count
-        guard holdsControl() else { return }
+        // A secret stays on this Mac: it is neither read nor sent, now or later.
+        guard holdsControl(), !pasteboard.isConcealed else { return }
         let text = pasteboard.text().flatMap { $0.isEmpty ? nil : $0 }
         guard channel.clipboardCarriesMedia else {
             if let text { channel.offerClipboard(.text(text)) }

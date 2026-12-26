@@ -55,7 +55,10 @@ pub(crate) async fn ticket(client: Arc<Client>, cmd: TicketCmd, json_out: bool) 
             if let Some(label) = label {
                 params.set("label", json!(label));
             }
-            let mut v = client.request(method::MUX_PAIR_TICKET_NEW, params).await?;
+            let mut v = client
+                .request(method::MUX_PAIR_TICKET_NEW, params)
+                .await
+                .map_err(|e| explain_person_required(e, NEW_TICKET_IN_THE_APP))?;
             let ticket = v["ticket"].as_str().unwrap_or_default().to_owned();
             // A daemon-role join also names the address this machine dials
             // the new one at; the placeholder fails until it is filled in.
@@ -128,21 +131,33 @@ pub(crate) async fn ticket(client: Arc<Client>, cmd: TicketCmd, json_out: bool) 
 
 /// `host ticket full-access ID on|off` (`_acpmux/pair_set`).
 async fn full_access(client: &Client, id: &str, on: bool) -> Result<Value> {
-    let v = client.request(method::MUX_PAIR_SET, json!({"id": id, "fullAccess": on})).await;
-    let person = |e: &anyhow::Error| {
-        e.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| {
-            d.0.data.as_ref().and_then(|v| v.get("reason")).and_then(Value::as_str)
-                == Some(crate::hub::person::REASON)
-        })
-    };
-    match v {
-        Err(e) if person(&e) => Err(AppError::new(
-            crate::errors::Code::Runtime,
-            "person_required",
+    client.request(method::MUX_PAIR_SET, json!({"id": id, "fullAccess": on})).await.map_err(|e| {
+        explain_person_required(
+            e,
             "the CLI cannot turn Full access on for a machine: only the cmux app may (Settings > Devices). `cmux host ticket full-access ID off` still turns it off.",
         )
-        .into()),
-        other => other,
+    })
+}
+
+/// Where the person makes a ticket when the daemon takes one only from the person: the title and the
+/// button of `PairingTicketsStrings.swift`.
+const NEW_TICKET_IN_THE_APP: &str = "only the person makes a ticket on this Mac. In the cmux app, open Settings > Devices, find Pairing Tickets and click Make Ticket and Copy Command. It copies one command for the other computer, which works once, for 15 minutes. `cmux host ticket ls` and `cmux host ticket revoke ID` still work here.";
+
+/// A daemon-role join lets the other machine in here, so it needs the person in the same way; the app
+/// has no button for this side.
+const DAEMON_JOIN_NEEDS_A_PERSON: &str = "this Mac does not let another machine drive it from a pasted daemon ticket: only the person lets a machine in. Make the ticket on this Mac instead: in the cmux app, open Settings > Devices, find Pairing Tickets and click Make Ticket and Copy Command, then run that command on the other computer.";
+
+/// The daemon's "only the person" refusal in words that say where the person does it; any other error as
+/// it is.
+fn explain_person_required(e: anyhow::Error, words: &str) -> anyhow::Error {
+    let person = e.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| {
+        d.0.data.as_ref().and_then(|v| v.get("reason")).and_then(Value::as_str)
+            == Some(crate::hub::person::REASON)
+    });
+    if person {
+        AppError::new(crate::errors::Code::Runtime, "person_required", words).into()
+    } else {
+        e
     }
 }
 
@@ -220,7 +235,9 @@ fn print_list(v: &Value) {
     let tickets = v["tickets"].as_array().cloned().unwrap_or_default();
     let devices = v["devices"].as_array().cloned().unwrap_or_default();
     if tickets.is_empty() && devices.is_empty() {
-        println!("No tickets and no paired machines. Mint one: cmux host ticket new --role client");
+        println!(
+            "No tickets and no paired machines. Mint one: cmux host ticket new --role client (on a Mac with the cmux app: Settings > Devices > Pairing Tickets)"
+        );
         return;
     }
     for t in &tickets {
@@ -312,7 +329,8 @@ pub(crate) async fn join(client: Arc<Client>, args: JoinArgs, json_out: bool) ->
             // The other machine drives this one: give it a client credential here.
             let issued = client
                 .request(method::MUX_PAIR_ISSUE, json!({"name": peer_name, "role": "client"}))
-                .await?;
+                .await
+                .map_err(|e| explain_person_required(e, DAEMON_JOIN_NEEDS_A_PERSON))?;
             params.set("advertiseUrl", json!(url));
             params.set("advertiseToken", issued["token"].clone());
             issued_here = issued["deviceId"].as_str().map(str::to_owned);

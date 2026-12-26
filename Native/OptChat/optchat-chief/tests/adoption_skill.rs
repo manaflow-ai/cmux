@@ -34,7 +34,10 @@ fn the_adoption_skill_ships_to_every_chief_with_the_commands_it_needs() {
         "cmux setup machine",
         "cmux host list --json",
         "cmux host dial",
-        "cmux acp host ticket new",
+        // Path C: the person makes the ticket in the app, and the agent checks that it was used.
+        "Settings > Devices",
+        "**Make Ticket and Copy Command**",
+        "cmux acp host ticket ls --json",
         "cmux acp host candidates --json",
     ] {
         assert!(text.contains(command), "skill lacks {command}");
