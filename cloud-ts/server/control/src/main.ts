@@ -83,6 +83,7 @@ export async function start(o: StartOptions = {}) {
     linkPingMs: Number(env.CLOUD_TS_LINK_PING_MS ?? 15_000),
     ...(env.CLOUD_TS_LINK_QUIET_MS ? { linkQuietMs: Number(env.CLOUD_TS_LINK_QUIET_MS) } : {}),
     ...(env.CLOUD_TS_LINK_PROBE_MS ? { linkProbeMs: Number(env.CLOUD_TS_LINK_PROBE_MS) } : {}),
+    ...(env.CLOUD_TS_TERM_HOLD_MS ? { termHoldMs: Number(env.CLOUD_TS_TERM_HOLD_MS) } : {}),
     ...(env.CLOUD_TS_TERM_QUEUE_BYTES ? { termQueueBytes: Number(env.CLOUD_TS_TERM_QUEUE_BYTES) } : {}),
     log: o.log,
   });
