@@ -296,7 +296,7 @@ describe("guard", () => {
   // main: old - mid - tip. `other` left main at old and is on no deploying branch.
   const [old, mid, tip, other] = ["a", "b", "c", "d"].map((c) => c.repeat(40)) as [string, string, string, string]
   const line = [old, mid, tip]
-  const live = { serving: mid as string | null, health: 200, api: 200, reads: 0 }
+  const live = { serving: mid as string | null, health: 200, api: 200, reads: 0, fail: 0 }
   const relation = (base: string, head: string) => {
     const at = (rev: string) => line.indexOf(rev === "feat-cmux-next" ? tip : rev)
     if (base === head) return "identical"
@@ -311,13 +311,14 @@ describe("guard", () => {
       live.reads++
       if (url.pathname === "/healthz") return Response.json({ ok: live.health === 200 }, { status: live.health, headers: live.serving ? { "x-cmux-commit": live.serving } : {} })
       const m = /^\/repos\/acme\/app\/compare\/(.+)\.\.\.(.+)$/.exec(url.pathname)
+      if (m && live.fail > 0) return live.fail--, new Response("", { status: 502 })
       return m && live.api === 200 ? Response.json({ status: relation(m[1]!, m[2]!) }) : new Response("", { status: m ? live.api : 404 })
     },
   })
   afterAll(() => fake.stop(true))
   const at = `http://127.0.0.1:${fake.port}`
   const guard = async (candidate: string, now: Partial<typeof live> = {}, extra: Array<string> = []) => {
-    Object.assign(live, { serving: mid, health: 200, api: 200, reads: 0 }, now)
+    Object.assign(live, { serving: mid, health: 200, api: 200, reads: 0, fail: 0 }, now)
     const r = await run(["guard", "--worker", "cmux-vm-production", "--serving-url", `${at}/healthz`, "--candidate", candidate, "--branch", "feat-cmux-next", "--interval-ms", "1", ...extra], {
       GITHUB_API_URL: at,
       GITHUB_REPOSITORY: "acme/app",
@@ -349,6 +350,11 @@ describe("guard", () => {
       const r = await guard(tip, now)
       expect({ code: r.code, words: r.said.includes(words) }).toEqual({ code: 1, words: true })
     }
+  })
+  it("outlasts GitHub reads that fail for a while, and says what GitHub answered", async () => {
+    const r = await guard(tip, { fail: 5 })
+    expect(r.code).toBe(0)
+    expect(r.said).toContain("compare try 5 of 6: GitHub answered 502")
   })
   it("stops a commit from another branch, with or without a reason, and one that serves from another branch", async () => {
     expect((await guard(other)).said).toContain("is not on feat-cmux-next")

@@ -182,21 +182,28 @@ const servingCommit = async (url: string, wait: number): Promise<string | undefi
   return undefined
 }
 
-/** GitHub's compare status of BASE...HEAD, or undefined. Three tries; page 2 leaves the changed files out. */
-const compareCommits = async (base: string, head: string, wait: number): Promise<Relation | undefined> => {
+/** GitHub's compare status of BASE...HEAD, or undefined. Six tries with a growing wait, 75 s of it with the default one:
+ * run 51887791334 (2026-12-26) lost a production deploy to three failed reads within 20 s, and nothing said what GitHub
+ * had answered. Page 2 leaves the changed files out. */
+const compareCommits = async (base: string, head: string, wait: number, log: (line: string) => void): Promise<Relation | undefined> => {
   const api = process.env.GITHUB_API_URL || "https://api.github.com"
   const token = process.env.GITHUB_TOKEN
-  for (let i = 0; i < 3; i++) {
-    if (i > 0) await Bun.sleep(wait)
+  for (let i = 0; i < 6; i++) {
+    if (i > 0) await Bun.sleep(wait * i)
     try {
       const r = await fetch(`${api}/repos/${process.env.GITHUB_REPOSITORY}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=1&page=2`, {
         signal: AbortSignal.timeout(20_000),
         headers: { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       })
-      if (!r.ok) continue
+      if (!r.ok) {
+        log(`deploy guard: compare try ${i + 1} of 6: GitHub answered ${r.status}`)
+        continue
+      }
       const status = ((await r.json()) as { status?: string }).status
       if (status === "ahead" || status === "behind" || status === "identical" || status === "diverged") return status
-    } catch {}
+    } catch (e) {
+      log(`deploy guard: compare try ${i + 1} of 6: ${(e as Error).name}`)
+    }
   }
   return undefined
 }
@@ -420,9 +427,9 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO, serv
       return 0
     }
     const wait = Number(value("--interval-ms") ?? 5000)
-    const toBranch = await compareCommits(candidate, branch, wait)
+    const toBranch = await compareCommits(candidate, branch, wait, io.log)
     const serving = await servingCommit(url, wait)
-    const relation = serving ? await compareCommits(serving, candidate, wait) : undefined
+    const relation = serving ? await compareCommits(serving, candidate, wait, io.log) : undefined
     const onBranch = toBranch === undefined ? undefined : toBranch === "ahead" || toBranch === "identical"
     const decision = guardDecision({ candidate, branch, onBranch, serving, relation })
     if (decision.deploy) {
