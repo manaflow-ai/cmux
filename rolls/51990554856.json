@@ -22,5 +22,17 @@
     "revision": "ci-51990554856-1",
     "at": "2026-12-26T18:41:19Z"
   },
-  "rolled_back": false
+  "rolled_back": false,
+  "production": {
+    "commit": "d2010b0f561d70a34f8d8d5f5566e13beba013e9",
+    "run": "https://github.com/manaflow-ai/cmux/actions/runs/51991460218",
+    "deploy": "failure",
+    "product_smoke": "not-run",
+    "boot_image": "",
+    "smoke_done_at": "2026-12-26T18:50:07Z",
+    "green": false,
+    "superseded": false,
+    "unjudged": true
+  },
+  "rollback": null
 }
