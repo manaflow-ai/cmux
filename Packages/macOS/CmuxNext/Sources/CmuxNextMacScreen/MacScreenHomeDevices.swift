@@ -548,12 +548,12 @@ extension MacScreenHomeView {
 
     // MARK: Set up cmux, Start cmux
 
-    /// Start cmux on NAME: the row's default button while the Mac is offline (and while it starts).
+    /// Start cmux: an offline Mac's default button (and while it starts). The row has the name; VoiceOver says it here too.
     private func startButton(_ device: MacScreenHomeSnapshot.Device, compact: Bool) -> MacScreenButton {
-        let button = MacScreenButton(MacScreenSetupChecklist.startTitle(device.name), role: .primary, compact: compact,
-                                     id: "macScreen.home.start.\(device.name)") { [weak self] in
+        let button = MacScreenButton(MacScreenSetupChecklist.startShort, role: .primary, compact: compact, id: "macScreen.home.start.\(device.name)") { [weak self] in
             self?.devices?.setup.run(.start, id: device.id, name: device.name)
         }
+        button.setAccessibilityLabel(MacScreenSetupChecklist.startTitle(device.name))
         button.isEnabled = device.setup.canRun(.start)
         return button
     }
@@ -569,7 +569,7 @@ extension MacScreenHomeView {
     }
 
     private func setupChecklist(_ run: MacScreenDeviceRun, device: MacScreenHomeSnapshot.Device) -> NSView {
-        MacScreenSetupChecklist.make(run, name: device.name, id: "macScreen.home.setupSteps.\(device.name)") { [weak self] in
+        MacScreenSetupChecklist.make(run, name: device.name, id: "macScreen.home.setupSteps.\(device.name)", details: { [weak self] in self?.devices?.setup.toggleDetails(id: device.id) }) { [weak self] in
             self?.devices?.setup.dismiss(id: device.id)
         }
     }

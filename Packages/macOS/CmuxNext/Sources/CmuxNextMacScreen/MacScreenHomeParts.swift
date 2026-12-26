@@ -245,15 +245,13 @@ enum MacScreenHomeParts {
         }
         var views: [NSView] = [deviceIconWell(glyph, muted: offline), copy]
         if let trailing { views.append(trailing) }
-        // Start cmux on NAME says the name again: a long one is cut there first, so the row's own name stays readable.
-        if offline, let trailing { trailing.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true }
         let insets = offline ? NSEdgeInsets(top: 11, left: 16, bottom: 11, right: 16) : rowInsets
         let line = MacScreenStack.make(.horizontal, spacing: 12, alignment: .centerY, views)
         let body = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading)
         MacScreenStack.addFullWidth(row(line, insets: insets, minHeight: offline ? 52 : rowMinHeight, insetFill: offline), to: body)
         if let checklist {
             let inset = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading, [checklist],
-                                            insets: NSEdgeInsets(top: 0, left: 58, bottom: 12, right: 16))
+                                            insets: NSEdgeInsets(top: 8, left: 58, bottom: 12, right: 16))
             checklist.widthAnchor.constraint(equalTo: inset.widthAnchor, constant: -74).isActive = true
             MacScreenStack.addFullWidth(inset, to: body)
         }

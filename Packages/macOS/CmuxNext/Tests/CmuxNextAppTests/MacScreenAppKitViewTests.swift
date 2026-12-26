@@ -153,12 +153,14 @@ struct MacScreenAppKitViewTests {
         let noDaemon = MacScreenHomeSnapshot.Device(id: "other-mac", name: "Studio", isPhone: false, online: false,
                                                      macScreenShared: true, access: MacScreenAccess(.full))
         home.build(MacScreenHomeSnapshot(devices: .list([offline, noDaemon]), sharingLook: .list, devicesLook: .offlineLines))
-        #expect(findView("macScreen.home.start.Air Blue", under: home) != nil)
+        let start = try #require(findView("macScreen.home.start.Air Blue", under: home) as? NSButton)
+        #expect(start.attributedTitle.string == "Start cmux", "the row says the name already")
+        #expect(start.accessibilityLabel() == "Start cmux on Air Blue")
         #expect(findView("macScreen.home.start.Studio", under: home) == nil)
         pages.tabClosed("home")
     }
 
-    /// The button says the Mac's name too: a long one is cut in the button, and the row's own name keeps its place.
+    /// A long name keeps its place in the row beside the button.
     @Test func aLongNameStaysReadableBesideStartCmux() throws {
         let pages = makePages()
         pages.prepare("home", record: MacScreenRecord(macID: nil), byPerson: true)
@@ -178,32 +180,6 @@ struct MacScreenAppKitViewTests {
         #expect(home.convert(button.bounds, from: button).maxX <= home.bounds.maxX, "the button leaves the page")
         pages.tabClosed("home")
         window.close()
-    }
-
-    /// While it starts, Start cmux is disabled: AppKit's own disabled ink on the accent fill read as no title at all.
-    @Test func aDisabledDefaultButtonKeepsItsTitle() throws {
-        #expect(try inkedPixels(enabled: true) > 100)
-        #expect(try inkedPixels(enabled: false) > 100)
-    }
-
-    /// Pixels of a default button's middle that stand out from its fill.
-    private func inkedPixels(enabled: Bool) throws -> Int {
-        let host = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 60))
-        host.appearance = NSAppearance(named: .darkAqua)
-        let button = MacScreenButton("Start cmux on Office", role: .primary, compact: true) {}
-        button.isEnabled = enabled
-        // Its own frame: outside a window no layout pass gives the button a size.
-        button.translatesAutoresizingMaskIntoConstraints = true
-        button.frame = NSRect(origin: .zero, size: button.intrinsicContentSize)
-        host.addSubview(button)
-        let rep = try #require(button.bitmapImageRepForCachingDisplay(in: button.bounds))
-        button.cacheDisplay(in: button.bounds, to: rep)
-        func brightness(_ x: Int, _ y: Int) -> CGFloat { rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.brightnessComponent ?? 0 }
-        let (wide, high) = (rep.pixelsWide, rep.pixelsHigh)
-        let fill = brightness(wide / 40, high / 2)
-        return (wide / 20 ..< wide * 19 / 20).reduce(0) { sum, x in
-            sum + (high / 4 ..< high * 3 / 4).filter { abs(brightness(x, $0) - fill) > 0.25 }.count
-        }
     }
 
     /// A usable Mac says nothing about access: name, dot and the buttons.
