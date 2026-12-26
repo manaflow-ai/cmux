@@ -730,10 +730,10 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertEqual(job["permissions"], {"contents": "read"})
         step = next(s for s in job["steps"] if s.get("id") == "lookup")
         # It polls, so only through the App's own budget, never github.token's shared one.
-        self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.read-token.outputs.token }}")
+        self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.wait-token.outputs.token || steps.read-token.outputs.token }}")
         self.assertIn("steps.carrier.outputs.mac_busy != 'true'", step["if"])
         carrier = next(s for s in job["steps"] if s.get("id") == "carrier")
-        self.assertEqual(carrier["env"]["GH_TOKEN"], step["env"]["GH_TOKEN"])
+        self.assertEqual(carrier["env"]["GH_TOKEN"], "${{ steps.read-token.outputs.token }}")
         # read-token joins a CI pool token and the routing App's mint (cmux#69728); the mint reads only.
         mint = next(s for s in job["steps"] if s.get("id") == "read-token-mint")
         self.assertEqual(mint["with"]["permission-actions"], "read")
@@ -748,6 +748,19 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertTrue(cells, "a runs-on matrix nothing resolves, or no runs-on")
         for cell in cells:
             self.assertIn("ubuntu", cell)
+
+    def test_the_wait_reads_with_a_token_minted_right_before_it(self):
+        # A pool token is up to an hour old when taken, so a 45-minute wait outlived it (16 of 131 lookups, 2026-12-26).
+        steps = AUTOFIX["jobs"]["pushed-exports"]["steps"]
+        ids = [s.get("id") for s in steps]
+        self.assertIn("wait-token", ids)
+        mint, lookup = steps[ids.index("wait-token")], steps[ids.index("lookup")]
+        self.assertEqual(ids.index("wait-token") + 1, ids.index("lookup"))
+        self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
+        self.assertEqual([k for k in mint["with"] if k.startswith("permission-")], ["permission-actions"])
+        self.assertEqual(mint["with"]["permission-actions"], "read")
+        # An App token lives 60 minutes; the step that uses it ends before that.
+        self.assertLess(lookup["timeout-minutes"], 60)
 
     def test_the_consumer_job_cannot_fail_so_the_mac_job_always_has_its_fallback(self):
         # action-exports needs pushed-exports with no status function: a failed pushed-exports would

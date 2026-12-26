@@ -524,13 +524,26 @@ jobs:
             bash scripts/cmux-next/base-autofix-mac-busy.sh "$GITHUB_RUN_ID" "$GITHUB_REF_NAME" --older-only >> "$GITHUB_OUTPUT"
           fi
 
+      # The lookup waits up to 45 minutes, and a CI pool token is already part of the way through its hour when this job
+      # takes it: from 2026-12-19 to 12-26, 16 of 131 lookups ended in a 401. A token minted here outlives the wait.
+      - name: Mint the wait's own read token
+        id: wait-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next' && steps.checkout.outcome == 'success' && steps.carrier.outputs.mac_busy != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-actions: read
+
       - name: Take this push's packed exports
         id: lookup
         if: steps.checkout.outcome == 'success' && steps.carrier.outputs.mac_busy != 'true'
         continue-on-error: true
         timeout-minutes: 50
         env:
-          GH_TOKEN: ${{ steps.read-token.outputs.token }}
+          GH_TOKEN: ${{ steps.wait-token.outputs.token || steps.read-token.outputs.token }}
           SKIP_REASON: ${{ format('{0}', vars.CMUX_NEXT_BASE_EXPORTS_REUSE) == '0' && 'vars.CMUX_NEXT_BASE_EXPORTS_REUSE is 0' || '' }}
           # Whether pushes leave the generated files to the base tier run (cmux-next-base-tier-kick.yml):
           # then the pack comes from that run, up to 15 minutes after the landing plus its own run.
