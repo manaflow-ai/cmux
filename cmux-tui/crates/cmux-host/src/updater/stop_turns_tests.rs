@@ -95,3 +95,38 @@ fn a_session_on_both_lists_counts_once() {
     let look = (status(&[(SINCE, &["both", "late"])]), ls(&[("both", "idle"), ("late", "ready")]));
     assert_eq!(counted(&["both"], &[look]), (Some(1), 1));
 }
+
+/// One session, `idle` at every look, whose last turn is `last`.
+fn idle_after(last: serde_json::Value) -> (String, String) {
+    let rows = json!({"sessions": [{"name": "late", "status": "idle", "lastTurn": last}]});
+    (status(&[(SINCE + 1_900, &["late"])]), rows.to_string())
+}
+
+/// Cut, started again by the next daemon, and answered before the first look.
+#[test]
+fn a_cut_turn_answered_before_the_first_look_is_not_lost() {
+    let look = idle_after(json!({"status": "completed", "endedAt": SINCE + 2_700}));
+    assert_eq!(counted(&[], &[look.clone(), look.clone()]), (Some(0), 1));
+    // The same for a session on the updater's own list.
+    assert_eq!(counted(&["late"], &[look]), (Some(0), 1));
+}
+
+/// An answer from before the stop says nothing about the message the stop cut.
+#[test]
+fn an_answer_from_before_the_stop_does_not_hide_a_lost_turn() {
+    let look = idle_after(json!({"status": "completed", "endedAt": SINCE + 1_899}));
+    assert_eq!(counted(&[], &[look]), (Some(1), 1));
+}
+
+/// The next daemon also writes an end for a turn it could not go on with: that one is lost.
+#[test]
+fn the_end_a_restart_writes_for_a_cut_turn_is_no_answer() {
+    for (key, word) in [
+        ("detail", "outcome_unknown"),
+        ("errorKind", "daemon.restarting"),
+        ("errorCode", "daemon.restarting"),
+    ] {
+        let look = idle_after(json!({"status": "failed", key: word, "endedAt": SINCE + 2_700}));
+        assert_eq!(counted(&[], &[look]), (Some(1), 1), "{key}");
+    }
+}

@@ -8,7 +8,9 @@
 //! `update_turns.rs`, `updateTurns` in `daemon status`), so the count reads those too.
 //!
 //! Such a message can still run: the next daemon starts it again from the chat's inbox a
-//! moment later. So a session counted as cut is looked at again for [`SETTLES_WITHIN`].
+//! moment later. So a session counted as cut is looked at again for [`SETTLES_WITHIN`], and one
+//! whose last turn ended after the stop is not lost, however short that turn was
+//! ([`ended_since`]).
 
 use std::time::Duration;
 
@@ -19,26 +21,57 @@ pub const SETTLES_WITHIN: Duration = Duration::from_secs(10);
 /// Between two looks.
 pub const LOOK_EVERY: Duration = Duration::from_secs(1);
 
-/// The sessions acpmux names as cut by its stops at or after `since_ms`, from `acpmux --json
-/// daemon status`. None when it counted no such stop (not yet, or its build does not count).
-pub fn cut_at_stop(status: &str, since_ms: u64) -> Option<Vec<String>> {
+/// How acpmux words the end of a turn a restart cut (its `lastTurn`): no end of its own.
+const CUT_WORDS: [&str; 2] = ["outcome_unknown", "daemon.restarting"];
+
+/// acpmux's own count of its stops since the flip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stops {
+    /// The first of them, in ms since the epoch.
+    pub first_ms: u64,
+    /// The sessions they cut, by name.
+    pub cut: Vec<String>,
+}
+
+/// The stops acpmux counted at or after `since_ms`, from `acpmux --json daemon status`. None
+/// when it counted no such stop (not yet, or its build does not count).
+pub fn stops_since(status: &str, since_ms: u64) -> Option<Stops> {
     let v: Value = serde_json::from_str(status.trim()).ok()?;
     let stops = v.pointer("/updateTurns/recent")?.as_array()?;
-    let mut counted = false;
-    let mut names = Vec::new();
+    let mut out: Option<Stops> = None;
     for stop in stops {
-        if stop.get("stoppedAtMs").and_then(Value::as_u64).is_none_or(|at| at < since_ms) {
+        let Some(at) = stop.get("stoppedAtMs").and_then(Value::as_u64) else { continue };
+        if at < since_ms {
             continue;
         }
-        counted = true;
+        let out = out.get_or_insert(Stops { first_ms: at, cut: Vec::new() });
+        out.first_ms = out.first_ms.min(at);
         let lost = stop.get("lost").and_then(Value::as_array).into_iter().flatten();
-        names.extend(lost.filter_map(|s| s.get("name")?.as_str().map(str::to_owned)));
+        out.cut.extend(lost.filter_map(|s| s.get("name")?.as_str().map(str::to_owned)));
     }
-    counted.then_some(names)
+    out
+}
+
+/// Whether session `name` of `acpmux --json ls` ended a turn at or after `stop_ms`, and not as
+/// one the restart cut: its message was answered (or failed by itself), so nothing was lost.
+/// Its status alone does not say so: a short answer can end before the first look.
+pub fn ended_since(ls: &str, name: &str, stop_ms: u64) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(ls.trim()) else { return false };
+    let rows = v.get("sessions").and_then(Value::as_array).into_iter().flatten();
+    let own = rows
+        .filter(|s| s.get("peer").is_none())
+        .find(|s| s.get("name").and_then(Value::as_str) == Some(name));
+    let Some(last) = own.and_then(|s| s.get("lastTurn")) else { return false };
+    let word = |key: &str| last.get(key).and_then(Value::as_str);
+    last.get("endedAt").and_then(Value::as_u64).is_some_and(|at| at >= stop_ms)
+        && !["detail", "errorKind", "errorCode"]
+            .into_iter()
+            .filter_map(word)
+            .any(|w| CUT_WORDS.contains(&w))
 }
 
 /// How many turns the restarts since `since_ms` cut for good: of the sessions in `at_restart`
-/// and those acpmux names ([`cut_at_stop`]), the ones [`super::turns_lost_in`] still finds cut
+/// and those acpmux names ([`stops_since`]), the ones [`super::turns_lost_in`] still finds cut
 /// when `again` (one wait, false past the bound) says to stop. None when the session list was
 /// needed and could not be read.
 pub fn count(
@@ -49,19 +82,24 @@ pub fn count(
 ) -> Option<u32> {
     loop {
         let status = acpmux(&["--json", "daemon", "status"]);
-        let cut = status.as_ref().and_then(|(_, status)| cut_at_stop(status, since_ms));
+        let stops = status.as_ref().and_then(|(_, status)| stops_since(status, since_ms));
         let mut names = at_restart.to_vec();
-        names.extend(cut.iter().flatten().cloned());
+        names.extend(stops.iter().flat_map(|s| s.cut.iter().cloned()));
         let lost = if names.is_empty() {
             Some(0)
         } else {
             match acpmux(&["--json", "ls"]) {
-                Some((true, ls)) => super::turns_lost_in(&ls, &names),
+                Some((true, ls)) => {
+                    if let Some(stops) = &stops {
+                        names.retain(|name| !ended_since(&ls, name, stops.first_ms));
+                    }
+                    super::turns_lost_in(&ls, &names)
+                }
                 _ => None,
             }
         };
         // acpmux did not run at all: another look says no more.
-        if status.is_none() || (cut.is_some() && lost == Some(0)) || !again() {
+        if status.is_none() || (stops.is_some() && lost == Some(0)) || !again() {
             return lost;
         }
     }
