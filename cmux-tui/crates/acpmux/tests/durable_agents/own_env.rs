@@ -37,6 +37,13 @@ fn harnesses(daemon: &Daemon) {
     .unwrap();
 }
 
+/// The folder of the chats: not the daemon's own state folder, which it refuses.
+fn work(daemon: &Daemon) -> PathBuf {
+    let folder = daemon.home.join("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
 /// `acpmux WORDS` from a shell that exported `exported`.
 fn shell(daemon: &Daemon, exported: &[(&str, &str)], words: &[&str]) -> String {
     let mut command = std::process::Command::new(&daemon.exe);
@@ -48,7 +55,7 @@ fn shell(daemon: &Daemon, exported: &[(&str, &str)], words: &[&str]) -> String {
         .env("ACPMUX_CATALOG_FETCH", "0")
         .env("ACPMUX_LOGIN_ENV", "0")
         .envs(exported.iter().copied())
-        .current_dir(&daemon.home)
+        .current_dir(work(daemon))
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -66,11 +73,38 @@ fn shell(daemon: &Daemon, exported: &[(&str, &str)], words: &[&str]) -> String {
 fn seen(daemon: &Daemon, exported: &[(&str, &str)], harness: &str) -> Vec<&'static str> {
     let ask = format!("envs: {}", EXPORTED.map(|(name, _)| name).join(","));
     let text = shell(daemon, exported, &["new", "--quiet", "--harness", harness, &ask]);
+    names(&text)
+}
+
+/// The names of [`EXPORTED`] that are set in the agent's answer, somewhere in `text`.
+fn names(text: &str) -> Vec<&'static str> {
     let answer = text.find('{').and_then(|at| {
         serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>().next()?.ok()
     });
-    let answer = answer.unwrap_or_else(|| panic!("{harness}: no answer in {text:?}"));
+    let answer = answer.unwrap_or_else(|| panic!("no answer in {text:?}"));
     EXPORTED.map(|(name, _)| name).into_iter().filter(|name| answer[name] != "").collect()
+}
+
+/// The names of [`EXPORTED`] the agent of the open chat `session` has.
+async fn seen_in(daemon: &Daemon, session: &str) -> Vec<&'static str> {
+    let before = daemon.events(session).len();
+    let ask = format!("envs: {}", EXPORTED.map(|(name, _)| name).join(","));
+    let reply = daemon
+        .rpc()
+        .await
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": ask}]}),
+        )
+        .await;
+    assert_eq!(reply["stopReason"], "end_turn", "{reply}");
+    let events = daemon.events(session).split_off(before);
+    let said = events.iter().filter_map(|e| {
+        let update = &e["msg"]["params"]["update"];
+        (update["sessionUpdate"] == "agent_message_chunk")
+            .then(|| update["content"]["text"].as_str())?
+    });
+    names(&said.collect::<String>())
 }
 
 fn none_of_ours(when: &str, harness: &str, seen: &[&str]) {
@@ -124,6 +158,34 @@ fn a_daemon_that_has_a_token_gives_it_to_no_agent() {
         assert_eq!(read("exit").trim(), "0", "{harness}: {}", read("err"));
         assert!(!read("ls").trim().is_empty(), "{harness} listed no session");
     }
+}
+
+/// An update while the app and its chats are open: the new build takes over the daemon that has
+/// the token, and nobody restarts anything. Neither a new chat nor one that was open keeps it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_takes_the_token_from_new_and_open_chats() {
+    let mut env = EXPORTED.to_vec();
+    env.push(("ACPMUX_TEST_QUIET_RESPAWN_MS", "300"));
+    let mut daemon = Daemon::with_env("ownupd", "approve-all", &env);
+    daemon.sigterm();
+    harnesses(&daemon);
+    let exe = daemon.home.join("bin").join("acpmux");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::copy(daemon_env::bin(), &exe).unwrap();
+    daemon.exe = exe.clone();
+    daemon.start();
+    let open = new_session(&daemon).await;
+    let before = seen_in(&daemon, &open).await;
+    assert!(PERSONS.iter().all(|name| before.contains(name)), "{before:?}");
+
+    std::fs::rename(&exe, exe.with_extension("backup")).unwrap();
+    std::fs::copy(daemon_env::bin(), &exe).unwrap();
+    // The daemon the update starts has the old one's environment, the token included.
+    daemon.take_over();
+    for harness in ["claude", "codex"] {
+        none_of_ours("a new chat", harness, &seen(&daemon, &[], harness));
+    }
+    none_of_ours("the open chat", "claude", &seen_in(&daemon, &open).await);
 }
 
 /// A harness whose own settings name the variable keeps it: that is a person's choice.

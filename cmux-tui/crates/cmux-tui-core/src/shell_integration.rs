@@ -232,10 +232,12 @@ fn shell_launch_in(
     }
 }
 
-/// The keys every terminal child launch removes after applying its
-/// environment `env` (every launch path, Unix and Windows).
-pub fn keys_to_unset_in_child(env: &[(String, String)]) -> Vec<&'static str> {
-    keys_to_unset_in_child_from(env, &|key| std::env::var(key).ok())
+/// The keys every launch of a terminal child running `command` removes after
+/// applying its environment `env` (every launch path, Unix and Windows).
+pub fn keys_to_unset_in_child(command: &[String], env: &[(String, String)]) -> Vec<&'static str> {
+    let mut keys = keys_to_unset_in_child_from(env, &|key| std::env::var(key).ok());
+    keys.extend(crate::agent_start_launch::credentials_to_unset(command, env));
+    keys
 }
 
 /// A tool call's bound: `CMUX_DEADLINE=<epoch s>` and the tool that set it.

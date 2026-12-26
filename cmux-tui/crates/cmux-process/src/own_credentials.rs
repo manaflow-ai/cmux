@@ -1,5 +1,8 @@
 //! cmux's own credentials: the variables no agent inherits from the daemon that starts it.
 //!
+//! Two daemons start agents, and both read this list: acpmux for a chat, cmux-tui-core for
+//! `cmux agent start` in a terminal. A terminal a person opens keeps its environment.
+//!
 //! A daemon a command starts keeps that command's environment for its lifetime, and gives it to
 //! every agent of every later chat. So a token exported once in a shell (`export CMUX_TOKEN=…`)
 //! reached all of them. The names below are cmux's own; a person's keys for their agents

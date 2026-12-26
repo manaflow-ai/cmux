@@ -60,6 +60,32 @@ fn holder_children_identify_as_cmux() {
     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
 }
 
+/// The daemon has a cmux token from the shell that started it. An agent cmux starts in a terminal
+/// does not get it, unless its launch sets it; a terminal a person opens keeps its environment.
+#[test]
+fn an_agent_cmux_starts_gets_no_cmux_token_and_a_persons_terminal_is_unchanged() {
+    use crate::agent_start_launch::{ARG0, SHELL_FLAG};
+    let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+    let has = |command: Vec<String>, env: &[(&str, &str)]| {
+        let env = env.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect();
+        let launch = crate::shell_integration::ShellLaunch { command, env };
+        let inherited = ["CMUX_TOKEN", "CMUX_FORUM_KEY", "GITHUB_TOKEN"]
+            .map(|name| (OsString::from(name), OsString::from("made-up")));
+        let child = holder_environment(&launch, &SurfaceOptions::default(), inherited.into());
+        ["CMUX_TOKEN", "CMUX_FORUM_KEY", "GITHUB_TOKEN"]
+            .into_iter()
+            .filter(|name| child.contains_key(OsStr::new(name)))
+            .collect::<Vec<_>>()
+    };
+    let agent = words(&["/bin/zsh", SHELL_FLAG, "claude \"$@\"", ARG0, "--resume", "id"]);
+    assert_eq!(has(agent.clone(), &[]), ["GITHUB_TOKEN"]);
+    assert_eq!(has(agent, &[("CMUX_TOKEN", "on purpose")]), ["CMUX_TOKEN", "GITHUB_TOKEN"]);
+    for person in [words(&["/bin/zsh"]), words(&["claude"]), words(&["/bin/zsh", "-lc", "claude"])]
+    {
+        assert_eq!(has(person, &[]), ["CMUX_TOKEN", "CMUX_FORUM_KEY", "GITHUB_TOKEN"]);
+    }
+}
+
 /// Reattaching a holder terminal replays its prologue and ring tail through
 /// the live parser. Queries (like DA1 `\x1b[c`), bells, and notifications in
 /// those historical bytes must be suppressed so stale `\x1b[?62;22c` replies

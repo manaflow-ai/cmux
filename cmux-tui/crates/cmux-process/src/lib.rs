@@ -64,6 +64,7 @@ mod exec;
 mod group;
 #[cfg(windows)]
 pub mod job;
+pub mod own_credentials;
 #[cfg(unix)]
 pub mod pid;
 #[cfg(target_vendor = "apple")]

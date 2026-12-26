@@ -27,8 +27,6 @@ mod caller_identity_restart;
 mod carried_overload;
 #[path = "durable_agents/carried_restart.rs"]
 mod carried_restart;
-#[path = "durable_agents/child_env_names.rs"]
-mod child_env_names;
 #[path = "durable_agents/claude_launch_auth.rs"]
 mod claude_launch_auth;
 #[cfg(debug_assertions)]
