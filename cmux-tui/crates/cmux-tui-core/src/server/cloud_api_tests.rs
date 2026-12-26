@@ -674,13 +674,21 @@ fn read_ops_keep_raw_body_for_default_and_non_vm_calls_even_with_backend_header(
     let default_vm = daemon.send("cloud.vm.networks", params(&origin, "worker", json!({})), None);
     assert_eq!(default_vm, Ok(expected_net.clone()));
 
-    // 3) Debug non-prod VM read op with explicit `cloud_backend: "v3"` wraps with diagnostics.
+    // 3) Debug non-prod VM read op with explicit `cloud_backend: "v1"` wraps with diagnostics.
+    // The stand-in names `v3` as the backend that answered, whatever was asked: this checks that
+    // its answer is passed on, not which backend is right.
+    let mut v1_vm_params = params(&origin, "worker", json!({}));
+    v1_vm_params["cloud_backend"] = json!("v1");
+    let v1_vm = daemon.send("cloud.vm.networks", v1_vm_params, None).unwrap();
+    assert_eq!(v1_vm["__cmux_cloud_api_envelope"], json!(true));
+    assert_eq!(v1_vm["value"], expected_net);
+    assert_eq!(v1_vm["cloud_backend_diagnostics"]["resolved_backend"], json!("v3"));
+
+    // 4) The same op with `cloud_backend: "v3"` has no route there: the caller is told so.
     let mut v3_vm_params = params(&origin, "worker", json!({}));
     v3_vm_params["cloud_backend"] = json!("v3");
-    let v3_vm = daemon.send("cloud.vm.networks", v3_vm_params, None).unwrap();
-    assert_eq!(v3_vm["__cmux_cloud_api_envelope"], json!(true));
-    assert_eq!(v3_vm["value"], expected_net);
-    assert_eq!(v3_vm["cloud_backend_diagnostics"]["resolved_backend"], json!("v3"));
+    let refused = daemon.send("cloud.vm.networks", v3_vm_params, None).unwrap_err();
+    assert!(refused.1.contains("not available on Cloud v3 yet"), "{refused:?}");
 }
 
 /// A client may write any `cloud_backend` beside any address: the daemon keeps it for a
@@ -690,11 +698,18 @@ fn the_daemon_drops_a_backend_named_for_a_production_address() {
     let operation: ResourceOperation = serde_json::from_value(json!("cloud.vm.networks")).unwrap();
     let kept = |api: &str| {
         let mut fields = params(api, "worker", json!({}));
-        fields["cloud_backend"] = json!("v3");
+        fields["cloud_backend"] = json!("v1");
         calls::parse(operation, fields.as_object().unwrap()).unwrap().0.cloud_backend
     };
     for api in ["https://cloud-api.cmux.dev", " https://vm.cmux.dev. ", "https://api.cmux.com"] {
         assert_eq!(kept(api), None, "{api}");
     }
-    assert_eq!(kept("https://vm-staging.cmux.dev").as_deref(), Some("v3"));
+    assert_eq!(kept("https://vm-staging.cmux.dev").as_deref(), Some("v1"));
+    // v3 has no route for this call: refused at every address, never sent on without the choice.
+    for api in ["https://cloud-api.cmux.dev", "https://vm-staging.cmux.dev"] {
+        let mut fields = params(api, "worker", json!({}));
+        fields["cloud_backend"] = json!("v3");
+        let refused = calls::parse(operation, fields.as_object().unwrap()).unwrap_err();
+        assert!(refused.message.contains("not available on Cloud v3 yet"), "{api}");
+    }
 }
