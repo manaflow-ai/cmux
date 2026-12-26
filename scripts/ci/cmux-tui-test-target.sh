@@ -121,6 +121,15 @@ prefix="cmux-next-daemon-tests-cargo-${flavor}v1-$environment-"
 window="$(date -u +%Y%m%d)h$(date -u +%H)"
 key="$prefix$window"
 
+# Only the daemon job builds with fast-test. The other callers' saves still held its folder from the time of the one key:
+# 13 GB that each leg unpacked, never read and saved again, and that put the target over the save cap (2026-12-26, two
+# legs on two hosts: 2,427 files, all written by the restore, none after it).
+drop_other_profile() {
+  [[ -z "$flavor" && -d "$target/fast-test" ]] || return 0
+  say "removing target/fast-test ($(du -sxh "$target/fast-test" 2>/dev/null | cut -f1)): only the daemon job builds with that profile"
+  rm -rf -- "$target/fast-test"
+}
+
 free_gib() { df -Pk "$1" | awk 'NR == 2 { printf "%d", $4 / 1048576 }'; }
 
 # Pick the temp directory for r2-cache.sh downloads/staging. Elastic Linux runners often mount /tmp as a
@@ -296,6 +305,7 @@ restore_r2() {
     say "miss ($prefix*): cold build"
     return 1
   fi
+  drop_other_profile
   if [[ -f "$manifest" && ! -L "$manifest" ]]; then
     python3 -I "$repo/scripts/blacksmith-testbox-source-mtimes.py" restore "$repo" "$manifest"
     say "hit in $((SECONDS - started)) s ($(du -sxh "$target" | cut -f1)); unchanged sources keep the build's mtimes"
@@ -343,6 +353,7 @@ save() {
     say "the bucket already has $key; nothing saved"
     return 0
   fi
+  drop_other_profile
   # An already oversized build cannot be saved. Do not spend the nine-minute prewarm
   # budget before discovering that; recheck after prewarming because it can grow the target.
   pruned_target_fits || { local cap_status=$?; if ((cap_status == 1)); then return 0; fi; return "$cap_status"; }

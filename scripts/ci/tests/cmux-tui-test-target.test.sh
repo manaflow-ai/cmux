@@ -8,7 +8,7 @@ mkdir -p "$repo/scripts/ci" "$repo/cmux-tui" "$TMP/bin"
 cp "$ROOT/scripts/ci/cmux-tui-test-target.sh" "$repo/scripts/ci/"
 touch "$repo/cmux-tui/rust-toolchain.toml" "$repo/scripts/ci/zig-tarballs.sha256"
 export CALLS="$TMP/calls" TARGET="$repo/cmux-tui/target"
-unset CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR
+unset CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR GITHUB_JOB
 cat > "$TMP/bin/curl" <<'SH'
 #!/bin/bash
 exit "${STUB_KEY_EXISTS:-1}"
@@ -53,6 +53,7 @@ chmod +x "$TMP/bin/"*
 run() {
   rm -rf "$TARGET"
   mkdir -p "$TARGET/debug/incremental"
+  [[ -z "${WITH_FAST_TEST:-}" ]] || mkdir -p "$TARGET/fast-test/deps"
   : > "$CALLS"
   CARGO_TARGET_DIR= PATH="$TMP/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux \
     GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feat-cmux-next \
@@ -69,6 +70,12 @@ grep -q 'save_refused_over_cap=1' "$TMP/out"
 run 26 28 1
 [[ "$(cat "$CALLS")" == "$(printf 'prewarm\nmanifest\nsave')" ]]
 [[ ! -d "$TARGET/debug/incremental" ]]
+# The base run's steps build in target/debug only. A target/fast-test it restored is not saved again; the daemon job's is.
+WITH_FAST_TEST=1 run 26 28 1
+[[ ! -e "$TARGET/fast-test" && -d "$TARGET/debug" ]] || { echo "the base run saved target/fast-test again" >&2; exit 1; }
+[[ "$(cat "$CALLS")" == "$(printf 'prewarm\nmanifest\nsave')" ]]
+WITH_FAST_TEST=1 GITHUB_JOB=cmux-next-daemon-tests run 26 28 1
+[[ -d "$TARGET/fast-test/deps" ]] || { echo "the daemon job lost its own target/fast-test" >&2; exit 1; }
 run 40 40 0
 [[ ! -s "$CALLS" && -d "$TARGET/debug/incremental" ]]
 grep -q 'already has' "$TMP/out"
@@ -122,7 +129,7 @@ cat > "$repo/scripts/ci/r2-cache.sh" <<'SH'
 dir="$2"; echo restore >> "$CALLS"
 echo archive > "$TMPDIR/archive"
 rm -rf "$dir".r2-restoring.*
-mine="$(mktemp -d "$dir.r2-restoring.XXXXXX")"; mkdir -p "$mine/debug/.fingerprint/acpmux-1"
+mine="$(mktemp -d "$dir.r2-restoring.XXXXXX")"; mkdir -p "$mine/debug/.fingerprint/acpmux-1" "$mine/fast-test/deps"
 [[ -z "${STUB_CUT:-}" ]] || exit 124
 sleep 1
 [[ -d "$mine/debug" ]] || { echo "another restore deleted this unpack"; exit 1; }
@@ -132,6 +139,11 @@ restore() { # <run id>
   env -u CARGO_TARGET_DIR GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_RUN_ID="$1" RUNNER_TEMP="$TMP/rt" \
     TMPDIR="$TMP/dl" CMUX_TUI_TEST_TARGET_MIN_FREE_GIB=0 bash "$repo/scripts/ci/cmux-tui-test-target.sh" restore 2>&1
 }
+# A restore keeps only the profile its job builds with.
+rm -rf "$TARGET"; : > "$CALLS"; restore 0 > /dev/null
+[[ -d "$TARGET/debug/.fingerprint/acpmux-1" && ! -e "$TARGET/fast-test" ]] || { echo "a restore kept target/fast-test, which no step of this job reads" >&2; exit 1; }
+rm -rf "$TARGET"; GITHUB_JOB=cmux-next-daemon-tests restore 0 > /dev/null
+[[ -d "$TARGET/fast-test/deps" ]] || { echo "the daemon job's restore lost target/fast-test" >&2; exit 1; }
 nothing_left() {
   [[ -z "$(ls -A "$TMP/dl")" ]] || { echo "an archive stayed: $(ls "$TMP/dl")" >&2; exit 1; }
   ! compgen -G "$TARGET.r2-restoring.*" || { echo "a partial unpack stayed" >&2; exit 1; }
