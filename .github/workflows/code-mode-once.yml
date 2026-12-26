@@ -5,7 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  once:
-    uses: ./.github/workflows/cmux-tui-sdks.yml
-    with:
-      only: code-mode
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [blacksmith-2vcpu-ubuntu-2404, blacksmith-4vcpu-ubuntu-2404]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: python3 cmm-ci.py
