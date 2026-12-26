@@ -38,7 +38,7 @@ export const SERVICE_CREATE_OVER_MS = 2 * Object.values(PLATFORM_CREATE_MS).redu
 
 /** The ledger's largest page of held creates. */
 const PAGE = 64;
-/** Creates ended per refused create, each with one provider read: the caller waits for them. The rest go next time. */
+/** Creates ended per refused create, each with two provider reads: the caller waits for them. The rest go next time. */
 const ENDED_PER_REFUSAL = 8;
 
 /**

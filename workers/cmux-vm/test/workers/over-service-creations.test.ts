@@ -94,6 +94,41 @@ it("a VM that is there keeps its slot and is not deleted: only its own caller se
   expect(await t.status("made")).toMatchObject({ state: "pending" });
 });
 
+it("a 404 for a missing provider account is not a missing VM: the slot stays until the account answers again", async () => {
+  const t = await setup(); t.upstream.fail("create", 503);
+  expect((await t.create("died")).status).toBe(503);
+  t.pass(SERVICE_CREATE_OVER_MS);
+  const upstream = t.upstream.fetch;
+  for (const body of [{ code: "ACCOUNT_NOT_FOUND", message: "no such account" }, { code: "NOT_FOUND", message: "account not found" }]) {
+    t.upstream.fetch = async () => Response.json(body, { status: 404 });
+    expect((await t.create("next")).status).toBe(429);
+    expect(await t.status("died")).toMatchObject({ state: "pending" });
+  }
+  t.upstream.fetch = upstream;
+  expect((await t.create("next")).status).toBe(201);
+});
+
+it("another provider account, which knows none of our VMs, is never asked and frees nothing", async () => {
+  const t = await setup(); t.upstream.fail("create", 503);
+  expect((await t.create("died")).status).toBe(503);
+  t.pass(SERVICE_CREATE_OVER_MS);
+  const before = t.upstreamRequests.length;
+  t.setProviderConfig("https://other-provider.test", "changed-test-key");
+  expect((await t.create("next")).status).toBe(429);
+  expect(t.upstreamRequests).toHaveLength(before);
+  expect(await t.status("died")).toMatchObject({ state: "pending" });
+});
+
+it("a VM the account's list still shows under the slug keeps its slot, whatever the read of the slug says", async () => {
+  const t = await setup(); t.recordFault.before = 1;
+  expect((await t.create("made")).status).toBe(503);
+  t.pass(SERVICE_CREATE_OVER_MS);
+  const upstream = t.upstream.fetch;
+  t.upstream.fetch = async (request) => /^\/v5\/vms\/[^/]+$/.test(new URL(request.url).pathname) ? Response.json({ code: "NOT_FOUND", message: "x" }, { status: 404 }) : upstream(request);
+  expect((await t.create("next")).status).toBe(429);
+  expect(await t.status("made")).toMatchObject({ state: "pending" });
+});
+
 it("an unread provider frees nothing", async () => {
   const t = await setup(); t.upstream.fail("create", 503);
   expect((await t.create("died")).status).toBe(503);
