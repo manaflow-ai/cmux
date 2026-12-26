@@ -143,6 +143,45 @@ class SpareLeftovers(unittest.TestCase):
         self.assertIn("removed 1 half-made copies", again.stdout)
         self.assertEqual(sorted(p.name for p in self.side.iterdir()), ["warm-x", "warm-x-f1"])
 
+    def swept_with(self, text: str | None, link: bool = False) -> tuple[str, bool]:
+        """(what a `spare` said, whether both leftovers are still there) on a Mac whose skip file holds TEXT."""
+        kept = [self.half("warm-x-f1"), self.half("warm-x-f2").rename(self.side / f"warm-x-f2.gone-{self.dead_pid()}")]
+        skip = self.tmp / "home/.config/cmux-side/sweep-skip"
+        skip.parent.mkdir(parents=True)
+        if link:
+            skip.symlink_to(self.tmp / "nowhere")
+        elif text is not None:
+            skip.write_text(text)
+        p = self.run_script("spare", "warm-x")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        there = [d.is_dir() for d in kept]
+        self.assertEqual(len(set(there)), 1, there)
+        if there[0]:
+            self.assertLessEqual({d.name for d in kept}, set(self.leftovers()))  # still listed
+        return p.stdout, there[0]
+
+    def test_a_mac_with_a_skip_file_removes_nothing_and_says_why(self) -> None:
+        said, kept = self.swept_with("2026-12-26 the owner of these folders is not known yet\n")
+        self.assertTrue(kept)
+        self.assertIn("half-made copies stay on this Mac", said)
+        self.assertIn(": 2026-12-26 the owner of these folders is not known yet", said)
+
+    def test_a_skip_file_with_no_date_and_reason_still_keeps_them(self) -> None:
+        said, kept = self.swept_with("later\n")
+        self.assertTrue(kept)
+        self.assertIn("no date and reason in it", said)
+
+    def test_an_empty_skip_file_still_keeps_them(self) -> None:
+        self.assertTrue(self.swept_with("")[1])
+
+    def test_a_skip_file_that_links_to_nothing_still_keeps_them(self) -> None:
+        self.assertTrue(self.swept_with(None, link=True)[1])
+
+    def test_with_no_skip_file_they_go(self) -> None:
+        said, kept = self.swept_with(None)
+        self.assertFalse(kept)
+        self.assertNotIn("stay on this Mac", said)
+
     def test_no_answer_about_open_files_keeps_them_all(self) -> None:
         self.half("warm-x-f1")
         self.tool("lsof", "#!/bin/sh\nexit 1\n")

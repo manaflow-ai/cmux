@@ -629,8 +629,17 @@ if commands.strip() and files.strip():
 # Remove them. Each is looked at again right before it goes (another spare may have taken the number since the list: its
 # marker names a live maker, or is newer than the list) and moved aside first, so a folder half deleted never carries the
 # name of a copy.
+# A Mac where nothing may go yet has a file SWEEP_SKIP, one line `YYYY-MM-DD why`: nothing is removed there while it is there, whatever
+# is in it, and every sweep says so. `leftovers` still lists. The date and the reason are for whoever may take it away.
+SWEEP_SKIP="$HOME/.config/cmux-side/sweep-skip"
 spare_sweep() {
-  local d maker n=0 began
+  local d maker n=0 began why
+  if [[ -e "$SWEEP_SKIP" || -L "$SWEEP_SKIP" ]]; then
+    why="$(head -n 1 "$SWEEP_SKIP" 2>/dev/null || true)"
+    [[ "$why" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ +[^\ ] ]] || why="no date and reason in it"
+    echo "$name: half-made copies stay on this Mac, $SWEEP_SKIP: $why"
+    return 0
+  fi
   began="$(mktemp "${TMPDIR:-/tmp}/cmux-spare-sweep.XXXXXX")" || return 0
   while IFS= read -r d; do
     if [[ "$d" == *.gone-* ]]; then rm -rf "${d:?}"; n=$((n + 1)); continue; fi
