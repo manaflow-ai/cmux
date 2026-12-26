@@ -1,34 +1,24 @@
 use super::*;
 
-/// A frontend's shell on the holder starts through login(1), as on the
-/// hosted path: a login shell whose `$0` starts with `-`, with
-/// `.zprofile`, a utmpx record and "Last login" as its first paint. The
-/// surface still records the shell's own argv, and the marker never
-/// reaches the shell.
+/// The holder starts the frontend's login shell and keeps the recorded argv.
 #[cfg(target_os = "macos")]
 #[test]
-fn a_marked_frontend_shell_starts_through_login_as_on_the_hosted_path() {
+fn a_marked_frontend_shell_starts_in_login_mode() {
     let shell = vec!["/bin/zsh".to_string()];
     let opts = SurfaceOptions {
         command: Some(shell.clone()),
         extra_env: vec![(crate::login_shell::MARKER.to_string(), "1".to_string())],
         ..SurfaceOptions::default()
     };
-    let Some(expected) = crate::login_shell::wrap(&shell, &opts.extra_env) else {
-        // An isolated HOME or no /usr/bin/login: the hosted path does
-        // not wrap either.
-        eprintln!("login(1) start not available here; nothing to compare");
-        return;
-    };
     let command = holder_command(&opts);
-    assert_eq!(command.spawn_argv, expected);
-    assert_eq!(command.spawn_argv[0], "/usr/bin/login");
+    assert_eq!(command.spawn_argv.first().map(String::as_str), Some("/bin/bash"));
+    assert!(command.spawn_argv.get(5).is_some_and(|script| script.contains("exec -l")));
     assert_eq!(command.spawn_argv.last(), Some(&"/bin/zsh".to_string()));
     assert_eq!(command.argv, shell, "the recorded command stays the shell's");
     let marker = format!("{}=", crate::login_shell::MARKER);
     assert!(
         !command.env.iter().any(|entry| entry.starts_with(marker.as_bytes())),
-        "the marker reaches the shell"
+        "the marker must not reach the shell"
     );
 }
 
