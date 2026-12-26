@@ -1964,7 +1964,7 @@ jobs:
 
       # After the upload, so a refused binary can still be looked at. The published trees are lto fat.
       - name: Compare cmux-tui's size with the last published one
-        if: inputs.lto == 'fat' && matrix.ext == ''
+        if: inputs.lto == 'fat' && matrix.ext == '' && steps.stored.outputs.hit != 'true'
         env:
           CMUX_TUI_SIZE_GROWTH_PCT: ${{ vars.CMUX_TUI_SIZE_GROWTH_PCT }}
         shell: bash
