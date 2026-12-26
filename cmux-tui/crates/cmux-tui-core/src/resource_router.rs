@@ -23,6 +23,7 @@ pub(crate) mod palette_rank;
 mod request;
 mod revision_conflict;
 mod session;
+mod terminal_get;
 pub(crate) mod theme_scheme;
 mod topology;
 mod wait_text;
@@ -314,7 +315,7 @@ fn dispatch_resource_request(
                     mux.retain_browser_pages(&mut browsers);
                     browsers
                 }),
-            ResourceOperation::TerminalGet => get_terminal(mux, &request.selectors),
+            ResourceOperation::TerminalGet => terminal_get::get_terminal(mux, &request.selectors),
             ResourceOperation::BrowserGet => {
                 let browser =
                     get_resource(mux, &request.selectors, ResourceTarget::Browser, "browsers")?;
@@ -436,42 +437,6 @@ fn resolve_list_scope(
         ResourceTarget::Session
     };
     mux.resolve_resource_path(target, selectors)
-}
-
-/// `terminal.get`: the value `session.snapshot` lists for the terminal, read
-/// from its own rows (its host, its durable record, the tabs that show it,
-/// its live surface). Never the whole session snapshot: the bundled screen
-/// detector reads one terminal per output burst, and a snapshot of every
-/// workspace, screen and tab (each decorated from SQLite) per read held the
-/// projection lock that every command of the session waits on, so a large
-/// session's commands slowed with its size (a classic migration of 512
-/// workspaces went O(n²)).
-/// The selector resolves as `terminal.wait_exit`'s does, so the get also reads
-/// an ended terminal with no tab, which `terminal.list` gives until a close.
-fn get_terminal(mux: &Mux, selectors: &ResourceSelectors) -> Result<Value, ResourceError> {
-    let terminal_id = resolve_terminal_wait_exit_id(mux, selectors)?;
-    // The snapshot publishes every terminal's pending directory before it
-    // reads; this one's is enough. Outside the projection lock, as there:
-    // publishing takes the state lock itself.
-    if let Some(surface) = mux.with_state(|state| state.terminal_catalog.get(&terminal_id).cloned())
-    {
-        surface.publish_pending_directory();
-    }
-    let mut terminal = mux
-        .with_resource_projection(|registry, state| {
-            Ok(terminal_value_locked(mux, registry, state, &terminal_id)?.map(|(value, _)| value))
-        })
-        .map_err(operation_failed)?
-        .ok_or_else(|| ResourceError::not_found("terminal", terminal_id.as_str()))?;
-    // Only a get carries the output end: in lists and change events it would
-    // move with every byte of output. The output store's own lock only, after
-    // the projection's; absent when this daemon holds no stream for it.
-    if let Some((_, end)) = mux.output_store.stream_cursor(&terminal_id)
-        && let Some(fields) = terminal.as_object_mut()
-    {
-        fields.insert("output_end_offset".into(), Value::String(end.to_string()));
-    }
-    Ok(terminal)
 }
 
 /// The terminal's first tab in canonical order: (pane, position, tab).

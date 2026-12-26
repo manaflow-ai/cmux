@@ -1,5 +1,8 @@
+import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextOnboarding
+import CmuxNextUpdater
+import Foundation
 import Testing
 
 @MainActor
@@ -46,9 +49,20 @@ struct ClassicRestoreProgressCoordinatorTests {
     }
 
     @Test func backgroundLaunchDefersTheRestorePanel() {
+        _ = NSApplication.shared
         let environment = AppEnvironment.current(["CMUX_NEXT_NO_ACTIVATE": "1"], arguments: ["cmux"])
         let services = AppServices(environment: environment)
         #expect(services.onboarding.classicRestoreProgress.waitingForWelcome)
+    }
+
+    /// A relaunch behind another app holds the progress for the welcome only when a welcome is due: a launch that
+    /// finishes a cut-off restore after the welcome was seen shows it, and a failure, right away.
+    @Test(arguments: [true, false]) func aRelaunchBehindWaitsOnlyForAWelcomeThatIsDue(due: Bool) {
+        _ = NSApplication.shared
+        var environment = AppEnvironment.current([:], arguments: ["cmux"])
+        environment.relaunchBehind = UpdateRelaunchFocus(targetBuild: nil, recordedAt: .now, frontmostPID: nil, frontmostBundleID: nil)
+        environment.showsClassicWelcome = due
+        #expect(AppServices(environment: environment).onboarding.classicRestoreProgress.waitingForWelcome == due)
     }
 
     @Test func silentUpdateKeepsFailureUntilTheWelcomeIsVisible() {

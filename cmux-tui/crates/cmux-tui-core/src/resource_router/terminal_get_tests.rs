@@ -95,6 +95,30 @@ fn terminal_get_reads_no_full_topology_and_matches_the_snapshot() {
     mux.shutdown();
 }
 
+/// The app closes the empty workspace of a cut-off import only when nobody
+/// typed in it. `last_input` does not say that: it leaves out a person's keys.
+#[test]
+fn only_a_terminal_get_says_whether_anything_was_typed() {
+    let mux = Mux::new_for_test("terminal-get-typed", SurfaceOptions::default());
+    let created = call(
+        &mux,
+        "workspace.create",
+        json!({"initial_content":"terminal","name":"typed"}),
+        Some("terminal-get-typed"),
+    );
+    let id = created["value"]["terminal_id"].as_str().unwrap().to_string();
+    let typed =
+        || call(&mux, "terminal.get", json!({"terminal":id}), None)["extra"]["typed"].clone();
+    assert_eq!(typed(), false);
+    let public_id = TerminalPublicId::parse(id.as_str()).unwrap();
+    let surface = mux.surface(mux.resource_surface_for_terminal(&public_id).unwrap()).unwrap();
+    surface.note_input_starts();
+    assert_eq!(typed(), true);
+    let list = call(&mux, "terminal.list", json!({}), None);
+    assert!(list[0]["extra"].get("typed").is_none(), "{list}");
+    mux.shutdown();
+}
+
 /// What one request costs on the thread that runs it, as counts with no
 /// clock: the `SELECT` statements it compiles on the registry's connections
 /// (a point read is one statement), and how many times it takes the registry
@@ -207,7 +231,7 @@ fn terminal_get_reads_an_ended_terminal_that_the_list_gives() {
         response["ok"], true,
         "terminal.get failed for a terminal that terminal.list gives ({cost:?}): {response}"
     );
-    // A get also carries output_end_offset (lists leave it out).
+    // A get also carries output_end_offset, and extra.typed of a live PTY (lists leave both out).
     let mut got = response["result"].clone();
     got.as_object_mut().unwrap().remove("output_end_offset");
     assert_eq!(&got, row, "terminal.get differs from the row of terminal.list");
