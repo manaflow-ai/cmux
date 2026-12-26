@@ -183,4 +183,46 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
     ).toBe(diffs);
     await page.close();
   });
+
+  test("the edited-file pill contains its diffs on close and after reopening", async () => {
+    const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
+    await page.goto(url(CHAT));
+    await page.getByText("Retry added to the uploader.").waitFor();
+    const card = page.locator(".acpmux-edited");
+    const chevron = card.locator("button.acpmux-edited-chevron");
+    const stack = card.locator(".acpmux-edited-stack");
+    const cardHeight = () => card.evaluate((node) => node.getBoundingClientRect().height);
+    const closedHeight = await cardHeight();
+    await page.addStyleTag({
+      content: ".acpmux-edited-stack .cv-edit-diff__body { min-height: 1000px !important; }",
+    });
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await chevron.click();
+      await stack.locator(".cv-edit-diff").first().waitFor();
+      expect(await chevron.getAttribute("aria-expanded")).toBe("true");
+      expect(await cardHeight()).toBeGreaterThan(closedHeight);
+      const scroll = await stack.evaluate((node) => {
+        const element = node as HTMLElement;
+        element.scrollTop = element.scrollHeight;
+        return { scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, scrollTop: element.scrollTop };
+      });
+      expect(scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight);
+      expect(scroll.scrollTop).toBeGreaterThan(0);
+      const fold = card.locator(".cv-fold.cv-anchored-collapse").filter({ has: page.locator(".acpmux-edited-stack") });
+      const containment = await fold.evaluate((node) => {
+        const open = getComputedStyle(node).contain;
+        return { open };
+      });
+      expect(containment.open).not.toContain("paint");
+      await chevron.click();
+      await page.waitForFunction(() => {
+        const node = document.querySelector<HTMLElement>(".acpmux-edited .cv-anchored-collapse[data-open='false']");
+        return node !== null && getComputedStyle(node).contain.includes("paint");
+      });
+      await stack.waitFor({ state: "detached" });
+      expect(await chevron.getAttribute("aria-expanded")).toBe("false");
+      expect(await cardHeight()).toBe(closedHeight);
+    }
+    await page.close();
+  });
 });

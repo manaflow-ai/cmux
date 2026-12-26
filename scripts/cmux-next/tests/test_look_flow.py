@@ -44,6 +44,11 @@ def kit_dir() -> Path | None:
 
 
 COMPOSER = ["webviews/src/agent-session/acpmux/composer/ComposerView.tsx"]
+EDITED_FILES = [
+    "webviews/src/agent-session/acpmux/conversation/EditedFilesCard.css",
+    "webviews/src/agent-session/acpmux/conversation/conversation.css",
+    "webviews/test/agent-pane-edited-side.test.ts",
+]
 
 
 class Manifests(unittest.TestCase):
@@ -51,6 +56,7 @@ class Manifests(unittest.TestCase):
         flows = lf.load_flows()
         self.assertTrue(flows)
         self.assertIn("composer-attachment", [flow["name"] for flow in flows])
+        self.assertIn("edited-files-card", [flow["name"] for flow in flows])
 
     def test_schema_refuses_what_is_not_a_flow(self):
         good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
@@ -155,6 +161,11 @@ class Selection(unittest.TestCase):
         self.assertEqual(flow["name"], "composer-attachment")
         self.assertEqual(paths, COMPOSER)
 
+    def test_an_edited_files_change_picks_the_edited_files_flow(self):
+        flow, paths = lf.select(lf.load_flows(), ["README.md", *EDITED_FILES])
+        self.assertEqual(flow["name"], "edited-files-card")
+        self.assertEqual(paths, EDITED_FILES)
+
     def test_a_transcript_change_looks_at_a_reply_while_it_streams(self):
         # cmux#81198 (transcript height estimates while streaming) got the generic walk: a New Tab and Settings,
         # its dark frame byte-identical before and after, so the gate could not judge it. A transcript change
@@ -225,6 +236,22 @@ class Choosing(unittest.TestCase):
         self.assertEqual(info["matched_paths"], COMPOSER)
         self.assertEqual(info["errors"], [])
         self.assertNotIn(lf.FIXTURE_TOKEN, json.dumps(steps))
+
+    def test_an_edited_files_change_with_the_kit_runs_the_flow(self):
+        flow, steps, info = self.choose(EDITED_FILES, kit=self.validating_kit())
+        self.assertEqual(flow["name"], "edited-files-card")
+        self.assertEqual(info["steps_source"], "look-flows/edited-files-card.json")
+        self.assertEqual(info["matched_paths"], EDITED_FILES)
+        self.assertEqual(info["errors"], [])
+
+    def test_a_chat_flow_gets_a_fake_harness_state_for_both_passes(self):
+        steps = [{"chat": {"prompt": "surfaces-tour", "harness": "claude"}}, {"shot": "x"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            state = hv.fake_chat_state(steps, Path(tmp))
+            self.assertEqual(steps[0]["chat"]["harness"], "claude")
+            self.assertEqual(json.loads(Path(state).read_text()), {
+                "fakeHarness": {"id": "claude", "name": "Claude Code", "family": "claude"}
+            })
 
     def test_stop_and_send_follows_the_prompt_from_queue_to_transcript(self):
         for source in ("ComposerQueue.tsx", "conversation/PendingSteer.tsx", "conversation/pendingSteerModel.ts"):
