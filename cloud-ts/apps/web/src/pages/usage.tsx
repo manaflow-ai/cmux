@@ -3,6 +3,7 @@ import type { ThreadInfo } from "@cloud-ts/protocol";
 import { useResource } from "../api/http.ts";
 import * as api from "../api/usage.ts";
 import { harnessName } from "../catalog.ts";
+import { say } from "../mode.ts";
 import { Link } from "../router.tsx";
 import { useLists } from "../store.ts";
 import { Loaded, num, Page, Section } from "../ui.tsx";
@@ -64,7 +65,7 @@ export default function UsagePage() {
   return (
     <Page
       title="Usage"
-      description="What your team used."
+      description={say("What your team used.", "What you used in this team.")}
       actions={
         <div className="seg">
           {[7, 30, 90].map((d) => (
@@ -75,14 +76,14 @@ export default function UsagePage() {
         </div>
       }
     >
-      <Section title="Threads and machines">
+      <Section title={say("Threads and machines", "Chats and machines")}>
         <div className="stats">
-          <Stat label={`threads in ${days} days`} value={num(recent.length)} />
+          <Stat label={`${say("threads", "chats")} in ${days} days`} value={num(recent.length)} />
           <Stat label="working now" value={num(threads.filter((t) => t.status === "working" || t.status === "starting").length)} />
           <Stat label="machines" value={num(machines.length)} />
           <Stat label="machines running" value={num(machines.filter((m) => m.state === "ready" || m.state === "busy").length)} />
         </div>
-        <Bars data={perDay.map((d) => ({ label: d.label, value: d.count }))} unit="threads" />
+        <Bars data={perDay.map((d) => ({ label: d.label, value: d.count }))} unit={say("threads", "chats")} />
         {byAgent.length > 0 && (
           <div className="muted small">
             {byAgent.map((a) => `${a.label} ${a.n}`).join(" · ")}

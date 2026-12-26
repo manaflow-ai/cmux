@@ -3,6 +3,7 @@ import type { ThreadInfo } from "@cloud-ts/protocol";
 import { searchThreads } from "../search.ts";
 import { harnessName } from "../catalog.ts";
 import { Link } from "../router.tsx";
+import { HOSTED, say } from "../mode.ts";
 import { useLists } from "../store.ts";
 import { ago, Dot, Empty, Page } from "../ui.tsx";
 
@@ -47,17 +48,17 @@ export default function ThreadsPage() {
   const shown = useMemo(() => searchThreads(all, q).filter(FILTERS.find((f) => f.id === filter)!.test), [all, q, filter]);
   return (
     <Page
-      title="Threads"
-      description="Every agent run of your team. Search by title, agent, model, repository or status."
+      title={say("Threads", "Chats")}
+      description={say("Every agent run of your team. Search by title, agent, model, repository or status.", "Your chats in this team. They are private to you unless you share one. Search by title, agent, model, repository or status.")}
       wide
       actions={
         <Link to="/" className="btn primary">
-          New thread
+          {say("New thread", "New chat")}
         </Link>
       }
     >
       <div className="toolbar">
-        <input className="input grow" type="search" placeholder="Search threads" value={q} onChange={(e) => setQ(e.target.value)} autoFocus aria-label="Search threads" />
+        <input className="input grow" type="search" placeholder={say("Search threads", "Search chats")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus={!HOSTED} aria-label={say("Search threads", "Search chats")} />
         <div className="seg">
           {FILTERS.map((f) => (
             <button key={f.id} type="button" className={filter === f.id ? "on" : ""} onClick={() => setFilter(f.id)}>
@@ -70,10 +71,10 @@ export default function ThreadsPage() {
       {shown.length ? (
         <ThreadTable threads={shown} machines={lists.machines} />
       ) : (
-        <Empty title={all.length ? "No thread matches" : lists.loaded ? "No threads yet" : "Loading threads"}>
+        <Empty title={all.length ? say("No thread matches", "No chat matches") : lists.loaded ? say("No threads yet", "No chats yet") : say("Loading threads", "Loading chats")}>
           {!all.length && lists.loaded && (
             <>
-              Start one from <Link to="/">New thread</Link>.
+              Start one from <Link to="/">{say("New thread", "New chat")}</Link>.
             </>
           )}
         </Empty>

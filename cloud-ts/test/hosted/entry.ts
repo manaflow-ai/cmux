@@ -1,0 +1,23 @@
+// What web-hosted.test.ts looks at, built with the hosted app's own define: the same modules the page runs.
+export { renderToStaticMarkup } from "react-dom/server";
+export { createElement } from "react";
+export * as account from "../../apps/web/src/hosted/account.ts";
+export * as session from "../../apps/web/src/hosted/session.ts";
+export * as shares from "../../apps/web/src/hosted/shares.ts";
+export { SessionContext } from "../../apps/web/src/hosted/state.ts";
+export { Shell } from "../../apps/web/src/hosted/shell.tsx";
+export { ConfirmPrompt, PrivacyTag, ShareButton, ShareForm } from "../../apps/web/src/hosted/share-button.tsx";
+export { SignInAgain } from "../../apps/web/src/hosted/shared-page.tsx";
+export { NewChatPage } from "../../apps/web/src/hosted/new-chat.tsx";
+export { default as SettingsPage } from "../../apps/web/src/hosted/settings.tsx";
+export { default as ThreadPage, Timeline } from "../../apps/web/src/pages/thread.tsx";
+export * as http from "../../apps/web/src/api/http.ts";
+export * as capabilities from "../../apps/web/src/api/capabilities.ts";
+export * as scope from "../../apps/web/src/scope.ts";
+export * as transcript from "../../apps/web/src/transcript.ts";
+export { store } from "../../apps/web/src/store.ts";
+export { streamClient } from "../../apps/web/src/terminals.tsx";
+export { loadDefaults, saveDefaults } from "../../apps/web/src/catalog.ts";
+export { SlotsContext } from "../../apps/web/src/ui.tsx";
+export { watchEvents } from "../../apps/web/src/events.ts";
+export { CloudClient } from "@cloud-ts/client";

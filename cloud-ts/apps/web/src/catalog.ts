@@ -1,4 +1,6 @@
 import { type AgentKind, CANONICAL_MODES, type Effort, type HarnessInfo, type MachineSize, type PermissionMode, type SessionOptions, SIZES } from "@cloud-ts/protocol";
+import { HOSTED } from "./mode.ts";
+import { localKv } from "./scope.ts";
 
 // What the new-thread pickers offer, and the person's saved defaults. The lists come from
 // GET /v1/harnesses (api/harnesses.ts) when the server answers and the harness has reported
@@ -6,12 +8,12 @@ import { type AgentKind, CANONICAL_MODES, type Effort, type HarnessInfo, type Ma
 // below are what is shown until then, and when the route is missing. Any other model id can
 // be typed in.
 
-export type Choice<T extends string = string> = { value: T; label: string; hint?: string };
+export type Choice<T extends string = string> = { value: T; label: string; hint?: string; off?: boolean };
 
 export const HARNESSES: Choice<AgentKind>[] = [
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
-  { value: "echo", label: "Echo", hint: "Test agent: answers with your words" },
+  ...(HOSTED ? [] : [{ value: "echo" as const, label: "Echo", hint: "Test agent: answers with your words" }]),
 ];
 
 const DEFAULT_ONLY: Choice[] = [{ value: "", label: "Default" }];
@@ -131,7 +133,7 @@ const KEY = "cloud-ts.defaults";
 
 export function loadDefaults(): Defaults {
   try {
-    return { ...FACTORY_DEFAULTS, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Defaults>) };
+    return { ...FACTORY_DEFAULTS, ...(JSON.parse(localKv.getItem(KEY) ?? "{}") as Partial<Defaults>) };
   } catch {
     return FACTORY_DEFAULTS;
   }
@@ -139,7 +141,7 @@ export function loadDefaults(): Defaults {
 
 export function saveDefaults(d: Defaults) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(d));
+    localKv.setItem(KEY, JSON.stringify(d));
   } catch {}
 }
 

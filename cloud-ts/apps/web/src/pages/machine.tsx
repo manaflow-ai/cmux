@@ -3,6 +3,8 @@ import { type MachineSize, SIZES } from "@cloud-ts/protocol";
 import { invalidate, useResource } from "../api/http.ts";
 import * as api from "../api/machines.ts";
 import { SIZE_CHOICES } from "../catalog.ts";
+import { HOSTED, say } from "../mode.ts";
+import { machineWords } from "../refusal.ts";
 import { Link, navigate } from "../router.tsx";
 import { useLists } from "../store.ts";
 import { dateTime, Dot, Empty, ErrorNote, Page, Section, Unavailable, useAction, useSlots } from "../ui.tsx";
@@ -53,7 +55,7 @@ export default function MachinePage({ params }: { params: Record<string, string>
       actions={
         <>
           <Link className="btn" to={`/?machine=${m.id}`}>
-            New thread here
+            {say("New thread here", "New chat here")}
           </Link>
           <button
             type="button"
@@ -74,12 +76,12 @@ export default function MachinePage({ params }: { params: Record<string, string>
       <Section title="Details">
         <dl className="props">
           <dt>State</dt>
-          <dd>{m.pooled ? "warm spare" : m.state}</dd>
+          <dd>{m.pooled ? "warm spare" : HOSTED ? machineWords(m.state) : m.state}</dd>
           <dt>Created</dt>
           <dd>{dateTime(m.createdAt)}</dd>
           <dt>Last active</dt>
           <dd>{dateTime(m.lastActiveAt)}</dd>
-          <dt>Idle pause</dt>
+          <dt>{say("Idle pause", "Sleeps")}</dt>
           <dd>{m.keep ? "Never (kept running)" : m.idlePauseMs ? `After ${Math.round(m.idlePauseMs / 60_000)} min idle` : "After the default idle time"}</dd>
           {m.ttlAt ? (
             <>
@@ -105,17 +107,17 @@ export default function MachinePage({ params }: { params: Record<string, string>
           <button type="submit" className="btn" disabled={edit.pending || name === null || name.trim() === m.name}>
             Rename
           </button>
-          <select className="input" value={m.size} disabled={edit.pending} aria-label="Resize" onChange={(e) => void edit.run(() => api.resize(id, e.target.value as MachineSize))}>
+          {!HOSTED && <select className="input" value={m.size} disabled={edit.pending} aria-label="Resize" onChange={(e) => void edit.run(() => api.resize(id, e.target.value as MachineSize))}>
             {SIZE_CHOICES.map((s) => (
               <option key={s.value} value={s.value}>
                 {s.label} · {s.hint}
               </option>
             ))}
-          </select>
-          <label className="check">
+          </select>}
+          {!HOSTED && <label className="check">
             <input type="checkbox" checked={!!m.keep} disabled={edit.pending} onChange={(e) => void edit.run(() => api.update(id, { keep: e.target.checked }))} />
             Keep running
-          </label>
+          </label>}
         </form>
         <ErrorNote>{edit.error}</ErrorNote>
       </Section>
@@ -181,7 +183,7 @@ export default function MachinePage({ params }: { params: Record<string, string>
                   }}>
                     New machine from this
                   </button>
-                  <button type="button" className="btn sm" disabled={snap.pending} title="Puts this machine's disk back to the snapshot. The machine gets a new id; its threads stay in the list." onClick={async () => {
+                  <button type="button" className="btn sm" disabled={snap.pending} title={say("Puts this machine's disk back to the snapshot. The machine gets a new id; its threads stay in the list.", "Puts this machine's disk back to the snapshot. Its chats stay in the list.")} onClick={async () => {
                     if (!window.confirm(`Restore ${m.name} to this snapshot? Everything on its disk since then is lost.`)) return;
                     const r = await snap.run(() => api.restore(id, s.id));
                     if (r) navigate(`/app/machines/${r.machine.id}`, { replace: true });
@@ -218,7 +220,7 @@ export default function MachinePage({ params }: { params: Record<string, string>
         )}
       </Section>
 
-      <Section title="Threads on this machine">{threads.length ? <ThreadTable threads={threads} /> : <div className="muted small">None yet.</div>}</Section>
+      <Section title={say("Threads on this machine", "Chats on this machine")}>{threads.length ? <ThreadTable threads={threads} /> : <div className="muted small">None yet.</div>}</Section>
     </Page>
   );
 }
