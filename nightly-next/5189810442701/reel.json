@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "build": "5189810442701",
+  "notes": "notes/5189810442701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89504,
+      "title": "perf(cmux-link): O(1) carrier-grant expiry/seal, stack JWS decode, zero-clone stamp encode, and zero-DOM brain identity",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89509,
+      "title": "perf(webviews): zero-regex O(N) jsTokens and shellTokens syntax lexers with bounded LRU cache (Wave 19A)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89509/hv-4001e9418755-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89474,
+      "title": "ci: remove the streamed-screenshot validation nothing calls",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89502,
+      "title": "cloud-ts: the two-links tests wait for the machine's open connection",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89470,
+      "title": "cmux-api: rehearse the undo of a promotion on staging",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89331,
+      "title": "cloud self-test: an automation run ends with its command's exit code",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89334,
+      "title": "The helper access test reads methods registered through a constant",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89330,
+      "title": "ext templates: ship the build the packer makes now",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89330/hv-4440e9898783-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89499,
+      "title": "perf(cmux-host-budget): streaming canonical digests, single-read /proc sampling, Quickselect lateness, and zero-alloc rule/reserve hot paths",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89413,
+      "title": "acpmux test: a daemon restart cuts only a pipe that is open",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89157,
+      "title": "perf(cmux-action-catalog): direct compact launch JSON, O(1) catalog/palette/alias lookups, single-pass context menus",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89441,
+      "title": "cloud-ts: a message that wakes a machine waits for this version's agent",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89409,
+      "title": "ci(cmux-vm): a staging deploy stops when a newer commit serves",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89333,
+      "title": "The movie replay test keeps every frame",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89425,
+      "title": "ci: at most two base linux runs work at once",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88951,
+      "title": "test(cmux-next): a test's key and wheel events hold no modifier the Mac reports",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89497,
+      "title": "perf(ios-scripts): wave 2 zero-fork CMS profile decode, single-pass evidence reports, and C-speed log jumps",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 44872,
+      "title": "Move the hosted carrier relay's code and deploy to cmux-platform",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89479,
+      "title": "perf(cmux-chat-markdown): zero-alloc borrowed Line, byte-native inline arena, SWAR/LUT scans, and pre-sized FFI encoding",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89463,
+      "title": "ci: the rfd0135 gates take main's runner label",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89485,
+      "title": "cloud-ts: count how often a terminal comes back lacking output",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89382,
+      "title": "cmux-window-rules: a remote-browser link without a machine value names no machine",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89482,
+      "title": "perf(ci-scripts): wave 2 pre-filtered Cargo JSON, batched ls-tree, O(depth) owns, and cached globs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89414,
+      "title": "acpmux: the canary's watch is told its runtime has the unpark hook",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89450,
+      "title": "ci: two of feat's workflow twins read the token floor main's read",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89392,
+      "title": "ci(cmux-vm): an edit to the Cloud journey deploys nothing",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89478,
+      "title": "perf(cmux-layout-cache): single-pass JSON parse, zero-clone streaming content_key, O(N) LCP tree reconcile, and zero-alloc bounds/well-formed checks",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
