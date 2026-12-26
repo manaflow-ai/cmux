@@ -114,10 +114,11 @@ class NoWorker(unittest.TestCase):
 
 
 class Trigger(unittest.TestCase):
-    def test_no_push_starts_it(self):
+    def test_only_a_push_to_its_own_file_starts_it(self):
         text = open(WORKFLOW, encoding="utf-8").read()
         on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertEqual(re.findall(r"^  ([a-z_]+):", on, re.M), ["workflow_dispatch"])
+        self.assertEqual(re.findall(r"^  ([a-z_]+):", on, re.M), ["push", "workflow_dispatch"])
+        self.assertIn("    paths: [.github/workflows/rivals-nightly.yml]\n", on)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,8 @@ name: Rivals head-to-head (nightly)
 # rivals/v1/days/<date>.json (the day's full run) and rivals/v1/_stamp.json. Public:
 # https://ci-cache-next.cmux.com/rivals/v1/index.md
 #
-# Dispatch only, never on a push: a scheduled workflow runs main's copy, so main's
+# Dispatched, not run on every push (a push to this file keeps it registered with GitHub, and only asks whether a
+# record is due): a scheduled workflow runs main's copy, so main's
 # cmux-next-resource-budget-dispatch.yml starts this one on feat-cmux-next twice a day, once to submit the measurement
 # and once to record it. It passes only_if_due, so a start that finds the stamp younger than RECORD_HOURS stops after
 # one HTTP read; a person's dispatch records now. When no live Mac can take the measurement (the controller refuses it
@@ -32,6 +33,9 @@ name: Rivals head-to-head (nightly)
 # rfds like that take breaks unless I put in fleet wide pauses, esp when this is stuff that materially improves the
 # app". Rex has no public download: rivals.py measures the bench Mac's own /Applications/Rex.app when it is there.
 on:
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/rivals-nightly.yml]
   workflow_dispatch:
     inputs:
       only_if_due:
@@ -91,7 +95,7 @@ jobs:
           except Exception: print("")
           ' "$pending")"
           if [ -n "$step" ]; then echo "pending=$step" | tee -a "$GITHUB_OUTPUT"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "$ONLY_IF_DUE" != true ]; then echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$ONLY_IF_DUE" = false ]; then echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           stamp="$(curl -fsS --max-time 10 "$CI_CACHE_R2_PUBLIC_URL/rivals/v1/_stamp.json?t=$(date +%s)" 2>/dev/null)" || stamp=""
           due="$(python3 -I -c '
           import json, sys, time, calendar
