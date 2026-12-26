@@ -70,13 +70,15 @@ class WaitedBuildBound(unittest.TestCase):
 
     def test_a_slot_whose_build_outlived_its_lease_is_not_handed_out(self) -> None:
         root = self.tmp / "ios-live"
-        env = dict(self.env, IOS_LIVE_ROOT=str(root), IOS_LIVE_SLOTS="2", IOS_LIVE_MIN_FREE_GIB="0", IOS_LIVE_SUPERVISE="0")
+        # No floor and no room asked for a cold build: a runner with a small disk gives a slot here too.
+        env = dict(self.env, IOS_LIVE_ROOT=str(root), IOS_LIVE_SLOTS_PER_HOST="2", IOS_LIVE_MIN_FREE_GIB="0",
+                   IOS_LIVE_COLD_SLOT_GIB="0", IOS_LIVE_SUPERVISE="0")
         env.pop("IOS_LIVE_HOST")
 
         def take(owner: str) -> str:
             p = subprocess.run(["bash", str(ROOT / "scripts/ios-live/host.sh"), "slot-take", owner, "20"], env=env,
                                capture_output=True, text=True, timeout=60)
-            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             return p.stdout.strip().splitlines()[-1]
 
         lease = root / "slots/1/lease"
