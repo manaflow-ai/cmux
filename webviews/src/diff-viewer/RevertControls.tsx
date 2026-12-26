@@ -100,7 +100,7 @@ export function useDiffRevert({
   hidesChanges?: boolean;
 }): DiffRevert {
   const [busyFor, setBusyFor] = useState<string | undefined>(undefined);
-  const [undos, setUndos] = useState<{ key: string; tokens: string[] }>({ key: "", tokens: [] });
+  const [undosByScope, setUndosByScope] = useState<Record<string, string[]>>({});
   const [noticeState, setNoticeState] = useState<{ key: string; message: string } | undefined>(undefined);
   const mounted = useRef(true);
   const generation = useRef(0);
@@ -143,7 +143,7 @@ export function useDiffRevert({
   }, [key]);
 
   /** Runs one write, then refreshes; a failure says why in the bar. */
-  const write = (work: (isCurrent: () => boolean) => Promise<unknown>, failed: DiffViewerLabelKey) => {
+  const write = (work: () => Promise<unknown>, failed: DiffViewerLabelKey) => {
     if (runningKey.current === key) return;
     const scopeAtStart = key;
     const runId = ++generation.current;
@@ -157,7 +157,7 @@ export function useDiffRevert({
     setNoticeState(undefined);
     let reply: Promise<unknown>;
     try {
-      reply = Promise.resolve(work(isCurrent));
+      reply = Promise.resolve(work());
     } catch (error) {
       reply = Promise.reject(error);
     }
@@ -215,13 +215,14 @@ export function useDiffRevert({
               run: (index: number) => {
                 const hunk = lines(index);
                 if (!hunk) return;
+                const originKey = key;
                 write(
-                  (isCurrent) =>
+                  () =>
                     reverter.discardHunk(paths, hunk, scope).then((token) => {
-                      if (!token || !isCurrent()) return;
-                      setUndos((current) => ({
-                        key,
-                        tokens: [...(current.key === key ? current.tokens : []), token],
+                      if (!token || !mounted.current) return;
+                      setUndosByScope((current) => ({
+                        ...current,
+                        [originKey]: [...(current[originKey] ?? []), token],
                       }));
                     }),
                   "revertFailed",
@@ -236,7 +237,7 @@ export function useDiffRevert({
   const stagePaths = allPaths(items, pathOf, false);
   const revertPaths = allPaths(items, pathOf, true);
   const whole = complete && items.length > 0;
-  const tokens = scope && undos.key === key ? undos.tokens : [];
+  const tokens = scope ? (undosByScope[key] ?? []) : [];
   const newest = tokens[tokens.length - 1];
   return {
     busy,
@@ -280,22 +281,21 @@ export function useDiffRevert({
           // drops it too: the error shows once, and Undo moves to the hunk before. A busy host
           // or a missing gesture spends nothing.
           undo: () => {
-            const spend = () =>
-              setUndos((current) => ({
-                key: current.key,
-                tokens: current.tokens.filter((each) => each !== newest),
-              }));
+            const originKey = key;
+            const spend = () => {
+              if (!mounted.current) return;
+              setUndosByScope((current) => {
+                const existing = current[originKey];
+                if (!existing || !existing.includes(newest)) return current;
+                return { ...current, [originKey]: existing.filter((each) => each !== newest) };
+              });
+            };
             write(
-              (isCurrent) =>
-                reverter.undo(newest).then(
-                  () => {
-                    if (isCurrent()) spend();
-                  },
-                  (error: unknown) => {
-                    if (isCurrent() && isPageError(error) && error.code === "git.failed") spend();
-                    throw error;
-                  },
-                ),
+              () =>
+                reverter.undo(newest).then(spend, (error: unknown) => {
+                  if (isPageError(error) && error.code === "git.failed") spend();
+                  throw error;
+                }),
               "revertFailed",
             );
           },

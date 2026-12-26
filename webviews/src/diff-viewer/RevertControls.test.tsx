@@ -78,6 +78,8 @@ const sampleItem: DiffItem = {
   fileDiff: {
     name: "src/app.ts",
     type: "change",
+    deletionLines: ["old\n"],
+    additionLines: ["new\n"],
     hunks: [
       {
         hunkSpecs: "@@ -1,1 +1,1 @@",
@@ -85,7 +87,7 @@ const sampleItem: DiffItem = {
         deletionCount: 1,
         additionStart: 1,
         additionCount: 1,
-        hunkContent: [{ type: "change", deletions: ["old"], additions: ["new"] }],
+        hunkContent: [{ type: "change", deletions: 1, additions: 1, deletionLineIndex: 0, additionLineIndex: 0 }],
       },
     ],
   },
@@ -253,4 +255,120 @@ test("a synchronous throw from revert recovers busy cleanly and surfaces the err
   expect(latest.busy).toBe(false);
   expect(latest.notice).toBe("revertFailed");
   expect(refreshes).toBe(1);
+});
+
+test("pending hunk revert records its Undo token for the originating scope even after switching scopes and returning", async () => {
+  const { container } = installDom();
+  let resolveHunk!: (token: string | undefined) => void;
+  let refreshes = 0;
+  const undone: string[] = [];
+  const source: DiffRevertSource = {
+    revert: {
+      discard: async () => undefined,
+      discardHunk: () =>
+        new Promise<string | undefined>((resolve) => {
+          resolveHunk = resolve;
+        }),
+      undo: async (token) => {
+        undone.push(token);
+      },
+    },
+  };
+  let latest!: DiffRevert;
+  const unstaged: DiffSource = { kind: "unstaged", repoRoot: "/repo-undo" };
+  const staged: DiffSource = { kind: "staged", repoRoot: "/repo-undo" };
+
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <Harness source={source} shown={unstaged} refresh={() => (refreshes += 1)} onRevert={(r) => (latest = r)} />,
+    );
+  });
+
+  // Start a hunk revert in Unstaged, switch to Staged before it resolves, then resolve it.
+  const actions = latest.hunkActions(sampleItem)!;
+  await act(async () => actions.revert!.run(0));
+  expect(latest.busy).toBe(true);
+
+  await act(async () => {
+    root!.render(
+      <Harness source={source} shown={staged} refresh={() => (refreshes += 1)} onRevert={(r) => (latest = r)} />,
+    );
+  });
+  expect(latest.busy).toBe(false);
+  expect(latest.undo).toBeUndefined();
+
+  await act(async () => {
+    resolveHunk("tok-1");
+    await Promise.resolve();
+  });
+  // Staged must not refresh or expose Unstaged's Undo token.
+  expect(refreshes).toBe(0);
+  expect(latest.undo).toBeUndefined();
+
+  // Returning to Unstaged exposes the recorded Undo token.
+  await act(async () => {
+    root!.render(
+      <Harness source={source} shown={unstaged} refresh={() => (refreshes += 1)} onRevert={(r) => (latest = r)} />,
+    );
+  });
+  expect(latest.undo).toBeDefined();
+  await act(async () => latest.undo!());
+  await act(async () => {});
+  expect(undone).toEqual(["tok-1"]);
+  expect(latest.undo).toBeUndefined();
+});
+
+test("pending Undo spends its originating token even if the user switched scopes before it settled", async () => {
+  const { container } = installDom();
+  let resolveUndo!: () => void;
+  let refreshes = 0;
+  const source: DiffRevertSource = {
+    revert: {
+      discard: async () => undefined,
+      discardHunk: async () => "tok-spend",
+      undo: () =>
+        new Promise<void>((resolve) => {
+          resolveUndo = resolve;
+        }),
+    },
+  };
+  let latest!: DiffRevert;
+  const unstaged: DiffSource = { kind: "unstaged", repoRoot: "/repo-spend" };
+  const staged: DiffSource = { kind: "staged", repoRoot: "/repo-spend" };
+
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <Harness source={source} shown={unstaged} refresh={() => (refreshes += 1)} onRevert={(r) => (latest = r)} />,
+    );
+  });
+
+  // Earn an Undo token in Unstaged.
+  await act(async () => latest.hunkActions(sampleItem)!.revert!.run(0));
+  await act(async () => {});
+  expect(latest.undo).toBeDefined();
+  expect(refreshes).toBe(1);
+
+  // Trigger Undo, switch to Staged before it resolves, then let it resolve.
+  await act(async () => latest.undo!());
+  await act(async () => {
+    root!.render(
+      <Harness source={source} shown={staged} refresh={() => (refreshes += 1)} onRevert={(r) => (latest = r)} />,
+    );
+  });
+  await act(async () => {
+    resolveUndo();
+    await Promise.resolve();
+  });
+  // Staged must not refresh from Unstaged's settled Undo.
+  expect(refreshes).toBe(1);
+
+  // Returning to Unstaged must not still offer the already-spent token.
+  await act(async () => {
+    root!.render(
+      <Harness source={source} shown={unstaged} refresh={() => (refreshes += 1)} onRevert={(r) => (latest = r)} />,
+    );
+  });
+  expect(latest.undo).toBeUndefined();
 });
