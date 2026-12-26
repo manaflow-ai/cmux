@@ -32,6 +32,7 @@ extension AuthCoordinator {
             if Task.isCancelled {
                 if let refreshToken {
                     await waitForSignOutCredentialCapture()
+                    AuthDebugLog().notice("auth.session.clear cause=sign_in_exchange_cancelled")
                     await client.clearLocalSession(ifRefreshTokenMatches: refreshToken)
                 }
                 throw CancellationError()
@@ -78,6 +79,7 @@ extension AuthCoordinator {
                     guard await race.winOperation() else {
                         if let refreshToken {
                             await waitForSignOutCredentialCapture()
+                            self.log.notice("auth.session.clear cause=sign_in_exchange_timed_out")
                             await self.client.clearLocalSession(ifRefreshTokenMatches: refreshToken)
                         }
                         return
