@@ -12,6 +12,9 @@ let hostedExchangeCalls = 0;
 let selectedTeamId: string | null = "team-1";
 let memberTeams: { id: string; personalCloud?: true }[] = [];
 let personalCloudPlan = false;
+/** What is on the personal Cloud account (`team-cloud`), or the reads that fail or hang. */
+type Contents = { key?: string | null; native?: true; claude?: true; shared?: true; fail?: "key" | "native"; hang?: true };
+let contents: Contents = {};
 let authorizationCalls = 0;
 let machineMetricsKind: "ready" | "unavailable" = "ready";
 let authorizedTeams: Array<{
@@ -85,11 +88,11 @@ mock.module("../services/subrouter/hostedClient", () => ({
   ...realHostedClient,
   createHostedSubrouterClient: () => ({
     tenantControlConfigured: hostedControlConfigured,
-    exchangeTeam: async () => {
+    exchangeTeam: async (_accessToken: string, team: { teamId: string }) => {
       hostedExchangeCalls += 1;
-      return { tenantId: "team-1", tenantKey: "srt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
+      return { tenantId: team.teamId, tenantKey: `srt_${team.teamId}` };
     },
-    listAccounts: async () => [{
+    listAccounts: async (key: string) => key === "srt_team-cloud" && !contents.shared ? [] : [{
       id: "shared-1",
       kind: "codex",
       label: "shared codex",
@@ -169,12 +172,29 @@ mock.module("../services/coderouter/teamMachines", () => ({
   normalizeVmId: (value: string) => value,
 }));
 
+const nativeAccount = {
+  id: "native-1", provider: "codex", providerAccountId: "acct-1", label: "codex", state: "active", visibility: "private",
+  createdBy: "user-1", credentialExpiresAt: null, lastFailureCode: null, cooldownUntil: null, activeSessions: 0,
+};
+const claudeAccount = {
+  id: "claude-1", kind: "anthropic_api_key", label: "claude", identifier: "sk-…1", region: null, modelIds: {}, state: "active",
+  cooldownUntil: null, lastFailureCode: null, lastUsedAt: null, createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z",
+};
+
 mock.module("../services/coderouter/claudeUpstream", () => ({
-  listClaudeAccounts: async () => [],
+  listClaudeAccounts: async (teamId: string) => teamId === "team-cloud" && contents.claude ? [claudeAccount] : [],
 }));
 
 mock.module("../services/coderouter/repository", () => ({
-  listAccounts: async () => [],
+  listAccounts: async (teamId: string) => {
+    if (teamId === "team-cloud" && contents.fail === "native") throw new Error("database unavailable");
+    return teamId === "team-cloud" && contents.native ? [nativeAccount] : [];
+  },
+  listApiKeys: async () => {
+    if (contents.fail === "key") throw new Error("database unavailable");
+    if (contents.hang) await new Promise(() => undefined);
+    return contents.key === undefined ? [] : [{ revokedAt: contents.key }];
+  },
 }));
 
 const { overview } = await import("../orpc/server/dashboard/coderouter-overview");
@@ -206,6 +226,7 @@ describe("dashboard.coderouter.overview", () => {
     selectedTeamId = "team-1";
     memberTeams = [];
     personalCloudPlan = false;
+    contents = {};
     authorizationCalls = 0;
     machineMetricsKind = "ready";
     metricsTeamIds.length = 0;
@@ -346,6 +367,37 @@ describe("dashboard.coderouter.overview", () => {
     personalCloudPlan = true;
     expect(((await get()).body.selectedTeam as { id: string }).id).toBe("team-cloud");
   });
+
+  test("lists a personal Cloud account exactly while a key or an account is on it", async () => {
+    authorizedTeams = [
+      { teamId: "team-cloud", teamName: "Personal", use: true, manageAccounts: true, manageApiKeys: true },
+      { teamId: "user-1", teamName: "User One", use: true, manageAccounts: true, personal: true },
+    ];
+    memberTeams = [{ id: "team-cloud", personalCloud: true }];
+    selectedTeamId = "team-cloud";
+    const tabs = [{ id: "user-1", name: "User One" }, { id: "team-cloud", name: "Personal" }];
+    const cases: [Contents, boolean][] = [
+      [{}, false],
+      [{ key: "2026-08-01T00:00:00.000Z" }, false], // revoked
+      [{ key: null }, true],
+      [{ native: true }, true],
+      [{ claude: true }, true],
+      [{ shared: true }, true],
+      // Unread is shown, not hidden.
+      [{ fail: "key" }, true],
+      [{ fail: "native" }, true],
+      [{ hang: true }, true],
+    ];
+    for (const [on, listed] of cases) {
+      contents = on;
+      const own = (await get()).body;
+      expect([on, (own.selectedTeam as { id: string }).id, own.accountTabs]).toEqual([on, "user-1", listed ? tabs : []]);
+      const link = (await get("team-cloud")).body;
+      expect([on, (link.selectedTeam as { id: string }).id]).toEqual([on, listed ? "team-cloud" : "user-1"]);
+      // What is on it can be moved to the person's own account.
+      if (listed) expect(link.transferTeams).toEqual([{ id: "user-1", name: "User One" }]);
+    }
+  }, 20_000);
 
   test("ignores a requested team the viewer cannot open", async () => {
     authorizedTeams = twoTeams();

@@ -51,6 +51,7 @@ function overview(overrides: Partial<Overview> = {}): Overview {
       personal: false,
     },
     transferTeams: [],
+    accountTabs: [],
     viewerUserId: "user-1",
     metrics: {
       kind: "ready",
@@ -113,6 +114,16 @@ describe("coderouter screen", () => {
   test("reads the overview for the Stack-selected team when the URL has no team", async () => {
     const html = await renderCoderouter(overview(), "/dashboard/coderouter");
     expect(html).toContain("Team aggregate for Team One");
+  });
+
+  test("links a personal Cloud account only while the server lists it", async () => {
+    const link = 'href="/dashboard/coderouter?team=team-cloud"';
+    expect(await renderCoderouter(overview())).not.toContain("<nav");
+    const html = await renderCoderouter(overview({
+      accountTabs: [{ id: "team-1", name: "Team One" }, { id: "team-cloud", name: "Personal" }],
+    }));
+    expect(html).toContain(link);
+    expect(html.match(/aria-current="page"[^>]*>Team One</g)).toHaveLength(1);
   });
 
   test("explains unpriced tokens and unavailable sections", async () => {

@@ -11,7 +11,7 @@ import { withStackAuthSpan } from "@/services/auth/stackTelemetry";
 import { listClaudeAccounts } from "@/services/coderouter/claudeUpstream";
 import { reportCoderouterFailure } from "@/services/coderouter/observability";
 import { authorizedCoderouterTeams } from "@/services/coderouter/permissions";
-import { listAccounts as listNativeAccounts } from "@/services/coderouter/repository";
+import { listAccounts as listNativeAccounts, listApiKeys } from "@/services/coderouter/repository";
 import { listTeamMachines } from "@/services/coderouter/teamMachines";
 import { loadCoderouterTeamMetrics } from "@/services/coderouter/teamMetrics";
 import { loadCoderouterTeamMachineMetrics } from "@/services/coderouter/vmMetrics";
@@ -30,6 +30,8 @@ import {
 
 const SERVICE = "cmux-coderouter-dashboard";
 const MACHINE_PERIOD_DAYS = 30;
+/** How long the page waits to learn whether something is on a personal Cloud account. */
+const CONTENTS_BUDGET_MS = 2_000;
 
 export type CoderouterDashboardResult =
   | { readonly kind: "ok"; readonly body: DashboardCoderouterResponse }
@@ -41,6 +43,8 @@ type CoderouterAuthorization = {
   readonly selectedTeam: DashboardCoderouterTeam;
   /** Every team the viewer can open here, the selected one included. */
   readonly teams: readonly DashboardCoderouterTeam[];
+  /** Personal Cloud accounts, which are no teams: listed only while something is on them. */
+  readonly hidden: readonly DashboardCoderouterTeam[];
   readonly accessToken: string;
   readonly userId: string;
 };
@@ -69,14 +73,24 @@ export async function loadCoderouterDashboard(
   );
   if (authorization.kind !== "authorized") return authorization;
 
-  const { selectedTeam, teams, accessToken, userId } = authorization.value;
+  const { teams, hidden, accessToken, userId } = authorization.value;
+  const own = authorization.value.selectedTeam;
+  const listHidden = async (): Promise<readonly DashboardCoderouterTeam[]> => {
+    const used = await Promise.all(hidden.map((team) => hasContents(team, accessToken, userId)));
+    return hidden.filter((_team, index) => used[index]);
+  };
+  // Asked for by its link, it is checked first; else beside the page's own reads, so the page waits no longer.
+  const requested = hidden.find((team) => team.id === requestedTeamId?.trim());
+  const checked = requested ? await listHidden() : undefined;
+  const selectedTeam = requested && checked?.includes(requested) ? requested : own;
   // The transfer route accepts only another team where the viewer manages
   // accounts, so the destination list uses the same rule.
   const transferTeams = teams
     .filter((candidate) => candidate.id !== selectedTeam.id && candidate.manageAccounts)
     .map((candidate) => ({ id: candidate.id, name: candidate.name }));
   const selected = { "cmux.team_scope": "selected" };
-  const [shared, metrics, claude, native, machineUsage] = await Promise.all([
+  const [listed, shared, metrics, claude, native, machineUsage] = await Promise.all([
+    checked ?? listHidden(),
     withPrioritySpan(SERVICE, "cmux.coderouter.accounts", selected, () =>
       loadSharedAccounts(selectedTeam, accessToken)),
     withPrioritySpan(SERVICE, "cmux.coderouter.team_metrics", selected, () =>
@@ -94,6 +108,7 @@ export async function loadCoderouterDashboard(
     body: {
       selectedTeam,
       transferTeams,
+      accountTabs: listed.length > 0 ? [own, ...listed].map(({ id, name }) => ({ id, name })) : [],
       viewerUserId: userId,
       metrics,
       machineUsage,
@@ -128,11 +143,11 @@ async function resolveCoderouterAuthorization(
           throw new SubrouterAuthorizationUnavailableError("Stack session refresh unavailable");
         }),
       ]);
-      return { user, authorized: authorized.filter((team) => !hidden.has(team.teamId)), accessToken: authJson?.accessToken ?? null };
+      return { user, authorized, hidden, accessToken: authJson?.accessToken ?? null };
     });
     if (!authenticated) return { kind: "missing" };
 
-    const teams = authenticated.authorized
+    const open = authenticated.authorized
       .filter((candidate) => candidate.use || candidate.manageAccounts)
       .map((candidate) => ({
         id: candidate.teamId,
@@ -142,6 +157,7 @@ async function resolveCoderouterAuthorization(
         manageApiKeys: candidate.manageApiKeys,
         personal: candidate.personal,
       }));
+    const teams = open.filter((team) => !authenticated.hidden.has(team.id));
     if (teams.length === 0) return { kind: "noTeams" };
     const accessToken = authenticated.accessToken;
     if (!accessToken) return { kind: "missing" };
@@ -150,6 +166,7 @@ async function resolveCoderouterAuthorization(
       value: {
         selectedTeam: selectCoderouterTeam(teams, requestedTeamId, authenticated.user.selectedTeamId),
         teams,
+        hidden: open.filter((team) => authenticated.hidden.has(team.id)),
         accessToken,
         userId: authenticated.user.id,
       },
@@ -175,6 +192,33 @@ export function selectCoderouterTeam(
   const bySelection = selectedTeamId ? teams.find((team) => team.id === selectedTeamId) : undefined;
   if (bySelection) return bySelection;
   return teams.find((team) => team.personal) ?? teams[0];
+}
+
+/**
+ * Whether a key that works or an account of any kind is on this one, so its person can still see and remove it. An
+ * answer that failed or came late reads as yes: something that may cost money never drops out of sight.
+ */
+async function hasContents(team: DashboardCoderouterTeam, accessToken: string, userId: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<true>((resolve) => {
+    timer = setTimeout(resolve, CONTENTS_BUDGET_MS, true);
+  });
+  const read = Promise.all([
+    listApiKeys(team.id),
+    loadNativeAccounts(team.id, userId),
+    loadClaudeAccounts(team.id, userId),
+    loadSharedAccounts(team, accessToken),
+  ]).then(([keys, ...sources]) =>
+    keys.some((key) => key.revokedAt === null) ||
+    sources.some((source) => source.kind === "ok" ? source.accounts.length > 0 : source.kind !== "notConfigured"));
+  try {
+    return await Promise.race([read, late]);
+  } catch (error) {
+    console.error("coderouter contents of a personal Cloud account failed", failureFields(error));
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function loadSharedAccounts(
