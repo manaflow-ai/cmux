@@ -192,7 +192,8 @@ test("a start that is refused takes no spare, and one that fails on its machine 
   const silent = await c.move(spare.id).then(() => null, (e) => e); // prettier-ignore
   expect(silent.message).toContain("the machine did not answer");
   // It names the machine it leaves behind: the move's own check could not, and one stayed on for hours a day.
-  expect(silent.refusal?.details).toEqual({ machineId: spare.id });
+  // And that nothing was ever heard of the load there (move-load-report.test.ts).
+  expect(silent.refusal?.details).toEqual({ machineId: spare.id, load: { state: "no_report" } });
   app.control.ctx.requestMachine = ask;
   expect(taken()).toEqual([spare.id]);
   expect((await c.ready()).machineId).toBe(spare.id);
