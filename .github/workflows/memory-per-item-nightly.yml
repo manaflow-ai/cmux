@@ -47,7 +47,9 @@ env:
 jobs:
   measure:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-quiet-m' }} # owned-pool-unfit: a bench needs its VM to itself
+    # A VM of its own cores. cmux-need-quiet-m shares its host's: on 2026-12-26 one of its VMs stopped answering 47 minutes
+    # into this build, another built for 40, and here it takes 16. The spread the verdict rests on was measured here.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }} # owned-pool-unfit: a bench needs its VM to itself
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
