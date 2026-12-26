@@ -15,7 +15,7 @@ e2(){ env -i HOME=$W/h2 TMPDIR=$W/t2 PATH=$P USER=$USER LOGNAME=$USER SHELL=/bin
 cat > $W/ssh <<S
 #!/bin/bash
 echo "ssh \$*" >> $W/ssh.log
-for a in "\$@"; do case "\$a" in -O|-G|-M|-N) exit 255;; esac; done
+for a in "\$@"; do case "\$a" in -N) echo cmux-ssh-master-ready; exec sleep 600;; -O|-G|-M) exit 255;; esac; done
 while [ \$# -gt 0 ]; do a="\$1"; shift; case "\$a" in serving-mac|*@serving-mac) break;; esac; done
 T=\$(cat $W/sshtmp); set -- "\$*"
 if [ "\$T" = unset ]; then exec env -i HOME=$W/h5 PATH=$P USER=$USER SHELL=/bin/zsh /bin/zsh -c "\$1"; fi
@@ -28,7 +28,7 @@ procs(){ ps -axww -o pid=,ppid=,args= | grep -F "$W" | grep -v grep | sed "s#$W#
 owner(){ ps -axww -o pid=,args= | grep -F "$W/b/$APP" | grep -- --headless | grep -v grep | awk '{print $1}' | head -1; }
 state(){ echo "-- $1: owner=$(owner) shell=$(cat $W/shellpid 2>/dev/null) shell_alive=$(kill -0 $(cat $W/shellpid) 2>/dev/null && echo yes || echo no) ticks=$(wc -l < $W/ticks | tr -d ' ')"; }
 wss(){ e5 $O workspace list 2>&1 | cut -c1-400 | head -12; }
-finish(){ echo "== cleanup"; pkill -f "$W/" ; sleep 1; pkill -9 -f "$W/"; rm -rf $W; echo done; }
+finish(){ echo "== cleanup"; pkill -f "$W/" ; sleep 1; pkill -9 -f "$W/"; pkill -f "^sleep 600$"; rm -rf $W; echo done; }
 trap finish EXIT
 echo "== 0 app daemon"; sw_vers -productVersion
 e5 $W/b/$APP --session cmux-app --json server ensure --terminal-reap-grace-seconds 30 | cut -c1-400
@@ -52,7 +52,7 @@ SIZE
 procs
 echo "== 1 terminal fallback with the explicit socket (headless form)"
 L=$W/t2/l.sock
-link(){ e2 $W/b/$1 remote connect ssh://serving-mac --session cmux-app --headless --json --no-install --ssh-binary $W/ssh --local-socket $L --connect-timeout-seconds 30 "${@:2}" </dev/null >$W/link.out 2>$W/link.err & LP=$!; for i in $(seq 40); do grep -q connected $W/link.out && break; kill -0 $LP 2>/dev/null || break; sleep 1; done; echo "link out: $(head -c 400 $W/link.out)"; echo "link err: $(head -c 600 $W/link.err)"; }
+link(){ e2 $W/b/$1 remote connect ssh://serving-mac --session cmux-app --headless --json --no-install --ssh-binary $W/ssh --local-socket $L --connect-timeout-seconds 30 "${@:2}" </dev/null >$W/link.out 2>$W/link.err & LP=$!; for i in $(seq 60); do grep -qE "connected|ready" $W/link.out && break; kill -0 $LP 2>/dev/null || break; sleep 0.25; done; sleep 1; echo "link out: $(head -c 400 $W/link.out)"; echo "link err: $(head -c 600 $W/link.err)"; }
 link $CLI --remote-mux-socket $S5
 echo "viewer sees:"; e2 $W/b/$CLI --socket $L workspace list </dev/null 2>&1 | cut -c1-400 | head -12
 state "while linked"; procs
@@ -69,7 +69,7 @@ if pid==0:
     b=W+'/b/'+c
     os.execve(b,[b,'remote','connect','ssh://serving-mac','--session','cmux-app','--no-install','--ssh-binary',W+'/ssh','--remote-mux-socket',s],env)
 fcntl.ioctl(fd,termios.TIOCSWINSZ,struct.pack('HHHH',33,101,0,0))
-buf=b'';end=time.time()+25
+buf=b'';end=time.time()+10
 while time.time()<end:
     r,_,_=select.select([fd],[],[],0.5)
     if r:
