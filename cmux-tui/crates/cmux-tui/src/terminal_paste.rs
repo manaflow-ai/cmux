@@ -592,9 +592,7 @@ pub(crate) fn run() -> i32 {
     let locked = cmux_config::managed::locked("DisableFileTransfer");
     let result = serde_json::from_reader(io::stdin().lock())
         .map_err(|_| "terminal-paste-invalid-request")
-        .and_then(|request| {
-            if locked { Err("file-transfer-disabled") } else { transfer(request) }
-        });
+        .and_then(|request| if locked { Err("file-transfer-disabled") } else { transfer(request) });
     match result {
         Ok(()) => {
             println!("{{\"accepted\":true}}");

@@ -19,6 +19,20 @@ struct ClassicManagedKeysTests {
         #expect(policy["DisableTelemetry"] == .bool(true))
     }
 
+    /// cmux#89361: the browser and socket locks of classic, under their own names.
+    @Test func aClassicProfileKeepsItsBrowserAndSocketLocks() {
+        let policy = read(classic: [
+            "BrowserURLAllowlist": ["*.example.com"], "BrowserAllowLocalhost": false, "BrowserAllowLocalFiles": false,
+            "DisableTLSTrustBypass": true, "DisableEmbeddedBrowser": true, "SocketControlMode": "cmuxOnly",
+        ]).forced
+        #expect(policy["BrowserURLAllowlist"] == ["*.example.com"])
+        #expect(policy["BrowserAllowLocalhost"] == .bool(false))
+        #expect(policy["BrowserAllowLocalFiles"] == .bool(false))
+        #expect(policy["DisableTLSTrustBypass"] == .bool(true))
+        #expect(policy["browser.enabled"] == .bool(false))
+        #expect(policy["SocketControlMode"] == "cmuxOnly")
+    }
+
     @Test func aValueThePersonWroteIsNotAPolicy() {
         #expect(read(classic: ["DisableCloud": true, "DisableTelemetry": true], forced: false) == .empty)
     }
@@ -55,7 +69,11 @@ struct ClassicManagedKeysTests {
             #expect(policy["DisableAutoUpdate"] == .bool(true))
             #expect(policy["DisableTelemetry"] == .bool(true))
             #expect(policy["mobile.allowIPhoneConnections"] == .bool(false))
-            #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.cloud, .computerUse, .remoteHosts])
+            #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.apps, .cloud, .computerUse, .remoteHosts])
+            #expect(policy["browser.enabled"] == .bool(false))
+            for key in ["DisableTLSTrustBypass", "DisableFileTransfer", "DisableDeviceDiscovery", "DisableAICredentialUpload"] {
+                #expect(policy[key] == .bool(true), "\(key)")
+            }
         }
     }
 

@@ -37,8 +37,9 @@ impl Hub {
         }
         let meta = session.meta();
         let reported = meta.models.as_ref().and_then(|m| m.get("currentModelId"));
-        let option = super::super::model_options::model_config_option(meta.config_options.as_deref())
-            .and_then(|o| o.get("currentValue"));
+        let option =
+            super::super::model_options::model_config_option(meta.config_options.as_deref())
+                .and_then(|o| o.get("currentValue"));
         let model = option.or(reported).and_then(Value::as_str).or(meta.model_request.as_deref());
         match self.config.read().await.harnesses.get(&meta.harness) {
             Some(profile) => crate::particle_lock::check(&meta.harness, profile, model),
