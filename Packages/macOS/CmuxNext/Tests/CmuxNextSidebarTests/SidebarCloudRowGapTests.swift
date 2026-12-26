@@ -73,6 +73,23 @@ import Testing
         Self.expectEvenPitch(sections, selected: "2", "a Cloud copy of a local id")
     }
 
+    @Test func classicHeaderFoldsVisibleWorkspacesDuringConnection() {
+        let id = MachineID("classic")
+        let machine = SidebarMachine(id: id, name: "Classic VM", kind: .cloud, status: .connecting)
+        let section = SidebarSection(kind: .machine(machine.classicHeader(status: "connecting")),
+                                     nodes: Self.machine("classic", kind: .cloud, ["remote"]).nodes)
+        let model = SidebarModel(sections: [section], activeWorkspaceID: WorkspaceID("remote"))
+        let send = ClassicCloudSidebarActions(model: model).classicIntentHandler(fallback: { model.apply($0) }) { _, _ in
+            Issue.record("Folding a populated machine must not open a connection")
+        }
+        send(.toggleCollapse(.section(section.id)))
+        #expect(model.section(section.id)?.isCollapsed == true)
+        #expect(!Self.drawnRows(model.sections).contains { $0.key.isWorkspace })
+        send(.toggleCollapse(.section(section.id)))
+        #expect(model.section(section.id)?.isCollapsed == false)
+        #expect(Self.drawnRows(model.sections).contains { $0.key.isWorkspace })
+    }
+
     @Test func anOfflineClassicMachineKeepsItsEntryPointInOneList() {
         var machine = SidebarMachine(id: MachineID("classic"), name: "Classic VM", kind: .cloud, status: .offline)
         machine.isClassicCloud = true

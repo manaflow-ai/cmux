@@ -54,7 +54,7 @@ public struct ClassicCloudController {
         /// The window's own browser tabs in a machine's pane, whose daemon keeps none.
         public var windowTabs: (PaneModel) -> [WindowTab] = { _ in [] }
         /// Makes the first terminal of a machine's workspace that holds none.
-        public var fillWorkspace: (WorkspaceModel, _ machine: String) async throws -> SurfaceID? = { _, _ in nil }
+        public var fillWorkspace: (WorkspaceKey, _ machine: String) async throws -> SurfaceID? = { _, _ in nil }
         /// Opens a page in a new tab or a new pane of the window; nil: this window can not, and ``openURL`` does.
         public var openPage: ((URL, ClassicCloudPlace) -> Void)?
 
