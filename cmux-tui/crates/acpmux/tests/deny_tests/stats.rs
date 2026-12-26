@@ -192,6 +192,45 @@ fn stats_waiting_on_a_permission_answer() {
 }
 
 #[test]
+fn stats_permission_auto_answers_immediately_and_bookkeeping_does_not_double_count() {
+    let store = MemoryStore::default();
+    let mut log = session(&store, meta("a", "claude", "ready", DAY0 + HOUR));
+    log.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "terminal"}));
+    log.push(DAY0 + 2 * MIN, "mux", "permission_auto", json!({"permissionId": "terminal"}));
+    log.push(DAY0 + 3 * MIN, "mux", "permission_decision", json!({"permissionId": "terminal"}));
+    log.push(DAY0 + 4 * MIN, "mux", "permission_request", json!({"permissionId": "delayed"}));
+    log.push(DAY0 + 5 * MIN, "mux", "permission_auto", json!({"permissionId": "delayed"}));
+    log.push(DAY0 + 6 * MIN, "mux", "permission_decision", json!({"permissionId": "delayed"}));
+
+    let s = summarize(&store, &options(DAY0 + HOUR, 1), &live_ids(&[])).unwrap();
+    assert_eq!((s.permission_requests, s.permission_auto), (2, 2));
+    assert_eq!((s.permission_answered, s.permission_unanswered), (2, 0));
+    assert_eq!(s.permission_wait_ms, 4 * MIN);
+    assert_eq!(s.permission_wait_avoided_ms, None);
+}
+
+#[test]
+fn stats_cancelled_permission_auto_is_not_an_answer_or_avoided_wait() {
+    let store = MemoryStore::default();
+    let mut log = session(&store, meta("a", "claude", "ready", DAY0 + HOUR));
+    log.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "cancelled"}));
+    log.push(
+        DAY0 + 2 * MIN,
+        "mux",
+        "permission_auto",
+        json!({"permissionId": "cancelled", "cancelled": true}),
+    );
+    log.push(DAY0 + 3 * MIN, "mux", "permission_request", json!({"permissionId": "interactive"}));
+    log.push(DAY0 + 5 * MIN, "mux", "permission_decision", json!({"permissionId": "interactive"}));
+
+    let s = summarize(&store, &options(DAY0 + HOUR, 1), &live_ids(&[])).unwrap();
+    assert_eq!((s.permission_requests, s.permission_auto), (2, 0));
+    assert_eq!((s.permission_answered, s.permission_unanswered), (1, 1));
+    assert_eq!(s.permission_wait_ms, 2 * MIN);
+    assert_eq!(s.permission_wait_avoided_ms, None);
+}
+
+#[test]
 fn stats_a_running_turn_counts_until_now_and_a_dead_one_is_dropped() {
     let store = MemoryStore::default();
     let mut live = session(&store, meta("live", "claude", "running", DAY0 + HOUR));
@@ -498,6 +537,28 @@ fn stats_permission_wait_runs_from_request_to_decision() {
     assert_eq!((s.permission_answered, s.permission_unanswered), (2, 1));
     assert_eq!(s.permission_wait_ms, 4 * MIN + MIN);
     assert_eq!(s.permission_wait_max_ms, 4 * MIN);
+    assert_eq!(s.permission_wait_avoided_ms, Some(5 * MIN / 2));
+}
+
+#[test]
+fn stats_permission_wait_avoided_uses_the_median_across_sessions() {
+    let store = MemoryStore::default();
+    let mut first = session(&store, meta("a", "claude", "ready", DAY0 + HOUR));
+    first.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "slow"}));
+    first.push(DAY0 + 55 * MIN, "mux", "permission_decision", json!({"permissionId": "slow"}));
+    first.push(DAY0 + 56 * MIN, "mux", "permission_auto", json!({"permissionId": "auto-a"}));
+    let mut second = session(&store, meta("b", "codex", "ready", DAY0 + HOUR));
+    second.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "fast"}));
+    second.push(DAY0 + MIN, "mux", "permission_decision", json!({"permissionId": "fast"}));
+    second.push(DAY0 + 2 * MIN, "mux", "permission_request", json!({"permissionId": "typical"}));
+    second.push(DAY0 + 4 * MIN, "mux", "permission_decision", json!({"permissionId": "typical"}));
+    second.push(DAY0 + 5 * MIN, "mux", "permission_auto", json!({"permissionId": "auto-b"}));
+    second.push(DAY0 + 6 * MIN, "mux", "permission_request", json!({"permissionId": "pending"}));
+    second.push(DAY0 + 6 * MIN, "mux", "permission_auto", json!({"permissionId": "pending"}));
+    second.push(DAY0 + 6 * MIN, "mux", "permission_decision", json!({"permissionId": "pending"}));
+
+    let s = summarize(&store, &options(DAY0 + HOUR, 1), &live_ids(&[])).unwrap();
+    assert_eq!((s.permission_auto, s.permission_wait_avoided_ms), (3, Some(6 * MIN)));
 }
 
 #[test]
@@ -522,6 +583,7 @@ fn stats_permission_wait_counts_questions_asked_in_the_range() {
     assert_eq!(s.permission_requests, 2);
     assert_eq!((s.permission_answered, s.permission_unanswered), (1, 1));
     assert_eq!((s.permission_wait_ms, s.permission_wait_max_ms), (22 * MIN, 22 * MIN));
+    assert_eq!(s.permission_wait_avoided_ms, None);
 }
 
 #[test]

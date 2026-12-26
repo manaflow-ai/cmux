@@ -74,7 +74,7 @@
 
 .stats-payoff-value {
   margin-top: var(--grid-base);
-  /* The page's one hero number: well above the tiles' heading-size values. */
+  /* The payoff numbers sit above the tiles' heading-size values. */
   font-size: calc(var(--text-heading) * 1.6);
   line-height: 1.15;
   font-weight: var(--weight-strong);
