@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The ACP conformance cases against every agent in the ACP Registry (hub/acp_registry_live_tests.rs), one row per
+# The ACP conformance cases against every agent in the ACP Registry (crates/acpmux/tests/acp_registry_live.rs), one row per
 # (agent, agent version, case) at this checkout's commit, written to OUT/matrix.json (acp-registry-matrix/v1).
 #
 #   cmux-tui/scripts/acp-registry-conformance.sh OUT [AGENT_ID...]
@@ -44,7 +44,7 @@ if ! command -v uvx >/dev/null 2>&1; then
 fi
 
 # Build once; each agent's run then reuses it.
-(cd "$here" && cargo test --locked -p acpmux --lib --no-run) >"$out/build.log" 2>&1
+(cd "$here" && cargo test --locked -p acpmux --test acp_registry_live --no-run) >"$out/build.log" 2>&1
 build=$?
 # A failed build fails every case alike ("the cmux build failed"), and build.log is not kept by the workflow, so
 # its cause goes to stderr, where the CI log shows it (matrix run 46242383520: 184 of 184 failed at 6b98fb31c222
@@ -70,7 +70,7 @@ for id in "${ids[@]}"; do
   [ -n "$extra" ] && path="$extra:$PATH"
   (cd "$here" && PATH="$path" ACP_CONFORMANCE_REGISTRY="$registry" ACP_CONFORMANCE_AGENT="$id" \
     timeout --kill-after=10 "$per_agent" \
-    cargo test --locked -p acpmux --lib registry_live -- --ignored --nocapture) >>"$log" 2>&1
+    cargo test --locked -p acpmux --test acp_registry_live -- --ignored --nocapture) >>"$log" 2>&1
   echo "acp-exit $?" >>"$log"
   # After each agent, so a run cut short still leaves the agents it reached (the rest read "no run").
   matrix

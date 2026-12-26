@@ -3,6 +3,7 @@
 # passes, and a new target without a step does not. The list only gets shorter: give a target a step, then take it off.
 # A target a step builds without running one test in it is listed too, with the reason.
 acpmux-standalone:build_stamp
+acpmux:acp_registry_live  # needs a real registry agent; hq's hourly ACP registry matrix runs it
 acpmux:admission_redirect
 acpmux:admission_subsessions
 acpmux:agent_displays

@@ -127,6 +127,8 @@ mod live_chat;
 mod mcp_swap;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
+#[doc(hidden)] // for tests/acp_registry_live.rs
+pub use acp_version::{Negotiated, negotiate};
 #[cfg_attr(not(test), allow(dead_code))]
 mod earned_access;
 #[cfg_attr(not(test), allow(dead_code))]

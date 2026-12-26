@@ -477,7 +477,7 @@ fn key(id: &Id) -> String {
 }
 
 /// This side's own error for a request whose agent or connection went: no answer of its agent.
-pub(crate) const AGENT_CLOSED: &str = "agent process closed";
+pub const AGENT_CLOSED: &str = "agent process closed";
 /// The error of a request to an agent whose host link broke because an entry from it could not
 /// be stored (`ChildAgent::start_reader`), when the store gives no refusal of its own.
 pub(crate) const LINK_UNLOGGED: &str =
