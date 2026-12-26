@@ -22,7 +22,9 @@ Prints one word on stdout and exits 0:
          failed. A compile submits to that same process, so the caller gives no verdict at once instead of
          submitting; a caller that does not know the word compiles as before. A service that cannot be
          reached at all (no connection, the tunnel's 502 or 530) is still "none" after DOWN_AFTER: the
-         controller may answer its own address.
+         controller may answer its own address. Phase test-compile is the exception: no caller compiles test
+         targets itself on "none", and only a read that reaches the controller submits the compile, so an
+         unreachable service is retried for all of --wait (cmux#80302).
   awaiting_land  (--tier only) a pull request head with no `ready-to-land` or `full-ci` label: the controller
          runs no check for it now, and the Release compile at land compiles it. The caller ends neutral at once.
   handed_off  (--handoff only) a pull request head's test-target compile is still running and the controller
@@ -47,11 +49,26 @@ Reasons go to stderr. Usage:
 """
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 
 RESULTS = "https://gh-events.cmux.com/compile-checks/v1"
 RECIPE = 2
@@ -125,16 +142,30 @@ def fetch(url, timeout):
     try:
         # The CDN refuses urllib's default user agent with 403 (handbook cdn-refuses-the-default-client).
         req = urllib.request.Request(url, headers={"User-Agent": "cmux-ci-fleet-compile-result/1"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            body = r.read()
-            code = r.status
-            after = retry_after(r.headers)
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            with opener(req, timeout=timeout) as r:
+                body = r.read()
+                code = r.status
+                after = retry_after(r.headers)
+        else:
+            try:
+                pool = _http_pool()
+            except ImportError:
+                with opener(req, timeout=timeout) as r:
+                    body = r.read()
+                    code = r.status
+                    after = retry_after(r.headers)
+            else:
+                code, body, headers = pool.request(req, timeout, raise_errors=True)
+                after = retry_after(headers)
     except urllib.error.HTTPError as e:
         return e.code, None, retry_after(e.headers)
     except TimeoutError:
         return NO_ANSWER, None, None
     except urllib.error.URLError as e:
-        return (NO_ANSWER if isinstance(e.reason, TimeoutError) else 0), None, None
+        is_to = isinstance(e.reason, TimeoutError) or type(e).__name__ == "RequestTimeout"
+        return (NO_ANSWER if is_to else 0), None, None
     except (OSError, ValueError):
         return 0, None, None
     try:
@@ -187,6 +218,9 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             # in 2400 s (tip check running))" and went red after 40 min with nothing compiled.
             return ("pending" if running else "none"), f"no verdict in {wait} s ({last})"
         hold = int(min(max(left - 30, 1), HOLD_MAX))
+        if queued_max and not (seen_record and queued_since is None):
+            q_left = queued_max if queued_since is None else max(1, int(queued_max - (now() - queued_since)))
+            hold = min(hold, max(1, q_left))
         asked = now()
         timeout = min(hold + 15, left) if busy_deadline < deadline else hold + 15
         got = fetch(f"{base}&wait={hold}", timeout)
@@ -255,8 +289,19 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             if now() - down_since >= down_after:
                 if down_unanswered:
                     return "down", f"the controller did not answer ({last}) for {now() - down_since:.0f} s"
-                return "none", f"results service down ({last})"
-        sleep(min(wait_next, max(min(deadline, busy_deadline) - now(), 0)))
+                # cmux#80302 at c77f6946 (2026-12-13 00:07Z): the push run's test-target read got the tunnel's 530
+                # for 60 s and said none; nothing reached the controller, so nothing submitted the compile or posted
+                # cmux-next/test-compile, and land-judge held the PR on compile_missing. The app compile's callers
+                # compile themselves on "none"; no test-compile caller does, so its read keeps trying until --wait
+                # (the deadline above still answers none: unreachable all along is no verdict, never a pass).
+                if phase != "test-compile":
+                    return "none", f"results service down ({last})"
+                last = f"results service down ({last})"
+                wait_next = min(gap * 2 ** min(int((now() - down_since) // max(gap, 1)), 2), 120)
+        cap = min(deadline, busy_deadline)
+        if queued_max and queued_since is not None:
+            cap = min(cap, queued_since + queued_max)
+        sleep(min(wait_next, max(cap - now(), 0)))
 
 
 def main(argv=None):
