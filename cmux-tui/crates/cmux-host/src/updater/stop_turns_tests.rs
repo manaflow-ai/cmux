@@ -97,7 +97,7 @@ fn a_session_on_both_lists_counts_once() {
 }
 
 /// One session, `idle` at every look, whose last turn is `last`.
-fn idle_after(last: serde_json::Value) -> (String, String) {
+fn idle_after(last: Value) -> (String, String) {
     let rows = json!({"sessions": [{"name": "late", "status": "idle", "lastTurn": last}]});
     (status(&[(SINCE + 1_900, &["late"])]), rows.to_string())
 }
