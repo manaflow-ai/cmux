@@ -180,7 +180,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: home) }
         await settings.reload()
         for row in keys {
-            #expect(SettingsSchema.agentRefusedKeys[row.id] == .userOnly, Comment(rawValue: row.id))
+            #expect(SettingsSchema.agentRefusedKeys[row.id] == .person, Comment(rawValue: row.id))
             #expect(!SettingsSchema.agentSettableKeys.contains(row.id))
             let value = try #require(row.defaultValue)
             await #expect(throws: SettingUserOnly.self) { try await settings.setSetting(row, to: value, by: .caller("mcp")) }

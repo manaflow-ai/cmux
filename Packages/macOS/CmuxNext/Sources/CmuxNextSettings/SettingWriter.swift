@@ -33,7 +33,7 @@ extension SettingsSchema {
     /// Whether the `--confirm` sheet of a write to `path` counts only the person's own click or key at
     /// this Mac, never one a process posted: a security setting, or an object that holds one.
     public nonisolated static func needsPersonHere(_ path: [String]) -> Bool {
-        ComputerUseSettings.isPersonOnly(path)
+        all.contains { agentRefusedKeys[$0.id] == .person && ($0.path.starts(with: path) || path.starts(with: $0.path)) }
     }
 }
 

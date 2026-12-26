@@ -129,7 +129,8 @@ pub(super) fn apply_write(
         next.revision = state.revision + 1;
         // Every applied write bumps the revision once, even when no value changed.
         let keys = diff::changed_keys(&state.effective, &next.effective);
-        let change = Change { revision: next.revision, keys: keys.clone(), origin: meta.origin };
+        let change =
+            Change { revision: next.revision, keys: keys.clone(), origin: meta.origin.recorded() };
         let outcome =
             Outcome { revision: next.revision, keys, replayed: false, applied: applied_edits };
         Applied { state: next, changes: vec![change], outcome, write: Some(text), undoes }
@@ -166,16 +167,16 @@ fn restore_text(state: &State, text: &str, meta: &WriteMeta) -> Result<String, R
         }
         Err(error) => return Err(unreadable(error)),
     };
-    if !meta.origin.is_person() {
+    if !meta.origin.is_person() || meta.origin == Origin::Claimed {
         let current = &state.file_root;
         for row in &state.schema.rows {
             if value_at(current, &row.path) != value_at(&root, &row.path) {
-                check_agent(Some(row), &row.path, meta)?;
+                check_agent(state, Some(row), &row.path, meta)?;
             }
         }
         let (current, earlier) = (without_rows(current, state), without_rows(&root, state));
         if let Some(path) = first_difference(&current, &earlier, &mut Vec::new()) {
-            check_agent(None, &path, meta)?;
+            check_agent(state, None, &path, meta)?;
         }
     }
     Ok(text.to_string())
@@ -262,7 +263,7 @@ fn reset_group_text(state: &State, group: &str, meta: &WriteMeta) -> Result<Stri
         {
             continue;
         }
-        check_agent(Some(row), &row.path, meta)?;
+        check_agent(state, Some(row), &row.path, meta)?;
         text = remove_pruning(without_replaced(text, &row.path)?, &row.path)?;
     }
     Ok(text)
@@ -282,7 +283,27 @@ fn writable_path(state: &State, target: &Target) -> Result<Vec<String>, Refusal>
 /// socket's user-only refusal. Origin `mcp` may change only agent-settable
 /// rows. Origins are declared by the client: this stops cooperative agents
 /// and scripts; sandboxed apps and remote peers are always `mcp`.
-fn check_agent(row: Option<&Row>, path: &[String], meta: &WriteMeta) -> Result<(), Refusal> {
+///
+/// A security row ([`Row::needs_person`]) also needs the proof: a caller that
+/// only declares the person ([`Origin::Claimed`]) is refused, as is any
+/// other caller's write to the object above such a row (a reset removes it).
+fn check_agent(
+    state: &State,
+    row: Option<&Row>,
+    path: &[String],
+    meta: &WriteMeta,
+) -> Result<(), Refusal> {
+    if meta.origin == Origin::Claimed || !meta.origin.is_person() {
+        let under = |row: &&Row| {
+            row.needs_person() && (row.path.starts_with(path) || path.starts_with(&row.path))
+        };
+        if let Some(row) = state.schema.rows.iter().find(under) {
+            return Err(Refusal::AgentRefused {
+                key: row.key.clone(),
+                reason: row.agent_refusal.clone(),
+            });
+        }
+    }
     if meta.origin.is_person() {
         return Ok(());
     }
@@ -373,7 +394,7 @@ fn set_text(
         return Err(Refusal::Removed { key: dotted(&path), reason: reason.to_string() });
     }
     let row = state.schema.row_at(&path);
-    check_agent(row, &path, meta)?;
+    check_agent(state, row, &path, meta)?;
     check_managed(state, &path)?;
     // A pasted YouTube address in a background row is stored as its `youtube:` id.
     let value = match row {
@@ -516,7 +537,7 @@ fn reset_text(
 ) -> Result<String, Refusal> {
     let path = writable_path(state, target)?;
     let row = state.schema.row_at(&path);
-    check_agent(row, &path, meta)?;
+    check_agent(state, row, &path, meta)?;
     check_managed(state, &path)?;
     // A retired key may be removed from an old file (pruning like a row).
     let text = without_replaced(source.to_string(), &path)?;
@@ -548,6 +569,9 @@ fn reset_all_text(state: &State, meta: &WriteMeta) -> Result<String, Refusal> {
             || !removable(row.path.as_slice())
         {
             continue;
+        }
+        if value_at(&state.file_root, &row.path).is_some() {
+            check_agent(state, Some(row), &row.path, meta)?;
         }
         text = remove_pruning(text, &row.path)?;
     }

@@ -11,7 +11,7 @@ struct FullAccessSettingTests {
     }
 
     @Test func noAgentTurnsItBackOn() throws {
-        #expect(SettingsSchema.agentRefusedKeys["sessions.allowFullAccess"] == .destructive)
+        #expect(SettingsSchema.agentRefusedKeys["sessions.allowFullAccess"] == .person)
         let agents = try #require(SettingsPageLayout().categories().first { $0.spec.id == "agents" })
         #expect(agents.groups.contains { $0.rows.contains("sessions.allowFullAccess") })
     }
