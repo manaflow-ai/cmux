@@ -380,14 +380,14 @@ enum TabLifecycle {
         }
         let address = url?.absoluteString ?? ctx.services.newTabAddress(for: choice)
         let logger = ctx.services.daemon.logger
-        ctx.registry.track(Task {
+        ctx.registry.trackOrRefuse(Task {
             do {
                 let surface = try await browserTabs.open(choice, in: pane, url: address, profile: profile)
                 agentTab?(surface)
                 return nil
             } catch {
                 logger.error("new-frontend-browser-tab failed: \(String(describing: error), privacy: .public)")
-                return "new-frontend-browser-tab: \(error)"
+                return .create("new-frontend-browser-tab", error)
             }
         })
     }

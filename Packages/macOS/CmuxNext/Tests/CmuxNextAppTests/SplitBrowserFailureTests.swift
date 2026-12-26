@@ -39,6 +39,40 @@ struct SplitBrowserFailureTests {
         }
     }
 
+    /// A person's browser tab that cannot open says so where refusals show, once, in the person's words: it was only
+    /// logged, so Open as Page and a new tab just did nothing. `placed`: the open whose caller moves the tab (no
+    /// stand-in); else the stand-in shows and goes again.
+    @Test(arguments: [false, true])
+    func aPersonsFailedOpenShowsARefusal(placed: Bool) async throws {
+        try await PinnedPageTests.withApp { services, _ in
+            try await Self.expectOneRefusal(placed: placed, services: services)
+        }
+    }
+
+    private static func expectOneRefusal(placed: Bool, services: AppServices) async throws {
+        services.cache.browserTabs.create = { _, _, _, _, _, _, _, _ in throw Refused() }
+        let model: PaneModel = try #require(services.daemon.store.workspaces.first?.screens.first?.panes.first)
+        let controller: PaneController = try #require(services.paneController(for: model))
+        let tabs: Int = model.tabs.count
+        var shown: [String] = []
+        services.registry.refusalObserver = { (reason: String, quiet: Bool) in
+            if !quiet { shown.append(reason) }
+        }
+        var made = false
+        var then: (@MainActor (SurfaceID) -> Void)?
+        if placed { then = { (_: SurfaceID) in made = true } }
+        let blank = URL(string: "about:blank")
+        let asked: Bool = controller.newBrowserTab(url: blank, engine: "webkit", background: placed, placementOwner: placed, then: then)
+        #expect(asked)
+        try await PasswordManagerRouteTests.until({ !shown.isEmpty }, report: { "the failed open showed nothing" })
+        #expect(shown.count == 1, "the failure shows more than once: \(shown)")
+        let text: String = shown.joined(separator: " | ")
+        #expect(!text.contains("new-frontend-browser-tab"), "daemon text reached the person: \(text)")
+        #expect(!text.contains("the test refused"), "daemon text reached the person: \(text)")
+        #expect(!made, "a refused open told its caller it has a tab")
+        #expect(model.tabs.count == tabs, "a refused open left its tab")
+    }
+
     /// Leo 2026-11-03: "it's so slow to open and close ... we nede to be at least as fast". Split Browser
     /// Right made its tab in the source pane and then moved it (`daemonEcho`: nothing showed until two daemon
     /// replies). Where the daemon serves `frontend-browser-tab-split-v1`, the split and its browser stand-in

@@ -123,7 +123,7 @@ struct PaneBrowserTabOpener {
             }
             let linkOpener = services.linkOpener
             let intent = background || beside ? nil : controller.workspace?.beginFocusIntent()
-            services.registry.track(Task {
+            services.registry.trackOrRefuse(Task { // a person's failed open shows where refusals show, as a new terminal's does
                 do {
                     // A new tab the user asked for opens the New Tab page; an
                     // adopted page (popup, extension tab) keeps its own.
@@ -153,7 +153,7 @@ struct PaneBrowserTabOpener {
                     if callerOwnsHomePlacement { OutboundTab.cancelLatest(in: controller) }
                     child?.close()
                     controller.daemon.logger.error("new-frontend-browser-tab failed: \(String(describing: error), privacy: .public)")
-                    return "new-frontend-browser-tab: \(error)"
+                    return .create("new-frontend-browser-tab", error)
                 }
             })
             return true
@@ -264,7 +264,7 @@ extension PaneBrowserTabOpener {
             CATransaction.begin(); CATransaction.setDisableActions(true); controller.selectWhenReported(surface: pending.surface); CATransaction.commit()
             if focusesAddressBar { controller.workspace?.expectFocus(on: pending.surface, target: .addressBar, generation: intent) }
         }
-        services.registry.track(Task {
+        services.registry.trackOrRefuse(Task { // the stand-in goes and the refusal shows, never a tab that just vanishes
             var landed = false; defer { if let keys { services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) } }
             do {
                 var moved = false
@@ -284,7 +284,7 @@ extension PaneBrowserTabOpener {
                 cache.release(pending.tab)
                 if error is NewBrowserTabCancelled { return nil }
                 controller.daemon.logger.error("new-frontend-browser-tab failed: \(String(describing: error), privacy: .public)")
-                return "new-frontend-browser-tab: \(error)"
+                return .create("new-frontend-browser-tab", error)
             }
         })
     }

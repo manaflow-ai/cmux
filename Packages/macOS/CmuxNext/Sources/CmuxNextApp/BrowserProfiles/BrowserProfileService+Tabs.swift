@@ -72,13 +72,13 @@ extension BrowserProfileService {
         // The pane is not on screen: create the tab there directly.
         let browserTabs = services.cache.browserTabs
         guard case .open(let choice) = browserTabs.resolve(requested: nil, inherited: tab.browserEngine) else { return }
-        services.registry.track(Task {
+        services.registry.trackOrRefuse(Task {
             do {
                 let surface = try await browserTabs.open(choice, in: pane, url: url, profile: profile, notice: notice)
                 close(surface)
                 return nil
             } catch {
-                return "new-frontend-browser-tab: \(error)"
+                return .create("new-frontend-browser-tab", error)
             }
         })
     }
