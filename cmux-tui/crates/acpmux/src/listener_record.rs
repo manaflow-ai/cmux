@@ -160,7 +160,9 @@ fn write_fenced(
             .mode(0o600)
             .open(&temp)?;
         file.write_all(&text)?;
-        file.sync_all()?;
+        // Not synced: the daemon answers nobody before this record is there, and after a power
+        // loss it is worth nothing (its key lived in this process only). A reader refuses an
+        // empty or torn one, and the next start writes its own.
         crate::home_fs::rename(&temp, &path)
     })();
     if written.is_err() {
