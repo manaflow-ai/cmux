@@ -114,6 +114,35 @@ function nodeAgent(
   });
 }
 
+/// The agent on Ollama's models ships in cmux (acpmux `ollama.rs`), so Install adds only Ollama and
+/// never touches one that is here. On a Mac this is Ollama's own app from
+/// its own download, not its install.sh: that script ends a running Ollama, deletes the app it
+/// finds, and can stop at a sudo prompt Install cannot show.
+const ollamaApp = [
+  `if ! command -v ollama >/dev/null 2>&1 && [ ! -x "\${OLLAMA_APP:=/Applications/Ollama.app}/Contents/Resources/ollama" ]; then`,
+  `  if [ "$(uname -s)" = Darwin ]; then`,
+  `    ollama_tmp=$(mktemp -d "\${TMPDIR:-/tmp}/cmux-ollama.XXXXXX") || exit 1`,
+  // The install runs in its own subshell: a failed download or unpack leaves nothing behind.
+  `    ollama_clean() { rm -rf "$ollama_tmp"; }`,
+  "    trap ollama_clean EXIT",
+  `    curl -fsSL https://ollama.com/download/Ollama-darwin.zip -o "$ollama_tmp/Ollama.zip" || exit $?`,
+  `    unzip -q "$ollama_tmp/Ollama.zip" -d "$ollama_tmp" || exit $?`,
+  `    if ! mv "$ollama_tmp/Ollama.app" "$OLLAMA_APP" 2>/dev/null; then`,
+  `      OLLAMA_APP="$HOME/Applications/Ollama.app"`,
+  `      mkdir -p "$HOME/Applications" && mv "$ollama_tmp/Ollama.app" "$OLLAMA_APP" || exit $?`,
+  "    fi",
+  `    mkdir -p "$HOME/.local/bin" && ln -sfn "$OLLAMA_APP/Contents/Resources/ollama" "$HOME/.local/bin/ollama" || exit $?`,
+  "  else",
+  `    ${vendorScript("https://ollama.com/install.sh", "sh")} || exit $?`,
+  "  fi",
+  "fi",
+].join("\n");
+const ollamaInstall = withNetworkRetry(
+  // l10n-allow: a shell command Install runs, never shown as text
+  ["(", ollamaApp, ")"].join("\n"),
+  { probeUrl: "https://ollama.com" },
+);
+
 const copilotInstall = nodeAgent("@github/copilot", "copilot");
 const openCodeInstall = npmOrNative(
   "opencode",
@@ -143,6 +172,7 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   opencode: openCodeInstall,
   "github-copilot": openCodeInstall,
   openrouter: openCodeInstall,
+  ollama: ollamaInstall,
   // Use the same pinned launch profiles as Settings. In particular, installing the
   // global "kimi" executable alone would identify it as Kimi CLI (Legacy).
   "kimi-code": "cmux harness add kimi-code --registry",
@@ -200,6 +230,7 @@ export const setupHarnesses = new Set([
   "omp",
   "github-copilot",
   "openrouter",
+  "ollama",
   "copilot",
   "github-copilot-cli",
 ]);

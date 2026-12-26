@@ -94,8 +94,14 @@ pub(super) fn asks_opencode(
 /// Whether `meta`'s agent, spawned from `profile` (as configured, before it is resolved), is
 /// OpenCode.
 pub(super) fn is_opencode(meta: &SessionMeta, profile: &HarnessProfile) -> bool {
-    crate::web_modes::family_of(meta) == "opencode"
-        || crate::config::derive_family(&meta.harness, profile) == "opencode"
+    runs_opencode(&crate::web_modes::family_of(meta))
+        || runs_opencode(&crate::config::derive_family(&meta.harness, profile))
+}
+
+/// Whether harnesses of `family` run OpenCode: its own, and the providers discovery routes through
+/// it (`config/discover.rs`). None has a mode that asks, so each asks through `opencode_ask.rs`.
+fn runs_opencode(family: &str) -> bool {
+    matches!(family, "opencode" | "github-copilot" | "openrouter")
 }
 
 /// The mode a chat with `policy` (narrower than approve-all) runs in on a harness of `family`
@@ -105,7 +111,7 @@ pub(crate) fn policy_mode(
     family: &str,
     available: &[String],
 ) -> Option<String> {
-    if family == "opencode" {
+    if runs_opencode(family) {
         return None;
     }
     // Codex names its read-only mode `read-only`, Muse Code (muse-acp) `readOnly`: either
@@ -232,7 +238,7 @@ impl Hub {
         if wanted.is_some() && wanted == current {
             return;
         }
-        let reason = if family == "opencode" {
+        let reason = if runs_opencode(&family) {
             crate::web_modes::OPENCODE_REFUSAL
         } else {
             crate::web_modes::NO_ASKING_MODE
@@ -262,7 +268,7 @@ impl Hub {
         let meta = session.meta();
         let Some(policy) = narrow_policy(&meta, default) else { return };
         let family = crate::web_modes::mode_family(&meta);
-        if family == "opencode" {
+        if runs_opencode(&family) {
             self.ask_opencode(session).await;
             self.note_unenforced_policy(session, &*self.config.read().await);
             return;
@@ -582,6 +588,15 @@ impl Hub {
         params: &Value,
     ) {
         if self.refuse_wider_mode(session, m, params).await.is_ok() {
+            // Ollama's Ask promises a question before every action, which an approve-all left by an
+            // earlier pick of Auto or Full access would answer.
+            let meta = session.meta();
+            if crate::web_modes::family_of(&meta) == "ollama"
+                && picked_mode(m, params) == Some("ask")
+                && meta.permission_policy.as_deref() == Some("approve-all")
+            {
+                self.set_policy(session, PermissionPolicy::Ask).await;
+            }
             return;
         }
         let default = self.config.read().await.permission_policy;
@@ -622,16 +637,7 @@ impl Hub {
         params: &Value,
         granted: bool,
     ) -> Result<(), RpcError> {
-        let mode = match m {
-            method::SESSION_SET_MODE => params.get("modeId"),
-            method::SESSION_SET_CONFIG_OPTION
-                if params.get("configId").and_then(Value::as_str) == Some("mode") =>
-            {
-                params.get("value")
-            }
-            _ => None,
-        };
-        let Some(mode) = mode.and_then(Value::as_str) else { return Ok(()) };
+        let Some(mode) = picked_mode(m, params) else { return Ok(()) };
         let Some(policy) = self.wider_mode_policy(&session.meta(), mode, granted).await else {
             return Ok(());
         };
@@ -667,6 +673,20 @@ impl Hub {
     }
 }
 
+/// The mode a `session/set_mode`, or a `mode` config option, picks.
+fn picked_mode<'a>(m: &str, params: &'a Value) -> Option<&'a str> {
+    let mode = match m {
+        method::SESSION_SET_MODE => params.get("modeId"),
+        method::SESSION_SET_CONFIG_OPTION
+            if params.get("configId").and_then(Value::as_str) == Some("mode") =>
+        {
+            params.get("value")
+        }
+        _ => None,
+    };
+    mode.and_then(Value::as_str)
+}
+
 /// Fails chat `meta` whose policy is narrower than approve-all and that its agent cannot keep
 /// (module docs): `Ok` when the agent has the PreToolUse gate (`policy_gate.rs`), says it asks
 /// before every tool call ([`asks_before_tools`]), is OpenCode asked to ask before every tool
@@ -689,7 +709,7 @@ pub(super) fn require_enforced_as(
     let Some(policy) = narrow_policy(meta, cfg.permission_policy) else { return Ok(()) };
     if super::policy_gate::has_gate(meta)
         || asks_before_tools(meta, cfg)
-        || crate::web_modes::family_of(meta) == "opencode"
+        || runs_opencode(&crate::web_modes::family_of(meta))
     {
         return Ok(());
     }

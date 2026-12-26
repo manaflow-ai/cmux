@@ -134,6 +134,8 @@ pub(crate) const NON_ASKING_MODES: &[(&str, &[&str])] = &[
     // repeated call: packages/opencode/src/agent/agent.ts); "plan" (allows
     // bash) is not listed here because Claude's "plan" asks.
     ("opencode", &["build"]),
+    // cmux's Ollama agent (`ollama/review.rs`): a reviewer model, or no check at all.
+    ("ollama", &["auto", "yolo"]),
 ];
 
 /// Fields a Web request may not carry: they could set a mode or a sandbox

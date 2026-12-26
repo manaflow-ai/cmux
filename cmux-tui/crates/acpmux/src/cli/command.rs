@@ -878,6 +878,13 @@ pub enum Command {
         #[arg(long)]
         whole_prompt: bool,
     },
+    /// Be a coding agent on the models Ollama serves, over ACP. `ollama-agent login` starts Ollama
+    /// and signs it in, for its cloud models.
+    OllamaAgent {
+        /// `login`: start Ollama when needed, then sign it in to ollama.com.
+        #[arg(value_parser = ["login"])]
+        action: Option<String>,
+    },
     /// Print the dashboard URL and open it in the browser.
     Web {
         /// Open the shipped NEXT agent pane instead of the dashboard.

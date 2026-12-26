@@ -180,6 +180,8 @@ const terminalLogins = new Map([
   ["openrouter", "cmux openrouter login"],
   ["cursor", "cursor-agent login"],
   ["kiro", "kiro-cli login"],
+  // Starts Ollama when it is not running, then runs its own `ollama signin`.
+  ["ollama", "cmux acp ollama-agent login"],
   ["openclaw", "openclaw onboard"],
   ["hermes", "hermes model"],
   ["omp", "omp login"],

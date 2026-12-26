@@ -84,6 +84,18 @@ fn every_listing_harness_signed_out_reads_as_a_sign_in() {
     }
 }
 
+/// A stopped Ollama owes no sign-in (one refuses Send, and the chat is what starts it); a running
+/// one with nothing to run does.
+#[test]
+fn a_stopped_ollama_is_not_a_sign_in_owed() {
+    let empty = json!({"sessionId": "s1", "configOptions": []});
+    let stopped = no_provider_refusal("ollama", &empty, None).expect("no model listed");
+    assert!(!probe_wants_sign_in(&stopped), "{stopped}");
+    assert!(!crate::harness_health::names_sign_in(&stopped), "{stopped}");
+    let owed = no_provider_refusal("ollama", &empty, Some(false)).expect("no model listed");
+    assert!(probe_wants_sign_in(&owed), "{owed}");
+}
+
 /// Prime Agent lists Prime Inference's default with or without a sign-in, so its files decide:
 /// a Prime sign-in on file, another provider's models, or a wrapper (files say nothing) list.
 #[test]

@@ -63,6 +63,8 @@ pub(crate) struct ModelLists {
     /// Per ACP harness, the `(binary, auth)` state a change-triggered probe last ran for
     /// ([`ModelLists::claim_acp_change`]): probed once per upgrade or sign-in change.
     acp_change_probes: Mutex<std::collections::HashMap<String, AcpFingerprint>>,
+    /// Ollama harnesses last seen not signed in ([`ModelLists::claim_ollama_sign_in`]).
+    ollama_signed_out: Mutex<HashSet<String>>,
     /// Harnesses already logged for a fallback that would replace a model option list.
     logged_fallbacks: Mutex<HashSet<String>>,
 }
@@ -73,6 +75,7 @@ impl Default for ModelLists {
             lists: Mutex::new(TagCache::new(LIST_ENTRIES)),
             binary_probes: Mutex::default(),
             acp_change_probes: Mutex::default(),
+            ollama_signed_out: Mutex::default(),
             logged_fallbacks: Mutex::default(),
         }
     }
@@ -119,6 +122,18 @@ impl ModelLists {
         self.invalidate(ListTag::Binary(read_from.clone()));
         let mut probes = self.binary_probes.lock().unwrap_or_else(PoisonError::into_inner);
         probes.insert(harness.to_owned(), current.clone()) != Some(current)
+    }
+
+    /// Whether `harness` signed in since it was last seen not signed in: true once per sign-in.
+    /// Ollama lists its local models signed out too, so having a list does not say that the cloud
+    /// models a sign-in adds are in it.
+    pub(crate) fn claim_ollama_sign_in(&self, harness: &str, signed_in: bool) -> bool {
+        let mut out = self.ollama_signed_out.lock().unwrap_or_else(PoisonError::into_inner);
+        if signed_in {
+            return out.remove(harness);
+        }
+        out.insert(harness.to_owned());
+        false
     }
 
     /// The ACP list of `harness` was read under `(read_binary, read_auth)`, and the current on-disk

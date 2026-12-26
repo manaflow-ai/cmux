@@ -57,6 +57,14 @@ impl Hub {
                 None => false,
             };
             if !running
+                && session.read_meta(|m| m.family.as_deref() == Some(crate::ollama::PROFILE))
+            {
+                // Its agent starts Ollama itself, which only the person's next message does: the
+                // app warms the chats it restores at launch.
+                tracing::info!(session = %session.id, "not warmed: starting it starts Ollama");
+                continue;
+            }
+            if !running
                 && !self.background_start_admitted(&session.read_meta(|m| m.harness.clone()))
             {
                 tracing::info!(session = %session.id, "not warmed: background starts are paused");

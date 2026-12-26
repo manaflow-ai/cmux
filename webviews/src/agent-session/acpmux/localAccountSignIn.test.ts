@@ -152,6 +152,7 @@ test("single-login harnesses can sign in before health loads without overriding 
     ["opencode-v2", "opencode2 auth login"],
     ["cursor", "cursor-agent login"],
     ["kiro", "kiro-cli login"],
+    ["ollama", "cmux acp ollama-agent login"],
     ["openclaw", "openclaw onboard"],
     ["hermes", "hermes model"],
     ["omp", "omp login"],

@@ -284,6 +284,17 @@ const providerHarnesses: CatalogHarness[] = [
       { id: "openrouter/google/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", shortName: "3.1 Pro" },
     ],
   },
+  {
+    // The models are whatever the person's Ollama can run (acpmux `ollama.rs`), so none is named here.
+    id: "ollama",
+    // l10n-allow: a product's name
+    name: "Ollama",
+    brand: "ollama",
+    families: ["ollama"],
+    modelSource: "probe",
+    docsUrl: "https://docs.ollama.com/quickstart",
+    models: [],
+  },
 ];
 
 /** Probe-only CLI install rows mirrored from snapshot.json (verified in model-catalog-lazy-bundle.test.ts)
