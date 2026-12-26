@@ -303,10 +303,13 @@ extension ClassicCloudController {
 
     private func showError(_ create: ClassicCloudCreate) async {
         guard let window = host.window(), let failure = create.failure else { return }
-        let spec = CmuxDialogSpec(title: ClassicCloudStrings.createFailed(create.request.title), lines: [ClassicCloudStrings.createFailedHelp, failure],
-                                  buttons: [CmuxDialogButton(id: "done", title: ClassicCloudStrings.done, role: .default)],
-                                  leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.createError")
-        _ = await CmuxDialogCenter.shared.present(spec, in: .window(window))
+        _ = await CmuxDialogCenter.shared.present(Self.createError(create.request.title, failure), in: .window(window))
+    }
+
+    static func createError(_ title: String, _ failure: String) -> CmuxDialogSpec {
+        CmuxDialogSpec(title: ClassicCloudStrings.createFailed(title), lines: [ClassicCloudStrings.createFailedHelp, failure],
+                       buttons: [CmuxDialogButton(id: "done", title: ClassicCloudStrings.done, role: .default)],
+                       leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.createError")
     }
 
     /// Makes a machine in the background: its pending row shows it, and a failure stays there with Retry.

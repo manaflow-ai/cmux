@@ -166,13 +166,16 @@ public struct ClassicCloudController {
         _ = await card.ask(over: window)
     }
 
+    static var teamQuestion: CmuxDialogSpec {
+        CmuxDialogSpec(title: ClassicCloudStrings.createTeam, lines: [ClassicCloudStrings.createTeamHelp],
+                       fields: [.text("name", initial: "", label: ClassicCloudStrings.teamName)],
+                       buttons: [.cancel(CloudStrings.cancel), CmuxDialogButton(id: "create", title: CloudStrings.createConfirmButton, role: .default)],
+                       leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.createTeam")
+    }
+
     func createTeam() async {
         guard let window = host.window() else { return }
-        let spec = CmuxDialogSpec(title: ClassicCloudStrings.createTeam, lines: [ClassicCloudStrings.createTeamHelp],
-                                  fields: [.text("name", initial: "", label: ClassicCloudStrings.teamName)],
-                                  buttons: [.cancel(CloudStrings.cancel), CmuxDialogButton(id: "create", title: CloudStrings.createConfirmButton, role: .default)],
-                                  leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.createTeam")
-        let answer = await CmuxDialogCenter.shared.present(spec, in: .window(window))
+        let answer = await CmuxDialogCenter.shared.present(Self.teamQuestion, in: .window(window))
         let name = answer.values["name"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if answer.button == "create", !name.isEmpty { host.createTeam(name) }
     }
