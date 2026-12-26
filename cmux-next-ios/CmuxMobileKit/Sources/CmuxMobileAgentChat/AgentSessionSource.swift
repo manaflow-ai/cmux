@@ -91,7 +91,9 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case turnRetried(previousTurnID: String, turnID: String)
     case turnStarted(turnId: String, at: Date)
     /// `stopCause`: what stopped it (acpmux hub/stop_cause.rs), nil when the record names none.
-    case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date, stopCause: String? = nil)
+    /// `untimed`: `at` is when the turn was read, not when it ended (``AgentTurn/untimed``).
+    case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date, stopCause: String? = nil,
+                    untimed: Bool = false)
     /// The record seq of a turn's `turn_result`: the turn a fork through it keeps
     /// (`acp.session.fork {throughSeq}`, the Mac's Edit and Resend of an earlier prompt).
     case turnSeq(turnId: String, seq: Int)

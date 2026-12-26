@@ -816,3 +816,106 @@ async fn missing_corrupt_or_wal_without_shm_db_falls_back_gracefully_as_untimed(
     let ev4 = hub4.events("chat", 0, 10_000).unwrap();
     assert_eq!(ev4.iter().find(|e| e.kind == "turn_result").unwrap().msg["untimed"], json!(true));
 }
+
+/// Everything in a store: each file's name, bytes and time of its last change.
+fn store_files(db: &std::path::Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
+    let mut files: Vec<_> = std::fs::read_dir(db.parent().unwrap())
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let changed = entry.metadata().unwrap().modified().unwrap();
+            (entry.file_name().into_string().unwrap(), std::fs::read(path).unwrap(), changed)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn read_turns(db: &std::path::Path) -> Option<Vec<crate::hub::antigravity_history::DbTurn>> {
+    crate::hub::antigravity_history::read_db_turns(db, std::time::Instant::now())
+}
+
+/// One prompt and its answer, `took` ms long.
+fn one_turn(
+    prompt: &str,
+    base: u64,
+    took: u64,
+) -> Vec<(i64, i64, Option<Vec<u8>>, Option<Vec<u8>>)> {
+    vec![
+        (0, 14, Some(encode_step_metadata(Some(base), None)), Some(encode_user_payload(prompt))),
+        (1, 15, Some(encode_step_metadata(Some(base + 1), Some(base + took))), None),
+    ]
+}
+
+#[test]
+fn reading_a_store_changes_and_makes_no_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = 1_797_580_000_000u64;
+    let db = write_antigravity_db(tmp.path(), SID, &one_turn("hi", base, 400));
+    // Nobody has it open.
+    let before = store_files(&db);
+    assert_eq!(read_turns(&db).unwrap()[0].ended_at, Some(base + 400));
+    assert_eq!(store_files(&db), before);
+
+    // The agent has it open, with an answer that is only in its write-ahead log.
+    let agent = rusqlite::Connection::open(&db).unwrap();
+    agent.pragma_update(None, "journal_mode", "wal").unwrap();
+    agent
+        .execute(
+            "INSERT INTO steps (idx, step_type, metadata) VALUES (2, 15, ?1)",
+            [encode_step_metadata(Some(base + 500), Some(base + 9_000))],
+        )
+        .unwrap();
+    let names = |files: Vec<(String, Vec<u8>, std::time::SystemTime)>| {
+        files.into_iter().map(|(name, ..)| name).collect::<Vec<_>>()
+    };
+    let before = store_files(&db);
+    assert_eq!(names(before.clone()).len(), 3);
+    assert_eq!(read_turns(&db).unwrap()[0].ended_at, Some(base + 9_000));
+    let after = store_files(&db);
+    assert_eq!(names(after.clone()), names(before.clone()));
+    // `-shm` is the readers' and writers' shared memory; the database and its log stay as they were.
+    for (was, is) in before.iter().zip(&after).filter(|(was, _)| !was.0.ends_with("-shm")) {
+        assert_eq!(was, is);
+    }
+    drop(agent);
+}
+
+#[test]
+fn a_store_that_takes_too_long_is_given_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = write_antigravity_db(tmp.path(), SID, &one_turn("hi", 1_797_580_000_000, 400));
+    let read = crate::hub::antigravity_history::read_db_turns;
+    let began = std::time::Instant::now();
+    assert!(read(&db, began).is_some());
+    let spent = began.checked_sub(std::time::Duration::from_secs(2)).unwrap();
+    assert!(read(&db, spent).is_none());
+}
+
+#[tokio::test]
+async fn a_short_answer_keeps_its_time_and_a_prompt_without_one_has_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = 1_797_580_000_000u64;
+    let mut steps = one_turn("quick", base, 400);
+    // An answer whose step has no time: how long it took is not known.
+    steps.push((
+        2,
+        14,
+        Some(encode_step_metadata(Some(base + 5_000), Some(base + 5_000))),
+        Some(encode_user_payload("no time")),
+    ));
+    steps.push((3, 15, None, None));
+    write_antigravity_db(tmp.path(), SID, &steps);
+    let hub = hub();
+    let mut homes = hub.harness_homes();
+    homes.antigravity = tmp.path().to_path_buf();
+    hub.set_harness_homes(homes);
+    let session = hub.resolve("chat").unwrap();
+    load(&hub, &session, [person("quick"), agent("yes"), person("no time"), agent("ok")]).await;
+    let events = hub.events("chat", 0, 10_000).unwrap();
+    let results: Vec<_> = events.iter().filter(|e| e.kind == "turn_result").collect();
+    assert_eq!(results[0].at, base + 400);
+    assert!(results[0].msg.get("untimed").is_none());
+    assert_eq!(results[1].msg["untimed"], json!(true));
+}

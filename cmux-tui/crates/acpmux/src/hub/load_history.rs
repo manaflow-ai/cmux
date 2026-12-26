@@ -32,7 +32,7 @@
 //! Only those two loads hold their replay (`lifecycle_cold_start.rs`): any other start of a chat
 //! replays what the chat shows already, and holds and adds nothing.
 
-use super::antigravity_history::TurnTiming;
+use super::antigravity_history::{TurnTiming, match_timings};
 use super::native_history::TurnRecord;
 use super::*;
 
@@ -360,10 +360,13 @@ impl Hub {
             return;
         }
         let agent_sid = session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
+        // Read before the chat's log is looked at: from there to the last record nothing waits, so
+        // no other record comes in between.
+        let past = self.antigravity_db_turns(session, &agent_sid).await;
         if !self.shows_history(session) {
             let turns = turns(replayed, &agent_sid, crate::adopt_replay::MAX_TURNS);
             if !turns.is_empty() {
-                let timings = self.antigravity_turn_timings(session, &agent_sid, &turns).await;
+                let timings = match_timings(&turns, &past);
                 self.log_loaded(session, &turns, &timings, &agent_sid, "adopted");
             }
             return;
@@ -398,7 +401,7 @@ impl Hub {
         if !turns.is_empty() {
             // The log's place of this load names its turns: no two loads share one.
             let label = format!("loaded-{}", Self::revision(session));
-            let timings = self.antigravity_turn_timings(session, &agent_sid, &turns).await;
+            let timings = match_timings(&turns, &past);
             self.log_loaded(session, &turns, &timings, &agent_sid, &label);
         }
     }

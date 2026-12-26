@@ -95,7 +95,7 @@ enum MacTurnFold {
             // Opened, a steer after the answer draws in its place, and the answer stays above it.
             let inPlace = open && !work.isEmpty && !dialogue && said != nil
                 && after.contains { row in isOwnSteerRow(row) && steerDialogue.contains(row.id) }
-            let durationMs = segments.count == 1
+            let durationMs = segments.count == 1 || turn.untimed == true
                 ? workedMs(turn)
                 : (segment.until ?? turn.endedAt).map { max(0, $0.timeIntervalSince(segment.at) * 1000) }
             // No time and nothing counted would read "0 tool calls": no line, rows in place. Nor
@@ -148,7 +148,7 @@ enum MacTurnFold {
     /// `turnTimeKey` reads it: "You stopped after" only for the person's own Stop (Leo, 2026-12-08:
     /// "it shouldnt really say "you stopped"").
     static func label(_ status: AgentTurn.Status, _ ms: Double?, calls: Int, cause: String? = nil) -> String {
-        guard let ms else { return calls == 0 ? "" : (calls == 1 ? "1 tool call" : "\(calls) tool calls") }
+        guard let ms else { return calls == 0 ? "Worked" : (calls == 1 ? "1 tool call" : "\(calls) tool calls") }
         let time = formatDuration(ms)
         if cause == "restart", status != .completed, status != .running { return "Interrupted by restart after \(time)" }
         switch status {
@@ -180,7 +180,7 @@ enum MacTurnFold {
 
     /// The turn's time, from its prompt to its result (`turnClock`); nil when either is unknown.
     static func workedMs(_ turn: AgentTurn) -> Double? {
-        guard let ended = turn.endedAt else { return nil }
+        guard turn.untimed != true, let ended = turn.endedAt else { return nil }
         return max(0, ended.timeIntervalSince(turn.promptAt) * 1000)
     }
 

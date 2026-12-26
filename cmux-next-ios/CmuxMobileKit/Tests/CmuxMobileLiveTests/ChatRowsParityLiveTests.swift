@@ -13,8 +13,16 @@ import Testing
     @Test func turnResultNamesItsSeq() throws {
         let result = try json(#"{"seq":41,"dir":"mux","kind":"turn_result","msg":{"status":"completed","turnId":"t7"}}"#)
         let events = records.map(result)
-        guard case .turnResult("t7", .completed, nil, _, _)? = events.first else { Issue.record("no result"); return }
+        guard case .turnResult("t7", .completed, nil, _, _, _)? = events.first else { Issue.record("no result"); return }
         #expect(events.last == .turnSeq(turnId: "t7", seq: 41))
+    }
+
+    /// A past turn read back without times (acpmux hub/load_history.rs) read "Worked for 0s".
+    @Test func aPastTurnWithoutTimesSaysSo() throws {
+        let past = try json(#"{"seq":42,"dir":"mux","kind":"turn_result","msg":{"status":"completed","turnId":"t8","untimed":true}}"#)
+        guard case .turnResult("t8", .completed, nil, _, _, true)? = records.map(past).first else { Issue.record("not untimed"); return }
+        let timed = try json(#"{"seq":43,"dir":"mux","kind":"turn_result","msg":{"status":"completed","turnId":"t9"}}"#)
+        guard case .turnResult("t9", .completed, nil, _, _, false)? = records.map(timed).first else { Issue.record("not timed"); return }
     }
 
     @Test @MainActor func queuePausesAndResumes() throws {

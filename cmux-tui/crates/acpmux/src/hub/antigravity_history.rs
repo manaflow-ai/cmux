@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 const STEP_USER_INPUT: i64 = 14;
 /// `steps.step_type` for a model tool call carrying `toolCallId` at `step_payload` field 5->4->1.
 const STEP_TOOL_CALL: i64 = 132;
-/// Bound on any read-only SQLite query so a huge or locked DB never stalls a chat load.
+/// All the time a chat's load waits for the times, over every store looked in, so a huge, locked or
+/// hung store never stalls it.
 // timeout: matches cmux-chat-index read-only SQLite deadline; past it falls back cleanly to untimed.
 const SQLITE_DEADLINE: Duration = Duration::from_secs(2);
 
@@ -225,62 +226,51 @@ fn parse_tool_call_id(payload: &[u8]) -> Option<String> {
     None
 }
 
+/// Whether the read that `began` then has had its time.
+fn spent(began: Instant) -> bool {
+    began.elapsed() >= SQLITE_DEADLINE
+}
+
 /// Opens a harness SQLite file strictly read-only without creating `-shm` or taking write locks,
-/// following `cmux-chat-index/src/sqlite.rs`.
-fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
+/// following `cmux-chat-index/src/sqlite.rs`. Its queries stop once the read that `began` is
+/// [`spent`].
+fn open_read_only(path: &Path, began: Instant) -> rusqlite::Result<Connection> {
     let sidecar = |suffix: &str| {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
         PathBuf::from(name).exists()
     };
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = match (sidecar("-wal"), sidecar("-shm")) {
-        (true, true) => Connection::open_with_flags(path, flags)?,
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_URI;
+    let query = match (sidecar("-wal"), sidecar("-shm")) {
+        // The agent has it open. `readonly_shm`: should it close between the look above and the
+        // open below, SQLite refuses rather than make a new `-shm`.
+        (true, true) => "readonly_shm=1",
         (true, false) => {
             return Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
                 Some("a WAL without its shared-memory file; opening would create it".to_owned()),
             ));
         }
-        (false, _) => {
-            Connection::open_with_flags(immutable_uri(path), flags | OpenFlags::SQLITE_OPEN_URI)?
-        }
+        (false, _) => "immutable=1",
     };
-    conn.busy_timeout(SQLITE_DEADLINE)?;
+    let conn =
+        Connection::open_with_flags(crate::adopt_antigravity::sqlite_uri(path, query), flags)?;
+    conn.busy_timeout(SQLITE_DEADLINE.saturating_sub(began.elapsed()))?;
     conn.pragma_update(None, "query_only", true)?;
-    let deadline = Instant::now().checked_add(SQLITE_DEADLINE);
-    conn.progress_handler(
-        10_000,
-        Some(move || deadline.is_some_and(|limit| Instant::now() > limit)),
-    )?;
+    conn.progress_handler(1_000, Some(move || spent(began)))?;
     Ok(conn)
 }
 
-/// `file:<percent-encoded path>?immutable=1` (`file:///C:/x` on Windows).
-fn immutable_uri(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    let mut uri = String::from("file:");
-    if !text.starts_with('/') {
-        uri.push_str("///");
-    }
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'-' | b'_' | b'~' | b':') {
-            uri.push(char::from(byte));
-        } else {
-            uri.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    uri.push_str("?immutable=1");
-    uri
-}
-
 /// Reads per-turn timestamps and tool-call timestamps from an Antigravity conversation `.db`.
-/// Returns `None` if the file is missing, unreadable, malformed, or lacks the `steps` table.
-pub(super) fn read_db_turns(path: &Path) -> Option<Vec<DbTurn>> {
-    if !path.is_file() {
+/// Returns `None` if the file is missing, unreadable, malformed, or lacks the `steps` table, and
+/// when the read that `began` is [`spent`].
+pub(super) fn read_db_turns(path: &Path, began: Instant) -> Option<Vec<DbTurn>> {
+    if spent(began) || !path.is_file() {
         return None;
     }
-    let conn = open_read_only(path).ok()?;
+    let conn = open_read_only(path, began).ok()?;
     let mut stmt = conn
         .prepare(
             "SELECT step_type, metadata, \
@@ -292,6 +282,10 @@ pub(super) fn read_db_turns(path: &Path) -> Option<Vec<DbTurn>> {
     let mut out: Vec<DbTurn> = Vec::new();
     let mut in_prompt = false;
     while let Some(row) = rows.next().ok()? {
+        // The handler counts SQLite's steps, and one step can read a very large payload.
+        if spent(began) {
+            return None;
+        }
         let step_type: i64 = row.get(0).ok()?;
         let meta = row.get_ref(1).ok().and_then(|v| v.as_bytes().ok());
         let payload = row.get_ref(2).ok().and_then(|v| v.as_bytes().ok());
@@ -303,7 +297,9 @@ pub(super) fn read_db_turns(path: &Path) -> Option<Vec<DbTurn>> {
                 out.push(DbTurn {
                     prompt,
                     started_at: created,
-                    ended_at: completed.or(created),
+                    // Only the agent's steps end a turn: a prompt alone says nothing of how long
+                    // its answer took.
+                    ended_at: None,
                     tools: HashMap::new(),
                 });
             } else if let Some(turn) = out.last_mut() {
@@ -315,9 +311,6 @@ pub(super) fn read_db_turns(path: &Path) -> Option<Vec<DbTurn>> {
                 }
                 if turn.started_at.is_none() {
                     turn.started_at = created;
-                }
-                if let Some(ts) = completed.or(created) {
-                    turn.ended_at = Some(turn.ended_at.map_or(ts, |prev| prev.max(ts)));
                 }
             }
             in_prompt = true;
@@ -469,7 +462,7 @@ pub(super) fn match_timings(loaded: &[LoadedTurn], db: &[DbTurn]) -> Vec<Option<
         .map(|slot| {
             let turn = db.get(slot?)?;
             let started_at = turn.started_at?;
-            let ended_at = turn.ended_at.unwrap_or(started_at).max(started_at);
+            let ended_at = turn.ended_at.filter(|&ended| ended >= started_at)?;
             Some(TurnTiming { started_at, ended_at, tools: turn.tools.clone() })
         })
         .collect()
@@ -500,30 +493,29 @@ impl Hub {
         homes.into_iter().map(|h| h.join("conversations").join(&file)).collect()
     }
 
-    /// Recovers per-turn timestamps from Antigravity's SQLite store for replayed `turns`.
-    /// Runs the read-only SQLite scan off the async runtime; any failure returns all `None`.
-    pub(super) async fn antigravity_turn_timings(
+    /// The turns Antigravity's own store has for `session`, with their times. Empty when it has none
+    /// that can be read, and after [`SQLITE_DEADLINE`]: the caller waits no longer, also for a disk
+    /// that does not answer. The scan runs off the async runtime.
+    pub(super) async fn antigravity_db_turns(
         &self,
         session: &Session,
         agent_sid: &str,
-        turns: &[LoadedTurn],
-    ) -> Vec<Option<TurnTiming>> {
-        if turns.is_empty() {
-            return Vec::new();
-        }
-        let paths = self.antigravity_db_paths(session, agent_sid).await;
-        if paths.is_empty() {
-            return vec![None; turns.len()];
-        }
-        let db_turns = tokio::task::spawn_blocking(move || {
-            paths.into_iter().find_map(|p| read_db_turns(&p).filter(|t| !t.is_empty()))
-        })
-        .await
-        .ok()
-        .flatten();
-        match db_turns {
-            Some(db) => match_timings(turns, &db),
-            None => vec![None; turns.len()],
-        }
+    ) -> Vec<DbTurn> {
+        let began = Instant::now();
+        let read = async {
+            let paths = self.antigravity_db_paths(session, agent_sid).await;
+            if paths.is_empty() {
+                return None;
+            }
+            tokio::task::spawn_blocking(move || {
+                paths
+                    .into_iter()
+                    .find_map(|p| read_db_turns(&p, began).filter(|turns| !turns.is_empty()))
+            })
+            .await
+            .ok()
+            .flatten()
+        };
+        tokio::time::timeout(SQLITE_DEADLINE, read).await.ok().flatten().unwrap_or_default()
     }
 }

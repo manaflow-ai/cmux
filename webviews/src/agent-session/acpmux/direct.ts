@@ -11655,7 +11655,7 @@ export class AcpmuxDirectClient {
           if (seqs.length > 0) this.hideErrorChunks(seqs);
         }
         if (event.kind === "turn_result") {
-          const totals = this.turnTotals(event.at, resultStartedAtMs);
+          const totals = this.turnTotals(event.at, endedTurnStartedAt);
           this.rows.set(summaryId, {
             id: summaryId,
             version: (endDrawn?.version ?? 0) + 1,
