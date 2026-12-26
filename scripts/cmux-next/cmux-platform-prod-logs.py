@@ -224,6 +224,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.parked_wake_failed",
     "cloud.pass.abandoned",
     "cloud.pass.slow",
+    # The machine's agent could not be told of a pause (cmux-platform#5209): `outcome` is the kind of error.
+    "cloud.pause.agent_signal",
     "cloud.pause.page_cache",
     "cloud.pause.trace",
     "cloud.pause.watchdog_hold",
@@ -702,6 +704,9 @@ PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_ru
                 "credits",
                 # machines.lease.rows: the copy of every bound lease is marked as complete.
                 "marked")
+# How a pause's signal to the machine's agent went (cmux-platform PauseWatchdogHold.ts agentSignalCommand), on every
+# cloud.pause.watchdog_hold line whose guest said it. Any other word reads `unknown`.
+AGENT_SIGNALS = frozenset({"ok", "no_unit", "not_running", "denied", "no_bus", "other", "none"})
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
@@ -1977,6 +1982,9 @@ def public_log(j):
         probe = bind_probe(j["bind_probe"])
         if probe is not None:
             out["bind_probe"] = probe
+    if msg == "cloud.pause.watchdog_hold" and isinstance(j.get("guest"), dict) and "agent_signal" in j["guest"]:
+        said = j["guest"]["agent_signal"]
+        out["agent_signal"] = said if isinstance(said, str) and said in AGENT_SIGNALS else "unknown"
     if msg == "cloud.machine.edge_dns":
         if isinstance(j.get("exit"), int) and not isinstance(j.get("exit"), bool):
             out["exit"] = j["exit"]
