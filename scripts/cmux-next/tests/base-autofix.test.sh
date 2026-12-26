@@ -542,6 +542,22 @@ CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-
 grep -qx "fixed: blessed $spec/acpmux-protocol.json" "$tmp/out" || fail "--cargo-only did not bless the acpmux IR"
 grep -qx "fixed: refreshed cmux-tui/spec/api-compat.surface.json" "$tmp/out" || fail "--cargo-only --api-compat did not refresh the daemon ABI surface"
 grep -q "tree input" "$tmp/out" && fail "--cargo-only made the tree-inputs report"
+# CMUX_BASE_AUTOFIX_CARGO_PROFILE: every build takes that profile, and only in a workspace that has it.
+grep -q -- --profile "$tmp/co-args" && fail "a build took a profile nobody asked for: $(cat "$tmp/co-args")"
+for has in no yes; do
+  git -C "$ir" checkout -q -- . && rm -f "$tmp/co-args"
+  if [[ "$has" == yes ]]; then printf '[profile.fast-test]\n' > "$ir/cmux-tui/Cargo.toml"; fi
+  CMUX_BASE_AUTOFIX_CARGO_PROFILE=fast-test CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" \
+    bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" --cargo-only --no-fmt --api-compat --acpmux-ir "$ir" > "$tmp/out" 2>&1 \
+    || fail "--cargo-only failed with a profile named"
+  if [[ "$has" == yes ]]; then
+    grep -qvE '^(run|test) --profile fast-test ' "$tmp/co-args" && fail "a build did not take the named profile: $(cat "$tmp/co-args")"
+  else
+    grep -q -- --profile "$tmp/co-args" && fail "a workspace without the profile was asked for it: $(cat "$tmp/co-args")"
+  fi
+  grep -qx "fixed: blessed $spec/acpmux-protocol.json" "$tmp/out" || fail "the named profile lost the bless"
+done
+rm -f "$ir/cmux-tui/Cargo.toml"
 git -C "$ir" checkout -q -- .
 rm -f "$tmp/co-args"
 # The autofix job after the patch: --sdk regenerates the bindings, --no-api-compat leaves the surface to the patch.

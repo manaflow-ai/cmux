@@ -162,8 +162,13 @@ frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a pat
 # log names the budget for the left: message.
 # CMUX_BASE_AUTOFIX_CARGO_DEADLINE (epoch seconds) caps every step's budget at the time left before it, so a job's
 # steps together end before the job's timeout (cmux-next-base-autofix.yml cargo-repairs); past it a step does not start.
+# CMUX_BASE_AUTOFIX_CARGO_PROFILE names the profile to build with, where the workspace has it: the default dev profile
+# builds every dependency at opt-level 3, which a cold run did not finish in its time.
 cargo_step() {
-  cargo_repair_step "cargo $1" cargo "$@"
+  local subcommand="$1" profile="${CMUX_BASE_AUTOFIX_CARGO_PROFILE:-}"
+  shift
+  if [[ -n "$profile" ]] && grep -qxF -- "[profile.$profile]" Cargo.toml 2>/dev/null; then set -- --profile "$profile" "$@"; fi
+  cargo_repair_step "cargo $subcommand" cargo "$subcommand" "$@"
 }
 
 # Some generators invoke cargo themselves. Bound their whole operation with

@@ -92,6 +92,7 @@ record_if="$(printf '%s\n' "$job" | awk '/name: Record this runner.s warm cargo 
 # The cargo steps share a deadline that ends them before the job's timeout, so record and the upload still run.
 grep -qF "CMUX_BASE_AUTOFIX_CARGO_DEADLINE=" < <(printf '%s\n' "$job") || fail "the cargo-repairs job's steps have no shared deadline"
 grep -qF "base-autofix.sh --cargo-only" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not run base-autofix.sh --cargo-only"
+grep -qF "CMUX_BASE_AUTOFIX_CARGO_PROFILE: fast-test" < <(printf '%s\n' "$job") || fail "the cargo-repairs job builds with the slow dev profile"
 grep -qF "CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S" < <(printf '%s\n' "$job") || fail "the cargo-repairs job's cargo steps have no budget"
 grep -qE "contents: write|secrets\." < <(printf '%s\n' "$job") && fail "the cargo-repairs job must stay read-only"
 for flag in acpmuxir phoneapi iosffi sdk locks; do
