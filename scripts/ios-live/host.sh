@@ -2341,7 +2341,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 }
 
 # warm_same N TIP: nothing slot N's warm build reads differs between the commit its DerivedData was built at (dd_base)
-# and TIP, and its test tree was built there too (logs/warm.tested). Prints dd_base. The inputs: the paths the FFI cache
+# and TIP, its test tree was built there too (logs/warm.tested), and the disk trim has removed neither build. Prints
+# dd_base. The inputs: the paths the FFI cache
 # recorded for the slot's own FFI build (logs/ffi-inputs.json: cmux-next-ios/rust and every path crate cargo names), the
 # app, the package folders it takes its local packages from, and the scripts that build it. ffi_outside: the files those
 # crates compile in from outside every crate (include_str!, a build script); tests/test_ios_live_warm_same_app.py finds
@@ -2351,6 +2352,7 @@ ffi_outside=(cmux-tui/crates/acpmux/data/protected-folders.json plans/cmux-next/
 warm_same() {
   local d="$base_root/slots/$1" tip="$2" from paths=() p
   [[ "$app_cache_mode" != 0 && -d "$mirror" ]] || return 1
+  for p in src dd test-src test-dd; do [[ -d "$d/$p" ]] || return 1; done
   from="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("dd_base", ""))' "$d/state.json" 2>/dev/null)" || return 1
   [[ "$from" =~ ^[0-9a-f]{40}$ && "$(cat "$d/logs/warm.tested" 2>/dev/null)" == "$from" ]] || return 1
   while IFS= read -r p; do paths+=("$p"); done < <(python3 -I -c 'import json, sys

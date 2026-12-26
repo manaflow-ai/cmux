@@ -77,7 +77,8 @@ class WarmSameApp(unittest.TestCase):
         subprocess.run([*GIT, "init", "-q", "-b", "main", str(self.src)], check=True)
         self.first = self.commit("cmux-next-ios/App/a.swift", "cmux-tui/crates/cmux-egress/src/lib.rs", "web/x.ts")
         self.slot = self.tmp / "root" / "slots" / "1"
-        (self.slot / "logs").mkdir(parents=True)
+        for folder in ("logs", "src", "dd/Build", "test-src", "test-dd/Build"):
+            (self.slot / folder).mkdir(parents=True)
         self.state(dd_base=self.first, base=self.first)
         (self.slot / "logs" / "warm.tested").write_text(self.first + "\n")
         (self.slot / "logs" / "ffi-inputs.json").write_text(json.dumps(
@@ -121,6 +122,15 @@ class WarmSameApp(unittest.TestCase):
 
     def test_the_list_names_every_file_the_ffi_crates_compile_in_from_outside(self) -> None:
         self.assertEqual(sorted(OUTSIDE), sorted(outside_files(ffi_crates())))
+
+    def test_a_slot_whose_build_the_disk_trim_removed_is_built(self) -> None:
+        tip = self.commit("web/x.ts")
+        for folder in ("src", "dd", "test-src", "test-dd"):
+            with self.subTest(folder):
+                self.assertEqual(self.same(tip), self.first)
+                (self.slot / folder).rename(self.tmp / "aside")
+                self.assertEqual(self.same(tip), "build")
+                (self.tmp / "aside").rename(self.slot / folder)
 
     def test_every_doubt_is_a_build(self) -> None:
         tip = self.commit("web/x.ts")
