@@ -32,7 +32,9 @@ struct AgentReplyPullRequestsTests {
         let gh = base + "/gh"
         try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
         try view.write(toFile: base + "/view.json", atomically: true, encoding: .utf8)
-        try #"{"data":{"p0":\#(node(7)),"p1":\#(node(8))}}"#
+        // GitHub answers every alias a call asks for: #7 and #8 first, then other numbers.
+        let aliases = (0..<AgentChatPullRequestReader.batchSize).map { #""p\#($0)":\#(node($0 < 2 ? 7 + $0 : 100 + $0))"# }
+        try #"{"data":{\#(aliases.joined(separator: ","))}}"#
             .write(toFile: base + "/graphql.json", atomically: true, encoding: .utf8)
         let script = """
             #!/bin/sh
@@ -118,6 +120,7 @@ struct AgentReplyPullRequestsTests {
         let gh = try Self.rig()
         let pullRequests = AgentReplyPullRequests(reader: AgentChatPullRequestReader(gh: gh))
         pullRequests.register([Self.url, Self.other, Self.url])
+        await pullRequests.idle()
         #expect(await pullRequests.read(Self.url)?.number == 7)
         #expect(await pullRequests.read(Self.other)?.number == 8)
         #expect(Self.calls(gh) == 1)
@@ -214,8 +217,8 @@ struct AgentReplyPullRequestsTests {
         for reply in 0..<20 {
             let batch = (0..<size).compactMap { URL(string: "https://github.com/o/r/pull/\(100 + reply * size + $0)") }
             pullRequests.register(batch)
-            // Awaits that reply's one batched read, which records all of its links at once.
-            _ = await pullRequests.read(batch[0])
+            // Awaits that reply's batched reads, which record its links as each lands.
+            await pullRequests.idle()
             #expect(pullRequests.kept <= AgentReplyPullRequests.maximumKept)
         }
         #expect(pullRequests.kept == AgentReplyPullRequests.maximumKept)
@@ -229,8 +232,8 @@ struct AgentReplyPullRequestsTests {
         let bound = AgentReplyPullRequests.maximumRegistered
         let many = (1...(bound + 10)).compactMap { URL(string: "https://github.com/o/r/pull/\($0)") }
         pullRequests.register(many)
-        // Awaits the register's read, whatever it answered for this link.
-        _ = await pullRequests.read(many[0])
+        // Awaits the register's reads.
+        await pullRequests.idle()
         #expect(Self.asked(gh) == bound)
     }
 
@@ -239,9 +242,9 @@ struct AgentReplyPullRequestsTests {
     /// The page gathers its chips' links across every reply and asks for them in one
     /// `link.inspect` (``AgentPaneReplyRequest/maximumInspect``), so a bound below that number was
     /// a bound on the page, not on the reply: in a chat with more pull request links than it, the
-    /// ones past it cost a read each when a card opened them. Covering the whole request costs one
-    /// more batched read (64 links at ``AgentChatPullRequestReader/batchSize`` 50 is two), which is
-    /// two calls to GitHub for a page instead of one call per card.
+    /// ones past it cost a read each when a card opened them. The whole request is read in
+    /// batches of ``AgentChatPullRequestReader/readBatchSize`` (a full read of 50 makes GitHub 504),
+    /// a call per five links instead of one call per card.
     @Test func everyLinkOfOneHostRequestIsPrefetched() async throws {
         let gh = try Self.rig()
         let pullRequests = AgentReplyPullRequests(reader: AgentChatPullRequestReader(gh: gh))
@@ -249,10 +252,10 @@ struct AgentReplyPullRequestsTests {
             URL(string: "https://github.com/o/r/pull/\($0)")
         }
         pullRequests.register(whole)
-        _ = await pullRequests.read(whole[0])
+        await pullRequests.idle()
         #expect(Self.asked(gh) == AgentPaneReplyRequest.maximumInspect, "the whole request, not a prefix of it")
-        let batches = (AgentPaneReplyRequest.maximumInspect + AgentChatPullRequestReader.batchSize - 1)
-            / AgentChatPullRequestReader.batchSize
+        let batches = (AgentPaneReplyRequest.maximumInspect + AgentChatPullRequestReader.readBatchSize - 1)
+            / AgentChatPullRequestReader.readBatchSize
         #expect(Self.calls(gh) == batches, "and in batched reads, never one call per link")
         // The card of the last link of the request waits on nothing and costs no further call.
         #expect(pullRequests.answer(whole[whole.count - 1]).reading == false)
