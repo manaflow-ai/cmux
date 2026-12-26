@@ -165,9 +165,9 @@ import Testing
             let (window, root) = Self.host(model, shown: true)
             defer { window.contentView = nil; window.close() }
             let layer = try #require(Self.node("hand", in: root)?.layer)
-            func turns() -> Int { Self.keys(layer).filter { $0.hasPrefix("scene.transform.") }.count }
+            @MainActor func turns() -> Int { Self.keys(layer).filter { $0.hasPrefix("scene.transform.") }.count }
             /// The sine and cosine the layer is turned by, clockwise on screen.
-            func pointing() -> [CGFloat] {
+            @MainActor func pointing() -> [CGFloat] {
                 [SceneTransformSpace(layer: layer).yDown ? layer.transform.m12 : -layer.transform.m12, layer.transform.m11].map { ($0 * 1000).rounded() / 1000 }
             }
             #expect(pointing() == [1, 0], "a quarter of a turn from 12")
