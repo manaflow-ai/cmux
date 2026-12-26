@@ -60,6 +60,8 @@ type TermOwner = {
   open?: ToMachine;
   reopen?: ToMachine;
   on?: Link;
+  /** Asked for while its machine slept, and nothing heard of its shell yet: `said` is called with its first word. */
+  unmet?: { first: Promise<void>; said(): void };
   /** How far this side has what its shell printed. */
   out?: TermSeq;
   queue?: Waiting[];
@@ -69,6 +71,15 @@ type TermOwner = {
   /** Its client's connection was lost and may come back: until when it waits, and what the client is told then. */
   waits?: TermWait;
 };
+
+const unmet = () => {
+  let said!: () => void;
+  const first = new Promise<void>((res) => (said = res));
+  return { first, said };
+};
+
+/** What a client asked for its terminal, as a runtime keeps it over a loss of memory. */
+export type TermAsk = { cols: number; rows: number; threadId?: string };
 
 /**
  * A terminal whose client's connection is gone. A client that ends its terminal says so (`term.close`). Its socket's end
@@ -170,6 +181,8 @@ export type ControlOpts = {
    */
   linkQuietMs?: number;
   linkProbeMs?: number;
+  /** How long keys wait for the first word of a terminal that was asked for while its machine slept (default 1 s). */
+  termMeetMs?: number;
   /** What one terminal may hold of typed input while its machine wakes (default 256 KiB); the rest is dropped. */
   termQueueBytes?: number;
   /** How long a terminal waits for a client whose connection is gone (default 30 s; 0: not at all). */
@@ -1398,6 +1411,8 @@ export class Control {
         const owner = this.termOwners.get(msg.termId);
         const nothingHeard = !!owner?.open;
         if (owner?.open) owner.open = undefined;
+        owner?.unmet?.said();
+        if (owner) owner.unmet = undefined;
         if (msg.op === "term.data" && msg.seq && owner) {
           // Which of it its client has is not known here any more: better a gap than all of it twice.
           if (msg.again && !owner.out && !nothingHeard) return;
@@ -1510,14 +1525,27 @@ export class Control {
   }
 
   /** A client socket's subscriptions, without sending a snapshot again. */
-  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string; out?: TermSeq }[] }) {
+  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string; out?: TermSeq; ask?: TermAsk }[] }) {
     if (a.all) this.globalSubs.add(sub);
     for (const id of a.threads ?? []) {
       let set = this.subs.get(id);
       if (!set) this.subs.set(id, (set = new Set()));
       set.add(sub);
     }
-    for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub, out: t.out });
+    for (const t of a.terms ?? []) {
+      const o: TermOwner = { machineId: t.machineId, sub, out: t.out };
+      if (t.ask) {
+        // Asked for while the machine slept. It may not know the terminal, so the question goes before anything else; one
+        // it has stays as it is.
+        const chat = typeof t.ask.threadId === "string" ? this.threads.get(t.ask.threadId) : undefined;
+        o.reopen = this.termAsk(t.machineId, { ...t.ask, termId: t.termId, threadId: chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined });
+        if (!t.out) {
+          o.open = o.reopen;
+          o.unmet = unmet();
+        }
+      }
+      this.termOwners.set(t.termId, o);
+    }
   }
 
   /** Threads whose first turn was cancelled before their session start went out. */
@@ -2302,7 +2330,7 @@ export class Control {
    * Opens a terminal on a machine. With `threadId`, a chat on that machine, it opens where the chat's agent works:
    * the folder brought for it, its clone, or its own folder. Without, or for a chat of another machine, at home.
    */
-  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string, typed?: TypedFrom) {
+  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string, typed?: TypedFrom, wake = true) {
     // Known from now on: what is typed before the machine is there (it may be waking) waits for the open.
     let was = this.termOwners.get(termId);
     // The same id on another machine is another terminal: the one that had it ends.
@@ -2324,6 +2352,17 @@ export class Control {
     const o: TermOwner = { machineId, sub, queue: was?.queue ?? [], queued: was?.queued ?? 0, dropped: was?.dropped, out: was?.out };
     if (was) was.queue = [];
     this.termOwners.set(termId, o);
+    // Nobody is waiting for it: this is no use of the machine. Typed input that waits is somebody.
+    if (!wake && !o.queue?.length) {
+      o.queue = undefined;
+      o.open = o.reopen = this.termAsk(machineId, { termId, cols, rows, threadId, typed });
+      o.unmet = unmet();
+      const link = this.links.get(machineId);
+      const state = this.machines.get(machineId)?.state;
+      // Without a link that is awake it goes with the next `hello`, or before the first key.
+      if (link && state !== "paused" && state !== "pausing") this.termDeliver(o, link, []);
+      return;
+    }
     this.termTouch(machineId);
     const opening = (async () => {
       let link: Link;
@@ -2335,21 +2374,27 @@ export class Control {
       }
       // Closed, or asked for again, while its machine woke.
       if (this.termOwners.get(termId) !== o) return;
-      const t = threadId ? this.threads.get(threadId) : undefined;
-      const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place, ...(typed ? { typed: { ...typed } } : {}) };
+      o.open = o.reopen = this.termAsk(machineId, { termId, cols, rows, threadId, typed });
       this.termDrain(termId, o, link);
     })();
     // The answer comes on the machine's socket (it may be waking): stay in memory for it (a no-op on a long-lived process).
     this.rt.waitUntil(opening.catch(() => {}));
     return opening;
   }
+  /** What the machine is asked for a terminal, with the place its chat works in. */
+  private termAsk(machineId: string, a: TermAsk & { termId: string; typed?: TypedFrom }): ToMachine {
+    const t = a.threadId ? this.threads.get(a.threadId) : undefined;
+    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+    return { op: "term.open", termId: a.termId, cols: a.cols, rows: a.rows, ...place, ...(a.typed ? { typed: { ...a.typed } } : {}) };
+  }
   /**
    * Keys for a terminal. A machine its provider paused under an open terminal (`pausesIdle`) holds a link that
    * answers nothing: keys sent on it were lost, and the terminal looked frozen for good. So a quiet link is asked
    * first and the machine woken (`waitLink`), and the keys of one terminal go out in the order they came.
    */
-  termInput(termId: string, data: string, typed?: TypedAt) {
+  termInput(termId: string, data: string, typed?: TypedAt, wake = true) {
+    const o = wake ? undefined : this.termOwners.get(termId);
+    if (o && !o.queue) return this.sendAwake(o.machineId, `keys ${termId}`, (link) => this.termOwners.get(termId) === o && this.termDeliver(o, link, [{ op: "term.input", termId, data }]));
     if (!typed) return this.termSend(termId, { op: "term.input", termId, data }, data.length);
     this.termSend(termId, { op: "term.input", termId, data, typed }, data.length, Date.now() - typed.age);
   }
@@ -2406,6 +2451,22 @@ export class Control {
   }
 
   /**
+   * `termLink`, for keys. A terminal asked for while its machine slept may have ended there meanwhile, and the machine
+   * hears of that end, of the question and of the keys in one breath: the keys went to the shell that was ending. They
+   * wait for the shell's first word, or a moment under a program that says nothing.
+   */
+  private async termMet(o: TermOwner): Promise<Link> {
+    const link = await this.termLink(o.machineId);
+    if (!o.unmet) return link;
+    if (o.on !== link) this.termDeliver(o, link, []);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([o.unmet.first, new Promise<void>((res) => (timer = setTimeout(res, this.o.termMeetMs ?? 1_000)))]);
+    clearTimeout(timer);
+    o.unmet = undefined;
+    return this.links.get(o.machineId) ?? link;
+  }
+
+  /**
    * What a person types, to the terminal's machine. A link that spoke a moment ago takes it at once. A quiet one of
    * a provider that pauses machines unasked is asked first, as for a prompt (`waitLink`): a paused machine keeps its
    * socket open and answers nothing, so keystrokes sent on it were lost with no echo and no error. Until the link
@@ -2420,7 +2481,7 @@ export class Control {
       if (l && this.machines.get(o.machineId)?.state !== "paused" && !this.linkQuiet(o.machineId, l)) return this.termDeliver(o, l, [msg]);
       o.queue = [];
       o.queued = 0;
-      const sent = this.termLink(o.machineId).then(
+      const sent = this.termMet(o).then(
         (link) => this.termDrain(termId, o, link),
         (e) => {
           const lost = o.queue?.length ?? 0;

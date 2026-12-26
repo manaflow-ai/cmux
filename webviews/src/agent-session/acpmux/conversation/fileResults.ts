@@ -38,17 +38,68 @@ export type FileCard =
 /// first column.
 const NUMBERED = /^\s*(\d+)→(.*)$/;
 const TAB_NUMBERED = /^\s*(\d+)\t(.*)$/;
+const FILE_PATH_KEY_RE = /"file_path"\s*:/;
 /// `sed -n 120,160p file`, as Codex reads a range.
 const SED_RANGE = /\bsed\s+-n\s+['"]?(\d+)(?:,(\d+))?p/;
+
+type KeptFileCard = Pick<Tool, "status" | "title" | "kind" | "command" | "inputSummary" | "locations" | "diffs"> & {
+  text: string;
+  cwd: string | undefined;
+  card: FileCard | undefined;
+};
+const fileCardCache = new WeakMap<Tool, KeptFileCard>();
+
+function isBlank(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12) continue;
+    if (c >= 160 && ANY_WS_RE.test(text[i]!)) continue;
+    return false;
+  }
+  return true;
+}
 
 /// The card a finished call's result draws as, or undefined to draw the generic body. `text` is the
 /// result as the row shows it (toolResult.ts); `cwd` resolves the relative paths a search prints.
 export function fileCard(tool: Tool, text: string | undefined, cwd?: string): FileCard | undefined {
-  if (tool.status !== "completed" || !text?.trim()) return undefined;
+  if (tool.status !== "completed" || !text || isBlank(text)) return undefined;
+  const kept = fileCardCache.get(tool);
+  if (
+    kept &&
+    kept.text === text &&
+    kept.cwd === cwd &&
+    kept.status === tool.status &&
+    kept.title === tool.title &&
+    kept.kind === tool.kind &&
+    kept.command === tool.command &&
+    kept.inputSummary === tool.inputSummary &&
+    kept.locations === tool.locations &&
+    kept.diffs === tool.diffs
+  ) {
+    return kept.card;
+  }
+  const card = readFileCard(tool, text, cwd);
+  fileCardCache.set(tool, {
+    text,
+    cwd,
+    status: tool.status,
+    title: tool.title,
+    kind: tool.kind,
+    command: tool.command,
+    inputSummary: tool.inputSummary,
+    locations: tool.locations,
+    diffs: tool.diffs,
+    card,
+  });
+  return card;
+}
+
+function readFileCard(tool: Tool, text: string, cwd?: string): FileCard | undefined {
   const call = canonicalCall(tool);
   if (!call) return undefined;
   if (call.tool === "read") {
-    const tabs = /"file_path"\s*:/.test(tool.inputSummary ?? "");
+    const summary = tool.inputSummary;
+    const tabs = Boolean(summary && summary.includes('"file_path"') && FILE_PATH_KEY_RE.test(summary));
     const read = call.input.path ? readPeek(call.input.path, text, startOf(tool, call.input.command), tabs) : undefined;
     return read && { kind: "read", read };
   }
@@ -59,6 +110,14 @@ export function fileCard(tool: Tool, text: string | undefined, cwd?: string): Fi
     return result && { kind: "search", tool: call.tool, result };
   }
   return undefined;
+}
+
+function parseAsciiUint(str: string, start: number, end: number): number {
+  const digits = end - start;
+  if (digits > 15) return Number(str.slice(start, end));
+  let n = 0;
+  for (let i = start; i < end; i += 1) n = n * 10 + (str.charCodeAt(i) - 48);
+  return n;
 }
 
 /// A read's lines: numbered lines lose their numbers and start where they say; plain lines start at
@@ -83,17 +142,54 @@ export function readPeek(path: string, text: string, from = 1, tabs = true): Rea
   while (pos <= end) {
     const nl = trimmed.indexOf("\n", pos);
     const lineEnd = nl < 0 ? end : nl;
-    const line = trimmed.slice(pos, lineEnd);
-    let match: RegExpExecArray | null = null;
-    if (hasArrow && line.includes("→")) match = NUMBERED.exec(line);
-    if (!match && hasTab && line.includes("\t")) match = TAB_NUMBERED.exec(line);
-    if (match) {
+    let p = pos;
+    let nonAsciiLead = false;
+    while (p < lineEnd) {
+      const c = trimmed.charCodeAt(p);
+      if (c === 32 || c === 9 || c === 13 || c === 11 || c === 12) {
+        p += 1;
+      } else {
+        if (c >= 160) nonAsciiLead = true;
+        break;
+      }
+    }
+    let matched = false;
+    let num = 0;
+    let bodyStart = 0;
+    let fallbackBody: string | undefined;
+    if (nonAsciiLead) {
+      const line = trimmed.slice(pos, lineEnd);
+      let match: RegExpExecArray | null = null;
+      if (hasArrow && line.includes("→")) match = NUMBERED.exec(line);
+      if (!match && hasTab && line.includes("\t")) match = TAB_NUMBERED.exec(line);
+      if (match) {
+        matched = true;
+        num = Number(match[1]);
+        fallbackBody = match[2]!;
+      }
+    } else {
+      const digitStart = p;
+      while (p < lineEnd) {
+        const c = trimmed.charCodeAt(p);
+        if (c >= 48 && c <= 57) p += 1;
+        else break;
+      }
+      if (p > digitStart && p < lineEnd) {
+        const sep = trimmed.charCodeAt(p);
+        if ((hasArrow && sep === 8594) /* → */ || (hasTab && sep === 9) /* \t */) {
+          matched = true;
+          num = parseAsciiUint(trimmed, digitStart, p);
+          bodyStart = p + 1;
+        }
+      }
+    }
+    if (matched) {
       counted += 1;
-      const num = Number(match[1]);
       if (allConsecutive) {
         if (lineCount === 0) startNum = num;
         else if (num !== startNum + lineCount) allConsecutive = false;
-        if (allConsecutive) codeLines.push(match[2]!);
+        if (allConsecutive)
+          codeLines.push(fallbackBody !== undefined ? fallbackBody : trimmed.slice(bodyStart, lineEnd));
       }
     } else {
       allConsecutive = false;
@@ -120,24 +216,11 @@ const FOUND_FILES = /^Found \d+ files?\b/;
 const FOUND_TOTAL = /^Found \d+ total occurrences?\b/;
 const NONE = /^No (?:files|matches) found\b/;
 const TRUNCATED = /^\(Results are truncated\b/;
-/// `path:12:text` (grep -n, rg), `path:text` (rg without numbers), `path:3` (a count), `12:text` (rg
-/// --heading, under its file), and a bare path (files with matches, Glob, a listing).
-const LINE_MATCH = /^(.+?):(\d+):(.*)$/;
-const COUNT = /^(.+?):(\d+)$/;
-const HEADING_MATCH = /^(\d+)[:-](.*)$/;
 /// A file name without an extension or folder, as a Glob prints one at the root.
 const NAME = /^[\w.-]+$/;
-const TEXT_MATCH = /^([^:\s]+\.[A-Za-z0-9]{1,12}):(.*)$/;
-
-/// A search's files and matches, or undefined when any line is neither a match, a path nor a summary
-/// line it knows, or names no file. `filesOnly` (a Glob or a listing, which print only paths) also
-/// takes a bare name with no extension (`LICENSE`, `Makefile`).
-const TRAILING_WS_RE = /\s+$/;
 const ANY_WS_RE = /\s/;
-const DIGITS_ONLY_RE = /^\d+$/;
-const SIMPLE_FILE_EXT_RE = /^[^\s/]+\.[A-Za-z0-9]{1,12}$/;
 
-function trimLineEnd(text: string, start: number, end: number): string {
+function trimLineEndIndex(text: string, start: number, end: number): number {
   let stop = end;
   while (stop > start) {
     const c = text.charCodeAt(stop - 1);
@@ -145,12 +228,104 @@ function trimLineEnd(text: string, start: number, end: number): string {
       stop -= 1;
       continue;
     }
-    if (c >= 160) return text.slice(start, stop).replace(TRAILING_WS_RE, "");
+    if (c >= 160 && ANY_WS_RE.test(text[stop - 1]!)) {
+      stop -= 1;
+      continue;
+    }
     break;
   }
-  return text.slice(start, stop);
+  return stop;
 }
 
+function trimSpan(text: string, start: number, end: number): string {
+  let a = start;
+  let b = end;
+  while (a < b) {
+    const c = text.charCodeAt(a);
+    if (c === 32 || c === 9 || c === 13 || c === 11 || c === 12) a += 1;
+    else if (c >= 160) return text.slice(a, b).trim();
+    else break;
+  }
+  while (b > a) {
+    const c = text.charCodeAt(b - 1);
+    if (c === 32 || c === 9 || c === 13 || c === 11 || c === 12) b -= 1;
+    else if (c >= 160) return text.slice(a, b).trim();
+    else break;
+  }
+  return text.slice(a, b);
+}
+
+function isAsciiAlnum(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+/// Exact zero-regex equivalent of `isPath(str.slice(start, end))`:
+/// no whitespace, not all ASCII digits, and either contains `/` or matches `^[^\s/]+\.[A-Za-z0-9]{1,12}$`.
+function isPathSpan(str: string, start: number, end: number): boolean {
+  if (start >= end) return false;
+  let hasSlash = false;
+  let allDigits = true;
+  let lastDot = -1;
+  for (let i = start; i < end; i += 1) {
+    const c = str.charCodeAt(i);
+    if (c <= 32) {
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12) return false;
+      allDigits = false;
+    } else if (c >= 160) {
+      if (ANY_WS_RE.test(str[i]!)) return false;
+      allDigits = false;
+    } else {
+      if (c === 47 /* / */) hasSlash = true;
+      else if (c === 46 /* . */) lastDot = i;
+      if (c < 48 || c > 57) allDigits = false;
+    }
+  }
+  if (allDigits) return false;
+  if (hasSlash) return true;
+  if (lastDot <= start) return false;
+  const extLen = end - lastDot - 1;
+  if (extLen < 1 || extLen > 12) return false;
+  for (let i = lastDot + 1; i < end; i += 1) {
+    if (!isAsciiAlnum(str.charCodeAt(i))) return false;
+  }
+  return true;
+}
+
+/// Exact zero-regex equivalent of `TEXT_MATCH = /^([^:\s]+\.[A-Za-z0-9]{1,12}):(.*)$/` on `[start, firstColon)`.
+function isTextMatchPrefix(text: string, start: number, firstColon: number): boolean {
+  if (firstColon - start < 3) return false;
+  let lastDot = -1;
+  for (let i = start; i < firstColon; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c <= 32) {
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12) return false;
+    } else if (c >= 160 && ANY_WS_RE.test(text[i]!)) {
+      return false;
+    } else if (c === 46 /* . */) {
+      lastDot = i;
+    }
+  }
+  if (lastDot <= start) return false;
+  const extLen = firstColon - lastDot - 1;
+  if (extLen < 1 || extLen > 12) return false;
+  for (let i = lastDot + 1; i < firstColon; i += 1) {
+    if (!isAsciiAlnum(text.charCodeAt(i))) return false;
+  }
+  return true;
+}
+
+function allDigitsSpan(str: string, start: number, end: number): boolean {
+  if (start >= end) return false;
+  for (let i = start; i < end; i += 1) {
+    const c = str.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
+
+/// A search's files and matches, or undefined when any line is neither a match, a path nor a summary
+/// line it knows, or names no file. `filesOnly` (a Glob or a listing, which print only paths) also
+/// takes a bare name with no extension (`LICENSE`, `Makefile`).
 export function searchResult(text: string, cwd?: string, filesOnly = false): SearchResult | undefined {
   const files = new Map<string, SearchFile>();
   let truncated = false;
@@ -161,48 +336,140 @@ export function searchResult(text: string, cwd?: string, filesOnly = false): Sea
     while (end > 0 && cwd.charCodeAt(end - 1) === 47) end -= 1;
     cwdBase = end === cwd.length ? cwd : cwd.slice(0, end);
   }
+  let lastPath = "";
+  let lastEntry: SearchFile | undefined;
+  let lastPathHasColon = false;
   const file = (path: string) => {
+    if (lastEntry !== undefined && path === lastPath) return lastEntry;
     let entry = files.get(path);
     if (!entry) files.set(path, (entry = { path, shown: path, open: resolve(path, cwdBase), matches: [] }));
+    lastPath = path;
+    lastEntry = entry;
+    lastPathHasColon = path.includes(":");
     return entry;
   };
   let pos = 0;
   const len = text.length;
   while (pos <= len) {
     const nl = text.indexOf("\n", pos);
-    const lineEnd = nl < 0 ? len : nl;
-    const line = trimLineEnd(text, pos, lineEnd);
+    const rawEnd = nl < 0 ? len : nl;
+    const lineStart = pos;
+    const lineEnd = trimLineEndIndex(text, lineStart, rawEnd);
     pos = nl < 0 ? len + 1 : nl + 1;
-    if (!line) {
+    const lineLen = lineEnd - lineStart;
+    if (lineLen === 0) {
       heading = undefined;
       continue;
     }
-    const c0 = line.charCodeAt(0);
+    const c0 = text.charCodeAt(lineStart);
+    if (lineLen === 2 && c0 === 45 && text.charCodeAt(lineStart + 1) === 45) continue;
+    if (c0 === 70 /* F */) {
+      const line = text.slice(lineStart, lineEnd);
+      if (FOUND_FILES.test(line) || FOUND_TOTAL.test(line)) continue;
+    } else if (c0 === 78 /* N */) {
+      const line = text.slice(lineStart, lineEnd);
+      if (NONE.test(line)) continue;
+    } else if (c0 === 40 /* ( */) {
+      const line = text.slice(lineStart, lineEnd);
+      if (TRUNCATED.test(line)) {
+        truncated = true;
+        continue;
+      }
+    }
+    // Fast path for consecutive `path:line:text` matches from the same file (zero path slice & zero Map lookup).
     if (
-      line === "--" ||
-      (c0 === 70 && (FOUND_FILES.test(line) || FOUND_TOTAL.test(line))) ||
-      (c0 === 78 && NONE.test(line))
+      lastEntry !== undefined &&
+      !lastPathHasColon &&
+      lineLen > lastPath.length + 2 &&
+      text.charCodeAt(lineStart + lastPath.length) === 58 /* : */ &&
+      text.startsWith(lastPath, lineStart)
     ) {
+      const dStart = lineStart + lastPath.length + 1;
+      let p = dStart;
+      while (p < lineEnd) {
+        const d = text.charCodeAt(p);
+        if (d >= 48 && d <= 57) p += 1;
+        else break;
+      }
+      if (p > dStart && p < lineEnd && text.charCodeAt(p) === 58 /* : */) {
+        lastEntry.matches.push({
+          line: parseAsciiUint(text, dStart, p),
+          text: trimSpan(text, p + 1, lineEnd),
+        });
+        continue;
+      }
+    }
+    const rawColon = text.indexOf(":", lineStart);
+    const firstColon = rawColon >= 0 && rawColon < lineEnd ? rawColon : -1;
+    if (firstColon >= 0) {
+      // 1. LINE_MATCH = /^(.+?):(\d+):(.*)$/ (leftmost `:digits:`) && isPath(path)
+      let c1 = firstColon === lineStart ? text.indexOf(":", lineStart + 1) : firstColon;
+      let lineMatchColon1 = -1;
+      let lineMatchColon2 = -1;
+      while (c1 > lineStart && c1 < lineEnd) {
+        let p = c1 + 1;
+        while (p < lineEnd) {
+          const d = text.charCodeAt(p);
+          if (d >= 48 && d <= 57) p += 1;
+          else break;
+        }
+        if (p > c1 + 1 && p < lineEnd && text.charCodeAt(p) === 58 /* : */) {
+          lineMatchColon1 = c1;
+          lineMatchColon2 = p;
+          break;
+        }
+        c1 = text.indexOf(":", c1 + 1);
+      }
+      if (lineMatchColon1 > lineStart && isPathSpan(text, lineStart, lineMatchColon1)) {
+        file(text.slice(lineStart, lineMatchColon1)).matches.push({
+          line: parseAsciiUint(text, lineMatchColon1 + 1, lineMatchColon2),
+          text: trimSpan(text, lineMatchColon2 + 1, lineEnd),
+        });
+        continue;
+      }
+      // 2. COUNT = /^(.+?):(\d+)$/ && isPath(path)
+      const lastColon = text.lastIndexOf(":", lineEnd - 1);
+      if (
+        lastColon > lineStart &&
+        allDigitsSpan(text, lastColon + 1, lineEnd) &&
+        isPathSpan(text, lineStart, lastColon)
+      ) {
+        file(text.slice(lineStart, lastColon)).count = parseAsciiUint(text, lastColon + 1, lineEnd);
+        continue;
+      }
+    }
+    // 3. HEADING_MATCH = /^(\d+)[:-](.*)$/ (works with or without `:`, e.g. context line `12-text`)
+    if (heading && c0 >= 48 && c0 <= 57) {
+      let p = lineStart + 1;
+      while (p < lineEnd) {
+        const d = text.charCodeAt(p);
+        if (d >= 48 && d <= 57) p += 1;
+        else break;
+      }
+      if (p < lineEnd) {
+        const sep = text.charCodeAt(p);
+        if (sep === 58 /* : */) {
+          heading.matches.push({ line: parseAsciiUint(text, lineStart, p), text: trimSpan(text, p + 1, lineEnd) });
+          continue;
+        }
+        if (sep === 45 /* - */) {
+          // A context line (`12-text`) under its heading is not a match.
+          continue;
+        }
+      }
+    }
+    // 4. TEXT_MATCH = /^([^:\s]+\.[A-Za-z0-9]{1,12}):(.*)$/
+    if (firstColon >= lineStart + 3 && isTextMatchPrefix(text, lineStart, firstColon)) {
+      file(text.slice(lineStart, firstColon)).matches.push({ text: trimSpan(text, firstColon + 1, lineEnd) });
       continue;
     }
-    if (c0 === 40 && TRUNCATED.test(line)) {
-      truncated = true;
-      continue;
-    }
-    let match: RegExpExecArray | null;
-    const hasColon = line.includes(":");
-    if (hasColon && (match = LINE_MATCH.exec(line)) && isPath(match[1]!)) {
-      file(match[1]!).matches.push({ line: Number(match[2]), text: match[3]!.trim() });
-    } else if (hasColon && (match = COUNT.exec(line)) && isPath(match[1]!)) {
-      file(match[1]!).count = Number(match[2]);
-    } else if (heading && c0 >= 48 && c0 <= 57 && (match = HEADING_MATCH.exec(line))) {
-      // A context line (`12-text`) under its heading is not a match.
-      if (line.charCodeAt(match[1]!.length) === 58)
-        heading.matches.push({ line: Number(match[1]), text: match[2]!.trim() });
-    } else if (hasColon && (match = TEXT_MATCH.exec(line))) {
-      file(match[1]!).matches.push({ text: match[2]!.trim() });
-    } else if (isPath(line) || (filesOnly && NAME.test(line))) {
-      heading = file(line);
+    // 5. Bare path or filesOnly name
+    if (isPathSpan(text, lineStart, lineEnd)) {
+      heading = file(text.slice(lineStart, lineEnd));
+    } else if (filesOnly) {
+      const line = text.slice(lineStart, lineEnd);
+      if (NAME.test(line)) heading = file(line);
+      else return undefined;
     } else {
       return undefined;
     }
@@ -219,13 +486,6 @@ export function searchResult(text: string, cwd?: string, filesOnly = false): Sea
   return { files: list, matches, truncated };
 }
 
-/// One path on its own: no white space, and a folder or an extension in it. A path with a space in
-/// it leaves the result to the generic body rather than be read as a match's text.
-function isPath(text: string): boolean {
-  if (!text || ANY_WS_RE.test(text) || DIGITS_ONLY_RE.test(text)) return false;
-  return text.includes("/") || SIMPLE_FILE_EXT_RE.test(text);
-}
-
 /// The path to open: as given when absolute or from home, else under the session's folder.
 function resolve(path: string, cwdBase: string | undefined): string {
   const c0 = path.charCodeAt(0);
@@ -234,28 +494,42 @@ function resolve(path: string, cwdBase: string | undefined): string {
   return `${cwdBase}/${rel}`;
 }
 
-/// The folder a call ran in, when its input says (Codex's `cwd`).
-function inputCwd(tool: Tool): string | undefined {
+function parseJsonObjectWithKey(summary: string | undefined, key: string): Record<string, unknown> | undefined {
+  if (!summary) return undefined;
+  if (!summary.includes(key) && !summary.includes("\\u")) return undefined;
+  let i = 0;
+  const len = summary.length;
+  while (i < len) {
+    const c = summary.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+    i += 1;
+  }
+  if (i >= len || summary.charCodeAt(i) !== 123 /* { */) return undefined;
   try {
-    const input: unknown = tool.inputSummary ? JSON.parse(tool.inputSummary) : undefined;
-    const cwd = input && typeof input === "object" ? (input as Record<string, unknown>).cwd : undefined;
-    return typeof cwd === "string" && cwd.startsWith("/") ? cwd : undefined;
+    const input: unknown = JSON.parse(summary);
+    return input && typeof input === "object" ? (input as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
   }
 }
 
+/// The folder a call ran in, when its input says (Codex's `cwd`).
+function inputCwd(tool: Tool): string | undefined {
+  const input = parseJsonObjectWithKey(tool.inputSummary, "cwd");
+  const cwd = input?.cwd;
+  return typeof cwd === "string" && cwd.startsWith("/") ? cwd : undefined;
+}
+
 /// The line a read asked to start at: Claude's `offset`, or Codex's `sed -n A,Bp` range.
 function startOf(tool: Tool, command: string | undefined): number {
-  const sed = (command ?? tool.inputSummary ?? "").match(SED_RANGE);
-  if (sed) return Number(sed[1]);
-  try {
-    const input: unknown = tool.inputSummary ? JSON.parse(tool.inputSummary) : undefined;
-    const offset = input && typeof input === "object" ? (input as Record<string, unknown>).offset : undefined;
-    return typeof offset === "number" && offset > 0 ? Math.floor(offset) : 1;
-  } catch {
-    return 1;
+  const sedText = command ?? tool.inputSummary ?? "";
+  if (sedText.includes("sed")) {
+    const sed = SED_RANGE.exec(sedText);
+    if (sed) return Number(sed[1]);
   }
+  const input = parseJsonObjectWithKey(tool.inputSummary, "offset");
+  const offset = input?.offset;
+  return typeof offset === "number" && offset > 0 ? Math.floor(offset) : 1;
 }
 
 /// The folder every path starts with, through its last `/` ("" when they share none): a result's
