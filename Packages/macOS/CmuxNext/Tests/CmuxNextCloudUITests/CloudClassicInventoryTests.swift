@@ -32,6 +32,18 @@ import Testing
         #expect(!inventory.isClassicEntitled && !inventory.keeps("newCloudMachine"))
     }
 
+    /// A launch whose first team read failed: the pane named no team, and Refresh never asked again.
+    @Test func readingTheMachinesReadsTheTeamsAgain() {
+        let inventory = CloudClassicAppWiring()
+        var reads = 0
+        inventory.readTeams = { reads += 1 }
+        inventory.reload()
+        #expect(reads == 0) // no paid Classic plan, no pane
+        inventory.apply(ClassicPlan(subscriptionPlanId: "pro"), account: "user|team")
+        inventory.reload()
+        #expect(reads == 2)
+    }
+
     /// ⌘Y's machine: the shown one, the last opened, a running one, then any that has not failed.
     @Test func newWorkspacePicksTheMachineClassicWould() {
         typealias C = ClassicCloudController

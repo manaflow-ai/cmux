@@ -33,6 +33,8 @@ public final class CloudClassicAppWiring {
     @ObservationIgnored private let planRetry = DemandTimer(owner: "classic-cloud.plan")
     /// `GET /api/billing/plan` as the signed-in person; nil while signed out.
     @ObservationIgnored public var planReply: @MainActor () async throws -> Data? = { nil }
+    /// Re-reads the person's teams, at most once in ten seconds: a launch whose first read failed names no team.
+    @ObservationIgnored var readTeams: @MainActor () -> Void = {}
     @ObservationIgnored private var auth: CloudAuth?
     @ObservationIgnored private var client: CloudClassicVMs?
     @ObservationIgnored private var makeSession: ((CloudClassicVMs.VM) -> ClassicCloudMachineSession)?
@@ -49,6 +51,7 @@ public final class CloudClassicAppWiring {
         guard let binary else { return }
         self.auth = auth
         self.removed = removed
+        readTeams = { [weak auth] in auth?.activeTeam.refreshIfOld(age: .seconds(10)) }
         let vms = CloudClassicVMs(auth: auth, configuration: auth.configuration)
         client = vms
         makeSession = { vm in
@@ -89,10 +92,12 @@ public final class CloudClassicAppWiring {
         reload()
     }
 
-    /// Reads the machine list again. A failure stays visible in the pane, with Retry.
+    /// Reads the machine list and the teams again. A failure stays visible in the pane, with Retry.
     @discardableResult
     public func reload() -> Task<Void, Never>? {
-        guard isClassicEntitled, let auth, let client, let scope = account else { return nil }
+        guard isClassicEntitled else { return nil }
+        readTeams()
+        guard let auth, let client, let scope = account else { return nil }
         refreshTask?.cancel()
         load = .loading
         // task-owner: this inventory; a newer read, account change or sign-out cancels it.
