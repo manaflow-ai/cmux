@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51941159734",
+  "recorded_at": "2026-12-26T11:38:05Z",
+  "reason": "cmux-tui 65c5691de899 changes the image's cmux-tui (pinned ad127a0285e8)",
+  "dry_run": false,
+  "cmux_tui": "65c5691de89977181d88d544e61901bf3d9a62e9",
+  "fixes": [
+    {
+      "sha": "8413afa54ad6d4e85ce13bbe237c58ee3d1fa307",
+      "mergedAt": "2026-12-26T03:05:43-08:00",
+      "subject": "acpmux icount: mcp_connect and session_list limits at today's counts (#89719)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T11:38:05Z",
+    "snapshot_id": "sh-a4adc6f52b1c4dfbafaba9adea390a4f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51941159734): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8193679da33e9492285c97921371b5e03a45ce20",
+    "image": "cloud-native-auto-65c5691d-51941159734-1",
+    "revision": "ci-51941159734-1",
+    "at": "2026-12-26T11:38:05Z"
+  },
+  "rolled_back": false
+}
