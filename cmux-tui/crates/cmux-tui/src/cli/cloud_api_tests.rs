@@ -185,8 +185,9 @@ fn a_run_create_is_answered_by_the_daemon_with_no_http_call() {
     let (origin, seen) = fake(|_| (200, r#"{"id":"run_1","state":"queued"}"#.into()));
     let args = json!({"task": "echo hi", "agent": "bash", "idempotencyKey": "k-1"});
     let failure = go(&request(&origin, Auth::Owner, "runs.start", args), &[]).unwrap_err();
+    // Cloud runs are retired: the daemon says so itself (its own test: `a_run_is_retired_...`).
     assert!(
-        matches!(&failure, Failure::Http { status: 400, code: Some(code), .. } if code == "run_agent_invalid"),
+        matches!(&failure, Failure::Transport(message) if message.contains("is retired")),
         "{failure:?}"
     );
     assert!(seen.lock().unwrap().is_empty());

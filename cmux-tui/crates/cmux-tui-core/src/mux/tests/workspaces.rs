@@ -235,22 +235,13 @@ fn empty_workspace_registry_enforces_string_limits_and_no_count_cap() {
     // past the 4096 the daemon once refused at still takes another.
     let full_mux = test_mux();
     let past_old_cap = 4_097;
-    {
-        let mut state = full_mux.state.lock().unwrap();
-        for index in 0..past_old_cap {
-            state.push_workspace(Workspace {
-                // From the mux's own counter, as a real workspace's id is.
-                id: full_mux.next_id(),
-                public_id: WorkspacePublicId::random().unwrap(),
-                key: format!("key-{index}"),
-                name: format!("workspace-{index}"),
-                name_source: Default::default(),
-                name_revision: 0,
-                screens: Vec::new(),
-                active_screen: 0,
-            });
+    // Without the debug builds' compare of the whole session after each commit.
+    crate::tree_wire::skip_tree_entity_check();
+    crate::mux::resource_content::without_crosscheck(|| {
+        for _ in 0..past_old_cap {
+            full_mux.create_empty_workspace(None, None, None).unwrap();
         }
-    }
+    });
     full_mux
         .create_empty_workspace(None, None, None)
         .expect("a large registry takes another workspace");

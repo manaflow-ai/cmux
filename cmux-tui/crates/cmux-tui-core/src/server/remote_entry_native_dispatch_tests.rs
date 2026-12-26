@@ -635,10 +635,59 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
     "update-tab-group",
     "wait-for",
     "ws-listen",
+    // The requests the build generates, which this contract did not read until 2026-12-25. The
+    // carrier's own list takes none of them, and nobody has decided them one by one. An entry that
+    // admits chats answers `conversation-list`, `-snapshot`, `-history`, `-op` and `-typing` for
+    // the owner's own chats by its own path (`remote_relay::intercept`).
+    "chief-inspect",
+    "cloud-conversation-history",
+    "cloud-conversation-live",
+    "cloud-conversation-op",
+    "cloud-conversation-run",
+    "cloud-conversation-runs",
+    "cloud-conversation-snapshot",
+    "cloud-conversation-subscribe",
+    "cloud-conversation-thread",
+    "cloud-conversation-typing",
+    "cloud-conversation-unsubscribe",
+    "cloud-host-replica-clear",
+    "cloud-host-replica-set",
+    "cloud-host-replica-status",
+    "cloud-inbox-list",
+    "cloud-inbox-subscribe",
+    "cloud-inbox-unsubscribe",
+    "cloud-requests-list",
+    "cloud-selfhost-info",
+    "cloud-session-clear",
+    "cloud-session-set",
+    "cloud-session-status",
+    "conversation-agent-token",
+    "conversation-attachment-read",
+    "conversation-attachment-upload",
+    "conversation-bind",
+    "conversation-create",
+    "conversation-history",
+    "conversation-link-resolve",
+    "conversation-list",
+    "conversation-live",
+    "conversation-op",
+    "conversation-run",
+    "conversation-runs",
+    "conversation-search",
+    "conversation-snapshot",
+    "conversation-thread",
+    "conversation-typing",
+    "offer-link-to-phone",
+    "record-notification-delivery",
+    "set-personal-terminal",
+    "set-terminal-tail-pin",
+    "set-workspace-label",
 ];
 
 /// Contract: every command the app's daemon client declares (`static let command = "..."` under
-/// CmuxNextDaemon/Requests) is either taken by the owner carrier or listed above.
+/// CmuxNextDaemon/Requests, or a request the build generates from
+/// `bindings/codegen/swift_app/bindings.json`) is either taken by the owner carrier or listed
+/// above.
 #[test]
 fn every_app_command_is_decided_for_the_owner_link() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -650,6 +699,22 @@ fn every_app_command_is_decided_for_the_owner_link() {
     let mut stack = vec![root];
     let mut undecided = Vec::new();
     let mut seen = 0;
+    let decided = |command: &str| {
+        native_owner::commands().contains(&command)
+            || NOT_OVER_NATIVE_OWNER.contains(&command)
+            || command.starts_with("fs.")
+    };
+    let generated: Value =
+        serde_json::from_str(include_str!("../../../../bindings/codegen/swift_app/bindings.json"))
+            .unwrap();
+    for (family, requests) in generated["families"].as_object().unwrap() {
+        for command in requests["requests"].as_object().into_iter().flat_map(|all| all.keys()) {
+            seen += 1;
+            if !decided(command) {
+                undecided.push(format!("{command} (generated, {family})"));
+            }
+        }
+    }
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
@@ -665,10 +730,7 @@ fn every_app_command_is_decided_for_the_owner_link() {
                 let Some((_, rest)) = line.split_once("static let command = \"") else { continue };
                 let Some((command, _)) = rest.split_once('"') else { continue };
                 seen += 1;
-                let decided = native_owner::commands().contains(&command)
-                    || NOT_OVER_NATIVE_OWNER.contains(&command)
-                    || command.starts_with("fs.");
-                if !decided {
+                if !decided(command) {
                     undecided.push(format!("{command} ({})", path.display()));
                 }
             }

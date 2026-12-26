@@ -175,6 +175,22 @@ fn open_persistent_test_mux(session: &str, state_root: &Path) -> Arc<Mux> {
     .unwrap()
 }
 
+/// `workspace.list`'s rows without the sidebar's own fields, which each row has
+/// (`state/workspace_sidebar.rs`): the snapshot does not carry them, since the row upserts that
+/// follow it on a stream do not either.
+fn without_sidebar_fields(mut listed: Value) -> Value {
+    for row in listed.as_array_mut().unwrap() {
+        let fields = row.as_object_mut().unwrap();
+        for name in ["pinned", "group_id", "group_name", "sidebar_position"] {
+            assert!(fields.contains_key(name), "a listed workspace has no {name}: {fields:?}");
+        }
+        fields.retain(|name, _| {
+            !matches!(name.as_str(), "pinned" | "group_id" | "group_name" | "sidebar_position")
+        });
+    }
+    listed
+}
+
 /// Stops a test daemon the way the real one stops (`shutdown`, then the
 /// owner frees the session, as `release_ownership` does), so a restart on
 /// its session folder finds the session free even while a worker of the
