@@ -376,11 +376,19 @@ class DaemonTestsDiskFloorTests(unittest.TestCase):
         cache = names.index("Cache cargo build")
         self.assertLess(r2, probe)
         self.assertLess(probe, cache)
-        # Any fingerprint, not only a workspace crate's: a partial bucket save already holds the third-party
-        # crates rust-cache would bring (job 151104840387).
-        self.assertIn('compgen -G "cmux-tui/target/debug/.fingerprint/*"', daemon["steps"][probe]["run"])
-        self.assertNotIn("acpmux-*", daemon["steps"][probe]["run"])
+        # The stable overlay builds the daemon gate with --profile fast-test. Any fingerprint in that profile
+        # counts, including third-party-only output; an unrelated debug build cannot satisfy this job.
         self.assertIn("steps.r2-target.outputs.hit != 'true'", daemon["steps"][cache]["if"])
+        for profiles, expected in (((), False), (("debug",), False), (("fast-test",), True),
+                                   (("debug", "fast-test"), True)):
+            with self.subTest(profiles=profiles), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for profile in profiles:
+                    (root / "cmux-tui" / "target" / profile / ".fingerprint" / "serde-fixture").mkdir(parents=True)
+                output = root / "out"
+                subprocess.run(["bash", "-e", "-c", daemon["steps"][probe]["run"]], cwd=root,
+                               env=dict(os.environ, GITHUB_OUTPUT=str(output)), check=True, capture_output=True)
+                self.assertEqual(output.read_text(encoding="utf-8").strip(), f"hit={str(expected).lower()}")
 
 
 

@@ -2950,12 +2950,13 @@ jobs:
         id: r2-target
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         run: |
-          if compgen -G "cmux-tui/target/debug/.fingerprint/*" >/dev/null; then
+          # The daemon gate in the stable CI overlay builds with --profile fast-test.
+          if compgen -G "cmux-tui/target/fast-test/.fingerprint/*" >/dev/null; then
             echo "hit=true" >>"$GITHUB_OUTPUT"
-            echo "cmux-tui/target holds a cargo build: the rust-cache fallback is skipped"
+            echo "cmux-tui/target/fast-test holds a cargo build: the rust-cache fallback is skipped"
           else
             echo "hit=false" >>"$GITHUB_OUTPUT"
-            echo "cmux-tui/target is empty: the rust-cache fallback restores third-party crates"
+            echo "cmux-tui/target/fast-test has no fingerprints: the rust-cache fallback restores third-party crates"
           fi
 
       - name: Cache cargo build
