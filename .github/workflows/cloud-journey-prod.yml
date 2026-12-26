@@ -85,7 +85,7 @@ on:
         type: string
         default: "0"
       v2_wakes:
-        description: "Claude only: after the chat's reply its machine is woken by a Cloud v2 message, 8 times after a short pause and 5 after a long one (--v2-wakes 8,5). About 17 minutes more. With preclaim: the same on staging, instead of the login burst"
+        description: "Claude only: after the chat's reply its machine is woken by a Cloud v2 message, 8 times after a short pause and 5 after a long one (--v2-wakes 8,5); a machine that does not stay paused is paused again, 5 times at most a wake, and each is printed. About 17 minutes more. With preclaim: the same on staging, instead of the login burst"
         type: boolean
         default: false
 
@@ -452,7 +452,7 @@ jobs:
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
           if [ "${V2_WAKES:-}" = 1 ]; then
             if [ "$AGENT" != claude ]; then echo "::error::v2_wakes requires the production Claude stub"; exit 2; fi
-            home_chat_args+=(--v2-wakes "8,5")
+            home_chat_args+=(--v2-wakes "8,5" --v2-wake-pauses 5)
           fi
           case "$STANDBY_SIZE" in
             default) ;;
@@ -726,7 +726,7 @@ jobs:
           set -uo pipefail
           out="$RUNNER_TEMP/cloud-preclaim"
           bun scripts/cmux-next/cloud-journey.ts --backend staging --model stub --cmux "$CMUX_TUI" --preclaim-login "$CMUX_TUI" --spare-wait 180 \
-            --home-chat reserved --skip sync,pause,cold --v2-wakes "8,5" --out "$out"
+            --home-chat reserved --skip sync,pause,cold --v2-wakes "8,5" --v2-wake-pauses 5 --out "$out"
           code=$?
           cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           exit "$code"
