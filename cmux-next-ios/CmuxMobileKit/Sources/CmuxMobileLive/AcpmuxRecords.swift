@@ -242,7 +242,8 @@ struct AcpmuxRecords {
             default: .completed
             }
             return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at,
-                                stopCause: msg["stopCause"]?.stringValue ?? (msg["detail"]?.stringValue == "stalled" ? "stalled" : nil))]
+                                stopCause: msg["stopCause"]?.stringValue ?? (msg["detail"]?.stringValue == "stalled" ? "stalled" : nil),
+                                untimed: msg["untimed"] == .bool(true))]
         case "permission_request":
             guard let permissionID = msg["permissionId"]?.stringValue, let request = msg["request"] else { return [] }
             return permission(permissionID, request: request).map { [$0] } ?? []

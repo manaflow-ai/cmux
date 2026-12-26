@@ -313,7 +313,8 @@ glob.workspace = true
 base64 = "0.22"
 bytes.workspace = true
 tempfile = "3"
-# Online WAL-safe SQLite backup when cloning Antigravity Desktop conversations on adopt (`adopt_antigravity.rs`).
+# Online WAL-safe SQLite backup when cloning Antigravity Desktop conversations on adopt (`adopt_antigravity.rs`),
+# and read-only access to their steps' times (`hub/antigravity_history.rs`).
 rusqlite = { workspace = true, features = ["backup"] }
 # Model-sized copies of large PNG uploads (src/model_copies.rs).
 png.workspace = true
