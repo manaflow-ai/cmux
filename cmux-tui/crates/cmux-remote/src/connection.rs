@@ -354,7 +354,7 @@ pub struct ClientConnection {
     /// Read before an idle link sends a heartbeat or redials ([`SleepGate`]).
     sleep_gate: StdMutex<Option<Arc<dyn SleepGate>>>,
     /// When the application last sent a frame (heartbeats are not sends).
-    last_action: StdMutex<Instant>,
+    last_action: StdMutex<tokio::time::Instant>,
     /// When a person last acted on this session ([`ClientConnection::person_acts`]).
     person_acted: in_use::LastAct,
     /// True while the gate said asleep and nothing acted since: the link
@@ -554,7 +554,7 @@ impl ClientConnection {
             last_failure: StdMutex::new(None),
             last_handshake: StdMutex::new(None),
             sleep_gate: StdMutex::new(None),
-            last_action: StdMutex::new(Instant::now()),
+            last_action: StdMutex::new(tokio::time::Instant::now()),
             person_acted: in_use::LastAct::default(),
             quiet: watch::channel(false).0,
         });
@@ -589,7 +589,7 @@ impl ClientConnection {
     /// An application send: the link is in use, and a quiet hold ends.
     fn note_action(&self) {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Instant::now();
+            tokio::time::Instant::now();
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
     }
 
