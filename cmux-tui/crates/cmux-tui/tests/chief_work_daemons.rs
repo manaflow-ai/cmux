@@ -257,3 +257,157 @@ fn chief_work_channels_reads_real_daemon_sessions_and_harness_commands() {
     assert_eq!(page["taskSources"], json!(["harness"]), "{page}");
     println!("chief-work-runtime: {page}");
 }
+
+/// What an agent does first here: its `cmux` call is the one that starts cmux, and it leaves a
+/// program of its own in the background. Then it is the stand-in agent.
+const STARTS_CMUX: &str = r#"
+import os, subprocess, sys
+cmux, how, sock, state, left, fake = sys.argv[1:7]
+if not os.path.exists(left):
+    quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if how == "ensure":
+        subprocess.run([cmux, "server", "ensure", "--json", "--session", "s", "--socket", sock, "--state", state], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    else:
+        subprocess.Popen([cmux, "--headless", "--session", "s", "--socket", sock, "--state", state], start_new_session=True, **quiet)
+    sh = f"({sys.executable} -c 'import time; time.sleep(600)') >/dev/null 2>&1 & echo $!"
+    pid = subprocess.run(["bash", "-c", sh], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True).stdout
+    with open(left + ".tmp", "wb") as f:
+        f.write(pid)
+    os.replace(left + ".tmp", left)
+os.execv(sys.executable, [sys.executable, fake])
+"#;
+
+fn runs(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn until<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
+    let end = std::time::Instant::now() + TIMEOUT;
+    loop {
+        if let Some(v) = read() {
+            return v;
+        }
+        assert!(std::time::Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn pid_in(path: &Path) -> Option<i32> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// The names of an agent's marks that the kernel shows for `pid`.
+fn marks(pid: i32) -> String {
+    let env = acpmux::agent_host::tree::environ(pid as u32);
+    env.map_or("unreadable".into(), |e| {
+        format!(
+            "{:?} of {}",
+            e.iter()
+                .map(|(k, _)| k.as_str())
+                .filter(|k| *k == "ACPMUX_HOST_NONCE" || k.starts_with("ACPMUX_SESSION"))
+                .collect::<Vec<_>>(),
+            e.len()
+        )
+    })
+}
+
+#[test]
+fn a_persons_terminal_outlives_the_chat_whose_agent_started_cmux() {
+    let mut said = Vec::new();
+    for (hosts, how) in [("1", "ensure"), ("1", "headless"), ("0", "ensure"), ("0", "headless")] {
+        let scratch = cmux_unix_socket::short_test_dir("term-outlives");
+        let root = scratch.path();
+        for dir in ["chief/acpmux", "work", "home"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::set_permissions(root.join("chief/acpmux"), fs::Permissions::from_mode(0o700)).unwrap();
+        let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../acpmux/tests/fake_agent.py");
+        let (socket, left) = (root.join("o.sock"), root.join("left"));
+        let agent = root.join("agent.py");
+        fs::write(&agent, STARTS_CMUX).unwrap();
+        let config = json!({"harnesses": {"fake": {"argv": ["python3", agent, env!("CARGO_BIN_EXE_cmux-tui"), how, socket, root.join("owner-state"), left, fake]}},
+            "defaultHarness": "fake", "permissionPolicy": "approve-all"});
+        fs::write(root.join("chief/acpmux/config.json"), config.to_string()).unwrap();
+        fs::set_permissions(
+            root.join("chief/acpmux/config.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        let mut cmd = command(root);
+        cmd.args(["acp", "daemon", "run", "--ready-fd", "1", "--log", "warn"])
+            .env("ACPMUX_AGENT_HOSTS", hosts);
+        let _acpmux = start(cmd, root, "acpmux", true);
+        let mut acp = Rpc::connect(&root.join("chief/acpmux/acpmux.sock"));
+        acp.acp("initialize", json!({"protocolVersion": 1, "clientCapabilities": {}}));
+        let created = acp.acp("session/new", json!({"cwd": root.join("work"), "mcpServers": []}));
+        let chat = created["sessionId"].as_str().unwrap().to_owned();
+        let left = until("the agent never left its program", || pid_in(&left));
+        until("cmux never started", || UnixStream::connect(&socket).ok());
+
+        // The person opens a terminal there and runs a program in it.
+        let person = |args: &[&str]| {
+            let out = command(root)
+                .args(["--json", "--socket"])
+                .arg(&socket)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "cmux {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            serde_json::from_slice::<Value>(&out.stdout).unwrap_or(Value::Null)
+        };
+        person(&["tab", "create", "terminal"]);
+        let list = person(&["terminal", "list"]);
+        let term = list[0]["id"]
+            .as_str()
+            .or(list[0]["terminal_id"].as_str())
+            .unwrap_or_else(|| panic!("{list}"))
+            .to_owned();
+        let file = root.join("program");
+        let line = format!(
+            "python3 -c 'import os,time; open(\"{0}.t\",\"w\").write(str(os.getpid())); os.rename(\"{0}.t\",\"{0}\"); time.sleep(600)'\n",
+            file.display()
+        );
+        person(&["terminal", &term, "write", "--text", &line]);
+        let program = until("the person's program never ran", || pid_in(&file));
+        let owner = person(&["raw", "command", "--request-json", "{\"cmd\":\"identify\"}"]);
+        let owner = owner["pid"].as_i64().or(owner["data"]["pid"].as_i64()).unwrap_or(0) as i32;
+        let mut line = format!(
+            "hosts={hosts} {how}: marks: left {} | owner {owner} {} | program {}",
+            marks(left),
+            marks(owner),
+            marks(program)
+        );
+
+        let at = std::time::Instant::now();
+        acp.acp("_acpmux/kill", json!({"sessionId": chat, "purge": false}));
+        let mut gone = None;
+        while at.elapsed() < Duration::from_secs(12) {
+            if gone.is_none() && !runs(left) {
+                gone = Some(at.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        line += &format!(
+            " || after the close: left gone {gone:?}, owner runs {}, program runs {}",
+            owner > 0 && runs(owner),
+            runs(program)
+        );
+        said.push(line);
+        // SAFETY: this test's own programs.
+        unsafe {
+            libc::kill(program, libc::SIGKILL);
+            libc::kill(left, libc::SIGKILL)
+        };
+        let _ = command(root)
+            .args(["--json", "--socket"])
+            .arg(&socket)
+            .args(["daemon", "stop", "--end-terminals"])
+            .output();
+    }
+    panic!("PROBE\n{}", said.join("\n"));
+}
