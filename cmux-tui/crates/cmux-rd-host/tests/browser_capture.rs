@@ -9,8 +9,6 @@
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture` (macOS).
 
-#![cfg(all(target_os = "macos", feature = "browser-capture", feature = "bench"))]
-
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::Sha256;

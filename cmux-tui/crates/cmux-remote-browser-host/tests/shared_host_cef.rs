@@ -9,8 +9,6 @@
 //! - a viewer's hello token picks its tab, and a wrong token is refused;
 //! - SIGKILL the host by pid: every tab comes back in a new host at its last
 //!   URL within a bound, and tabs lost = 0.
-#![cfg(target_os = "macos")]
-
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -27,9 +25,7 @@ use serde_json::{Value, json};
 /// plus the page loads).
 const BACK_WITHIN: Duration = Duration::from_secs(30);
 
-#[path = "common/bundle.rs"]
-mod common_bundle;
-use common_bundle::bundle;
+use crate::common_bundle::bundle;
 
 /// What the test page server saw: each tab's requests with their cookie.
 #[derive(Default)]

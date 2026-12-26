@@ -9,8 +9,6 @@
 //! runtime changes it exactly once. Every `rb.page` of this host carries the
 //! `background` key (`null` until the page's first report), which is how a
 //! viewer tells it from an older host.
-#![cfg(target_os = "macos")]
-
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -24,9 +22,7 @@ use cmux_rd_proto::control::Control as RdControl;
 use cmux_rd_proto::{STREAM_CONTROL, StreamDeframer, encode_stream_frame};
 use serde_json::{Value, json};
 
-#[path = "common/bundle.rs"]
-mod common_bundle;
-use common_bundle::bundle;
+use crate::common_bundle::bundle;
 
 /// A report line on stderr that shows in a passing run too: libtest captures
 /// only the print macros, so the fleet log keeps what each page sent.
