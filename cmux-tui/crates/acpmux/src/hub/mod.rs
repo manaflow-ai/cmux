@@ -127,6 +127,7 @@ mod live_chat;
 mod mcp_swap;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
+pub(crate) mod carried_policy;
 #[cfg_attr(not(test), allow(dead_code))]
 mod earned_access;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1170,9 +1171,8 @@ pub struct Hub {
     pub(crate) usage_answers: usage_answer::UsageAnswers,
     /// What every turn here cost, indexed by day and session (`hub/ledger`, `_acpmux/ledger`).
     pub(crate) ledger: ledger::Ledger,
-    /// `_acpmux/models` replies now asking peers for theirs
-    /// (`server/models_fanout.rs`): a remote asker meanwhile gets this
-    /// daemon's own catalog, so mutual peers cannot ping-pong.
+    /// `_acpmux/models` replies now asking peers for theirs (`server/models_fanout.rs`): a remote
+    /// asker meanwhile gets this daemon's own catalog, so mutual peers cannot ping-pong.
     pub models_fanouts: std::sync::atomic::AtomicUsize,
     /// The sessions that may hold an ask, and those with pull requests (`review_queue.rs`).
     pub(crate) review_index: review_queue::Index,

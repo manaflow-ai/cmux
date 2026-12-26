@@ -111,6 +111,7 @@ impl Hub {
             adopt_shown,
             remote,
             vm_boundary,
+            carried_standard,
             env: session_env,
             workspace_id,
             keep_harness_mode,
@@ -189,31 +190,11 @@ impl Hub {
         // The store an adopt reads: every Claude Code profile's is Claude's, whatever its family
         // (`claude-sr2`); the chat keeps `family` and the profile it was asked on.
         let store_family = crate::config::store_family(agent, &profile);
-        // The starter whose limits this chat takes (`start_mode.rs`, "Inherit"): a sub-session's
-        // parent, a starter in full access, or any starter under `holdAgentStartsToStarter`. Else
-        // the chat starts at the person's configured default, as a start with no starter does
-        // (user 2026-11-03: an agent in Manual left the chats it opened in Manual).
-        let held = self.config.read().await.hold_agent_starts_to_starter;
-        let limits_from = match starter.as_deref() {
-            Some(id) if !held && subsession.is_none() => {
-                let full = self.resolve(id).ok().is_some_and(|s| {
-                    self.caller_access(&s.meta()) == super::subsession_guard::Access::Full
-                });
-                full.then(|| id.to_owned())
-            }
-            _ => starter.clone(),
-        };
-        // No policy asked: the defaults' when it is no wider than a starter's, else the starter's
-        // own (`start_mode.rs`, "Inherit").
+        // The starter whose limits this chat takes, and the policy that gives it when it names none:
+        // one rule with a start on another machine (`carried_policy.rs`).
+        let limits_from = self.start_limits(starter.as_deref(), subsession.is_some()).await;
         let inherits_policy = policy.is_none() && limits_from.is_some();
-        let policy = match (policy, limits_from.as_deref()) {
-            (Some(asked), _) => Some(asked),
-            (None, Some(id)) => {
-                let daemon = self.config.read().await.permission_policy;
-                super::start_mode::inherited_policy(defaults.policy, self.own_policy(id), daemon)
-            }
-            (None, None) => defaults.policy,
-        };
+        let policy = self.start_policy(policy, limits_from.as_deref(), defaults.policy).await;
         // `${model}` in argv or env: the model is a spawn parameter, not a set_model call.
         let spawn_model = profile_takes_model_at_spawn(&profile)
             || defaults.env.values().any(|v| v.contains("${model}"));
@@ -347,6 +328,7 @@ impl Hub {
         }
         (meta.restricted, meta.opened_for_person) = (restricted, opened_for_person);
         meta.vm_boundary = remote && vm_boundary;
+        meta.carried_standard = !remote && carried_standard;
         meta.subsession = subsession;
         meta.lineage = lineage;
         meta.created_by = created_by;

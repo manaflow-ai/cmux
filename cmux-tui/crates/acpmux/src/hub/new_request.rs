@@ -155,6 +155,9 @@ pub struct NewRequest {
     /// chain's Claude Code here runs without the platform sandbox. Only with
     /// `remote`; checked by the caller (`vm_boundary::asked`).
     pub vm_boundary: bool,
+    /// The owner's own daemon on another machine starts it at that machine's `standard` level
+    /// (`hub/carried_policy.rs`).
+    pub carried_standard: bool,
     /// A harness session to resume instead of starting a new one.
     pub adopt: Option<crate::adopt::AdoptRequest>,
     /// Tells the caller, once, that an adopted Claude Code chat's past is in its log, before

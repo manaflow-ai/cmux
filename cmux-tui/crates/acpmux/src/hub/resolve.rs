@@ -569,6 +569,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         config_options: None,
         models: None,
         permission_policy: d.policy.map(|p| p.to_string()),
+        carried_standard: false,
         policy_source: d.policy.map(|_| super::policy_source::SET.to_owned()),
         title: None,
         title_source: None,

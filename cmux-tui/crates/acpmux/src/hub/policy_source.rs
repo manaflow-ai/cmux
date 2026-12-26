@@ -177,6 +177,7 @@ impl Hub {
         }
         self.permission_policy_changed(session, |m| {
             m.permission_policy = Some(policy.to_string());
+            m.carried_standard = false;
             if m.policy_source.as_deref() != Some(CLEARED_HOST) {
                 m.policy_source = Some(source.to_owned());
             }

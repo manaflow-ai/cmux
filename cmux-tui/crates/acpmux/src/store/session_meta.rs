@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[path = "subsession_limits.rs"]
+mod subsession_limits;
+pub use subsession_limits::SubsessionLimits;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
@@ -208,6 +212,11 @@ pub struct SessionMeta {
     pub models: Option<SharedValue>,
     #[serde(default)]
     pub permission_policy: Option<String>,
+    /// Another machine of the owner started it at that machine's `standard` level
+    /// (`hub/carried_policy.rs`): its harness's own mode, under a policy that counts as that
+    /// machine's default, not as one picked for this chat. A policy set later ends it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub carried_standard: bool,
     /// Who set `permission_policy` (`hub/policy_source.rs`); None from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_source: Option<String>,
@@ -749,28 +758,6 @@ pub struct SubsessionLink {
     /// it but does not prompt, stop or close it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offered: bool,
-}
-
-/// Limit overrides of one session; `None` inherits its parent's, then the
-/// settings, then the defaults (`hub/subsessions.rs`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SubsessionLimits {
-    /// Most children this session may have open at once (not closed).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_children: Option<u32>,
-    /// The deepest level a session under this one may be started at.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_depth: Option<u32>,
-    /// Most children running a turn at once (`hub/subsession_runs.rs`); more wait their turn.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_running: Option<u32>,
-}
-
-impl SubsessionLimits {
-    pub fn is_empty(&self) -> bool {
-        self.max_children.is_none() && self.max_depth.is_none() && self.max_running.is_none()
-    }
 }
 
 /// What one turn, or a session's turns together, cost (`hub/turn_usage.rs`).
