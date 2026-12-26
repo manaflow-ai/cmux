@@ -81,7 +81,7 @@ pub(crate) struct QuietClient {
 }
 
 impl QuietClient {
-    fn new(
+    pub(crate) fn new(
         make: impl Fn() -> Result<reqwest::Client, String> + Send + Sync + 'static,
     ) -> Result<Arc<Self>, String> {
         let client = Arc::new(Self { now: std::sync::RwLock::new(make()?), make: Box::new(make) });
@@ -90,7 +90,7 @@ impl QuietClient {
         Ok(client)
     }
 
-    fn now(&self) -> reqwest::Client {
+    pub(crate) fn now(&self) -> reqwest::Client {
         self.now.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 }
