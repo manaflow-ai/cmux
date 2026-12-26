@@ -34,6 +34,8 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
 
     public func dragInteraction(_ interaction: UIDragInteraction,
                                 itemsForBeginning session: UIDragSession) -> [UIDragItem] {
+        // The lift: the held row's press goes now, a turn before the drag takes the row's image (`rowImage`).
+        onMenuHold?(nil)
         let point = session.location(in: self)
         guard let id = systemDragRow(at: point) else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider())

@@ -267,10 +267,19 @@ public final class ListSurface {
         return texture.flatMap(Self.image)
     }
 
+    /// Rows drawn alone so far (`renderRow`): each is a render and a read back on the calling thread.
+    public private(set) var rowsRendered = 0
+
     /// One row drawn alone at its own size (a context menu's preview, a drag image).
-    public func renderRow(_ id: String) -> CGImage? {
+    public func renderRow(_ id: String) -> CGImage? { renderRow(id, display: nil) }
+
+    /// `renderRow(_:)` drawing `display` in the row's place (nil: the display the last frame drew): a state set since
+    /// that frame (a press let go as a lift begins) draws before the next frame shows it.
+    public func renderRow(_ id: String, display: ListRowDisplay?) -> CGImage? {
         guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return nil }
+        rowsRendered += 1
         var alone = row
+        if let display { alone.display = display }
         alone.origin = .zero
         alone.opacity = 1
         alone.scale = 1
@@ -279,7 +288,7 @@ public final class ListSurface {
         var frame = ListFrame()
         frame.rows = [alone]
         frame.time = engine.now
-        frame.viewportSize = CGSize(width: row.display.key.width, height: row.display.height)
+        frame.viewportSize = CGSize(width: alone.display.key.width, height: alone.display.height)
         return renderImage(frame)
     }
 

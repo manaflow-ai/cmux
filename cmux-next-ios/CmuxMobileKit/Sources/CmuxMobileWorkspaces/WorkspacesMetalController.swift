@@ -181,6 +181,8 @@ final class WorkspacesMetalController: NSObject {
     /// The press that ended last and when, and a tap's press to let go once its fold is drawn (`+Press.swift`).
     var lastPressEnd: (id: String, at: CFTimeInterval)?
     var tapPress = WorkspacesMetalTapPress()
+    /// A held row's press until it lifts (`+HoldPress.swift`).
+    let holdPress = WorkspacesMetalHoldPress()
 
     init(control: WorkspacesListControl) {
         self.control = control
@@ -281,6 +283,7 @@ final class WorkspacesMetalController: NSObject {
         press.cancelsTouchesInView = false
         press.delegate = self
         list.scrollView.addGestureRecognizer(press)
+        installHoldPress(on: list)
         installSwipe(on: list)
         watchTextSize(on: list)
         // The renderer is the scroll view's delegate: the pull and an open swipe read its offset here.

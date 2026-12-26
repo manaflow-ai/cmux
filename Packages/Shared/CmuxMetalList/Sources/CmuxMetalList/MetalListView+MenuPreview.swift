@@ -27,13 +27,34 @@ extension MetalListView {
     /// Row `id` drawn alone, as an image, from the display it has now. The menu's preview draws it as the menu appears,
     /// and the system drag's lift out of that menu takes the same image: drawn again at the lift, a render and a read
     /// back on the main thread, the slot stood empty for 35 ms after the card began to move and the drag stalled 70 ms
-    /// (the parity run at 9a515e4d), where the UICollectionView's slot dims at once.
+    /// (the parity run at 9a515e4d), where the UICollectionView's slot dims at once. Kept by layout key, so the held
+    /// row's pressed and unpressed images are both at hand (`primeLiftImage`).
     func rowImage(_ id: String) -> CGImage? {
-        guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return nil }
-        if let cached = rowImageCache, cached.id == id, cached.display === row.display { return cached.image }
-        guard let image = surface.renderRow(id) else { return nil }
-        rowImageCache = (id, row.display, image)
+        guard let display = previewDisplay(id) else { return nil }
+        return rowImage(id, display: display)
+    }
+
+    func rowImage(_ id: String, display: ListRowDisplay) -> CGImage? {
+        if rowImageCache?.id != id { rowImageCache = (id, [:]) }
+        if let image = rowImageCache?.images[display.key] { return image }
+        guard let image = surface.renderRow(id, display: display) else { return nil }
+        rowImageCache?.images[display.key] = image
         return image
+    }
+
+    /// The display a preview of `id` draws: the row's now, a state set since the last frame included (a press let go
+    /// as the lift begins, a turn before the drag takes the image).
+    func previewDisplay(_ id: String) -> ListRowDisplay? {
+        guard engine.lastFrame.rows.contains(where: { $0.id == id && $0.index != nil }) else { return nil }
+        return engine.display(id)
+    }
+
+    /// A held row's preview shows it pressed, as the collection view's cell under the finger; the lift lets the press
+    /// go and the drag takes the row unpressed. That image is drawn here, as the menu's highlight starts, so the lift
+    /// finds it drawn (`rowImage`).
+    func primeLiftImage(_ id: String) {
+        guard engine.state(of: id).contains(.pressed), let display = engine.display(id, without: .pressed) else { return }
+        _ = rowImage(id, display: display)
     }
 
     /// After a frame: each preview the system shows draws its row as the list has it now. A UICollectionView's menu
@@ -44,13 +65,16 @@ extension MetalListView {
     func refreshMenuPreviews() {
         guard !menuPreviewsShown.isEmpty else { return }
         for view in menuPreviewViews.allObjects where view.window != nil {
-            guard let row = engine.lastFrame.rows.first(where: { $0.id == view.rowID && $0.index != nil }) else { continue }
+            guard let row = engine.lastFrame.rows.first(where: { $0.id == view.rowID && $0.index != nil }),
+                  let display = previewDisplay(view.rowID) else { continue }
             let moving = !row.overrides.isEmpty || !row.fadingOut.isEmpty
-            guard row.display !== view.display || moving || view.partsMoving else { continue }
+            guard display.key != view.display?.key || moving || view.partsMoving else { continue }
             view.partsMoving = moving
-            guard let image = surface.renderRow(view.rowID) else { continue }
+            // Mid-motion each frame draws anew; a still row (a press let go) takes its kept image.
+            let drawn = moving ? surface.renderRow(view.rowID, display: display) : rowImage(view.rowID, display: display)
+            guard let image = drawn else { continue }
             view.image = UIImage(cgImage: image, scale: surface.scale, orientation: .up)
-            view.display = row.display
+            view.display = display
         }
     }
 
@@ -73,6 +97,7 @@ extension MetalListView {
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                        animator: (any UIContextMenuInteractionAnimating)?) {
+        onMenuHold?(nil)
         guard let id = Self.rowID(configuration.identifier), menusShown.insert(id).inserted else { return }
         menuPreview(of: id, shown: true)
         drawWithCommit()

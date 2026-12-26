@@ -44,6 +44,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     public var onRegion: ((_ rowID: String, _ region: String) -> Void)?
     /// The menu for a long press on a row (nil: none). The preview is the row as drawn.
     public var contextMenu: ((_ rowID: String) -> UIMenu?)?
+    /// A finger held on row `rowID` past the scroll view's touch delay (the menu's interaction asks for the row's menu
+    /// then), and nil as the hold lifts the row (the drag's lift, or the menu showing): the host shows its press for
+    /// that time, as a collection view highlights the cell under a held finger and lets it go at the lift.
+    public var onMenuHold: ((_ rowID: String?) -> Void)?
     /// Live views the host lays over a row's menu preview, in the row's coordinates: the parts it draws outside the list
     /// (a spinner, a shimmer), which the drawn row lacks. A UICollectionView's preview is the live cell, parts included.
     public var previewOverlays: ((_ row: ListVisibleRow) -> [UIView])?
@@ -93,7 +97,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
     var droppingRow: String?
     /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
-    var rowImageCache: (id: String, display: ListRowDisplay, image: CGImage)?
+    var rowImageCache: (id: String, images: [ListLayoutKey: CGImage])?
 
     /// `pipelines`: the host's shader cache (`ListPipelineCache`), made once at launch and shared by its lists.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default,
@@ -455,8 +459,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard !engine.isDragging, let row = engine.row(at: convert(location, from: scrollView)),
-              let menu = contextMenu?(row.id) else { return nil }
+        guard !engine.isDragging, let row = engine.row(at: convert(location, from: scrollView)) else { return nil }
+        let menu = contextMenu?(row.id)
+        onMenuHold?(row.id)
+        guard let menu else { return nil }
         return UIContextMenuConfiguration(identifier: row.id as NSString, previewProvider: nil) { _ in menu }
     }
 
@@ -479,11 +485,12 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         guard let id = identifier as? String ?? (identifier as? NSString).map({ $0 as String }),
               let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
               let image = rowImage(id) else { return nil }
+        primeLiftImage(id)
         let view = ListMenuPreviewView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
         view.frame = CGRect(origin: .zero, size: row.frame.size)
         view.onShown = { [weak self] shown in self?.menuPreview(of: id, shown: shown) }
         view.rowID = id
-        view.display = row.display
+        view.display = previewDisplay(id)
         menuPreviewViews.add(view)
         for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
         let parameters = UIPreviewParameters()
