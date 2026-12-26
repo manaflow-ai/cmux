@@ -63,7 +63,7 @@ test("a model login nobody sent again, as the bridge says it, is Set up Cloud fo
     refusal: {
       code: "cloud_setup_required",
       message: "Claude's login for Cloud is missing.",
-      details: { family: "claude", reason: "expired" },
+      details: { family: "claude", reason: "missing" },
     },
   })!;
   expect(ended).toMatchObject({ state: "failed", code: "cloud_setup_required", cloudSetup: { family: "claude" } });
@@ -260,8 +260,20 @@ test("a later turn refused by a plan limit carries the limit, so the line offers
 const LOST = {
   code: "cloud_setup_required",
   message: "Cloud lost your Claude sign-in while this was running, so the work stopped. Your message is still here.",
-  details: { family: "claude", reason: "missing" },
+  details: { family: "claude", reason: "missing", held: true },
 };
+
+test("a sign-in this computer has none of either is Set up Cloud, not Continue again", () => {
+  const none = { ...LOST, message: "no login", details: { family: "claude", reason: "missing" } };
+  const chat = { harness: "cloud-v2", cloudV2: { refusal: none } };
+  expect(cloudV2SignInLost(none)).toBeUndefined();
+  expect(cloudV2TurnRefusal("s1", chat, 2, false)).toEqual({
+    key: "s1:2:cloud_setup_required",
+    message: "no login",
+    setUp: true,
+  });
+  expect(cloudV2StartRefused(opened(), { refusal: none })?.cloudSetup).toEqual({ family: "claude" });
+});
 
 test("a sign-in lost under a turn is a line with Continue, from the first prompt on, and no card", () => {
   const chat = { harness: "cloud-v2", cloudV2: { refusal: LOST } };
@@ -285,7 +297,7 @@ test("the line for a lost sign-in does not repeat what the chat's text ends with
     cloudV2TurnRefusal("s1", chat, 1, false, [{ text: "Fix it" }, { text }, { kind: "summary" }])?.lost?.said;
   expect(said(`Running the tests.${LOST.message}`)).toBe(true);
   expect(said("Running the tests.")).toBe(false);
-  const key = { ...LOST, details: { family: "codex", reason: "missing" } };
+  const key = { ...LOST, details: { family: "codex", reason: "missing", held: true } };
   expect(cloudV2SignInLost(key)).toBe("codex");
   expect(cloudV2SignInLost(SETUP)).toBeUndefined();
 });

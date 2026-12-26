@@ -66,6 +66,7 @@ import { SwitchNotice } from "../SwitchNotice";
 import { BACKGROUND_NOTICE_TEXT } from "../conversation/backgroundNotice";
 import { InstructionsNotice, type InstructionsFailure } from "../header/InstructionsNotice";
 import { CloudSignInLost } from "../CloudSignInLost";
+import { CONTINUE_PROMPT } from "../conversation/turnActions";
 import { FolderChoice } from "../FolderChoice";
 import { WorktreeFailure } from "../startFolder";
 import { WorktreeSetupNotice } from "../worktreeSetup";
@@ -251,8 +252,8 @@ export type PaneComposerDeps = {
   btwFailure: { sessionId: string; reason: string } | undefined;
   cloudV2TurnNotice: CloudV2TurnRefusal | undefined;
   dismissCloudV2TurnNotice: () => void;
-  /// Continue as the transcript's own sends it; undefined where this pane may not send.
-  continueTurn: (() => Promise<void>) | undefined;
+  /// Sends Continue to this chat, and rejects when it did not go; undefined where this pane may not send.
+  continueTurn: ((text: string) => Promise<void>) | undefined;
   setBtwFailure: React.Dispatch<React.SetStateAction<{ sessionId: string; reason: string } | undefined>>;
   sandboxUncheckedNotice: boolean;
   sandboxUnchecked: React.JSX.Element;
@@ -981,7 +982,7 @@ export function drawPaneComposer({
                 <CloudSignInLost
                   key={cloudV2TurnNotice.key}
                   {...cloudV2TurnNotice.lost}
-                  onContinue={continueTurn}
+                  onContinue={continueTurn && (() => continueTurn(CONTINUE_PROMPT))}
                   onDismiss={dismissCloudV2TurnNotice}
                 />
               )}

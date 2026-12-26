@@ -46,19 +46,26 @@ export function gateCode(code: string): string {
   return Object.hasOwn(CODES, code) ? CODES[code]! : code;
 }
 
-/** A turn that ended because the chat's model login is not held any more. The chat and its machine go on. */
+/**
+ * A turn that ended because Cloud does not hold the chat's model login. Said only of a chat a login was sent for (the
+ * model route's `model_route_own`). The chat and its machine go on.
+ */
 export function signInLost(refusal: Refusal): boolean {
   return refusal.code === "cloud_model_login_needed" && refusal.details?.reason === "missing";
 }
 
-/** What the chat says then, on every surface that draws its text. */
-export function signInLostText(agent?: unknown): string {
-  return `Cloud lost your ${agent === "codex" ? "OpenAI key" : "Claude sign-in"} while this was running, so the work stopped. Your message is still here.`;
-}
-
-/** A refusal as the chat's text: one that ends a turn at work starts a paragraph of its own, under what the agent said. */
-export function refusalText(refusal: Refusal): string {
-  return refusal.code === "cloud_setup_required" && refusal.details?.reason === "missing" ? `\n\n${refusal.message}` : refusal.message;
+/**
+ * That refusal where this computer has the login to send again (`details.held`): the next prompt brings it, so the page
+ * offers Continue. Without one here it stays `gateRefusal`'s, Set up Cloud.
+ */
+export function heldRefusal(refusal: Refusal, agent?: string): Refusal {
+  const said = gateRefusal(refusal, agent);
+  const login = said.details?.family === "codex" ? "OpenAI key" : "Claude sign-in";
+  return {
+    ...said,
+    message: `Cloud lost your ${login} while this was running, so the work stopped. Your message is still here.`,
+    details: { ...said.details, held: true },
+  };
 }
 
 /**
@@ -69,7 +76,7 @@ export function gateRefusal(refusal: Refusal, agent?: string): Refusal {
   const code = gateCode(refusal.code);
   if (code === "cloud_setup_required") {
     const details = setupDetails(refusal.details, agent);
-    return { ...refusal, code, ...(signInLost(refusal) ? { message: signInLostText(details?.family) } : {}), ...(details ? { details } : {}) };
+    return { ...refusal, code, ...(details ? { details } : {}) };
   }
   return code === refusal.code ? refusal : { ...refusal, code };
 }

@@ -265,6 +265,11 @@ export class ModelLogins {
     return { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
   }
 
+  /** Whether this computer has a login to send for `key`'s chat now. Nothing is sent. */
+  async has(key: string, agent: AgentKind, model?: string): Promise<boolean> {
+    return (await this.read(key, agent, model)) !== undefined;
+  }
+
   /** `key`'s chat is `threadId` from here on: a login that expires is kept fresh on it. */
   started(key: string, threadId: string) {
     const h = this.held.get(key);

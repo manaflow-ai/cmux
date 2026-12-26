@@ -28,7 +28,7 @@ function stopped(family: "claude" | "codex", said: boolean) {
       family,
       cloudV2: {
         threadId: "th_gallery",
-        refusal: { code: "cloud_setup_required", message, details: { family, reason: "missing" } },
+        refusal: { code: "cloud_setup_required", message, details: { family, reason: "missing", held: true } },
       },
     };
   return snapshot;

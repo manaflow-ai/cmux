@@ -62,12 +62,13 @@ function cloudV2RefusedFacts(start: CloudStartProgress, details: unknown): Cloud
   };
 }
 
-/// A turn that ended because Cloud no longer held the person's model login (the bridge's refusals.ts `signInLost`).
-/// The chat and its machine go on, and the next prompt brings the login along: Continue, never Set up Cloud.
+/// A turn that ended because Cloud no longer held the person's model login, where this computer still has it (the
+/// bridge's refusals.ts `heldRefusal`): the chat and its machine go on, and the next prompt brings the login along, so
+/// Continue. Without `held` there is none here to send, and the refusal is Set up Cloud's.
 export type CloudV2SignIn = "claude" | "codex";
 
 export function cloudV2SignInLost(refusal: CloudV2Refusal | undefined): CloudV2SignIn | undefined {
-  if (refusal?.code !== "cloud_setup_required" || refusal.details?.reason !== "missing") return undefined;
+  if (refusal?.code !== "cloud_setup_required" || refusal.details?.held !== true) return undefined;
   return refusal.details.family === "codex" ? "codex" : "claude";
 }
 

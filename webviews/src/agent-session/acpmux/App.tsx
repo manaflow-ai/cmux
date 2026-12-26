@@ -12840,7 +12840,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     btwFailure,
     cloudV2TurnNotice,
     dismissCloudV2TurnNotice,
-    continueTurn: turnActions.resume,
+    // As `resume` where it may run, by the path that says when a send fails.
+    continueTurn: turnActions.resume && turnActions.answer,
     setBtwFailure,
     sandboxUncheckedNotice,
     sandboxUnchecked,
