@@ -1271,6 +1271,86 @@ fn an_automatic_push_leaves_a_mac_that_runs_the_cmux_app_as_it_was() {
     assert_eq!(peer.update_with(false, true).outcome, Outcome::Updated);
 }
 
+/// A Mac where the cmux app starts once a script that holds `after` ran (`push`: once the copy came).
+#[cfg(unix)]
+struct AppStarts<'a> {
+    peer: &'a FakePeer,
+    after: &'a str,
+}
+
+#[cfg(unix)]
+impl AppStarts<'_> {
+    fn start(&self) {
+        self.peer.write("processes", "/Applications/cmux.app/Contents/MacOS/cmux\n");
+    }
+}
+
+#[cfg(unix)]
+impl Remote for AppStarts<'_> {
+    fn host(&self) -> &str {
+        self.peer.host()
+    }
+
+    fn exec(&self, script: &str, stdin: Option<&[u8]>) -> Result<RemoteOut> {
+        let out = self.peer.exec(script, stdin);
+        if script.contains(self.after) {
+            self.start();
+        }
+        out
+    }
+
+    fn push(&self, local: &Path, remote: &str) -> Result<()> {
+        let pushed = self.peer.push(local, remote);
+        if self.after == "push" {
+            self.start();
+        }
+        pushed
+    }
+
+    fn spawn(&self, script: &str) -> Result<std::process::Child> {
+        self.peer.spawn(script)
+    }
+}
+
+/// The app starts on that Mac after the update asked about it: the check right before the binary is
+/// replaced, or right before the restart, still leaves the Mac as it was.
+#[test]
+#[cfg(unix)]
+fn an_app_that_starts_during_an_automatic_push_is_left_alone() {
+    for after in ["push", INSTALL_PUSHED] {
+        for if_idle in [true, false] {
+            let peer =
+                FakePeer::new(if after == "push" { "app-at-push" } else { "app-at-restart" });
+            peer.under_launchd();
+            peer.write("processes", "");
+            peer.exe(&format!("binaries/acpmux-{MAC_TARGET}"), &fake_acpmux(NEW, Some(NEW)));
+            peer.take_calls();
+            let up = update_peer(
+                &AppStarts { peer: &peer, after },
+                &UpdateOptions {
+                    binary_dir: Some(peer.home.join("binaries")),
+                    if_idle,
+                    keep_newer: true,
+                    allow_downgrade: false,
+                    caller: None,
+                    now: true,
+                    same_build_installed: false,
+                },
+            );
+            assert_eq!(
+                (up.outcome, up.reason.as_deref(), up.version.as_deref()),
+                (Outcome::Current, Some("appHeld"), None),
+                "{up:?}"
+            );
+            assert_eq!(peer.read(".local/bin/acpmux"), fake_acpmux(OLD, Some(OLD)));
+            assert!(!peer.exists(".local/bin/.acpmux-new"));
+            assert_eq!(peer.daemon(), OLD);
+            assert!(peer.exists("loaded") && peer.exists("agents"));
+            assert_eq!(peer.take_launchd_calls(), Vec::<String>::new());
+        }
+    }
+}
+
 /// A Mac whose `com.acpmux.daemon` runs the cmux app's acpmux (the app took the join's daemon
 /// over, `daemon_service.rs` `launchd_program`): the daemon updates with the app. A restart would
 /// start the app's build again, fail "runs build X, not the pushed Y" and roll back. Now the
