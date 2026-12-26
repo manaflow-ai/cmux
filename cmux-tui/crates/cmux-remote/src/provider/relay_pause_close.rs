@@ -16,8 +16,10 @@ use super::*;
 /// make the pause, or acpmux's hold before it, longer than this.
 pub(super) const PAUSE_CLOSE_WAIT: Duration = Duration::from_millis(300);
 /// The registration comes back after this when no pause followed and the platform did not take its
-/// mark away either (the provider refused the pause).
-pub(super) const PARKED_HOLD: Duration = Duration::from_secs(10);
+/// mark away either (the provider refused the pause). A pause can come late: up to 11 s of the
+/// platform's own steps lie between its mark and its call, and a provider has taken 35 s to freeze a
+/// VM. A registration back before that would be open through the pause and wake it.
+pub(super) const PARKED_HOLD: Duration = Duration::from_secs(50);
 
 /// How often a closed registration looks at the clocks, for at most [`PARKED_HOLD`]: whoever woke the
 /// VM waits for it to register.
