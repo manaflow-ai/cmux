@@ -29,6 +29,8 @@ import Testing
     @Test func theActionsMenuShowsWholeWhereItCannotAnimate() {
         _ = NSApplication.shared
         let content = PaletteContentView(model: PaletteModel())
+        // This fixture is intentionally detached from a window, so the guard must take the no-motion path.
+        #expect(content.actionsMenuView.window == nil)
         content.animateActionsMenu(appearing: true)
 
         #expect(!content.actionsMenuView.isHidden)
