@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LocalDriver } from "../../control/src/drivers/local.ts";
 import { driverHandler } from "../../control/src/drivers/remote.ts";
@@ -32,11 +33,23 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-let webBuild: Promise<unknown> | null = null;
+let webBuild: Promise<string> | null = null;
+/**
+ * The web app for this process's stacks, in a folder of its own: the simulator reloads the Worker, and with it drops its
+ * memory and connections, when a file of its assets changes. Test files run side by side, and each one's build into the
+ * one `dist/web` did that to the others' stacks.
+ */
+const ownWeb = () =>
+  (webBuild ??= (async () => {
+    const out = mkdtempSync(join(tmpdir(), "cloud-ts-edge-web-"));
+    process.on("exit", () => rmSync(out, { recursive: true, force: true }));
+    await buildWeb({ out });
+    return out;
+  })());
 
 export async function startEdge(o: EdgeStackOpts): Promise<EdgeStack> {
   mkdirSync(o.dataDir, { recursive: true });
-  if (!o.webBuilt || !existsSync(WEB_OUT)) await (webBuild ??= buildWeb());
+  const web = o.webBuilt && existsSync(WEB_OUT) ? WEB_OUT : await ownWeb();
 
   const local = new LocalDriver(join(o.dataDir, "machines"));
   const driver: MachineDriver = !o.machineEnv
@@ -68,6 +81,7 @@ export async function startEdge(o: EdgeStackOpts): Promise<EdgeStack> {
     `--port=${port}`,
     `--inspector-port=${await freePort()}`,
     `--persist-to=${join(o.dataDir, "state")}`,
+    `--assets=${web}`,
     "--show-interactive-dev-session=false",
     `--log-level=${o.quiet ? "error" : "log"}`,
     ...(o.watch ? [] : ["--live-reload=false"]),
