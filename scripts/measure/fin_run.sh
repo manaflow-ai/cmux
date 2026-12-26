@@ -3,14 +3,15 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"; T="${RUNNER_TEMP:-/tmp}"; ulimit -n 65536 || true
 echo "TABLE $(uname -m) kernel=$(uname -r) cpu=$(nproc) $(free -g | sed -n 2p)"
-arms=(today fixed); [ "$1" = build ] || chmod +x "$2"/*/*
+arms=(glibc today fixed); [ "$1" = build ] || chmod +x "$2"/*/*
 harness() { python3 scripts/measure/alloc_patch.py harness && sed -i 's/random.Random(self.count \* 1000 + number)/random.Random(self.count * 1000 + number + 1000003 * int(os.environ.get("RUN_SEED", "0")))/' scripts/measure/infinite-items.py && grep -c RUN_SEED scripts/measure/infinite-items.py || exit 1; }
 case "$1" in
 build)
   export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_INCREMENTAL=0
   [ "$2" = today ] && sed -i 's/, features = \["override"\]//' cmux-tui/crates/cmux-tui/Cargo.toml cmux-tui/crates/cmux-tui-lib/Cargo.toml
   sed -i "s/musl_target=x86_64-unknown-linux-musl/musl_target=$3/" scripts/measure/infinite-items-linux.sh; git diff --stat
-  scripts/measure/infinite-items-linux.sh build-only musl=1 > "$T/b.log" 2>&1 || { tail -80 "$T/b.log"; exit 1; }
+  m=musl=1; [ "$2" = glibc ] && m=musl=0
+  scripts/measure/infinite-items-linux.sh build-only $m > "$T/b.log" 2>&1 || { tail -80 "$T/b.log"; exit 1; }
   b="$(sed -n 's/^INFINITE-BUILD .*bin=//p' "$T/b.log" | tail -1)"; mkdir -p "$4/$2"; cp "$b/acpmux" "$b/cmux-tui" "$b/cmux-tui-host" "$4/$2/"
   strip "$4/$2"/* 2>/dev/null || true; for f in acpmux cmux-tui cmux-tui-host; do echo "TABLE size $2 $f $(stat -c %s "$4/$2/$f")"; done ;;
 smoke)

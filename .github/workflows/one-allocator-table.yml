@@ -1,11 +1,11 @@
 name: one allocator, before and after (measurement, not for merge)
 on:
   push:
-    branches: ["lane/daemon-one-allocator-table"]
+    branches: ["lane/allocator-three-builds-measure"]
 permissions:
   contents: read
 concurrency:
-  group: one-allocator-table
+  group: allocator-three-builds
   cancel-in-progress: true
 jobs:
   build:
@@ -15,8 +15,7 @@ jobs:
         include:
           - { arm: today, cpu: x86_64 }
           - { arm: fixed, cpu: x86_64 }
-          - { arm: fixed, cpu: aarch64 }
-          - { arm: today, cpu: aarch64 }
+          - { arm: glibc, cpu: x86_64 }
     name: build ${{ matrix.arm }} ${{ matrix.cpu }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 60
@@ -32,11 +31,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ["smoke", "mem 1", "mem 2", "mem 3", "long today", "long fixed", "speed 8 a", "speed 8 b"]
+        what: ["mem 1", "mem 2", "mem 3"]
         cpu: [x86_64]
         runner: [blacksmith-8vcpu-ubuntu-2404]
-        include:
-          - { what: "smoke", cpu: aarch64, runner: ubuntu-24.04-arm }
     name: ${{ matrix.what }} ${{ matrix.cpu }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
