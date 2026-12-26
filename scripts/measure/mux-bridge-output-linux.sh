@@ -24,6 +24,7 @@ cd "$root"
 export PATH="$HOME/.cargo/bin:$PATH"
 command -v cargo >/dev/null || ./scripts/install-rust-ci.sh
 out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
 cd cmux-tui
 build() {
   cargo test --locked --release -p cmux-remote --test mux_bridge_output_bench --no-run >"$out/build.log" 2>&1 \

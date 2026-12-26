@@ -9,9 +9,11 @@ label, and a fallback can never land the measurement on a smaller Mac.
 
 from pathlib import Path
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 
@@ -48,6 +50,55 @@ def resolve(workers, targets="rd,webrtc"):
 
 
 GRANTED = ["measure", "gui-session-v1", "cores-12", "screen-eval-granted"]
+
+
+def run_until_submit(workers, targets):
+    """The eval step's shell from the empty-worker resolver to its submit, against a client that lists `workers`
+    (None: the list cannot be read). Returns (exit code, output, whether it went on to a Mac)."""
+    text = WORKFLOW.read_text()
+    start = text.index('          if [ -z "$WORKER" ]; then\n            WORKER=$(')
+    end = text.index("          target=()\n", start)
+    # GitHub strips the block scalar's own 10 spaces; the python bodies inside rely on it.
+    body = "\n".join(line[10:] if line.startswith(" " * 10) else line for line in text[start:end].splitlines())
+    with tempfile.TemporaryDirectory() as tmp:
+        listing = Path(tmp) / "workers.json"
+        client = Path(tmp) / "cmux-ci"
+        if workers is None:
+            client.write_text("#!/bin/bash\nexit 3\n")
+        else:
+            listing.write_text(json.dumps(workers))
+            client.write_text(f'#!/bin/bash\ncat "{listing}"\n')
+        client.chmod(0o755)
+        summary = Path(tmp) / "summary"
+        script = f'set -uo pipefail\nclient="{client}"; WORKER=""; TARGETS="{targets}"\n{body}\necho "GOES ON"\n'
+        done = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)})
+        said = summary.read_text() if summary.exists() else ""
+        return done.returncode, done.stdout + said, "GOES ON" in done.stdout
+
+
+class NoMacForTheIPhoneViewer(unittest.TestCase):
+    MAC = {"mac-a": {"labels": GRANTED, "state": "online"}}
+    PHONE_MAC = {"mac-b": {"labels": GRANTED + ["simulator"], "state": "online"}}
+
+    def test_it_says_so_and_ends_with_no_verdict(self):
+        code, said, went_on = run_until_submit(self.MAC, "iphone-sim")
+        self.assertEqual((code, went_on), (0, False), said)
+        self.assertIn("::warning title=screen stream eval::not measured", said)
+        self.assertIn("Not measured, no verdict", said)
+
+    def test_a_mac_with_every_label_is_measured_on(self):
+        code, said, went_on = run_until_submit(self.PHONE_MAC, "iphone-sim")
+        self.assertEqual((code, went_on), (0, True), said)
+        self.assertIn("mac-b", said)
+
+    def test_an_unreadable_worker_list_is_no_proof_of_no_mac(self):
+        for workers in (None, {}):
+            self.assertTrue(run_until_submit(workers, "iphone-sim")[2], workers)
+
+    def test_a_run_with_rd_keeps_its_budget_gate(self):
+        self.assertTrue(run_until_submit(self.MAC, "rd,iphone-sim")[2])
+        self.assertTrue(run_until_submit({"mac-c": {"labels": ["measure"]}}, "rd,webrtc")[2])
 
 
 class ScreenStreamEvalResolver(unittest.TestCase):

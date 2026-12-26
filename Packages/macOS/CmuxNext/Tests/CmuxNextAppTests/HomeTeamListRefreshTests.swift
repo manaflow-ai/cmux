@@ -15,9 +15,14 @@ import Testing
     @Test func teammatesAppearInTheListWhenTheTeamIsRead() async throws {
         _ = NSApplication.shared
         // Other people's rows are behind a Debug Settings switch, off by default (Lawrence 2026-12-05).
-        let people = HomeTunables.peopleMessaging.key, before = TunableStore.shared.override(people)
-        TunableStore.shared.set(people, .bool(true))
-        defer { TunableStore.shared.set(people, before) }
+        let store = TunableStore.shared, people = HomeTunables.peopleMessaging
+        // The store takes a value only for a setting it knows, and only once it is active.
+        store.register([people.descriptor])
+        if !store.isActive { store.activate(file: nil) }
+        let before = store.override(people.key)
+        store.set(people.key, .bool(true))
+        defer { store.set(people.key, before) }
+        try #require(people.value, "the setting did not turn on")
         let services = AppServices(environment: AppEnvironment.current([:]))
         let page = TopHomePageView(services: services, windowKey: { "team-list-refresh" })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)

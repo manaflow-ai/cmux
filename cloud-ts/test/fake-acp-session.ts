@@ -10,6 +10,7 @@
 //   model                      one model call with the harness's own route, as Claude Code makes it; a 401 fails the
 //                              turn with "Authentication required", as the Claude harness does
 //   hostops                    answers with the host_operations tool's text
+// With CLOUD_TS_FAKE_HANG_LOAD set, session/load prints one update and never answers.
 //   anything else              answers "turn <n>: <prompt>", n counting this session's user turns
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -94,6 +95,7 @@ async function handle(m: { id?: number; method: string; params: unknown }) {
     writeFileSync(file(cwd, sid), "");
     return out({ jsonrpc: "2.0", id: m.id, result: { sessionId: sid } });
   }
+  if (m.method === "session/load" && process.env.CLOUD_TS_FAKE_HANG_LOAD) return process.stderr.write("loading\n");
   if (m.method === "session/load") {
     const { sessionId: sid, cwd, mcpServers } = m.params as { sessionId: string; cwd: string; mcpServers: Mcp[] };
     if (!existsSync(file(cwd, sid))) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: `no transcript for ${sid} in ${cwd}` } });

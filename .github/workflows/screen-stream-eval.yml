@@ -247,6 +247,15 @@ jobs:
                          key=lambda n: ("bench" in rows[n].get("labels", []), bool(rows[n].get("claim_paused")), load(rows[n]), n))
           print(names[0] if names else "")
           ' "$TARGETS" || true)
+            # The iPhone viewer run with no online Mac that has every label it needs: there is nothing to measure it
+            # on, so say it and end with no verdict (red every day from 2026-12-12 to 2026-12-26). Only when the worker
+            # list was read: no answer is no proof of no Mac. A run with rd keeps its fail-by-default budget gate.
+            if [ -z "$WORKER" ] && [[ ",${TARGETS// /}," == *",iphone-sim,"* && ",${TARGETS// /}," != *",rd,"* ]] \
+              && "$client" workers --online 2>/dev/null | python3 -I -c 'import json, sys; sys.exit(0 if json.JSONDecoder().raw_decode(sys.stdin.read())[0] else 1)' 2>/dev/null; then
+              echo "::warning title=screen stream eval::not measured: no online Mac has every label for targets $TARGETS"
+              echo "Not measured, no verdict: no online Mac has every label for targets $TARGETS." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             [ -n "$WORKER" ] || WORKER=cmux20-bench
             echo "screen-stream-eval: no worker named; resolved the granted worker $WORKER"
           fi

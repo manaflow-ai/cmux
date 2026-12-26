@@ -12,7 +12,7 @@ public struct SecCodeChromiumRuntimeSignatureChecker: ChromiumRuntimeSignatureCh
     /// Creates a checker.
     public init() {}
 
-    public func check(_ item: URL, teamID: String) async throws(ChromiumRuntimeInstallError) {
+    @concurrent public func check(_ item: URL, teamID: String) async throws(ChromiumRuntimeInstallError) {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(item as CFURL, [], &code) == errSecSuccess, let code else {
             throw .signature(item.lastPathComponent)
