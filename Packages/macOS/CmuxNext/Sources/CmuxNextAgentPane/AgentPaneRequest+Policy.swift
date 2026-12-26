@@ -8,8 +8,8 @@ import Foundation
 /// then decodes it itself.
 /// Only the methods ``AgentPaneRequest/init(body:)`` lists as Rust's come here; `transport.send` and
 /// `transport.ack` (every frame batch) stay decoded in Swift.
-struct AgentPaneRequestPolicy {
-    nonisolated func decode(method: String, params: [String: Any]?) -> AgentPaneRequest? {
+nonisolated struct AgentPaneRequestPolicy {
+    func decode(method: String, params: [String: Any]?) -> AgentPaneRequest? {
         let request: [String: Any] = ["method": method, "params": params ?? NSNull()]
         guard JSONSerialization.isValidJSONObject(request), let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
@@ -24,7 +24,7 @@ struct AgentPaneRequestPolicy {
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    private nonisolated func decodeCase(_ name: String, _ a: [String: Any], method: String, params: [String: Any]?) -> AgentPaneRequest {
+    private func decodeCase(_ name: String, _ a: [String: Any], method: String, params: [String: Any]?) -> AgentPaneRequest {
         var result: AgentPaneRequest
         let text = { (key: String) in a[key] as? String ?? "" }
         let flag = { (key: String) in a[key] as? Bool ?? false }

@@ -7,7 +7,13 @@ struct AgentPaneTouchDiagnosticsTests {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }
 
-    @Test func diagnosticNamesIgnoreRequestPayloads() {
+    @Test nonisolated func decodingAndNamingARequestNeedsNoMainActor() {
+        let request = AgentPaneRequest(body: ["method": "ready"])
+        #expect(request == .ready)
+        #expect(AgentPaneTouchDiagnostics().caseName(request) == "ready")
+    }
+
+    @Test nonisolated func diagnosticNamesIgnoreRequestPayloads() {
         let payload = String(repeating: "x", count: 1_048_576)
         #expect(AgentPaneTouchDiagnostics().caseName(AgentPaneRequest.unsentDraft(payload)) == "unsentDraft")
         #expect(AgentPaneTouchDiagnostics().caseName(AgentPaneRequest.newChatLeftover(payload)) == "newChatLeftover")
