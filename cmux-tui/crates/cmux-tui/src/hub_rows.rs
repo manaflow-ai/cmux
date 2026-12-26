@@ -6,9 +6,10 @@
 //! name for it is in it once, as offline only.
 //!
 //! [`one_row_each`] joins them by identity and nothing else: the hub id of a machine
-//! (`daemonId`, its node key) is in the answer's `hubMachines`, and a saved peer carries the id
-//! its own machine reported (`hubId`). A saved peer with no known id, or another one, stays a
-//! row of its own, whatever its name. Nothing is written: the saved entries stay as they are.
+//! (`daemonId`, its node key) is in the answer's `hubMachines`, and a saved peer carries the key
+//! its config names (`hubId`), never one its host only claims. A saved peer with no key, or
+//! another one, stays a row of its own, whatever its name. Nothing is written: the saved
+//! entries stay as they are.
 
 use serde_json::{Value, json};
 
@@ -47,10 +48,12 @@ pub(crate) fn one_row_each(answer: &Value) -> Vec<Value> {
                          "connected": true, "state": "connected"});
         rows.push(hub_row(row, id_of(machine), peers));
     }
+    // A machine names itself: no list prints that name as it came.
+    rows.iter_mut().for_each(acpmux::shown_name::clean_all);
     rows
 }
 
-/// `row` as the hub machine `id`, with the saved peers that proved to be it.
+/// `row` as the hub machine `id`, with the saved peers whose config names its key.
 fn hub_row(mut row: Value, id: Option<String>, peers: &[Value]) -> Value {
     let Some(fields) = row.as_object_mut() else { return row };
     let same: Vec<&Value> = peers
@@ -104,7 +107,7 @@ pub(crate) fn offline_macs_note(
 /// [`offline_macs_note`] for a refused read, or `what` with the reason of any other failure.
 pub(crate) fn account_note(what: &str, reason: &str) -> String {
     offline_macs_note(Some(reason), |key| std::env::var(key).ok())
-        .unwrap_or_else(|| format!("{what}: {reason}"))
+        .unwrap_or_else(|| acpmux::shown_name::clean(&format!("{what}: {reason}")))
 }
 
 /// Says on stderr, `when` a list was read with no sign-in, what it leaves out.

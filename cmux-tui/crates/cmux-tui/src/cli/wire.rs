@@ -30,18 +30,6 @@ const SESSION_JOURNAL_PROTOCOL_MAXIMUM: u64 = cmux_tui_core::server::PROTOCOL_VE
 /// it twice (plans/cmux-next/state-ownership.md, section 4). Streams are never
 /// resent. `mutation.outcome_unknown` is printed only after the last try.
 pub(super) fn run(global: GlobalArgs, mut plan: RequestPlan) -> i32 {
-    // `--machine <Cloud VM>`: the whole request goes to the VM's daemon over the app's link
-    // (cloud_route.rs); the local daemon has no such machine.
-    #[cfg(unix)]
-    let global = match super::cloud_route::route(&global, &plan) {
-        Some(super::cloud_route::Route::Link { socket, .. }) => {
-            super::cloud_route::routed(&global, &socket)
-        }
-        Some(super::cloud_route::Route::Refused(error)) => {
-            return print_local_error(&error, global.output, 1);
-        }
-        Some(super::cloud_route::Route::Local) | None => global,
-    };
     if !plan.stream
         && plan.operation.class() == OperationClass::Mutation
         && plan.idempotency_key.is_none()
@@ -575,7 +563,9 @@ fn run_response(
         }
         let value = match read_envelope(reader, plan.stream) {
             Ok(Some(value)) => value,
-            Ok(None) if plan.stream && accepted_stream => return 0,
+            Ok(None) if plan.stream && accepted_stream => {
+                return ended_by_other_side(global.output);
+            }
             Ok(None) => {
                 if !accepted_stream && tries.may_retry(retry::Failure::Dropped) {
                     return retry::AGAIN;
@@ -593,6 +583,9 @@ fn run_response(
                 }
                 if !accepted_stream && tries.may_retry(retry::Failure::from_read_error(&error)) {
                     return retry::AGAIN;
+                }
+                if accepted_stream && let Some(why) = super::machine_gate::why_it_ended() {
+                    return print_local_error(&why, global.output, 3);
                 }
                 return report_reply_failure(global.output, &error);
             }
@@ -634,19 +627,6 @@ fn run_response(
                                 key_report.annotate(&mut error, global.output);
                                 print_operation_error(&error, global.output)
                             }
-                        };
-                    }
-                    // `--machine <Cloud machine> workspace list`: the app lists its workspaces.
-                    #[cfg(unix)]
-                    if let Some(listed) = super::cloud_workspaces::for_machine(global, plan, &error)
-                    {
-                        let listed = listed.and_then(|rows| list_filter::apply_listed(plan, rows));
-                        return match listed {
-                            Ok(result) => {
-                                key_report.succeeded();
-                                print_result(global, plan, result)
-                            }
-                            Err(error) => print_operation_error(&error, global.output),
                         };
                     }
                     // An older daemon refuses an operation it does not know
@@ -823,6 +803,10 @@ fn run_response(
                 );
             }
             _ => {
+                // The session of another machine that stops says so in its own words, then goes.
+                if accepted_stream && let Some(why) = super::machine_gate::why_it_ended() {
+                    return print_local_error(&why, global.output, 3);
+                }
                 return print_local_error(
                     &json!({
                         "code": "protocol.mismatch",
@@ -1067,6 +1051,22 @@ pub(super) fn print_success(value: &Value, output: OutputMode) -> i32 {
             3
         }
     }
+}
+
+/// The exit code of a stream that ended: 0 for this machine's daemon, else said with its reason.
+pub(super) fn ended_by_other_side(output: OutputMode) -> i32 {
+    super::machine_gate::why_it_ended().map_or(0, |why| print_local_error(&why, output, 3))
+}
+
+/// `workspace list` of the Cloud machine `global` names from the app's rows, printed.
+#[cfg(unix)]
+pub(super) fn listed_by_app(global: &GlobalArgs, plan: &RequestPlan) -> Option<i32> {
+    let error = json!({"code": "selector.not_found"});
+    let listed = super::cloud_workspaces::for_machine(global, plan, &error)?;
+    Some(match listed.and_then(|rows| list_filter::apply_listed(plan, rows)) {
+        Ok(result) => print_result(global, plan, result),
+        Err(error) => print_operation_error(&error, global.output),
+    })
 }
 
 pub(super) fn print_operation_error(error: &Value, output: OutputMode) -> i32 {

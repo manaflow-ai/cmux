@@ -363,7 +363,7 @@ fn relay_to_turn_host(request: &Request, output: OutputMode) -> Option<i32> {
             1
         }
     };
-    let mut stream = match std::os::unix::net::UnixStream::connect(&socket) {
+    let mut stream = match cmux_unix_socket::selected_machine::connect(&socket) {
         Ok(stream) => stream,
         Err(error) => {
             return Some(fail(format!(

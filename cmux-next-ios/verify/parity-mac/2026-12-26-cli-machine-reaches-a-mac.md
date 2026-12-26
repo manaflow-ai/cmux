@@ -1,4 +1,4 @@
-# The `cmux` command lists your connected Macs once and reaches one with `--machine`
+# The `cmux` command lists your connected Macs and reaches one with `--machine`
 
 - Section: Machines
 - Mac sends: nothing new (the command asks the Mac's own `_acpmux/peers`, `_acpmux/machine_routes` and `_acpmux/machine_route_probe`)

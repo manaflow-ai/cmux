@@ -89,7 +89,7 @@ pub(super) fn app_reachable(app_socket: Option<&Path>) -> bool {
                 .map(|identity| identity.control_socket(&home))
             }
         };
-        path.is_some_and(|path| std::os::unix::net::UnixStream::connect(path).is_ok())
+        path.is_some_and(|path| cmux_unix_socket::selected_machine::connect(path).is_ok())
     }
     #[cfg(not(unix))]
     {

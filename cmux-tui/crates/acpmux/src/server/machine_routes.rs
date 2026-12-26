@@ -39,7 +39,7 @@ pub(super) async fn dispatch(
 
 /// Every route, and with `asked` (a `daemonId`, a host, or a saved peer's name) the ones it
 /// names that an ssh peer of the same name hides from the app's list too. A saved peer names a
-/// machine only by the hub id that machine reported (`hubId`), and the row says so (`savedAs`).
+/// machine only by the hub key its config names (`hubId`), and the row says so (`savedAs`).
 async fn routes(hub: &Arc<Hub>, asked: Option<&str>) -> Value {
     let all = hub.mesh_book_machines();
     let mut machines = hub.mesh_book_route_machines();
@@ -54,7 +54,10 @@ async fn routes(hub: &Arc<Hub>, asked: Option<&str>) -> Value {
     }
     let daemon_socket = crate::config::socket_path();
     let mut listed = hub.machine_routes.reconcile(hub, &daemon_socket, &machines, &all).await;
+    let places = hub.mesh_book_machine_rows();
     for row in &mut listed {
+        let place = places.iter().find(|place| place.get("daemonId") == row.get("daemonId"));
+        row.set("where", json!(place.and_then(|place| place.get("where"))));
         let key = row.get("daemonId").and_then(Value::as_str).unwrap_or_default();
         let names: Vec<&String> =
             saved.iter().filter(|(_, id)| id == key).map(|(name, _)| name).collect();
@@ -75,7 +78,7 @@ async fn routes(hub: &Arc<Hub>, asked: Option<&str>) -> Value {
 }
 
 /// The rows of `listed` (`(daemonId, host)`) `asked` names: its id, its host (any case), or a
-/// saved peer (`(name, hub id)`) that proved to be it.
+/// saved peer (`(name, hub id)`) whose config names its key.
 fn named(
     listed: &[(String, String)],
     saved: &[(String, String)],

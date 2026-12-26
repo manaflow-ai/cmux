@@ -43,6 +43,7 @@ pub type WriteHalf = tokio::io::DuplexStream;
 /// Connects to the daemon socket at `path`.
 #[cfg(unix)]
 pub async fn connect(path: &Path) -> io::Result<Stream> {
+    cmux_unix_socket::selected_machine::check(path)?;
     tokio::net::UnixStream::connect(path).await
 }
 
@@ -50,6 +51,7 @@ pub async fn connect(path: &Path) -> io::Result<Stream> {
 /// owner is not our user.
 #[cfg(windows)]
 pub async fn connect(path: &Path) -> io::Result<Stream> {
+    cmux_unix_socket::selected_machine::check(path)?;
     let path = path.to_owned();
     let stream = tokio::task::spawn_blocking(move || cmux::local_socket::connect_same_user(&path))
         .await

@@ -30,7 +30,6 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -235,7 +234,7 @@ fn probe(global: &GlobalArgs) -> Option<(PathBuf, DaemonBuild, Route)> {
 }
 
 pub(super) fn probe_socket(socket: PathBuf) -> Option<(PathBuf, DaemonBuild, Route)> {
-    let stream = UnixStream::connect(&socket).ok()?;
+    let stream = cmux_unix_socket::selected_machine::connect(&socket).ok()?;
     let peer_uid = cmux_tui_core::platform::unix_peer_uid(&stream).ok()?;
     let peer_pid = cmux_tui_core::platform::transport::Stream::peer_process_key(&stream)
         .and_then(|key| key.strip_prefix("token:")?.split('.').next()?.parse().ok());

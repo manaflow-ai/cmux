@@ -447,6 +447,7 @@ impl Hub {
         own_user: &str,
         own_daemon: Option<&str>,
     ) {
+        let book = crate::shown_name::clean_hosts(book);
         let ssh: std::collections::HashSet<String> = self.peers.load().keys().cloned().collect();
         let skip = |host: &str| ssh.contains(host);
         // Every one of this person's other machines keeps its carrier route, an ssh peer's too

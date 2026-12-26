@@ -160,7 +160,7 @@ pub(super) fn warn_if_stale(global: &GlobalArgs, socket: &Path) {
 }
 
 fn connect(socket: &Path) -> std::io::Result<UnixStream> {
-    let stream = UnixStream::connect(socket)?;
+    let stream = cmux_unix_socket::selected_machine::connect(socket)?;
     stream.set_read_timeout(Some(IDENTIFY_WAIT))?;
     stream.set_write_timeout(Some(IDENTIFY_WAIT))?;
     Ok(stream)

@@ -41,6 +41,12 @@ fn split(args: &[String]) -> Option<(GlobalArgs, Vec<String>)> {
     (first == "computer-use").then(|| (global, rest.to_vec()))
 }
 
+/// Whether `verb` acts on the machine `--machine` names. The others read or change this one
+/// whatever it says.
+pub(super) fn takes_machine(verb: &str) -> bool {
+    !matches!(verb, "mcp" | "tools" | "machines" | "approvals")
+}
+
 /// What the command asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Request {

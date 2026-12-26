@@ -27,6 +27,16 @@ pub(crate) struct Sources {
     pub joined: Value,
 }
 
+impl Sources {
+    /// Every name as a person may read it: machines and phones name themselves.
+    fn shown(mut self) -> Self {
+        [&mut self.peers, &mut self.pairing, &mut self.joined]
+            .into_iter()
+            .for_each(acpmux::shown_name::clean_all);
+        self
+    }
+}
+
 /// What a device is to a person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -315,6 +325,7 @@ fn ssh_alias(
 pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkNode]) -> Listing {
     let net_name = network.kind.name();
     let mut devices: Vec<Device> = Vec::new();
+    let sources = &sources.clone().shown();
     let peers = crate::hub_rows::one_row_each(&sources.peers);
     let saved = |name: &str| {
         peers.iter().any(|p| !crate::hub_rows::is_hub(p) && p["name"].as_str() == Some(name))

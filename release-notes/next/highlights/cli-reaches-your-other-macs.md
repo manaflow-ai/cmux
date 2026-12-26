@@ -1,5 +1,5 @@
-title: cmux machine list shows each connected Mac once
+title: cmux machine list shows your connected Macs
 category: fixed
 docs: https://cmux.com/next/docs/cli
 
-A Mac your account connects is one row with its live state, not an offline entry. `cmux --machine NAME` now runs a command there once that Mac allows your other Macs.
+Each Mac your account connects has a row with its live state. `cmux --machine NAME` runs a command there once that Mac allows your other Macs, and never runs it on this Mac instead.

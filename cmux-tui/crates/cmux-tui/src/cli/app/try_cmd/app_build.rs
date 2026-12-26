@@ -409,7 +409,7 @@ pub(super) fn spawn(spec: &Spec) -> Result<(), String> {
 /// The pid of `app` when it answers on `socket` (`system.identify`): `None` when nothing answers there or
 /// another app does.
 pub(super) fn identify(socket: &Path, app: &Path) -> Option<i32> {
-    let mut stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
+    let mut stream = cmux_unix_socket::selected_machine::connect(socket).ok()?;
     let answer = super::super::exchange(
         &mut stream,
         "system.identify",

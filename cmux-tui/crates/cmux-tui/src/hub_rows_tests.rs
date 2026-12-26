@@ -115,3 +115,19 @@ fn a_saved_ssh_entry_that_is_down_names_the_command_that_removes_it() {
     let line = "saved entry; to remove it: cmux device remove peer:vm";
     assert_eq!(saved_note(&parked).as_deref(), Some(line));
 }
+
+/// A machine's heartbeat names its host: `mac\x1b[2J` cleared the screen of the person who read
+/// `cmux machine list`, and a bidirectional mark showed one name as another.
+#[test]
+fn a_hostile_host_name_reaches_no_row_raw() {
+    let hostile = "mac\u{1b}[2J\u{1b}]0;x\u{7}\u{202E}";
+    let rows = super::one_row_each(&serde_json::json!({
+        "peers": [{"name": hostile, "url": "ssh://b", "hubId": "k", "error": hostile},
+                  {"name": hostile, "url": "ssh://c", "error": hostile}],
+        "hubMachines": [{"daemonId": "k", "host": hostile, "where": "device"}]}));
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let shown = serde_json::Value::Array(rows).to_string();
+    // JSON writes a control character as an escape.
+    assert!(!shown.contains("\\u") && !shown.contains('\u{202E}'), "{shown}");
+    assert!(shown.contains("mac[2J]0;x"), "{shown}");
+}

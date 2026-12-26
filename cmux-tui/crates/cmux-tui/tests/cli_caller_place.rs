@@ -132,15 +132,13 @@ fn focused_below_the_callers_current_workspace_is_that_workspaces_active_pane() 
     assert_eq!(created["pane"], "current");
 }
 
+/// The id of another machine: this daemon is asked whether it is that one, and nothing else.
 #[test]
-fn another_machine_keeps_its_own_current() {
+fn another_machines_id_splits_no_pane_here() {
     let run =
         Run::new().terminal().cli(&["--json", "--machine", MACHINE, "pane", "current", "split"]);
-    let split = run.mutation("pane.split");
-    assert_eq!(split["machine"], MACHINE, "{}", run.stderr());
-    assert_eq!(split["workspace"], "current");
-    assert_eq!(split["pane"], "current");
-    assert!(!run.daemon_operations().contains(&"terminal.get".to_owned()));
+    assert!(!run.output.status.success());
+    assert_eq!(run.daemon_operations(), ["machine.get"], "{}", run.stderr());
 }
 
 #[test]

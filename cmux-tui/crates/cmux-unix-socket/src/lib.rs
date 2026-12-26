@@ -32,6 +32,9 @@ pub use one_test::runs_one_test;
 #[cfg(unix)]
 pub mod descriptor;
 
+/// The machine this command runs on, when it is another one than this.
+pub mod selected_machine;
+
 /// The uid of a socket peer, read without its pid.
 #[cfg(unix)]
 mod peer;

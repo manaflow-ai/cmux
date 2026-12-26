@@ -74,6 +74,12 @@ impl SessionGate for FarGate {
             Decision::Refuse { refusal, .. } => Err(refusal),
         }
     }
+
+    #[cfg(session_gate_asks_again)]
+    async fn still_admits(&self) -> bool {
+        let consent = self.consent.lock().unwrap().clone();
+        matches!(decide(&consent, Some("user-1"), false), Decision::Admit)
+    }
 }
 
 /// The far person's answer about their other machines: none yet, no, or yes.
@@ -216,6 +222,23 @@ async fn a_named_mac_lists_its_own_workspaces_only_while_its_person_allows_it() 
     }
     assert_eq!(*gate.admitted.lock().unwrap(), 0);
 
+    // Refused there, or named nowhere: nothing runs on this Mac instead, whatever protocol the
+    // command speaks.
+    let raw = r#"{"id":1,"cmd":"new-workspace","name":"ran-here"}"#;
+    let commands: [(&[&str], &str); 4] = [
+        (&["--machine", "studio", "raw", "command", "--request-json", raw], "consent_declined"),
+        (&["--machine", "studio", "tab", "group", "g1", "unsave"], "consent_declined"),
+        (&["--machine", "studio", "search", "x"], "machine.unsupported_command"),
+        (&["workspace", "create", "--name", "ran-here", "--machine", "nowhere"], "not_found"),
+    ];
+    for (command, code) in commands {
+        let output = cmux(&here, command).await;
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!output.status.success() && said.contains(code), "{command:?}: {said}");
+    }
+    let own = rows(&cmux(&here, &["workspace", "list"]).await);
+    assert!(!own.to_string().contains("ran-here"), "{own}");
+
     // Allowed: the far daemon's own answer, not this machine's.
     *gate.consent.lock().unwrap() = consent("granted", true);
     let listed = rows(&cmux(&here, &list).await);
@@ -224,4 +247,52 @@ async fn a_named_mac_lists_its_own_workspaces_only_while_its_person_allows_it() 
     let own = rows(&cmux(&here, &["workspace", "list"]).await);
     assert!(!own.to_string().contains("only-on-studio"), "{own}");
     assert!(*gate.admitted.lock().unwrap() > 0);
+
+    // The private protocol goes there too, and only there.
+    let raw = r#"{"id":1,"cmd":"new-workspace","name":"by-raw"}"#;
+    let made = cmux(&here, &["--machine", "studio", "raw", "command", "--request-json", raw]).await;
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(rows(&cmux(&far, &["workspace", "list"]).await).to_string().contains("by-raw"));
+    let own = rows(&cmux(&here, &["workspace", "list"]).await);
+    assert!(!own.to_string().contains("by-raw"), "{own}");
+
+    // Off while a stream runs: the command ends, says why on one line, and fails.
+    let mut watch = here.command();
+    watch
+        .env("CMUX_TUI_SOCKET", &here.socket)
+        .args(["--machine", "studio", "session", "current", "events"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut running = watch.spawn().unwrap();
+    let mut events = std::io::BufReader::new(running.stdout.take().unwrap());
+    let (seen, mut first) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while std::io::BufRead::read_line(&mut events, &mut line).is_ok_and(|read| read > 0) {
+            let _ = seen.send(std::mem::take(&mut line));
+        }
+    });
+    // Something happens on the far Mac until the stream shows it: it runs.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while first.try_recv().is_err() {
+        assert!(tokio::time::Instant::now() < deadline, "no event came");
+        rows(&cmux(&far, &["workspace", "create", "--name", "seen"]).await);
+    }
+    assert!(running.try_wait().unwrap().is_none(), "the stream ended on its own");
+    *gate.consent.lock().unwrap() = consent("none", true);
+    // Without the second ask of the gate an open circuit outlives Off: the far session ends it.
+    #[cfg(not(session_gate_asks_again))]
+    assert!(far.server("stop").output().unwrap().status.success());
+    let ended = tokio::task::spawn_blocking(move || running.wait_with_output().unwrap());
+    let ended = tokio::time::timeout(Duration::from_secs(30), ended).await;
+    let ended = ended.expect("Off left the command running").unwrap();
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert_eq!(ended.status.code(), Some(3), "{said}");
+    assert_eq!(said.trim().lines().count(), 1, "{said}");
+    assert!(said.contains("studio ended this command") && said.contains("not allowed"), "{said}");
+    let after =
+        cmux(&here, &["--machine", "studio", "workspace", "create", "--name", "late"]).await;
+    assert!(!after.status.success());
+    let own = rows(&cmux(&here, &["workspace", "list"]).await);
+    assert!(!own.to_string().contains("late"), "{own}");
 }

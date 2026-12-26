@@ -64,6 +64,8 @@ fn apply(global: &GlobalArgs, mut result: Value, reads: SideReads) -> Value {
     if let Some(peers) = reads.peers {
         result = machine_peers::apply_peers(global, result, peers);
     }
+    // Every name here came from some machine or service.
+    acpmux::shown_name::clean_all(&mut result);
     result
 }
 

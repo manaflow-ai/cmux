@@ -11,21 +11,24 @@
 //!
 //! A VM is named as everywhere else: `vm:ID`, its `vm_…` id, `machine:ID`, or its one title in
 //! the app's list. `vm:ID` is a VM whatever the app says; any other word is one only when the
-//! app lists it. Every other word may name one of the person's Macs (hub_route.rs), else it goes
-//! to the local daemon as before.
+//! app lists it. Every other word may name one of the person's Macs (hub_route.rs). Which
+//! commands go there, and that none runs here instead, is machine_gate.rs.
 
 use serde_json::{Value, json};
 
 #[path = "hub_route.rs"]
 mod hub_route;
+#[path = "known_names.rs"]
+mod known_names;
 
 /// Where a request with `--machine` goes.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Route {
-    /// No Cloud VM named.
+    /// No machine of that name anywhere but, maybe, this one.
     Local,
     /// The VM's daemon, through the app's link socket.
-    Link { machine_id: String, socket: String },
+    /// `mac`: one of the person's Macs, over the hub.
+    Link { machine_id: String, socket: String, mac: bool },
     /// A Cloud VM was named but cannot be reached: the error to print.
     Refused(Value),
 }
@@ -105,7 +108,7 @@ pub(super) fn decide(
         return Route::Local;
     };
     match stream(&machine_id) {
-        Ok(socket) => Route::Link { machine_id, socket },
+        Ok(socket) => Route::Link { machine_id, socket, mac: false },
         Err(refusal) => {
             let reason = refusal
                 .get("message")
@@ -128,46 +131,35 @@ fn error(code: &str, message: String, details: Value) -> Value {
     json!({"code": code, "message": message, "details": details, "retryable": false})
 }
 
-/// [`decide`] against the app this command reaches, for `plan`. `None` when the request is not
-/// routed (no `--machine`, or an explicit `--socket`, which names the daemon itself). A VM the app
-/// has no link to still lists its workspaces from the app's rows (cloud_workspaces.rs), so its
-/// `workspace list` goes on to that fallback instead of the refusal.
-pub(super) fn route(
-    global: &super::GlobalArgs,
-    plan: &super::command::RequestPlan,
-) -> Option<Route> {
-    use super::command::WireOperation;
-    use cmux_tui_core::resource::ResourceOperation;
-    let lists_workspaces =
-        matches!(plan.operation, WireOperation::Typed(ResourceOperation::WorkspaceList));
-    match route_for(global)? {
-        // No Cloud VM: one of the person's Macs, when the hub reaches one of that name.
-        Route::Local => {
-            hub_route::route(global, global.machine.as_deref()?).map(|found| match found {
-                Ok((machine_id, socket)) => Route::Link { machine_id, socket },
-                Err(error) => Route::Refused(error),
-            })
-        }
-        Route::Refused(error)
-            if lists_workspaces
-                && error.get("code").and_then(Value::as_str) == Some("machine.unreachable") =>
-        {
-            None
-        }
-        route => Some(route),
-    }
-}
-
-fn route_for(global: &super::GlobalArgs) -> Option<Route> {
-    let selector = global.machine.as_deref()?;
-    if global.socket.is_some() {
-        return None;
-    }
-    Some(decide(
+/// Where `--machine selector` goes, read from the app and from acpmux here: a Cloud VM, else one
+/// of the person's Macs. A name both have is refused with the ids.
+pub(super) fn route(global: &super::GlobalArgs, selector: &str) -> Route {
+    let found = decide(
         selector,
         || super::cloud_workspaces::read_reply(global),
         |machine| link_socket(global, machine),
-    ))
+    );
+    match found {
+        Route::Local => match hub_route::route(global, selector) {
+            Some(Ok((machine_id, socket))) => Route::Link { machine_id, socket, mac: true },
+            Some(Err(error)) => Route::Refused(error),
+            None => Route::Local,
+        },
+        Route::Link { machine_id, socket, mac }
+            if !vm_shaped(selector) && machine_id != selector =>
+        {
+            let vm = format!("vm:{machine_id}");
+            match hub_route::also_named(global, selector, &vm) {
+                Ok(ids) if ids.is_empty() => Route::Link { machine_id, socket, mac },
+                Ok(ids) => {
+                    let ids: Vec<String> = std::iter::once(vm).chain(ids).collect();
+                    Route::Refused(hub_route::ambiguous(selector, &ids))
+                }
+                Err(error) => Route::Refused(error),
+            }
+        }
+        found => found,
+    }
 }
 
 /// The app's link socket to Cloud machine `machine` (`cloud.machine_stream`).
@@ -186,13 +178,9 @@ pub(super) fn link_socket(global: &super::GlobalArgs, machine: &str) -> Result<S
     )
 }
 
-/// `global` sent to the VM's daemon: its link socket, and no `--machine` (the VM's daemon is
-/// its own current machine).
-pub(super) fn routed(global: &super::GlobalArgs, socket: &str) -> super::GlobalArgs {
-    let mut routed = global.clone();
-    routed.machine = None;
-    routed.socket = Some(std::path::PathBuf::from(socket));
-    routed
+/// Asks the Mac `machine_id` again whether it takes this machine's commands: its refusal.
+pub(super) fn ask_again(selector: &str, machine_id: &str) -> Result<(), Value> {
+    hub_route::probe(selector, machine_id, crate::remote_cli::acpmux_call)
 }
 
 #[cfg(test)]

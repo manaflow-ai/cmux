@@ -6,7 +6,6 @@
 //! actions `cmux apps install|remove`, which show the person a consent card.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use cmux_json::JsonSet as _;
@@ -292,7 +291,7 @@ fn answer(global: &GlobalArgs, op: &str, args: Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .is_some_and(|app| app.split('/').next().is_some_and(|h| h.contains('.')));
     let timeout = Duration::from_secs(if fetches { 180 } else { 15 });
-    let stream = UnixStream::connect(&socket).map_err(|error| {
+    let stream = cmux_unix_socket::selected_machine::connect(&socket).map_err(|error| {
         format!("cannot connect to the session socket {}: {error}", socket.display())
     })?;
     stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;

@@ -233,7 +233,6 @@ fn apply(
     selection: &cmux_cloud_environment::Selection,
 ) -> Result<bool, String> {
     use serde_json::json;
-    use std::os::unix::net::UnixStream;
     let saved = |message: String| {
         format!(
             "Saved {} for {}; restart that app to apply it: {message}",
@@ -241,7 +240,7 @@ fn apply(
         )
     };
     let socket = super::app::socket_path(global).map_err(&saved)?;
-    let mut stream = match UnixStream::connect(socket) {
+    let mut stream = match cmux_unix_socket::selected_machine::connect(socket) {
         Ok(stream) => stream,
         Err(error)
             if matches!(

@@ -43,7 +43,8 @@ fn a_cloud_vm_by_any_name_goes_to_its_link_socket() {
             decide(selector, machines, link),
             Route::Link {
                 machine_id: "vm_a7b3c9".into(),
-                socket: "/tmp/link-vm_a7b3c9.sock".into()
+                socket: "/tmp/link-vm_a7b3c9.sock".into(),
+                mac: false
             },
             "{selector}"
         );
@@ -91,17 +92,4 @@ fn an_ambiguous_title_and_a_missing_link_are_refusals() {
     let Route::Refused(error) = decide("build-box", machines, no_link) else { panic!() };
     assert_eq!(error["code"], "machine.unreachable");
     assert!(error["message"].as_str().unwrap_or_default().contains("vm:vm_a7b3c9"), "{error}");
-}
-
-/// The routed request carries the link socket and no `--machine`: the VM's daemon is its own
-/// current machine.
-#[test]
-fn the_routed_globals_name_the_socket_and_drop_the_machine() {
-    let global = crate::cli::GlobalArgs {
-        machine: Some("vm:vm_a7b3c9".into()),
-        ..crate::cli::GlobalArgs::default()
-    };
-    let routed = super::routed(&global, "/tmp/link.sock");
-    assert_eq!(routed.machine, None);
-    assert_eq!(routed.socket.as_deref(), Some(std::path::Path::new("/tmp/link.sock")));
 }

@@ -410,7 +410,7 @@ fn now_ms() -> u64 {
 fn host_process(log: &HostLog, now: u64) -> Option<HostProcess> {
     let (daemon, _) = crate::cli::wire::resolve_socket_with_origin(&GlobalArgs::default()).ok()?;
     let socket = crate::cli::machine_link::link_socket(&daemon);
-    let mut stream = std::os::unix::net::UnixStream::connect(&socket).ok()?;
+    let mut stream = cmux_unix_socket::selected_machine::connect(&socket).ok()?;
     stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(READ_TIMEOUT)).ok()?;
     stream.write_all(b"{\"op\":\"traffic\"}\n").ok()?;

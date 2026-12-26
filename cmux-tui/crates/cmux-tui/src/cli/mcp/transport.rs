@@ -460,7 +460,7 @@ pub(super) fn browser_host_socket() -> std::path::PathBuf {
     }
     // A crashed app leaves its socket file: only a host that answers wins.
     let listening =
-        || own_app_host().filter(|own| std::os::unix::net::UnixStream::connect(own).is_ok());
+        || own_app_host().filter(|own| cmux_unix_socket::selected_machine::connect(own).is_ok());
     choose_browser_host(socket, &source, listening, |path| path.exists())
 }
 
@@ -607,7 +607,7 @@ pub(super) fn browser_host(
 ) -> Result<Value, CallFailure> {
     use std::io::Write;
     let socket = browser_host_socket();
-    let mut stream = std::os::unix::net::UnixStream::connect(&socket).map_err(|error| {
+    let mut stream = cmux_unix_socket::selected_machine::connect(&socket).map_err(|error| {
         CallFailure::local(
             FailureKind::NotRun,
             "browser_host.unavailable",

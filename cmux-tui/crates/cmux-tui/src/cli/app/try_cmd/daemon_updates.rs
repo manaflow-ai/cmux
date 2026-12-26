@@ -541,7 +541,7 @@ fn activity(session: &str, socket: Option<&Path>) -> Option<Value> {
         Some(socket) => socket.to_path_buf(),
         None => cmux_tui_core::server::try_default_socket_path(session).ok()?,
     };
-    let mut stream = std::os::unix::net::UnixStream::connect(&socket).ok()?;
+    let mut stream = cmux_unix_socket::selected_machine::connect(&socket).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     stream.write_all(b"{\"id\":1,\"cmd\":\"subscribe-activity\"}\n").ok()?;
     let mut reader = BufReader::new(stream);

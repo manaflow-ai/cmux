@@ -583,7 +583,7 @@ mod tests;
 /// app ends. A socket connect, not a process scan (plans/cmux-next/pty-holder.md 4).
 fn app_pid(global: &GlobalArgs) -> Option<u32> {
     let socket = super::command_socket(global).ok()?;
-    peer_pid(&std::os::unix::net::UnixStream::connect(&socket.path).ok()?)
+    peer_pid(&cmux_unix_socket::selected_machine::connect(&socket.path).ok()?)
 }
 
 fn peer_pid(stream: &impl std::os::fd::AsRawFd) -> Option<u32> {

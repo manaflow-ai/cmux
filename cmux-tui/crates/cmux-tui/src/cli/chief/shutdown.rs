@@ -147,7 +147,7 @@ fn stop_daemon(global: &GlobalArgs, home: &ChiefHome) -> i32 {
     let Ok(socket) = home.socket() else {
         return 0;
     };
-    if std::os::unix::net::UnixStream::connect(&socket).is_err() {
+    if cmux_unix_socket::selected_machine::connect(&socket).is_err() {
         return 0;
     }
     let global = GlobalArgs {

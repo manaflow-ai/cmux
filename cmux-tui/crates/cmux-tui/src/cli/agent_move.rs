@@ -199,6 +199,11 @@ pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
         && canonical(flag).is_some_and(|option| SWITCHES.contains(&option))
 }
 
+/// Whether `command` moves a chat; its `--machine` is where the chat goes.
+pub(super) fn is_move(command: &[String]) -> bool {
+    verb_of(command).is_some()
+}
+
 /// The verb's name when `command` runs it: `move …`, or `agent move …`.
 fn verb_of(command: &[String]) -> Option<(Verb, usize)> {
     match command {

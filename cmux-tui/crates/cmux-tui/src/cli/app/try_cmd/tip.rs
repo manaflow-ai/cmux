@@ -391,7 +391,7 @@ impl Host for SideHost {
 /// Whether a unix socket accepts a connection. A unix connect does not wait on the peer: it is accepted into the
 /// backlog or refused at once, so there is no thread and no timeout to own here.
 fn probe(socket: &Path) -> bool {
-    std::os::unix::net::UnixStream::connect(socket).is_ok()
+    cmux_unix_socket::selected_machine::connect(socket).is_ok()
 }
 
 // ---------------------------------------------------------------- the store

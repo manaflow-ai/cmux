@@ -326,6 +326,7 @@ mod idempotency;
 use idempotency::{apply_idempotency_key, idempotency_key};
 #[cfg(unix)]
 mod machine_doctor;
+pub(crate) mod machine_gate;
 #[cfg(unix)]
 mod machine_join;
 #[cfg(unix)]
@@ -966,19 +967,18 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = completion::run_if_requested(args) {
         return code;
     }
-    // An agent chat on a cmux Cloud machine: only what cmux-host's `cloud/agent_scope.rs` lists.
-    // Cloud machines are Linux: Windows has no scope to apply.
+    // An agent chat on a cmux Cloud machine (Linux): only what `cloud/agent_scope.rs` lists.
     #[cfg(unix)]
     if let Some(code) = cloud_scope::run_if_refused(args) {
         return code;
     }
-    // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
-    // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
-    if let Some(code) = agent_card_cmd::run_if_requested(args) {
-        return code;
-    }
+    // `cmux capabilities` and `cmux machine info`: the card a new chat gets (acpmux agent_card.rs).
     // `cmux welcome`: logo, cmux NEXT default shortcuts, links and footer commands (offline).
-    if let Some(code) = welcome::run_if_requested(args) {
+    // Before both, `--machine NAME`: there, or refused, and never here (machine_gate.rs).
+    if let Some(code) = machine_gate::run_if_selected(args, surface)
+        .or_else(|| agent_card_cmd::run_if_requested(args))
+        .or_else(|| welcome::run_if_requested(args))
+    {
         return code;
     }
     #[cfg(unix)]
@@ -1364,7 +1364,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
 /// `events`). `None` when `args` names a mux scope.
 #[cfg(unix)]
 fn run_app_scope(args: &[String]) -> Option<i32> {
-    let (global, command_args) = parse_globals(args).ok()?;
+    let (global, command_args) = machine_gate::app_words(args)?;
     if has_help_option(&command_args) || command_args.first().is_some_and(|word| word == "help") {
         return extra_help::print(&command_args);
     }

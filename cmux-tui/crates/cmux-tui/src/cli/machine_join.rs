@@ -1258,10 +1258,8 @@ fn minted_by(value: Option<&Value>) -> Option<String> {
     text.map(clean).filter(|text| !text.is_empty())
 }
 
-/// `text` without control characters, so server text cannot drive the terminal.
-pub(super) fn clean(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_owned()
-}
+/// Text of the server without what drives or misleads a terminal.
+pub(super) use acpmux::shown_name::clean;
 
 /// Milliseconds since the epoch from RFC 3339 text, epoch milliseconds, or epoch seconds.
 pub(super) fn epoch_ms(value: &Value) -> Option<u64> {
