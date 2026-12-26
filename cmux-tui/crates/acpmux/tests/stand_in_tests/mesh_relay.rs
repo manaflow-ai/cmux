@@ -1833,14 +1833,13 @@ async fn only_a_same_person_mesh_start_gets_the_full_access_host_profile() {
         ("mixed-empty", false, "approve-all", Some(true), true, Some("")),
         ("mixed-own", true, "approve-all", None, true, Some("person-1")),
     ] {
-        let grant: MeshControlFrom = serde_json::from_value(if mixed_grant {
-            json!({"sameUser": true, "daemonId": "inst_a", "ops": ["start"]})
-        } else if same_person {
-            json!({"sameUser": true})
-        } else {
-            json!({"daemonId": "inst_a", "ops": ["start"]})
-        })
-        .unwrap();
+        // Hold maxPolicy at approve-all so only the sender's identity can confer ownership.
+        let mut grant = MeshControlFrom::same_user();
+        if mixed_grant || !same_person {
+            grant.daemon_id = "inst_a".into();
+            grant.same_user = mixed_grant;
+            grant.ops = vec!["start".into()];
+        }
         let hook = MeshControlHook::new(vec![grant], Some(dir.path().join(format!("{name}.json"))))
             .with_own_user(Arc::new(|| Some("person-1".into())));
         let mut request = message(name, "", Kind::Control);
@@ -1864,12 +1863,12 @@ async fn only_a_same_person_mesh_start_gets_the_full_access_host_profile() {
     hub.shutdown_all().await;
 }
 
-/// A relayed start runs under the owner's grant for its sender (`maxPolicy`): an entry without one
-/// holds an approve-all start to `ask` as a remote chain, and only an entry granting approve-all
-/// (what `host join` writes for the person's own machines) starts this machine's own chat in the
-/// policy it names (cmux#50026).
+/// `maxPolicy` caps a relayed start. Even an approve-all daemon grant stays remote unless
+/// the hub-stamped user also matches a sameUser grant (cmux#50026).
 #[tokio::test]
 async fn a_relayed_start_runs_under_the_senders_max_policy() {
+    use acpmux::config::PermissionPolicy::{ApproveAll, ApproveEdits};
+
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let cwd = root.join("project");
@@ -1879,26 +1878,26 @@ async fn a_relayed_start_runs_under_the_senders_max_policy() {
     config.web_roots = vec![root.to_string_lossy().into_owned()];
     config.web_asking_modes.insert("fake".into(), vec!["normal".into(), "strict".into()]);
     let hub = Hub::new(config, Box::new(MemoryStore::default()));
-    let start = |id: &str| {
+    let daemon = |max_policy| MeshControlFrom {
+        daemon_id: "inst_a".into(),
+        same_user: false,
+        ops: vec!["start".into()],
+        max_policy,
+    };
+    for (id, grant, policy, remote) in [
+        ("capped-default", daemon(None), "ask", true),
+        ("capped-edits", daemon(Some(ApproveEdits)), "approve-edits", true),
+        ("daemon-only", daemon(Some(ApproveAll)), "approve-all", true),
+        ("owner-grant", MeshControlFrom::same_user(), "approve-all", false),
+    ] {
+        let hook = MeshControlHook::new(vec![grant], Some(dir.path().join(format!("{id}.json"))))
+            .with_own_user(Arc::new(|| Some("person-1".into())));
         let mut request = message(id, "", Kind::Control);
+        request.from.user = Some("person-1".into());
         request.body = json!({"version": 1, "params": {"cwd": cwd, "mcpServers": [],
             "_meta": {"acpmux": {"harness": "fake", "name": id, "policy": "approve-all"}}}})
         .to_string();
-        request
-    };
-    let entry = |extra: Value| {
-        let mut entry = json!({"daemonId": "inst_a"});
-        entry.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        serde_json::from_value::<MeshControlFrom>(entry).unwrap()
-    };
-    for (id, extra, policy, remote) in [
-        ("capped-default", json!({}), "ask", true),
-        ("capped-edits", json!({"maxPolicy": "approve-edits"}), "approve-edits", true),
-        ("owner-grant", json!({"maxPolicy": "approve-all"}), "approve-all", false),
-    ] {
-        let hook =
-            MeshControlHook::new(vec![entry(extra)], Some(dir.path().join(format!("{id}.json"))));
-        let ack = hook.control(&hub, &start(id)).await.unwrap();
+        let ack = hook.control(&hub, &request).await.unwrap();
         assert_eq!(ack.state, AckState::Delivered, "{id}: {ack:?}");
         let meta = hub.resolve(id).unwrap().meta();
         assert_eq!(meta.permission_policy.as_deref(), Some(policy), "{id}");
