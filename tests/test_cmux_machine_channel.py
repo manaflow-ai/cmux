@@ -1337,6 +1337,37 @@ class CloudMachineRevoke(unittest.TestCase):
         self.assert_ok(self.point(self.build("e" * 40, COMMITTED_AT + 900, "5" * 64), run_id="8"))
         self.assertEqual(self.now()["commit"], "e" * 40)
 
+    def test_a_take_back_names_the_newer_images_it_leaves_out(self):
+        self.two_builds()
+        old, unread = "9" * 40, "c" * 40
+        for commit, at in ((self.NEXT, COMMITTED_AT + 600), (old, COMMITTED_AT - 600)):
+            self.assert_ok(self.point(self.build(commit, at, commit[0] * 64, purpose="cmux-linux-release"), run_id=commit[0]))
+        rolls = self.tmp / "rolls"
+        rolls.mkdir()
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(COMMITTED_AT + 900))
+        for commit, result in ((self.GOOD, "pushed"), (self.BAD, "pushed"), (self.NEXT, "pushed"), (old, "pushed"),
+                               (unread, "pushed"), ("8" * 40, "not-run")):
+            (rolls / f"{commit[0]}.json").write_text(json.dumps(
+                {"cmux_tui": commit, "recorded_at": stamp, "promotion": {"result": result}}))
+
+        def report(*bad):
+            def get(url, path):
+                source = self.r2 / url.removeprefix("https://files.cmux.com/")
+                if source.is_file():
+                    shutil.copyfile(source, path)
+                return source.is_file()
+            payload = self.revoke(self.GOOD, bad)
+            with mock.patch.object(revoker, "get", get), contextlib.redirect_stdout(io.StringIO()) as said:
+                revoker.main(["cloud-machine-revoke.py", "images", "--payload", str(payload), "--rolls", str(rolls),
+                              "--keys", str(self.repo / KEYS_PATH), "--work", str(self.tmp / "work")])
+            return said.getvalue()
+        said = report(self.BAD)
+        self.assertIn(f'-f revoke="{unread} {self.NEXT}"', said)
+        self.assertIn(f"maybe not newer: {unread[:12]}", said)
+        (rolls / "c.json").unlink()
+        self.assertIn(f'-f revoke="{self.NEXT}"', report(self.BAD))
+        self.assertIn("is on the list", report(self.BAD, self.NEXT))
+
     def test_an_urgent_build_goes_ahead_with_its_reason(self):
         self.two_builds()
         at_ten = self.build(self.NEXT, COMMITTED_AT + 120, "4" * 64, pct=10)
