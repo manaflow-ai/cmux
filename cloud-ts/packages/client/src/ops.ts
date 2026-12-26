@@ -327,6 +327,10 @@ class Turn {
 
 const settled = (s: TurnState) => s === "ended" || s === "failed" || s === "permission_waiting" || s === "question_waiting" || s === "ready";
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** How long a resume waits for its machine to run (the server gives one wake 60 s), how often it reads, and asks again. */
+const RESUME_WAIT_S = 90;
+const RESUME_READ_MS = 500;
+const RESUME_ASK_MS = 5_000;
 const round = (n: number) => Math.round(n * 10) / 10;
 
 const fileView = (e: FsEntry) => ({ name: e.name, path: e.path, type: e.type, size: e.size, mtime: e.mtime, mode: e.mode, ...(e.target ? { target: e.target } : {}) });
@@ -685,7 +689,7 @@ export class Ops {
     return { ...machineView(l?.machine ?? m), ...(l ? { keep_until: l.keepUntil } : {}) };
   }
 
-  private async act(sel: string | undefined, action: "pause" | "resume" | "delete") {
+  private async act(sel: string | undefined, action: "pause" | "delete") {
     const m = await this.machine(sel);
     await this.core(`machine ${m.id}`, this.client.machineAction(m.id, action));
     if (action === "delete") return { machine_id: m.id, name: m.name, deleted: true };
@@ -695,8 +699,34 @@ export class Ops {
   machinePause(a: { machine?: string } = {}) {
     return this.act(a.machine, "pause");
   }
-  machineResume(a: { machine?: string } = {}) {
-    return this.act(a.machine, "resume");
+  /**
+   * Resumes a machine and answers once it runs. The server takes a resume of a machine whose pause has not landed
+   * as nothing to do, so one read after it could say `pausing` and count as done: read until it runs, ask again
+   * while it still reads `pausing` or `paused`, and answer an error when it does not run in time.
+   */
+  async machineResume(a: { machine?: string } = {}) {
+    const m = await this.machine(a.machine);
+    const what = `machine ${m.id}`;
+    const waitMs = this.waitMs(undefined, RESUME_WAIT_S);
+    const end = Date.now() + waitMs;
+    for (let asked = Number.NEGATIVE_INFINITY, state = "paused"; ; await sleep(RESUME_READ_MS)) {
+      if ((state === "paused" || state === "pausing") && Date.now() - asked >= RESUME_ASK_MS) {
+        await this.core(what, this.client.machineAction(m.id, "resume"));
+        asked = Date.now();
+      }
+      const { machine } = await this.core(what, this.client.call<{ machine: MachineInfo }>("GET", `/v1/machines/${m.id}`));
+      state = machine.state;
+      if (state === "ready" || state === "busy") return machineView(machine);
+      if (state === "deleted" || state === "error")
+        throw new OpError("machine.not_resumable", `${what} can't be resumed (state: ${state}).`, EXIT.failed, machineView(machine));
+      if (Date.now() >= end || this.o.signal?.aborted)
+        throw new OpError(
+          "machine.start_pending",
+          `${what} isn't running after ${Math.round(waitMs / 1000)} s (last state: ${state}). Run the same command again.`,
+          EXIT.timeout,
+          machineView(machine),
+        );
+    }
   }
   machineDelete(a: { machine?: string } = {}) {
     return this.act(a.machine, "delete");
