@@ -10,16 +10,27 @@
 # its checks and Resources/bin are what the phase made before.
 set -euo pipefail
 state="$RUNNER_TEMP/nightly-helper-builds"
-# The app build matrix passes the exact slice set for this variant. Keep the
-# helper bundling phase on that same set. Expanding an x86_64 release to a
-# universal helper request makes the x86 job reject its correctly thin binary.
-archs="$NIGHTLY_COMPILE_ARCHS"
+# Release builds thin Intel helpers too. Use the same slices as the three background builds.
+archs="${NIGHTLY_COMPILE_ARCHS:-}"
+case "$archs" in
+  arm64|x86_64|"arm64 x86_64") ;;
+  *) echo "error: unsupported NIGHTLY_COMPILE_ARCHS '$archs' for app helpers" >&2; exit 2 ;;
+esac
 phase_env=(SRCROOT="$PWD" CONFIGURATION=Release ARCHS="$archs"
   TARGET_BUILD_DIR="$PWD/build-universal/Build/Products/Release"
   UNLOCALIZED_RESOURCES_FOLDER_PATH=cmux.app/Contents/Resources
   TARGET_TEMP_DIR="$RUNNER_TEMP/nightly-helper-bundle")
 [ -d "build-universal/Build/Products/Release/cmux.app/Contents/Resources" ] || { echo "no Release cmux.app to bundle into" >&2; exit 1; }
-python3 scripts/ci/background_build.py join --state "$state" optchat-chief
+if ! python3 scripts/ci/background_build.py join --state "$state" optchat-chief; then
+  # nightly tip-compile-red: no compile before the nightly builds the Chief (#81610 broke it on 2026-12-13 and six
+  # nightlies failed here in a row). A compiler error is the commit's: record it so the tick holds its descendants
+  # until one touches the failing file (request-nightly-next.sh, red_ancestor_holds).
+  if [[ "${BUILD_TRACK:-}" == nightly-next && -f scripts/ci/nightly_golden.py ]]; then
+    python3 -I scripts/ci/nightly_golden.py red --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
+      --log "$state/optchat-chief.log" --source "nightly OptChat Chief bundle" --alert || true
+  fi
+  exit 1
+fi
 env "${phase_env[@]}" CMUX_NEXT_OPTCHAT_CHIEF_BIN="${CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN:?}" \
   CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1 scripts/cmux-next/bundle-optchat-chief.sh
 # The iPhone host does not hold the nightly (Leo, 2026-11-25: "are we able to decouple"): a failed build
@@ -47,8 +58,9 @@ if [ -n "$host_bin" ]; then
   env "${phase_env[@]}" CMUX_NEXT_MOBILE_HOST_BIN="$host_bin" \
     CMUX_NEXT_REQUIRE_MOBILE_HOST=1 scripts/cmux-next/bundle-mobile-host.sh
 fi
-# The Screen Sharing helper is a part too: a failed build ships the nightly without it. The app's existing
-# in-process fallback serves a build that carries none, with its own permission identity, and says so as a stale part.
+# The Screen Sharing helper is a part too: a failed build does not stop this build, and says so as a stale part
+# (cmux#59422). Screen Sharing has an in-process fallback; Computer Use does not, so the nightly-next final
+# publication gate refuses an app without the helper (publish-require-computer-use-helper.sh), naming this step's log.
 # Its build output lives in this run's RUNNER_TEMP, so there is no earlier copy to fall back to.
 if python3 scripts/ci/background_build.py join --state "$state" screen-sharing-helper; then
   env "${phase_env[@]}" CMUX_NEXT_SCREEN_HELPER_BIN="${CMUX_NEXT_SCREEN_HELPER_PENDING_BIN:?}" \
