@@ -206,6 +206,8 @@ type Turn = {
   cancelled: boolean;
   /** Cloud has the prompt: what its log says from here on is this turn's. */
   sent?: boolean;
+  /** The prompt's id in the thread's log, from its `user` event: until that is seen, no turn that runs is this one's. */
+  promptId?: string;
   failed?: string;
   timer?: ReturnType<typeof setTimeout>;
   /** The stop of the last machine turn that ended under this prompt. */
@@ -230,6 +232,8 @@ type Session = SessionRecord & {
   tools: Set<string>;
   /** Prompts sent as a steer that have not started a turn of their own. */
   steers: Set<string>;
+  /** The machine turn under way: the id of its prompt, "" for one that names none. None is known: undefined. */
+  running?: string;
   configuring?: Configuring;
   /** A `session/load` waiting for its snapshot. */
   loading?: { resolve: () => void; reject: (e: Error) => void; replay: boolean };
@@ -1023,7 +1027,7 @@ export class Bridge {
   }
 
   private persist(s: Session) {
-    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
+    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, running: _n, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
     this.store.put(id, rec);
   }
 
@@ -1461,6 +1465,7 @@ export class Bridge {
     switch (ev.t) {
       case "user":
         if (ev.steer && ev.id && live && s.turn) s.steers.add(ev.id);
+        else if (live && s.turn && ev.id) s.turn.promptId ??= ev.id;
         // cmux drew the prompt it sent; only a replayed log needs it said again.
         // Words that came with no prompt of cmux's running (a turn made on this computer and
         // carried up by a second move, another client's prompt) were not drawn here either.
@@ -1595,15 +1600,23 @@ export class Bridge {
         return;
       case "turn_start":
         // A steer the harness could not take into the turn now runs as the next one.
-        if (ev.id) s.steers.delete(ev.id);
+        if (ev.id && s.steers.delete(ev.id) && s.turn) s.turn.promptId = ev.id;
+        s.running = ev.id ?? "";
         return;
-      case "turn_end":
+      case "turn_end": {
+        const ended = s.running;
+        s.running = undefined;
         if (!live || !s.turn) return;
+        // The turn before (one made by a move, or by another client) can end after cmux sent this prompt. Taken for the
+        // prompt's own end, the chat read as done, with no reply, while its agent worked on.
+        const before = ended !== undefined && (s.turn.promptId === undefined || (ended !== "" && ended !== s.turn.promptId));
+        if (before && !s.turn.cancelled) return;
         s.turn.stop = ev.stop;
         // The machine interrupted the turn for a steer: the chat's prompt goes on with the
         // steered one. Its `status: idle` ends the prompt if nothing follows after all.
         if (ev.stop === "cancelled" && !s.turn.cancelled && s.steers.size) return;
         return this.endTurn(s, ev.stop);
+      }
       case "status":
         // The stage of a start (machine, clone, harness), for the start card.
         if (ev.status === "starting" && ev.detail) s.stage = ev.detail;
