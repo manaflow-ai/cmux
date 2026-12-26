@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "build": "5193553595201",
+  "notes": "notes/5193553595201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89714,
+      "title": "log reader: count why cmux-api gives a personal team no VM account",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89421,
+      "title": "acpmux tests: keep the scratch folder out of a folder another user owns",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89692,
+      "title": "Cloud: a machine agent's protocol version is read as a range",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89708,
+      "title": "cloud-ts: a turn on your own login goes on after a long quiet command",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89687,
+      "title": "Cloud journey: the pause lab has a hanging round and names the connection behind each packet",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89703,
+      "title": "Log reader: say what became of the teams whose VM account was not ready",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89701,
+      "title": "Cloud machine channel: a build keeps its place for 12 hours, not 3",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89513,
+      "title": "cloud-ts: the exit of a closed shell does not end the terminal opened again under its id",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89693,
+      "title": "cmux-vm: count the VM slots held by service creates that are over",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89700,
+      "title": "backend: a contract migration waits until the version before is gone",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89585,
+      "title": "Closing a pane focuses the right one when the layout gains columns",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89585/hv-36f5ded10cb0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89681,
+      "title": "Cloud journey: the pause lab counts only a pause with exactly one agent",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89077,
+      "title": "live sync: offer the file a sync that died left behind",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
