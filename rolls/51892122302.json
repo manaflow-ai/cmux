@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51892122302",
+  "recorded_at": "2026-12-26T03:58:38Z",
+  "reason": "cmux-tui 5ae9179156d7 changes the image's cmux-tui (pinned fdc267c78300)",
+  "dry_run": false,
+  "cmux_tui": "5ae9179156d77034a65b605d575b1d47f7dc78bf",
+  "fixes": [
+    {
+      "sha": "5ae9179156d77034a65b605d575b1d47f7dc78bf",
+      "mergedAt": "2026-12-26T03:14:21Z",
+      "subject": "Hide Alerts works on a group again (#89259)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T03:58:38Z",
+    "snapshot_id": "sh-b29d5d0b87e246bdbd08a07cb789db31",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51892122302): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1ebf67f857fd099514938d16ef2259154075d73b",
+    "image": "cloud-native-auto-5ae91791-51892122302-1",
+    "revision": "ci-51892122302-1",
+    "at": "2026-12-26T03:58:38Z"
+  },
+  "rolled_back": false
+}
