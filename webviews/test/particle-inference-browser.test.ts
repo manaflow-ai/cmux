@@ -108,8 +108,15 @@ await requireBrowserLane("particle-inference-browser.test.ts", async () => {
   async function picker(variant: string): Promise<Page> {
     const page = await browser!.newPage({ viewport: { width: 720, height: 640 } });
     await page.goto(`http://127.0.0.1:${port}${galleryFrame("agent-pane.composer-pickers", { variant })}`);
-    await page.locator(".acpmux-chips").waitFor();
-    await page.getByRole("button", { name: "Model" }).click();
+    // These variants open Model themselves and check the rendered labels, geometry and focus.
+    // The frame is ready only after those interactions finish. The gallery separately grades frame timing.
+    await page.waitForFunction(() => ["1", "error"].includes(document.documentElement.dataset.galleryReady ?? ""));
+    expect(await page.evaluate(() => document.documentElement.dataset.galleryReady)).toBe("1");
+    const report = await page.evaluate(() => window.cmuxGalleryPlayReport);
+    expect(report).toBeDefined();
+    expect(report?.error).toBeUndefined();
+    expect(report?.motion?.status).not.toBe("fail");
+    expect(report?.steps.flatMap((step) => step.popupProblems ?? [])).toEqual([]);
     await page.locator('.acpmux-cols-list[role="listbox"] .acpmux-cols-row[role="option"]').first().waitFor();
     return page;
   }
@@ -129,9 +136,14 @@ await requireBrowserLane("particle-inference-browser.test.ts", async () => {
   test("prepaid ZDR remains an explicit action instead of silently downgrading", async () => {
     const page = await picker("cloud-prepaid");
     const action = page.locator(".acpmux-cols-credits");
-    expect(await action.textContent()).toBe("Use credits · ZDR · Particle-1");
+    // Keyboard navigation highlights DeepSeek and tabs to its action. It must leave the free
+    // Particle-1 row selected until the user explicitly chooses another route.
+    expect(await action.textContent()).toBe("Use credits · ZDR · DeepSeek V4.1 Flash");
     expect(await action.isEnabled()).toBe(true);
-    expect(await page.locator('.acpmux-cols-row[role="option"]').first().getAttribute("aria-selected")).toBe("true");
+    expect(await action.evaluate((button) => document.activeElement === button)).toBe(true);
+    const selected = page.locator('.acpmux-cols-row[role="option"][aria-selected="true"]');
+    expect(await selected.locator(".acpmux-cols-name").textContent()).toBe("Particle-1");
+    expect(await selected.locator(".acpmux-cols-tag").textContent()).toBe("Free · Non-ZDR");
     await page.close();
   });
 });
