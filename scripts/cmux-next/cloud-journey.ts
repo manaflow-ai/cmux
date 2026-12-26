@@ -6274,6 +6274,24 @@ export function stubGatewayRecheck(body: unknown): "keep" | "off" {
   return g && typeof g === "object" && g.mode === "gateway" ? "off" : "keep";
 }
 
+/**
+ * When a delete of this failed machine failed before (ms), or null. The platform stamps `error.at` at each failed
+ * delete and asks again by itself every 10 min, so an error later than the age the sweep takes a failed machine at
+ * (FAILED_JOURNEY_MS) is a delete's: a create that failed carries its own, minutes after created_at.
+ */
+export function deleteFailedAt(row: any): number | null {
+  const at = row?.error?.at;
+  if (row?.status !== "failed" || typeof at !== "number" || typeof row.created_at !== "number") return null;
+  return at - row.created_at > FAILED_JOURNEY_MS ? at : null;
+}
+
+/**
+ * How long the sweep keeps asking for one machine's delete. One whose delete failed before is asked once, with no
+ * wait: one test machine nothing could delete for a month cost every sweep DELETE_BUDGET_MS, up to four sweeps a
+ * staging deploy, and run 51890458409 ran out of its 45 min.
+ */
+export const sweepDeleteBudgetMs = (row: any): number => (deleteFailedAt(row) === null ? DELETE_BUDGET_MS : 0);
+
 export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS, longMs = LONG_JOURNEY_MS, shortMs = SHORT_JOURNEY_MS, dayMs = DAY_JOURNEY_MS): StaleMachine[] {
   const out: StaleMachine[] = [];
   for (const r of rows) {
@@ -8119,7 +8137,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           }
           // Each row is logged before its delete, so a wrong pick can be traced to the machine it took.
           console.log(`sweep: deleting ${m.id} "${m.name}" status ${m.status} created ${m.created}`);
-          await api.deleteMachine(m.id, `${tag}-sweep-${m.id}`).catch((e) => failed.push(`${m.id}: ${err(e)}`));
+          const row = rows.find((r) => String(r?.id ?? r?.machine_id ?? "") === m.id);
+          const before = deleteFailedAt(row);
+          const again = before === null ? "" : ` (asked once: its delete failed before, last at ${new Date(before).toISOString()})`;
+          await api.deleteMachine(m.id, `${tag}-sweep-${m.id}`, sweepDeleteBudgetMs(row)).catch((e) => failed.push(`${m.id}${again}: ${err(e)}`));
         }
         // The account's count by state before and after, so a run's log shows whether the account is shrinking.
         const after = await listAllMachines((params) => api.read("cloud.machine.list", params)).then((r) => `${r.length} machines: ${machinesByState(r)}`, (e) => `list failed: ${err(e)}`);
