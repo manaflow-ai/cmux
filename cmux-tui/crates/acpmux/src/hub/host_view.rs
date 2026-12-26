@@ -271,8 +271,18 @@ impl Hub {
     pub(super) fn read_host_records_in(
         dir: &std::path::Path,
     ) -> Option<(super::hosts::HostRecords, HashMap<String, String>)> {
+        let (good, bad) = crate::agent_host::load_records(dir).ok()?;
+        Some(Self::host_records_of(dir, good, bad))
+    }
+
+    /// [`Hub::read_host_records_in`] of records already read: the store load's come from the
+    /// table the previous daemon handed over when it left one (`agent_host/handoff_table.rs`).
+    pub(super) fn host_records_of(
+        dir: &std::path::Path,
+        good: Vec<(std::path::PathBuf, crate::agent_host::HostRecord)>,
+        bad: Vec<crate::agent_host::UnreadableRecord>,
+    ) -> (super::hosts::HostRecords, HashMap<String, String>) {
         use crate::agent_host::{self, Liveness};
-        let (good, bad) = agent_host::load_records(dir).ok()?;
         let mut unreadable = HashSet::new();
         let mut live = HashSet::new();
         let mut held = HashMap::new();
@@ -303,7 +313,7 @@ impl Hub {
             unreadable.insert(b.session_id.clone());
             live.insert(b.session_id);
         }
-        Some((super::hosts::HostRecords { live, unreadable }, held))
+        (super::hosts::HostRecords { live, unreadable }, held)
     }
 
     /// A chat's status changed. When a harness came up or went (every start and stop of a host
