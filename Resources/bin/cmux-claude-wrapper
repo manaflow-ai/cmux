@@ -484,9 +484,20 @@ cmux_socket_available() {
     [[ -n "$cmux_bin" ]] || return 1
 
     # Keep stale/hung socket checks bounded so claude startup does not block
-    # behind the CLI default timeout (15s).
-    CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC=0.75 \
-        "$cmux_bin" --socket "$socket" ping >/dev/null 2>&1
+    # behind the CLI default timeout (15s). A busy app (for example while it
+    # restores many workspaces) can miss a single ping although its socket is
+    # live, and a miss turns off hooks for the whole session, so retry a few
+    # times while the socket node is still there.
+    local attempt
+    for attempt in 1 2 3; do
+        if CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC=0.75 \
+            "$cmux_bin" --socket "$socket" ping >/dev/null 2>&1; then
+            return 0
+        fi
+        [[ "$attempt" -lt 3 && -S "$socket" ]] || return 1
+        /bin/sleep 0.2
+    done
+    return 1
 }
 
 resolve_hook_cmux_bin() {
