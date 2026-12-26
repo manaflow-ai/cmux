@@ -68,7 +68,7 @@ final class ClassicCloudNewMachineButton: NSView {
         button.themedToolTip = ClassicCloudStrings.newCloudMachine
         button.themedToolTipShortcut = shortcut?()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            MainActor.assumeIsolated { self?.commandChanged(event.modifierFlags) }
+            self?.commandChanged(event.modifierFlags)
             return event
         }
     }

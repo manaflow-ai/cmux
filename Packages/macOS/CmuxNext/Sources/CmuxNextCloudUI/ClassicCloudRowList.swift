@@ -104,7 +104,7 @@ final class ClassicCloudRowList: NSStackView {
         private func show(_ buttons: [Button]) {
             guard buttons != shownButtons else { return }
             shownButtons = buttons
-            hoverButtons.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            hoverButtons.arrangedSubviews.forEach { $0.removeFromSuperview() } // visible-only: one row's own hover buttons, three at most
             for button in buttons {
                 let view = ClassicCloudPressButton(label: button.label, image: .icon(symbol: button.symbol, size: 11))
                 view.themedToolTip = button.label

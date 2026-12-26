@@ -2,17 +2,24 @@ public import AppKit
 
 /// A menu row that runs a closure.
 final class ClassicCloudMenuItem: NSMenuItem {
-    private let run: () -> Void
+    private var run: () -> Void = {}
 
-    init(title: String, symbol: String, run: @escaping () -> Void) {
+    convenience init(title: String, symbol: String, run: @escaping () -> Void) {
+        self.init(title: title, action: #selector(press), keyEquivalent: "")
         self.run = run
-        super.init(title: title, action: #selector(press), keyEquivalent: "")
         target = self
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("made in code") }
+    /// AppKit copies menu rows; the copy runs the same closure.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? ClassicCloudMenuItem {
+            item.run = run
+            item.target = item
+        }
+        return copy
+    }
 
     @objc private func press() { run() }
 }
