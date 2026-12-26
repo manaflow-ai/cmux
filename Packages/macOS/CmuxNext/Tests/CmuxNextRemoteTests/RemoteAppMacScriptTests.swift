@@ -21,6 +21,7 @@ struct RemoteAppMacScriptTests {
 
     nonisolated static let appRuns: [Processes] = [
         Processes(name: "the app", executables: ["/bin/zsh", app]),
+        Processes(name: "a development build", executables: ["/tmp/x/cmux DEV tag.app/Contents/MacOS/cmux DEV tag"]),
         Processes(name: "the app's daemon with the app closed", executables: [appDaemon]),
         Processes(name: "the app's agent daemon", executables: ["/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux"]),
         Processes(name: "a daemon of the app's session from elsewhere", executables: ["/tmp/build/cmux-tui"],
@@ -48,6 +49,13 @@ struct RemoteAppMacScriptTests {
             return (output, shell.terminationStatus)
         }
 
+        /// A stand-in for a tool there.
+        func tool(_ name: String, _ text: String) throws {
+            let file = root.appendingPathComponent("tools").appendingPathComponent(name)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+
         /// The calls the installed cmux-tui got.
         var calls: String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
         func remove() { try? FileManager.default.removeItem(at: root) }
@@ -55,7 +63,8 @@ struct RemoteAppMacScriptTests {
 
     private static let oldBuild = "old"
 
-    private func machine(_ processes: Processes, system: String = "Darwin", installed: Bool = true, stageOnly: Bool = false) throws -> Machine {
+    private func machine(_ processes: Processes, system: String = "Darwin", installed: Bool = true, stageOnly: Bool = false,
+                         appStartsAtProbe: Bool = false) throws -> Machine {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent("ram-\(UUID().uuidString.prefix(8))")
         for name in ["bin", "tools"] { try files.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true) }
@@ -77,6 +86,7 @@ struct RemoteAppMacScriptTests {
           *comm=*) cat <<'LIST'
         \((["/sbin/launchd"] + processes.executables).joined(separator: "\n"))
         LIST
+          [ ! -e '\(root.path)/app-started' ] || echo '\(Self.app)'
           ;;
           *) cat <<'LIST'
         \((["/sbin/launchd"] + processes.commands).joined(separator: "\n"))
@@ -86,7 +96,7 @@ struct RemoteAppMacScriptTests {
         """)
         let binary = root.appendingPathComponent("bin/cmux-tui")
         let newBuild = root.appendingPathComponent("new-build")
-        try "#!/bin/sh\necho '{\"app\":\"cmux-tui\"}'\n".write(to: newBuild, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\n\(appStartsAtProbe ? "touch '\(root.path)/app-started'" : ":")\necho '{\"app\":\"cmux-tui\"}'\n".write(to: newBuild, atomically: true, encoding: .utf8)
         let commit = String(repeating: "b", count: 40)
         let manifest = try CmuxTUIManifest.decode(Data(#"{"sourceCommit":"\#(commit)","binaries":{"cmux-tui-test":"\#(SHA256File.hex(of: newBuild))"}}"#.utf8))
         var plan = try RemoteInstallPlan(commit: commit, artifact: "cmux-tui-test", manifest: manifest, remoteBinary: binary.path)
@@ -116,17 +126,26 @@ struct RemoteAppMacScriptTests {
         defer { machine.remove() }
         // The daemon the link reached: a process whose command line reads as the session's cmux-tui.
         let host = try SSHHost(destination: SSHDestination(parsing: "drill"), remoteBinary: machine.binary.path)
-        let daemon = Process()
-        daemon.executableURL = URL(fileURLWithPath: "/bin/bash")
-        daemon.arguments = ["-c", "while :; do read -r -t 5 _ < <(:); done", "cmux-tui", "--headless", "--session", host.session]
-        try daemon.run()
+        let daemon = try Self.daemon(of: host)
         defer { if daemon.isRunning { daemon.terminate() } }
         let result = try machine.run(RemoteInstallPlan.restartScript(host: host, daemonPID: daemon.processIdentifier))
         #expect(result.status == 0, "\(result.output)")
         #expect(machine.calls.isEmpty, "the installed cmux-tui was asked: \(machine.calls)")
+        #expect(Self.keepsRunning(daemon), "the daemon was signalled")
+    }
+
+    private static func daemon(of host: SSHHost) throws -> Process {
+        let daemon = Process()
+        daemon.executableURL = URL(fileURLWithPath: "/bin/bash")
+        daemon.arguments = ["-c", "while :; do read -r -t 5 _ < <(:); done", "cmux-tui", "--headless", "--session", host.session]
+        try daemon.run()
+        return daemon
+    }
+
+    private static func keepsRunning(_ daemon: Process) -> Bool {
         let deadline = Date().addingTimeInterval(1)
         while daemon.isRunning, Date() < deadline { usleep(50_000) } // test harness poll, bounded
-        #expect(daemon.isRunning, "the daemon was signalled")
+        return daemon.isRunning
     }
 
     /// The restart of the agent daemon before a new chat, or after an install.
@@ -140,6 +159,43 @@ struct RemoteAppMacScriptTests {
         // The person's own click on Restart asks no more.
         #expect(try machine.run(shutdown).status == 0)
         #expect(machine.calls.contains("acp daemon shutdown --keep-agents --restart"))
+    }
+
+    /// The app starts after the script's first look: `probe`, while the new build proves it runs; `swap`, between a
+    /// stage-only install's staging and its swap; `restart`, while the restart script stops the sidecar.
+    @Test(arguments: [false, true])
+    func anAppThatStartsDuringAnInstallIsLeftAlone(_ stageOnly: Bool) throws {
+        let machine = try machine(Processes(name: "none yet"), stageOnly: stageOnly, appStartsAtProbe: true)
+        defer { machine.remove() }
+        let result = try machine.run(machine.plan.uploadScript)
+        #expect(result.status == 20, "\(result.output)")
+        #expect(try isOld(machine))
+        #expect(!FileManager.default.fileExists(atPath: machine.binary.path + ".staged"))
+        #expect(!FileManager.default.fileExists(atPath: machine.plan.stagePath))
+    }
+
+    /// The same between the staging and the swap: the app's start is what the busy check's `lsof` runs into.
+    @Test func anAppThatStartsBeforeTheSwapIsLeftAlone() throws {
+        let machine = try machine(Processes(name: "none yet"), stageOnly: true)
+        defer { machine.remove() }
+        try machine.tool("lsof", "#!/bin/sh\ntouch '\(machine.root.path)/app-started'\nexit 1\n")
+        let result = try machine.run(machine.plan.uploadScript)
+        #expect(result.status == 20, "\(result.output)")
+        #expect(try isOld(machine))
+        #expect(!FileManager.default.fileExists(atPath: machine.binary.path + ".staged"))
+    }
+
+    @Test func anAppThatStartsDuringARestartKeepsItsDaemon() throws {
+        let machine = try machine(Processes(name: "none yet"))
+        defer { machine.remove() }
+        try "#!/bin/sh\ntouch '\(machine.root.path)/app-started'\n".write(to: machine.binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: machine.binary.path)
+        let host = try SSHHost(destination: SSHDestination(parsing: "drill"), remoteBinary: machine.binary.path)
+        let daemon = try Self.daemon(of: host)
+        defer { if daemon.isRunning { daemon.terminate() } }
+        let result = try machine.run(RemoteInstallPlan.restartScript(host: host, daemonPID: daemon.processIdentifier))
+        #expect(result.output.contains("cmux-restart-skipped"), "\(result.output)")
+        #expect(Self.keepsRunning(daemon), "the daemon was signalled")
     }
 
     /// The first cmux-tui there replaces nothing.
@@ -157,6 +213,8 @@ struct RemoteAppMacScriptTests {
                              commands: ["/opt/tools/.local/bin/cmux-tui --headless --session main", "cmux-tui remote-link --stdio --session cmux-app",
                                         "vim /Applications/cmux.app/Contents/MacOS/cmux"])),
         ("Linux", Processes(name: "no process list", fails: true)),
+        ("Linux", Processes(name: "a daemon of a session named as the app's", executables: ["/opt/tools/.local/bin/cmux-tui"],
+                            commands: ["/opt/tools/.local/bin/cmux-tui --headless --session cmux-app", "cmux-tui --headless --session cmux-app-dev"])),
     ])
     func aMachineWithoutTheAppIsUpdated(_ system: String, _ processes: Processes) throws {
         let machine = try machine(processes, system: system)

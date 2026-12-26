@@ -250,6 +250,23 @@ import Testing
         #expect(text.contains("remote mux owner exited"))
     }
 
+    /// An older cmux-tui there that nothing may replace (the cmux app runs on that Mac): the machine says what
+    /// to do, and the link goes on redialing, so it still connects by itself once it can.
+    @Test func aRemoteLeftToItsAppSaysWhatToDoAndStillConnects() async throws {
+        let fixture = try Fixture(["remote-fails"])
+        defer { fixture.close() }
+        let text = RemoteStrings.installFailure(RemoteInstallError.appRunsThere, at: "~/tools/cmux-tui")
+        #expect(text.contains("~/tools/cmux-tui"), "it names the file to move: \(text)")
+        let link = fixture.session.link
+        await link.onRemoteFailure { await link.refuseInstallToConnect(text) }
+        await fixture.open()
+        try await Self.waitUntil("the reason shows") { fixture.session.linkStatus == .installFailed(text) }
+        fixture.mark("reachable")
+        try await Self.waitUntil("the link connected by itself") { fixture.connected && fixture.session.linkStatus == .connected }
+        #expect(await !link.refuseInstallToConnect(text), "a connected machine keeps its link")
+        #expect(fixture.spawns == 1)
+    }
+
     /// A session in use ends the link and waits for the person, also when the link's output still holds
     /// an earlier dial's refused connection.
     @Test func aSessionInUseStopsRedialingWhateverAnEarlierDialSaid() async throws {
