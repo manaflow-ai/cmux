@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { cloudChatOf, mayFollow } from "./followToCloud";
+import { cloudChatOf, mayFollow, stillTheLastMove } from "./followToCloud";
 import type { AcpmuxSnapshot } from "./model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -45,6 +45,14 @@ test("text or a file in the composer, or a place further up, keeps the tab where
   expect(mayFollow(empty, { rowId: "user-9", offset: 0 })).toBe(false);
 });
 
+test("a log that cannot be read moves no tab", async () => {
+  const at = { sessionId: "s-1", seq: 7 };
+  expect(await stillTheLastMove(at, async () => ({ events: [] }))).toBe(true);
+  expect(await stillTheLastMove(at, async () => ({ events: [{ seq: 8 }] }))).toBe(false);
+  expect(await stillTheLastMove(at, async () => ({}))).toBe(false);
+  expect(await stillTheLastMove(at, () => Promise.reject(new Error("closed")))).toBe(false);
+});
+
 test("a move is told once, live, and not for a chat opened after it", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
@@ -73,6 +81,13 @@ test("a move is told once, live, and not for a chat opened after it", async () =
     feed.emit(target, moved("c-1"));
     await settle(() => told.length > 0);
     expect(told).toEqual(["c-1"]);
+    // Taken late, with the way home already behind it: the chat is here, and so is its tab.
+    feed.emit(target, moved("c-2"));
+    feed.emit(target, { mux: "in_cloud", msg: { here: true } });
+    // The next move is followed again, and only it.
+    feed.emit(target, moved("c-3"));
+    await settle(() => told.length > 1);
+    expect(told).toEqual(["c-1", "c-3"]);
   } finally {
     client.close?.();
   }

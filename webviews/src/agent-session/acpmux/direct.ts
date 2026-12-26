@@ -365,7 +365,7 @@ import {
   windowReplyAsPage,
 } from "./direct/turnWindow";
 import { composerSettingsSnapshot } from "./composerSettings";
-import { cloudChatOf } from "./followToCloud";
+import { cloudChatOf, stillTheLastMove } from "./followToCloud";
 import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
@@ -8170,7 +8170,10 @@ export class AcpmuxDirectClient {
     this.noticeRefusal(event);
     // Live only: a chat opened later, whose log has the move, stays as it was opened.
     const cloudChat = cloudChatOf(event);
-    if (cloudChat) this.onMovedToCloud?.(cloudChat);
+    if (cloudChat)
+      void stillTheLastMove(event, (params) => this.typed("_acpmux/events", params)).then((last) => {
+        if (last && this.selectedSessionId === event.sessionId) this.onMovedToCloud?.(cloudChat);
+      });
     // `tool_call_update` waits for a hidden page to show, like text: a busy agent drew a hidden tab up
     // to 20 times a second (Leo, 2026-11-18, "Why should non visible thing even affect the renderer thread anyways?").
     // A new tool call still draws within 50 ms: a subagent's start opens its pane.
