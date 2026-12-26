@@ -3,7 +3,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
 import Foundation
-import Observation
+public import Observation
 
 /// A machine's gauges as Classic samples them (`GET /api/vm/{id}/stats`).
 public nonisolated struct ClassicCloudStats: Decodable, Equatable, Sendable {

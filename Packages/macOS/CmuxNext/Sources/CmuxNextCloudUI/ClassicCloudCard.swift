@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDaemonService
 import CmuxNextDesign
 
 /// A dialog of the Cloud v1 pane: a title, rows of a label and its control, a line of notes and its buttons, centered over

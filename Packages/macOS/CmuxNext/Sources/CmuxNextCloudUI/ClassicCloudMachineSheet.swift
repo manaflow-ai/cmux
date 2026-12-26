@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDaemonService
 import CmuxNextDesign
 
 /// New Machine, as classic cmux asked it: a name, the base image or a machine to fork, the size, what it may reach and

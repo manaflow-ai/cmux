@@ -1,7 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextDaemon
 public import CmuxNextDaemonService
-import CmuxNextRemote
 import CmuxNextWakeups
 public import Foundation
 public import Observation

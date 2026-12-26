@@ -5,7 +5,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 public import CmuxNextDaemonService
 import CmuxNextDesign
-import CmuxNextSettings
+public import CmuxNextSettings
 import Foundation
 
 /// What a person does with their Classic Cloud machines: the Cloud v1 pane, the sidebar's machine headers and ⌘Y/⇧⌘Y all

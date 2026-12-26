@@ -1,3 +1,6 @@
+import CmuxNextCloud
+import CmuxNextProcessEnvironment
+import CmuxNextRemote
 public import Foundation
 
 /// The route and completed WireGuard config returned by classic's attach and
@@ -159,7 +162,7 @@ public actor ClassicCloudMachineLink {
     }
 
     /// The running link's own requests (its port forwards); nil while no link runs.
-    public func linkAdmin() -> SSHLinkAdmin? { client?.isRunning == true ? socket.map { SSHLinkAdmin(localSocket: $0) } : nil }
+    func linkAdmin() -> SSHLinkAdmin? { client?.isRunning == true ? socket.map { SSHLinkAdmin(localSocket: $0) } : nil }
 
     public func output() -> String? {
         let text = client?.stderrText ?? hub?.stderrText ?? ""
@@ -237,6 +240,6 @@ public actor ClassicCloudMachineLink {
     }
 }
 
-private func unlink(_ path: String) {
+private nonisolated func unlink(_ path: String) {
     try? FileManager.checked.removeItem(atPath: path)
 }
