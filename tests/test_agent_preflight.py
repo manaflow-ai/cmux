@@ -217,6 +217,26 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         )
         self.assertEqual(good["verdict"], "PASS")
 
+    def test_a_workflow_past_nine_tenths_of_its_budget_may_only_shrink(self) -> None:
+        def text(size: int) -> str:
+            head = "name: a\non: push\njobs: {}\n"
+            return head + "#" * (size - len(head) - 1) + "\n"
+
+        path, near = ".github/workflows/a.yml", ap.WORKFLOW_SIZE_BUDGET * 9 // 10
+        for before, after, refused in ((near + 100, near + 101, True), (near + 100, near + 99, False),
+                                       (near - 100, near, False), (near - 100, near + 1, True)):
+            with self.subTest(before=before, after=after):
+                result = self._run_case({path: text(before)}, {path: text(after)})
+                found = [d for d in result["diagnostics"] if d["check"] == "workflow-size"]
+                self.assertEqual([d["file"] for d in found], [path] if refused else [])
+                if refused:
+                    self.assertIn(f"grew from {before:,} to {after:,} bytes", found[0]["message"])
+
+    def test_the_workflow_size_budget_is_the_landing_checks(self) -> None:
+        guard = (ROOT / "tests/test_ci_workflow_file_size.py").read_text(encoding="utf-8")
+        number = {name: int(value.replace("_", "")) for name, value in re.findall(r"^(LIMIT|MARGIN) = ([\d_]+)$", guard, re.M)}
+        self.assertEqual(ap.WORKFLOW_SIZE_BUDGET, number["LIMIT"] - number["MARGIN"])
+
     def test_differential_cargo_toml_duplicate_key(self) -> None:
         bad = self._run_case(
             {"cmux-tui/Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\n'},
