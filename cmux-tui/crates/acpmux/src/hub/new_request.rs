@@ -205,6 +205,9 @@ pub struct NewRequest {
     /// `_meta.acpmux.openedForPerson` from a local connection (`host_level.rs`): the
     /// chat opens in the app as one of the person's, so it starts as theirs does.
     pub opened_for_person: bool,
+    /// `_meta.acpmux.freshStart`: this chat's harness gets its own `session/new` now, never a
+    /// pooled session's earlier one. The Cloud bridge hands a moved chat over in that call.
+    pub fresh_start: bool,
     /// The person asks for this chat (`Session::person`): this host's app, or a connection that
     /// proved it is the person (`server/requests.rs` `person_asks`), never an agent's or a lane's
     /// create. Its start waits as long as its harness works on it (`lifecycle.rs`).

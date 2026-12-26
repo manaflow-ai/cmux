@@ -111,6 +111,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "features",
     "forceAdmit",
     "forwardProjection",
+    "freshStart",
     "fromAgent",
     "fromHarness",
     "fromSessionId",

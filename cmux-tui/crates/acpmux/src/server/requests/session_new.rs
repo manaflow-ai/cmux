@@ -339,6 +339,7 @@ pub(super) async fn create(
         stop_condition,
         restricted,
         opened_for_person,
+        fresh_start: meta.and_then(|m| m.get("freshStart")).and_then(Value::as_bool) == Some(true),
         person: person_asks(conn),
         wait_start: asks_to_wait_on_its_harness(conn, &params),
         // Purged by its creator after its work (Chief compactor nodes): its prompt

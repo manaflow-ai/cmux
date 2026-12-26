@@ -3761,6 +3761,7 @@
         "features": true,
         "forceAdmit": true,
         "forwardProjection": true,
+        "freshStart": true,
         "fromAgent": true,
         "fromHarness": true,
         "fromSessionId": true,

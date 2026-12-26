@@ -2014,6 +2014,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -2344,6 +2347,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -2681,6 +2687,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -3008,6 +3017,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -3342,6 +3354,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -3666,6 +3681,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -4018,6 +4036,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -4347,6 +4368,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -4671,6 +4695,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -5005,6 +5032,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -5337,6 +5367,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -5664,6 +5697,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -6007,6 +6043,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -6342,6 +6381,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -6675,6 +6717,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -7018,6 +7063,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -7345,6 +7393,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -7698,6 +7749,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -8101,6 +8155,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -8510,6 +8567,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -8834,6 +8894,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -9196,6 +9259,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -9576,6 +9642,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -10312,6 +10381,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -10692,6 +10764,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -11019,6 +11094,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -11586,6 +11664,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -11975,6 +12056,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -12299,6 +12383,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -12639,6 +12726,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -12966,6 +13056,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -13301,6 +13394,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -13651,6 +13747,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -14040,6 +14139,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -14369,6 +14471,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -14696,6 +14801,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -15199,6 +15307,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -15559,6 +15670,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -16175,6 +16289,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -16528,6 +16645,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -16872,6 +16992,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -17204,6 +17327,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -17531,6 +17657,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -17869,6 +17998,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -18278,6 +18410,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -18614,6 +18749,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -18961,6 +19099,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -19609,6 +19750,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -19981,6 +20125,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -20311,6 +20458,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -20663,6 +20813,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -21010,6 +21163,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -21336,6 +21492,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -21657,6 +21816,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -21987,6 +22149,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -22324,6 +22489,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -22659,6 +22827,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -22986,6 +23157,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -23329,6 +23503,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -23656,6 +23833,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -24059,6 +24239,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -24419,6 +24602,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -24819,6 +25005,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -25215,6 +25404,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -25759,6 +25951,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -26109,6 +26304,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -26436,6 +26634,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -26770,6 +26971,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -27097,6 +27301,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -27428,6 +27635,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -27752,6 +27962,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -28081,6 +28294,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -28424,6 +28640,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -28765,6 +28984,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -29092,6 +29314,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -29438,6 +29663,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -29777,6 +30005,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -30434,6 +30665,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -30770,6 +31004,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -31144,6 +31381,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -31595,6 +31835,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -31966,6 +32209,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -32430,6 +32676,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -32760,6 +33009,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -33202,6 +33454,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -33538,6 +33793,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -33896,6 +34154,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -34226,6 +34487,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
@@ -34566,6 +34830,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -34898,6 +35165,9 @@
       "/_meta/acpmux/forwardProjection": {
         "ty": "json"
       },
+      "/_meta/acpmux/freshStart": {
+        "ty": "json"
+      },
       "/_meta/acpmux/fromAgent": {
         "ty": "json"
       },
@@ -35225,6 +35495,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/forwardProjection": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/freshStart": {
         "ty": "json"
       },
       "/_meta/acpmux/fromAgent": {
