@@ -27,9 +27,9 @@ const LIVE_HEAD_ENV: &str = "CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD";
 const BUILD_TIME_ENV: &str = "CMUX_TUI_BUILD_TIME";
 const DIRTY_SEPARATOR: &[u8] = b"\0cmux-tui-untracked\0";
 
-const _: () = cmux_tui_source_watch::ACTIVE;
-
 fn main() {
+    // Kept in this program, not used: see `UNTRACKED_NAMES`.
+    std::hint::black_box(cmux_tui_source_watch::UNTRACKED_NAMES);
     println!("cargo:rerun-if-env-changed={BUILD_COMMIT_ENV}");
     println!("cargo:rerun-if-env-changed={LIVE_HEAD_ENV}");
 
