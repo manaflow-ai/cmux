@@ -34,9 +34,9 @@ export function labOpen(rounds: LabRound[]): Record<string, number> {
 }
 
 export type LabPacket = { ms: number; dir: "in" | "out"; proto: string; port: number; flags: string; len: number; peer: string; who: string };
-export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: Record<string, number>; before: LabPacket[]; after: LabPacket[] };
-/** One pause. `gaps`: each sleep that ended before we asked the machine anything, so each is a wake nobody asked for. `asleep`: it slept when we asked. */
-export type LabRound = { variant: LabVariant; round: number; refused?: string; error?: string; slept: boolean; asleep: boolean; gaps: LabGap[]; held?: LabGap };
+export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: Record<string, number>; agents?: number; before: LabPacket[]; after: LabPacket[] };
+/** One pause. `gaps`: each sleep that ended before we asked the machine anything, so each is a wake nobody asked for. `asleep`: it slept when we asked. `agents`: the Cloud agents running as it froze; only a pause with exactly one counts. */
+export type LabRound = { variant: LabVariant; round: number; refused?: string; error?: string; slept: boolean; asleep: boolean; agents?: number; gaps: LabGap[]; held?: LabGap };
 
 export function parseLabRounds(value: string): number {
   const n = Number(value);
@@ -54,7 +54,7 @@ export function labRound(variant: LabVariant, round: number, out: string, askedM
       return [];
     }
   });
-  return { variant, round, slept: all.length > 0, asleep: all.some((g) => g.to_ms >= askedMs), gaps: all.filter((g) => g.to_ms < askedMs), held: all.find((g) => g.to_ms >= askedMs) };
+  return { variant, round, slept: all.length > 0, asleep: all.some((g) => g.to_ms >= askedMs), agents: all[0]?.agents, gaps: all.filter((g) => g.to_ms < askedMs), held: all.find((g) => g.to_ms >= askedMs) };
 }
 
 const packet = (p: LabPacket) => `${p.dir} ${p.proto}${p.port ? `/${p.port}` : ""}${p.flags ? ` ${p.flags}` : ""} ${p.len} B${p.peer ? ` ${p.peer}` : ""}${p.who ? ` ${p.who}` : ""}`;
@@ -63,12 +63,13 @@ const packet = (p: LabPacket) => `${p.dir} ${p.proto}${p.port ? `/${p.port}` : "
 export function labText(rounds: LabRound[]): string {
   return LAB_VARIANTS.flatMap((v) => {
     const all = rounds.filter((r) => r.variant === v);
-    const ran = all.filter((r) => !r.refused && !r.error && r.slept);
+    const many = all.filter((r) => r.slept && r.agents !== 1);
+    const ran = all.filter((r) => !r.refused && !r.error && r.slept && r.agents === 1);
     if (!all.length) return [];
     const woke = ran.filter((r) => r.gaps.length);
     const first = woke.map((r) => `${r.gaps[0]!.slept_ms} ms: ${r.gaps[0]!.after.find((p) => p.dir === "in") ? packet(r.gaps[0]!.after.find((p) => p.dir === "in")!) : "no packet seen"}`);
-    const lost = all.length - ran.length;
-    return [`${v}: ${woke.length} of ${ran.length} pauses ended by themselves, ${ran.reduce((n, r) => n + r.gaps.length, 0)} wakes${lost ? `, ${lost} rounds without a pause` : ""}${first.length ? ` (first wake after ${first.join("; ")})` : ""}; open at the freeze: ${JSON.stringify(labOpen(ran))}`];
+    const lost = all.length - ran.length - many.length;
+    return [`${v}: ${woke.length} of ${ran.length} pauses ended by themselves, ${ran.reduce((n, r) => n + r.gaps.length, 0)} wakes${lost ? `, ${lost} rounds without a pause` : ""}${many.length ? `, ${many.length} not counted (agents running: ${many.map((r) => r.agents ?? "?").join(", ")})` : ""}${first.length ? ` (first wake after ${first.join("; ")})` : ""}; open at the freeze: ${JSON.stringify(labOpen(ran))}`];
   }).join(". ");
 }
 

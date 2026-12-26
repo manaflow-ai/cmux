@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { LAB_HOLD_MS, LAB_VARIANTS, type LabGap, type LabVariant, labRound, labText, parseLabRounds, v2PauseLab } from "./cloud-journey-v2-pause-lab";
 import { V2_PREFIX, type V2Call } from "./cloud-journey-v2-start";
 
 const gap = (from_ms: number, to_ms: number, who = "cmux-host"): LabGap => ({
-  from_ms, to_ms, slept_ms: to_ms - from_ms, open: { [`${who} ESTAB`]: 1 }, before: [],
+  from_ms, to_ms, slept_ms: to_ms - from_ms, open: { [`${who} ESTAB`]: 1 }, agents: 1, before: [],
   after: [{ ms: to_ms, dir: "out", proto: "tcp", port: 443, flags: "A", len: 0, peer: "cloudflare", who }, { ms: to_ms, dir: "in", proto: "tcp", port: 443, flags: "FA", len: 0, peer: "cloudflare", who }],
 });
 
@@ -93,6 +93,29 @@ runpy.run_path(PATH, run_name="__main__")`.replace("PATH", JSON.stringify(path.j
     const short = start("0.3");
     expect([await short.exited, await new Response(short.stderr).text()]).toEqual([0, ""]);
     expect(existsSync(`${out}.pid`)).toBe(false);
+  }, 20_000);
+
+  test("a pause with another number of agents than one is named and not counted", () => {
+    const round = (agents: number | undefined) => labRound("today", 1, JSON.stringify({ ...gap(9_000, 12_000), agents }), 99_000);
+    expect(round(2).agents).toBe(2);
+    expect(labText([round(1), round(2), round(undefined)])).toStartWith("today: 1 of 1 pauses ended by themselves, 1 wakes, 2 not counted (agents running: 2, ?)");
+  });
+
+  test("the recorder counts the machine's agents by their own command line", async () => {
+    const home = path.join(mkdtempSync(path.join(tmpdir(), "pause-lab-agents-")), ".cmux", "cloud-v2");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(path.join(home, "agent.js"), "setTimeout(() => {}, 30_000)");
+    const count = () => Number(Bun.spawnSync(["python3", "-c", `import importlib.util, sys
+s = importlib.util.spec_from_file_location("lab", sys.argv[1]); lab = importlib.util.module_from_spec(s); s.loader.exec_module(lab)
+print(lab.agents())`, path.join(import.meta.dir, "cloud-journey-v2-pause-lab.py")]).stdout.toString());
+    if (process.platform !== "linux") return;
+    const before = count();
+    const two = [0, 1].map(() => Bun.spawn(["bun", path.join(home, "agent.js")]));
+    for (let i = 0; i < 60 && count() < before + 2; i++) await Bun.sleep(50);
+    expect(count()).toBe(before + 2);
+    for (const p of two) p.kill();
+    await Promise.all(two.map((p) => p.exited));
+    expect(count()).toBe(before);
   }, 20_000);
 
   test("rounds are 1 to 10", () => {

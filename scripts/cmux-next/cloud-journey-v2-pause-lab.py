@@ -68,6 +68,19 @@ def sockets():
     return out
 
 
+def agents():
+    """How many of the machine's Cloud agents run. More than one, and a wake says nothing about a pause."""
+    n = 0
+    for p in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            with open(p, "rb") as f:
+                argv = f.read().split(b"\0")
+        except OSError:
+            continue
+        n += os.path.basename(argv[0]) == b"bun" and len(argv) > 1 and argv[1].endswith(b"/.cmux/cloud-v2/agent.js")
+    return n
+
+
 def run(cmd):
     return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=10).returncode
 
@@ -124,7 +137,7 @@ def record(variant, seconds, open_at, path):
         except Exception as e:
             print("prepare:", e, file=sys.stderr)
         os._exit(0)
-    owners, open_now, looked = {}, {}, 0.0
+    owners, open_now, looked, running = {}, {}, 0.0, agents()
     last, gap = collections.deque(maxlen=14), None
     wall, boot = began, up
 
@@ -152,7 +165,7 @@ def record(variant, seconds, open_at, path):
                 if gap:
                     close()
                 held = collections.Counter(f"{who or '?'} {state}" for who, state in open_now.values())
-                gap = {"from_ms": round((wall - began) * 1000), "to_ms": round((w - began) * 1000), "slept_ms": round(step * 1000), "open": dict(held), "before": list(last), "after": []}
+                gap = {"from_ms": round((wall - began) * 1000), "to_ms": round((w - began) * 1000), "slept_ms": round(step * 1000), "open": dict(held), "agents": running, "before": list(last), "after": []}
             wall, boot = w, b
             while ready:
                 try:
@@ -171,7 +184,7 @@ def record(variant, seconds, open_at, path):
                 close()
                 gap = None
             if w - looked > 0.4:
-                looked, open_now = w, sockets()
+                looked, open_now, running = w, sockets(), agents()
                 owners.update({port: who for port, (who, _) in open_now.items() if who})
         if gap:
             close()
