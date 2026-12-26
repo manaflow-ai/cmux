@@ -93,6 +93,19 @@ import Testing
                 "the invisible trailing strip kept (row.key) hovered")
     }
 
+    /// On the left the hover starts at the edge of the fill the row draws, from rest and coming from the row below.
+    @Test func aRowHoversFromItsLeftEdge() throws {
+        let (list, window, rows) = Self.list()
+        defer { window.close() }
+        try #require(rows.count == 4)
+        let frame = list.frame(for: rows[1])
+        list.setHovered(nil)
+        #expect(Self.hover(list, x: frame.minX + 0.5, y: frame.midY) == rows[1].key)
+        #expect(Self.hover(list, x: frame.minX - 0.5, y: frame.midY) == nil, "the sidebar beside the row hovers nothing")
+        list.setHovered(rows[2].key)
+        #expect(Self.hover(list, x: frame.minX + 0.5, y: frame.maxY - 1) == rows[1].key)
+    }
+
     @Test func aSweepUpTheListKeepsExactlyOneRowHovered() throws {
         let (list, window, rows) = Self.list()
         defer { window.close() }

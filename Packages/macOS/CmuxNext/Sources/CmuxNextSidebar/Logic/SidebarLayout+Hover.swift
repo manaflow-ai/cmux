@@ -12,22 +12,22 @@ public import CoreGraphics
 /// never drops it between rows (#20315). The margin beside a row hovers nothing.
 /// Other rows (headers, empty sections, blocks) hover on their whole tile.
 extension SidebarLayout {
-    /// Main actor: `frame` is the list view's own `frame(for:)`; `horizontalInset`
-    /// trims the hit shape to the fill the row actually draws. The trailing margin
-    /// is intentionally outside the hit shape because it contains no row controls.
+    /// Main actor: `frame` is the list view's own `frame(for:)`, the fill the row draws. The hit shape starts at
+    /// its left edge and ends `trailingInset` before its right one, so a pointer leaving to the right lets go
+    /// of the row early (Leo 2026-10-21: "you trim off the right side of it").
     @MainActor func hoverRow(
         at point: CGPoint, current: SidebarRowKey?, frame: (SidebarRow) -> CGRect,
-        cornerRadius: CGFloat, inset: CGFloat, horizontalInset: CGFloat = 0
+        cornerRadius: CGFloat, inset: CGFloat, trailingInset: CGFloat = 0
     ) -> SidebarRow? {
         if let row = row(at: point.y) {
             guard row.key.hasHoverPill else { return row }
-            let fill = frame(row).insetBy(dx: max(0, horizontalInset), dy: 0)
+            let fill = frame(row).trimmed(trailing: trailingInset)
             if Self.pill(fill, inset: inset, cornerRadius: cornerRadius, contains: point) { return row }
             // A pointer moving off the hovered row onto another row's fill: that row, at once.
             if let current, current != row.key, fill.contains(point) { return row }
         }
         guard let current, let held = row(for: current), held.key.hasHoverPill else { return nil }
-        let band = frame(held).insetBy(dx: max(0, horizontalInset), dy: 0)
+        let band = frame(held).trimmed(trailing: trailingInset)
         let reach = rowSpacing + inset
         guard point.x >= band.minX, point.x < band.maxX,
               point.y >= band.minY - reach, point.y < band.maxY + reach else { return nil }
@@ -44,6 +44,13 @@ extension SidebarLayout {
         let cy = min(max(point.y, pill.minY + r), pill.maxY - r)
         let dx = point.x - cx, dy = point.y - cy
         return dx * dx + dy * dy <= r * r
+    }
+}
+
+private extension CGRect {
+    /// The rect without its last `trailing` points.
+    func trimmed(trailing: CGFloat) -> CGRect {
+        CGRect(x: minX, y: minY, width: max(0, width - max(0, trailing)), height: height)
     }
 }
 
