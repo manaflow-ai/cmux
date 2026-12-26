@@ -3,7 +3,7 @@
 // and a chevron; opened, a bordered list with a row per subagent (SUBAGENT_ROW rows below it).
 // Every line has a fixed height (model.ts), so a running clock or a changing status never moves
 // the transcript.
-import { useContext, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../icons/Icon";
 import { usePaneLanguage, useT, type PaneLanguage, type Translate } from "../i18n";
 import type { AcpmuxRow } from "../model";
@@ -207,7 +207,19 @@ export function StopButton({
   solid?: boolean;
 }) {
   const t = useT();
-  const [state, setState] = useState<"idle" | "stopping" | "failed">("idle");
+  const [pending, setPending] = useState<{ agentId: string; kind: "stopping" | "failed" }>();
+  const state = pending?.agentId === agent.id ? pending.kind : "idle";
+  const currentId = useRef(agent.id);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    currentId.current = agent.id;
+  }, [agent.id]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const label = t(state === "failed" ? "subagents.stopFailed" : "subagents.stop", {
     name: subagentDisplayName(t, agent),
   });
@@ -220,8 +232,14 @@ export function StopButton({
       aria-label={label}
       title={label}
       onClick={() => {
-        setState("stopping");
-        stop(agent.id).catch(() => setState("failed"));
+        if (state === "stopping") return;
+        const agentId = agent.id;
+        setPending({ agentId, kind: "stopping" });
+        Promise.resolve()
+          .then(() => stop(agentId))
+          .catch(() => {
+            if (mounted.current && currentId.current === agentId) setPending({ agentId, kind: "failed" });
+          });
       }}
     >
       <Icon name="action.stop" size={12} selected={solid} />

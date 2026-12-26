@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
+import { COPIED_MS } from "../conversation/copyButtonModel";
 import type { Checkpoint, CheckpointList } from "./protocol";
 import type { CheckpointStrings } from "./strings";
 import "./styles.css";
@@ -39,6 +40,16 @@ export function CheckpointReview({
 }) {
   const [selection, setSelection] = useState<{ list: CheckpointList; paths: ReadonlySet<string> }>();
   const [copiedFor, setCopiedFor] = useState<string>();
+  const copySeq = useRef(0);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    setCopiedFor(undefined);
+    return () => {
+      copySeq.current += 1;
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+    };
+  }, [record?.checkpoint_id]);
   const candidateEdges = useScrollEdges();
   const skippedEdges = useScrollEdges();
   const candidates = list?.candidates ?? [];
@@ -140,10 +151,23 @@ export function CheckpointReview({
               disabled={!!busy}
               onClick={() => {
                 const checkpointId = record.checkpoint_id;
+                const seq = ++copySeq.current;
+                clearTimeout(copyTimer.current);
+                copyTimer.current = undefined;
                 setCopiedFor(undefined);
-                void onCopy(record)
-                  .then(() => setCopiedFor(checkpointId))
-                  .catch(() => undefined);
+                Promise.resolve()
+                  .then(() => onCopy(record))
+                  .then(
+                    () => {
+                      if (seq !== copySeq.current) return;
+                      setCopiedFor(checkpointId);
+                      copyTimer.current = setTimeout(() => {
+                        copyTimer.current = undefined;
+                        if (seq === copySeq.current) setCopiedFor(undefined);
+                      }, COPIED_MS);
+                    },
+                    () => undefined,
+                  );
               }}
             >
               {copiedFor === record.checkpoint_id ? s.copied : s.copyReference}
