@@ -9,11 +9,26 @@
 //!
 //! - `list`: `GET /api/vm` (15 s). Answers `{machines: [{id, name, status, stage}]}`: each VM the
 //!   account's team has, its shown name (`displayName`, else `slug`, else the id), classic's status
-//!   word and the composer's stage for it ([`stage`]); a deleted VM is left out. `memoryOptionsMb`
-//!   is added when classic names the sizes the plan may create (`limits.memoryOptionsMb`).
-//! - `create`: `POST /api/vm` (300 s) with `{displayName?, memoryMb?}` (`args.name`, `memory_mb`) and
-//!   the `Idempotency-Key` header (`args.idempotency_key`, required: a create costs money, so a
-//!   repeat of one press never makes a second VM). Answers the new VM's row.
+//!   word and the composer's stage for it ([`stage`]), and what its menu needs ([`DETAILS`]) when
+//!   classic names it; a deleted VM is left out. `limits` is the plan's (sizes, ceilings, the shared
+//!   pool, the saved-machine count) as classic answers it, and `memoryOptionsMb` its sizes.
+//! - `create`: `POST /api/vm` (300 s) with `{displayName?, memoryMb?, networkPolicy?, agentUpdates?}`
+//!   (`args.name`, `memory_mb`, `network_policy`, `agent_updates`) and the `Idempotency-Key` header
+//!   (`args.idempotency_key`, required: a create costs money, so a repeat of one press never makes a
+//!   second VM). Answers the new VM's row.
+//! - `fork`: `POST /api/vm/{id}/fork` (300 s) with `{name?}`, keyed like a create. Answers the row.
+//! - `snapshot`: `POST /api/vm/{id}/snapshot` (300 s) with `{name?}`, keyed. Answers `{snapshotId}`.
+//! - `restart`: `POST /api/vm/{id}/restart` (180 s). Answers `{}`.
+//! - `stats`: `GET /api/vm/{id}/stats` (20 s). Answers the VM's gauges as classic does.
+//! - `resize`: `POST /api/vm/{id}/resize` (300 s) with the one or more of `{cpu, memoryMb, storageMb}`
+//!   the caller names (`args.cpu`, `memory_mb`, `storage_mb`). Answers the gauges after it.
+//! - `network`: `GET /api/vm/{id}/network` (20 s), or `PUT` (60 s) when `args.policy` is an object.
+//!   Answers the policy, whether it is applied, and the preset catalog.
+//! - `network_presets`: `GET /api/vm/network-presets` (20 s). Answers the preset catalog.
+//! - `agent_updates`: `PUT /api/vm/{id}/agent-updates` (20 s) with `{agentUpdates}`
+//!   (`args.setting`: `latest` or `image`). Answers `{}`.
+//! - `open_port`: `POST /api/vm/{id}/open-port` (150 s) with `{port}`. Answers `{url, openUrl}`; the
+//!   answer's token is never passed on.
 //! - `pause`: `POST /api/vm/{id}/pause` (60 s). Answers `{}`.
 //! - `rename`: `PATCH /api/vm/{id}` (20 s) with `{displayName}` (`args.name`). Answers `{}`.
 //! - `delete`: `DELETE /api/vm/{id}` (60 s). Answers `{}`.
@@ -47,6 +62,18 @@ pub(crate) const DAEMON_INCOMPATIBLE: &str = "cloud.classic.daemon_incompatible"
 
 /// The client capability classic's attach is told this build has.
 const CAPABILITIES: [&str; 1] = ["wireguard-hub"];
+
+/// What a listed VM carries beyond its row, passed on as classic answers it: the address to copy, the
+/// image's kind, the verbs its provider honors, its agents' update setting and its size.
+const DETAILS: [&str; 7] = [
+    "address",
+    "kind",
+    "capabilities",
+    "agentUpdates",
+    "resources",
+    "resourceReservation",
+    "createdAt",
+];
 
 /// `classic.vm`.
 pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure> {
@@ -86,6 +113,66 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
             attachable(&answer)
         }
         "enroll" => enroll(http, args).await,
+        "fork" => fork(http, args).await,
+        "snapshot" => {
+            let segments = ["api", "vm", vm_id(args)?, "snapshot"];
+            let key = idempotency_key(args)?;
+            let body = named(args, "name");
+            let answer =
+                send_keyed(http, Method::POST, &segments, Some(body), Some(key), 300).await?;
+            Ok(json!({ "snapshotId": answer.get("snapshotId").cloned().unwrap_or(Value::Null) }))
+        }
+        "restart" => {
+            let segments = ["api", "vm", vm_id(args)?, "restart"];
+            send(http, Method::POST, &segments, Some(json!({})), 180).await?;
+            Ok(json!({}))
+        }
+        "stats" => send(http, Method::GET, &["api", "vm", vm_id(args)?, "stats"], None, 20).await,
+        "resize" => {
+            let segments = ["api", "vm", vm_id(args)?, "resize"];
+            let mut body = Map::new();
+            for (arg, field) in
+                [("cpu", "cpu"), ("memory_mb", "memoryMb"), ("storage_mb", "storageMb")]
+            {
+                if let Some(size) = args.get(arg).and_then(Value::as_u64) {
+                    body.insert(field.into(), json!(size));
+                }
+            }
+            if body.is_empty() {
+                return Err(Failure::Transport(
+                    "a resize needs cpu, memory_mb or storage_mb".into(),
+                ));
+            }
+            send(http, Method::POST, &segments, Some(Value::Object(body)), 300).await
+        }
+        "network" => {
+            let segments = ["api", "vm", vm_id(args)?, "network"];
+            match args.get("policy").filter(|policy| policy.is_object()) {
+                Some(policy) => send(http, Method::PUT, &segments, Some(policy.clone()), 60).await,
+                None => send(http, Method::GET, &segments, None, 20).await,
+            }
+        }
+        "network_presets" => {
+            send(http, Method::GET, &["api", "vm", "network-presets"], None, 20).await
+        }
+        "agent_updates" => {
+            let segments = ["api", "vm", vm_id(args)?, "agent-updates"];
+            let body = json!({ "agentUpdates": text(args, "setting")? });
+            send(http, Method::PUT, &segments, Some(body), 20).await?;
+            Ok(json!({}))
+        }
+        "open_port" => {
+            let segments = ["api", "vm", vm_id(args)?, "open-port"];
+            let port = args
+                .get("port")
+                .and_then(Value::as_u64)
+                .filter(|port| (1..=65_535).contains(port))
+                .ok_or_else(|| Failure::Transport("the call needs a port, 1 to 65535".into()))?;
+            let answer =
+                send(http, Method::POST, &segments, Some(json!({ "port": port })), 150).await?;
+            let field = |name: &str| answer.get(name).cloned().unwrap_or(Value::Null);
+            Ok(json!({ "url": field("url"), "openUrl": field("openUrl") }))
+        }
         other => Err(Failure::Transport(format!("classic.vm has no verb {other:?}"))),
     }
 }
@@ -100,14 +187,14 @@ async fn list(http: &Http) -> Result<Value, Failure> {
     if let Some(options) = answer.pointer("/limits/memoryOptionsMb").filter(|o| o.is_array()) {
         put(&mut out, "memoryOptionsMb", options.clone());
     }
+    if let Some(limits) = answer.get("limits").filter(|limits| limits.is_object()) {
+        put(&mut out, "limits", limits.clone());
+    }
     Ok(out)
 }
 
 async fn create(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure> {
-    let key = text(args, "idempotency_key")?.trim();
-    if key.is_empty() {
-        return Err(Failure::Transport("a create needs an idempotency_key".into()));
-    }
+    let key = idempotency_key(args)?;
     let mut body = Map::new();
     if let Some(name) = optional_text(args, "name").map(str::trim).filter(|n| !n.is_empty()) {
         body.insert("displayName".into(), json!(name));
@@ -115,15 +202,56 @@ async fn create(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure
     if let Some(memory) = args.get("memory_mb").and_then(Value::as_u64) {
         body.insert("memoryMb".into(), json!(memory));
     }
+    if let Some(policy) = args.get("network_policy").filter(|policy| policy.is_object()) {
+        body.insert("networkPolicy".into(), policy.clone());
+    }
+    if let Some(setting) = optional_text(args, "agent_updates").filter(|s| !s.is_empty()) {
+        body.insert("agentUpdates".into(), json!(setting));
+    }
     let answer =
         send_keyed(http, Method::POST, &["api", "vm"], Some(Value::Object(body)), Some(key), 300)
             .await?;
+    made(answer)
+}
+
+async fn fork(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure> {
+    let segments = ["api", "vm", vm_id(args)?, "fork"];
+    let key = idempotency_key(args)?;
+    let body = named(args, "name");
+    let mut answer =
+        send_keyed(http, Method::POST, &segments, Some(body.clone()), Some(key), 300).await?;
+    // The fork's answer leaves out the name it was given.
+    if let (None, Some(name)) = (answer.get("displayName"), body.get("name")) {
+        put(&mut answer, "displayName", name.clone());
+    }
+    made(answer)
+}
+
+/// The row of a VM a create or a fork just made.
+fn made(answer: Value) -> Result<Value, Failure> {
     // A create that answers no status has finished: classic's own app reads it as running.
     let mut vm = answer;
     if vm.get("status").and_then(Value::as_str).is_none_or(str::is_empty) {
         put(&mut vm, "status", json!("running"));
     }
     row(&vm).ok_or_else(|| Failure::Decoding("/api/vm: the create answered no machine".into()))
+}
+
+/// `{name}` when `args` names one, else `{}`.
+fn named(args: &Map<String, Value>, arg: &str) -> Value {
+    match optional_text(args, arg).map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => json!({ "name": name }),
+        None => json!({}),
+    }
+}
+
+/// The key of a call that makes something: a repeat with it never makes a second one.
+fn idempotency_key(args: &Map<String, Value>) -> Result<&str, Failure> {
+    let key = text(args, "idempotency_key")?.trim();
+    if key.is_empty() {
+        return Err(Failure::Transport("the call needs an idempotency_key".into()));
+    }
+    Ok(key)
 }
 
 /// One listed VM, or none for a record with no id or a deleted VM.
@@ -136,7 +264,13 @@ pub(crate) fn row(vm: &Value) -> Option<Value> {
         .filter_map(|key| vm.get(*key).and_then(Value::as_str).map(str::trim))
         .find(|name| !name.is_empty())
         .unwrap_or(id);
-    Some(json!({ "id": id, "name": name, "status": status, "stage": stage }))
+    let mut out = json!({ "id": id, "name": name, "status": status, "stage": stage });
+    for key in DETAILS {
+        if let Some(value) = vm.get(key).filter(|value| !value.is_null()) {
+            put(&mut out, key, value.clone());
+        }
+    }
+    Some(out)
 }
 
 /// The composer's stage (`CloudMachineStage` in webviews cloudMachines.ts) for classic's status
