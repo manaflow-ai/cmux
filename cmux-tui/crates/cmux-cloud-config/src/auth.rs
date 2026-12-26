@@ -428,6 +428,10 @@ pub struct AccountSteps {
 /// leave the same account, and without the count the old sign-in would never be ended, so Cloud
 /// stayed signed out until the app started again (cmux#82252).
 pub fn account_steps(before: Option<&AccountMoment>, now: &AccountMoment) -> AccountSteps {
+    // Nothing changed, nothing to do: a repeated event or a refresh is no new sign-in.
+    if before == Some(now) {
+        return AccountSteps::default();
+    }
     let was_in = before.filter(|b| b.account.is_some());
     if now.account.is_none() {
         return AccountSteps {

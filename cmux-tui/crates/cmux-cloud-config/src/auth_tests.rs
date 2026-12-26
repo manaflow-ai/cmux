@@ -483,6 +483,9 @@ fn a_sign_out_the_app_did_not_see_still_ends_the_old_sign_in() {
     // The start: signed in begins; signed out ends whatever an earlier run left.
     assert_eq!(steps(None, at(Some("a"), 0)), (false, true, false));
     assert_eq!(steps(None, at(None, 0)), (true, false, false));
+    // The same moment again, signed in or out: nothing to do.
+    assert_eq!(steps(Some(at(Some("a"), 1)), at(Some("a"), 1)), (false, false, false));
+    assert_eq!(steps(Some(at(None, 1)), at(None, 1)), (false, false, false));
     // Signed out twice with a sign-in between that was never begun: nothing to end.
     assert_eq!(steps(Some(at(None, 1)), at(None, 2)), (false, false, false));
 }
