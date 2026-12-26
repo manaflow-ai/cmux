@@ -11,13 +11,14 @@ import Testing
 struct AppHealthTests {
     static let linked = AppHealth().isModelLinked
 
-    /// Each repair the model asks for, in order; every repair "runs" (true).
+    /// Each repair the model asks for, in order. Every repair "runs" (true); the page's probe gets no answer (false:
+    /// to the model a probe that returns true is a page that is alive, and it never reloads that one).
     static func recording(_ health: AppHealth, _ kinds: [AppHealth.Kind]) -> AsyncStream<AppHealth.Action> {
         let (actions, record) = AsyncStream<AppHealth.Action>.makeStream()
         for kind in kinds {
             health.setRepair(kind) { action in
                 record.yield(action)
-                return true
+                return action.action != .probePage
             }
         }
         return actions
@@ -35,27 +36,32 @@ struct AppHealthTests {
         snapshot["parts"]?.arrayValue?.first { $0["id"]?.stringValue == id }?["state"]?.stringValue
     }
 
+    /// Moves the clock from one deadline of the model to the next until its receipts hold `repair`. Never past a
+    /// deadline: the model takes a timer over 4 s late for the host's own stall (`OBSERVER_LATE_MS`), not the
+    /// page's silence, and asks for nothing. The steps are counted, so a repair that never comes fails at once.
+    static func advance(_ clock: ManualClock, until repair: AppHealth.Repair, isAskedBy health: AppHealth) async throws {
+        for _ in 0 ..< 32 {
+            try await clock.waitForSleeper() // the timer sleeps again once the tick before it is in the snapshot
+            let receipts = health.snapshot["receipts"]?.arrayValue ?? []
+            if receipts.contains(where: { $0["action"]?.stringValue == repair.rawValue }) { return }
+            guard let next = clock.sleeperDeadlines.min() else { continue } // the model set its timer again just now
+            clock.advance(by: clock.now.duration(to: next))
+        }
+        try #require(Bool(false), "no \(repair.rawValue) after 32 deadlines, at \(clock.now.offset): \(health.snapshot.compactText)")
+    }
+
     @Test(.enabled(if: linked)) func aPageThatStopsBeatingIsReloadedThenItsRendererRestarted() async throws {
         let clock = ManualClock()
         let health = AppHealth(clock: clock)
-        var repairs = Self.recording(health, [.page]).makeAsyncIterator()
+        // The model asks the page (`probePage`) before it reloads it; this host's page never answers.
+        var repairs = Self.recording(health, [.page]).filter { $0.action != .probePage }.makeAsyncIterator()
         health.register("page:1", kind: .page, label: "Agent chat")
         health.beat("page:1")
-        try await clock.waitForSleeper()
-        clock.advance(by: .seconds(10)) // slow at 5 s, stuck at 10 s
-        var first = await repairs.next()
-        if first?.action == .probePage {
-            // The model asks first; this host "answers" without a beat, so the reload is due once
-            // the probe's 2 s (PAGE_PROBE_MS) end. An answer that beats is the page feed's (no reload).
-            #expect(first?.attempt == 0 && first?.id == "page:1")
-            try await clock.waitForSleeper()
-            clock.advance(by: .seconds(2))
-            first = await repairs.next()
-        }
+        try await Self.advance(clock, until: .reloadPage, isAskedBy: health)
+        let first = await repairs.next()
         #expect(first?.action == .reloadPage && first?.id == "page:1")
-        await Self.snapshot(of: health) { Self.state($0, "page:1") == "repairing" }
-        try await clock.waitForSleeper()
-        clock.advance(by: .seconds(30)) // still silent once the reload had its boot wait (PAGE_BOOT_MS)
+        #expect(Self.state(health.snapshot, "page:1") == "repairing")
+        try await Self.advance(clock, until: .restartRenderer, isAskedBy: health) // still silent after the reload's boot wait
         let second = await repairs.next()
         #expect(second?.action == .restartRenderer)
     }
