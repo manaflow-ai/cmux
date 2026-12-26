@@ -63,12 +63,12 @@ fn only_a_terminal_reason_ends_the_dial() {
 /// Answers the socket and how many pipes were asked for.
 fn fake_acpmux(
     plan: fn(usize) -> (Duration, Option<&'static str>),
-) -> (tempfile::TempDir, PathBuf, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+) -> (tempfile::TempDir, PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
     let count = asked.clone();
     tokio::spawn(async move {
         loop {
