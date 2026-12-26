@@ -73,6 +73,34 @@ struct PushRegistrationTests {
         #expect(!registration.receivesChiefPushes)
     }
 
+    /// Notifications turned off for cmux in iOS Settings: only Chief's pushes are asked for (they
+    /// wake the app), and the person's own choices come back with the permission.
+    @Test func aPhoneThatShowsNothingAsksForChiefOnly() async {
+        let server = RegistrationServer()
+        let registration = makeRegistration(server)
+        registration.setWakesOnly(true)
+        registration.setPreferences(.init(kinds: ["question", "completed", "chief"]))
+        registration.didRegister(deviceToken: Data([1, 2]))
+        await registration.task?.value
+        #expect(server.preferences?.kinds == ["chief"])
+        #expect(server.wakesOnly)
+        #expect(!registration.showsNotifications)
+
+        registration.setWakesOnly(false)
+        await registration.task?.value
+        #expect(server.preferences?.kinds == ["question", "completed", "chief"])
+        #expect(!server.wakesOnly)
+        #expect(registration.showsNotifications)
+
+        // Chief alone is what the person chose to be shown; turning notifications off is still news.
+        registration.setPreferences(.init(kinds: ["chief"]))
+        await registration.task?.value
+        #expect(!server.wakesOnly)
+        registration.setWakesOnly(true)
+        await registration.task?.value
+        #expect(server.wakesOnly)
+    }
+
     @Test func restoringAcceptedPreferencesWhileWriteIsPendingRestoresServer() async {
         let server = RegistrationServer()
         let registration = makeRegistration(server)
@@ -275,7 +303,7 @@ struct PushRegistrationTests {
 
     private func makeRegistration(_ server: RegistrationServer) -> PushRegistration {
         let registration = PushRegistration(topic: "test.cmux.push",
-                                            register: { try await server.put($0.preferences) },
+                                            register: { server.wakesOnly = $0.wakesOnly; try await server.put($0.preferences) },
                                             delete: { _, _ in server.delete() })
         let api = LiveAPI(baseURL: URL(fileURLWithPath: "/unused"), accessToken: { _ in "unused" })
         registration.attach(api: api, deviceID: "phone")
@@ -294,6 +322,7 @@ private final class RegistrationServer {
     var preferences: PushRegistration.Preferences?
     private(set) var deletions = 0
     private(set) var events: [String] = []
+    var wakesOnly = false
     var holdNext = false
     private var held: CheckedContinuation<Bool, Never>?
     private var started: CheckedContinuation<Void, Never>?

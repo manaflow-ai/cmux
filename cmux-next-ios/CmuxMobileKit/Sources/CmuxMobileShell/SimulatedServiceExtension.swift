@@ -59,6 +59,7 @@ struct SimulatedServiceExtension {
             ?? service.inert(content, trust: keys?.trust()) ?? service.categorized(content) ?? content
         // The extension's last step too: a chat muted on this phone arrives quietly.
         let opened = PushChatMutes.live().quieted(served) ?? served
+        ShownChiefMessages.live()?.record(userInfo: opened.userInfo, user: PushActiveAccount.current()?.userID())
         let request = UNNotificationRequest(identifier: "dev-service-push-\(UUID().uuidString)", content: opened, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error { Logger(subsystem: "dev.cmux.mobile", category: "push").error("simulated service push: \(String(describing: error), privacy: .public)") }

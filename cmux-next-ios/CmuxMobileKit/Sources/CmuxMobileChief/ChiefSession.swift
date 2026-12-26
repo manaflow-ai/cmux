@@ -155,10 +155,13 @@ public final class ChiefSession {
                 let showsUnsent = store.messages.contains { $0.seq == nil && $0.clientMessageID != nil && !$0.isScheduled }
                 if previous == nil || !showsUnsent { restoreUnsent() }
             }
+            offerNotified()
             guard !engineReportIsCurrent else { return }
             engineReport = macID.flatMap { preferences.engineReport(macID: $0) }
         }
     }
+    /// Chief's messages this phone got only as notifications, by Mac (``showNotified(_:)``).
+    @ObservationIgnored var notifiedMessages: [String: [ConversationMessage]] = [:]
     /// Waits between engine reads after a failure (``watchEngine()``).
     let clock: any Clock<Duration>
     /// Chief's questions in the conversation, in message order.
@@ -298,6 +301,7 @@ public final class ChiefSession {
     public func discardTranscripts() {
         store.discardKeptTranscript()
         transcripts?.removeAll()
+        notifiedMessages = [:]
         unsent?.removeAll()
         ChiefAttachmentBytes.shared.removeAll()
         keptBytes.removeAll()
@@ -422,12 +426,14 @@ public final class ChiefSession {
         restoreUnsent()
         attach(observingStore: !rebinds)
         syncHistory()
+        offerNotified()
     }
 
     /// Reads this Chief's whole history into the phone (``ChiefHistorySync``), while signed in
     /// and talking to the Mac's Chief or a Cloud Chief: offline and DEBUG mock backends have no
     /// history of their own, and a Mac-away replica holds only the newest messages.
-    public func syncHistory() {
+    /// `fresh`: asks the Mac for its newest page (``ChiefDaemonBackend/historyForKeeping(beforeSeq:limit:fresh:)``).
+    public func syncHistory(fresh: Bool = false) {
         guard let historySync, let transcripts, let key = chiefTarget else { return }
         let backend = backend
         let pageSize: Int
@@ -439,7 +445,7 @@ public final class ChiefSession {
         historySync.sync(key, cache: transcripts, pageSize: pageSize) { before, limit in
             // The kept history holds no attachment bytes: the Mac's pages are read without them.
             if let mac = backend as? ChiefDaemonBackend {
-                return try await mac.historyForKeeping(beforeSeq: before, limit: limit)
+                return try await mac.historyForKeeping(beforeSeq: before, limit: limit, fresh: fresh)
             }
             return try await backend.history(beforeSeq: before, limit: limit)
         }
@@ -917,6 +923,8 @@ public final class ChiefSession {
 
     /// The store's newest message now; ``lastMessage`` follows it.
     @ObservationIgnored private var newestMessage: ConversationMessage?
+    /// The newest message's seq in the store, as it changes (``ChiefSession/refreshed(within:clock:)``).
+    private(set) var newestSeq = 0
     /// The newest message seen in the open conversation, now; `seenMessageID` follows it.
     @ObservationIgnored private var seenNow: String?
     /// The conversation `seenNow` was seen in. The session can move to another conversation
@@ -1114,7 +1122,11 @@ public final class ChiefSession {
                 answeredLiveStep = "\(live.key)\u{0}\(step)"
             }
             newestMessage = newest
+            newestSeq = newest?.seq ?? 0
         }
+        // The Mac's page landed: what notifications showed of its Chief is in it. Another Mac's wait for theirs.
+        if !notifiedMessages.isEmpty, store.connection == .connected, store.hasLoadedNewest,
+           let macID, chiefTarget == "mac:\(macID)" { notifiedMessages[macID.lowercased()] = nil }
         showLiveRunAsTypingSoon()
         // A failed turn is offered for Try Again only while it is the newest message.
         let failure = newest.flatMap { message in

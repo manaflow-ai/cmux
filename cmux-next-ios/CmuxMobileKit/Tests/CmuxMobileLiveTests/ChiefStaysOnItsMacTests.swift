@@ -1,3 +1,4 @@
+import CmuxMobileChief
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -41,6 +42,10 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
     private let lock = NSLock()
     private var down: Set<String> = []
     private var chief: [String: Int] = [:]
+    /// The replies of a Mac's Chief to a request on its `chief` service (nil: none).
+    private let answersChief: (@Sendable (String, Data) -> [Data])?
+
+    init(answersChief: (@Sendable (String, Data) -> [Data])? = nil) { self.answersChief = answersChief }
 
     func setDown(_ macID: String, _ isDown: Bool) {
         lock.withLock { if isDown { down.insert(macID) } else { down.remove(macID) } }
@@ -57,8 +62,8 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
         return MockMacLink(transport: transport) { [weak self] service, data in
             if service == "chief" {
                 self?.lock.withLock { self?.chief[mac, default: 0] += 1 }
-                // Chief never answers here: the phone keeps waiting for it on this Mac.
-                return []
+                // Without an answerer Chief never answers: the phone keeps waiting for it on this Mac.
+                return self?.answersChief?(mac, data) ?? []
             }
             guard service == "daemon" else { return [] }
             return data.split(separator: 0x0A).compactMap { request -> Data? in
@@ -94,7 +99,7 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
         [MacDevice(id: "mine", name: "Studio", isOnline: mineOnline), MacDevice(id: "other", name: "MacBook Pro", isOnline: true)]
     }
 
-    func coordinator(store: AppStore, dialer: ChiefCountingDialer) -> LiveCoordinator {
+    func coordinator(store: AppStore, dialer: ChiefCountingDialer, chief: ChiefSession = .shared) -> LiveCoordinator {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-mobile-chiefmac-\(UUID().uuidString)")
         let snapshots = LiveSnapshotStore(directory: directory)
         let saved = Date(timeIntervalSince1970: 1_000)
@@ -108,7 +113,7 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
             api: LiveAPI(baseURL: URL(string: "https://\(host)")!, session: ServiceStub.session()) { _ in "token" },
             identity: DeviceIdentity(link: UUID().uuidString, presence: UUID().uuidString),
             userID: userID, deviceName: "iPhone", transport: .wireGuard, dialer: dialer,
-            feedStore: FeedStore(items: []), snapshots: snapshots
+            feedStore: FeedStore(items: []), chief: chief, snapshots: snapshots
         )
     }
 

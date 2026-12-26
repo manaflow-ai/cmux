@@ -59,6 +59,14 @@ Wakes: the Notification Service Extension on every visible push (the host alread
 "needs input"), and `BGAppRefreshTask` as the backup. Silent pushes are not used: two or three an hour is not a
 cadence, and they need a new APNs push type on the host.
 
+**Chief, 2026-12 (built).** Lawrence: "is it possible to get it updated in bg so the moment i open the app all the new
+messages already appear?" Chief's visible push now also carries `content-available: 1` (no second push, no new push
+type), so one push both shows the message and wakes the app to read the conversation (`ChiefBackgroundSync`).
+`BGAppRefreshTask` (at least 15 minutes apart) covers a Mac whose pushes are off. Neither is a cadence, so two things
+do not depend on a wake: the notification extension keeps the message it showed, and the app starts Chief's link as
+the scene returns, before its first frame. A force-quit app is never woken; there the kept message is what it opens
+with. The lists, agent chats and terminals above are still only a design.
+
 ## The delta protocol (Rust)
 
 `cmux-mobile-core::catch_up`, phone side, no I/O:

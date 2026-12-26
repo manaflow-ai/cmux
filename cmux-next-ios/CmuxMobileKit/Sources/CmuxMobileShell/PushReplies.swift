@@ -60,11 +60,19 @@ public final class PushReplies {
     @ObservationIgnored public var auth: CmuxMobileAuthModel?
     /// RootView's coordinator, while the app's scene runs.
     @ObservationIgnored private weak var live: LiveCoordinator?
+    /// Bumped by each ``attach(live:)``: what ``attached`` is observed by.
+    private var attaches = 0
     /// Foreground replies waiting for the app to be active, unlocked and live.
     private(set) var waiting: [PushReply] = []
     /// The headless coordinator stays alive until the last background delivery ends.
     var headlessRunning: Bool { headlessSession.running }
     @ObservationIgnored private let headlessSession = HeadlessPushSession<LiveCoordinator>()
+    /// Replies the headless coordinator is delivering (it never yields under one).
+    @ObservationIgnored private var headlessReplies = 0
+    /// The headless coordinator dials: from here the hub's one socket for this device is its.
+    private var headlessDials = false
+    /// The app's scene is here: a headless run with no reply in it makes way (``headlessFinished()``).
+    private var headlessYields = false
     @ObservationIgnored private var draining = false
     /// A reply or App Group read belongs to the account generation in which it began.
     @ObservationIgnored private var accountEpoch = 0
@@ -125,6 +133,7 @@ public final class PushReplies {
     /// content extension left while the app was not running (review #2).
     func attach(live: LiveCoordinator) {
         self.live = live
+        attaches += 1
         drainOutbox()
     }
 
@@ -153,6 +162,8 @@ public final class PushReplies {
             let group = await PushAppGroup.resolved(timeout: PushAppGroupResolver.cleanupTimeout)
             PushOutbox(group: group)?.removeAll()
             PushHandover.live()?.removeAll()
+            // What Chief's notifications said leaves with the account too.
+            ShownChiefMessages.live()?.removeAll()
         }
     }
 
@@ -160,7 +171,34 @@ public final class PushReplies {
     /// builds its coordinator), at most the cold budget.
     func headlessFinished() async {
         guard headlessRunning else { return }
-        _ = await ObservationWait({ [weak self] in self?.headlessRunning != true }, budget: Self.coldBudget).value
+        if headlessReplies == 0 {
+            // Only a Chief refresh runs: opening the app never waits for it.
+            headlessYields = true
+            ChiefBackgroundSync.shared.sceneArrived()
+        }
+        _ = await ObservationWait({ [weak self] in
+            guard let self, self.headlessRunning else { return true }
+            return self.headlessYields && !self.headlessDials
+        }, budget: Self.coldBudget).value
+    }
+
+    /// Runs `body` on the coordinator there is: RootView's, else a headless one (nil: signed out,
+    /// or it made way for the app's scene), shared with the replies of the same launch.
+    func withCoordinator(_ body: @MainActor (LiveCoordinator?) async -> Void) async {
+        if let live { return await body(live) }
+        await headlessSession.withCoordinator(create: { await self.headless() }, stop: { self.stopHeadless($0) }, deliver: body)
+        if !headlessRunning { headlessYields = false }
+    }
+
+    /// RootView's coordinator, once its scene made one.
+    var attached: LiveCoordinator? {
+        _ = attaches
+        return live
+    }
+
+    private func stopHeadless(_ coordinator: LiveCoordinator) {
+        coordinator.stop()
+        headlessDials = false
     }
 
     // MARK: Responses
@@ -357,7 +395,9 @@ public final class PushReplies {
             return
         }
         // One headless coordinator for every reply of a cold launch (the hub keeps one socket per device).
-        await headlessSession.withCoordinator(create: { await self.headless() }, stop: { $0.stop() }) { coordinator in
+        headlessReplies += 1
+        defer { headlessReplies -= 1 }
+        await headlessSession.withCoordinator(create: { await self.headless() }, stop: { self.stopHeadless($0) }) { coordinator in
             guard epoch == self.accountEpoch else { return }
             guard let coordinator else {
                 await self.postCouldNotReach(reply, reason: String(localized: "Open cmux to sign in."))
@@ -373,10 +413,13 @@ public final class PushReplies {
         guard let auth, !auth.isMock else { return nil }
         _ = await ObservationWait({ auth.isResolved }, budget: .seconds(3)).value
         guard auth.isSignedIn, let user = auth.user, let base = auth.apiBaseURL else { return nil }
+        await auth.loadTeams()
+        // The scene came while the teams loaded, and no reply waits: its coordinator is the one.
+        guard !headlessYields || headlessReplies > 0 else { return nil }
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [])
+        headlessDials = true
         let coordinator = LiveCoordinator.forAccount(auth: auth, user: user, base: base, store: store, transport: SettingsStore().transport,
                                                      watchesConnectivity: false)
-        await auth.loadTeams()
         coordinator.applyAccountTeams(auth.teams, selectedID: auth.selectedTeamID)
         return coordinator
     }

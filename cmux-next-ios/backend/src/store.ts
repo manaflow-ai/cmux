@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { Env } from "./env.ts"
 import { fcmConfig } from "./fcm.ts"
 import { devices, fcmPushTokens, pushTokens, teamPrefs } from "./schema.ts"
-import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type FcmRegistration, type PushKind, type Prefs, type PushRegistration, type Store } from "./store-types.ts"
+import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, kindsColumn, wakesOnlyColumn, type Device, type FcmRegistration, type PushKind, type Prefs, type PushRegistration, type Store } from "./store-types.ts"
 
 export * from "./store-types.ts"
 
@@ -32,6 +32,7 @@ const pushRow = (r: typeof pushTokens.$inferSelect): PushRegistration => ({
   kinds: r.kinds.split(",").filter((k): k is PushKind => (PUSH_KINDS as ReadonlyArray<string>).includes(k)),
   mutedMacs: (r.mutedMacs ?? "").split(",").filter(Boolean),
   previews: r.previews ?? true,
+  wakesOnly: wakesOnlyColumn(r.kinds),
   updatedAt: r.updatedAt.toISOString()
 })
 
@@ -126,7 +127,7 @@ export const pgStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
       return (await db.delete(devices).where(and(eq(devices.ownerUserId, ownerUserId), inSpace(space))).returning()).map(row)
     },
     async setPush(p) {
-      const kinds = p.kinds.join(",")
+      const kinds = kindsColumn(p)
       const mutedMacs = p.mutedMacs.length ? p.mutedMacs.join(",") : null
       const [r] = await db
         .insert(pushTokens)

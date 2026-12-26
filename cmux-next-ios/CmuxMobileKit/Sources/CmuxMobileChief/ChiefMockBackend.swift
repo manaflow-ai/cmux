@@ -98,6 +98,9 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoR
 
     public func setTyping(_ isTyping: Bool) async {}
 
+    /// Chief says `text` now, as a Mac's Chief does while the phone is away (the `chief-away` demo).
+    public func post(_ text: String) async { await engine.post(text) }
+
     public func markRead(upToSeq: Int) async {
         await engine.markRead(upToSeq)
     }

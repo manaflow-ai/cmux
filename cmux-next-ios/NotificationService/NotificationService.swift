@@ -28,6 +28,9 @@ final class NotificationService: UNNotificationServiceExtension {
         // A chat muted on this phone (Mute Chat Notifications) arrives quietly.
         contentHandler(PushChatMutes.live().quieted(content) ?? content)
         self.contentHandler = nil
+        // A Chief message as shown, for the app to open on before its link is up. After the
+        // handler: the notification never waits for it. The text of a withheld one is gone already.
+        ShownChiefMessages.live()?.record(userInfo: content.userInfo, user: PushActiveAccount.current()?.userID())
     }
 
     /// Out of time: the banner APNs brought.

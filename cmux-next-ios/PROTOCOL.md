@@ -3109,6 +3109,14 @@ APNs.
                 "tail": ["…"], "state": "waiting", "previews": true}}
 ```
 
+- `content-available: 1` in `aps`, kind `chief` only (sealed pushes too): the
+  same push also wakes the app in the background to read Chief's new messages
+  from the Mac over its link. The push still carries nothing more than the
+  banner does, and iOS may skip the wake (never for an app the person
+  force-quit). The app registers with `kinds: ["chief"], wakesOnly: true` when the person
+  turned notifications off. That phone gets a background push instead
+  (`apns-push-type: background`, priority 5): `{"aps": {"content-available":
+  1}, "cmuxMobile": {"v": 2, "mac", "kind", "eventId"}}`, no text and no box.
 - `thread-id`: `<mac>:<sessionId>`, else `<mac>:<tabId>` (terminal), else
   `<mac>:chief:<conversationId>`, else `<mac>`. Collapse ids are unchanged
   (#23803); a terminal notification collapses per Mac and `notificationId`
@@ -3140,8 +3148,10 @@ APNs.
 ### Phone → Worker: `PUT /v1/devices/:deviceId/push`
 
 Adds `mutedMacs` (at most 64 Mac device ids: no push from them) and
-`previews` (boolean, default true). `kinds` adds `terminal`. The answer echoes
-both. The app's levels: Only when I'm needed = `question`, `permission`;
+`previews` (boolean, default true). `kinds` adds `terminal`. `wakesOnly`
+(boolean, default false) says the phone shows no notifications, so a `chief`
+push only wakes its app; a service from before it ignores the field and sends
+the alert push, which iOS does not show. The answer echoes all three. The app's levels: Only when I'm needed = `question`, `permission`;
 Needed and finished = those and `completed`, `chief`; Everything = all six
 plus `failed` and `terminal`.
 

@@ -230,7 +230,12 @@ public final class LiveCoordinator {
     @ObservationIgnored private(set) var isBackgrounded = false
     /// When the scene last went to the background, on ``instants`` (the production clock is
     /// `ContinuousClock`, which counts the time iOS kept the process suspended).
-    @ObservationIgnored private var backgroundedAt: ContinuousClock.Instant?
+    @ObservationIgnored private(set) var backgroundedAt: ContinuousClock.Instant?
+    /// Macs whose link a background wake used since (``refreshChief(within:)``), and when it was
+    /// parked again: that link was alive then, whatever the time in the background.
+    @ObservationIgnored var parkedAt: [String: ContinuousClock.Instant] = [:]
+    /// ``willEnterForeground()`` already did what ``foreground()`` does for this return.
+    @ObservationIgnored private var returnedEarly = false
     /// Major connectivity incidents of a cmux team account, for the team's Slack (PROTOCOL.md
     /// "Connectivity incidents"); idle for everyone else.
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
@@ -279,6 +284,8 @@ public final class LiveCoordinator {
     @ObservationIgnored var removalRunning = false
     /// How many times this phone was removed from its Macs (tests).
     @ObservationIgnored public internal(set) var removedFromMacsCount = 0
+    /// The Mac's Chief on this phone: it runs on its Mac's link.
+    @ObservationIgnored let chief: ChiefSession
     @ObservationIgnored var chiefLive = false
     /// The Mac whose link Chief runs on.
     @ObservationIgnored var chiefMacID: String?
@@ -364,6 +371,7 @@ public final class LiveCoordinator {
         blockUDP: Bool = false,
         dialer: any MacLinkDialer,
         feedStore: FeedStore = .shared,
+        chief: ChiefSession = .shared,
         keys: PhoneKeys? = nil,
         snapshots: LiveSnapshotStore = .standard,
         pagesRecord: WorkspacePagesRecord = .standard,
@@ -381,6 +389,7 @@ public final class LiveCoordinator {
         self.secrets = secrets
         ConnectTimeline.shared.mark("coordinator_start")
         self.snapshots = snapshots
+        self.chief = chief
         self.pagesRecord = pagesRecord
         self.store = store
         self.api = api
@@ -1588,6 +1597,8 @@ public final class LiveCoordinator {
     public func background() {
         isBackgrounded = true
         backgroundedAt = instants.now()
+        parkedAt = [:]
+        returnedEarly = false
         // A paced save would sleep in a suspended app, and a kill there loses it: saved now.
         if pacedSnapshotSave != nil {
             pacedSnapshotSave?.cancel()
@@ -1617,9 +1628,21 @@ public final class LiveCoordinator {
     /// App foreground: keep the links a short suspension left alive, replace stale ones (the old
     /// link kept beside the redial), refresh presence.
     public func foreground() {
+        if returnedEarly {
+            returnedEarly = false
+            return
+        }
         let away = backgroundedAt.map { instants.now() - $0 }
         backgroundedAt = nil
         foreground(after: away)
+    }
+
+    /// The app is on its way to the front (inactive, before `.active`): the links come back now,
+    /// while the system still animates the app in, and not after its first frames.
+    public func willEnterForeground() {
+        guard isBackgrounded else { return }
+        foreground()
+        returnedEarly = true
     }
 
     /// `away` is how long the app was in the background; nil (unknown) redials every link.
@@ -1636,7 +1659,11 @@ public final class LiveCoordinator {
         presence?.kick()
         discovery.resume()
         // How long the app was away decides whether a link is kept (LinkMachine.shortSuspend).
-        for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
+        let now = instants.now(), parked = parkedAt
+        parkedAt = [:]
+        for (id, session) in sessions {
+            session.link.send((parked[id].map { now - $0 } ?? away).map { .resumed(after: $0) } ?? .resume)
+        }
         // A refused list's loop that waited in the background binds soon, not up to 30 s later.
         for session in sessions.values { wakeWorkspacesRefusalRetry(session) }
     }

@@ -10,14 +10,23 @@ import UserNotifications
 /// registration entrypoint; scene-based apps do not receive the app delegate's
 /// applicationDidBecomeActive callback.
 @MainActor @Suite struct APNsRegistrationTests {
-    @Test func onlyPushBuildsWithGrantedSystemPermissionRegister() {
+    @Test func onlyPushBuildsWithAnAnsweredPermissionRegister() {
         let policy = APNsRegistrationDecision.self
         #expect(policy.shouldRegister(push: true, authorization: .authorized))
         #expect(policy.shouldRegister(push: true, authorization: .provisional))
         #expect(policy.shouldRegister(push: true, authorization: .ephemeral))
         #expect(!policy.shouldRegister(push: true, authorization: .notDetermined))
-        #expect(!policy.shouldRegister(push: true, authorization: .denied))
         #expect(!policy.shouldRegister(push: false, authorization: .authorized))
+        #expect(!policy.shouldRegister(push: false, authorization: .denied))
+    }
+
+    /// With notifications off for cmux, Chief's pushes still wake the app to read its messages:
+    /// the phone registers, for those alone.
+    @Test func deniedNotificationsRegisterForWakesOnly() {
+        let policy = APNsRegistrationDecision.self
+        #expect(policy.shouldRegister(push: true, authorization: .denied))
+        #expect(policy.wakesOnly(.denied))
+        for shown in [UNAuthorizationStatus.authorized, .provisional, .ephemeral] { #expect(!policy.wakesOnly(shown)) }
     }
 
     @Test func returnFromSettingsRefreshesAuthorizationWithoutRelaunch() {

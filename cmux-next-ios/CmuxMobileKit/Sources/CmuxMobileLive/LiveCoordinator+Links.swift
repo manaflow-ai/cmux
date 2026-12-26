@@ -407,12 +407,19 @@ extension LiveCoordinator {
         // The Mac's theme and wallpaper, for as long as this link lives (ask-87d30da8e5).
         let appearance = self.appearance
         Task { await appearance.read(on: link, macID: macID) }
+        // Chief beside the chats, never after them: a Mac whose agents answer late (up to the
+        // bind's 20 s) held Chief's messages back at each open, and for all of a background wake.
+        if session.macID == chiefHome() {
+            // task-owner: one channel open; ends with Chief on this link or offline
+            Task { [weak self] in await self?.startChief(link, on: session) }
+        }
         await chats.value
         guard session.currentLink === link else { return }
         // A failed chat channel is shown, not only logged.
         session.chatsError = session.acpmux.isReady ? nil : (session.acpmux.lastError ?? "chats are unavailable")
         phaseChanged(session)
-        if session.macID == chiefHome() { await startChief(link, on: session) }
+        // Chief's Mac became this one meanwhile (a refusal said on this link is not asked again).
+        if session.macID == chiefHome(), chiefMacID != session.macID { await startChief(link, on: session) }
     }
 
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
@@ -1466,7 +1473,7 @@ extension LiveCoordinator {
             // copy) is for this Mac, not for whichever Mac connects next.
             let wasLive = chiefMacID != nil
             if wasLive { chiefOffline(cloudCopy: false) }
-            let session = ChiefSession.shared
+            let session = chief
             let moved = session.macID != home
             if moved {
                 // The name shows in "Waiting for <Mac>…": this Mac's, or none when the phone
@@ -1494,10 +1501,10 @@ extension LiveCoordinator {
         chiefLink = nil
         guard chiefLive else { return }
         // Live mode never falls back to the mock Chief.
-        ChiefSession.shared.use(ChiefOfflineBackend(waitsForLink: waitsForLink))
-        ChiefSession.shared.status = nil
+        chief.use(ChiefOfflineBackend(waitsForLink: waitsForLink))
+        chief.status = nil
         chiefLive = false
-        if cloudCopy { useChiefCloudCopy(macName: ChiefSession.shared.macName) }
+        if cloudCopy { useChiefCloudCopy(macName: chief.macName) }
     }
 
     /// With no link to the Mac, Chief reads the Mac's cloud copy and its
@@ -1507,11 +1514,11 @@ extension LiveCoordinator {
         // task-owner: one host lookup; ends with the swap or nothing
         Task { [weak self] in
             guard let replica = await ChiefSources.shared.macReplica(named: macName) else { return }
-            let session = ChiefSession.shared
-            guard let self, self.chiefLink == nil, session.backend is ChiefOfflineBackend else {
+            guard let self, self.chiefLink == nil, self.chief.backend is ChiefOfflineBackend else {
                 replica.close()
                 return
             }
+            let session = self.chief
             session.use(replica)
             session.status = ChiefSources.macOfflineReason
         }
@@ -1524,7 +1531,7 @@ extension LiveCoordinator {
         // One Chief per link: focus and serving can both ask for it.
         guard chiefLink != ObjectIdentifier(link as AnyObject) else { return }
         chiefLink = ObjectIdentifier(link as AnyObject)
-        let session = ChiefSession.shared
+        let session = chief
         chiefMacID = owner.macID
         chiefStarting = true
         // Every way out ends a Try Again in flight, even one for a link replaced meanwhile.
@@ -1622,7 +1629,7 @@ extension LiveCoordinator {
         // One open at a time: the one running now ends the try.
         guard !chiefStarting else { return }
         guard let owner = chiefHome().flatMap({ sessions[$0] }), let link = owner.servedLink else {
-            ChiefSession.shared.status = String(localized: "Your Mac isn't connected. Chief comes back when it is.")
+            chief.status = String(localized: "Your Mac isn't connected. Chief comes back when it is.")
             return
         }
         // Try Again opens it again, on the same link too.
