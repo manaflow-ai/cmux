@@ -83,9 +83,9 @@ def manifest(sha: str) -> dict | None:
     return found if all(found.values()) else None
 
 
-def newest_published(shas: list[str], lookup=manifest) -> str:
+def newest_published(shas: list[str]) -> str:
     for sha in shas:
-        if lookup(sha):
+        if manifest(sha):
             return sha
     raise NoData(f"none of {len(shas)} commits has published Linux binaries")
 
