@@ -574,7 +574,7 @@ async fn idle_without_hibernation_closed_moved_to_and_closed_watching_evict_whil
 
     // 2. Closed moved-away chat (`meta.moved_to.is_some()` sets `session.moving = Some(MOVED_AWAY)`)
     let mut moved_closed = meta("moved-closed", "moved-closed", 20);
-    moved_closed.moved_to = Some(json!({"host": "other-host"}));
+    moved_closed.moved_to = Some(json!({"host": "other-host"}).into());
     hub.store.save(&moved_closed).unwrap();
     drop(hub.insert_test_session(moved_closed));
 

@@ -251,7 +251,7 @@ impl Hub {
             .meta()
             .permission_rules
             .as_ref()
-            .and_then(|r| super::rules::decide(r, &request));
+            .and_then(|r| super::rules::decide(&r.to_value(), &request));
         let needs_person = super::questions::needs_person(&request);
         let shell_reads = kind == "execute"
             && matches!(policy, PermissionPolicy::Review | PermissionPolicy::ApproveReads)

@@ -145,7 +145,7 @@ async fn a_continuation_overtaken_during_admission_never_joins_the_queue() {
         let (hub, session) = live_retry_chat().await;
         session.meta.lock().unwrap().last_turn = Some(json!({
             "turnId": "cut", "promptId": "original", "status": "failed",
-        }));
+        }).into());
         hub.set_waiting_for_test(&session, "cut", RetryReason::Transport);
         let fired = hub.fire_pending(&session, "cut").unwrap();
         let turn_lock = session.turn_lock.lock().await;
@@ -236,7 +236,7 @@ async fn automatic_restart_retry_waits_for_background_work_before_hibernating_th
         "promptId": "retry-root",
         "status": "failed",
         "errorText": "HTTP 503",
-    }));
+    }).into());
     *session.work_below_since.lock().unwrap() = 1;
     let waiting_hub = hub.clone();
     let waiting_session = session.clone();
@@ -270,7 +270,7 @@ async fn automatic_restart_retry_does_not_wait_for_opportunistic_stale_work() {
     session.meta.lock().unwrap().last_turn = Some(json!({
         "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
         "errorText": "HTTP 503",
-    }));
+    }).into());
     *session.work_below_since.lock().unwrap() = 1;
     let generation = session.auto_resume.next_generation();
     session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
@@ -288,7 +288,7 @@ async fn automatic_restart_retry_stop_retains_the_old_child() {
         session.meta.lock().unwrap().last_turn = Some(json!({
             "turnId":"retry-turn", "promptId":"retry-root", "status":"failed",
             "errorText":"HTTP 503"
-        }));
+        }).into());
         *session.work_below_since.lock().unwrap() = 1;
         let generation = session.auto_resume.next_generation();
         session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
@@ -326,7 +326,7 @@ async fn automatic_restart_retry_shutdown_preserves_the_durable_schedule() {
     session.meta.lock().unwrap().last_turn = Some(json!({
         "turnId":"retry-turn", "promptId":"retry-root", "status":"failed",
         "errorText":"HTTP 503"
-    }));
+    }).into());
     *session.work_below_since.lock().unwrap() = 1;
     session.auto_resume.lock().replace(Mark::Waiting {
         turn: "retry-turn".into(),
@@ -756,7 +756,7 @@ fn a_stopped_continuation_whose_task_never_returns_frees_retry_at_its_bound() {
     let (hub, session) = retry_chat();
     session.meta.lock().unwrap().last_turn = Some(json!({
         "turnId": "cut", "promptId": "p", "status": "failed", "errorText": "HTTP 503"
-    }));
+    }).into());
     hub.set_waiting_for_test(&session, "cut", RetryReason::Transport);
     // The continuation fires; its task now never returns (no `clear_fired`).
     let old = hub.fire_pending(&session, "cut").unwrap();
@@ -816,7 +816,7 @@ async fn a_refused_retry_ends_the_agent_before_resending_and_logs_it() {
     session.meta.lock().unwrap().last_turn = Some(json!({
         "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
         "errorText": refused,
-    }));
+    }).into());
     let generation = session.auto_resume.next_generation();
     session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
     // Attempt 3 is off the schedule: the live agent stays.
@@ -886,7 +886,7 @@ async fn the_persons_retry_of_a_refused_turn_ends_the_agent_every_time() {
     session.meta.lock().unwrap().last_turn = Some(json!({
         "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
         "errorText": refused,
-    }));
+    }).into());
     let generation = session.auto_resume.next_generation();
     session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
     // Another error keeps the agent: only a refused connection points at a dead process.
@@ -928,7 +928,7 @@ async fn a_continuation_after_a_compaction_whose_phone_ended_folds_nothing() {
     // The compaction's turn ended; its continuation answers for it (`compaction_ended`).
     session.meta.lock().unwrap().last_turn = Some(json!({
         "turnId": "compacted", "promptId": "p-cut~compact-1", "status": "completed"
-    }));
+    }).into());
     hub.set_waiting_for_test(&session, "compacted", RetryReason::RateLimit);
     let mac = json!({"text": "from-the-mac", "client": "test", "promptId": "q-mac",
         "turnId": "t-mac", "prompt": [{"type": "text", "text": "from-the-mac"}],

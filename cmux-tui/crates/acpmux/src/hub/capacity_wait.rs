@@ -75,7 +75,7 @@ impl super::Hub {
     /// capacity" stayed until the turn ended. Lawrence, 2026-12-07: "we have capacity now but the
     /// error message still exists". A row that showed no wait is not told.
     pub(super) fn capacity_answered(&self, session: &super::Session) {
-        let last = session.read_meta(|m| m.last_turn.clone());
+        let last = session.read_meta(|m| m.last_turn.clone()).map(|t| t.to_value());
         let (retry, deciding) = self.retry_row(session, last.as_ref());
         let rate_until = session.rate_hold.until();
         if of(last.as_ref(), retry.as_ref(), deciding, rate_until, false).is_some() {

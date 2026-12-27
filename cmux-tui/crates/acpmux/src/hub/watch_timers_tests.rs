@@ -179,8 +179,8 @@ async fn a_fired_time_watch_waits_for_no_cold_batch() {
     }));
     let mut meta: crate::store::SessionMeta = meta.unwrap();
     meta.usage = Some(json!({"sessionUpdate": "usage_update", "used": 49_389, "size": 1_000_000,
-        "_meta": {"acpmux": {"cacheExpiresAt": cold_since}}}));
-    meta.last_turn = Some(json!({"turnId": "t0", "endedAt": cold_since - 3_600_000}));
+        "_meta": {"acpmux": {"cacheExpiresAt": cold_since}}}).into());
+    meta.last_turn = Some(json!({"turnId": "t0", "endedAt": cold_since - 3_600_000}).into());
     let session = hub.insert_test_session(meta);
 
     let watch =

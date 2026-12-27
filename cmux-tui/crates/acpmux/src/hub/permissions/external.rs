@@ -149,7 +149,7 @@ impl Hub {
             .meta()
             .permission_rules
             .as_ref()
-            .and_then(|r| super::super::rules::decide(r, &probe));
+            .and_then(|r| super::super::rules::decide(&r.to_value(), &probe));
         if matches!(rule, Some(super::super::rules::RuleDecision::Deny))
             || (rule.is_none() && policy == PermissionPolicy::DenyAll)
         {

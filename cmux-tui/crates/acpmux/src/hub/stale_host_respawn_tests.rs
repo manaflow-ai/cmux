@@ -84,7 +84,7 @@ async fn automatic_restart_keeps_queued_prompts_and_work_below_even_before_retry
 async fn automatic_restart_ordinary_prompt_hibernates_required_stale_agent() {
     let (hub, session) = live_chat().await;
     let old = session.child.lock().await.clone().expect("live fake child");
-    let last_turn = session.meta().last_turn.expect("initial turn");
+    let last_turn = session.meta().last_turn.expect("initial turn").to_value();
     hub.set_waiting_for_test(
         &session,
         last_turn["turnId"].as_str().expect("initial turn ID"),

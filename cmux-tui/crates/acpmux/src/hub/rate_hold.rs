@@ -448,7 +448,7 @@ impl Hub {
             self.park_rate_hold(session, turn, strikes, now);
             return true;
         }
-        let limits = session.read_meta(|m| m.usage_limits.clone());
+        let limits = session.read_meta(|m| m.usage_limits.clone()).map(|l| l.to_value());
         let reset = super::auto_resume::reset_hint::reset_at(error, limits.as_ref(), now);
         let until = reset.max(not_before).unwrap_or(now + MIN_HOLD_MS);
         self.hold_for_rate_limit(session, turn, until, false);
@@ -708,7 +708,7 @@ impl Hub {
             let error = session
                 .meta()
                 .last_turn
-                .and_then(|t| t.get("errorText").and_then(Value::as_str).map(str::to_owned))
+                .and_then(|t| t.get_str("errorText"))
                 .unwrap_or_else(|| "HTTP 429".into());
             let note = super::auto_resume::continue_text_for(session, &error, "rate_limit");
             session.rate_note.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(note);

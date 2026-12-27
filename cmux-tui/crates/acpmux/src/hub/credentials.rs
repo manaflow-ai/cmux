@@ -252,8 +252,10 @@ impl Hub {
             }
         }
         if meta.claude_token_recovery == Some(ClaudeTokenRecovery::LegacyRejected)
-            || meta.last_turn.as_ref().and_then(|turn| turn["errorCode"].as_str())
-                == Some("claude_cloud_token_rejected")
+            || meta
+                .last_turn
+                .as_ref()
+                .is_some_and(|turn| turn.get_str_eq("errorCode", "claude_cloud_token_rejected"))
         {
             return true;
         }

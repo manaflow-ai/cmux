@@ -47,7 +47,7 @@ impl Hub {
                         || meta
                             .permission_rules
                             .as_ref()
-                            .and_then(|rules| super::super::rules::decide(rules, request))
+                            .and_then(|rules| super::super::rules::decide(&rules.to_value(), request))
                             .is_some()
                     {
                         return None;

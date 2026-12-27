@@ -269,7 +269,7 @@ async fn closed_summary_cache_matches_uncached_after_every_mutation() {
     hub.set_visible(&parent, true); // mark-seen
     cached_rows_equal_uncached(&hub);
 
-    parent.meta.lock().unwrap().usage = Some(json!({"inputTokens": 12, "size": 4096}));
+    parent.meta.lock().unwrap().usage = Some(json!({"inputTokens": 12, "size": 4096}).into());
     hub.save_meta_answered(&parent).unwrap(); // usage metadata
     cached_rows_equal_uncached(&hub);
 
@@ -644,7 +644,7 @@ async fn live_row_cache_matches_uncached_and_renders_only_changed_rows() {
     cached_rows_equal_uncached(&hub);
     hub.attach_count(&one, -1, true);
     cached_rows_equal_uncached(&hub);
-    one.meta.lock().unwrap().usage = Some(json!({"inputTokens": 12, "size": 4096}));
+    one.meta.lock().unwrap().usage = Some(json!({"inputTokens": 12, "size": 4096}).into());
     cached_rows_equal_uncached(&hub);
     crate::store::test_clock::advance(60 * 60 * 1_000);
     cached_rows_equal_uncached(&hub);

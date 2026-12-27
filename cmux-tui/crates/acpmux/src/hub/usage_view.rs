@@ -696,7 +696,7 @@ impl Hub {
 
     /// The context window `m`'s harness reported, when it did.
     fn reported_window(m: &SessionMeta) -> Option<u64> {
-        let size = m.usage.as_ref().and_then(|u| u.get("size")).and_then(Value::as_u64);
+        let size = m.usage.as_ref().and_then(|u| u.get_u64("size"));
         size.filter(|s| *s > 0)
     }
 
@@ -973,7 +973,7 @@ impl Hub {
     pub(super) fn usage_stats_of(&self, session: &Session, m: &SessionMeta) -> Option<UsageStats> {
         // Fresh or stale: a stale entry is drawn at once while the pass behind the read reads it.
         let mut stats = self.usage_stats.stats().get(&m.id).cloned()?;
-        let size = m.usage.as_ref().and_then(|u| u.get("size")).and_then(Value::as_u64);
+        let size = m.usage.as_ref().and_then(|u| u.get_u64("size"));
         if let Some(size) = size.filter(|s| *s > 0) {
             stats.context_window = Some(size);
         }

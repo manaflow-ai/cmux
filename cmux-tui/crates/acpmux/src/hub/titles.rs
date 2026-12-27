@@ -711,9 +711,7 @@ impl Hub {
                     let completed = m
                         .last_turn
                         .as_ref()
-                        .and_then(|turn| turn.get("status"))
-                        .and_then(Value::as_str)
-                        == Some("completed");
+                        .is_some_and(|turn| turn.get_str_eq("status", "completed"));
                     (None, m.title_thin && completed && m.title_failures == 1)
                 }
                 Some(title) => {

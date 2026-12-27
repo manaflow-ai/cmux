@@ -175,7 +175,7 @@ fn load_uses_keyed_heads_without_retaining_historical_records_and_preserves_pari
         "promptId": "p-fail",
         "turnId": "t-fail",
         "status": "failed",
-    }));
+    }).into());
     let stored = hub.prompt_dedupe_stored_turn_result(&session, "t-fail");
     assert!(stored.is_none(), "historical turn_id triggers exact fallback");
 

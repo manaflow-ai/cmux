@@ -396,7 +396,7 @@ mod workflow_shell_tests;
 mod workflow_tests;
 mod workflows;
 use background_shells::{BackgroundShell, background_task_update, origin, shell_update};
-pub use usage_limits::{merge_usage_limits, usage_limit_reached};
+pub use usage_limits::{merge_usage_limits, usage_limit_reached, usage_limit_reached_compact};
 
 /// Longest failure text a failed subagent's end carries, in characters.
 const MAX_FAILURE_CHARS: usize = 600;

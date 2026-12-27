@@ -219,6 +219,6 @@ async fn external_access_new_title_rule_after_allow_still_prevents_the_read() {
     pending(read.as_mut()).await;
     answer(&hub, &session, "allow_once", true).await.unwrap();
     session.meta.lock().unwrap().permission_rules =
-        Some(json!({"autoDeny": ["Read /Users/you/Documents"]}));
+        Some(json!({"autoDeny": ["Read /Users/you/Documents"]}).into());
     assert!(read.await.is_err());
 }

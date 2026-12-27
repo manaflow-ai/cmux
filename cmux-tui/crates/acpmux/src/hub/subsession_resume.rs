@@ -55,7 +55,7 @@ pub(super) fn continue_text() -> &'static str {
 pub(super) fn stopped_subsession_turn(session: &Session) -> Option<(String, String)> {
     let meta = session.meta();
     meta.subsession.as_ref()?;
-    let last = meta.last_turn.as_ref()?;
+    let last = meta.last_turn.as_ref()?.to_value();
     let field = |k: &str| last.get(k).and_then(Value::as_str).map(str::to_owned);
     if field("status").as_deref() != Some("cancelled") {
         return None;

@@ -965,7 +965,7 @@ impl Hub {
         let status = |t: &Value| t.get("status").and_then(Value::as_str).map(str::to_owned);
         let completed = status(&last).as_deref() == Some("completed");
         let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-        let failed = meta.last_turn.as_ref().and_then(status).as_deref() == Some("failed");
+        let failed = meta.last_turn.as_ref().is_some_and(|t| t.get_str_eq("status", "failed"));
         if !trigger
             && last.get("errorCode").and_then(Value::as_str) == Some("claude_cloud_token_rejected")
             && meta.claude_token_recovery.is_none()
@@ -973,7 +973,7 @@ impl Hub {
             meta.claude_token_recovery = Some(crate::store::ClaudeTokenRecovery::LegacyRejected);
         }
         if !trigger || (failed && completed) {
-            meta.last_turn = Some(last);
+            meta.last_turn = Some(crate::store::CompactJson::from(last));
         } else if completed {
             // A trigger turn that completed proves the chat works (`background_turn.rs`): any
             // other unfinished last turn (`lost`) is marked recovered, its details kept.

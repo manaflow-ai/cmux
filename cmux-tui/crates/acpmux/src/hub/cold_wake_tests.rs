@@ -12,8 +12,8 @@ fn meta(expires: Option<u64>, ended: Option<u64>, used: u64) -> SessionMeta {
     let m = json!({"schema": crate::store::META_SCHEMA, "id": "c", "name": "c", "harness": "claude",
         "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2});
     let mut m: SessionMeta = serde_json::from_value(m).unwrap();
-    m.usage = Some(usage);
-    m.last_turn = ended.map(|e| json!({"turnId": "t", "endedAt": e}));
+    m.usage = Some(usage.into());
+    m.last_turn = ended.map(|e| json!({"turnId": "t", "endedAt": e}).into());
     m
 }
 
@@ -241,7 +241,7 @@ fn idle_hub(id: &str) -> (Arc<Hub>, Arc<Session>) {
     let hub = Hub::new(cfg, store);
     hub.begin_startup(false);
     let session = hub.resolve(id).unwrap();
-    session.meta.lock().unwrap().last_turn = Some(json!({"turnId": "t0", "endedAt": 1}));
+    session.meta.lock().unwrap().last_turn = Some(json!({"turnId": "t0", "endedAt": 1}).into());
     (hub, session)
 }
 
@@ -266,7 +266,7 @@ async fn a_cold_batchs_compaction_goes_ahead_of_the_batch_but_not_a_persons_prom
     assert!(!check(Some(&ours)), "a person's prompt waits: the compaction yields to it");
     // The chat moved on: superseded, as before.
     session.queue.lock().unwrap().clear();
-    session.meta.lock().unwrap().last_turn = Some(json!({"turnId": "t1", "endedAt": 2}));
+    session.meta.lock().unwrap().last_turn = Some(json!({"turnId": "t1", "endedAt": 2}).into());
     assert!(!check(Some(&ours)));
 }
 
