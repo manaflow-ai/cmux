@@ -227,6 +227,13 @@ async fn shared_machine_refuses_start_and_key() {
     assert_eq!(e.reason, reason::SHARED_MACHINE);
     let e = save_api_key(&m, &cli, Agent::Claude, "sk-ant-test-1234").await.unwrap_err();
     assert_eq!(e.reason, reason::SHARED_MACHINE);
+    // A Cloud machine with no record yet: refused too, but not named a team's.
+    std::fs::remove_file(root.join("etc/cmux/vm-kind")).unwrap();
+    std::fs::write(root.join("etc/cmux/agent-auth.sh"), "# image\n").unwrap();
+    let e = start(&m, &cli, Agent::Claude, None).await.unwrap_err();
+    assert_eq!(e.reason, "owner_unknown", "{e:?}");
+    let e = save_api_key(&m, &cli, Agent::Claude, "sk-ant-test-1234").await.unwrap_err();
+    assert_eq!(e.reason, "owner_unknown", "{e:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
