@@ -106,7 +106,7 @@ impl Seen {
         }
         for (at, name) in key.iter().enumerate() {
             if matches!(name.as_str(), "config" | "objects" | "refs" | "commondir") {
-                self.parts.insert(key[..at].to_vec());
+                self.parts.extend(key.get(..at).map(<[String]>::to_vec));
             }
         }
         Ok(())
@@ -120,7 +120,8 @@ impl Seen {
             return Some(at);
         }
         key.iter().enumerate().find_map(|(at, name)| {
-            (name == "head" && self.parts.contains(&key[..at])).then_some(at)
+            let folder = key.get(..at)?;
+            (name == "head" && self.parts.contains(folder)).then_some(at)
         })
     }
 }
@@ -129,7 +130,7 @@ impl Seen {
 /// folder and none in a repository. Refused whole when an entry leaves the folder, goes through
 /// a link of the pack, or when it unpacks to more than `max` bytes.
 pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
-    let open = || tar::Archive::new(flate2::read::GzDecoder::new(pack).take(max + 1));
+    let open = || tar::Archive::new(flate2::read::GzDecoder::new(pack).take(max.saturating_add(1)));
     let mut seen = Seen::default();
     let mut size = 0u64;
     for (at, entry) in open().entries()?.enumerate() {
@@ -150,7 +151,7 @@ pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
     for entry in open().entries()? {
         let mut entry = entry?;
         let Some((path, key)) = inside(&entry.path()?)? else { continue };
-        if (1..key.len()).any(|n| seen.links.contains(&key[..n])) {
+        if (1..key.len()).any(|n| key.get(..n).is_some_and(|part| seen.links.contains(part))) {
             bail!("the folder's files go through its link: {}", path.display());
         }
         if let Some(at) = seen.repository(&key) {

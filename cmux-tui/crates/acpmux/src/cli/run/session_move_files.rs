@@ -154,7 +154,7 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
 fn answered(text: &str) -> Result<Vec<u8>> {
     use base64::Engine as _;
     // The other machine measured it; this is what it really answered.
-    if text.len() as u64 > MAX_BYTES.div_ceil(3) * 4 {
+    if text.len() as u64 > MAX_BYTES.div_ceil(3).saturating_mul(4) {
         bail!("it answered more than the {} a move carries", super::progress::megabytes(MAX_BYTES));
     }
     Ok(base64::engine::general_purpose::STANDARD.decode(text)?)

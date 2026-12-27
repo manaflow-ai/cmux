@@ -445,8 +445,8 @@ impl Guard {
         if self.vm_boundary {
             v["vmBoundary"] = json!(true);
         }
-        if self.from_peer {
-            v[FROM_PEER] = json!(true);
+        if let Some(fields) = v.as_object_mut().filter(|_| self.from_peer) {
+            fields.insert(FROM_PEER.to_owned(), json!(true));
         }
         v
     }
@@ -474,7 +474,8 @@ impl Guard {
             .flatten()
             .filter_map(|r| r.as_str().map(PathBuf::from))
             .collect();
-        let from_peer = control == Control::Peer && v[FROM_PEER] == true;
+        let from_peer =
+            control == Control::Peer && v.get(FROM_PEER).and_then(Value::as_bool) == Some(true);
         if roots.is_empty() && !from_peer {
             return Err(guard_error("guard", "the stored guard has no roots"));
         }
