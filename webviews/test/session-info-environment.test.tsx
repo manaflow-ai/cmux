@@ -221,9 +221,10 @@ test("a scratchpad chat lists only its machine: no folder row and no Save", asyn
     onOpenFolder: () => undefined,
     onSaveEnvironment: () => undefined,
   });
-  expect(environment.querySelector("[data-machine]")?.textContent).toBe(`studio-mac${translate("place.thisMac")}`);
+  expect(environment.querySelector("[data-machine]")?.textContent).toBe(`studio-mac${translate("composer.envLocal")}`);
   expect(environment.querySelector(".acpmux-session-info-row[title]")).toBeNull();
   expect([...environment.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+    `studio-mac${translate("composer.envLocal")}`,
     translate("sessionInfo.environment.shareScreen"),
   ]);
 });
@@ -245,7 +246,7 @@ test("the machine row says where the chat runs: Local, SSH or Cloud beside the m
       row.querySelector("[data-machine-kind]")?.textContent,
     ];
   };
-  expect(await kindOf(base)).toEqual(["local", "studio-mac", translate("place.thisMac")]);
+  expect(await kindOf(base)).toEqual(["local", "studio-mac", translate("composer.envLocal")]);
   expect(await kindOf({ ...base, peer: "build-box" }, { "build-box": "ssh" })).toEqual([
     "ssh",
     "build-box",
@@ -387,6 +388,7 @@ test("without folder actions the project is plain text; sharing still has its se
     rows: projectsRows,
   });
   expect([...environment.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+    `studio-mac${translate("composer.envLocal")}`,
     translate("sessionInfo.environment.shareScreen"),
   ]);
   expect(environment.querySelector("a")).toBeNull();

@@ -1,7 +1,7 @@
 // Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
-import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
+import { machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
 import { gatedPlaceModes } from "../../autoCloudLab";
 import { gateAction } from "../../hybrid/blockedAction";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
@@ -19,6 +19,7 @@ import {
   SESSION_INFO_MACHINE_MOVES,
   SESSION_INFO_MACHINE_WORDS,
   sessionInfoMachineSource,
+  MACHINE_KIND_LABELS,
 } from "../environmentSectionModel";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
 import type { AttachedCloudRepo, PendingCloudRepo } from "../cloudRepositoryPickerModel";
@@ -214,23 +215,24 @@ export function environmentSection(
       ? `${repositoryUrl}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`
       : undefined;
   const rows: NativeInfoRow[] = [];
-  // With AutoCloud's choices (`cloud.modes`) the machine row picks the chat's place, as the web row's
-  // MachinePlace menu: its name stays, its end is the choice, and its menu offers Local, AutoCloud and Cloud.
   const moves = input.machineMoves ?? SESSION_INFO_MACHINE_MOVES;
-  const placeModes = moves && cloud?.modes?.length ? machinePlaceModes(cloud.modes) : [];
+  // Symmetric, OS-neutral machine dropdown: never leak AutoCloud ("auto") into Session Info's machine menu.
+  const placeModes =
+    moves && cloud?.modes?.length ? machinePlaceModes(cloud.modes).filter((mode) => mode !== "auto") : [];
   const machinePlace =
     cloud && placeModes.length
       ? {
-          trailing: t(MACHINE_PLACE_KEYS[cloud.view.pin]),
-          menu: placeModes.map((pin) => ({
-            label: t(MACHINE_PLACE_KEYS[pin]),
-            action: actions.add(`environment.machinePlace:${pin}`, () => cloud.setPin(pin)),
-            ...(machinePlaceOpen(pin, cloud.blocked) ? {} : { disabled: true }),
-          })),
+          menu: placeModes
+            .filter((pin) => (machine.kind === "local" ? pin === "cloud" : pin === "local"))
+            .map((pin) => ({
+              label: t(pin === "cloud" ? "composer.moveToCloud" : "machineChip.moveToLocal"),
+              action: actions.add(`environment.machinePlace:${pin}`, () => cloud.setPin(pin)),
+              ...(machinePlaceOpen(pin, cloud.blocked) ? {} : { disabled: true }),
+            })),
           menuLabel: t("place.label"),
         }
       : undefined;
-  // The composer chip's menu on the row, when the page built it; else the place choices alone.
+  // The composer chip's menu on the row, when the page built it; else the symmetric move menu above.
   const machineMenu =
     moves && input.machineMenu?.length
       ? {
@@ -254,9 +256,8 @@ export function environmentSection(
       : title && machine.name && title !== machine.name
         ? { help: machine.name }
         : {}),
-    // Where it runs, plainly: This Mac, SSH or Cloud (https://github.com/manaflow-ai/cmux/issues/76198).
-    trailing: t(SESSION_INFO_MACHINE_WORDS[machine.kind]),
-    ...machinePlace,
+    trailing: t(moves ? MACHINE_KIND_LABELS[machine.kind] : SESSION_INFO_MACHINE_WORDS[machine.kind]),
+    ...(machinePlace?.menu.length ? machinePlace : {}),
     ...machineMenu,
     ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),
     // What a Cloud machine is and how long its files last, as the web panel's note says it
@@ -356,7 +357,7 @@ export function environmentSection(
           }
         : {}),
     });
-  if (moves && cloud && !machinePlace) {
+  if (moves && cloud && !machinePlace && !machineMenu) {
     // The web's Runs On menu: the row shows the choice, its menu the three in the web's order.
     const names = { auto: "composer.auto", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;
     rows.push({
