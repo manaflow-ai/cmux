@@ -140,6 +140,7 @@ fn live(hosts: &[&str], sessions: Vec<BookSession>) -> AddressBook {
             .map(|h| BookDaemon { host: (*h).into(), ..BookDaemon::default() })
             .collect(),
         sessions,
+        asleep: None,
     }
 }
 
