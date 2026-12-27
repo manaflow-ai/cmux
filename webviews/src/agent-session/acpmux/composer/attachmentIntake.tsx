@@ -2,7 +2,7 @@
 // pictures in the new tab area but it works in the existing chats"): a chat's composer (Composer.tsx)
 // and the New Tab page's field (newtab/NewTabScreen.tsx) take a pasted or dropped image or file the
 // same way, show it as the same chip, and send it with the prompt.
-import React, { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { Dialog } from "../../../ui/Dialog";
@@ -12,6 +12,7 @@ import { ImageViewerContext } from "../conversation/imageViewerContext";
 import {
   decodeImage,
   keepSentImage,
+  knownImageSize,
   loadSentImage,
   markDrawn,
   rememberImageSize,
@@ -25,7 +26,7 @@ import { imageLabel } from "../imageLabel";
 import { pasteLines, pasteName } from "../conversation/promptCollapse";
 import { keptThumb, localImagePreview } from "./imagePool";
 import { localDraftShape, useDraftRatio } from "./draftMediaShape";
-import type { Thumb } from "./imageWork";
+import { thumbRatio, type Thumb } from "./imageWork";
 import { useStripReorder } from "./stripReorder";
 import { copiesAsImage, copyAttachmentImage, dragAttachmentImage, isCopyKey } from "./attachmentImageCopy";
 
@@ -464,14 +465,14 @@ function AttachmentChipPreview({
   const t = useT();
   const language = usePaneLanguage();
   const openImage = useContext(ImageViewerContext);
-  const [broken, setBroken] = useState(false);
+  const [brokenSrc, setBrokenSrc] = useState<string>();
   // An original asked again for the house deadline (lasting.ts): only then the chip says so.
   const stillSavingOriginal = useLasting(Boolean(originalFailed));
-  const [thumb, setThumb] = useState<{ url: string; width: number; height: number } | undefined>(() =>
-    keptThumbOf(attachment.id),
-  );
-  /// The image's natural size, from its thumbnail or from the image itself once it loads.
-  const [size, setSize] = useState<{ width: number; height: number }>();
+  const [madeThumb, setMadeThumb] = useState<{ id: string; thumb: Thumb }>();
+  const [failedThumbUrl, setFailedThumbUrl] = useState<string>();
+  /// The image's natural size, scoped to its current src so repeated paste/delete cycles never reuse stale dimensions.
+  const [measuredSize, setMeasuredSize] = useState<{ src: string; width: number; height: number }>();
+  const imgRef = useRef<HTMLImageElement>(null);
   const videoPlayer = useAttachedVideoPlayer(attachment.path, attachment.name, attachment.video);
   // Disk images send as links. Only their mounted chip requests a preview.
   const path =
@@ -479,18 +480,21 @@ function AttachmentChipPreview({
       ? linkedImagePath({ path: attachment.path, mimeType: attachment.mimeType })
       : undefined;
   const fresh = attachment[localImagePreview];
-  const cachedLinkedPreview = (forPath: string): { path: string; src?: string; thumb?: Thumb } | undefined => {
+  const cachedLinkedPreview = (
+    forPath: string,
+  ): { path: string; src?: string; thumb?: Thumb; size?: { width: number; height: number } } | undefined => {
     const entry = sentImageEntry(`file:${forPath}`);
     if (!entry) return undefined;
     return {
       path: forPath,
       src: entry.src,
+      ...(entry.size ? { size: entry.size } : {}),
       ...(entry.thumbnail && entry.size ? { thumb: { url: entry.src, ...entry.size } } : {}),
     };
   };
-  const [linkedPreview, setLinkedPreview] = useState<{ path: string; src?: string; thumb?: Thumb } | undefined>(() =>
-    path ? cachedLinkedPreview(path) : undefined,
-  );
+  const [linkedPreview, setLinkedPreview] = useState<
+    { path: string; src?: string; thumb?: Thumb; size?: { width: number; height: number } } | undefined
+  >(() => (path ? cachedLinkedPreview(path) : undefined));
   useEffect(() => {
     if (!path) return;
     const id = `file:${path}`;
@@ -518,6 +522,7 @@ function AttachmentChipPreview({
       : loadSentImage(id, () => readLinkedImage(path)).then((entry) => ({
           path,
           src: entry?.src,
+          ...(entry?.size ? { size: entry.size } : {}),
           ...(entry?.thumbnail && entry.size ? { thumb: { url: entry.src, ...entry.size } } : {}),
         }));
     void preview.then((result) => {
@@ -529,11 +534,28 @@ function AttachmentChipPreview({
   }, [path, fresh]);
   const drawn = path && linkedPreview?.path === path ? linkedPreview : path ? cachedLinkedPreview(path) : undefined;
   const pathPreview = drawn?.src;
-  const displayedThumb = drawn?.thumb ?? thumb;
+  const kept = keptThumbOf(attachment.id);
+  const candidateThumb = (madeThumb?.id === attachment.id ? madeThumb.thumb : undefined) ?? kept;
+  const usableThumb = candidateThumb && candidateThumb.url !== failedThumbUrl ? candidateThumb : undefined;
+  const displayedThumb = drawn?.thumb ?? usableThumb;
   const embeddedImage = attachment.kind === "image" && Boolean(attachment.data);
   const isImage = embeddedImage || Boolean(pathPreview);
+  const rawSource = isImage ? (pathPreview ?? `data:${attachment.mimeType};base64,${attachment.data}`) : undefined;
+  const broken = Boolean(rawSource && brokenSrc === rawSource);
   const image = isImage && !broken;
-  const source = image ? (pathPreview ?? `data:${attachment.mimeType};base64,${attachment.data}`) : undefined;
+  const source = image ? rawSource : undefined;
+  const imgSrc = displayedThumb?.url ?? source;
+  const currentSize = imgSrc && measuredSize?.src === imgSrc ? measuredSize : undefined;
+  const knownSize = displayedThumb ?? drawn?.size ?? currentSize ?? (source ? knownImageSize(source) : undefined);
+  useLayoutEffect(() => {
+    const el = imgRef.current;
+    if (!el || !imgSrc || displayedThumb || !el.complete) return;
+    const { naturalWidth: width, naturalHeight: height } = el;
+    if (!width || !height) return;
+    setMeasuredSize((prev) =>
+      prev?.src === imgSrc && prev.width === width && prev.height === height ? prev : { src: imgSrc, width, height },
+    );
+  }, [displayedThumb, imgSrc]);
   useEffect(() => {
     if (!embeddedImage || !source) return;
     // Decode the full data URL off-thread while staged so the sent bubble paints synchronously on frame 1.
@@ -542,7 +564,7 @@ function AttachmentChipPreview({
   // A pasted image's name is WebKit's "image.png": show what it is instead (imageLabel.ts).
   const pasted = attachment.kind === "pasted";
   const name = isImage
-    ? imageLabel(t, { name: attachment.name, ...(displayedThumb ?? size) })
+    ? imageLabel(t, { name: attachment.name, ...knownSize })
     : pasted
       ? t(ATTACHMENT_LABELS.pastedText)
       : attachment.name;
@@ -550,7 +572,7 @@ function AttachmentChipPreview({
     if (!image || !attachment.data || keptThumbOf(attachment.id)) return;
     let live = true;
     void thumbnail({ mimeType: attachment.mimeType, data: attachment.data }).then((made) => {
-      if (live) setThumb(made);
+      if (live && made) setMadeThumb({ id: attachment.id, thumb: made });
     });
     return () => {
       live = false;
@@ -621,13 +643,26 @@ function AttachmentChipPreview({
       : undefined;
   const ratio = useDraftRatio(attachment[localDraftShape]);
   if (ratio === 0) return null;
+  const resolvedRatio = knownSize ? thumbRatio(knownSize.width, knownSize.height) : ratio;
   // The strip's width for the draft's shape; a thumbnail in the text sets --acpmux-thumb-width to its
   // own (markdownField.css), and its picture keeps the shape so it is its size before it decodes.
+  // Real thumbnail or decoded image dimensions always supersede the pre-load draft ratio so a late
+  // header read (3-frame fallback to 1:1) or headerless format never traps a wide/tall image in a
+  // 120×120 grey square.
   const localShape = ratio
-    ? { width: `var(--acpmux-thumb-width, clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px))` }
+    ? { width: `var(--acpmux-thumb-width, clamp(48px, var(--acpmux-attach-height) * ${resolvedRatio}, 128px))` }
     : undefined;
-  const localGlyphShape = ratio ? { ...localShape, "--acpmux-thumb-ratio": String(ratio) } : undefined;
-  const localImageShape = ratio ? { ...localGlyphShape, aspectRatio: String(ratio) } : undefined;
+  const localGlyphShape = ratio
+    ? {
+        width: `var(--acpmux-thumb-width, clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px))`,
+        "--acpmux-thumb-ratio": String(ratio),
+      }
+    : undefined;
+  const imageTileShape = knownSize
+    ? { ...localShape, ...imageShape(knownSize) }
+    : ratio
+      ? { ...localGlyphShape, aspectRatio: String(ratio) }
+      : undefined;
   if (path && !pathPreview && (!drawn || fresh)) {
     return menu(
       open,
@@ -658,22 +693,25 @@ function AttachmentChipPreview({
   if (image && source) {
     const img = (
       <img
+        ref={imgRef}
         alt={name}
         // A drag moves the chip along the strip (stripReorder.ts), never the picture out as a file.
         draggable={false}
         // Its thumbnail's shape before it decodes, so the chip is its final width from its first frame.
-        // An image with no thumbnail (a kept draft's, a linked file's own bytes) takes its shape
-        // from the picture once it loads.
-        style={localImageShape ?? imageShape(displayedThumb ?? size)}
+        // Real thumbnail or decoded dimensions supersede any 1:1 pre-load draft fallback.
+        style={imageTileShape}
         src={displayedThumb?.url ?? source}
         // A kept thumbnail that no longer draws (its blob URL gone) falls back to the image's own
         // bytes at once; only those failing too is a broken image.
-        onError={() => (thumb && displayedThumb === thumb ? setThumb(undefined) : setBroken(true))}
+        onError={() => {
+          if (displayedThumb && displayedThumb === usableThumb) setFailedThumbUrl(displayedThumb.url);
+          else if (rawSource) setBrokenSrc(rawSource);
+        }}
         onLoad={(event) => {
           const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
           // An image that decodes to no pixels draws nothing: it failed too.
           if (!width || !height) {
-            setBroken(true);
+            if (rawSource) setBrokenSrc(rawSource);
             return;
           }
           const natural = displayedThumb
@@ -684,7 +722,13 @@ function AttachmentChipPreview({
           // sent bubble should not fade it in again from opacity 0 on transition from New Tab.
           if (embeddedImage && source) markDrawn(source, natural);
           if (path) rememberImageSize({ id: `file:${path}` }, natural);
-          if (!displayedThumb) setSize({ width, height });
+          if (!displayedThumb && imgSrc) {
+            setMeasuredSize((prev) =>
+              prev?.src === imgSrc && prev.width === width && prev.height === height
+                ? prev
+                : { src: imgSrc, width, height },
+            );
+          }
         }}
       />
     );
