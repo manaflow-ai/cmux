@@ -125,6 +125,11 @@ pub(crate) fn references(clone: &Path) -> Result<Vec<u8>, String> {
     crate::git::user_git(clone, &["show-ref", "--head"], LIMIT)
 }
 
+/// Makes a bundle of what is in `clone`.
+fn bundles(clone: &Path, create: &[&str]) -> Result<Vec<u8>, String> {
+    crate::git::user_git(clone, create, Duration::from_secs(600))
+}
+
 /// Keeps the clone's local-only commits in a verified bundle; the archive id,
 /// or `None` when there was nothing to keep.
 pub fn archive(clone: &Path, store: &Store, now_ms: u64) -> Result<Option<String>, String> {
@@ -138,8 +143,7 @@ pub fn archive(clone: &Path, store: &Store, now_ms: u64) -> Result<Option<String
             let target = bundle.to_string_lossy().into_owned();
             let mut create = vec!["bundle", "create", target.as_str()];
             create.extend_from_slice(LOCAL_ONLY);
-            let made = crate::git::user_git(clone, &create, Duration::from_secs(600));
-            let checked = made
+            let checked = bundles(clone, &create)
                 .and_then(|_| crate::git::user_git(clone, &["bundle", "verify", &target], LIMIT));
             if let Err(error) = checked {
                 let _ = std::fs::remove_file(&bundle);

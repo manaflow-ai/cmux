@@ -1224,3 +1224,95 @@ fn care_an_automatic_pass_neither_trims_nor_archives_a_worktree_made_by_hand() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Programs that only one linked worktree's settings, or a submodule of it, name. The clean-up
+/// lists the names in the main checkout, and these are not there.
+#[test]
+fn care_no_program_that_only_one_worktree_names_runs() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("own-settings");
+    let marker = base.join("ran");
+    let program = format!("touch '{}'; cat", marker.display());
+    let wt = base.join("wt-own");
+    git(&main, &["worktree", "add", "-q", "-b", "feat/own", wt.to_str().unwrap()]);
+    std::fs::write(main.join(".git/info/attributes"), "* filter=planted\n").unwrap();
+    git(&main, &["config", "extensions.worktreeConfig", "true"]);
+    let on_branch = base.join("on-branch");
+    std::fs::write(&on_branch, format!("[filter \"branch\"]\n\tclean = \"{program}\"\n")).unwrap();
+    git(&main, &["config", "includeIf.onbranch:feat/own.path", on_branch.to_str().unwrap()]);
+    let store = Store::open(base.join("store")).unwrap();
+    for (case, attributes) in [("planted", "* filter=planted\n"), ("branch", "* filter=branch\n")] {
+        std::fs::write(main.join(".git/info/attributes"), attributes).unwrap();
+        if case == "planted" {
+            git(&wt, &["config", "--worktree", "filter.planted.clean", &program]);
+        }
+        write(&wt.join("src/lib.txt"), "changed\n");
+        let _ = std::fs::remove_file(&marker);
+        let repo = scan(&main);
+        assert!(!marker.exists(), "{case}: the scan ran a program that the worktree names");
+        let (worktree, facts) = facts_of(&repo, &wt);
+        assert_eq!(facts.changed, 1, "{case}");
+        let late = |_: &Path| Err("it stays".to_string());
+        let _ = archive::reclaim_guarded(
+            &repo,
+            worktree,
+            facts,
+            Action::Archive,
+            "test",
+            &store,
+            &*nothing(),
+            &*closed(),
+            &late,
+        );
+        assert!(!marker.exists(), "{case}: the archive ran a program that the worktree names");
+        assert!(wt.exists());
+    }
+}
+
+/// `git status` reads each checked-out submodule with that submodule's own settings.
+#[test]
+fn care_no_program_that_a_submodule_names_runs() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("module-settings");
+    let marker = base.join("ran");
+    let wt = base.join("wt-module");
+    git(&main, &["worktree", "add", "-q", "-b", "feat/module", wt.to_str().unwrap()]);
+    let sub = wt.join("sub");
+    git(&wt, &["init", "-q", "sub"]);
+    write(&sub.join("a.txt"), "one\n");
+    write(&sub.join(".gitattributes"), "* filter=planted\n");
+    git(&sub, &["add", "."]);
+    git(&sub, &["commit", "-qm", "one"]);
+    git(&wt, &["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
+    git(&wt, &["commit", "-qm", "sub"]);
+    let program = format!("touch '{}'; cat", marker.display());
+    git(&sub, &["config", "filter.planted.clean", &program]);
+    write(&sub.join("a.txt"), "two\n");
+    let _ = std::fs::remove_file(&marker);
+    let _ = scan(&main);
+    assert!(!marker.exists(), "the scan ran a program that the submodule names");
+}
+
+/// A merge driver that the repository names decides what the merged file is. One that keeps the
+/// base's file made unmerged work look merged, and the clean-up then takes it for finished.
+#[test]
+fn care_a_merge_driver_of_the_repository_neither_runs_nor_finishes_work() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("merge-driver");
+    let marker = base.join("ran");
+    let wt = base.join("wt-driver");
+    git(&main, &["worktree", "add", "-q", "-b", "feat/driver", wt.to_str().unwrap()]);
+    write(&wt.join("src/lib.txt"), "work\n");
+    git(&wt, &["commit", "-qam", "work"]);
+    write(&main.join("src/lib.txt"), "later\n");
+    git(&main, &["commit", "-qam", "later"]);
+    git(&main, &["push", "-q", "origin", "HEAD:main"]);
+    git(&main, &["fetch", "-q", "origin"]);
+    std::fs::write(main.join(".git/info/attributes"), "* merge=planted\n").unwrap();
+    let program = format!("touch '{}'; true", marker.display());
+    git(&main, &["config", "merge.planted.driver", &program]);
+    let repo = scan(&main);
+    let (_, facts) = facts_of(&repo, &wt);
+    assert!(!marker.exists(), "a program the repository names ran");
+    assert_eq!(facts.finished, None, "the work is not on main");
+}

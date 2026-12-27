@@ -1787,6 +1787,33 @@ mod tests {
         assert_eq!(std::fs::read_dir(root).unwrap().count(), 1, "no nested recovery tree");
     }
 
+    /// git 2.54 and later start `hook.<name>.command` too, which `core.hooksPath` does not turn
+    /// off. An older git proves nothing, and the test says so; `CMUX_TEST_NEEDS_SETTINGS_HOOKS`
+    /// makes that an error.
+    #[test]
+    fn a_worktree_is_made_and_removed_without_the_hooks_that_settings_name() {
+        let (top, repo, home) = repo();
+        let marker = top.0.join("ran");
+        let program = format!("echo $GIT_DIR >>'{}'", marker.display());
+        for (name, event) in
+            [("a=b", "reference-transaction"), ("c", "post-index-change"), ("d", "post-checkout")]
+        {
+            sh(&repo, &["config", &format!("hook.{name}.event"), event]);
+            sh(&repo, &["config", &format!("hook.{name}.command"), &program]);
+        }
+        sh(&repo, &["update-ref", "refs/heads/shown", "HEAD"]);
+        let shown = std::fs::remove_file(&marker).is_ok();
+        let made = make_worktree_under(repo.as_path().into(), "hooked", &home).unwrap();
+        assert!(!marker.exists(), "making it ran a hook of the repository");
+        remove_worktree(repo.as_path().into(), &made);
+        assert!(!marker.exists(), "removing it ran a hook of the repository");
+        if !shown {
+            let old = "NOT PROVED: this git starts no hook that settings name";
+            assert!(std::env::var_os("CMUX_TEST_NEEDS_SETTINGS_HOOKS").is_none(), "{old}");
+            eprintln!("{old}");
+        }
+    }
+
     #[test]
     fn a_named_worktree_is_made_once_and_then_found() {
         let (_scratch, repo, home) = repo();

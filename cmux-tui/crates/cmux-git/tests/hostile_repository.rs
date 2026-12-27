@@ -691,3 +691,67 @@ fn hostile_repository_settings_hooks_never_run() {
         assert_no_marker(&scratch);
     }
 }
+
+/// `git merge-tree` starts `merge.<driver>.driver` for a file with that attribute, and takes what
+/// the driver leaves as the merged file: a program of the repository could say that work is
+/// already merged. No driver runs, and such a file is a conflict.
+#[test]
+fn hostile_repository_merge_driver_never_runs() {
+    let scratch = Scratch::new("merge-driver");
+    let root = scratch.0.join("repository");
+    new_repository(&root);
+    std::fs::write(root.join(".gitattributes"), "* merge=planted\n").expect("write attributes");
+    let commit = |text: &str| {
+        std::fs::write(root.join("file.txt"), text).expect("write file");
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "--quiet", "-m", text]);
+    };
+    commit("one\n");
+    git(&root, &["branch", "side"]);
+    commit("two\n");
+    git(&root, &["checkout", "--quiet", "side"]);
+    commit("three\n");
+    git(&root, &["config", "merge.planted.driver", &format!("{}; true", scratch.touch_marker())]);
+    git(&root, &["config", "merge.default", "planted"]);
+
+    let repository = Repository::open(&root).expect("open");
+    let merged = repository.run(&["merge-tree", "--write-tree", "main", "side"], 1024 * 1024);
+    assert_no_marker(&scratch);
+    assert!(merged.is_err(), "both sides changed the file");
+}
+
+/// A git that a signal ended said nothing. That is no "no setting has such a name", so the read
+/// that would follow does not run. Runs itself again with a `git` on `PATH` that ends so.
+#[test]
+fn a_list_of_names_that_git_did_not_end_stops_the_read() {
+    const AT: &str = "CMUX_TEST_ENDED_GIT_AT";
+    if let Some(root) = std::env::var_os(AT) {
+        let opened = Repository::open(Path::new(&root));
+        assert!(opened.is_err(), "the names are not known: {:?}", opened.map(|r| r.overrides));
+        return;
+    }
+    let scratch = Scratch::new("ended-git");
+    let root = scratch.0.join("repository");
+    new_repository(&root);
+    let bin = scratch.0.join("bin");
+    std::fs::create_dir_all(&bin).expect("create a folder");
+    let path = std::env::var("PATH").expect("a PATH");
+    for ends in ["kill -9 $$", "exit 128"] {
+        let text = format!(
+            "#!/bin/sh\ncase \"$*\" in *--get-regexp*) {ends};; esac\nPATH='{path}' exec git \"$@\"\n"
+        );
+        std::fs::write(bin.join("git"), text).expect("write the program");
+        std::fs::set_permissions(
+            bin.join("git"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("make it executable");
+        let out = Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", "a_list_of_names_that_git_did_not_end_stops_the_read"])
+            .env(AT, &root)
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .output()
+            .expect("run this test again");
+        assert!(out.status.success(), "{ends}: {}", String::from_utf8_lossy(&out.stdout));
+    }
+}
