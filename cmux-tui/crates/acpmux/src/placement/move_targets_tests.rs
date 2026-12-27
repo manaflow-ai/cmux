@@ -282,3 +282,114 @@ fn move_targets_paused_cloud_v3_respects_holds_and_cloud_source_rule() {
     let from_cloud = targets(&[paused], Some("other-cloud"), Some("cloud"), None);
     assert_eq!(target(&from_cloud, "cloud-held")["reason"], "Move this chat to This Mac first");
 }
+
+#[tokio::test]
+async fn move_targets_surfaces_paused_cloud_peer_from_live_hub_rows() {
+    use crate::write_journal::paused::MachineResume;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
+
+    struct NoopResume;
+    impl MachineResume for NoopResume {
+        fn resume<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> Pin<Box<dyn Future<Output = std::io::Result<()>> + Send + 'a>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    cfg.write_journal.enabled = true;
+    for name in ["cloud-ssh-paused", "cloud-fs-paused", "offline-ssh"] {
+        cfg.peers.insert(
+            name.to_owned(),
+            crate::config::PeerConfig {
+                url: format!("ssh://{name}"),
+                token: None,
+                peer_token: None,
+                link_host: None,
+                wireguard: None,
+                vm_boundary: false,
+                github_broker: false,
+                group: None,
+            },
+        );
+    }
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = crate::hub::Hub::new(cfg.clone(), store);
+    hub.start_saved_peers().await;
+
+    // 1. Saved SSH Cloud VM whose dial error reports host_paused -> Peer::summary emits link=paused.
+    let ssh_paused = hub.peer_by_name("cloud-ssh-paused").unwrap();
+    ssh_paused.seed_outage(Some(1));
+    *ssh_paused.last_error.lock().unwrap() = Some("cloud link refused: host_paused".into());
+
+    // 2. Saved SSH Cloud VM marked paused in Hub::paused_fs -> Hub::peers emits link=paused.
+    let fs_paused = hub.peer_by_name("cloud-fs-paused").unwrap();
+    fs_paused.seed_outage(Some(1));
+    let root = tempfile::tempdir().unwrap();
+    hub.pause_machine("cloud-fs-paused", root.path(), Arc::new(NoopResume)).await.unwrap();
+
+    // 3. Leased ws:// Cloud peer whose dial error reports machine is paused -> visible with SSH reason.
+    let (lease, _) = crate::peer::lazily(|| {
+        hub.lease_peer(
+            "cloud-ws-paused",
+            "ws://127.0.0.1:1",
+            "t".into(),
+            None,
+            false,
+            Some("vm_ws_live".into()),
+            &cfg,
+        )
+    })
+    .unwrap();
+    let ws_paused = hub.peer_by_name("cloud-ws-paused").unwrap();
+    ws_paused.seed_outage(Some(1));
+    *ws_paused.last_error.lock().unwrap() = Some("ticket refused: the machine is paused".into());
+
+    // 4. Ordinary offline SSH peer -> stays link=offline and excluded from move_targets.
+    let offline = hub.peer_by_name("offline-ssh").unwrap();
+    offline.seed_outage(Some(1));
+    *offline.last_error.lock().unwrap() = Some("connect timed out after 5s".into());
+
+    let peer_rows = hub.peers();
+    let peer_link = |name: &str| {
+        peer_rows
+            .iter()
+            .find(|r| r["name"] == name)
+            .and_then(|r| r["link"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(peer_link("cloud-ssh-paused"), "paused");
+    assert_eq!(peer_link("cloud-fs-paused"), "paused");
+    assert_eq!(peer_link("cloud-ws-paused"), "paused");
+    assert_eq!(peer_link("offline-ssh"), "offline");
+
+    let reply = targets(&peer_rows, None, None, None);
+    let ids: Vec<&str> =
+        reply["targets"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"cloud-ssh-paused"), "{reply}");
+    assert!(ids.contains(&"cloud-fs-paused"), "{reply}");
+    assert!(ids.contains(&"cloud-ws-paused"), "{reply}");
+    assert!(!ids.contains(&"offline-ssh"), "{reply}");
+    assert!(reply["pick"].is_null());
+
+    for name in ["cloud-ssh-paused", "cloud-fs-paused"] {
+        let entry = target(&reply, name);
+        assert_eq!(entry["kind"], "cloud");
+        assert_eq!(entry["paused"], true);
+        assert_eq!(entry["status"], PAUSED_CLOUD_STATUS);
+        assert!(entry["reason"].is_null(), "{entry}");
+    }
+    let ws_entry = target(&reply, "cloud-ws-paused");
+    assert_eq!(ws_entry["kind"], "cloud");
+    assert_eq!(ws_entry["paused"], true);
+    assert_eq!(ws_entry["cloudRegistryId"], "vm_ws_live");
+    assert_eq!(ws_entry["reason"], "Moving to this machine requires an SSH connection");
+
+    hub.end_peer_lease(&lease);
+}
