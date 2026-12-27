@@ -249,6 +249,7 @@ ENTITLEMENT_APIS = {
     # Universal links: the app opens the https links the domains hand it.
     "com.apple.developer.associated-domains": r"NSUserActivityTypeBrowsingWeb|\.webpageURL\b",
     "keychain-access-groups": r"\bkSecAttrAccessGroup\b",
+    "com.apple.developer.declared-age-range": r"\.requestAgeRange\(",
 }
 # The entitlements code signing writes for every App Store build (the App ID, the team, the
 # debugger switch, TestFlight's beta reports): no capability, no API.

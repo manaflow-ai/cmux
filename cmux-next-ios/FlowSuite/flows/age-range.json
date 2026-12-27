@@ -1,0 +1,20 @@
+{
+  "id": "age-range",
+  "title": "The age range iOS shares: a range under 18 closes the app and signs out until Check Again gets an adult range; 18 or older, declined, unknown, an error and no law leave the app as it is (light, dark, accessibility text, Arabic)",
+  "source": [
+    "aziz:2026-12-26"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/AgeGateTests"
+  ],
+  "ui": [
+    "AgeRangeUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/AgeGate.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/AgeRangeSystem.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/UnderageView.swift",
+    "cmux-next-ios/UITests/AgeRangeUITests.swift"
+  ]
+}

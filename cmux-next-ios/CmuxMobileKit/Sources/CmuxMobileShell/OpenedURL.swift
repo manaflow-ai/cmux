@@ -28,6 +28,10 @@ enum OpenedURL: Equatable {
     /// only): the Share sheet in one state, or the delivery banner in one phase (SharePreview).
     case devSharePreview(String, [String: String])
 
+    var isDevSwitch: Bool {
+        if case .devSwitch = self { true } else { false }
+    }
+
     /// What `url` opens; nil when the app opens nothing for it.
     init?(url: URL, appScheme: String? = Bundle.main.bundleIdentifier) {
         if let appScheme, let job = ShareURL.job(in: url, scheme: appScheme) {

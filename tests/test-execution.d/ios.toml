@@ -2,6 +2,11 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_ios_age_range_private.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_age_range_private.py"
+
+[[test]]
 path = "tests/test_ios_app_build_agreement.py"
 lane = "linux-guard"
 

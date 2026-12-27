@@ -42,6 +42,242 @@
         "ko": {"stringUnit": {"state": "translated", "value": "충돌, 성능, 사용 및 연결 보고서와 IP 주소로 추정한 대략적인 위치가 포함됩니다. 언제든지 설정에서 변경할 수 있습니다. [개인정보 처리방침](https://cmux.com/privacy-policy)"}},
         "ja": {"stringUnit": {"state": "translated", "value": "クラッシュ、パフォーマンス、使用状況、接続のレポートと、IP アドレスから推定したおおよその位置。この設定はいつでも「設定」で変更できます。[プライバシーポリシー](https://cmux.com/privacy-policy)"}}
       }
+    },
+    "onboarding.age.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You need to be 18 to use cmux"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für cmux musst du mindestens 18 sein"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous devez avoir 18 ans pour utiliser cmux"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يجب أن يكون عمرك 18 عامًا لاستخدام cmux"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Debes tener 18 años para usar cmux"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你必須年滿 18 歲才能使用 cmux"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你必须年满 18 岁才能使用 cmux"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux를 사용하려면 만 18세 이상이어야 합니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux を利用できるのは 18 歳以上の方です"
+          }
+        }
+      }
+    },
+    "onboarding.age.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The age range shared with cmux is under 18, the minimum age in our [Terms of Service](https://cmux.com/terms-of-service). If it’s wrong, open Settings, tap your name, then Personal Information > Age Range for Apps."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der mit cmux geteilte Altersbereich liegt unter 18, dem Mindestalter in unseren [Nutzungsbedingungen](https://cmux.com/terms-of-service). Wenn er nicht stimmt, öffne die Einstellungen, tippe auf deinen Namen und dann auf „Persönliche Informationen“ > „Altersbereich für Apps“."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La tranche d’âge partagée avec cmux est inférieure à 18 ans, l’âge minimum de nos [conditions d’utilisation](https://cmux.com/terms-of-service). Si elle est incorrecte, ouvrez Réglages, touchez votre nom, puis Informations personnelles > Tranche d’âge pour les apps."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الفئة العمرية التي تمت مشاركتها مع cmux أقل من 18 عامًا، وهو الحد الأدنى للعمر في [شروط الخدمة](https://cmux.com/terms-of-service). إذا كانت غير صحيحة، فافتح الإعدادات واضغط على اسمك، ثم المعلومات الشخصية > الفئة العمرية للتطبيقات."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El rango de edad compartido con cmux es inferior a 18 años, la edad mínima de nuestros [términos del servicio](https://cmux.com/terms-of-service). Si no es correcto, abre Ajustes, toca tu nombre y luego Información personal > Rango de edad para apps."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與 cmux 分享的年齡範圍未滿 18 歲，而 18 歲是我們[服務條款](https://cmux.com/terms-of-service)的最低年齡。如果有誤，請打開「設定」，點一下你的姓名，然後前往「個人資訊」>「App 的年齡範圍」。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与 cmux 共享的年龄范围未满 18 岁，而 18 岁是我们[服务条款](https://cmux.com/terms-of-service)规定的最低年龄。如果有误，请打开“设置”，轻点你的姓名，然后前往“个人信息”>“App 年龄范围”。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux에 공유된 연령대가 [서비스 약관](https://cmux.com/terms-of-service)의 최소 연령인 만 18세 미만입니다. 잘못된 경우 설정을 열고 이름을 탭한 다음 개인정보 > 앱용 연령대로 이동하세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux に共有された年齢層は、[利用規約](https://cmux.com/terms-of-service)で定める最低年齢の 18 歳に達していません。間違っている場合は、「設定」を開いて自分の名前をタップし、「個人情報」>「アプリの年齢層」に進んでください。"
+          }
+        }
+      }
+    },
+    "onboarding.age.still": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux still can’t confirm that you’re 18 or older."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux kann noch immer nicht bestätigen, dass du mindestens 18 bist."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ne peut toujours pas confirmer que vous avez 18 ans ou plus."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال cmux غير قادر على تأكيد أن عمرك 18 عامًا أو أكثر."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux todavía no puede confirmar que tengas 18 años o más."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 仍無法確認你已年滿 18 歲。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 仍无法确认你已年满 18 岁。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux에서 아직 만 18세 이상임을 확인할 수 없습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "18 歳以上であることをまだ確認できません。"
+          }
+        }
+      }
+    },
+    "onboarding.age.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Again"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut prüfen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vérifier à nouveau"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "التحقق مجددًا"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volver a comprobar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次檢查"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次检查"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 확인"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度確認"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
