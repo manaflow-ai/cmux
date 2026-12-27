@@ -542,6 +542,9 @@ pub fn main_root(common_dir: &Path) -> Option<&Path> {
 /// A hook that settings name (`hook.<name>.command`, git 2.54 and later) is
 /// turned off the same way, by its name: `core.hooksPath` does not reach it,
 /// and git has no setting for all of them.
+///
+/// A merge driver (`merge.<name>.driver`, for `git merge-tree`) becomes
+/// `false`: a file that needs it is then a conflict, never merged.
 pub fn filter_overrides(root: &Path) -> Result<Vec<Override>, GitFailure> {
     filter_overrides_within(root, &[], DEADLINE)
 }
@@ -552,6 +555,16 @@ pub fn overrides_in_git_dir(anchor: &Path) -> Result<Vec<Override>, GitFailure> 
     let given = in_git_dir();
     let named = filter_overrides_within(anchor, std::slice::from_ref(&given), DEADLINE)?;
     Ok(std::iter::once(given).chain(named).collect())
+}
+
+/// The overrides for runs in the checkout at `root` itself: what its own settings name (a linked
+/// worktree can have settings that its main checkout does not have: `config.worktree`,
+/// `includeIf`), and what each submodule checked out in it names.
+pub fn overrides_of_checkout(root: &Path) -> Result<Vec<Override>, GitFailure> {
+    let overrides = overrides_in_git_dir(root)?;
+    let (root, git_dir) = (root.to_path_buf(), PathBuf::new());
+    let own = Repository { root, overrides, git_dir, deadline: None };
+    Ok(own.with_submodule_filters()?.overrides)
 }
 
 /// The time a run may take before `deadline`: at most one run's
@@ -565,7 +578,7 @@ fn filter_overrides_within(
     given: &[Override],
     deadline: Duration,
 ) -> Result<Vec<Override>, GitFailure> {
-    let pattern = r"^(filter\..*\.(clean|smudge|process|required)|hook\..*\..*)$";
+    let pattern = r"^(filter\..*\.(clean|smudge|process|required)|merge\..*\.driver|hook\..*\..*)$";
     let arguments = ["config", "--null", "--name-only", "--get-regexp", pattern];
     let output = match run_git_within(root, given, &arguments, MAX_SMALL_OUTPUT_BYTES, deadline) {
         Ok(output) if output.truncated => {
@@ -591,7 +604,8 @@ fn diff_settings_within(
     root: &Path,
     deadline: Duration,
 ) -> Result<(Vec<Override>, Option<Vec<u8>>), GitFailure> {
-    let arguments = ["config", "--null", "--get-regexp", r"^(core|diff|filter|hook)\."];
+    let arguments =
+        ["config", "--null", "--get-regexp", r"^((core|diff|filter|hook)\.|merge\..*\.driver$)"];
     let output = match run_git_within(root, &[], &arguments, MAX_DIFF_SETTINGS_BYTES, deadline) {
         // A cut list could lack a driver: take the drivers from their own run.
         Ok(output) if output.truncated => {
@@ -611,7 +625,8 @@ fn diff_settings_within(
             && [b".clean".as_slice(), b".smudge", b".process", b".required"]
                 .iter()
                 .any(|suffix| name.ends_with(suffix));
-        (driver_setting || name.starts_with(b"hook.")).then_some(name)
+        let merges = name.starts_with(b"merge.") && name.ends_with(b".driver");
+        (driver_setting || merges || name.starts_with(b"hook.")).then_some(name)
     });
     Ok((blanked(names)?, Some(output.stdout)))
 }
@@ -620,7 +635,7 @@ fn diff_settings_within(
 /// the setting names `keys` (`filter.<driver>.<setting>`,
 /// `hook.<name>.<setting>`) name.
 fn blanked<'a>(keys: impl Iterator<Item = &'a [u8]>) -> Result<Vec<Override>, GitFailure> {
-    let (mut drivers, mut hooks) = (BTreeSet::new(), BTreeSet::new());
+    let (mut drivers, mut hooks, mut merges) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for key in keys {
         // A lossy copy would blank some other driver and leave this one.
         let Ok(key) = std::str::from_utf8(key) else {
@@ -635,6 +650,8 @@ fn blanked<'a>(keys: impl Iterator<Item = &'a [u8]>) -> Result<Vec<Override>, Gi
             key.strip_prefix("hook.").and_then(|key| key.rsplit_once('.'))
         {
             hooks.insert(hook.to_string());
+        } else if key.starts_with("merge.") {
+            merges.insert(key.to_string());
         }
     }
     Ok(drivers
@@ -644,5 +661,6 @@ fn blanked<'a>(keys: impl Iterator<Item = &'a [u8]>) -> Result<Vec<Override>, Gi
                 .map(|(setting, value)| (format!("filter.{driver}.{setting}"), value.to_string()))
         })
         .chain(hooks.into_iter().map(|hook| (format!("hook.{hook}.enabled"), "false".to_string())))
+        .chain(merges.into_iter().map(|driver| (driver, "false".to_string())))
         .collect())
 }

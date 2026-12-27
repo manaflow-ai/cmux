@@ -117,8 +117,7 @@ fn a_diff_against_the_base_takes_commits_and_uncommitted_edits() {
     sh(
         "echo one > a.txt && git add a.txt && git -c user.email=a@b -c user.name=a commit -q -m one && echo two > b.txt && git add b.txt",
     );
-    let diff =
-        run_blocking(dir.path(), &git(&["diff", "--no-color", &base]), "", GIT_BOUND).unwrap();
+    let diff = sh(&format!("git diff --no-color {base}"));
     assert!(diff.ok);
     assert!(diff.text.contains("+one") && diff.text.contains("+two"), "{}", diff.text);
 }

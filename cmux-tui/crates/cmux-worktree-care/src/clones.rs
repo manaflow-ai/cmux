@@ -61,43 +61,43 @@ pub enum Work {
     Unpushed(usize),
 }
 
-/// A `git status` of `clone`, which may be anyone's repository: it runs no program of its own.
-fn status(clone: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+/// A read of `clone`, which may be anyone's repository: it runs no program of its own.
+fn read(clone: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     cmux_git::unasked::read_all(clone, args, LIMIT).ok_or_else(|| "git cannot read it".into())
 }
 
 /// What is in `clone` that would be lost, or why it cannot be said or must stay.
 pub fn work(clone: &Path) -> Result<Work, String> {
     // Ignored entries are the next check's: build output may go, local files may not.
-    let changes = status(clone, &["status", "--porcelain=v1", "-uall"])?;
+    let changes = read(clone, &["status", "--porcelain=v1", "-uall"])?;
     if !changes.is_empty() {
         return Err("it has uncommitted or untracked changes".into());
     }
     // Ignored files are local too (`.env`, secrets, notes): only build
     // output may go with the clone.
-    let ignored = status(clone, &["status", "--porcelain=v1", "--ignored=matching", "-unormal"])?;
+    let ignored = read(clone, &["status", "--porcelain=v1", "--ignored=matching", "-unormal"])?;
     if let Some(path) = ignored_local_file(&ignored) {
         return Err(format!("it has ignored local files ({path})"));
     }
     // Its linked worktrees would lose their repository.
-    let worktrees = crate::git::user_git(clone, &["worktree", "list", "--porcelain"], LIMIT)?;
+    let worktrees = read(clone, &["worktree", "list", "--porcelain"])?;
     let linked =
         String::from_utf8_lossy(&worktrees).lines().filter(|l| l.starts_with("worktree ")).count();
     if linked > 1 {
         return Err("it has linked worktrees".into());
     }
     // A stash is work too.
-    let stash = crate::git::user_git(clone, &["stash", "list"], LIMIT)?;
+    let stash = read(clone, &["stash", "list"])?;
     if !stash.is_empty() {
         return Err("it has a stash".into());
     }
-    let remotes = crate::git::user_git(clone, &["remote"], LIMIT)?;
+    let remotes = read(clone, &["remote"])?;
     if remotes.is_empty() {
         return Err("it has no remote to compare with".into());
     }
     // Other worktrees and submodules may keep their only index or object
     // database under this clone's .git; a branch bundle does not save those.
-    let worktrees = crate::git::user_git(clone, &["worktree", "list", "--porcelain", "-z"], LIMIT)?;
+    let worktrees = read(clone, &["worktree", "list", "--porcelain", "-z"])?;
     if worktrees.split(|byte| *byte == 0).filter(|field| field.starts_with(b"worktree ")).count()
         != 1
     {
@@ -109,25 +109,21 @@ pub fn work(clone: &Path) -> Result<Work, String> {
         Err(error) => return Err(format!("cannot inspect submodule object stores: {error}")),
     }
     // Bundles below retain branches and tags, not a detached HEAD.
-    crate::git::user_git(clone, &["symbolic-ref", "--quiet", "HEAD"], LIMIT)
+    read(clone, &["symbolic-ref", "--quiet", "HEAD"])
         .map_err(|_| "its HEAD is detached or unreadable; it stays".to_string())?;
-    let ahead = crate::git::user_git(
-        clone,
-        &["rev-list", "--branches", "--tags", "--not", "--remotes"],
-        LIMIT,
-    )?;
+    let ahead = read(clone, &["rev-list", "--branches", "--tags", "--not", "--remotes"])?;
     let count = String::from_utf8_lossy(&ahead).lines().filter(|l| !l.trim().is_empty()).count();
     Ok(if count == 0 { Work::Pushed } else { Work::Unpushed(count) })
 }
 
 /// References captured around archival, to detect work committed during it.
 pub(crate) fn references(clone: &Path) -> Result<Vec<u8>, String> {
-    crate::git::user_git(clone, &["show-ref", "--head"], LIMIT)
+    read(clone, &["show-ref", "--head"])
 }
 
 /// Makes a bundle of what is in `clone`.
 fn bundles(clone: &Path, create: &[&str]) -> Result<Vec<u8>, String> {
-    crate::git::user_git(clone, create, Duration::from_secs(600))
+    crate::git::local_git(clone, create, Duration::from_secs(600))
 }
 
 /// Keeps the clone's local-only commits in a verified bundle; the archive id,
@@ -144,7 +140,7 @@ pub fn archive(clone: &Path, store: &Store, now_ms: u64) -> Result<Option<String
             let mut create = vec!["bundle", "create", target.as_str()];
             create.extend_from_slice(LOCAL_ONLY);
             let checked = bundles(clone, &create)
-                .and_then(|_| crate::git::user_git(clone, &["bundle", "verify", &target], LIMIT));
+                .and_then(|_| crate::git::local_git(clone, &["bundle", "verify", &target], LIMIT));
             if let Err(error) = checked {
                 let _ = std::fs::remove_file(&bundle);
                 return Err(format!("could not archive its commits: {error}"));

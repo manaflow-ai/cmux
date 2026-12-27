@@ -36,6 +36,16 @@ pub(crate) fn read(dir: &Path, overrides: &[Override], args: &[&str]) -> Result<
     Ok(output.stdout)
 }
 
+/// The overrides for runs in the repository whose git folder or main checkout is `anchor`.
+pub(crate) fn named(anchor: &Path) -> Result<Vec<Override>, String> {
+    cmux_git::overrides_in_git_dir(anchor).map_err(reason)
+}
+
+/// The overrides for runs in the worktree at `root` that can read its files.
+pub(crate) fn own(root: &Path) -> Result<Vec<Override>, String> {
+    cmux_git::overrides_of_checkout(root).map_err(reason)
+}
+
 /// [`read`] whose new objects go to a scratch folder, removed after, and
 /// never into `objects` (the repository's object folder, read as an
 /// alternate): `git merge-tree --write-tree` must write the trees it
@@ -113,9 +123,20 @@ pub(crate) fn write_str(
     write(git, index, &args, bound)
 }
 
-/// The user's git, for what must reach a remote: no prompt, nothing on
-/// stdin, stopped after `limit`.
+/// A longer run than [`read`] that needs no remote and no setting of the user: confined as one.
+pub(crate) fn local_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+    let mut command = Command::new(cmux_git::run::PROGRAM);
+    cmux_git::run::confine_read(&mut command, &own(dir)?);
+    command.args(args).current_dir(dir).env("LC_ALL", "C");
+    answer(command, args, limit)
+}
+
+/// The user's git, for what must reach a remote or write files as the user's git does (their
+/// filters, such as Git LFS): no hook, no prompt, nothing on stdin, stopped after `limit`. For
+/// what the person asks for, never for a look at a repository.
 pub(crate) fn user_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+    let mut hooks = named(dir)?;
+    hooks.retain(|(key, _)| key.starts_with("hook."));
     let mut command = Command::new(cmux_git::run::PROGRAM);
     for (name, _) in std::env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"GIT_") {
@@ -126,12 +147,15 @@ pub(crate) fn user_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Vec
         .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10")
         .env("LC_ALL", "C");
+    cmux_git::run::set_overrides(&mut command, &hooks);
+    answer(command, args, limit)
+}
+
+fn answer(mut command: Command, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let output =
         run_within(command, limit).map_err(|error| format!("git {}: {error}", args.join(" ")))?;
     if output.status.success() {

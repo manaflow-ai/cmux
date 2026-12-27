@@ -130,9 +130,12 @@ fn measure(path: &Path, walk: &mut Walk) -> (u64, u64) {
     (bytes, newest)
 }
 
+/// A read that starts no program that the repository names. Not through `run_git`: its
+/// `GIT_LITERAL_PATHSPECS` is an error for `check-ignore`.
 fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git")
-        .args(["-c", "core.fsmonitor=false"])
+    let mut command = Command::new("git");
+    cmux_git::run::confine_read(&mut command, &[]);
+    let out = command
         .args(args)
         .current_dir(root)
         .env("GIT_OPTIONAL_LOCKS", "0")

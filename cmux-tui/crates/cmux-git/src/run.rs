@@ -60,9 +60,10 @@ impl GitWindow {
 
 #[derive(Debug)]
 pub enum GitFailure {
-    /// git ran and exited unsuccessfully; its stderr, trimmed.
+    /// git ran and exited unsuccessfully; its stderr, trimmed. Empty only for exit code 1, which is
+    /// git's "no".
     Exit(String),
-    /// git could not be started or waited for.
+    /// git could not be started or waited for, or ended with no answer (a signal).
     Unavailable(String),
     TimedOut,
 }
@@ -405,10 +406,11 @@ fn run(
     let (stdout, truncated, window) = stdout.join().unwrap_or_default();
     let (stderr, _) = stderr.join().unwrap_or_default();
     if !status.success() {
-        if status.code() != Some(1) && memory_limit.is_some() {
-            return Err(GitFailure::Unavailable(format!("bounded git exited with {status}")));
+        let said = explained(String::from_utf8_lossy(&stderr).trim());
+        if status.code() != Some(1) && (memory_limit.is_some() || said.is_empty()) {
+            return Err(GitFailure::Unavailable(format!("git ended early ({status})")));
         }
-        return Err(GitFailure::Exit(explained(String::from_utf8_lossy(&stderr).trim())));
+        return Err(GitFailure::Exit(said));
     }
     Ok(GitOutput { stdout, truncated, window })
 }
@@ -523,7 +525,7 @@ pub fn confine_read(command: &mut Command, overrides: &[Override]) {
 /// `a=b` could never be blanked that way. git passes them on to the git it
 /// runs inside a submodule. On the same key, a `-c` setting beats a pair
 /// here, so the runners' fixed `-c` settings always win.
-pub(crate) fn set_overrides(command: &mut Command, overrides: &[Override]) {
+pub fn set_overrides(command: &mut Command, overrides: &[Override]) {
     command.env("GIT_CONFIG_COUNT", overrides.len().to_string());
     for (index, (key, value)) in overrides.iter().enumerate() {
         command.env(format!("GIT_CONFIG_KEY_{index}"), key);

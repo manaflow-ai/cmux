@@ -75,7 +75,8 @@ pub(super) fn restore(store: &Store, manifest: &Manifest, to: &Path) -> Result<R
     }
     let from = destination(store, &manifest.id);
     let hooks = empty_hooks(store)?;
-    let git = WriteGit { root: &manifest.common_dir, overrides: &[], hooks: &hooks };
+    let named = git::named(&manifest.common_dir)?;
+    let git = WriteGit { root: &manifest.common_dir, overrides: &named, hooks: &hooks };
     let dir = git::line(&from, &[], &["rev-parse", "--absolute-git-dir"])?;
     let admin = Path::new(&dir);
     if admin.parent() != Some(manifest.common_dir.join("worktrees").as_path()) {
