@@ -104,10 +104,18 @@ public final class ReadGrantAskModel {
         willSet { returning?.cancel() }
     }
 
+    @ObservationIgnored private let pace: ClosedRange<Duration>
+    /// 0.25 s doubling to 4 s.
+    static let pace: ClosedRange<Duration> = .milliseconds(250)...(.seconds(4))
+
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "read-grant-ask")
 
-    public init(services: ReadGrantAskServices) {
+    public convenience init(services: ReadGrantAskServices) { self.init(services: services, pace: Self.pace) }
+
+    /// `pace`: the wait between the first reads of acpmux (tests pass a short one).
+    init(services: ReadGrantAskServices, pace: ClosedRange<Duration>) {
         self.services = services
+        self.pace = pace
     }
 
     nonisolated deinit {
@@ -117,7 +125,7 @@ public final class ReadGrantAskModel {
 
     /// Reads acpmux's asks and shows the oldest one not yet answered; hides the card when none is left.
     public func refresh() async {
-        guard !writing, let asks = await Self.readAsks(services.asks), !writing else { return }
+        guard !writing, let asks = await Self.readAsks(services.asks, pace), !writing else { return }
         let next = asks.filter { !dismissed.contains($0.id) }.min { $0.at < $1.at }
         if next?.id != ask?.id { askError = nil }
         ask = next
@@ -190,10 +198,10 @@ public final class ReadGrantAskModel {
     /// (``personCameBack()``), reads again.
     static let readAttempts = 6
 
-    /// acpmux's asks, read again with jittered backoff (0.25 s doubling to 4 s) while it does not answer: it may be
+    /// acpmux's asks, read again with jittered backoff (``pace``) while it does not answer: it may be
     /// starting, and no other event would come for a question it wrote already.
-    static func readAsks(_ read: @MainActor () async -> [ReadGrantAsk]?) async -> [ReadGrantAsk]? {
-        var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(4), jitter: 0.5)
+    static func readAsks(_ read: @MainActor () async -> [ReadGrantAsk]?, _ pace: ClosedRange<Duration>) async -> [ReadGrantAsk]? {
+        var backoff = Backoff(initial: pace.lowerBound, maximum: pace.upperBound, jitter: 0.5)
         for attempt in 1...readAttempts {
             if let asks = await read() { return asks }
             guard attempt < readAttempts else { break }

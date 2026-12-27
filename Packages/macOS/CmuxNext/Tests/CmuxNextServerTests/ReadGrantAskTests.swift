@@ -20,7 +20,7 @@ import Testing
         var reads = 0
         var failing = 0
 
-        func model() -> ReadGrantAskModel {
+        func model(pace: ClosedRange<Duration> = ReadGrantAskModel.pace) -> ReadGrantAskModel {
             let model = ReadGrantAskModel(services: ReadGrantAskServices(
                 asks: { [unowned self] in
                     reads += 1
@@ -36,7 +36,7 @@ import Testing
                 confirmOwner: { [unowned self] _ in
                     confirms += 1
                     return confirm
-                }))
+                }), pace: pace)
             model.present = { [unowned self] in shown.append($0) }
             return model
         }
@@ -118,6 +118,25 @@ import Testing
         #expect(model.ask?.id == "a", "a read that failed hides no question")
     }
 
+    /// acpmux can need longer to start than the first reads take: while a question waits in its file, the app goes on
+    /// asking, slower each time, until acpmux answers. With no question there, it stops.
+    @Test func aQuestionWaitsForASlowAcpmux() async throws {
+        for waits in [true, false] {
+            let fake = Fake()
+            fake.asks = [Self.read("a", at: 10)]
+            fake.failing = 12
+            let model = fake.model(pace: .microseconds(100)...(.microseconds(200)))
+            let (changes, change) = AsyncStream.makeStream(of: Void.self)
+            model.follow({ changes }, waits: { waits })
+            change.yield()
+            let deadline = ContinuousClock.now + .seconds(waits ? 20 : 1)
+            while model.ask == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            #expect((model.ask?.id == "a") == waits)
+            #expect(waits ? fake.reads == 13 : fake.reads == ReadGrantAskModel.readAttempts, "\(fake.reads) reads")
+            model.following = nil
+        }
+    }
+
     /// The person comes back to cmux: a question no read has shown yet shows then.
     @Test func comingBackToTheAppReadsTheQuestions() async throws {
         let fake = Fake()
@@ -187,6 +206,37 @@ import Testing
         #expect(model.askError == JoinConsentStrings.personOnly)
         #expect(fake.answers.isEmpty)
         #expect(fake.confirms == 0)
+    }
+
+    /// As on the join consent sheet: a press that is no click says why, and Touch ID or the password allows.
+    @Test(arguments: ["press", "space"]) func aPersonWithNoClickCanAllowWithTouchID(press: String) async throws {
+        let fake = Fake()
+        fake.asks = [Self.read("a", at: 10)]
+        let model = fake.model()
+        await model.refresh()
+        let panel = ReadGrantAskPanel(model: model)
+        model.redraw = { [weak panel] in panel?.content.rebuild() }
+        panel.setShown(true)
+        defer { panel.hide() }
+        #expect(panel.content.card?.buttonView("owner") == nil)
+        let allow = try #require(panel.content.card?.buttonView("allow"))
+        if press == "press" {
+            _ = allow.accessibilityPerformPress()
+        } else {
+            allow.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
+                windowNumber: panel.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)))
+        }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(model.askError == JoinConsentStrings.personOnly && fake.answers.isEmpty && fake.confirms == 0)
+        let owner = try #require(panel.content.card?.buttonView("owner"))
+        fake.confirm = .cancelled
+        #expect(owner.accessibilityPerformPress())
+        for _ in 0..<1000 where fake.confirms == 0 || model.writing { await Task.yield() }
+        #expect(fake.confirms == 1 && fake.answers.isEmpty && model.ask != nil, "a cancelled question allows nothing")
+        fake.confirm = .confirmed
+        #expect(try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress())
+        for _ in 0..<1000 where model.ask != nil { await Task.yield() }
+        #expect(fake.answers.map(\.1) == [true])
     }
 
     @Test func consentWatchIgnoresUnrelatedFilesInConsentFolder() async throws {

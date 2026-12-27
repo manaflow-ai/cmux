@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import LocalAuthentication
 
 /// A person-proof line to this Mac's acpmux (the app's `AcpmuxPersonLine`), for the read grant card:
@@ -81,9 +82,18 @@ extension ReadGrantAskModel {
     /// model (``following``).
     public func follow() {
         guard let folder = MachineConsentChanges.folder else { return }
+        let file = folder.appending(path: "read-grants.json", directoryHint: .notDirectory)
+        follow({ await MachineConsentChanges(folder: folder, files: [file.lastPathComponent]).events() },
+               waits: { await Self.written(file) })
+    }
+
+    @concurrent private nonisolated static func written(_ file: URL) async -> Bool { FileManager.checked.fileExists(atPath: file.path) }
+
+    /// ``follow()`` over `changes`; `waits`: whether acpmux wrote anything a card could show.
+    func follow(_ changes: @escaping @Sendable () async -> AsyncStream<Void>, waits: @escaping @Sendable () async -> Bool) {
         // task-owner: the model's `following`, cancelled with it; one read per folder burst
         following = Task { [weak self] in
-            for await _ in await MachineConsentChanges(folder: folder, files: ["read-grants.json"]).events() {
+            for await _ in await changes() {
                 guard let self, !Task.isCancelled else { return }
                 await refresh()
             }

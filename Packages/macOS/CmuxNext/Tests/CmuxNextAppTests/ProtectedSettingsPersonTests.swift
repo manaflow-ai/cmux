@@ -8,6 +8,7 @@ import CmuxNextHomeModel
 import CmuxNextPages
 @testable import CmuxNextSettings
 import CmuxNextTestSupport
+import enum CmuxNextDaemon.DaemonError
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -229,5 +230,47 @@ import Testing
         protected = false
         #expect(try await !h.refused("cmux.settings.undo", ["revision": "1"]), "any other undo stays as free as it was")
         #expect(written == ["settings.undo", "settings.undo"])
+    }
+
+    /// Undo and Restore of the page can change several protected settings: the question names each of them, never
+    /// a part of them.
+    @Test func theQuestionAboutAnUndoNamesEachProtectedSetting() async throws {
+        let h = try await make()
+        defer { try? FileManager.default.removeItem(at: h.directory) }
+        let keys = Array(Self.keys.prefix(6))
+        let titles = try keys.map { try #require(SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: $0))).title }
+        let refusal = DaemonError.command(cmd: "settings.undo", message: "", code: "settings.agent_refused",
+                                          details: ["key": .string(keys[0]), "keys": .array(keys.map { .string($0) })], retryable: false)
+        var asked: [[SettingDescriptor]?] = []
+        let history = SettingsHistoryPage(read: { nil }, write: { _, _, _, origin in
+            if origin != "app" { throw refusal }
+            return Data(#"{"keys":[],"history_revision":"1"}"#.utf8)
+        }, settings: h.settings, writer: SettingsPageProvider.writer, personOnly: SettingsPageProvider.personOnly, person: { asked.append($1) })
+        _ = try await history.call("cmux.settings.undo", params: ["revision": "1"], context: PageCallContext(page: PageDescriptor.settings.id))
+        #expect(asked.map { $0?.map(\.id) } == [keys])
+        let question = SettingsSchema.protectedChangeReason(titles)
+        #expect(titles.allSatisfy { question.contains($0) }, "\(question)")
+    }
+
+    /// Putting saved values back (the first run's Skip, Undo of a keymap, the tour) is a write like any other.
+    @Test func aRestoreOfAProtectedSettingAsksForThePerson() async throws {
+        let h = try await make(#"{"computerUse":{"mode":"fullAccess"},"appearance":{"density":"cozy"}}"#)
+        defer { try? FileManager.default.removeItem(at: h.directory) }
+        let mode = ["computerUse", "mode"], density = ["appearance", "density"]
+        var asked: [String] = []
+        var answer = false
+        h.settings.personGate.ask = { asked.append($0); return answer }
+        let saved = try await h.settings.fileValues(at: [mode, density])
+        #expect(try await !h.settings.restore(saved), "nothing differs: nothing is asked or written")
+        #expect(asked.isEmpty)
+        let now = #"{"computerUse":{"mode":"off"},"appearance":{"density":"compact"}}"#
+        try Data(now.utf8).write(to: h.directory.appending(path: "cmux.json"))
+        await #expect(throws: SettingUserOnly.self) { try await h.settings.restore(saved) }
+        #expect(h.settings.fileRoot.value(at: mode) == "off")
+        #expect(h.settings.fileRoot.value(at: density) == "cozy", "the rest goes back")
+        answer = true
+        #expect(try await h.settings.restore(saved))
+        #expect(h.settings.fileRoot.value(at: mode) == "fullAccess")
+        #expect(asked.count == 2)
     }
 }
