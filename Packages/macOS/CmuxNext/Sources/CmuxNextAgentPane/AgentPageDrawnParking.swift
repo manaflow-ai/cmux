@@ -89,6 +89,9 @@ public final class AgentPageDrawnParking: NSView {
         view.superview?.superview as? AgentPageDrawnParking
     }
 
+    /// Whether `view` currently waits in a drawn-parking keeper (so a swap takes it back before parking the outgoing tab).
+    public static func isHolding(_ view: NSView) -> Bool { holding(view) != nil }
+
     /// Whether taking `view` back from drawn parking at `frame` can wait for a move frame without a saved cover picture.
     public static func mayWaitForMove(_ view: NSView, at frame: NSRect) -> Bool {
         guard holding(view) != nil, !view.isHidden else { return false }

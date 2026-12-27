@@ -92,13 +92,14 @@ struct AgentTabSwitchClearAndParkingTests {
             for index in 0..<5 {
                 let next = chats[index].0
                 if next === active { continue }
-                #expect(AgentPageDrawnParking.park(active), "round \(round) idx \(index): failed to park active chat")
+                #expect(AgentPageDrawnParking.isHolding(next), "round \(round) idx \(index): incoming chat must be held in drawn parking")
                 guard case .drawn = AgentPageDrawnParking.takeBack(next) else {
                     Issue.record("round \(round) idx \(index): expected instant .drawn return in 5-tab cycle")
                     return
                 }
                 host.addSubview(next)
                 next.frame = host.bounds
+                #expect(AgentPageDrawnParking.park(active), "round \(round) idx \(index): failed to park active chat")
                 active = next
             }
         }
