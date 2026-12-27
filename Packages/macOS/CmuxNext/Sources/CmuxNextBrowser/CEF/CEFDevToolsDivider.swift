@@ -7,8 +7,11 @@ import CmuxNextDesign
 /// side items of the DevTools menu.
 final class CEFDevToolsDivider: NSView {
     weak var devTools: CEFDevToolsController?
-    private var dragging = false { didSet { updateGlow() } }
+    private(set) var dragging = false { didSet { updateGlow() } }
     private var hovered = false { didSet { updateGlow() } }
+    private var dragStartLayout: CEFDevToolsLayout?
+    private var dragKeyMonitor: Any?
+    private var dragFocusObservers: [NSObjectProtocol] = []
     /// The accent band over the line while hovered or dragged (`DividerGlowBand`); it stays
     /// inside this view, which the page and DevTools windows leave uncovered.
     let glow = DividerGlowBand()
@@ -79,6 +82,8 @@ final class CEFDevToolsDivider: NSView {
     override func viewWillMove(toSuperview newSuperview: NSView?) {
         super.viewWillMove(toSuperview: newSuperview)
         if newSuperview == nil {
+            stopDragWatch()
+            dragStartLayout = nil
             dragging = false
             hovered = false
         }
@@ -95,7 +100,13 @@ final class CEFDevToolsDivider: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            super.mouseDown(with: event)
+            return
+        }
+        dragStartLayout = devTools?.layout
         dragging = true
+        startDragWatch()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -105,8 +116,58 @@ final class CEFDevToolsDivider: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard dragging else { return }
+        stopDragWatch()
+        dragStartLayout = nil
         dragging = false
         devTools?.rememberLayout()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard dragging else { return super.cancelOperation(sender) }
+        cancelDrag()
+    }
+
+    func cancelDrag() {
+        stopDragWatch()
+        let saved = dragStartLayout
+        dragStartLayout = nil
+        guard dragging else { return }
+        dragging = false
+        if let saved, let devTools {
+            devTools.layout = saved
+            devTools.tab?.container.layoutContent()
+        }
+    }
+
+    private func startDragWatch() {
+        stopDragWatch()
+        dragKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self, self.dragging, event.keyCode == 53 else { return event }
+            self.cancelDrag()
+            return nil
+        }
+        let names: [Notification.Name] = [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification]
+        dragFocusObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated { // main-proof: observer on queue: .main
+                    if let self, self.dragLostFocus(note) { self.cancelDrag() }
+                }
+            }
+        }
+    }
+
+    private func dragLostFocus(_ note: Notification) -> Bool {
+        if note.name == NSApplication.didResignActiveNotification { return true }
+        guard let myWindow = window, let target = note.object as? NSWindow else { return false }
+        let inFamily = target === myWindow || target.parent === myWindow || myWindow.parent === target
+        return note.name == NSWindow.didResignKeyNotification ? inFamily : !inFamily
+    }
+
+    private func stopDragWatch() {
+        if let dragKeyMonitor { NSEvent.removeMonitor(dragKeyMonitor) }
+        dragKeyMonitor = nil
+        for observer in dragFocusObservers { NotificationCenter.default.removeObserver(observer) }
+        dragFocusObservers.removeAll()
     }
 
     /// The dock side choices (CEF runs DevTools with docking off, so its
