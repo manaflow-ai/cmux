@@ -65,5 +65,49 @@ class DumpMemoTests(unittest.TestCase):
         self.assertEqual(self.dumped, ["Lib", "Lib"])
 
 
+    def test_cross_job_directory_reuses_graph_and_dump_memos_with_zero_false_hits(self):
+        # First job checkout under base/job-1/{App,Lib} populates the shared store.
+        job1 = self.base / "job-1"
+        job2 = self.base / "job-2"
+        for job in (job1, job2):
+            for name in ("App", "Lib"):
+                (job / name).mkdir(parents=True)
+                (job / name / "Package.swift").write_text(f"// {name}\n")
+            (job / "App" / "pin.json").write_text('{"v": 1}')
+
+        def fake_job_dump(path, swift="swift", env=None):
+            pkg = Path(path)
+            self.dumped.append(f"{pkg.parent.name}/{pkg.name}")
+            if pkg.name == "App":
+                pin = json.loads((pkg / "pin.json").read_text())["v"]
+                return {
+                    "dependencies": [{"fileSystem": [{"path": str((pkg.parent / "Lib").resolve())}]}],
+                    "targets": [{"type": "binary", "url": f"https://example.invalid/app-{pin}.zip",
+                                 "checksum": f"{pin:064x}"}],
+                }
+            lib_ver = (pkg / "Package.swift").read_text().strip()
+            cs = "b" * 64 if "v2" in lib_ver else "a" * 64
+            return {"dependencies": [], "targets": [{"type": "binary", "url": f"https://example.invalid/lib-{cs[:4]}.zip",
+                                                     "checksum": cs}]}
+
+        with mock.patch.object(prefetch, "dump_package", side_effect=fake_job_dump), \
+                mock.patch.object(prefetch, "toolchain_identity", return_value="swift 6.3"):
+            first = prefetch.memo_graph_artifacts(job1 / "App", self.store)
+            self.assertEqual(sorted(self.dumped), ["job-1/App", "job-1/Lib"])
+
+            # Identical checkout in a different ephemeral job directory (job-2) hits the whole graph memo (0 dumps!).
+            self.dumped.clear()
+            second = prefetch.memo_graph_artifacts(job2 / "App", self.store)
+            self.assertEqual(second, first)
+            self.assertEqual(self.dumped, [], "cross-job identical checkout must hit whole graph memo")
+
+            # Mutating ONLY a dependency (job-2/Lib) invalidates the graph memo (zero false hit!) and re-dumps ONLY Lib.
+            (job2 / "Lib" / "Package.swift").write_text("// Lib v2\n")
+            self.dumped.clear()
+            third = prefetch.memo_graph_artifacts(job2 / "App", self.store)
+            self.assertEqual(self.dumped, ["job-2/Lib"], "only the changed dependency should be re-dumped across job dirs")
+            self.assertIn((f"https://example.invalid/lib-bbbb.zip", "b" * 64), third)
+            self.assertIn(("https://example.invalid/app-1.zip", f"{1:064x}"), third)
+
 if __name__ == "__main__":
     unittest.main()

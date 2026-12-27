@@ -50,8 +50,25 @@ fi
 grep -q '/v1/codesign' "$client" \
   || { echo "nightly-sign-shadow: $client has no codesign command (/v1/codesign); build-fleet/signer/install.py apply" >&2; exit 2; }
 
-input_sha="$(shasum -a 256 "$CMUX_CI_PREPARED_APP" | awk '{print $1}')"
-tar -C "$work/in" -xzf "$CMUX_CI_PREPARED_APP"
+# Stage 1: overlap input digest and loopback health check with prepared-app tarball extraction.
+shasum -a 256 "$CMUX_CI_PREPARED_APP" | awk '{print $1}' > "$work/input.sha" &
+sha_pid=$!
+python3 -I "$client" health > "$work/health.out" 2>&1 &
+health_pid=$!
+
+if command -v pigz >/dev/null 2>&1; then
+  pigz -dc "$CMUX_CI_PREPARED_APP" | tar -C "$work/in" -xf -
+else
+  tar -C "$work/in" -xzf "$CMUX_CI_PREPARED_APP"
+fi
+
+wait "$sha_pid"
+input_sha="$(cat "$work/input.sha")"
+health_rc=0
+wait "$health_pid" || health_rc=$?
+[ ! -s "$work/health.out" ] || cat "$work/health.out"
+[ "$health_rc" -eq 0 ] || exit "$health_rc"
+
 # nightly.yml packages the app after its channel identity step, so the one .app is named for its channel
 # (cmux NIGHTLY.app); an older run's tarball holds cmux.app.
 apps=("$work/in"/*.app)
@@ -59,7 +76,6 @@ apps=("$work/in"/*.app)
 app="${apps[0]}"
 app_name="$(basename "$app")"
 
-python3 -I "$client" health
 # No keychain here: the signer holds it, so the keychain step is a no-op. The bundle's own code still runs only
 # after signing, as on the live path.
 started=$(date +%s)
@@ -70,14 +86,47 @@ CMUX_NEXT_TOOL_PACKS=1 CMUX_NEXT_TOOL_PACKS_TOOLS=cmux-cloud-v2-bridge \
 CMUX_CODESIGN_TOOL="$shim" CMUX_SIGNING_KEYCHAIN_TOOL=/usr/bin/true CMUX_SIGN_MODE=all \
   ./scripts/sign-cmux-bundle.sh "$app" "$entitlements" "$identity"
 echo "nightly-sign-shadow: signed by /v1/codesign in $(( $(date +%s) - started )) s"
-codesign --verify --deep --strict --verbose=2 "$app"
 
-/usr/bin/ditto -c -k --keepParent "$app" "$work/cmux.zip"
+# Stage 2: overlap read-only deep codesign verification with notarization zip creation; join verify
+# before notarizing so an invalid signature is never submitted to Apple.
+codesign --verify --deep --strict --verbose=2 "$app" > "$work/verify.log" 2>&1 &
+verify_pid=$!
+ditto_rc=0
+/usr/bin/ditto -c -k --keepParent "$app" "$work/cmux.zip" || ditto_rc=$?
+verify_rc=0
+wait "$verify_pid" || verify_rc=$?
+[ ! -s "$work/verify.log" ] || cat "$work/verify.log"
+[ "$verify_rc" -eq 0 ] || exit "$verify_rc"
+[ "$ditto_rc" -eq 0 ] || exit "$ditto_rc"
+
 python3 -I "$client" notarize --file "$work/cmux.zip" --kind zip
 xcrun stapler staple "$app"
-spctl --assess --type execute --verbose=4 "$app"
 
-signed_sha="$(cd "$work/in" && tar -cf - "$app_name" | shasum -a 256 | awk '{print $1}')"
+# Stage 3: overlap read-only spctl assessment, signed tarball digest, and per-Mach-O manifest generation
+# after stapling, then emit results in the exact original order.
+spctl --assess --type execute --verbose=4 "$app" > "$work/spctl.log" 2>&1 &
+spctl_pid=$!
+(cd "$work/in" && tar -cf - "$app_name" | shasum -a 256 | awk '{print $1}') > "$work/signed.sha" &
+signed_sha_pid=$!
+python3 -I scripts/signed-app-manifest.py manifest "$app" --encode > "$work/manifest.out" 2>"$work/manifest.err" &
+manifest_pid=$!
+
+spctl_rc=0
+wait "$spctl_pid" || spctl_rc=$?
+[ ! -s "$work/spctl.log" ] || cat "$work/spctl.log"
+
+signed_sha_rc=0
+wait "$signed_sha_pid" || signed_sha_rc=$?
+
+manifest_rc=0
+wait "$manifest_pid" || manifest_rc=$?
+[ ! -s "$work/manifest.err" ] || cat "$work/manifest.err" >&2
+
+[ "$spctl_rc" -eq 0 ] || exit "$spctl_rc"
+[ "$signed_sha_rc" -eq 0 ] || exit "$signed_sha_rc"
+[ "$manifest_rc" -eq 0 ] || exit "$manifest_rc"
+
+signed_sha="$(cat "$work/signed.sha")"
 python3 -I - "$input_sha" "$signed_sha" "$CMUX_JOB_ID" "$identity" <<'PY'
 import json, sys
 print("nightly-sign-shadow receipt:", json.dumps({
@@ -86,4 +135,4 @@ print("nightly-sign-shadow receipt:", json.dumps({
     "codesign": "verified", "notarized": True, "stapled": True, "spctl": "accepted", "published": False,
 }, sort_keys=True))
 PY
-python3 -I scripts/signed-app-manifest.py manifest "$app" --encode
+cat "$work/manifest.out"

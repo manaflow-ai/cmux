@@ -129,5 +129,25 @@ class NightlySignShadowStepTest(unittest.TestCase):
         self.assertIn('scripts/signed-app-manifest.py manifest "$app" --encode', self.code)
 
 
+    def test_parallel_read_only_stages_preserve_verify_before_notarize_and_output_order(self):
+        # Verify runs before notarize is called (joined even when overlapped with ditto).
+        verify_idx = self.code.index("codesign --verify --deep --strict --verbose=2")
+        wait_verify_idx = self.code.index('wait "$verify_pid"')
+        notarize_idx = self.code.index('notarize --file "$work/cmux.zip"')
+        self.assertLess(verify_idx, wait_verify_idx)
+        self.assertLess(wait_verify_idx, notarize_idx)
+
+        # Post-staple spctl, signed_sha, and manifest all launch after staple and join before receipt/manifest output.
+        staple_idx = self.code.index('xcrun stapler staple "$app"')
+        spctl_idx = self.code.index("spctl --assess --type execute")
+        manifest_idx = self.code.index('scripts/signed-app-manifest.py manifest "$app" --encode')
+        receipt_idx = self.code.index("nightly-sign-shadow receipt:")
+        manifest_out_idx = self.code.index('cat "$work/manifest.out"')
+        self.assertLess(staple_idx, spctl_idx)
+        self.assertLess(staple_idx, manifest_idx)
+        self.assertLess(spctl_idx, receipt_idx)
+        self.assertLess(manifest_idx, receipt_idx)
+        self.assertLess(receipt_idx, manifest_out_idx)
+
 if __name__ == "__main__":
     unittest.main()

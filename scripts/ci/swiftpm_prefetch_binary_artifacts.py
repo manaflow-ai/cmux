@@ -420,18 +420,21 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
 # the top of each visited package (its manifests, Package.resolved, and the pins they decode, such as CmuxNext's
 # app-ffi-pin.json, which names the CCmuxAppFFI zip), the variables the manifests read, and the toolchain.
 # tests/test_ci_swiftpm_prefetch_shared_cache.py holds every manifest in the repository to reading only such files.
-GRAPH_CACHE_VERSION = "1"
+GRAPH_CACHE_VERSION = "2"
 ENV_READ = re.compile(r'environment\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\]|getenv\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)')
 ENV_ANY = re.compile(r"environment\s*\[|getenv\s*\(")
 
 
-def graph_digest(packages: list[Path], env: dict[str, str]) -> str | None:
+def graph_digest(packages: list[Path], env: dict[str, str], *, base: Path | None = None) -> str | None:
     """The digest of what the walk read from `packages`, or None when a manifest reads a variable by a name this
-    cannot see (then the walk runs every time)."""
+    cannot see (then the walk runs every time). When `base` is given, each package is labeled by its path relative
+    to `base` so identical checkouts in different job directories or warm slots share the same digest."""
     digest = hashlib.sha256(GRAPH_CACHE_VERSION.encode())
     names: set[str] = set()
+    base_str = str(base.resolve()) if base is not None else None
     for package in packages:
-        digest.update(f"\0package {package}".encode())
+        label = os.path.relpath(str(package.resolve()), base_str) if base_str is not None else str(package)
+        digest.update(f"\0package {label}".encode())
         files: list[tuple[str, str]] = []
         with os.scandir(package) as it:
             for entry in it:
@@ -454,10 +457,73 @@ def graph_digest(packages: list[Path], env: dict[str, str]) -> str | None:
     return digest.hexdigest()
 
 
+def _relativize_dump_paths(dump: dict, package: Path) -> dict:
+    """Normalize absolute fileSystem dependency paths in a dump-package JSON relative to `package` so cached dumps
+    are reusable across ephemeral job directories and warm slots."""
+    deps = dump.get("dependencies")
+    if not isinstance(deps, list):
+        return dump
+    pkg_str = str(package.resolve())
+    changed = False
+    new_deps = []
+    for dep in deps:
+        if not isinstance(dep, dict):
+            new_deps.append(dep)
+            continue
+        entries = dep.get("fileSystem")
+        if isinstance(entries, list):
+            new_entries = []
+            entries_changed = False
+            for entry in entries:
+                if isinstance(entry, dict):
+                    updated = dict(entry)
+                    entry_changed = False
+                    for key in ("path", "location"):
+                        val = updated.get(key)
+                        if isinstance(val, str) and os.path.isabs(val):
+                            updated[key] = os.path.relpath(val, pkg_str)
+                            entry_changed = True
+                    if entry_changed:
+                        entries_changed = True
+                        new_entries.append(updated)
+                    else:
+                        new_entries.append(entry)
+                else:
+                    new_entries.append(entry)
+            if entries_changed:
+                changed = True
+                new_dep = dict(dep)
+                new_dep["fileSystem"] = new_entries
+                new_deps.append(new_dep)
+            else:
+                new_deps.append(dep)
+        elif dep.get("kind") == "fileSystem":
+            updated = dict(dep)
+            dep_changed = False
+            for key in ("path", "location"):
+                val = updated.get(key)
+                if isinstance(val, str) and os.path.isabs(val):
+                    updated[key] = os.path.relpath(val, pkg_str)
+                    dep_changed = True
+            if dep_changed:
+                changed = True
+                new_deps.append(updated)
+            else:
+                new_deps.append(dep)
+        else:
+            new_deps.append(dep)
+    if not changed:
+        return dump
+    out = dict(dump)
+    out["dependencies"] = new_deps
+    return out
+
+
 # A miss of the whole-graph memo re-ran `swift package dump-package` on every local package, 43 s on the NIGHTLY
 # publisher (run 48701561068) when one pin file of one package changed. Each package's dump is kept too, keyed by
-# what that dump reads (graph_digest of the one package), so a miss re-evaluates only the packages that changed.
-DUMP_CACHE_VERSION = "1"
+# what that dump reads (path-relative graph_digest of the one package), so a miss re-evaluates only the packages
+# that changed, even across ephemeral job directories and warm slots.
+DUMP_CACHE_VERSION = "2"
 
 
 def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
@@ -466,8 +532,9 @@ def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[s
     manifests read, or the toolchain changed since a dump of it."""
     if identity is None:
         return dump_package(path, swift, env)
+    resolved_path = path.resolve()
     try:
-        digest = graph_digest([path], {**os.environ, **(env or {})})
+        digest = graph_digest([resolved_path], {**os.environ, **(env or {})}, base=resolved_path)
     except OSError:
         digest = None
     if digest is None:
@@ -478,7 +545,7 @@ def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[s
         return json.loads(record.read_text())
     except (OSError, ValueError):
         pass
-    dump = dump_package(path, swift, env)
+    dump = _relativize_dump_paths(dump_package(path, swift, env), resolved_path)
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
         tmp = record.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
@@ -497,38 +564,52 @@ def toolchain_identity(swift: str) -> str:
 
 def memo_graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
                          collect=graph_artifacts) -> list[tuple[str, str]]:
-    """graph_artifacts, answered from the store when no input of the last walk of `root` changed."""
+    """graph_artifacts, answered from the store when no input of the last walk of `root` changed.
+    Keyed by `root`'s own content digest and relative visited package paths so identical checkouts across
+    ephemeral job directories and warm slots reuse the cached walk without re-running `dump-package`."""
     merged = {**os.environ, **(env or {})}
     try:
         identity = toolchain_identity(swift)
     except (OSError, subprocess.SubprocessError):
         return collect(root, store, swift, env)
-    key = hashlib.sha256(f"{GRAPH_CACHE_VERSION}\0{root.resolve()}\0{identity}".encode()).hexdigest()
-    record = store / "graphs" / f"{key}.json"
+    root_resolved = root.resolve()
     try:
-        kept = json.loads(record.read_text())
-        packages = [Path(path) for path in kept["packages"]]
-        if packages and graph_digest(packages, merged) == kept["digest"]:
-            say(f"package graph of {root} unchanged since its last walk: {len(kept['artifacts'])} binary artifacts")
-            return [tuple(item) for item in kept["artifacts"]]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+        root_digest = graph_digest([root_resolved], merged, base=root_resolved)
+    except OSError:
+        root_digest = None
+    record = (
+        store / "graphs" / f"{hashlib.sha256(f'{GRAPH_CACHE_VERSION}\0{root_digest}\0{identity}'.encode()).hexdigest()}.json"
+        if root_digest is not None
+        else None
+    )
+    if record is not None:
+        try:
+            kept = json.loads(record.read_text())
+            rel_packages = kept["rel_packages"]
+            packages = [(root_resolved / rel).resolve() for rel in rel_packages]
+            if packages and graph_digest(packages, merged, base=root_resolved) == kept["digest"]:
+                say(f"package graph of {root} unchanged since its last walk: {len(kept['artifacts'])} binary artifacts")
+                return [tuple(item) for item in kept["artifacts"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     visited: list[Path] = []
     problems: list[str] = []
     if collect is graph_artifacts:
         found = collect(root, store, swift, env, visited=visited, problems=problems, identity=identity)
     else:
         found = collect(root, store, swift, env, visited=visited, problems=problems)
-    try:
-        digest = graph_digest(visited, merged) if visited and not problems else None
-        if digest:
-            record.parent.mkdir(parents=True, exist_ok=True)
-            tmp = record.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({"root": str(root.resolve()), "packages": [str(path) for path in visited],
-                                       "digest": digest, "artifacts": found}))
-            tmp.replace(record)
-    except OSError as error:
-        warn(f"could not keep the package graph of {root}: {error}")
+    if record is not None:
+        try:
+            resolved_visited = [path.resolve() for path in visited]
+            digest = graph_digest(resolved_visited, merged, base=root_resolved) if resolved_visited and not problems else None
+            if digest:
+                rel_packages = [os.path.relpath(str(path), str(root_resolved)) for path in resolved_visited]
+                record.parent.mkdir(parents=True, exist_ok=True)
+                tmp = record.with_suffix(f".{os.getpid()}.tmp")
+                tmp.write_text(json.dumps({"rel_packages": rel_packages, "digest": digest, "artifacts": found}))
+                tmp.replace(record)
+        except OSError as error:
+            warn(f"could not keep the package graph of {root}: {error}")
     return found
 
 
