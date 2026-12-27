@@ -1,3 +1,4 @@
+import { NEW_TAB_BOOT_CHROME_KEY } from "../src/agent-session/acpmux/newtab/bootChromeCache";
 // Verification for CMUX-2279: build-time prerendered minimal New Tab HTML, inline critical CSS,
 // deferred pane.js + locale loader, instant-typing boot script, IME-safe zero-loss hydration
 // handoff (including backward selection and queued Enter/Cmd+Enter/Alt+Enter), and light-mode CSS fallbacks.
@@ -735,4 +736,26 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
     expect(foot?.textContent).not.toContain("Medium");
     expect(foot?.textContent).not.toContain("Ask permissions");
   });
+});
+
+test("initNewTabBoot omits the dictation mic when agentPane.showDictation is cached false", () => {
+  const { win, doc } = makeBootDom({
+    bridge: "cmuxPage",
+    context: {
+      template: "minimal",
+      cwd: "/Users/leo/Projects/cmux",
+      start: { cwd: "/Users/leo/Projects/cmux" },
+    },
+  });
+  win.localStorage.setItem(
+    NEW_TAB_BOOT_CHROME_KEY,
+    JSON.stringify({
+      placeholder: "Ask anything",
+      showDictation: false,
+    }),
+  );
+  const handle = initNewTabBoot(doc, win);
+  expect(handle).toBeDefined();
+  expect(doc.querySelector("#nt-boot .acpmux-mic")).toBeNull();
+  expect(doc.querySelector("#nt-boot [data-nt-boot-send]")).not.toBeNull();
 });

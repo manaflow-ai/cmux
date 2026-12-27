@@ -12,6 +12,7 @@ export type NewTabBootChromeCache = {
   cloudMachine?: string;
   modelLabels?: Record<string, string>;
   harnessLabels?: Record<string, string>;
+  showDictation?: boolean;
 };
 
 let lastSerialized: string | undefined;
@@ -51,6 +52,11 @@ export function writeBootChromeCache(
       ...(prev.harnessLabels || next.harnessLabels
         ? { harnessLabels: { ...prev.harnessLabels, ...next.harnessLabels } }
         : {}),
+      ...(typeof next.showDictation === "boolean"
+        ? { showDictation: next.showDictation }
+        : typeof prev.showDictation === "boolean"
+          ? { showDictation: prev.showDictation }
+          : {}),
     };
     const serialized = JSON.stringify(merged);
     if (serialized === lastSerialized) return;

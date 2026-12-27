@@ -492,13 +492,15 @@ function populateBootChrome(
       pickers.className = "nt-pickers";
       const actions = doc.createElement("span");
       actions.className = "acpmux-composer-actions";
-      const micBtn = doc.createElement("button");
-      micBtn.type = "button";
-      micBtn.className = "acpmux-mic nt-boot-mic";
-      micBtn.tabIndex = -1;
-      micBtn.setAttribute("aria-hidden", "true");
-      micBtn.appendChild(micSvg(doc));
-      actions.appendChild(micBtn);
+      if (cache.showDictation !== false) {
+        const micBtn = doc.createElement("button");
+        micBtn.type = "button";
+        micBtn.className = "acpmux-mic nt-boot-mic";
+        micBtn.tabIndex = -1;
+        micBtn.setAttribute("aria-hidden", "true");
+        micBtn.appendChild(micSvg(doc));
+        actions.appendChild(micBtn);
+      }
       sendBtn = doc.createElement("button");
       sendBtn.type = "button";
       sendBtn.className = "acpmux-send nt-send nt-boot-send";
