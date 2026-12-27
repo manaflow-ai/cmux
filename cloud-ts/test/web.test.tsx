@@ -409,3 +409,22 @@ test("only new arrivals survive a late list, and a fresh list can still remove t
   // and confirms they're gone. Neither response may retain the old saved rows.
   expect(published).toEqual([["th_1", "m_1"], []]);
 });
+
+test("a second chat during the recheck stays visible without another round of requests", async () => {
+  let reads = 0;
+  const store: Store = new Store({
+    send: () => {},
+    createThread: async () => thread(),
+    lists: async () => {
+      reads++;
+      if (reads === 2) store.receive({ op: "thread", thread: thread({ id: "th_2" }) });
+      return { threads: reads === 1 ? [] : [thread()], machines: [] };
+    },
+  });
+  const pending = store.refreshLists();
+  store.receive({ op: "thread", thread: thread({ lastSeq: 7 }) });
+  await pending;
+  expect(reads).toBe(2);
+  expect(store.lists.threads.th_1?.lastSeq).toBe(7);
+  expect(store.lists.threads.th_2?.id).toBe("th_2");
+});

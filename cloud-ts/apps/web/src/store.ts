@@ -113,15 +113,34 @@ export class Store {
     void this.refreshLists();
   }
 
-  async refreshLists() {
+  async refreshLists(recheck = true): Promise<void> {
+    const before = this.lists;
     const r = await this.transport.lists();
     if (!r) return;
     if ("unauthorized" in r) return this.setLists({ unauthorized: true });
-    // The server's lists replace this browser's copy; threads not yet acknowledged stay.
     const threads: Record<string, ThreadInfo> = {};
-    for (const [id, t] of Object.entries(this.lists.threads)) if (isLocal(id)) threads[id] = t;
     for (const t of r.threads) threads[t.id] = this.lists.threads[t.id]?.lastSeq! > t.lastSeq ? this.lists.threads[t.id]! : t;
-    this.setLists({ threads, machines: Object.fromEntries(r.machines.map((m) => [m.id, m])), loaded: true, unauthorized: false });
+    const machines = Object.fromEntries(r.machines.map((m) => [m.id, m]));
+
+    // A chat started elsewhere can arrive over the socket while the initial lists are
+    // in flight. Keep those additions, never an omitted row from the browser's copy.
+    let missed = false;
+    for (const [id, t] of Object.entries(this.lists.threads)) {
+      if (isLocal(id)) threads[id] = t;
+      else if (!before.threads[id] && !threads[id]) {
+        threads[id] = t;
+        missed = true;
+      }
+    }
+    for (const [id, m] of Object.entries(this.lists.machines)) {
+      if (!before.machines[id] && !machines[id]) {
+        machines[id] = m;
+        missed = true;
+      }
+    }
+    this.setLists({ threads, machines, loaded: true, unauthorized: false });
+    // The lists have no revision. Ask once after the additions in case a row really was deleted.
+    if (missed && recheck) await this.refreshLists(false);
   }
 
   // ---------- lists ----------
