@@ -952,7 +952,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextProcessEnvironment",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
-],
+            ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings
         ),
@@ -972,7 +972,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
                 .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
-],
+            ],
             resources: [
                 .process("Resources"),
             ],
@@ -1334,7 +1334,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextPages",
                 "CmuxNextWakeups",
-],
+            ],
             swiftSettings: uiSwiftSettings
         ),
         .testTarget(
@@ -1363,7 +1363,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextProcessEnvironment",
                 "CmuxNextSettings",
-],
+            ],
             swiftSettings: uiSwiftSettings
         ),
         .testTarget(
@@ -2596,7 +2596,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextSignposts",
                 "CmuxNextWakeups",
                 .product(name: "CmuxTheme", package: "CmuxTheme"),
-],
+            ],
             resources: [
                 .process("AccountsActions.xcstrings"),
                 .process("ActionCatalog.xcstrings"),
@@ -2642,7 +2642,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextProcessEnvironment",
                 "CmuxNextWakeups",
-],
+            ],
             swiftSettings: daemonSwiftSettings,
             // The request types cmux-tui/bindings/codegen/swift_app/bindings.json lists, generated from
             // cmux-tui/spec/sdk-schema.json by every build (never committed, RFD 0048), and the

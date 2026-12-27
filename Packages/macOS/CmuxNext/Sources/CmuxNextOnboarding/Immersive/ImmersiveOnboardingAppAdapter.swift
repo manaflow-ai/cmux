@@ -390,7 +390,7 @@ public extension ImmersiveOnboardingAppAdapter {
             .first(where: { $0.kind == .browser && isReal(browserTabCurrentURL($0)) }) {
             return ImmersiveBrowserMatch(tabID: tab.id, surfaceID: String(tab.surface.rawValue))
         }
-        for id in localBrowserTabIDs() where existingBrowserTab(id).state.url.map({ isReal($0.absoluteString) }) == true {
+        for id in localBrowserTabIDs() where existingBrowserTab(id)?.state.url.map({ isReal($0.absoluteString) }) == true {
             return ImmersiveBrowserMatch(tabID: id, surfaceID: nil)
         }
         return nil
@@ -420,7 +420,7 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func runBrowserScript(_ script: String, inTabID tabID: String) async {
-        _ = try? await existingBrowserTab(tabID).evaluate(script, world: .page, gesture: .agent)
+        _ = try? await existingBrowserTab(tabID)?.evaluate(script, world: .page, gesture: .agent)
     }
 
     func sendDaemonNotification(inWorkspace workspaceID: String, title: String, body: String) {
