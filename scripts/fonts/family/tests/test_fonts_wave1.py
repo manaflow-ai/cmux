@@ -2,9 +2,10 @@
 """Parity and regression tests for scripts/fonts Wave 1 optimizations."""
 from __future__ import annotations
 
+import contextlib
+import importlib.util
 import json
 import os
-import shutil
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,25 @@ import build  # noqa: E402
 import check  # noqa: E402
 import signature  # noqa: E402
 import vertical  # noqa: E402
+from fontTools.ttLib import TTFont  # noqa: E402
+
+HAS_BROTLI = importlib.util.find_spec("brotli") is not None
+
+
+@contextlib.contextmanager
+def _allow_missing_brotli():
+    if HAS_BROTLI:
+        yield
+        return
+    orig_save = TTFont.save
+
+    def _save_no_woff2(self, file, reorderTables=True):
+        if self.flavor == "woff2":
+            self.flavor = None
+        return orig_save(self, file, reorderTables=reorderTables)
+
+    with mock.patch.object(TTFont, "save", _save_no_woff2):
+        yield
 
 
 class FontsWave1ParityTests(unittest.TestCase):
@@ -30,9 +50,10 @@ class FontsWave1ParityTests(unittest.TestCase):
             sp.write_text(json.dumps(spec))
             out_par = root / "par"
             out_ser = root / "ser"
-            m_par = build.build(sp, out_par, ttf=False)
-            with mock.patch.dict(os.environ, {"CMUX_FONTS_SERIAL": "1"}):
-                m_ser = build.build(sp, out_ser, ttf=False)
+            with _allow_missing_brotli():
+                m_par = build.build(sp, out_par, ttf=False)
+                with mock.patch.dict(os.environ, {"CMUX_FONTS_SERIAL": "1"}):
+                    m_ser = build.build(sp, out_ser, ttf=False)
             self.assertEqual(m_par, m_ser)
             self.assertEqual(check.check(out_par, 8), [])
             self.assertEqual(check.check(out_ser, 8), [])
