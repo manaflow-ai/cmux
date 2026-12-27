@@ -160,6 +160,8 @@ export async function papercutPane(
     extra?: PapercutStep[];
     lead?: PapercutStep[];
     session?: Record<string, unknown>;
+    /// Provide local launcher discovery for tests that need a particular installed harness.
+    harnesses?: Record<string, unknown>;
     /// Writes turn n's reply (see `papercutEvents`).
     answer?: (n: number) => string;
     ready?: string;
@@ -209,6 +211,8 @@ export async function papercutPane(
         return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
       case "_acpmux/watch":
         return { sessions };
+      case "_acpmux/harnesses":
+        return options.harnesses ? { harnesses: options.harnesses } : null;
       case "_acpmux/attach": {
         const selected = sessions.find((one) => one.sessionId === params?.sessionId) ?? session;
         const from = options.attachPage ? Math.max(0, events.length - options.attachPage) : 0;

@@ -244,6 +244,33 @@ test("a failed fork says so in a toast, not a transcript row", async () => {
   }
 });
 
+test("a Cloud switch or fork cannot silently use an unmarked or credit-only Particle route", async () => {
+  const { cloudInference } = await import("../cloudV2Inference");
+  const { client, shown, sent } = await forkingClient();
+  const model = "particle-ai/particle-1";
+  const id = "claude/" + model;
+  const row = { id: "p", agent: "claude", provider: "Particle", name: "Particle-1", model, rank: 0, tier: "zdr" };
+  try {
+    Object.assign(client, { summary: { sessionId: "chat-1", harness: "cloud-v2" } });
+    for (const offer of [row, { ...row, credits_required: true, inference_mode: "zdr" }]) {
+      cloudInference.hear({ "cmux.cloud": { inference: { state: "included", offer: [offer] } } });
+      await expect(client.setModel(id)).rejects.toThrow();
+      const fork = client.forkTo({ harness: "cloud-v2", model: id });
+      expect(sent).toHaveLength(0);
+      await expect(fork).rejects.toThrow();
+      expect(shown.forkPending).toBeUndefined();
+    }
+    cloudInference.pinHandedCloudMode("claude", model, "zdr");
+    await client.setModel(id);
+    expect(sent).toMatchObject([
+      { method: "session/set_model", params: { modelId: id, _meta: { acpmux: { inferenceMode: "zdr" } } } },
+    ]);
+  } finally {
+    cloudInference.resetForTests();
+    client.close();
+  }
+});
+
 // A model switch in a started chat (Leo 2026-11-11: "if i switch to a different model in a chat, it
 // should just be able to seamlesly within the same pane do stuff and stop asking so much
 // nonsense"): the client forks the whole chat onto the picked harness and model, shows the pending

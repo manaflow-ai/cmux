@@ -29,7 +29,10 @@ export function requestModelConsent({
   if (localWithoutBridge) {
     const view = consentView(cloudInference.get());
     if (!view.show) return;
-    if (view.canAgree) return openModelSettings();
+    if (view.canAgree) {
+      if (cloudInference.beginSettingsConsent()) openModelSettings();
+      return;
+    }
   }
   void cloudInference.askConsent(ask);
 }

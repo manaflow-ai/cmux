@@ -248,6 +248,7 @@ const includedStatus = {
     name,
     provider: "Particle",
     tier,
+    inference_mode: tier === "retained" ? "free" : "zdr",
     rank,
     efforts: [model === "particle-ai/glm-5.3-flash" ? "minimal" : "none", "low", "medium", "high"],
     default_effort: "medium",
@@ -287,7 +288,7 @@ function GalleryIncluded({ offer }: { offer: NonNullable<Props["included"]> }) {
             offer: includedStatus.offer.map((row) => ({
               ...row,
               tier: "retained",
-              ...(free ? { inference_mode: "free" } : {}),
+              inference_mode: "free",
               ...(offer === "prepaid" ? { prepaid_zdr: true } : {}),
             })),
             retention,

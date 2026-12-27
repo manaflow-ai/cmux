@@ -122,6 +122,29 @@ test("the connected client sends a pinned start only through a compatible relay 
       },
     );
     try {
+      // A remembered Cloud choice can reach the client before the picker is opened.
+      // An old account catalog is no authority to start it as an ordinary agent.
+      for (const state of ["cold", "unavailable"]) {
+        if (state === "unavailable") cloudInference.hear({ "cmux.cloud": { inference: { state } } });
+        await expect(
+          client.startSession("cloud-v2", undefined, undefined, undefined, true, "claude/" + model),
+        ).rejects.toThrow();
+        expect(starts).toHaveLength(0);
+      }
+      cloudInference.hear({
+        "cmux.cloud": {
+          inference: {
+            state: "included",
+            offer: [
+              { id: "p", agent: "claude", provider: "Particle", name: "Particle-1", model, rank: 0, tier: "zdr" },
+            ],
+          },
+        },
+      });
+      await expect(
+        client.startSession("cloud-v2", undefined, undefined, undefined, true, "claude/" + model),
+      ).rejects.toThrow();
+      expect(starts).toHaveLength(0);
       cloudInference.pinHandedCloudMode("claude", model, "zdr");
       const start = client.startSession("cloud-v2", undefined, undefined, undefined, true, "claude/" + model);
       if (expected) {
@@ -140,7 +163,7 @@ test("the connected client sends a pinned start only through a compatible relay 
       expect(starts.at(-1)?.method).toBe("session/new");
       expect(starts.at(-1)?.params).not.toHaveProperty("_meta.acpmux.inferenceMode");
     } finally {
-      cloudInference.clearDraftModes();
+      cloudInference.resetForTests();
       client.close();
     }
   }

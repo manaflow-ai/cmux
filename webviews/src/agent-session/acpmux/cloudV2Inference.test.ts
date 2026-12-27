@@ -17,6 +17,7 @@ import {
   resolveInferencePick,
   includedRowName,
   withIncludedEntries,
+  withoutUnroutedCloudModels,
   type InferenceBridge,
   includedAsk,
   includedIsDefault,
@@ -61,6 +62,7 @@ const tiers = (tier: "zdr" | "retained", over: Partial<InferenceTiers> = {}): In
       name: "Particle-1",
       provider: "Particle",
       tier,
+      inference_mode: tier === "retained" ? "free" : "zdr",
       rank: 1,
       preselect: "no_login",
     },
@@ -79,6 +81,60 @@ test("the status is read from an asked answer, a bare _meta, and beside the mach
   expect(cloudInferenceOf({ _meta: { "cmux.cloud": { inference: { tier: "zdr" } } } })).toBeUndefined();
 });
 
+test("a cold Cloud picker cannot offer hosted Claude models through a personal login", async () => {
+  const store = new CloudInferenceStore();
+  // Match the bridge's isParticleModel reservations without shipping the server's pricing table to the pane.
+  const pricing = new URL("../../../../cloud-ts/packages/protocol/src/ext/pricing.ts", import.meta.url);
+  const { PRICES } = await import(pricing.href);
+  const models: { id: string }[] = PRICES.filter((row: { provider: string }) => row.provider === "Particle").map(
+    (row: { model: string }) => ({ id: row.model }),
+  );
+  expect(models.length).toBeGreaterThan(0);
+  models.push({ id: "particle-ai/next" });
+  const own = { id: "opus" };
+  for (const { id } of models) {
+    expect(() => store.modeForRequest("cloud", "claude/" + id)).toThrow();
+    expect(store.modeForRequest("cloud", "opencode/" + id)).toBeUndefined();
+  }
+  const openCode = { id: "opencode", name: "OpenCode", models };
+  const claude = { id: "claude", name: "Claude", models: [...models, own] };
+  expect(withoutUnroutedCloudModels([claude, openCode], undefined)).toEqual([{ ...claude, models: [own] }, openCode]);
+});
+
+test("an old Particle catalog offers neither a Cloud default nor a choice until the route is known", () => {
+  const particle = tiers("zdr").offer!.find((row) => row.provider === "Particle")!;
+  const { inference_mode: _mode, ...legacy } = particle;
+  const stale = tiers("zdr", { offer: [legacy] });
+  expect(includedOffers(stale)).toEqual([]);
+  expect(includedOffer(stale)).toBeUndefined();
+  expect(includedAsk(stale, true, legacy.agent, legacy.model)).toBeUndefined();
+  const current = { ...legacy, inference_mode: "free_zdr" as const };
+  const mixed = tiers("zdr", { offer: [legacy, current] });
+  expect(includedOffers(mixed)).toHaveLength(1);
+  expect(includedOffer(mixed)?.inferenceMode).toBe("free_zdr");
+  // Renaming the provider cannot unreserve a hosted Claude id. Other providers' own ids stay available.
+  const renamed = { ...legacy, provider: "Other" };
+  expect(includedOffers(tiers("zdr", { offer: [renamed] }))).toEqual([]);
+  expect(includedOffers(tiers("zdr", { offer: [{ ...renamed, model: "other/model" }] }))).toHaveLength(1);
+  const own = { id: "claude", name: "Claude", models: [{ id: legacy.model! }, { id: "opus" }], top: [legacy.model!] };
+  const bridge = { id: CLOUD_V2_HARNESS, name: "Claude", models: [{ id: "claude/" + legacy.model }] };
+  expect(withoutUnroutedCloudModels([own, bridge], stale)).toMatchObject([
+    { models: [{ id: "opus" }], top: [] },
+    { models: [] },
+  ]);
+  expect(withoutUnroutedCloudModels([own, bridge], mixed)).toEqual([own, bridge]);
+  const store = new CloudInferenceStore();
+  for (const inference_mode of [undefined, "unknown"]) {
+    store.hear(answer({ ...stale, offer: [{ ...legacy, inference_mode }] }));
+    expect(includedOffers(store.get())).toEqual([]);
+    expect(() => store.modeForRequest("local", legacy.model)).toThrow();
+    expect(() => store.modeForRequest("cloud", "claude/" + legacy.model)).toThrow();
+    expect(store.modeForRequest("cloud", "claude/opus")).toBeUndefined();
+  }
+  store.hear(answer(mixed));
+  expect(store.modeForRequest("cloud", "claude/" + legacy.model)).toBe("free_zdr");
+});
+
 test("the offer is the backend's lowest rank, under its name; no offer or an unavailable backend lists nothing", () => {
   expect(includedOffer(tiers("zdr"))).toEqual({
     id: "included:particle-ai/particle-1",
@@ -87,6 +143,7 @@ test("the offer is the backend's lowest rank, under its name; no offer or an una
     name: "Particle-1",
     provider: "Particle",
     tier: "zdr",
+    inferenceMode: "zdr",
     preselect: true,
   });
   expect(includedOffer({ state: "unavailable" })).toBeUndefined();
@@ -113,6 +170,7 @@ const four = (over: Partial<Record<string, "zdr" | "retained">> = {}) =>
       name: name!,
       provider: "Particle",
       tier: over[model!] ?? ("zdr" as const),
+      inference_mode: over[model!] === "retained" ? ("free" as const) : ("zdr" as const),
       rank,
       ...(rank === 0 ? { preselect: "no_login" } : {}),
       // The backend lists the first model's reasoning levels; the rest list none (an earlier backend).
@@ -155,6 +213,7 @@ test("the picker lists the included models under their provider's own entry, fir
         name: "Particle-1",
         shortName: "Particle-1",
         included: note("zdr"),
+        inferenceMode: "zdr",
         efforts: ["none", "low", "medium", "high"],
         defaultEffort: "medium",
       },
@@ -163,11 +222,24 @@ test("the picker lists the included models under their provider's own entry, fir
         name: "DeepSeek V4.1 Flash",
         shortName: "DeepSeek V4.1 Flash",
         included: note("zdr"),
+        inferenceMode: "zdr",
       },
       // Each row's note is its own tier's.
-      { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", shortName: "Kimi K3.1 Pro", included: note("retained") },
+      {
+        id: "moonshotai/kimi-k3.1-pro",
+        name: "Kimi K3.1 Pro",
+        shortName: "Kimi K3.1 Pro",
+        included: note("retained"),
+        inferenceMode: "free",
+      },
       // Inside Particle's entry the name does not say Particle again.
-      { id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash", shortName: "GLM 5.3 Flash", included: note("zdr") },
+      {
+        id: "particle-ai/glm-5.3-flash",
+        name: "GLM 5.3 Flash",
+        shortName: "GLM 5.3 Flash",
+        included: note("zdr"),
+        inferenceMode: "zdr",
+      },
     ],
   });
   // Claude Code lists only its own models.

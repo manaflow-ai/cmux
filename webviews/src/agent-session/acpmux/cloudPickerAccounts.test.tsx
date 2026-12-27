@@ -565,6 +565,7 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "cloud off", "peer
   async (scenario) => {
     root = createRoot(installDom());
     const cloud = scenario === "cloud" || scenario === "cloud off";
+    const legacy = { ...INCLUDED, offer: INCLUDED.offer.map(({ inference_mode: _mode, ...row }) => row) };
     const local = {
       id: "cmux",
       name: "cmux",
@@ -594,10 +595,7 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "cloud off", "peer
       setCloudMachinesForTestAccount(scenario === "signed out" ? false : undefined);
       cloudInference.hear({
         "cmux.cloud": {
-          inference:
-            scenario === "legacy"
-              ? { ...INCLUDED, offer: INCLUDED.offer.map(({ inference_mode: _mode, ...row }) => row) }
-              : { state: "unavailable" },
+          inference: scenario === "legacy" ? legacy : { state: "unavailable" },
         },
       });
       const disabled = scenario === "off" || scenario === "cloud off";
@@ -609,6 +607,8 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "cloud off", "peer
         ask: async (value) => {
           reads.push(value);
           if (scenario === "offline") throw new Error("offline");
+          // A successful Cloud read from an older server still has no usable billing or privacy route.
+          if (cloud && reads.length === 1) return { "cmux.cloud": { inference: legacy } };
           return { "cmux.cloud": { inference: sharedStatus(false) } };
         },
       });
@@ -661,17 +661,22 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "cloud off", "peer
       expect(document.querySelector('[role="option"]')).toBeNull();
       expect(document.body.textContent).not.toContain("Stale discovery model");
       const signIn = scenario === "signed out";
-      await click(
+      const accessButton = () =>
         [...document.querySelectorAll<HTMLElement>('[role="button"],button')].find(
           (el) => el.textContent?.trim() === (signIn ? "Sign in to cmux" : "Refresh models"),
-        ),
-      );
+        );
+      await click(accessButton());
       expect(calls).toEqual(signIn ? ["palette.auth.signIn"] : []);
       expect(reads).toEqual(signIn ? [] : ["status"]);
       expect(cloudInference.consent()).toBeUndefined();
-      if (scenario === "offline") {
+      if (scenario === "offline" || cloud) {
         expect(document.body.textContent).toContain("Couldn’t refresh models");
         expect(document.querySelector('[role="option"]')).toBeNull();
+      }
+      if (cloud) {
+        await click(accessButton());
+        expect(reads).toEqual(["status", "status"]);
+        expect(calls).toEqual([]);
       }
       if (scenario === "legacy" || cloud) {
         expect(managed()).toHaveLength(1);
@@ -720,6 +725,50 @@ test("a held send opens this Mac build's Settings only for a current offer and n
     expect(sent).toEqual([]);
   } finally {
     setLinkScheme(previous);
+  }
+});
+
+test.each(["focus", "visible", "retry"])("a held Send rereads consent after Settings (%s)", async (via) => {
+  installDom();
+  const links = captureSettingsLinks();
+  const requests: string[] = [];
+  const sent: unknown[] = [];
+  const ask = () => requestModelConsent({ localWithoutBridge: true, onAgreed: (tiers) => sent.push(tiers) });
+  const before = Promise.withResolvers<unknown>();
+  const after = Promise.withResolvers<unknown>();
+  try {
+    cloudInference.connect({
+      ticket: async () => undefined,
+      ask: async (value) => {
+        requests.push(value);
+        return requests.length === 1 ? before.promise : after.promise;
+      },
+    });
+    const status = (active: boolean) => ({ "cmux.cloud": { inference: sharedStatus(active) } });
+    cloudInference.hear(status(false));
+    const stale = cloudInference.refresh(true);
+    ask();
+    expect(links).toEqual([settingsLink("models")]);
+    // Settings has its own storage origin. Return without reopening the picker or writing chat storage.
+    if (via === "focus") window.dispatchEvent(new window.Event("focus"));
+    if (via === "visible") document.dispatchEvent(new window.Event("visibilitychange"));
+    if (via === "retry") ask();
+    expect(requests).toEqual(["status", "status"]);
+    // A second Send racing the read stays in the composer without bouncing back to Settings.
+    ask();
+    expect(links).toHaveLength(1);
+    after.resolve(status(true));
+    await cloudInference.refresh(true);
+    before.resolve(status(false));
+    await stale;
+    expect(cloudInference.get()?.retention?.active).toBe(true);
+    expect(sent).toEqual([]);
+    window.dispatchEvent(new window.Event("focus"));
+    expect(requests).toHaveLength(2);
+  } finally {
+    before.resolve(undefined);
+    after.resolve(undefined);
+    cloudInference.connect(undefined);
   }
 });
 

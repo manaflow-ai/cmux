@@ -280,7 +280,7 @@ import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
 import { CLOUD_V2_HARNESS, cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
-import { cloudInference, isLocalCmuxId } from "./cloudV2Inference";
+import { cloudInference, isLocalCmuxId, reservedCloudModel } from "./cloudV2Inference";
 import { cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
@@ -16043,11 +16043,12 @@ export class AcpmuxDirectClient {
       isLocalCmuxId(start.harness) &&
       (await this.localInferenceRoute(start.harness, params.cwd));
     const place = local ? "local" : here && start.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
-    // A restored local pick may reach Send before the initial status read. Only that endpoint waits.
-    if (local && !cloudInference.known()) await cloudInference.refresh(true);
-    const inferenceMode = place && cloudInference.modeFor(place, start.model);
+    // Restored cmux picks can reach Send before the initial account read on either host.
+    if (!cloudInference.known() && (local || (place === "cloud" && reservedCloudModel(start.model))))
+      await cloudInference.refresh(true);
     const tracing = trace ? { traceparent: traceparentOf(trace.traceId) } : {};
     try {
+      const inferenceMode = place && cloudInference.modeForRequest(place, start.model);
       // An older relay can refuse or silently strip new session/new metadata.
       const result = inferenceMode
         ? await this.request("chat.inference.new", {
@@ -17718,7 +17719,7 @@ export class AcpmuxDirectClient {
       const local =
         harness !== undefined && isLocalCmuxId(harness) && (await this.localInferenceRoute(harness, this.summary?.cwd));
       const place = local ? "local" : target.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
-      const inferenceMode = place && cloudInference.modeFor(place, target.model);
+      const inferenceMode = place && cloudInference.modeForRequest(place, target.model);
       const result = await this.request(FORK_OP, {
         sessionId,
         live: true,
@@ -17924,7 +17925,7 @@ export class AcpmuxDirectClient {
     if (!this.actingSessionId) return;
     // Cloud's model id names the agent as well. Local sessions bind the mode at launcher startup.
     const inferenceMode =
-      this.summary?.harness === CLOUD_V2_HARNESS ? cloudInference.modeFor("cloud", modelId) : undefined;
+      this.summary?.harness === CLOUD_V2_HARNESS ? cloudInference.modeForRequest("cloud", modelId) : undefined;
     await this.request("session/set_model", {
       sessionId: this.actingSessionId,
       modelId,

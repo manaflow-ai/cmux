@@ -97,6 +97,7 @@ import {
   INCLUDED_MARK,
   INCLUDED_NAME,
   withCloudSwitchEntries,
+  withoutUnroutedCloudModels,
   withLocalCmuxEntry,
   withIncludedEntries,
   type IncludedOffer,
@@ -489,7 +490,7 @@ export function ComposerPickers({
       : entries;
     return withLocalCmuxEntry(local, includedAccount, onThisMac ? includedAll : NO_INCLUDED, includedNote);
   };
-  const pickerEntries = v2
+  const listedEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
       : v2Chat && cloudSwitch
@@ -507,6 +508,8 @@ export function ComposerPickers({
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
         : localCmuxEntries(allEntries);
+  const pickerEntries =
+    v2 && (onCloud || v2Chat) ? withoutUnroutedCloudModels(listedEntries, includedTiers) : listedEntries;
   const cmuxAccess = useCmuxPickerAccess(
     onCloud || v2Chat ? (v2 && cloudOn ? "cloud" : undefined) : onThisMac ? "local" : undefined,
     allEntries,

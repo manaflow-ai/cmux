@@ -3,6 +3,8 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
+import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
+import { papercutPane } from "./support/papercutChat";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -138,13 +140,23 @@ await requireBrowserLane("particle-inference-browser.test.ts", async () => {
         links.push(link.href);
       });
       cloudInference.clearDraftModes();
-      cloudInference.hear({
-        "cmux.cloud": {
-          inference: { ...current, retention: { ...current.retention, active: false, consented_at: null } },
+      const inactive = { ...current, retention: { ...current.retention, active: false, consented_at: null } };
+      let consented = false;
+      const requests: string[] = [];
+      cloudInference.hear({ "cmux.cloud": { inference: inactive } });
+      cloudInference.connect({
+        ticket: async () => undefined,
+        ask: async (value) => {
+          requests.push(value);
+          return { "cmux.cloud": { inference: consented ? current : inactive } };
         },
       });
       return {
-        agreeInSettings: () => cloudInference.hear({ "cmux.cloud": { inference: current } }),
+        returnFromSettings(agreed: boolean) {
+          consented = agreed;
+          window.dispatchEvent(new Event("focus"));
+          return requests.slice();
+        },
         read: () => ({
           links,
           asking: Boolean(cloudInference.consent()),
@@ -158,14 +170,108 @@ await requireBrowserLane("particle-inference-browser.test.ts", async () => {
     const held = { links: ["cmux://settings/models"], asking: false, pinned: undefined };
     expect(await account.evaluate((state) => state.read())).toEqual(held);
     expect(await rows.first().getAttribute("aria-selected")).toBe("true");
+    expect(await account.evaluate((state) => state.returnFromSettings(false))).toEqual(["status"]);
     // The current model may also need consent, for example after a revocation.
     await rows.first().click();
     held.links.push("cmux://settings/models");
     expect(await account.evaluate((state) => state.read())).toEqual(held);
-    expect(await account.evaluate((state) => state.agreeInSettings())).toBe(true);
+    expect(await account.evaluate((state) => state.returnFromSettings(true))).toEqual(["status", "status"]);
     expect(await account.evaluate((state) => state.read())).toEqual(held);
     expect(await rows.first().getAttribute("aria-selected")).toBe("true");
+    const kimi = rows.filter({ hasText: "Kimi K3.1 Pro" });
+    await kimi.click();
+    expect(await account.evaluate((state) => state.read())).toEqual({ ...held, pinned: "free" });
+    expect(await kimi.getAttribute("aria-selected")).toBe("true");
     await page.close();
+  });
+
+  test("returning from Settings keeps a local draft until the next explicit Send", async () => {
+    const model = "particle-ai/particle-1";
+    const pane = await papercutPane(() => browser!, {
+      turns: 1,
+      running: false,
+      session: { harness: "cmux", model, inferenceMode: "free" },
+      harnesses: { cmux: { endpoint: true, requiresInferenceMode: true, models: [model] } },
+    });
+    try {
+      const page = await pane.open();
+      const editor = page.locator(COMPOSER_EDITOR);
+      const account = await page.evaluateHandle(async (model) => {
+        const url = "/cloudV2Inference.ts";
+        const { cloudInference }: typeof import("../src/agent-session/acpmux/cloudV2Inference") = await import(
+          /* @vite-ignore */ url
+        );
+        const links: string[] = [];
+        window.addEventListener("click", (event) => {
+          const link = (event.target as Element).closest("a");
+          if (!link) return;
+          event.preventDefault();
+          links.push(link.href);
+        });
+        const status = (active: boolean) => ({
+          "cmux.cloud": {
+            inference: {
+              state: "included",
+              offer: [
+                {
+                  id: "p",
+                  agent: "claude",
+                  provider: "Particle",
+                  name: "Particle-1",
+                  model,
+                  rank: 0,
+                  tier: "retained",
+                  inference_mode: "free",
+                },
+              ],
+              retention: {
+                available: true,
+                active,
+                providers: ["Particle"],
+                models: [{ id: model, name: "Particle-1" }],
+              },
+            },
+          },
+        });
+        const reads: string[] = [];
+        cloudInference.connect({
+          ticket: async () => undefined,
+          ask: async (value) => {
+            reads.push(value);
+            return status(true);
+          },
+        });
+        cloudInference.hear(status(false));
+        return { state: () => ({ links, reads, active: cloudInference.get()?.retention?.active }) };
+      }, model);
+      const text = "Check the draft after consent";
+      await editor.click();
+      await page.keyboard.insertText(text);
+      await page.keyboard.press("Enter");
+      expect(await account.evaluate((a) => a.state())).toEqual({
+        links: ["cmux-dev://settings/models"],
+        reads: [],
+        active: false,
+      });
+      expect(await editor.innerText()).toContain(text);
+      expect(pane.prompts).toHaveLength(0);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(await account.evaluate((a) => a.state())).toEqual({
+        links: ["cmux-dev://settings/models"],
+        reads: ["status"],
+        active: true,
+      });
+      expect(await editor.innerText()).toContain(text);
+      expect(pane.prompts).toHaveLength(0);
+      await page.keyboard.press("Enter");
+      await pane.sent("session/prompt", 0);
+      expect(pane.prompts).toHaveLength(1);
+      expect(pane.prompts[0]?.prompt).toMatchObject([{ type: "text", text }]);
+      expect((await account.evaluate((a) => a.state())).links).toHaveLength(1);
+      await page.close();
+    } finally {
+      await pane.close();
+    }
   });
 
   test("free local and Cloud pickers expose all Particle models with non-ZDR labels", async () => {
@@ -180,32 +286,35 @@ await requireBrowserLane("particle-inference-browser.test.ts", async () => {
     }
   });
 
-  test("a catalog refresh removes a local model that no longer names a route", async () => {
-    const page = await picker("local-free");
-    const names = page.locator('.acpmux-cols-list[role="listbox"] .acpmux-cols-row[role="option"] .acpmux-cols-name');
-    const stale = names.filter({ hasText: /^DeepSeek V4\.1 Flash$/ });
-    const original = await names.allTextContents();
-    expect(original).toContain("DeepSeek V4.1 Flash");
-    // Reproduce a rolling deployment while the picker is open. The provider and tier stay the same.
-    await page.evaluate(async () => {
-      const url = "/src/agent-session/acpmux/cloudV2Inference.ts";
-      const { cloudInference }: typeof import("../src/agent-session/acpmux/cloudV2Inference") = await import(
-        /* @vite-ignore */ url
-      );
-      const status = cloudInference.get();
-      if (!status?.offer) throw new Error("No gallery offers");
-      const offer = status.offer.map((row) => {
-        if (row.model !== "deepseek-ai/deepseek-v41-flash-1017") return row;
-        const legacy = { ...row };
-        delete legacy.inference_mode;
-        return legacy;
+  test.each(["local-free", "cloud-free"])(
+    "a refresh drops a model that no longer names a route (%s)",
+    async (variant) => {
+      const page = await picker(variant);
+      const names = page.locator('.acpmux-cols-list[role="listbox"] .acpmux-cols-row[role="option"] .acpmux-cols-name');
+      const stale = names.filter({ hasText: /^DeepSeek V4\.1 Flash$/ });
+      const original = await names.allTextContents();
+      expect(original).toContain("DeepSeek V4.1 Flash");
+      // Reproduce a rolling deployment while the picker is open. The provider and tier stay the same.
+      await page.evaluate(async () => {
+        const url = "/src/agent-session/acpmux/cloudV2Inference.ts";
+        const { cloudInference }: typeof import("../src/agent-session/acpmux/cloudV2Inference") = await import(
+          /* @vite-ignore */ url
+        );
+        const status = cloudInference.get();
+        if (!status?.offer) throw new Error("No gallery offers");
+        const offer = status.offer.map((row) => {
+          if (row.model !== "deepseek-ai/deepseek-v41-flash-1017") return row;
+          const legacy = { ...row };
+          delete legacy.inference_mode;
+          return legacy;
+        });
+        cloudInference.hear({ "cmux.cloud": { inference: { ...status, offer } } });
       });
-      cloudInference.hear({ "cmux.cloud": { inference: { ...status, offer } } });
-    });
-    await stale.waitFor({ state: "detached" });
-    expect(await names.allTextContents()).toEqual(original.filter((name) => name !== "DeepSeek V4.1 Flash"));
-    await page.close();
-  });
+      await stale.waitFor({ state: "detached" });
+      expect(await names.allTextContents()).toEqual(original.filter((name) => name !== "DeepSeek V4.1 Flash"));
+      await page.close();
+    },
+  );
 
   test("prepaid ZDR remains an explicit action instead of silently downgrading", async () => {
     const page = await picker("cloud-prepaid");

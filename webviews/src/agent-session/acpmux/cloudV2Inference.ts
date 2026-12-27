@@ -8,7 +8,7 @@
 // (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
 import { useSyncExternalStore } from "react";
 import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
-import { isCloudV2Chat } from "./cloudV2";
+import { CLOUD_V2_HARNESS, isCloudV2Chat } from "./cloudV2";
 import {
   CLOUD_INFERENCE_OPTION,
   consentView,
@@ -16,7 +16,7 @@ import {
   type ConsentPort,
   type InferenceTiers,
 } from "./inferenceConsent";
-import type { StringKey } from "./i18n";
+import { translate, type StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 import { subscribeExperimentSwitches } from "../../experiments/switches";
@@ -61,7 +61,30 @@ export type IncludedOffer = {
   efforts?: string[];
   defaultEffort?: string;
 };
-/// Every included model the backend offers, in its order (the lowest rank leads): each names its agent and model.
+type AccountOffer = NonNullable<InferenceTiers["offer"]>[number];
+
+function routedMode(row: AccountOffer): IncludedOffer["inferenceMode"] {
+  const mode = row.inference_mode;
+  return mode === "free" || mode === "free_zdr" || mode === "zdr" ? mode : undefined;
+}
+
+// A legacy Particle offer can name the model and tier without saying which allowance pays for it.
+// Keep the raw identity for rejecting stale selections, but never offer it as a new choice or default.
+// Same reservations as the Cloud bridge's isParticleModel. A cached launcher can list these
+// before the account read arrives. The names can only veto a fallback, never authorize a route.
+export function reservedCloudModel(id: string | undefined): boolean {
+  return (
+    id?.startsWith("claude/particle-ai/") === true ||
+    id === "claude/deepseek-ai/deepseek-v41-flash-1017" ||
+    id === "claude/moonshotai/kimi-k3.1-pro"
+  );
+}
+const particleOffer = (row: AccountOffer) =>
+  (typeof row.provider === "string" && row.provider.toLowerCase() === "particle") ||
+  reservedCloudModel(`${row.agent}/${row.model}`);
+const unroutedParticle = (row: AccountOffer) => particleOffer(row) && !routedMode(row);
+
+/// Every usable included model in the backend's order (the lowest rank leads).
 export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
   if (tiers?.state !== "included") return [];
   // The backend's offer says which route can serve each model. A person in shared-data mode runs every model that
@@ -73,7 +96,7 @@ export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer
     [...(tiers.offer ?? [])]
       // Credit-backed rows remain visible so a person with a confirmed balance can choose ZDR explicitly.
       // `includedOffer` and `includedPick` keep them out of automatic defaults.
-      .filter((entry) => entry.agent && entry.model && entry.name)
+      .filter((entry) => entry.agent && entry.model && entry.name && !unroutedParticle(entry))
       .sort((left, right) => left.rank - right.rank)
       .map((entry) => ({
         id: entry.id,
@@ -83,9 +106,7 @@ export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer
         provider: entry.provider,
         ...(entry.credits_required ? { creditsRequired: true } : {}),
         ...(entry.prepaid_zdr ? { prepaidZdr: true } : {}),
-        ...(entry.inference_mode === "free" || entry.inference_mode === "free_zdr" || entry.inference_mode === "zdr"
-          ? { inferenceMode: entry.inference_mode }
-          : {}),
+        ...(routedMode(entry) ? { inferenceMode: entry.inference_mode } : {}),
         tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
         ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
         // Any value names it the default: the page no longer narrows it to people with no login ("no_login").
@@ -261,6 +282,34 @@ type PickerEntry<M> = {
   top?: readonly string[];
   topModels?: readonly string[];
 };
+
+// A machine may repeat the same hosted id under the launcher, including in an attached chat.
+// Hiding only the included row would make it selectable there as an ordinary login model.
+export function withoutUnroutedCloudModels<E extends PickerEntry<{ id: string }>>(
+  entries: E[],
+  tiers: InferenceTiers | undefined,
+): E[] {
+  const blocked = new Set<string>();
+  const routed = new Set<string>();
+  for (const row of tiers?.offer ?? []) {
+    if (!particleOffer(row)) continue;
+    (tiers?.state === "included" && routedMode(row) ? routed : blocked).add(`${row.agent}/${row.model}`);
+  }
+  return entries.map((entry) => {
+    if (!blocked.size && entry.id !== "claude" && entry.id !== CLOUD_V2_HARNESS) return entry;
+    const allowed = (id: string) => {
+      const key = entry.id === CLOUD_V2_HARNESS ? id : `${entry.id}/${id}`;
+      return routed.has(key) || (!reservedCloudModel(key) && !blocked.has(key));
+    };
+    if (entry.models.every((model) => allowed(model.id))) return entry;
+    return {
+      ...entry,
+      models: entry.models.filter((model) => allowed(model.id)),
+      ...(entry.top ? { top: entry.top.filter(allowed) } : {}),
+      ...(entry.topModels ? { topModels: entry.topModels.filter(allowed) } : {}),
+    };
+  });
+}
 
 /// The Cloud picker's entries with the plan's included models listed first, under an entry of their provider's own
 /// (its name, its mark): that entry leads the rail, and its rows are named as the backend names them, each with its
@@ -653,6 +702,21 @@ export class CloudInferenceStore {
     // from a model id. Only `pin` from that action may authorize ZDR.
     return offer?.creditsRequired ? undefined : offer?.inferenceMode;
   }
+  // Remembered models and forks can reach transport without opening the picker. An unqualified
+  // request would let a legacy Cloud server choose the route, including for a credit-only model.
+  modeForRequest(place: "local" | "cloud", model: string | undefined): IncludedOffer["inferenceMode"] {
+    const mode = this.modeFor(place, model);
+    if (
+      !mode &&
+      model &&
+      (reservedCloudModel(place === "cloud" ? model : "claude/" + model) ||
+        this.tiers?.offer?.some(
+          (row) => particleOffer(row) && (place === "cloud" ? `${row.agent}/${row.model}` : row.model) === model,
+        ))
+    )
+      throw new Error(translate("turn.failure.modelAccess"));
+    return mode;
+  }
   private asked: ConsentAsk | undefined;
   private bridge: InferenceBridge | undefined;
   private reading: Promise<InferenceTiers | undefined> | undefined;
@@ -671,6 +735,7 @@ export class CloudInferenceStore {
    */
   followAccountChange(target: EventTarget, reread = false): () => void {
     const changed = () => {
+      this.settingsReturn?.cancel();
       this.accountGeneration += 1;
       this.revision += 1;
       this.reading = undefined;
@@ -709,8 +774,40 @@ export class CloudInferenceStore {
     for (const listener of Array.from(this.listeners)) listener();
   }
   connect(bridge: InferenceBridge | undefined) {
+    this.settingsReturn?.cancel();
     this.bridge = bridge;
     this.follow(bridge !== undefined && this.kept);
+  }
+  // Settings and a chat may have separate storage origins. Only the pane that opened Settings
+  // needs a fresh status on return. Keep no draft, click or consent callback across the handoff.
+  private settingsReturn?: { read(): void; cancel(): void };
+  beginSettingsConsent(): boolean {
+    if (this.settingsReturn) {
+      // Some hosts leave the pane visible and focused. The next press is also a return signal.
+      this.settingsReturn.read();
+      return false;
+    }
+    if (!this.bridge) return true;
+    const win = window;
+    const doc = win.document;
+    let checking = false;
+    const cancel = () => {
+      win.removeEventListener("focus", read);
+      doc.removeEventListener("visibilitychange", read);
+      if (this.settingsReturn?.read === read) this.settingsReturn = undefined;
+    };
+    const read = () => {
+      if (checking || doc.hidden) return;
+      checking = true;
+      // A read started before the handoff cannot answer for a decision made in Settings.
+      this.revision++;
+      this.reading = undefined;
+      void this.refresh(true).finally(cancel);
+    };
+    this.settingsReturn = { read, cancel };
+    win.addEventListener("focus", read);
+    doc.addEventListener("visibilitychange", read);
+    return true;
   }
   /// While a chat page is connected: another page of the app heard a newer answer (Settings turned shared-data
   /// mode on or off, another chat asked), and this page takes it as it is written (cloudIncludedKept.ts).
@@ -960,6 +1057,7 @@ export class CloudInferenceStore {
     return url;
   }
   resetForTests() {
+    this.settingsReturn?.cancel();
     this.accountGeneration += 1;
     this.revision += 1;
     this.follow(false);
