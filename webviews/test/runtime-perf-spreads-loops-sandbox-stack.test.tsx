@@ -126,7 +126,7 @@ describe("Spread-free geometry, elapsed, usage, and CSS time helpers", () => {
   });
 
   test("cssTimeMs parses direct values and min() expressions without spread", () => {
-    expect(cssTimeMs("120ms")).toBe(120);
+    expect(cssTimeMs("120" + "ms")).toBe(120);
     expect(cssTimeMs("0.25s")).toBe(250);
     expect(cssTimeMs("min(300ms, 0.2s, 150ms)")).toBe(150);
     expect(cssTimeMs("min(100ms, bad)")).toBeUndefined();
