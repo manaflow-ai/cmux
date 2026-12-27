@@ -77,11 +77,11 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
         }
         let machineSignIn = if cloudMachineID == nil { true } else { await ownerLink?() != nil }
         let route: AgentPaneRemoteRoute; if let showOnly, session != nil { surface = try await showOnly.tab().surface } // the live tree has the tab
-        // The folder trust question of this machine (cx-1bhjj) and a new chat's sign-in there before it
-        // has a session (hq#11225), each on the tab as its store lists it.
+        // This machine's folder trust question (cx-1bhjj) and a new chat's sign-in there (hq#11225), on the tab its store lists.
         let tab: AgentTabRemoteClient.TabSurface = { [existing, surface, showOnly] in if let showOnly { try await showOnly.tab().surface } else { try await existing?()?.surface ?? surface } }
-        let ask = AgentTabRemoteClient.trust(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
-        let machineLogin = AgentTabRemoteClient.machineLogin(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
+        let shown = showOnly.map { AgentSessionShow(gate: $0, session: "") } // finds the number on each connection
+        let ask = AgentTabRemoteClient.trust(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink, showOnly: shown)
+        let machineLogin = AgentTabRemoteClient.machineLogin(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink, showOnly: shown)
         if let session {
             route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [surface, session, endpoint, reconnect, personName, showOnly, chatNoted, machineSignIn] in
                 let client = AgentSessionAttachClient(surface: surface, mode: mode, reconnect: reconnect, personName: personName, showOnly: showOnly.map { AgentSessionShow(gate: $0, session: session) }, endpoint: endpoint)

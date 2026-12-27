@@ -26,7 +26,7 @@ public nonisolated final class AgentSessionShow: Sendable {
         var page = page
         try await judge(session, &page, on: transport, served, timeout: timeout)
         let answer = try await send(page)
-        guard Self.names(session, in: answer) else {
+        guard shows(session, answer) else {
             transport.close()
             throw AgentSessionAttachError(code: Self.anotherChat, message: "the machine answered with another chat")
         }
@@ -38,11 +38,10 @@ public nonisolated final class AgentSessionShow: Sendable {
         if (error as? AgentSessionAttachError)?.code != Self.waitsForShow { gate.close() }
     }
 
-    /// Whether the attach's `answer` is of `session`, an id or a name; one that names no chat denies nothing.
-    private static func names(_ session: String, in answer: Data) -> Bool {
+    /// Whether the attach's `answer` is of the chat that the tab records as `session`; one that names no chat denies nothing.
+    private func shows(_ session: String, _ answer: Data) -> Bool {
         let chat = ((try? JSONSerialization.jsonObject(with: answer)) as? [String: Any])?["session"] as? [String: Any]
-        guard let id = chat?["sessionId"] as? String else { return true }
-        return id == session || chat?["name"] as? String == session
+        return (chat?["sessionId"] as? String).map { gate.isChat(session, $0) } ?? true
     }
 
     /// Marks attach `page` as a look where the daemon knows one. Throws ``waitsForShow`` where an

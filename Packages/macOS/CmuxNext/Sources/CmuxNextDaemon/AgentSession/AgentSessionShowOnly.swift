@@ -12,7 +12,7 @@ public nonisolated final class AgentSessionShowOnly: Sendable {
         case asleep
         /// After a restart that Mac holds the chat's work in this folder, and an open releases it.
         case protectedFolder
-        /// The state, the folder or the home folder could not be read.
+        /// The state, the folder or the home folder could not be read, or the tab has only a name of the chat.
         case unknown
     }
 
@@ -91,6 +91,8 @@ public nonisolated final class AgentSessionShowOnly: Sendable {
     }
 
     private let permission = Mutex(Permission())
+    /// The id of the first chat that answered for the name in the tab's record.
+    private let named = Mutex<(name: String, id: String)?>(nil)
     /// The state of that Mac's chats, shared by the gates of its tabs.
     public let reads: AgentSessionShowReads
     /// The chat's tab as the live tree of its Mac has it, and the daemon run that tree is of.
@@ -127,6 +129,20 @@ public nonisolated final class AgentSessionShowOnly: Sendable {
     public func tab(on generation: DaemonGeneration? = nil) async throws -> Tab {
         guard let tab = await tab(), generation == nil || tab.generation == generation else { throw DaemonError.notConnected }
         return tab
+    }
+
+    /// acpmux's id in `session`, which can name the machine before it; nil for a name, an alias or a short form.
+    static func id(in session: String) -> UUID? { session.split(separator: "/").last.flatMap { UUID(uuidString: String($0)) } }
+
+    /// Whether chat `id` is the one the tab records as `session`. A name proves nothing: acpmux takes old ones too, and no
+    /// read of an older cmux says whose it is. So its first answer counts, after the click there, and later only that chat does.
+    func isChat(_ session: String, _ id: String) -> Bool {
+        if let own = Self.id(in: session) { return own == Self.id(in: id) }
+        return named.withLock { named in
+            if let named, named.name == session { return named.id == id }
+            named = (session, id)
+            return true
+        }
     }
 
     /// The person asked for the chat: the next attach opens it.

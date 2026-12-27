@@ -71,8 +71,9 @@ struct AgentSessionShowReader: Sendable {
         /// Every list was read to its end.
         var complete = true
 
-        /// The live status acpmux lists `session` under, `idle` when it lists it under none, nil when that is not known.
-        func status(of session: String) -> String? { statuses[session] ?? (complete ? "idle" : nil) }
+        /// The live status acpmux lists `session` under, `idle` when it lists it under none, nil when that is not known:
+        /// the lists have ids only.
+        func status(of session: String) -> String? { statuses[session] ?? (complete && AgentSessionShowOnly.id(in: session) != nil ? "idle" : nil) }
 
         func folder(of session: String) -> String? { folders[session] }
     }
