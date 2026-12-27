@@ -876,10 +876,9 @@ fn collect(dir: &Path, files: &mut Vec<Found>) {
 
 #[path = "local_reload_watch.rs"]
 mod watch_thread;
-use watch_thread::{
-    Burst, Folders, Wake, folder_gone, is_change, next_burst, on_screen, package_of, watch,
-    watch_roots,
-};
+#[cfg(test)]
+use watch_thread::{Burst, Folders, Wake, next_burst, package_of};
+use watch_thread::{on_screen, watch};
 #[cfg(test)]
 #[path = "local_reload_tests.rs"]
 mod tests;
