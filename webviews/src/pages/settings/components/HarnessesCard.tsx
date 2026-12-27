@@ -18,6 +18,8 @@ import { isParticle } from "../../../experiments/particleGate";
 import { useCallback, useEffect, useId } from "react";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { agentDisplayName } from "../../../agent-session/acpmux/agents";
 import { installName, oneRowPerInstall } from "../../../agent-session/acpmux/harnessInstalls";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
@@ -264,13 +266,13 @@ export function HarnessesCard() {
   // Settings (its window, or its tab) reads the accounts again (the host ignores it when none ran).
   useEffect(() => {
     const focused = () => {
-      if (document.visibilityState === "visible") void store.runHarnesses({ action: "focus" });
+      if (!isPageHidden(document)) void store.runHarnesses({ action: "focus" });
     };
     window.addEventListener("focus", focused);
-    document.addEventListener("visibilitychange", focused);
+    const stopVisibility = subscribePageVisibilityWake(focused);
     return () => {
       window.removeEventListener("focus", focused);
-      document.removeEventListener("visibilitychange", focused);
+      stopVisibility();
     };
   }, [store]);
   return (

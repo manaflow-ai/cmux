@@ -51,7 +51,8 @@ export const includedZdrHint = {
   close() {
     closedHere = true;
     try {
-      globalThis.localStorage?.setItem(KEY, "1");
+      const store = globalThis.localStorage;
+      if (store && store.getItem(KEY) !== "1") store.setItem(KEY, "1");
     } catch {
       // The page keeps `closedHere`.
     }

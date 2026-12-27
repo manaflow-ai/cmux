@@ -20,6 +20,7 @@ import type {
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { graphemePrefix } from "../../../ui/initials";
+import { formatDate } from "../../../ui/intl";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { MACHINE_COLORS_KEY, SPACE_ROWS, useSeveralSpaces } from "../cardRows";
 
@@ -392,22 +393,23 @@ function activityKeys(activity: DevicesHostState["activity"]): string[] {
 }
 
 /** One activity line. Its props are strings, so a host change or a device row's gesture skips it. */
-const ActivityRow = memo(function ActivityRow({
-  time,
-  what,
-  subject,
-}: {
-  time: string;
-  what: string;
-  subject: string;
-}) {
+const ActivityRow = memo(function ActivityRow(p: { time: string; what: string; subject: string }) {
   return (
     <div className="row">
       <div className="row-label">
         <div className="row-title">
-          {what} {subject}
+          {p.what} {p.subject}
         </div>
-        <div className="row-help">{new Date(time).toLocaleString()}</div>
+        <div className="row-help">
+          {formatDate(new Date(p.time).getTime(), undefined, {
+            year: "numeric",
+            month: "numeric",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+            second: "2-digit",
+          })}
+        </div>
       </div>
     </div>
   );

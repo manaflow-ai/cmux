@@ -37,17 +37,15 @@ function SlackMark() {
 
 export function SlackAccountsCard() {
   // Remount for account/team changes so late replies cannot cross identities.
-  const { scope, cmuxSignedOut } = useSettingsSelector(
-    (state) => ({
-      scope: JSON.stringify([
-        state.accounts?.cmux.detail,
-        state.accounts?.cmux.statusKind,
-        state.accounts?.teams?.options.find((option) => option.active)?.id,
-      ]),
+  const { scope, cmuxSignedOut } = useSettingsSelector((state) => {
+    const d = state.accounts?.cmux.detail;
+    const k = state.accounts?.cmux.statusKind;
+    const team = state.accounts?.teams?.options.find((option) => option.active)?.id;
+    return {
+      scope: `${d == null ? "-" : `${d.length}:${d}`},${k ?? "-"},${team === undefined ? "-" : `${team.length}:${team}`}`,
       cmuxSignedOut: state.accounts ? state.accounts.cmux.statusKind !== "success" : false,
-    }),
-    shallowEqual,
-  );
+    };
+  }, shallowEqual);
   return <SlackAccountConnection key={scope} cmuxSignedOut={cmuxSignedOut} />;
 }
 

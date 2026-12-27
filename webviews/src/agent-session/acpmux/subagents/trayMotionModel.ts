@@ -1,3 +1,4 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import { useCallback, useRef } from "react";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs, FOLD_DROP_MS, foldMotion } from "../conversation/fold";
@@ -212,7 +213,7 @@ const RESTARTS = 2;
 
 /// Calls `reduced` when the system's Reduce Motion turns on; returns the stop (none without matchMedia).
 function watchReducedMotion(node: Element, reduced: () => void): () => void {
-  const query = node.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const query = getMediaQuery(REDUCED_MOTION_QUERY, node.ownerDocument.defaultView);
   if (!query || typeof query.addEventListener !== "function") return () => {};
   const changed = (event: MediaQueryListEvent) => {
     if (event.matches) reduced();

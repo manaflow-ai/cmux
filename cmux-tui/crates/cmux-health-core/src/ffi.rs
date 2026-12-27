@@ -11,8 +11,7 @@
 //! `cmux_health_bytes_free`.
 
 use crate::model::Health;
-use crate::ops::{OpError, call};
-use serde_json::{Map, Value};
+use crate::ops::{OpError, call_json};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -125,24 +124,15 @@ pub unsafe extern "C" fn cmux_health_call(
             // SAFETY: the caller's pointer is readable for `request_len` bytes.
             unsafe { std::slice::from_raw_parts(request_ptr, request_len) }
         };
-        let request = if bytes.is_empty() {
-            Value::Object(Map::new())
-        } else {
-            match serde_json::from_slice::<Value>(bytes) {
-                Ok(value @ Value::Object(_)) => value,
-                _ => return CMUX_HEALTH_ERR_INVALID,
-            }
-        };
         // SAFETY: a live handle, one thread at a time.
         let health = unsafe { &mut (*health).health };
-        let reply = match call(health, op, &request) {
-            Ok(reply) => reply,
+        let reply = match call_json(health, op, bytes) {
+            Ok(bytes) => bytes,
             Err(OpError::Unknown) => return CMUX_HEALTH_ERR_UNKNOWN_OP,
             Err(OpError::Invalid) => return CMUX_HEALTH_ERR_INVALID,
         };
-        let Ok(bytes) = serde_json::to_vec(&reply) else { return CMUX_HEALTH_ERR_INVALID };
         // SAFETY: `out` checked non-null and writable.
-        unsafe { *out = CmuxHealthBytes::from_vec(bytes) };
+        unsafe { *out = CmuxHealthBytes::from_vec(reply) };
         CMUX_HEALTH_OK
     }));
     body.unwrap_or(CMUX_HEALTH_ERR_PANIC)

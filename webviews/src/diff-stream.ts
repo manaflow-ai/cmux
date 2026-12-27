@@ -942,28 +942,22 @@ function yieldToTask(): Promise<void> {
 }
 
 function yieldToNextFrame(): Promise<void> {
+  if (
+    document.documentElement?.hasAttribute("data-cmux-page-hidden") ||
+    document.visibilityState !== "visible" ||
+    !document.hasFocus()
+  ) {
+    return typeof MessageChannel !== "undefined" ? yieldToTask() : Promise.resolve();
+  }
   return new Promise((resolve) => {
     let resolved = false;
-    let timeout = 0;
     const done = () => {
       if (resolved) return;
       resolved = true;
-      if (timeout !== 0) window.clearTimeout(timeout);
+      window.clearTimeout(timeout);
       resolve();
     };
-    if (
-      !document.documentElement?.hasAttribute("data-cmux-page-hidden") &&
-      document.visibilityState === "visible" &&
-      document.hasFocus()
-    ) {
-      timeout = window.setTimeout(done, 50);
-      window.requestAnimationFrame(done);
-    } else if (typeof MessageChannel !== "undefined") {
-      const channel = new MessageChannel();
-      channel.port1.onmessage = done;
-      channel.port2.postMessage(undefined);
-    } else {
-      queueMicrotask(done);
-    }
+    const timeout = window.setTimeout(done, 50);
+    window.requestAnimationFrame(done);
   });
 }

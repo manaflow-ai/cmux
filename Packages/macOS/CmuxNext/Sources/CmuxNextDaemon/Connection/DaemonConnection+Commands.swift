@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextCompat
 
 /// Convenience wrappers for the commands the GUI issues. Durable workspace
 /// mutations get a fresh `mutation_id` per call; pass an explicit

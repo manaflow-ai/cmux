@@ -395,6 +395,60 @@ class ReleasePublishPreflightTests(unittest.TestCase):
             self.assertEqual(payload["status"], "PASS")
             self.assertTrue(out_path.is_file())
 
+    def test_parallel_multi_variant_local_hashing_preserves_order_and_symlink_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            arm_dmg = root / "arm64.dmg"
+            x64_dmg = root / "x86_64.dmg"
+            uni_link = root / "universal.dmg"
+            arm_bytes = b"ARM64-DMG" * 1024
+            x64_bytes = b"X8664-DMG" * 1024
+            arm_dmg.write_bytes(arm_bytes)
+            x64_dmg.write_bytes(x64_bytes)
+            uni_link.symlink_to(arm_dmg)
+
+            manifest = {
+                "channel": "stable",
+                "source_branch": "main",
+                "release_notes": "Release notes.",
+                "assets": {
+                    "arm64": _asset(
+                        "arm64",
+                        size_bytes=len(arm_bytes),
+                        sha256=hashlib.sha256(arm_bytes).hexdigest(),
+                        path=str(arm_dmg),
+                    ),
+                    "x86_64": _asset(
+                        "x86_64",
+                        size_bytes=len(x64_bytes),
+                        sha256="f" * 64,
+                        path=str(x64_dmg),
+                    ),
+                    "universal": _asset(
+                        "universal",
+                        size_bytes=len(arm_bytes),
+                        sha256=hashlib.sha256(arm_bytes).hexdigest(),
+                        path=str(uni_link),
+                    ),
+                },
+            }
+            res = preflight.check_asset_completeness_and_channel_safety(
+                channel="stable",
+                variants_mode="all",
+                manifest=manifest,
+                min_asset_bytes=16,
+            )
+            self.assertEqual(res.status, "FAIL")
+            self.assertNotIn("arm64: local file", res.summary)
+            x64_pos = res.summary.index("x86_64: local file sha256")
+            uni_pos = res.summary.index("universal: local asset path missing or symlink")
+            self.assertLess(x64_pos, uni_pos)
+
+        for bad in ("", "0", "01", "-5", "12a", "1\u00b2"):
+            with self.assertRaises(ValueError):
+                preflight.parse_build_number(bad)
+        self.assertEqual(preflight.parse_build_number(" 1401 "), 1401)
+
 
 if __name__ == "__main__":
     unittest.main()
