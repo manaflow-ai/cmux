@@ -128,11 +128,17 @@ public final class BrowserDebugWindow: NSObject, BrowserTabDelegate {
                 fields["openedExtension"] = first.id
             }
         }
-        Self.writeReport(fields, to: reportURL)
+        writeReport(fields, to: reportURL)
     }
 
-    private static func writeReport(_ fields: [String: Any], to url: URL?) {
+    private var reportWriteTask: Task<Void, Never>?
+
+    private func writeReport(_ fields: [String: Any], to url: URL?) {
         guard let url, let data = try? JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys]) else { return }
-        Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }
+        let previous = reportWriteTask
+        reportWriteTask = Task.detached(priority: .utility) {
+            await previous?.value
+            try? data.write(to: url, options: .atomic)
+        }
     }
 }
