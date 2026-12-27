@@ -34,6 +34,10 @@ final class HomeRecipientAvatarView: NSView {
     private var text = ""
     private var picture: NSImage?
     private var loading: URL?
+    private var cachedTextSize: (text: String, font: NSFont, size: NSSize)?
+    var measureTextSize: @MainActor (String, NSFont) -> NSSize = { text, font in
+        text.size(withAttributes: [.font: font])
+    }
     /// Pictures already read, by file: the list rebuilds its rows on every keystroke.
     /// Each New Message list starts empty (``forgetPictures()``), so a changed picture shows.
     private static var pictures: [URL: NSImage] = [:]
@@ -100,7 +104,14 @@ final class HomeRecipientAvatarView: NSView {
             let scale: CGFloat = monogram ? (text.count > 1 ? 0.4 : 0.5) : 0.55
             let font = Typography.system(size: circle.height * scale, weight: .semibold)
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Palette.textPrimary]
-            let size = text.size(withAttributes: attributes)
+            let size: NSSize
+            if let cached = cachedTextSize, cached.text == text, cached.font == font {
+                size = cached.size
+            } else {
+                let measured = measureTextSize(text, font)
+                cachedTextSize = (text, font, measured)
+                size = measured
+            }
             text.draw(at: NSPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2), withAttributes: attributes)
         }
     }

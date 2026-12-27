@@ -37,6 +37,9 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     private var placeholder = ""
     /// The text width the placeholder was last fitted to.
     private var placeholderWidth: CGFloat = 0
+    private var cachedMagnifierSize: CGFloat?
+    private var cachedPlaceholder: (text: String, width: CGFloat, font: NSFont, ink: NSColor)?
+    var fitPlaceholder: @MainActor (String, CGFloat, [NSAttributedString.Key: Any]) -> String = PaletteSearchBar.fitted
     private var style: PaletteScopeChipStyle = .token
     private var depth = 0
     private var isLoading = false
@@ -54,7 +57,9 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         // An AX client reads the field through its cell (`PaletteSearchFieldCell`), so both carry its name.
         field.setAccessibilityIdentifier("palette.search")
         field.cell?.setAccessibilityIdentifier("palette.search")
-        magnifier.image = PaletteText.symbol("magnifyingglass", size: PaletteLayout.magnifierPointSize)
+        let magnifierSize = PaletteLayout.magnifierPointSize
+        magnifier.image = PaletteText.symbol("magnifyingglass", size: magnifierSize)
+        cachedMagnifierSize = magnifierSize
         magnifier.imageScaling = .scaleProportionallyDown
         breadcrumb.addSubview(breadcrumbLabel)
         breadcrumb.onClick = { [weak self] in
@@ -90,7 +95,11 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != PaletteLayout.fieldFont {
             self.placeholder = placeholder
             field.font = PaletteLayout.fieldFont
-            magnifier.image = PaletteText.symbol("magnifyingglass", size: PaletteLayout.magnifierPointSize)
+            let magnifierSize = PaletteLayout.magnifierPointSize
+            if cachedMagnifierSize != magnifierSize {
+                magnifier.image = PaletteText.symbol("magnifyingglass", size: magnifierSize)
+                cachedMagnifierSize = magnifierSize
+            }
             applyColors()
         }
         self.style = style
@@ -126,18 +135,25 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
 
     private func applyColors() {
         performWithTheme {
+            let ink = Palette.textSecondary
+            let font = PaletteLayout.fieldFont
             // Yab's muted ink.
-            magnifier.contentTintColor = Palette.textSecondary
+            magnifier.contentTintColor = ink
+            if let cached = cachedPlaceholder, cached.text == placeholder, cached.width == placeholderWidth,
+               cached.font == font, cached.ink == ink {
+                return
+            }
             // The field scrolls its text, and a scrolling cell clips a placeholder wider than the
             // field mid-glyph whatever its line break mode, so it is cut to fit here, with an
             // ellipsis (#26606).
             // The secondary ink, not Yab's ink at 0.3: a placeholder names what the field takes, so it holds 4.5:1.
-            let attributes: [NSAttributedString.Key: Any] = [.font: PaletteLayout.fieldFont, .foregroundColor: Palette.textSecondary,
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink,
                                                              .paragraphStyle: Self.placeholderParagraphStyle]
             field.placeholderAttributedString = NSAttributedString(
-                string: Self.fitted(placeholder, width: placeholderWidth, attributes: attributes),
+                string: fitPlaceholder(placeholder, placeholderWidth, attributes),
                 attributes: attributes
             )
+            cachedPlaceholder = (placeholder, placeholderWidth, font, ink)
         }
     }
 

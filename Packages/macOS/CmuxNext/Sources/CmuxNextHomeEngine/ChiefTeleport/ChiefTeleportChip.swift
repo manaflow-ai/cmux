@@ -24,6 +24,13 @@ public final class ChiefTeleportChip: NSView {
     private var watch: Task<Void, Never>?
     /// What the chip shows now: cmux-home-rules `dock.teleport_chip`, read in ``show()``.
     private var chip = ChiefTeleportChipLook.idle
+    private struct SymbolKey: Hashable {
+        let name: String
+        let scale: Int
+        let pointSize: CGFloat
+    }
+    private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    var resolveSymbol: @MainActor (String, NSImage.SymbolScale, CGFloat) -> NSImage? = ChiefTeleportChip.symbol
 
     static let height: CGFloat = 20
     private static let dotSize: CGFloat = 6
@@ -98,9 +105,10 @@ public final class ChiefTeleportChip: NSView {
         case .place: place
         case .withFork: ChiefTeleportStrings.withFork(place)
         }
-        label.stringValue = text
+        if label.stringValue != text { label.stringValue = text }
         label.ink = chip.labelInk.theme
-        glyph.image = Self.symbol(chip.symbol, scale: .medium)
+        let glyphImage = cachedSymbol(chip.symbol, scale: .medium)
+        if glyph.image !== glyphImage { glyph.image = glyphImage }
         glyph.ink = chip.glyphInk.theme
         chevron.ink = chip.chevronInk.theme  // a field's arrows read like the pop-ups beside it
         glyph.isHidden = !chip.showsGlyph
@@ -151,7 +159,8 @@ public final class ChiefTeleportChip: NSView {
         let field = style == .field
         layer?.cornerRadius = field ? Metrics.controlCornerRadius : Self.height / 2
         label.font = field ? Typography.body : Typography.caption
-        chevron.image = field ? Self.symbol("chevron.up.chevron.down", scale: .medium) : Self.symbol("chevron.down", scale: .small)
+        let chevronImage = field ? cachedSymbol("chevron.up.chevron.down", scale: .medium) : cachedSymbol("chevron.down", scale: .small)
+        if chevron.image !== chevronImage { chevron.image = chevronImage }
     }
 
     override public var intrinsicContentSize: NSSize {
@@ -221,9 +230,18 @@ public final class ChiefTeleportChip: NSView {
         }
     }
 
-    private static func symbol(_ name: String, scale: NSImage.SymbolScale) -> NSImage? {
+    private func cachedSymbol(_ name: String, scale: NSImage.SymbolScale) -> NSImage? {
+        let pointSize = TypeScale.caption
+        let key = SymbolKey(name: name, scale: scale.rawValue, pointSize: pointSize)
+        if let cached = cachedSymbols[key] { return cached }
+        guard let image = resolveSymbol(name, scale, pointSize) else { return nil }
+        cachedSymbols[key] = image
+        return image
+    }
+
+    private static func symbol(_ name: String, scale: NSImage.SymbolScale, pointSize: CGFloat) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: TypeScale.caption, weight: TypeScale.regular, scale: scale))
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: TypeScale.regular, scale: scale))
     }
 }
 
