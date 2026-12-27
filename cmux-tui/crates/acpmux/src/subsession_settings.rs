@@ -14,7 +14,8 @@ const MAX_RUNNING_FALLBACK: NumberSetting = NumberSetting { default: 1000, max: 
 pub const SETTING_ANSWER_QUESTIONS: &str = "agents.subsessions.answerQuestions";
 /// The settings catalog source of those keys: their defaults and ranges have
 /// one definition, shared with the app's Settings.
-const CATALOG_SOURCE: &str = include_str!("../../../../schemas/settings/source/subsessions.json");
+static CATALOG_SOURCE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/settings/source/subsessions.json"));
 
 /// One number setting of the catalog: its default and the largest value.
 #[derive(Clone, Copy)]
@@ -36,8 +37,18 @@ pub struct Catalog {
 pub fn catalog() -> &'static Catalog {
     static CATALOG: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
     CATALOG.get_or_init(|| {
-        // crash-allow: the source is a checked-in file embedded with include_str!, so a bad row fails every daemon start in tests/subsessions.rs before it can ship
-        parse_catalog(CATALOG_SOURCE).expect("subsessions.json rows")
+        parse_catalog(&CATALOG_SOURCE.inflate()).unwrap_or_else(|| {
+            tracing::error!(
+                "embedded schemas/settings/source/subsessions.json failed to parse; disabling subsessions"
+            );
+            Catalog {
+                enabled: false,
+                answer_questions: false,
+                max_children: NumberSetting { default: 0, max: 0 },
+                max_depth: NumberSetting { default: 0, max: 0 },
+                max_running: MAX_RUNNING_FALLBACK,
+            }
+        })
     })
 }
 

@@ -2,7 +2,7 @@
 //! native host's QuickJS VM as a person's `~/.config/cmux/customize` app does. The bun
 //! kit tests run them in another engine, which accepts code QuickJS refuses.
 
-mod common;
+use crate::common;
 
 use cmux_app_host::Limits;
 use common::Harness;

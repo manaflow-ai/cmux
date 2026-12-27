@@ -1,4 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
+import CmuxNextDesignTestSupport
 import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp

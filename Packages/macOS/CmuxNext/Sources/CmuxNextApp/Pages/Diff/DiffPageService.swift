@@ -73,7 +73,7 @@ final class DiffPageService: InternalPageProvider {
     /// WebKit's default nearest 60 fps.
     static let engineOptions = PageEngineOptions(fullFrameRate: true)
     /// Every tab's Stage, Commit and Push (cx-ueuc8), through this Mac's agent git link.
-    private lazy var diffGit: any DiffGitRunning = DiffAgentGit(link: services.agentGit.local)
+    private lazy var diffGit: any DiffGitRunning = DiffAgentGit(link: services.agentGit.local, local: .live)
     /// The folder picker of `cmux.diff.chooseFolder`.
     var chooser: any DiffFolderChoosing = OpenPanelFolderChooser()
     private var tabs: [String: Tab] = [:]
@@ -142,12 +142,12 @@ final class DiffPageService: InternalPageProvider {
             }
             guard let repository else { throw .notRepository }
             return open(repository: repository, source: source, turn: turn, gitLink: link, runtime: runtime(for: link),
-                        in: pane, focus: focus, on: machine, chat: DiffTabChat.of(session: session, on: link, replies: replies, environment: QuitAgents.environment(services)), created: created, failed: failed)
+                        in: pane, focus: focus, on: machine, chat: DiffTabChat.of(session: session, on: link) { [replies, env = QuitAgents.environment(services)] in await replies.send(session: $0, text: $1, promptID: $2, environment: env) }, created: created, failed: failed)
         }
         guard let link = gitLink(for: pane.selectedTab) else { throw .notRepository }
         let tabRuntime = runtime(for: link)
         guard let repository = await tabRuntime.repository(at: folder) else { throw .notRepository }
-        let chat = DiffTabChat.of(session: session, on: link, replies: replies, environment: QuitAgents.environment(services))
+        let chat = DiffTabChat.of(session: session, on: link) { [replies, env = QuitAgents.environment(services)] in await replies.send(session: $0, text: $1, promptID: $2, environment: env) }
         return open(repository: repository, source: source, turn: turn, gitLink: link, runtime: tabRuntime,
                     in: pane, focus: focus, chat: chat, created: created, failed: failed)
     }
@@ -414,7 +414,7 @@ final class DiffPageService: InternalPageProvider {
         // A chat patch tab (``open(chatPatch:in:focus:created:failed:)``) needs no sidecar and no git.
         let (ready, lost) = tabRuntime.prepare(tab: tab.repository, source: tab.source, turn: tab.turn, restored: tab.route, patches: patchStore) { self.services.machines.machineName($0) ?? $0 }
         let chat = tab.route?.isChatPatch == true && lost == nil // a lost one takes a dropped folder like any empty tab
-        let tabGit: (any DiffGitRunning)? = chat ? nil : tab.gitLink.map { DiffAgentGit(link: $0) } ?? diffGit
+        let tabGit: (any DiffGitRunning)? = chat ? nil : tab.gitLink.map { DiffAgentGit(link: $0, local: .live) } ?? diffGit
         let provider = DiffPageProvider(ready: ready, sidecar: chat ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
                                         stores: stores, git: tabGit, machine: (tab.machine ?? remoteDaemon(for: tab.gitLink)).map { machineName($0) }, chatPatch: chat, lost: lost)
         let native = AppPageNativeProvider(services: services, page: .diff)
@@ -436,7 +436,7 @@ final class DiffPageService: InternalPageProvider {
         provider.confirmRevert = { [weak page] prompt in await DiffPageService.confirmRevert(prompt, over: page) }
         page.fileDrop = provider.folderDrop { [weak page] in page?.reload() }
         provider.timeline = timeline
-        provider.connect(chat: { [weak self] in self?.tabs[key]?.chat }, acpmux: { [weak self] in self.flatMap { QuitAgents.environment($0.services) } })
+        provider.connect(chat: { [weak self] in self?.tabs[key]?.chat }, summarize: { [weak self] in self.flatMap { QuitAgents.environment($0.services)?.hunkSummaryCall } })
         provider.startPreopen()
         tab.page = page
         tab.provider = provider

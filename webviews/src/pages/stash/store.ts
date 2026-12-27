@@ -3,6 +3,7 @@
 // change re-reads after its owner confirms, and every stash change anywhere (`stash-changed`)
 // re-reads. Only a delete hides its members at once, while the app's Undo toast is up.
 import { AutoRetryLoop } from "../../agent-session/acpmux/autoRetry";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
@@ -158,10 +159,7 @@ export class StashStore {
       if (alive()) void this.reload();
     });
     this.readRetry = retry;
-    if (typeof document === "undefined") return;
-    const wake = () => retry.wake();
-    document.addEventListener("visibilitychange", wake);
-    this.unwake = () => document.removeEventListener("visibilitychange", wake);
+    this.unwake = subscribePageVisibilityWake(() => retry.wake());
   }
 
   /** Subscribes to `stash-changed` unless it already is; true when the page may read (subscribed,

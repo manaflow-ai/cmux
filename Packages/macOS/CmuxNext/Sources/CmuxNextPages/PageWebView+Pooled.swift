@@ -1,4 +1,4 @@
-import CmuxNextErrorJournal
+import CmuxNextErrorCapture
 import AppKit
 import CmuxNextDesign
 public import CmuxNextSettings

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 
@@ -95,7 +96,7 @@ public struct ServerReach: Hashable, Sendable {
     /// the same machine keeps one row across reads and launches.
     /// - Throws: ``Invalid`` when `socket` or `name` is not valid.
     public static func signedInMachine(daemonID: String, socket: String, name: String) throws(Invalid) -> ServerReach {
-        let digest = SHA256.hash(data: Data(daemonID.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(daemonID.utf8)).prefix(12))
         return try ServerReach(hostID: signedInPrefix.host + digest, installID: signedInPrefix.install + digest,
                                name: name, route: .unix(socket))
     }

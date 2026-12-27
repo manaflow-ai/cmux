@@ -3243,41 +3243,32 @@ function ComposerFrame({
     const quick = Boolean(onOpenInWindow);
     const commandReturnKey = sendChoiceForKey(event, followUpMode);
     const commandReturn = (commandReturnKey === "queue" || commandReturnKey === "steer") && !quick;
-    const annotated = annotationsNow().length > 0;
-    if (commandReturn && queues && (text.trim() || attachments.length > 0 || annotated)) {
-      event.preventDefault();
-      send(false, followUpSteers("commandReturn", followUpMode, followUp));
-      return;
-    }
-    // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
-    if (
-      commandReturn &&
-      !event.repeat &&
-      !shell &&
-      running &&
-      snapshot.summary?.steering === false &&
-      !text.trim() &&
-      attachments.length === 0 &&
-      !annotated &&
-      queueHandle.current?.stopAndSend()
-    ) {
-      event.preventDefault();
-      return;
-    }
-    // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
-    if (
-      commandReturn &&
-      onEmptyCommandReturn &&
-      !shell &&
-      remote.canSend &&
-      !snapshot.isWorking &&
-      !text.trim() &&
-      attachments.length === 0 &&
-      !annotated
-    ) {
-      event.preventDefault();
-      onEmptyCommandReturn();
-      return;
+    if (commandReturn) {
+      const annotated = annotationsNow().length > 0;
+      const hasContent = Boolean(text.trim()) || attachments.length > 0 || annotated;
+      if (queues && hasContent) {
+        event.preventDefault();
+        send(false, followUpSteers("commandReturn", followUpMode, followUp));
+        return;
+      }
+      // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
+      if (
+        !event.repeat &&
+        !shell &&
+        running &&
+        snapshot.summary?.steering === false &&
+        !hasContent &&
+        queueHandle.current?.stopAndSend()
+      ) {
+        event.preventDefault();
+        return;
+      }
+      // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
+      if (onEmptyCommandReturn && !shell && remote.canSend && !snapshot.isWorking && !hasContent) {
+        event.preventDefault();
+        onEmptyCommandReturn();
+        return;
+      }
     }
     // The @ picker owns arrows (and Ctrl-N/P/J/K), Return, Tab and Esc while it lists files.
     if (mentionAt) {

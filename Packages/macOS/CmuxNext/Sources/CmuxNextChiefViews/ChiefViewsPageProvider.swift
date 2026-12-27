@@ -1,7 +1,7 @@
 import CmuxEgress
 import CmuxNextCompat
 import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// Serves the Chief view gallery's `cmux.chief_views.*` ops (webviews/src/pages/chief-views/types.ts):

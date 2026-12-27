@@ -36,13 +36,23 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
     const node = bar.current;
     if (!node) return;
     const view = node.ownerDocument.defaultView;
-    const place = () => setPopupInsetTop(node.getBoundingClientRect().bottom + POPUP_CLEARANCE, "findBar");
+    let resizeFrame = 0;
+    const place = () => {
+      resizeFrame = 0;
+      setPopupInsetTop(node.getBoundingClientRect().bottom + POPUP_CLEARANCE, "findBar");
+    };
+    const schedulePlace = () => {
+      if (resizeFrame) return;
+      if (view?.requestAnimationFrame) resizeFrame = view.requestAnimationFrame(place);
+      else place();
+    };
     place();
     const stopResize = observeElementResize(node, place);
-    view?.addEventListener("resize", place);
+    view?.addEventListener("resize", schedulePlace, { passive: true });
     return () => {
+      if (resizeFrame && view?.cancelAnimationFrame) view.cancelAnimationFrame(resizeFrame);
       stopResize();
-      view?.removeEventListener("resize", place);
+      view?.removeEventListener("resize", schedulePlace);
       setPopupInsetTop(0, "findBar");
     };
   }, []);
