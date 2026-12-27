@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 nonisolated extension AgentPaneSeed {
     /// The longest selection a tab-seeded draft carries, in characters.
