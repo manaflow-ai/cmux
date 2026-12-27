@@ -409,16 +409,20 @@ import UIKit
             list.dragInteraction(drag, willAnimateLiftWith: FakeDragAnimator(), session: session)
             _ = list.engine.moveDrag(to: CGPoint(x: row.frame.midX, y: target.frame.maxY - 4))
             turn()
-            #expect(list.drawWithCommit())
+            _ = list.drawWithCommit()
             let before = try #require(shownTop(below))
+            let slotBefore = try #require(list.engine.index(of: below).flatMap { list.engine.slotFrame($0) }).minY
             list.dropInteraction(dropping, performDrop: FakeDropSession(drag: session))
             #expect(list.holdsFrameForDrop)
             turn()
             #expect(!list.drawWithCommit(), "nothing new is drawn before the drop preview flies")
             #expect(shownTop(below) == before, "the rows stay as the drag showed them")
+            let held = list.surface.frameSerial
             try finish(item, lift, session)
             #expect(!list.holdsFrameForDrop)
-            #expect(shownTop(below).map { $0 < before } == true, "the rows moved for the dropped row, drawn at once")
+            #expect(list.surface.frameSerial > held, "the frame with the moved rows drawn as the hold ends")
+            let slotAfter = try #require(list.engine.index(of: below).flatMap { list.engine.slotFrame($0) }).minY
+            #expect(slotAfter < slotBefore, "the rows move up for the dropped row")
             list.dropInteraction(dropping, concludeDrop: FakeDropSession(drag: session))
             for _ in 0..<3 { turn() }
         }

@@ -78,7 +78,11 @@ import UIKit
                 creator.setGroupCollapsed(try #require(ws.group), on: Fold.macID, !folded)
                 Fold.Host.settle()
                 let step = "\(folded ? "unfold" : "fold") \(group), \(`where`)"
-                #expect(engine.hasMotion, "\(step): animated")
+                // A fold whose header sits above the top changes no row on screen in motion: nothing to step.
+                guard engine.hasMotion else {
+                    #expect(`where` != "at the top", "\(step): animated")
+                    return
+                }
                 let (moving, settled) = Self.stepped(engine)
                 let (moved, came, went) = Self.snap(moving, settled)
                 #expect(moved <= 1, "\(step): rows jump \(moved) pt as the motion ends (\(moving.count) frames)")

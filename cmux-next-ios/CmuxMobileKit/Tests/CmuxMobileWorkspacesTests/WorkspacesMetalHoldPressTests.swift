@@ -343,11 +343,13 @@ import UIKit
         list.touchBegan()
         _ = try #require(try hold(list, interaction, on: id))
         controller.update(model: without(other), actions: actions, animated: true, membershipKey: 0)
+        controller.applyPending()
         #expect(ended.isEmpty)
         #expect(list.engine.pressedID == id)
 
         // The held row goes mid-hold: the interaction ends, the press goes, the release opens nothing.
         controller.update(model: without(id), actions: actions, animated: true, membershipKey: 0)
+        controller.applyPending()
         #expect(ended == [id])
         #expect(list.engine.pressedID == nil)
         let next = try #require(list.engine.lastFrame.rows.first { $0.index != nil && $0.id != "group.g" })
@@ -356,15 +358,18 @@ import UIKit
 
         // The next touch is a tap again; a touch that ended leaves no held row behind.
         controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
+        controller.applyPending()
         list.touchBegan()
         let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
         list.tapEnded(at: CGPoint(x: row.frame.midX, y: row.frame.midY))
         #expect(selected == [id])
         controller.update(model: without(id), actions: actions, animated: true, membershipKey: 0)
+        controller.applyPending()
         #expect(ended == [id], "no hold, nothing to end")
 
         // Its menu showing: the menu is dismissed as the row goes.
         controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
+        controller.applyPending()
         list.touchBegan()
         let configuration = try #require(try hold(list, interaction, on: id))
         list.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: nil)
@@ -373,6 +378,7 @@ import UIKit
         list.menuRecognizer(ObjectIdentifier(recognizers), changedTo: .began)
         list.menuRecognizer(ObjectIdentifier(recognizers), changedTo: .ended)
         controller.update(model: without(id), actions: actions, animated: true, membershipKey: 0)
+        controller.applyPending()
         #expect(ended == [id, id], "the shown menu of a row that went is dismissed")
     }
 
