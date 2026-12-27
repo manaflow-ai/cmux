@@ -2645,6 +2645,9 @@ enum Command {
     AttachSurface {
         #[serde(default)]
         surface: Option<SurfaceId>,
+        /// False: a parked tab stays parked (`attach-no-start-v1`); omitted, it starts.
+        #[serde(default)]
+        start: Option<bool>,
         #[serde(default)]
         expected_generation: Option<String>,
         #[serde(default)]
@@ -2657,15 +2660,13 @@ enum Command {
         cols: Option<u16>,
         #[serde(default)]
         rows: Option<u16>,
-        /// Bytes mode: the replay keeps at most this many rows of history
-        /// above the active area (`attach-replay-history-rows-v1`); omitted,
-        /// the whole history.
+        /// Bytes mode: the replay keeps at most this many rows of history above the active
+        /// area (`attach-replay-history-rows-v1`); omitted, the whole history.
         #[serde(default)]
         replay_history_rows: Option<u32>,
-        /// Bytes mode: `output` events at most once per this many ms
-        /// (`attach-output-coalesce-v1`, declared in `set-client-info`);
-        /// omitted, one display frame; 0, one event per read. Ignored for a
-        /// connection that did not declare the capability.
+        /// Bytes mode: `output` events at most once per this many ms (`attach-output-coalesce-v1`,
+        /// declared in `set-client-info`); omitted, one display frame; 0, one event per read.
+        /// Ignored for a connection that did not declare the capability.
         #[serde(default)]
         output_coalesce_ms: Option<u32>,
         /// Bytes mode, with `replay_history_rows`: the replay holds that many
@@ -2680,10 +2681,9 @@ enum Command {
         hybrid_stream: Option<String>,
         #[serde(default)]
         hybrid_frame: Option<u64>,
-        /// Bytes mode, `terminal-resume-v1`: the last `offset` this viewer
-        /// applied and the `generation` that stamped it (both or neither). The
-        /// reply says `resume: "exact"` with only the missing bytes, or
-        /// `"gap"` with the replay as without them.
+        /// Bytes mode, `terminal-resume-v1`: the last `offset` this viewer applied and the
+        /// `generation` that stamped it (both or neither). The reply says `resume: "exact"`
+        /// with only the missing bytes, or `"gap"` with the replay as without them.
         #[serde(default)]
         resume_offset: Option<u64>,
         #[serde(default)]

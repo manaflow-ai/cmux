@@ -19870,6 +19870,11 @@ Result<Json> Codec<AttachSurfaceRequest>::encode(const AttachSurfaceRequest& val
         if (!encoded) return std::move(encoded).error();
         object.emplace("snapshot_version", std::move(encoded).value());
     }
+    if (!value.start.is_absent()) {
+        auto encoded = encode_value(value.start);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("start", std::move(encoded).value());
+    }
     if (!value.surface.is_absent()) {
         auto encoded = encode_value(value.surface);
         if (!encoded) return std::move(encoded).error();
@@ -20047,6 +20052,16 @@ Result<AttachSurfaceRequest> Codec<AttachSurfaceRequest>::decode(const Json& val
             auto decoded = decode_value<std::uint16_t>(*field_snapshot_version);
             if (!decoded) return std::move(decoded).error();
             result.snapshot_version = Field<std::uint16_t>(std::move(decoded).value());
+        }
+    }
+    const Json* field_start = value.find("start");
+    if (field_start) {
+        if (field_start->is_null()) {
+            result.start = Field<bool>::null();
+        } else {
+            auto decoded = decode_value<bool>(*field_start);
+            if (!decoded) return std::move(decoded).error();
+            result.start = Field<bool>(std::move(decoded).value());
         }
     }
     const Json* field_surface = value.find("surface");
@@ -51394,7 +51409,7 @@ Result<Event> Codec<Event>::decode(const Json& value) {
 }
 
 namespace {
-constexpr std::array<CommandFieldRequirement, 18> kCommand7FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 19> kCommand7FieldRequirements{{
     {"cols", 0U, "attach-initial-size"},
     {"expected_generation", 0U, "attach-identity-v1"},
     {"expected_terminal_id", 0U, "attach-identity-v1"},
@@ -51412,6 +51427,7 @@ constexpr std::array<CommandFieldRequirement, 18> kCommand7FieldRequirements{{
     {"snapshot_images", 0U, "terminal-snapshot-images-v1"},
     {"snapshot_local_history", 0U, "terminal-snapshot-local-history-v1"},
     {"snapshot_version", 0U, "terminal-snapshot-v1"},
+    {"start", 0U, "attach-no-start-v1"},
     {"viewer_backlog_bytes", 0U, "terminal-snapshot-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand26FieldRequirements{{

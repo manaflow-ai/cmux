@@ -563,6 +563,7 @@ type AttachSurfaceRequest struct {
 	SnapshotImages       *bool                              `json:"snapshot_images,omitempty"`
 	SnapshotLocalHistory *bool                              `json:"snapshot_local_history,omitempty"`
 	SnapshotVersion      Presence[uint16]                   `json:"-"`
+	Start                Presence[bool]                     `json:"-"`
 	Surface              Presence[ID]                       `json:"-"`
 	ViewerBacklogBytes   Presence[uint64]                   `json:"-"`
 }
@@ -764,6 +765,18 @@ func (value AttachSurfaceRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["snapshot_version"] = encodedField
 	}
+	if value.Start.IsAbsent() {
+		delete(object, "start")
+	} else if value.Start.IsNull() {
+		object["start"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Start.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode AttachSurfaceRequest.Start: %w", err)
+		}
+		object["start"] = encodedField
+	}
 	if value.Surface.IsAbsent() {
 		delete(object, "surface")
 	} else if value.Surface.IsNull() {
@@ -813,6 +826,7 @@ func (value *AttachSurfaceRequest) UnmarshalJSON(data []byte) error {
 		SnapshotImages       optionalNonNullJSON[bool]          `json:"snapshot_images"`
 		SnapshotLocalHistory optionalNonNullJSON[bool]          `json:"snapshot_local_history"`
 		SnapshotVersion      Presence[uint16]                   `json:"snapshot_version"`
+		Start                Presence[bool]                     `json:"start"`
 		Surface              Presence[ID]                       `json:"surface"`
 		ViewerBacklogBytes   Presence[uint64]                   `json:"viewer_backlog_bytes"`
 	}
@@ -848,6 +862,7 @@ func (value *AttachSurfaceRequest) UnmarshalJSON(data []byte) error {
 		decoded.SnapshotLocalHistory = &fields.SnapshotLocalHistory.value
 	}
 	decoded.SnapshotVersion = fields.SnapshotVersion
+	decoded.Start = fields.Start
 	decoded.Surface = fields.Surface
 	decoded.ViewerBacklogBytes = fields.ViewerBacklogBytes
 	*value = AttachSurfaceRequest(decoded)

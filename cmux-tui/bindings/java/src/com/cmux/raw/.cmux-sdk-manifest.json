@@ -137,8 +137,8 @@
     },
     {
       "path": "AttachSurfaceRequest.java",
-      "sha256": "d9dbed614b45cac0d8ab679e315b69eb1515e49fec7e0ee249811b509feccdb2",
-      "size": 16042
+      "sha256": "ed61cd43b565218833c11018efdbd25c5b7a5f4ad69500d555eb604818141af2",
+      "size": 16656
     },
     {
       "path": "AttachSurfaceRequestMode.java",
@@ -842,8 +842,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "be738a5ce15ee0e285dbdff4969647b3b23d5599b99b3e155344ad310b6cec82",
-      "size": 91117
+      "sha256": "4a5e52251df38a5f0cbe0a37282749f14421f8b45e8d444df34f57ed9740e6aa",
+      "size": 91159
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2422,7 +2422,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "6df6e83db08d798302722a65b4b2d144849cea36e87057c271cec0f90abe4394",
+      "sha256": "68023141558b82ef17c4ec7243ad7b513bc4fab4bb7592a2a5e9c5c209341551",
       "size": 8835
     },
     {
@@ -4042,7 +4042,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8",
+  "ir_sha256": "e3369ece8d96de6e44881af4303238c2a7479d385fd26e34ff646dd50c408940",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2
