@@ -274,6 +274,8 @@ public final class ListSurface {
     /// Offscreen passes drawn for rows alone so far (`renderRows`): each a render the calling thread waits for, and a
     /// read back.
     public internal(set) var rowRenders = 0
+    /// Passes of rows alone started without waiting for the GPU (`renderRowsLater`).
+    public internal(set) var rowRendersLater = 0
 
     /// Reads a BGRA texture back into a CGImage.
     static func image(_ texture: MTLTexture) -> CGImage? {

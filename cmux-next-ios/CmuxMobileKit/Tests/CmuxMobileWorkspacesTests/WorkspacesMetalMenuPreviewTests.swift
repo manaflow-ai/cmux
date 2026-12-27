@@ -41,6 +41,8 @@ import UIKit
         view.layoutIfNeeded()
         for _ in 0..<5 { turn() }
         let list = try #require(controller.list)
+        // The preview's image at once: a held row's preview stays clear until its image lands (`+HoldImages`).
+        list.drawsRowImagesAtOnce()
         let id = WorkspacesListModel.rowID("w2")
         func opacity() -> CGFloat? {
             list.engine.frame(at: CACurrentMediaTime()).rows.first { $0.id == id && $0.index != nil }?.opacity
@@ -97,6 +99,8 @@ import UIKit
         view.layoutIfNeeded()
         for _ in 0..<5 { turn() }
         let list = try #require(controller.list)
+        // The preview's image at once: a held row's preview stays clear until its image lands (`+HoldImages`).
+        list.drawsRowImagesAtOnce()
         let id = WorkspacesListModel.rowID("w2")
         func opacity() -> CGFloat? {
             list.engine.frame(at: CACurrentMediaTime()).rows.first { $0.id == id && $0.index != nil }?.opacity

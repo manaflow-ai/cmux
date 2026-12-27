@@ -1,4 +1,5 @@
-// Rows drawn alone, offscreen, as images: a context menu's preview, a drag image (`MetalListView+MenuPreview`).
+// Rows drawn alone, offscreen, as images: a context menu's preview, a drag image (`MetalListView+MenuPreview`,
+// `MetalListView+HoldImages`).
 import CmuxMetalListCore
 import CoreGraphics
 import Foundation
@@ -16,20 +17,52 @@ extension ListSurface {
         return renderRows(id, displays: [display])?.first
     }
 
-    /// Row `id` drawn alone once for each of `displays`, in one offscreen pass: one wait for the GPU however many
-    /// there are. A held row's menu preview (pressed) and its lift image (unpressed) are drawn together as the menu's
-    /// highlight starts; drawn in two passes, the main thread waited twice there, behind the press's own frame, and a
-    /// drag at fed7918e failed to lift (the hold's move came before the lift began). Each display is drawn at a whole
-    /// pixel offset, a clear pixel row between, and read back as its own image: the same pixels as a pass of its own.
+    /// Row `id` drawn alone once for each of `displays`, in one offscreen pass the calling thread waits for. Each
+    /// display is drawn at a whole pixel offset, a clear pixel row between, and read back as its own image: the same
+    /// pixels as a pass of its own. A held row's images do not wait here (`renderRowsLater`).
     public func renderRows(_ id: String, displays: [ListRowDisplay]) -> [CGImage]? {
-        guard !displays.isEmpty,
-              let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return nil }
+        guard let stack = rowStack(id, displays) else { return nil }
         rowRenders += 1
         let started = CACurrentMediaTime()
         defer { onTimed?("rows", started, (CACurrentMediaTime() - started) * 1000) }
+        return renderImage(stack.frame).flatMap { Self.split($0, stack.slices) }
+    }
+
+    /// `renderRows` without waiting for the GPU: the frame is built and committed now, and `done` gets the images on
+    /// the main thread once the GPU has drawn them (nil: it failed). Returns false, and starts nothing, when the pass
+    /// cannot start at once (three frames in flight): the caller asks again later. A held row's images were drawn
+    /// with a wait for the GPU while the finger was down, behind the press's frame, and on a loaded host the drag's
+    /// lift came too late and the row neither lifted nor showed its menu (fed7918e, 0dc09a45, 0928794d).
+    public func renderRowsLater(_ id: String, displays: [ListRowDisplay],
+                                done: @escaping ([CGImage]?) -> Void) -> Bool {
+        guard let stack = rowStack(id, displays) else { return false }
+        if renderQueue != nil {
+            // Frames drawn off the main thread (the Mac): the queue's own wait, as `renderImage`.
+            done(renderRows(id, displays: displays))
+            return true
+        }
+        let started = CACurrentMediaTime()
+        let job = ListRenderJob(frame: stack.frame, scale: scale, settings: settings)
+        let slices = stack.slices
+        let begun = renderer.renderOffscreenLater(job, pixelWidth: stack.pixelWidth, pixelHeight: stack.pixelHeight) { texture in
+            let images = texture.flatMap(Self.image).flatMap { Self.split($0, slices) }
+            DispatchQueue.main.async { done(images) }
+        }
+        if begun {
+            rowRendersLater += 1
+            onTimed?("rows later", started, (CACurrentMediaTime() - started) * 1000)
+        }
+        return begun
+    }
+
+    /// The frame that draws row `id` once for each of `displays`, stacked, and where each lands in its pixels.
+    private func rowStack(_ id: String, _ displays: [ListRowDisplay])
+        -> (frame: ListFrame, slices: [CGRect], pixelWidth: Int, pixelHeight: Int)? {
+        guard !displays.isEmpty,
+              let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return nil }
         var frame = ListFrame()
         var top = 0
-        var slices: [(top: Int, height: Int)] = []
+        var slices: [CGRect] = []
         var width: CGFloat = 0
         for display in displays {
             var alone = row
@@ -41,19 +74,21 @@ extension ListSurface {
             alone.under = []
             frame.rows.append(alone)
             let height = Int((display.height * scale).rounded())
-            slices.append((top, height))
+            slices.append(CGRect(x: 0, y: top, width: Int((display.key.width * scale).rounded()), height: height))
             top += height + 1
             width = max(width, display.key.width)
         }
         frame.time = engine.now
         frame.viewportSize = CGSize(width: width, height: CGFloat(top - 1) / scale)
-        guard let image = renderImage(frame) else { return nil }
-        if displays.count == 1 { return [image] }
+        return (frame, slices, Int((width * scale).rounded()), Int((frame.viewportSize.height * scale).rounded()))
+    }
+
+    /// `image` cut into `slices`, each an image with its own bytes; one slice is the image itself.
+    static func split(_ image: CGImage, _ slices: [CGRect]) -> [CGImage]? {
+        if slices.count == 1 { return [image] }
         var images: [CGImage] = []
-        for (index, slice) in slices.enumerated() {
-            let pixelWidth = Int((displays[index].key.width * scale).rounded())
-            guard let part = Self.copy(image, rect: CGRect(x: 0, y: slice.top, width: pixelWidth, height: slice.height))
-            else { return nil }
+        for slice in slices {
+            guard let part = copy(image, rect: slice) else { return nil }
             images.append(part)
         }
         return images

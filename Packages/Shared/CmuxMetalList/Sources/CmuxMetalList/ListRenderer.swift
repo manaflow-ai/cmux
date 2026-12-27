@@ -66,12 +66,12 @@ struct ListFramePictures {
 /// `drawables` are locked and read from any thread.
 final class ListRenderer {
     let device: MTLDevice
-    private let queue: MTLCommandQueue
+    let queue: MTLCommandQueue
     let pipeline: MTLRenderPipelineState
     let atlas: ListGlyphAtlas
     private var buffers: [MTLBuffer] = []
     private var bufferIndex = 0
-    private let inFlight = DispatchSemaphore(value: 3)
+    let inFlight = DispatchSemaphore(value: 3)
     var quads: [ListQuad] = []
     /// The clear colour of the frame being drawn (`ListRenderSettings`).
     private(set) var background: ListColor?
@@ -257,7 +257,7 @@ final class ListRenderer {
         return texture
     }
 
-    private func encode(into texture: MTLTexture, commands: MTLCommandBuffer) -> Bool {
+    func encode(into texture: MTLTexture, commands: MTLCommandBuffer) -> Bool {
         guard let buffer = instanceBuffer(count: quads.count) else { return false }
         if !quads.isEmpty {
             quads.withUnsafeBytes { raw in

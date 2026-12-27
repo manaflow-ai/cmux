@@ -14,41 +14,42 @@ final class ListMenuPreviewView: UIImageView {
     var rowID = ""
     var display: ListRowDisplay?
     var partsMoving = false
+    /// The live parts the drawn row lacks are over its image (`MetalListView.fill`).
+    var hasOverlays = false
+    /// The system showed it and has taken it away: it waits for no image (`MetalListView.waitsForImage`).
+    private(set) var finished = false
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard (window != nil) != shown else { return }
         shown = window != nil
+        if !shown { finished = true }
         onShown?(shown)
     }
 }
 
 extension MetalListView {
-    /// Row `id` drawn alone, as an image, from the display it has now. The menu's preview draws it as the menu appears,
-    /// and the system drag's lift out of that menu takes the same image: drawn again at the lift, a render and a read
-    /// back on the main thread, the slot stood empty for 35 ms after the card began to move and the drag stalled 70 ms
-    /// (the parity run at 9a515e4d), where the UICollectionView's slot dims at once. Kept by layout key, so the held
-    /// row's pressed and unpressed images are both at hand (`highlightImage`).
+    /// Row `id` drawn alone, as an image, from the display it has now: the drag's lift (`rowPreview`) and the menu's
+    /// dismissal preview take the image the hold drew (`+HoldImages`), or draw it now, waiting for the GPU. The lift has
+    /// begun by then (the system waits for its preview) and the dismissal comes after the menu: no finger waits on it.
+    /// Drawn again at every lift, a render and a read back on the main thread, the slot stood empty for 35 ms after the
+    /// card began to move and the drag stalled 70 ms (the parity run at 9a515e4d), where the UICollectionView's slot dims
+    /// at once. Kept by layout key, so the held row's pressed and unpressed images are both at hand.
     func rowImage(_ id: String) -> CGImage? {
         guard let display = previewDisplay(id) else { return nil }
         return rowImage(id, display: display)
     }
 
     func rowImage(_ id: String, display: ListRowDisplay) -> CGImage? {
-        drawRowImages(id, [display])
-        return rowImageCache?.id == id ? rowImageCache?.images[display.key] : nil
-    }
-
-    /// Draws the images of row `id` the cache lacks for `displays`, all in one offscreen pass (`renderRows`).
-    func drawRowImages(_ id: String, _ displays: [ListRowDisplay]) {
-        if rowImageCache?.id != id { rowImageCache = (id, [:]) }
-        var missing: [ListRowDisplay] = []
-        for display in displays where rowImageCache?.images[display.key] == nil
-            && !missing.contains(where: { $0.key == display.key }) {
-            missing.append(display)
+        if let image = cachedRowImage(id, display.key) { return image }
+        if rowImageCache?.id != id {
+            rowImageCache = (id, [:])
+            rowImagesDrawing = []
+            rowImageRetries = 0
         }
-        guard !missing.isEmpty, let images = surface.renderRows(id, displays: missing) else { return }
-        for (display, image) in zip(missing, images) { rowImageCache?.images[display.key] = image }
+        guard let image = surface.renderRows(id, displays: [display])?.first else { return nil }
+        rowImageCache?.images[display.key] = image
+        return image
     }
 
     /// The display a preview of `id` draws: the row's now, a state set since the last frame included (a press let go
@@ -56,27 +57,6 @@ extension MetalListView {
     func previewDisplay(_ id: String) -> ListRowDisplay? {
         guard engine.lastFrame.rows.contains(where: { $0.id == id && $0.index != nil }) else { return nil }
         return engine.display(id)
-    }
-
-    /// A finger held on row `id` (the menu's interaction asks for its menu): its images unpressed (the drag's lift)
-    /// and pressed (the menu's highlight, the host's press then showing) are drawn now, in one pass, before the press's
-    /// frame is drawn. Drawn at the highlight instead, the pass waited behind that frame on the GPU: on a loaded host
-    /// the hold's main thread was held 284 ms at fed7918e and 0dc09a45, the hold's move came before the drag's lift
-    /// began, and the row neither lifted nor showed its menu. Before the press, the hold waited for one pass too.
-    func drawHoldImages(_ id: String) {
-        guard let plain = engine.display(id), let pressed = engine.display(id, with: .pressed) else { return }
-        drawRowImages(id, [plain, pressed])
-    }
-
-    /// The menu's highlight preview of `id`: the row as it is now. A held row shows pressed, as the collection view's
-    /// cell under the finger; the lift lets the press go and the drag takes the row unpressed. Both images are drawn in
-    /// one pass (`drawRowImages`): as the hold began (`drawHoldImages`), or here when it did not.
-    func highlightImage(_ id: String) -> CGImage? {
-        guard let display = previewDisplay(id) else { return nil }
-        var displays = [display]
-        if display.key.state.contains(.pressed), let lift = engine.display(id, without: .pressed) { displays.append(lift) }
-        drawRowImages(id, displays)
-        return rowImageCache?.id == id ? rowImageCache?.images[display.key] : nil
     }
 
     /// After a frame: each preview the system shows draws its row as the list has it now. A UICollectionView's menu
@@ -92,11 +72,17 @@ extension MetalListView {
             let moving = !row.overrides.isEmpty || !row.fadingOut.isEmpty
             guard display.key != view.display?.key || moving || view.partsMoving else { continue }
             view.partsMoving = moving
-            // Mid-motion each frame draws anew; a still row (a press let go) takes its kept image.
-            let drawn = moving ? surface.renderRow(view.rowID, display: display) : rowImage(view.rowID, display: display)
-            guard let image = drawn else { continue }
-            view.image = UIImage(cgImage: image, scale: surface.scale, orientation: .up)
             view.display = display
+            // Mid-motion each frame draws anew (the dismissal's flight, after the menu). A still row (a press let go)
+            // takes its kept image, or shows it once drawn (`rowImagesDrawn`): the menu's preview while the finger is
+            // down never waits for the GPU.
+            if moving, let image = surface.renderRow(view.rowID, display: display) {
+                fill(view, image: image, row: row)
+            } else if let image = cachedRowImage(view.rowID, display.key) {
+                fill(view, image: image, row: row)
+            } else {
+                drawRowImagesLater(view.rowID, [display])
+            }
         }
     }
 
@@ -107,10 +93,7 @@ extension MetalListView {
     func menuPreview(of id: String, shown: Bool) {
         let count = max(0, (menuPreviewsShown[id] ?? 0) + (shown ? 1 : -1))
         menuPreviewsShown[id] = count == 0 ? nil : count
-        let rows = Set(menuPreviewsShown.keys)
-        guard engine.previewedRows != rows else { return }
-        engine.previewedRows = rows
-        if !drawWithCommit() { setNeedsRedraw() }
+        updatePreviewedRows()
     }
 
     /// The menu starts to show: its row is clear from now, in this commit, as the collection view hides the cell its

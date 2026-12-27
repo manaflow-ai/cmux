@@ -1,0 +1,104 @@
+// A held row's images (its menu preview, its drag image), drawn without the main thread waiting for the GPU while the
+// finger is down.
+#if os(iOS)
+import CmuxMetalListCore
+import UIKit
+
+/// The drag's lift and the menu never wait for these images. The hold's main thread waited for the GPU to draw them
+/// (two passes at fed7918e, one behind the press's frame at 0dc09a45 and 0928794d), and on a loaded host (cmux30,
+/// load 109) the hold's move came before the drag's lift began: the row neither lifted nor showed its menu, where the
+/// UIKit list lifted on the same gesture in the same run. Each image is now committed to the GPU and lands when drawn:
+/// - the highlight preview shows its image once drawn; until then it is clear, and the list draws the row under it
+///   (pressed or not, as the screen has it);
+/// - the drag's lift takes the drawn image, or draws it then: the lift has begun, and the system waits for its preview;
+/// - the dismissal preview, after the menu, draws a missing image.
+extension MetalListView {
+    /// The menu's interaction asks for row `id`'s menu (a finger held past the touch delay): its images unpressed (the
+    /// lift) and pressed (the highlight, the host's press then showing) start drawing, before the press's frame.
+    func startHoldImages(_ id: String) {
+        guard let plain = engine.display(id), let pressed = engine.display(id, with: .pressed) else { return }
+        drawRowImagesLater(id, [plain, pressed])
+    }
+
+    /// The highlight preview's image, if drawn; else it starts drawing (with the lift's, unpressed) and nil.
+    func holdPreviewImage(_ id: String, display: ListRowDisplay) -> CGImage? {
+        if let image = cachedRowImage(id, display.key) { return image }
+        var displays = [display]
+        if display.key.state.contains(.pressed), let lift = engine.display(id, without: .pressed) { displays.append(lift) }
+        drawRowImagesLater(id, displays)
+        return nil
+    }
+
+    func cachedRowImage(_ id: String, _ key: ListLayoutKey) -> CGImage? {
+        rowImageCache?.id == id ? rowImageCache?.images[key] : nil
+    }
+
+    /// Starts drawing the images of row `id` the cache lacks and nobody draws yet, in one pass, without waiting. A
+    /// pass that cannot start (three frames on the GPU) is asked again a frame later, while the row is still the one
+    /// cached, up to a second.
+    func drawRowImagesLater(_ id: String, _ displays: [ListRowDisplay]) {
+        if rowImageCache?.id != id {
+            rowImageCache = (id, [:])
+            rowImagesDrawing = []
+            rowImageRetries = 0
+        }
+        var missing: [ListRowDisplay] = []
+        for display in displays where rowImageCache?.images[display.key] == nil && !rowImagesDrawing.contains(display.key)
+            && !missing.contains(where: { $0.key == display.key }) {
+            missing.append(display)
+        }
+        guard !missing.isEmpty else { return }
+        for display in missing { rowImagesDrawing.insert(display.key) }
+        let done: ([CGImage]?) -> Void = { [weak self] images in self?.rowImagesDrawn(id, missing, images) }
+        let begun = rowImageDrawer.map { $0(id, missing, done) } ?? surface.renderRowsLater(id, displays: missing, done: done)
+        guard !begun else { return }
+        for display in missing { rowImagesDrawing.remove(display.key) }
+        guard rowImageRetries < 60 else { return }
+        rowImageRetries += 1
+        // A GPU slot frees as an earlier frame completes; this asks again on the next frame's time, never waiting.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            guard let self, self.rowImageCache?.id == id else { return }
+            self.drawRowImagesLater(id, displays)
+        }
+    }
+
+    /// A pass of row `id`'s images landed (nil: the GPU failed it): each goes in the cache and into the previews
+    /// waiting for it.
+    func rowImagesDrawn(_ id: String, _ displays: [ListRowDisplay], _ images: [CGImage]?) {
+        guard rowImageCache?.id == id else { return }
+        for display in displays { rowImagesDrawing.remove(display.key) }
+        guard let images, images.count == displays.count else { return }
+        for (display, image) in zip(displays, images) { rowImageCache?.images[display.key] = image }
+        guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return }
+        for view in menuPreviewViews.allObjects where view.rowID == id {
+            guard let key = view.display?.key, let image = cachedRowImage(id, key), view.image?.cgImage !== image
+            else { continue }
+            fill(view, image: image, row: row)
+        }
+        updatePreviewedRows()
+    }
+
+    /// `view` shows `image`: its fill, and the live parts the drawn row lacks (a spinner) over it.
+    func fill(_ view: ListMenuPreviewView, image: CGImage, row: ListVisibleRow) {
+        view.image = UIImage(cgImage: image, scale: surface.scale, orientation: .up)
+        view.backgroundColor = .systemBackground
+        guard !view.hasOverlays else { return }
+        view.hasOverlays = true
+        for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
+    }
+
+    /// Whether a preview of row `id` the system shows, or is about to, still waits for its image: the row stays drawn
+    /// under it.
+    func waitsForImage(_ id: String) -> Bool {
+        menuPreviewViews.allObjects.contains { $0.rowID == id && $0.image == nil && !$0.finished }
+    }
+
+    /// The rows drawn clear: each with a preview shown (or its menu showing) whose image is drawn.
+    func updatePreviewedRows() {
+        let rows = Set(menuPreviewsShown.keys.filter { !waitsForImage($0) })
+        guard engine.previewedRows != rows else { return }
+        engine.previewedRows = rows
+        if !drawWithCommit() { setNeedsRedraw() }
+    }
+}
+#endif

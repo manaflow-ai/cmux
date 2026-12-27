@@ -125,6 +125,8 @@ import UIKit
         view.layoutIfNeeded()
         for _ in 0..<5 { turn() }
         let list = try #require(controller.list)
+        // The menu's preview with its image at once (a held row's images land later: `WorkspacesMetalHoldPressTests`).
+        list.drawsRowImagesAtOnce()
         let drag = try #require(list.scrollView.interactions.compactMap { $0 as? UIDragInteraction }.first)
         let id = WorkspacesListModel.rowID("w1")
         let row = try #require(list.engine.drawnRows.first { $0.id == id })
@@ -190,6 +192,8 @@ import UIKit
         view.layoutIfNeeded()
         for _ in 0..<5 { turn() }
         let list = try #require(controller.list)
+        // The menu's preview with its image at once (a held row's images land later: `WorkspacesMetalHoldPressTests`).
+        list.drawsRowImagesAtOnce()
         let drag = try #require(list.scrollView.interactions.compactMap { $0 as? UIDragInteraction }.first)
         let id = WorkspacesListModel.rowID("w1")
         let row = try #require(list.engine.drawnRows.first { $0.id == id })
@@ -250,6 +254,8 @@ import UIKit
         view.layoutIfNeeded()
         for _ in 0..<5 { turn() }
         let list = try #require(controller.list)
+        // The menu's preview with its image at once (a held row's images land later: `WorkspacesMetalHoldPressTests`).
+        list.drawsRowImagesAtOnce()
         let id = WorkspacesListModel.rowID("w2")
         func drawn() -> ListVisibleRow? {
             list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil && !$0.isLifted }

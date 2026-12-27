@@ -98,6 +98,14 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     var droppingRow: String?
     /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
     var rowImageCache: (id: String, images: [ListLayoutKey: CGImage])?
+    /// Images of the cached row being drawn without a wait (`+HoldImages`), and how many times a pass that could not
+    /// start has been asked again.
+    var rowImagesDrawing: Set<ListLayoutKey> = []
+    var rowImageRetries = 0
+    /// Draws row images without waiting for the GPU (nil: `ListSurface.renderRowsLater`): `done` on the main thread,
+    /// false when the pass could not start. Tests put their own here to hold the images back.
+    public var rowImageDrawer: ((_ id: String, _ displays: [ListRowDisplay],
+                                 _ done: @escaping ([CGImage]?) -> Void) -> Bool)?
 
     /// `pipelines`: the host's shader cache (`ListPipelineCache`), made once at launch and shared by its lists.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default,
@@ -461,38 +469,48 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
                                        configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard !engine.isDragging, let row = engine.row(at: convert(location, from: scrollView)) else { return nil }
         let menu = contextMenu?(row.id)
-        if menu != nil, onMenuHold != nil { drawHoldImages(row.id) }
+        if menu != nil, onMenuHold != nil { startHoldImages(row.id) }
         onMenuHold?(row.id)
         guard let menu else { return nil }
         return UIContextMenuConfiguration(identifier: row.id as NSString, previewProvider: nil) { _ in menu }
     }
 
+    /// The held row's preview, while the finger is down: never waits for the GPU (`holdPreviewImage`). Until its image
+    /// is drawn it is clear and the list draws the row under it.
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        configuration: UIContextMenuConfiguration,
                                        highlightPreviewForItemWithIdentifier identifier: any NSCopying)
         -> UITargetedPreview? {
-        preview(for: identifier)
+        preview(for: identifier, waits: false)
     }
 
+    /// The menu has gone: no finger holds the row, and its image is drawn here when the hold's has not come.
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        configuration: UIContextMenuConfiguration,
                                        dismissalPreviewForItemWithIdentifier identifier: any NSCopying)
         -> UITargetedPreview? {
-        preview(for: identifier)
+        preview(for: identifier, waits: true)
     }
 
-    /// The row as drawn, in a view at the row's frame: what lifts while the menu shows.
-    private func preview(for identifier: any NSCopying) -> UITargetedPreview? {
+    /// The row as drawn, in a view at the row's frame: what lifts while the menu shows. `waits`: an image not yet drawn
+    /// is drawn now; else the view waits for it, clear (`+HoldImages`).
+    private func preview(for identifier: any NSCopying, waits: Bool) -> UITargetedPreview? {
         guard let id = identifier as? String ?? (identifier as? NSString).map({ $0 as String }),
               let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
-              let image = highlightImage(id) else { return nil }
-        let view = ListMenuPreviewView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
+              let display = previewDisplay(id) else { return nil }
+        let image = waits ? rowImage(id, display: display) : holdPreviewImage(id, display: display)
+        guard waits ? image != nil : true else { return nil }
+        let view = ListMenuPreviewView(image: nil)
         view.frame = CGRect(origin: .zero, size: row.frame.size)
-        view.onShown = { [weak self] shown in self?.menuPreview(of: id, shown: shown) }
         view.rowID = id
-        view.display = previewDisplay(id)
+        view.display = display
+        view.onShown = { [weak self] shown in self?.menuPreview(of: id, shown: shown) }
         menuPreviewViews.add(view)
-        for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
+        // The fill is the preview's own, and the system's platter is clear: the system takes the preview view away
+        // a commit before its platter, and an opaque platter stood over the row for one refresh as the dismissal
+        // ended (the pin clip at 68255119 and in the probe run 20261226T015133Z-57445: the slot empty for 23 ms after
+        // the list had drawn the row).
+        if let image { fill(view, image: image, row: row) } else { view.backgroundColor = .clear }
         let parameters = UIPreviewParameters()
         let highlight = row.row.flatMap { item in
             engine.presenter.highlight(.selection, for: item, size: row.frame.size, context: engine.context(for: item))
@@ -500,11 +518,6 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         if let highlight {
             parameters.visiblePath = UIBezierPath(roundedRect: highlight.frame, cornerRadius: highlight.radius)
         }
-        // The fill is the preview's own, and the system's platter is clear: the system takes the preview view away
-        // a commit before its platter, and an opaque platter stood over the row for one refresh as the dismissal
-        // ended (the pin clip at 68255119 and in the probe run 20261226T015133Z-57445: the slot empty for 23 ms after
-        // the list had drawn the row).
-        view.backgroundColor = .systemBackground
         parameters.backgroundColor = .clear
         let center = CGPoint(x: row.frame.midX, y: row.frame.midY)
         return UITargetedPreview(view: view, parameters: parameters,

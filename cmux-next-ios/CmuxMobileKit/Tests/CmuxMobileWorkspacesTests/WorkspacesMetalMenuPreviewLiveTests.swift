@@ -65,6 +65,8 @@ import UIKit
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         controller.update(model: model(title: "before", version: 1), actions: actions, animated: false, membershipKey: 0)
         let list = try #require(controller.list)
+        // Images drawn as asked for: a still row's new image otherwise lands a GPU pass later (`+HoldImages`).
+        list.drawsRowImagesAtOnce()
         list.setNeedsRedraw()
         _ = list.drawWithCommit()
         let id = WorkspacesListModel.rowID("b")

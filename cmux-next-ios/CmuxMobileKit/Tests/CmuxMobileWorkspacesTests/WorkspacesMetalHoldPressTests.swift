@@ -52,9 +52,13 @@ import UIKit
         return model
     }
 
-    private func shown(_ controller: WorkspacesMetalController, _ actions: WorkspacesCollectionActions) throws -> MetalListView {
+    /// The list shown; `atOnce`: row images drawn as they are asked for (`drawsRowImagesAtOnce`), else as the app draws
+    /// them, landing later.
+    private func shown(_ controller: WorkspacesMetalController, _ actions: WorkspacesCollectionActions,
+                       atOnce: Bool = true) throws -> MetalListView {
         controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
         let list = try #require(controller.list)
+        if atOnce { list.drawsRowImagesAtOnce() }
         list.setNeedsRedraw()
         _ = list.drawWithCommit()
         return list
@@ -151,6 +155,93 @@ import UIKit
         #expect(bytes(UIImage(cgImage: together[0])) != bytes(UIImage(cgImage: together[1])))
     }
 
+    /// The app's own drawer: the hold's main thread starts the images' pass and does not wait for it; the highlight
+    /// preview is clear, the row drawn under it, until the images land, then shows the pressed row and the row clears.
+    @Test func aHeldRowsImagesLandWithoutTheHoldWaitingForTheGPU() async throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions, atOnce: false)
+        let id = WorkspacesListModel.rowID("o")
+        let interaction = UIContextMenuInteraction(delegate: list)
+        let waited = list.surface.rowRenders
+        let started = list.surface.rowRendersLater
+        var landed: CheckedContinuation<Void, Never>?
+        var arrived = false
+        list.rowImageDrawer = { [weak list] id, displays, done in
+            list?.surface.renderRowsLater(id, displays: displays) { images in
+                done(images)
+                arrived = true
+                landed?.resume()
+                landed = nil
+            } ?? false
+        }
+        let configuration = try #require(try hold(list, interaction, on: id))
+        #expect(list.surface.rowRenders == waited, "no pass the hold waits for")
+        #expect(list.surface.rowRendersLater == started + 1, "one pass started for both images")
+        let highlight = try #require(list.contextMenuInteraction(interaction, configuration: configuration,
+                                                                 highlightPreviewForItemWithIdentifier: id as NSString))
+        let preview = try #require(highlight.view as? UIImageView)
+        if !arrived {
+            #expect(preview.image == nil && preview.backgroundColor == .clear, "clear until its image is drawn")
+            window.addSubview(preview)
+            #expect(!list.engine.previewedRows.contains(id), "the list draws the row under it meanwhile")
+            await withCheckedContinuation { landed = $0 }
+        } else {
+            window.addSubview(preview)
+        }
+        defer { preview.removeFromSuperview() }
+        #expect(list.engine.previewedRows.contains(id), "the image drawn, the row under it clears")
+        _ = list.drawWithCommit()
+        let pressed = try #require(list.surface.renderRow(id))
+        #expect(bytes(preview.image) == bytes(UIImage(cgImage: pressed)), "the pressed row as drawn")
+        #expect(preview.backgroundColor == .systemBackground)
+    }
+
+    /// The images held back (an injected drawer that has not finished): the hold still lifts the row and still shows
+    /// the menu, neither waiting for them.
+    @Test func withItsImagesHeldBackTheHoldStillLiftsAndShowsTheMenu() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions, atOnce: false)
+        var held: [(displays: [ListRowDisplay], done: ([CGImage]?) -> Void)] = []
+        list.rowImageDrawer = { _, displays, done in
+            held.append((displays, done))
+            return true
+        }
+        let id = WorkspacesListModel.rowID("o")
+        let interaction = UIContextMenuInteraction(delegate: list)
+        let waited = list.surface.rowRenders
+        let configuration = try #require(try hold(list, interaction, on: id), "the menu is there for the hold")
+        #expect(held.count == 1, "the images asked for, not drawn")
+        #expect(list.engine.pressedID == id)
+
+        // The menu: its highlight preview comes at once, clear, and the menu shows over the row the list still draws.
+        let highlight = try #require(list.contextMenuInteraction(interaction, configuration: configuration,
+                                                                 highlightPreviewForItemWithIdentifier: id as NSString))
+        let preview = try #require(highlight.view as? UIImageView)
+        #expect(preview.image == nil)
+        window.addSubview(preview)
+        defer { preview.removeFromSuperview() }
+        list.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: nil)
+        #expect(list.engine.pressedID == nil, "the menu showing lets the press go")
+        #expect(!list.engine.previewedRows.contains(id), "the row stays drawn: its preview has no image yet")
+        #expect(list.surface.rowRenders == waited, "the hold and the menu waited for no pass")
+
+        // The lift: it begins and takes a preview, drawn now (the lift has begun; no finger waits on the images).
+        let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
+        let drag = UIDragInteraction(delegate: list)
+        let session = HoldFakeDragSession(at: list, point: CGPoint(x: row.frame.midX, y: row.frame.midY))
+        let item = try #require(list.dragInteraction(drag, itemsForBeginning: session).first, "the row lifts")
+        #expect(list.dragInteraction(drag, previewForLifting: item, session: session) != nil, "with its preview")
+
+        // The held images land after all: the menu's preview takes the pressed one and the row under it clears.
+        let first = try #require(held.first)
+        first.done(list.surface.renderRows(id, displays: first.displays))
+        #expect(preview.image != nil, "the preview shows its image once drawn")
+        #expect(list.engine.previewedRows.contains(id))
+        list.dragInteraction(drag, session: session, didEndWith: .cancel)
+    }
+
     @Test func aHeldGroupHeaderKeepsToItsOwnPressAndAHoldsEndLeavesIt() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
@@ -184,5 +275,28 @@ import UIKit
         controller.holdPress.touchesCancelled([], with: UIEvent())
         #expect(list.engine.pressedID == nil, "the touch taken (a scroll, the system): the press goes")
     }
+}
+extension MetalListView {
+    /// Row images drawn as they are asked for, waiting for the GPU (tests that read the images at once).
+    func drawsRowImagesAtOnce() {
+        rowImageDrawer = { [weak self] id, displays, done in
+            done(self?.surface.renderRows(id, displays: displays))
+            return true
+        }
+    }
+}
+
+/// A drag session at one point of `view`.
+@MainActor private final class HoldFakeDragSession: NSObject, UIDragSession {
+    let view: UIView
+    let point: CGPoint
+    init(at view: UIView, point: CGPoint) { self.view = view; self.point = point }
+    var localContext: Any?
+    var items: [UIDragItem] = []
+    var allowsMoveOperation: Bool { true }
+    var isRestrictedToDraggingApplication: Bool { true }
+    func location(in view: UIView) -> CGPoint { self.view.convert(point, to: view) }
+    func hasItemsConforming(toTypeIdentifiers typeIdentifiers: [String]) -> Bool { false }
+    func canLoadObjects(ofClass aClass: any NSItemProviderReading.Type) -> Bool { false }
 }
 #endif
