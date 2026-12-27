@@ -85,6 +85,20 @@ struct AgentPaneGitReviewThreadsTests {
         ((reply["value"] as? [String: Any])?["threads"] as? [[String: Any]]) ?? []
     }
 
+    /// The page asks for the threads by itself, and "has this file changed since" reads the work
+    /// tree: no filter the repository names may run for it.
+    @Test func readingTheThreadsRunsNoFilterOfTheRepository() async throws {
+        let rig = try Self.rig()
+        let ran = rig.folder + "/../ran"
+        try "* filter=planted\n".write(toFile: rig.folder + "/.git/info/attributes", atomically: true, encoding: .utf8)
+        try Self.git(rig.folder, "config", "filter.planted.clean", "touch '\(ran)'; cat")
+        try "one\nsix\n".write(toFile: rig.folder + "/a.txt", atomically: true, encoding: .utf8)
+        let request = try #require(AgentPaneGitPullRequest(params: ["cwd": rig.folder, "action": "threads"]))
+        let reply = await AgentPaneGitPullRequest.reply(to: request, in: Self.model(rig.folder), gh: nil, github: rig.github)
+        #expect(Self.threads(reply).compactMap { $0["moved"] as? Bool }.contains(true), "\(reply)")
+        #expect(!FileManager.default.fileExists(atPath: ran), "a program the repository names ran")
+    }
+
     /// Each thread with its file, line and side (a removed line's thread is on the deletions side,
     /// an outdated one has no line), whether it is resolved, and its comments with their authors.
     /// No click is needed, and nothing but the pull request lookup and the GraphQL read reaches GitHub.
