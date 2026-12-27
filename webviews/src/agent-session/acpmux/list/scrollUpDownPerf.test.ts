@@ -191,5 +191,16 @@ describe("ReservePlanner O(1) scroll fast paths", () => {
     expect(second.older).toBe(0);
     expect(second.olderState).toBe(first.olderState);
     expect(second.prevRows).toBe(first.prevRows);
+
+    // Committing a measured row taller than estimate must still reflect in bareContent, and the
+    // subsequent pure-scroll render reuses that exact bareContent in O(1) without reallocating tops.
+    const taller = measurements.map((m, idx) => (idx === 0 ? { ...m, size: m.size + 40, end: m.end + 40 } : m));
+    planner.commit(second, taller, rows, estimateHeights, estimateGaps, 700);
+    const afterMeasure = planner.plan(input);
+    expect(afterMeasure.bareContent).toBe(first.bareContent + 40);
+    planner.commit(afterMeasure, taller, rows, estimateHeights, estimateGaps, 700);
+    const afterCommitScroll = planner.plan(input);
+    expect(afterCommitScroll.bareContent).toBe(afterMeasure.bareContent);
+    expect(afterCommitScroll.prevRows).toBe(afterMeasure.prevRows);
   });
 });
