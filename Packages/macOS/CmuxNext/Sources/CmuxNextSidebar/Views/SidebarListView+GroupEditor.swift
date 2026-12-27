@@ -95,7 +95,7 @@ struct SidebarGroupEditing {
     func open(_ id: GroupID, from opener: Opener = .name) {
         // A remote group has no name or color of its own: Return, the menu and the name show its machine's menu.
         if SidebarGroup.hostMachine(id) != nil { return showMenu(id) }
-        guard list.groups[id] != nil, let window = list.window, list.model.presentation == .shown, list.drag == nil else { return }
+        guard list.groups[id] != nil, let window = list.window, list.model.presentation == .shown || list.model.isFloating, list.drag == nil else { return }
         // A click whose mouse-down closed this group's editor toggles it closed.
         if list.groupEditor.closedByThisClick(id, event: NSApp.currentEvent) { return }
         if let row = list.displayed.groupRow(id) { list.scrollToVisible(list.frame(for: row)) }

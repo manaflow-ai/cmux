@@ -37,8 +37,8 @@ final class ScreenBarController {
         self.content = content
         view = TabStripView(model: model, isPaneTabRow: false) // the flush corner's tab row is the panes'
         preview = ScreenPreviewSource(content: content)
-        view.dragsWindowFromEmptySpace = false
-        view.renamesOnDoubleClick = true
+        view.dragsWindowFromEmptySpace = false; view.renamesOnDoubleClick = true
+        view.onRenameEnded = { [weak content] in if $0 { content?.state.focus.send(.focusTarget(.content, source: .keyboard)) } }
         // The screen bar's + is a plain one-click new-screen action. Holding or right-clicking
         // still exposes the existing screen type menu through the strip's context path.
         view.opensNewTabMenuOnPress = false

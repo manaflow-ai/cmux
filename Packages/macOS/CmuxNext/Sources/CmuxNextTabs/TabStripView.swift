@@ -404,10 +404,10 @@ public final class TabStripView: NSView {
         NSSize(width: NSView.noIntrinsicMetric, height: metrics.stripHeight)
     }
 
-    // Every event is handled here, never by a tab subview.
+    // Every event is handled here, never by a tab subview (except an active inline rename field).
     public override func hitTest(_ point: NSPoint) -> NSView? {
         let local = superview.map { convert(point, from: $0) } ?? point
-        return bounds.contains(local) ? self : nil
+        return bounds.contains(local) ? (inlineRename.hitTest(local) ?? self) : nil
     }
 
     /// VoiceOver on the strip itself reveals the plus (`noteAccessibilityFocus`).
