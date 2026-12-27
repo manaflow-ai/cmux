@@ -23,6 +23,8 @@ import {
 } from "../providerCatalog";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
+const keyPart = (value: string | number | undefined) =>
+  value === undefined ? "-" : `${String(value).length}:${value}`;
 import { ClaudeLoginForm } from "./ClaudeLoginForm";
 import { ClaudeSetupTokenForm, ClaudeTokenForm } from "./ClaudeSetupTokenForm";
 import { GoogleLoginForm } from "./GoogleLoginForm";
@@ -253,14 +255,7 @@ export function ModelConnectionDialog({
     >
       {(provider || rowAction) && models && (
         <div
-          key={JSON.stringify([
-            visit,
-            provider?.id,
-            target,
-            edit?.id,
-            rowAction?.kind,
-            connection?.id ?? harnessAccount?.id,
-          ])}
+          key={`${visit}|${keyPart(provider?.id)}|${keyPart(target)}|${keyPart(edit?.id)}|${keyPart(rowAction?.kind)}|${keyPart(connection?.id ?? harnessAccount?.id)}`}
           className="models-dialog-content"
           data-models-dialog={provider?.id ?? rowAction?.kind}
         >
