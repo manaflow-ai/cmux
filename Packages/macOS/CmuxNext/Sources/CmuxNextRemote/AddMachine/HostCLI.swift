@@ -249,12 +249,13 @@ struct LineBuffer {
         var lines: [String] = []
         var consumed = 0
         pending.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            guard let rawBase = raw.baseAddress else { return }
+            let base = rawBase.assumingMemoryBound(to: UInt8.self)
             let count = raw.count
             var lineStart = 0
             while lineStart < count {
-                guard let hit = memchr(base + lineStart, 0x0A, count - lineStart) else { break }
-                let nl = hit.assumingMemoryBound(to: UInt8.self) - base
+                guard let hit = memchr(rawBase + lineStart, 0x0A, count - lineStart) else { break }
+                let nl = UnsafeRawPointer(hit) - rawBase
                 lines.append(String(decoding: UnsafeBufferPointer(start: base + lineStart, count: nl - lineStart), as: UTF8.self))
                 lineStart = nl + 1
             }
