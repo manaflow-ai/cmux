@@ -5,7 +5,7 @@ enum Of<'a> {
     File(&'a str),
     Link(&'a str),
     Hard(&'a str),
-    Fifo,
+    Odd(EntryType),
 }
 
 /// A pack as another machine may answer it: names are written raw, as no honest `tar` would.
@@ -19,7 +19,7 @@ fn packed(entries: &[(&str, Of<'_>)]) -> Vec<u8> {
             Of::File(text) => (EntryType::Regular, "", *text),
             Of::Link(to) => (EntryType::Symlink, *to, ""),
             Of::Hard(to) => (EntryType::Link, *to, ""),
-            Of::Fifo => (EntryType::Fifo, "", ""),
+            Of::Odd(kind) => (*kind, "", "x"),
         };
         header.set_entry_type(kind);
         header.as_mut_bytes()[157..157 + to.len()].copy_from_slice(to.as_bytes());
@@ -91,7 +91,7 @@ fn a_repository_with_a_plain_name_loses_what_makes_it_one() {
 
 #[test]
 fn a_pack_that_writes_outside_its_folder_is_refused_whole() {
-    use Of::{File, Hard, Link};
+    use Of::{File, Link};
     for bad in [
         &[("../out", File("x"))][..],
         &[("a/../../out", File("x"))],
@@ -100,7 +100,6 @@ fn a_pack_that_writes_outside_its_folder_is_refused_whole() {
         // Later in the pack, and in another case.
         &[("Way/out", File("x")), ("way", Link("/tmp"))],
         &[("f", Link("/tmp/out")), ("F", File("x"))],
-        &[("f", Hard("../out"))],
     ] {
         assert!(clean(&packed(bad), 1 << 20).is_err(), "{:?}", bad[0].0);
     }
@@ -108,19 +107,24 @@ fn a_pack_that_writes_outside_its_folder_is_refused_whole() {
 
 #[test]
 fn plain_links_stay_and_odd_files_and_modes_do_not() {
-    use Of::{Fifo, File, Hard, Link};
+    use Of::{File, Hard, Link, Odd};
     let (pack, left) = clean(
         &packed(&[
             ("run", File("#!/bin/sh")),
             ("again", Hard("run")),
+            ("out", Hard("../out")),
             ("link", Link("run")),
-            ("pipe", Fifo),
+            ("pipe", Odd(EntryType::Fifo)),
+            ("whole", Odd(EntryType::Continuous)),
+            ("holes", Odd(EntryType::GNUSparse)),
+            ("disk", Odd(EntryType::Block)),
+            ("new", Odd(EntryType::new(b'Z'))),
         ]),
         1 << 20,
     )
     .unwrap();
-    assert_eq!(names(&pack), ["run", "again", "link"]);
-    assert_eq!(left.other, ["pipe"]);
+    assert_eq!(names(&pack), ["run", "link"]);
+    assert_eq!(left.other, ["again", "out", "pipe", "whole", "holes", "disk", "new"]);
     let mut archive = tar::Archive::new(GzDecoder::new(&pack[..]));
     let first = archive.entries().unwrap().next().unwrap().unwrap();
     assert_eq!(first.header().mode().unwrap(), 0o755, "no set-uid bit");
@@ -157,15 +161,26 @@ fn the_person_is_told_what_did_not_come_and_that_the_original_stays() {
 /// A Mac's tar packs a file's access rules and attributes as `._NAME`, and sets them again.
 #[test]
 fn a_macs_rules_for_a_file_stay_out() {
-    use Of::{File, Link};
+    use Of::{File, Hard, Link, Odd};
     let (names, left) = kept(&[
         ("./._.", File("rules")),
         ("./._in", File("rules")),
         ("./in/._f", File("rules")),
         ("./in/f", File("x")),
         ("./in/._l", Link("f")),
-        ("./in/._d/f", File("x")),
+        ("./in/._h", Hard("in/f")),
+        ("./._d", Odd(EntryType::Continuous)),
+        ("./._e", Odd(EntryType::new(b'Z'))),
     ]);
-    assert_eq!(names, ["in/f", "in/._l", "in/._d/f"]);
+    assert_eq!(names, ["in/f"]);
     assert_eq!(left, LeftOut::default(), "they are no files of the person");
+}
+
+/// So that the unpacking writes no file through one, whatever names the disk reads as the same.
+#[test]
+fn the_links_of_a_pack_come_after_all_files() {
+    use Of::{File, Link};
+    let (names, _) =
+        kept(&[("a", Link("b")), ("b/one", File("x")), ("b/c", Link("one")), ("b/two", File("x"))]);
+    assert_eq!(names, ["b/one", "b/two", "a", "b/c"]);
 }

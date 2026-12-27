@@ -207,22 +207,22 @@ fn a_moved_folder_is_trusted_by_an_answer_only() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A folder that both agents trust already gets no new question.
+/// The other machine chose what is in it. What an agent trusts, for it or a folder above, was
+/// answered before that came.
 #[test]
-fn a_new_folder_that_the_agents_trust_does_not_wait() {
+fn an_agents_trust_is_no_answer_for_a_new_folder() {
     let (root, paths, work) = scratch("hold-agents");
     let made = work.join("made").to_string_lossy().into_owned();
     std::fs::create_dir_all(&made).unwrap();
     std::fs::write(&paths.claude_json, trusting(&work)).unwrap();
-    let codex = |level: &str| {
-        let text = format!("[projects.\"{made}\"]\ntrust_level = \"{level}\"\n");
-        std::fs::write(&paths.codex_config, text).unwrap();
-    };
-    codex("trusted");
+    let text = format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", work.display());
+    std::fs::write(&paths.codex_config, text).unwrap();
+    assert!(!untrusted(&paths, &made));
+    hold_new(&paths, &made).unwrap();
+    assert!(untrusted(&paths, &made));
+    // The person's answer for it holds, also at the next move.
+    set(&paths, &made, "trusted").unwrap();
     hold_new(&paths, &made).unwrap();
     assert!(!untrusted(&paths, &made));
-    codex("untrusted");
-    hold_new(&paths, &made).unwrap();
-    assert!(untrusted(&paths, &made), "one agent does not");
     let _ = std::fs::remove_dir_all(&root);
 }

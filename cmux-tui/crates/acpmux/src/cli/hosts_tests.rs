@@ -791,7 +791,9 @@ fn an_answer_past_the_limit_is_stopped() {
     let out = run("head -c 100000 /dev/zero; echo why >&2; exit 3").unwrap();
     assert_eq!((out.stdout.len(), out.stderr.as_slice()), (100_000, &b"why\n"[..]));
     assert_eq!(out.status.code(), Some(3));
-    for endless in ["yes", "yes >&2", "yes & yes >&2"] {
+    // The two count together.
+    let both = "head -c 60000 /dev/zero; head -c 60000 /dev/zero >&2";
+    for endless in ["yes", "yes >&2", "yes & yes >&2", both] {
         let why = run(endless).expect_err(endless).to_string();
         assert!(why.contains("more than 100000 bytes"), "{why}");
     }

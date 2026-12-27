@@ -1,5 +1,7 @@
 use super::*;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+#[cfg(target_os = "macos")]
+use tar::EntryType;
 
 fn write(p: &Path, text: &str) {
     fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -391,4 +393,264 @@ fn a_folder_that_forbids_it_is_removed() {
     assert!(said(&[]).starts_with("why. Nothing of it was kept here."));
     let left = said(&["/a/b".into()]);
     assert!(left.contains("could not be removed: /a/b.") && !left.contains("Nothing"), "{left}");
+}
+
+/// What `folder` and the files in it say of themselves on this disk, access rules included.
+fn rules(folder: &Path) -> String {
+    let out = StdCommand::new("/bin/ls").arg("-la").args(ACL).arg(folder).output().unwrap();
+    assert!(out.status.success());
+    // Without the line of the folder above.
+    let said = String::from_utf8(out.stdout).unwrap();
+    said.lines().filter(|l| !l.ends_with(" ..")).collect::<Vec<_>>().join("\n")
+}
+#[cfg(target_os = "macos")]
+const ACL: &[&str] = &["-e"];
+#[cfg(not(target_os = "macos"))]
+const ACL: &[&str] = &[];
+
+/// A folder of the person, with modes and access rules of its own.
+fn mine(at: &Path) -> String {
+    write(&at.join("keep"), "x");
+    write(&at.join("in/deep"), "x");
+    #[cfg(target_os = "macos")]
+    for on in [at.to_path_buf(), at.join("keep"), at.join("in")] {
+        let mut set = StdCommand::new("/bin/chmod");
+        assert!(set.args(["+a", "everyone deny delete"]).arg(on).status().unwrap().success());
+    }
+    fs::set_permissions(at.join("keep"), fs::Permissions::from_mode(0o440)).unwrap();
+    fs::set_permissions(at.join("in"), fs::Permissions::from_mode(0o550)).unwrap();
+    rules(at)
+}
+
+/// A link of the other machine names a folder of the person. The files cannot be removed at once,
+/// so the removal changes modes and rules: of its own files only.
+#[test]
+fn the_removal_changes_nothing_that_a_link_names() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let was = mine(&base.join("mine"));
+    let folder = base.join("in");
+    write(&folder.join("shut/f"), "x");
+    for link in ["way", "shut/way", "shut/zz"] {
+        symlink(base.join("mine"), folder.join(link)).unwrap();
+    }
+    symlink(base.join("mine/keep"), folder.join("shut/file")).unwrap();
+    #[cfg(target_os = "macos")]
+    for (rule, on) in [("everyone deny delete", "shut/f"), ("everyone deny list,search", "shut")] {
+        let set = ["+a", rule, on];
+        let done = StdCommand::new("/bin/chmod").current_dir(&folder).args(set).status();
+        assert!(done.unwrap().success());
+    }
+    fs::set_permissions(folder.join("shut"), fs::Permissions::from_mode(0)).unwrap();
+    remove(&folder).unwrap();
+    assert!(!folder.exists());
+    assert_eq!(rules(&base.join("mine")), was);
+    // A link in the folder's own place goes, and nothing else.
+    symlink(base.join("mine"), &folder).unwrap();
+    remove(&folder).unwrap();
+    assert!(!there(&folder));
+    assert_eq!(rules(&base.join("mine")), was);
+    fs::set_permissions(base.join("mine/in"), fs::Permissions::from_mode(0o750)).unwrap();
+}
+
+/// Deeper than a path can be written, and than a process can hold open.
+#[test]
+fn a_very_deep_folder_is_removed() {
+    let base = tempfile::tempdir().unwrap();
+    let top = base.path().join("in");
+    fs::create_dir(&top).unwrap();
+    let made = StdCommand::new("/bin/sh")
+        .args([
+            "-c",
+            "n=0; while [ $n -lt 3000 ]; do mkdir dddddddddd && cd -P dddddddddd || exit 1; \
+             n=$((n + 1)); done; echo x >f",
+        ])
+        .current_dir(&top)
+        .status();
+    assert!(made.unwrap().success());
+    remove(&top).unwrap();
+    assert!(!top.exists());
+}
+
+/// The whole way of a pack that sets rules on its folders and names one of the person: made here
+/// again, unpacked, refused, removed.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_pack_leaves_the_persons_folder_as_it_was() {
+    use std::io::Read as _;
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    on_apfs(&base);
+    let was = mine(&base.join("mine"));
+    let run = |program: &str, args: &[&str], at: &Path| {
+        let out = StdCommand::new(program).current_dir(at).args(args).output().unwrap();
+        assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    // What a Mac's own tar says of a folder whose files must stay.
+    let theirs = base.join("theirs");
+    write(&theirs.join("d/f"), "x");
+    symlink(base.join("mine"), theirs.join("d/way")).unwrap();
+    run("/bin/chmod", &["+a", "everyone deny delete_child", "d"], &theirs);
+    let honest = run("/usr/bin/tar", &["-cf", "-", "d"], &theirs);
+    run("/bin/chmod", &["-N", "d"], &theirs);
+    for kind in [EntryType::Regular, EntryType::Continuous] {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut out = tar::Builder::new(gz);
+        let mut sent = Vec::new();
+        for entry in tar::Archive::new(&honest[..]).entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let name = entry.path().unwrap().to_string_lossy().into_owned();
+            let mut header = entry.header().clone();
+            if name.contains("._") {
+                header.set_entry_type(kind);
+                header.set_cksum();
+            }
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            out.append(&header, &bytes[..]).unwrap();
+            sent.push(name);
+        }
+        assert!(sent.iter().any(|name| name == "._d"), "{sent:?}");
+        let pack = out.into_inner().unwrap().finish().unwrap();
+        let tree = base.join("private/tree");
+        let unpacked = |pack: &[u8]| {
+            let mut input = format!("{}\n", tree.display()).into_bytes();
+            input.extend_from_slice(pack);
+            assert!(run_here(files::UNPACK_SCRIPT, &input).unwrap().ok);
+        };
+        let ruled = || rules(&tree.join("d")).contains("deny delete_child");
+        // The pack as it was sent, so that this shows something: its rules do land.
+        unpacked(&pack);
+        let lands = ruled();
+        remove(&base.join("private")).unwrap();
+        assert_eq!(rules(&base.join("mine")), was, "{kind:?}");
+        assert!(lands, "{kind:?}: this Mac's tar set no rule");
+
+        let (pack, _) = pack::clean(&pack, 1 << 20).unwrap();
+        unpacked(&pack);
+        assert!(!ruled(), "{kind:?}");
+        let why = format!("{:#}", look(&tree, &tree).unwrap_err());
+        assert!(why.contains("leaves them: d/way"), "{why}");
+        remove(&base.join("private")).unwrap();
+        assert!(!base.join("private").exists());
+        assert_eq!(rules(&base.join("mine")), was, "{kind:?}");
+    }
+    fs::set_permissions(base.join("mine/in"), fs::Permissions::from_mode(0o750)).unwrap();
+}
+
+/// A repository whose files say how git writes them larger, bundled: its folder, commit and
+/// bundle.
+fn swelling(base: &Path) -> (PathBuf, String, Vec<u8>) {
+    let work = base.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let run = |args: &[&str]| {
+        let out = StdCommand::new("git")
+            .current_dir(&work)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    run(&["init", "-q", "-b", "one"]);
+    write(&work.join("a.txt"), &"$Id$\n".repeat(1000));
+    run(&["add", "a.txt"]);
+    write(
+        &work.join(".gitattributes"),
+        "*.txt text eol=crlf ident working-tree-encoding=UTF-32LE\n",
+    );
+    run(&["add", ".gitattributes"]);
+    run(&["commit", "-qm", "x"]);
+    run(&["bundle", "create", "-q", "../b", "HEAD", "--branches"]);
+    let head = String::from_utf8(run(&["rev-parse", "HEAD"])).unwrap().trim().to_owned();
+    (work, head, fs::read(base.join("b")).unwrap())
+}
+
+/// git can write a file many times larger than what it keeps of it, past what was measured.
+#[test]
+fn git_writes_another_machines_files_as_it_keeps_them() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let (_, head, bundle) = swelling(&base);
+    let tree = base.join("tree").to_string_lossy().into_owned();
+    let there = unbundle_folder("", &tree, "one", "", &head, &bundle, true).unwrap();
+    let size = |name: &str| fs::metadata(Path::new(&there).join(name)).unwrap().len();
+    assert_eq!(size("a.txt"), 5000);
+    let new = format!(
+        "diff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n\
+         +++ b/b.txt\n@@ -0,0 +1,1000 @@\n{}",
+        "+$Id$\n".repeat(1000)
+    );
+    let carry = Carry {
+        base: head,
+        patch: new.into_bytes(),
+        staged_patch: Vec::new(),
+        intent_to_add: Vec::new(),
+        intent_placeholders: Vec::new(),
+        affected_paths: b"b.txt\0".to_vec(),
+        recovery_paths: b"b.txt\0".to_vec(),
+        files: 1,
+        left_out: Vec::new(),
+    };
+    apply_carry("", &there, &carry, true).unwrap();
+    assert_eq!(size("b.txt"), 5000);
+}
+
+/// The other machine lists the names that its changes are about. Only the changes themselves are
+/// used: a name in a list can be any path.
+#[test]
+fn another_machines_list_of_names_is_not_followed() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let (_, head, bundle) = swelling(&base);
+    let tree = base.join("tree").to_string_lossy().into_owned();
+    let there = unbundle_folder("", &tree, "one", "", &head, &bundle, true).unwrap();
+    // One that nobody can read stops a script that copies it.
+    let shut = base.join("shut");
+    write(&shut.join("f"), "x");
+    fs::set_permissions(shut.join("f"), fs::Permissions::from_mode(0)).unwrap();
+    let names = b"../shut/f\0".to_vec();
+    let new = "diff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..1111111\n\
+               --- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+x\n";
+    let carry = Carry {
+        base: head,
+        patch: new.into(),
+        staged_patch: Vec::new(),
+        intent_to_add: b"b.txt\0../shut/f\0".to_vec(),
+        intent_placeholders: b"no archive".to_vec(),
+        affected_paths: names.clone(),
+        recovery_paths: names,
+        files: 1,
+        left_out: Vec::new(),
+    };
+    apply_carry("", &there, &carry, true).unwrap();
+    assert!(Path::new(&there).join("b.txt").exists());
+    let status = StdCommand::new("git").args(["-C", &there, "status", "--porcelain"]).output();
+    let status = String::from_utf8(status.unwrap().stdout).unwrap();
+    assert!(status.contains(" A b.txt"), "{status}");
+}
+
+/// Only what a move made: a folder with a name of ours, whose lock can be read and is free.
+#[test]
+fn only_folders_of_moves_are_swept() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let name = |c: &str| c.repeat(24);
+    for folder in ["notes", &name("a"), &name("b"), &name("c")] {
+        write(&base.join(folder).join("tree/f"), "x");
+    }
+    for folder in ["notes", &name("a")] {
+        write(&base.join(folder).join(LOCK), "");
+    }
+    // One whose lock is a link, and one that has none.
+    write(&base.join("mine"), "x");
+    symlink(base.join("mine"), base.join(name("b")).join(LOCK)).unwrap();
+    symlink(base.join("notes"), base.join(name("d"))).unwrap();
+    sweep(&base).unwrap();
+    assert!(!base.join(name("a")).exists());
+    for stays in ["notes", &name("b"), &name("c"), &name("d")] {
+        assert!(base.join(stays).join("tree/f").exists(), "{stays}");
+    }
 }

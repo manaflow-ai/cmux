@@ -523,12 +523,12 @@ async fn a_move_removes_what_a_killed_one_left() {
     let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
     let there = Daemon::with_env("left-there", None, env.clone(), &[], "approve-all").await;
     let here = Daemon::with_env("left-here", Some(&there), env, &[], "ask").await;
-    let old = here.home.join("incoming/old");
+    let old = here.home.join("incoming").join("a".repeat(24));
     std::fs::create_dir_all(old.join("tree/in")).unwrap();
     std::fs::write(old.join("tree/in/f"), "x").unwrap();
     std::fs::write(old.join("lock"), "").unwrap();
     // One of a move that still runs: its lock is held.
-    let busy = here.home.join("incoming/busy");
+    let busy = here.home.join("incoming").join("b".repeat(24));
     std::fs::create_dir_all(busy.join("tree")).unwrap();
     let lock = std::fs::File::create(busy.join("lock")).unwrap();
     lock.lock().unwrap();
