@@ -45,7 +45,7 @@ use std::sync::atomic::Ordering;
 pub const TAG: &str = "acpmux.sessionHold";
 const HELD: &str = "on";
 /// Held as [`HELD`] since a target-only machine moved the chat here (`mesh_target_only.rs`): reading
-/// it does not let it go, only the person's own prompt or release ([`ends_moved_hold`]).
+/// it does not let it go, only the person's own prompt or release ([`moved_hold_check`]).
 pub(super) const HELD_MOVED: &str = "moved";
 const RELEASED: &str = "released";
 /// The fleet hold, in the acpmux home.
@@ -243,9 +243,10 @@ fn tag_of(session: &Session) -> Option<String> {
         .map(|t| t.value.clone())
 }
 
-/// Whether request `m` with `params` would end the hold of a chat another machine wrote
+/// Refuses request `m` with `params` when it would end the hold of a chat another machine wrote
 /// ([`HELD_MOVED`]), or replace it with one a program can end: a release, or a change of its tag.
-pub(super) fn ends_moved_hold(hub: &Hub, m: &str, params: &Value) -> bool {
+/// Asked of a connection that is not the person's (`person.rs` `person_check`).
+pub(super) fn moved_hold_check(hub: &Hub, m: &str, params: &Value) -> Result<(), RpcError> {
     let asks = match m {
         method::MUX_SESSION_HOLD => params.get("held") == Some(&Value::Bool(false)),
         method::MUX_TAG => {
@@ -257,10 +258,11 @@ pub(super) fn ends_moved_hold(hub: &Hub, m: &str, params: &Value) -> bool {
         }
         _ => false,
     };
-    asks && crate::server::session_key(params)
-        .ok()
-        .and_then(|k| hub.resolve(k).ok())
-        .is_some_and(|s| tag_of(&s).as_deref() == Some(HELD_MOVED))
+    let session = || hub.resolve(crate::server::session_key(params).ok()?).ok();
+    if asks && session().is_some_and(|s| tag_of(&s).as_deref() == Some(HELD_MOVED)) {
+        return Err(person::person_required("continuing a chat that came from another machine"));
+    }
+    Ok(())
 }
 
 /// Whether a prompt only points at messages already in the inbox: acpmux's inbox notice or digest.
@@ -296,7 +298,7 @@ fn terminal_error(session: &Session, stopped: bool) -> RpcError {
         }
     }
     if tag_of(session).as_deref() == Some(HELD_MOVED) {
-        // `session release` cannot end this one either (`ends_moved_hold`).
+        // `session release` cannot end this one either (`moved_hold_check`).
         return RpcError::invalid_params(
             "This chat came from another machine and waits for you, so your message was not sent. To continue it, send a message in the cmux app.",
         )
