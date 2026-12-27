@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52086236535",
+  "recorded_at": "2026-12-27T09:23:46Z",
+  "reason": "cmux-tui b4e90658a90b changes the image's cmux-tui (pinned ffc9b1f6ea97)",
+  "dry_run": false,
+  "cmux_tui": "b4e90658a90b127a6873c4d78de3101693f6d5d6",
+  "fixes": [
+    {
+      "sha": "b4e90658a90b127a6873c4d78de3101693f6d5d6",
+      "mergedAt": "2026-12-27T00:54:21-08:00",
+      "subject": "perf(acpmux): drop cold peer OnDisk row mirrors and bound ControlBus retention (#89997)"
+    },
+    {
+      "sha": "3e5c5878163066ae942f02aab5d4da4d15a0efcb",
+      "mergedAt": "2026-12-27T08:42:03Z",
+      "subject": "fix(acpmux): detach failed cold-start child and recover stale -32002 sessions (#89962)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T09:23:46Z",
+    "snapshot_id": "sh-e21d70e3e47d4a4eac8e3b6185009f7f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52086236535): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1ab723e9343e5bfbe73e61f60f04606215874dfc",
+    "image": "cloud-native-auto-b4e90658-52086236535-1",
+    "revision": "ci-52086236535-1",
+    "at": "2026-12-27T09:23:46Z"
+  },
+  "rolled_back": false
+}
