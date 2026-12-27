@@ -222,6 +222,21 @@ class PackWebviewsChunksTests(unittest.TestCase):
         words_bytes = b"\n".join(f"word{i:04d}".encode() for i in range(2048)) + b"\n"
         (server / "pairing-words.txt").write_bytes(words_bytes)
 
+        messages_lab = res / "CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources"
+        messages_lab.mkdir(parents=True)
+        springs_bytes = b'{"transcript.send":{"components":[' + b'{"duration":0.3,"bounce":0.1},' * 400 + b'{}]}}'
+        (messages_lab / "springs.json").write_bytes(springs_bytes)
+
+        updater = res / "CmuxNext_CmuxNextUpdater.bundle/Contents/Resources"
+        updater.mkdir(parents=True)
+        keys_bytes = b'{"keys":[' + b'{"id":"0123456789abcdef","ed25519":"AAAA"},' * 200 + b'{}]}'
+        (updater / "web-update-keys.json").write_bytes(keys_bytes)
+
+        question = res / "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures"
+        question.mkdir(parents=True)
+        fixture_bytes = b'{"request":{"html":"' + b"<div>preview</div>" * 400 + b'"}}'
+        (question / "pending-with-html-preview.request.json").write_bytes(fixture_bytes)
+
         cache = Path(self.tmp.name) / "cache"
         rc = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
         self.assertEqual(rc, 0)
@@ -235,6 +250,12 @@ class PackWebviewsChunksTests(unittest.TestCase):
             ("CmuxNext_CmuxNextBrowser.bundle/Contents/Resources/cmux_cef_shim.h", header_bytes),
             ("CmuxNext_CmuxNextBrowser.bundle/Contents/Resources/TopLevelDomains.txt", tld_bytes),
             ("CmuxNext_CmuxNextServer.bundle/Contents/Resources/pairing-words.txt", words_bytes),
+            ("CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources/springs.json", springs_bytes),
+            ("CmuxNext_CmuxNextUpdater.bundle/Contents/Resources/web-update-keys.json", keys_bytes),
+            (
+                "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures/pending-with-html-preview.request.json",
+                fixture_bytes,
+            ),
         ]:
             raw_path = res / rel
             packed_path = raw_path.with_name(raw_path.name + ".deflate")

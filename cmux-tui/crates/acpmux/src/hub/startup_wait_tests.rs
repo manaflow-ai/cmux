@@ -169,3 +169,38 @@ fn the_error_says_what_each_phase_is_doing() {
     let store = super::startup::startup_wait_error("loading-store", wait);
     assert!(store.message.contains("session index"), "{}", store.message);
 }
+
+/// A chat created via `new_session` after the startup store list completed cannot be discovered
+/// by late host readoption and must not block in `wait_adopted` while unrelated hosts adopt.
+#[tokio::test]
+async fn a_session_created_during_startup_adoption_does_not_wait_for_unrelated_hosts() {
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake"
+    }))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    hub.adoption_ready.send_replace(false);
+    hub.load_plan.lock().unwrap().listed = true;
+    let within = std::time::Duration::from_millis(50);
+
+    let created = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
+        .await
+        .expect("new_session succeeds during adoption");
+
+    assert!(
+        hub.chat_adopted_now(&created.id),
+        "a newly created session must not wait for startup adoption"
+    );
+    tokio::time::timeout(within, hub.wait_adopted(&created))
+        .await
+        .expect("wait_adopted returned immediately for a newly created session");
+    assert!(
+        tokio::time::timeout(within, hub.wait_chat_adopted("late-host")).await.is_err(),
+        "a pre-existing listed chat still waits for late host readoption"
+    );
+}

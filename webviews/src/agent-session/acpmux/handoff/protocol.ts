@@ -1,3 +1,4 @@
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import { translate } from "../i18n";
 import { servesOperation } from "../operations";
 import { invalidReply } from "../invalidReply";
@@ -92,10 +93,8 @@ function session(value: unknown): HandoffSession {
 }
 
 /** Refuse malformed owner data before using it for selection, permission labels or startup. */
-const utf8Encoder = new TextEncoder();
 const HANDOFF_STATES = new Set(["draft", "starting", "started", "discarded"]);
-const exceedsUtf8 = (text: string, maxBytes: number) =>
-  text.length > maxBytes || (text.length * 3 > maxBytes && utf8Encoder.encode(text).byteLength > maxBytes);
+const exceedsUtf8 = utf8ExceedsBytes;
 
 export function handoffRecord(value: unknown): Handoff {
   const record = object(value);

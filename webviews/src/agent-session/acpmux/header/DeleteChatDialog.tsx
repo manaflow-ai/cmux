@@ -31,8 +31,18 @@ function DeleteChatDialogView({
       className="ui-glass ui-glass-floats acpmux-delete-dialog"
       initialFocus={confirm}
       onKeyDown={(event) => {
+        if (
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return;
         if (event.key !== "Enter" || (event.target as HTMLElement).closest("button")) return;
         event.preventDefault();
+        event.stopPropagation();
         onConfirm();
       }}
     >

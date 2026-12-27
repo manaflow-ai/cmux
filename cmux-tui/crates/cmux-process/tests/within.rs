@@ -1,8 +1,6 @@
 //! The bounded calls end at their bound, with the child's whole process group, and name the
 //! program in the error.
 
-#![cfg(unix)]
-
 use cmux_process::{Command, OUTPUT_DRAIN};
 use std::io::ErrorKind;
 use std::time::{Duration, Instant};

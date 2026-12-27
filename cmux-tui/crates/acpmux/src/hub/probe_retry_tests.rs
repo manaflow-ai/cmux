@@ -281,19 +281,26 @@ fn a_later_transient_failure_after_a_sign_in_refusal_is_retried() {
     assert_eq!(state.view("kiro"), (None, false, true));
 }
 
-/// Missing executables (`pi`) and signed-out harnesses (`unii`) stand immediately without entering
-/// the 10 s / 30 s retry loop, and their re-probe age backs off exponentially (1 m -> 2 m -> 10 m
-/// -> 30 m) across consecutive failures until an answer clears the streak.
+/// Missing executables (`pi`) and signed-out / deprecated harnesses (`unii`, `muse`, `gemini`,
+/// `openrouter`) stand immediately without entering the 10 s / 30 s retry loop, and their age-based
+/// background re-probe uses [`STANDING_REPROBE_BACKOFF`] (15 m -> 30 m) so signed-out/uninstalled
+/// harnesses do not storm `_acpmux/models` every 1-2 minutes while auth-file, binary, and health
+/// hooks still re-probe immediately on sign-in or install.
 #[test]
-fn missing_executable_and_uniichat_signed_out_stand_and_back_off_exponentially() {
+fn missing_executable_and_signed_out_stand_and_use_standing_backoff() {
     for (harness, reason) in [
         ("pi", "Internal error: Could not start pi: executable not found"),
         ("unii", "UniiChat: this computer is not signed in to uniichat.com. Run `unii login`."),
+        ("muse", "Authentication required: Muse Code is not signed in. Run `muse login`."),
+        ("openrouter", "Connect OpenRouter in Models"),
+        ("gemini", "This client is no longer supported for Gemini Code Assist for individuals."),
     ] {
         let mut state = ProbeState::default();
-        for (idx, expected_age) in FAILED_REPROBE_BACKOFF.iter().copied().enumerate() {
+        for (idx, expected_age) in STANDING_REPROBE_BACKOFF.iter().copied().enumerate() {
             let (_, generation) =
                 state.started_with_generation(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
+            assert!(state.is_running(harness, ProbeKind::Acp));
+            assert!(state.is_active(harness, ProbeKind::Acp));
             assert_eq!(
                 state.failed_for_generation(harness, ProbeKind::Acp, generation, reason),
                 Some(AfterFailure::Stands { changed: idx == 0 }),
@@ -305,34 +312,54 @@ fn missing_executable_and_uniichat_signed_out_stand_and_back_off_exponentially()
                 "{harness} attempt {idx}: never reads Checking"
             );
             state.ended(harness, ProbeKind::Acp);
+            assert!(!state.is_running(harness, ProbeKind::Acp));
+            assert!(!state.is_active(harness, ProbeKind::Acp));
             assert_eq!(
                 state.reprobe_ages().get(harness).copied(),
                 Some(expected_age),
                 "{harness} attempt {idx}: backoff mismatch"
             );
         }
-        // Further failures stay capped at the maximum backoff (30 m).
+        // Further failures stay capped at the maximum standing backoff (30 m).
         let (_, generation) =
             state.started_with_generation(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
         state.failed_for_generation(harness, ProbeKind::Acp, generation, reason);
         state.ended(harness, ProbeKind::Acp);
         assert_eq!(
             state.reprobe_ages().get(harness).copied(),
-            FAILED_REPROBE_BACKOFF.last().copied(),
+            STANDING_REPROBE_BACKOFF.last().copied(),
             "{harness}: stays capped"
         );
         // Once the harness answers (installed or signed in), its streak and backoff clear.
         assert!(state.answered(harness, Some(ProbeKind::Acp)));
         assert!(!state.reprobe_ages().contains_key(harness));
-        // A future failure starts back at the first backoff step (60 s).
+        // A future failure starts back at the first standing backoff step (15 m).
         let (_, generation) =
             state.started_with_generation(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
         state.failed_for_generation(harness, ProbeKind::Acp, generation, reason);
         state.ended(harness, ProbeKind::Acp);
         assert_eq!(
             state.reprobe_ages().get(harness).copied(),
-            Some(FAILED_REPROBE_AGE),
+            STANDING_REPROBE_BACKOFF.first().copied(),
             "{harness}: streak reset after answer"
         );
+    }
+}
+
+/// Exhausted transient failures still use [`FAILED_REPROBE_BACKOFF`] (1 m -> 2 m -> 10 m -> 30 m)
+/// so a temporarily wedged or offline harness recovers quickly on the next picker read.
+#[test]
+fn exhausted_transient_failures_use_failed_reprobe_backoff() {
+    let mut state = ProbeState::default();
+    // First episode exhausts the 10 s / 30 s retries -> streak = 1 -> 1 m.
+    for _ in 0..PROBE_RETRY_DELAYS.len() {
+        assert!(matches!(fail(&mut state), AfterFailure::Retry { .. }));
+    }
+    assert_eq!(fail(&mut state), AfterFailure::Stands { changed: true });
+    assert_eq!(state.reprobe_ages().get("codex").copied(), Some(FAILED_REPROBE_BACKOFF[0]));
+    // Subsequent failing re-probes advance along FAILED_REPROBE_BACKOFF (2 m -> 10 m -> 30 m).
+    for expected_age in &FAILED_REPROBE_BACKOFF[1..] {
+        assert_eq!(fail(&mut state), AfterFailure::Stands { changed: false });
+        assert_eq!(state.reprobe_ages().get("codex").copied(), Some(*expected_age));
     }
 }
