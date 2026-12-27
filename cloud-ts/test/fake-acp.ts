@@ -134,6 +134,8 @@ async function prompt(s: Session, blocks: any[]): Promise<Record<string, unknown
         appendFileSync(process.env.FAKE_ACP_EFFECT, "once\n");
         update(sid, { sessionUpdate: "tool_call", toolCallId: "write", title: "Append", status: "completed" });
       }
+      // Fill the real machine replay buffer without sleeping between updates.
+      if (args[0] === "burst") for (let i = 0; i < 4001; i++) text(sid, "x");
       text(sid, r ? `model ${r.status} ${(await r.text()).slice(0, 200)}` : "model unreachable");
       break;
     }

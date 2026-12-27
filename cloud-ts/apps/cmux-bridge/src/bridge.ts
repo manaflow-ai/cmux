@@ -1188,18 +1188,12 @@ export class Bridge {
           this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine",
         );
         if (replayFrom !== undefined) {
-          // A completed turn may be entirely behind the live cursor after a reload.
-          // Never infer success from idle or from the next prompt's end.
+          // Replay can lose both our end and the next turn's start. Adjacency
+          // (including the live cursor's inferred ends) cannot prove completion.
           const history = await this.within(this.client.events(s.threadId, replayFrom), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's history");
-          let ours = false;
-          for (const { ev } of history) {
-            if (ev.t === "turn_start") ours = ev.id === promptId;
-            if (ev.t === "turn_end" && ours) {
-              turn.ends.set(promptId, ev.stop);
-              break;
-            }
-          }
-          if (!turn.ends.has(promptId)) throw new Error("Cloud already accepted this prompt. Reload the chat to check its outcome.");
+          const end = history.find(({ ev }) => ev.t === "turn_end" && ev.id === promptId)?.ev;
+          if (!promptId || end?.t !== "turn_end") throw new Error("Cloud already accepted this prompt. Reload the chat to check its outcome.");
+          turn.ends.set(promptId, end.stop);
         }
         turn.asking = false;
         if (!turn.steered) turn.promptId = promptId;
@@ -1313,7 +1307,7 @@ export class Bridge {
     }
     // Stop during placement logs a cancelled end without a start. Only the bridge creating
     // the thread knows that end belongs to its first logged prompt, never a queued follow-up.
-    const ended = s.running ?? (turn?.starting && ev.stop === "cancelled" ? turn.promptId : undefined);
+    const ended = ev.id ?? s.running ?? (turn?.starting && ev.stop === "cancelled" ? turn.promptId : undefined);
     s.running = undefined;
     // An end in the history that names no prompt may be any turn's.
     if (!turn || (!live && !ended)) return;

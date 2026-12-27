@@ -12,7 +12,14 @@ async function until(label: string, ok: () => boolean) {
     if (performance.now() > end) throw new Error(label);
 }
 
-test("a retry from a second store after commit cannot repeat the model or tool", async () => {
+test("a retry from a second store after commit cannot repeat the model or tool", () => retry(), 30_000);
+for (const stop of ["error", "cancelled"] as const) {
+  for (const replay of ["complete", "evicted", "untagged"] as const) {
+    test(`retry after ${stop} followed by another success (${replay} end)`, () => retry({ stop, replay }), 30_000);
+  }
+}
+
+async function retry(loss?: { stop: "error" | "cancelled"; replay: "complete" | "evicted" | "untagged" }) {
   const dir = tempDir("submit");
   const saved = process.env.CLOUD_TS_PI_ACP;
   const release = Promise.withResolvers<void>();
@@ -28,21 +35,24 @@ test("a retry from a second store after commit cannot repeat the model or tool",
   const bridges: Bridge[] = [];
   let stop: (() => void | Promise<void>) | undefined;
   try {
-    process.env.CLOUD_TS_PI_ACP = `env FAKE_ACP_STATE=${dir} FAKE_ACP_EFFECT=${committed} OPENAI_BASE_URL=http://127.0.0.1:${model.port} OPENAI_API_KEY=fixture bun ${join(import.meta.dir, "fake-acp.ts")}`;
+    process.env.CLOUD_TS_PI_ACP = `env FAKE_ACP_STATE=${dir} FAKE_ACP_LOG=${dir}/adapter.log FAKE_ACP_EFFECT=${committed} OPENAI_BASE_URL=http://127.0.0.1:${model.port} OPENAI_API_KEY=fixture bun ${join(import.meta.dir, "fake-acp.ts")}`;
     const app = await start({ port: 0, dataDir: join(dir, "control"), pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [] });
     stop = () => app.stop();
     const client = new CloudClient({ baseUrl: app.url });
     const sessionId = `cv2_${crypto.randomUUID()}`;
     let link!: ReturnType<typeof app.control.onMachineOpen>;
     const receive = app.control.onMachineMessage.bind(app.control);
-    // Hold the final event and every subsequent frame in wire order. The
-    // model and the disposable append have finished, but Control cannot tell.
+    // Hold the first end and every subsequent frame in wire order.
     const held: Parameters<typeof receive>[] = [];
     let holdEnd = true;
     app.control.onMachineMessage = (machine, socket, msg) => {
       if (holdEnd && (held.length || (msg.op === "session.event" && msg.ev.t === "turn_end"))) {
         held.push([machine, socket, msg]);
         return;
+      }
+      // Older machines sent ends without a prompt ID.
+      if (loss?.replay === "untagged" && msg.op === "session.event" && msg.ev.t === "turn_end") {
+        msg = { ...msg, ev: { t: "turn_end", stop: msg.ev.stop } };
       }
       receive(machine, socket, msg);
       if (msg.op === "hello") link = socket;
@@ -77,6 +87,47 @@ test("a retry from a second store after commit cannot repeat the model or tool",
       await release.promise;
       throw new Error("ack lost");
     };
+    if (loss) {
+      const stopReason = loss.stop;
+      const gap = loss.replay === "evicted";
+      const text = stopReason === "error" ? "!fail" : "!slow 2000";
+      const first = a.send("lost", text);
+      if (stopReason === "cancelled") {
+        await until("adapter running", () => events().some((e) => e.t === "text" && e.text === "tick0 "));
+        await client.cancel(id);
+      }
+      await until("lost end", () => held.length > 0);
+      expect(held[0]![2]).toMatchObject({ op: "session.event", ev: { t: "turn_end", stop: stopReason } });
+      release.resolve();
+      await expect(first).rejects.toThrow("ack lost");
+      a.close();
+      app.control.prompt = real;
+
+      const later = gap ? "!model burst" : "!model";
+      const { promptId } = await client.prompt(id, later, { submissionId: "later" });
+      await until("second end", () => held.some(([, , m]) => m.op === "session.event" && m.ev.t === "turn_end" && m.ev.stop === "end_turn"));
+      expect(held.some(([, , m]) => m.op === "session.event" && m.ev.t === "turn_start" && m.ev.id === promptId)).toBe(true);
+      // Discard the held frames. Only the machine's own bounded replay can
+      // restore them. A long reply evicts both the first end and second start.
+      holdEnd = false;
+      const old = link;
+      old.close!();
+      await until("replayed", () => link !== old && events().some((e) => e.t === "turn_end" && e.stop === "end_turn"));
+      expect(events().filter((e) => e.t === "turn_start")).toHaveLength(gap ? 1 : 2);
+      expect(events().filter((e) => e.t === "turn_end")).toHaveLength(gap ? 1 : 2);
+      const b = await open("b");
+      const retried = b.send("lost", text);
+      if (loss.replay !== "complete") await expect(retried).rejects.toThrow("already accepted");
+      else if (stopReason === "error") await expect(retried).rejects.toThrow("failed");
+      else expect(await retried).toMatchObject({ stopReason: "cancelled" });
+      if (loss.replay === "untagged") await expect(b.send("later", later)).rejects.toThrow("already accepted");
+      else expect(await b.send("later", later)).toMatchObject({ stopReason: "end_turn" });
+      expect(events().filter((e) => e.t === "user")).toHaveLength(2);
+      expect(readFileSync(join(dir, "adapter.log"), "utf8").split("\n").filter((m) => m === "session/prompt")).toHaveLength(2);
+      expect(calls).toBe(1);
+      expect(readFileSync(committed, "utf8")).toBe("once\n");
+      return;
+    }
     const first = a.send("submit-1");
     await until("committed before HTTP answer", () => held.length > 0);
     expect(readFileSync(committed, "utf8")).toBe("once\n");
@@ -137,4 +188,4 @@ test("a retry from a second store after commit cannot repeat the model or tool",
     else process.env.CLOUD_TS_PI_ACP = saved;
     removeDir(dir);
   }
-}, 30_000);
+}
