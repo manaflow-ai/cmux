@@ -247,8 +247,180 @@ fn quota_spam_is_collapsed_without_touching_normal_replies() {
     assert!(collapsed.contains("[… 2 repeated quota notices collapsed …]"), "{collapsed}");
     assert!(!collapsed.contains("Resets in 25m56s."), "{collapsed}");
 
-    let normal = "fn main() {\n    println!(\"hello\");\n}\n";
+    let normal = "fn main() {\n    println!(\"hello\");\n}";
     assert_eq!(collapse_quota_spam(normal), normal);
+
+    // Code fences and quoted string literals containing quota text must never be collapsed.
+    let code_example = "```rust\n\
+        let a = \"Individual quota reached. Resets in 10m.\";\n\
+        let b = \"Individual quota reached. Resets in 5m.\";\n\
+        ```";
+    assert_eq!(collapse_quota_spam(code_example), code_example);
+
+    let quoted_prose = "Example 1: \"Individual quota reached. Resets in 10m.\"\n\
+        Example 2: \"Individual quota reached. Resets in 5m.\"";
+    assert_eq!(collapse_quota_spam(quoted_prose), quoted_prose);
+}
+
+#[test]
+fn workspace_state_and_streaming_quota_filter_handle_edge_cases() {
+    let rec = |seq: u64, kind: &str, msg: Value| EventRecord {
+        seq,
+        at: seq,
+        dir: "agent".into(),
+        kind: kind.into(),
+        msg,
+        host_seq: None,
+    };
+    let mut records = vec![
+        EventRecord {
+            seq: 1,
+            at: 1,
+            dir: "mux".into(),
+            kind: "user_message".into(),
+            msg: json!({"text": "Run checks"}),
+            host_seq: None,
+        },
+        // 1. In-progress edit that later fails must NOT appear in files_modified.
+        rec(
+            2,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": "e-fail",
+                "kind": "edit",
+                "status": "in_progress",
+                "rawInput": {"file_path": "/repo/src/refused.rs"}
+            }}}),
+        ),
+        rec(
+            3,
+            "tool_call_update",
+            json!({"params": {"update": {
+                "toolCallId": "e-fail",
+                "status": "failed"
+            }}}),
+        ),
+        // 2. In-progress edit that completes in a later update DOES appear in files_modified.
+        rec(
+            4,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": "e-ok",
+                "kind": "edit",
+                "status": "in_progress",
+                "_meta": {"acpmux": {"canonicalPath": "/repo/src/notes.txt"}},
+                "rawInput": {"file_path": "./notes.txt"}
+            }}}),
+        ),
+        rec(
+            5,
+            "tool_call_update",
+            json!({"params": {"update": {
+                "toolCallId": "e-ok",
+                "status": "completed"
+            }}}),
+        ),
+        // 3. OpenCode command keeps status=completed with nonzero rawOutput.exit_code.
+        rec(
+            6,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": "cmd-oc",
+                "kind": "execute",
+                "status": "in_progress",
+                "rawInput": {"command": "cargo clippy --workspace"}
+            }}}),
+        ),
+        rec(
+            7,
+            "tool_call_update",
+            json!({"params": {"update": {
+                "toolCallId": "cmd-oc",
+                "status": "completed",
+                "rawOutput": {"exit_code": 101}
+            }}}),
+        ),
+    ];
+
+    // 4. Read 20 files, then edit them all to free read slots, then read file 20.
+    let mut seq = 8u64;
+    for i in 0..20 {
+        records.push(rec(
+            seq,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": format!("r{i}"),
+                "kind": "read",
+                "status": "completed",
+                "_meta": {"acpmux": {"canonicalPath": format!("/repo/src/r{i}.rs")}},
+                "rawInput": {"file_path": format!("./src/r{i}.rs")}
+            }}}),
+        ));
+        seq += 1;
+        records.push(rec(
+            seq,
+            "tool_call",
+            json!({"params": {"update": {
+                "toolCallId": format!("w{i}"),
+                "kind": "edit",
+                "status": "completed",
+                "_meta": {"acpmux": {"canonicalPath": format!("/repo/src/r{i}.rs")}},
+                "rawInput": {"file_path": format!("./src/r{i}.rs")}
+            }}}),
+        ));
+        seq += 1;
+    }
+    records.push(rec(
+        seq,
+        "tool_call",
+        json!({"params": {"update": {
+            "toolCallId": "r-after",
+            "kind": "read",
+            "status": "completed",
+            "rawInput": {"file_path": "/repo/src/after_edits.rs"}
+        }}}),
+    ));
+    seq += 1;
+
+    // 5. Real assistant answer followed by more quota spam than max_chars must retain the answer.
+    records.push(rec(
+        seq,
+        "agent_message_chunk",
+        json!({"params": {"update": {"content": {"text": "Root cause fixed in src/notes.txt.\n\n"}}}}),
+    ));
+    seq += 1;
+    for i in 0..120 {
+        records.push(rec(
+            seq,
+            "agent_message_chunk",
+            json!({"params": {"update": {"content": {"text": format!(
+                "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in {i}m.\n\n"
+            )}}}}),
+        ));
+        seq += 1;
+    }
+
+    let mut b = TranscriptBuilder::with_cwd(4_000, Some(std::path::PathBuf::from("/repo")));
+    for r in &records {
+        b.read(r);
+    }
+    let out = b.finish().unwrap();
+    assert!(!out.contains("src/refused.rs"), "failed edit leaked: {out}");
+    assert!(out.contains("- src/notes.txt"), "completed pending edit missing: {out}");
+    assert!(!out.contains("./notes.txt"), "alias leaked alongside canonicalPath: {out}");
+    assert!(
+        out.contains("failed_commands:\n- cargo clippy --workspace\n"),
+        "nonzero exit_code missed: {out}"
+    );
+    assert!(
+        out.contains("files_read:\n- src/after_edits.rs\n"),
+        "read slot not freed after promotion to modified: {out}"
+    );
+    assert!(
+        out.contains("Root cause fixed in src/notes.txt."),
+        "quota spam evicted real answer: {out}"
+    );
+    assert!(out.contains("[… 119 repeated quota notices collapsed …]"), "{out}");
 }
 
 #[tokio::test]
