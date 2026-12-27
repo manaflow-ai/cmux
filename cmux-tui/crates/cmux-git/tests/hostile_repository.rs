@@ -755,3 +755,38 @@ fn a_list_of_names_that_git_did_not_end_stops_the_read() {
         assert!(out.status.success(), "{ends}: {}", String::from_utf8_lossy(&out.stdout));
     }
 }
+
+/// `GIT_CONFIG_PARAMETERS` comes before every setting that a run makes, so a run takes none from
+/// the environment of its process. Runs itself again with one.
+#[test]
+fn settings_in_the_environment_start_no_program() {
+    const AT: &str = "CMUX_TEST_GIT_PARAMETERS_AT";
+    if let Some(root) = std::env::var_os(AT) {
+        let root = Path::new(&root);
+        read_changes(root, "unstaged");
+        let status = ["status", "--porcelain"];
+        let limit = std::time::Duration::from_secs(20);
+        assert!(cmux_git::unasked::read_all(root, &status, limit).is_some(), "a clean read");
+        return;
+    }
+    let scratch = Scratch::new("environment");
+    let root = scratch.0.join("repository");
+    new_repository(&root);
+    let set = format!("'core.fsmonitor={}; :'", scratch.touch_marker().replace('\'', ""));
+    let plain = Command::new("git")
+        .args(["status"])
+        .current_dir(&root)
+        .env("GIT_CONFIG_PARAMETERS", &set)
+        .output()
+        .expect("run git");
+    assert!(plain.status.success());
+    std::fs::remove_file(scratch.marker()).expect("the plain git starts it");
+    let out = Command::new(std::env::current_exe().expect("this test"))
+        .args(["--exact", "settings_in_the_environment_start_no_program"])
+        .env(AT, &root)
+        .env("GIT_CONFIG_PARAMETERS", &set)
+        .output()
+        .expect("run this test again");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert_no_marker(&scratch);
+}
