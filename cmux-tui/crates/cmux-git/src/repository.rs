@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::MAX_SMALL_OUTPUT_BYTES;
 use crate::own_work_tree::{self, is_one_folder, two_folders};
 use crate::run::{
-    DEADLINE, GitFailure, GitOutput, Override, run_git_records_within, run_git_within,
+    DEADLINE, GitFailure, GitOutput, Override, in_git_dir, run_git_records_within, run_git_within,
 };
 
 /// A repository's top level, which every run works from, and the config
@@ -126,7 +126,7 @@ impl Repository {
     /// This repository with every configured filter driver blanked, as
     /// [`Repository::open`] gives it.
     pub(crate) fn filtered(&self) -> Result<Self, GitFailure> {
-        let overrides = filter_overrides_within(&self.root, remaining(self.deadline))?;
+        let overrides = filter_overrides_within(&self.root, &[], remaining(self.deadline))?;
         Ok(Self {
             root: self.root.clone(),
             overrides,
@@ -307,7 +307,7 @@ impl Repository {
                 if found > MAX_SUBMODULES {
                     return Err(GitFailure::Exit("too many submodules".to_string()));
                 }
-                match filter_overrides_within(&checkout, remaining(self.deadline)) {
+                match filter_overrides_within(&checkout, &[], remaining(self.deadline)) {
                     Ok(drivers) => blanked.extend(drivers),
                     // A `.git` file pointing nowhere: git cannot read this
                     // submodule either, so it runs nothing there. Older git
@@ -543,7 +543,15 @@ pub fn main_root(common_dir: &Path) -> Option<&Path> {
 /// turned off the same way, by its name: `core.hooksPath` does not reach it,
 /// and git has no setting for all of them.
 pub fn filter_overrides(root: &Path) -> Result<Vec<Override>, GitFailure> {
-    filter_overrides_within(root, DEADLINE)
+    filter_overrides_within(root, &[], DEADLINE)
+}
+
+/// [`filter_overrides`] of a repository whose git folder or main checkout is
+/// `anchor`, with [`in_git_dir`]: for runs in either of them.
+pub fn overrides_in_git_dir(anchor: &Path) -> Result<Vec<Override>, GitFailure> {
+    let given = in_git_dir();
+    let named = filter_overrides_within(anchor, std::slice::from_ref(&given), DEADLINE)?;
+    Ok(std::iter::once(given).chain(named).collect())
 }
 
 /// The time a run may take before `deadline`: at most one run's
@@ -552,10 +560,14 @@ pub(crate) fn remaining(deadline: Option<Instant>) -> Duration {
     deadline.map_or(DEADLINE, |deadline| deadline.saturating_duration_since(Instant::now()))
 }
 
-fn filter_overrides_within(root: &Path, deadline: Duration) -> Result<Vec<Override>, GitFailure> {
+fn filter_overrides_within(
+    root: &Path,
+    given: &[Override],
+    deadline: Duration,
+) -> Result<Vec<Override>, GitFailure> {
     let pattern = r"^(filter\..*\.(clean|smudge|process|required)|hook\..*\..*)$";
     let arguments = ["config", "--null", "--name-only", "--get-regexp", pattern];
-    let output = match run_git_within(root, &[], &arguments, MAX_SMALL_OUTPUT_BYTES, deadline) {
+    let output = match run_git_within(root, given, &arguments, MAX_SMALL_OUTPUT_BYTES, deadline) {
         Ok(output) if output.truncated => {
             return Err(GitFailure::Exit(
                 "too many filter drivers and hooks configured".to_string(),
@@ -583,7 +595,7 @@ fn diff_settings_within(
     let output = match run_git_within(root, &[], &arguments, MAX_DIFF_SETTINGS_BYTES, deadline) {
         // A cut list could lack a driver: take the drivers from their own run.
         Ok(output) if output.truncated => {
-            return Ok((filter_overrides_within(root, deadline)?, None));
+            return Ok((filter_overrides_within(root, &[], deadline)?, None));
         }
         Ok(output) => output,
         // `--get-regexp` exits 1 when nothing matches.
