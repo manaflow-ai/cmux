@@ -1,6 +1,19 @@
 //! How a dial's refusal is worded (split out of `hub_carrier.rs`).
 
+use super::ServiceRefusal;
 use std::time::Duration;
+
+impl ServiceRefusal {
+    pub fn new(reason: &str, message: impl Into<String>) -> Self {
+        Self { reason: reason.to_owned(), message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ServiceRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.message, self.reason)
+    }
+}
 
 /// What a dial says when the far machine's hub carrier is not serving, whatever told it so (the
 /// hub's 404 `machine.not_found` on the connect ticket, the relay's `slot-offline`, or a far

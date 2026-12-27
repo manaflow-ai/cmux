@@ -47,8 +47,11 @@ const PASS_MAX: usize = 200;
 /// Tags that keep a chat as it is: pinned, starred, side chats and asides.
 const KEPT_TAGS: [&str; 5] = ["pinned", "starred", "side", "aside", "lane.pinned"];
 /// Lease tags, with the value that holds (None: any value).
-const HOLD_TAGS: [(&str, Option<&str>); 2] =
-    [(super::session_hold::TAG, Some("on")), ("fleet-pause.held", None)];
+const HOLD_TAGS: [(&str, Option<&str>); 3] = [
+    (super::session_hold::TAG, Some("on")),
+    (super::session_hold::TAG, Some(super::session_hold::HELD_MOVED)),
+    ("fleet-pause.held", None),
+];
 
 /// How long an open chat goes with no turn before it is done; None when the setting is off.
 pub(crate) fn idle_after(doc: &Value) -> Option<std::time::Duration> {

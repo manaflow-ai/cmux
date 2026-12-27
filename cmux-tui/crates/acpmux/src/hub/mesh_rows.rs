@@ -7,6 +7,11 @@ use super::*;
 use crate::mesh::{MAX_HEARTBEAT_SESSIONS, SessionRow, Target, heartbeat_meta};
 
 impl Hub {
+    /// Whether the hub lists machine `host` for this person.
+    pub(crate) fn mesh_book_has_host(&self, host: &str) -> bool {
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).hosts.contains_key(host)
+    }
+
     /// The daemon is stopping (`_acpmux/shutdown`, a signal): the relay ends with it.
     pub fn is_stopping(&self) -> bool {
         self.stopping.load(std::sync::atomic::Ordering::SeqCst)

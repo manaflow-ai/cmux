@@ -42,6 +42,8 @@ pub(crate) struct MeshBook {
     /// The machines listed that the hub knows as Cloud machines (`BookDaemon::cloud`): their
     /// rows say `where: "cloud"`, every other hub machine's `where: "device"`.
     cloud_hosts: std::collections::BTreeSet<String>,
+    /// The Cloud machines any read named, by `daemonId` (`mesh_target_only.rs`).
+    pub(super) cloud_daemons: std::collections::BTreeSet<String>,
     /// The health each machine's daemon pushed on its heartbeat (RFD 0181 T1), with when the hub
     /// took it (ms): placement weighs a hub-only machine from it with no ask.
     pub(super) pushed: BTreeMap<String, (u64, Value)>,
@@ -444,6 +446,7 @@ impl Hub {
         own_user: &str,
         own_daemon: Option<&str>,
     ) {
+        self.keep_cloud_daemons(&book);
         let ssh: std::collections::HashSet<String> = self.peers.load().keys().cloned().collect();
         let skip = |host: &str| ssh.contains(host);
         // Every one of this person's other machines keeps its carrier route, an ssh peer's too
@@ -454,6 +457,7 @@ impl Hub {
         #[cfg(feature = "hub-carrier")]
         {
             self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &|_| false));
+            self.tell_carrier_whose_machines(&book, own_user);
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.machines_read = true;
             book.hub_failure = None;
@@ -471,8 +475,7 @@ impl Hub {
         self.set_mesh_book_with_health(hosts, sessions, pushed);
     }
 
-    /// Replace the machines the book lists by `daemonId` (`mine_by_key`). Empty when the relay
-    /// stops.
+    /// Replace the machines the book lists by `daemonId` (`mine_by_key`).
     #[cfg(feature = "hub-carrier")]
     pub fn set_mesh_book_machines(&self, machines: BTreeMap<String, String>) {
         let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
@@ -1055,11 +1058,6 @@ impl Hub {
     /// listed it.
     pub(crate) fn mesh_book_beat(&self, host: &str) -> Option<u64> {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).beats.get(host).copied()
-    }
-
-    /// Whether the hub lists machine `host` for this person.
-    pub(crate) fn mesh_book_has_host(&self, host: &str) -> bool {
-        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).hosts.contains_key(host)
     }
 
     /// The machine whose hub row has session id `id`, when one only has it: the app opens a

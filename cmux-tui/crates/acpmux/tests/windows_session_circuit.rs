@@ -77,6 +77,12 @@ impl acpmux::hub_carrier::SessionGate for WindowsSessionGate {
             }
         }
     }
+
+    async fn still_admits(&self) -> bool {
+        use acpmux::session_service::{Decision, decide};
+        let consent = self.consent.lock().unwrap().clone();
+        decide(&consent, Some("user-1"), false) == Decision::Admit
+    }
 }
 
 fn session_consent(signed_in: &str, answered: bool) -> Value {

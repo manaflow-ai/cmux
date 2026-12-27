@@ -14286,127 +14286,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your other Macs signed in to this account can open workspaces and terminals here"
+            "value": "Your other Macs signed in to this account can open workspaces and terminals here. When you turn this off, their connections end. Programs they started in a terminal continue to run."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "يمكن لأجهزة Mac الأخرى المسجّل دخولها إلى هذا الحساب فتح مساحات العمل والطرفيات هنا"
+            "value": "يمكن لأجهزة Mac الأخرى المسجّل دخولها إلى هذا الحساب فتح مساحات العمل والطرفيات هنا. عند إيقاف هذا، تنتهي اتصالاتها. تستمر البرامج التي بدأتها في الطرفية بالعمل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vaši drugi Macovi prijavljeni na ovaj račun mogu ovdje otvarati radne prostore i terminale"
+            "value": "Vaši drugi Macovi prijavljeni na ovaj račun mogu ovdje otvarati radne prostore i terminale. Kada ovo isključite, njihove veze se prekidaju. Programi koje su pokrenuli u terminalu nastavljaju raditi."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dine andre Mac'er, der er logget ind på denne konto, kan åbne arbejdsområder og terminaler her"
+            "value": "Dine andre Mac'er, der er logget ind på denne konto, kan åbne arbejdsområder og terminaler her. Når du slår dette fra, afsluttes deres forbindelser. Programmer, de startede i en terminal, kører videre."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Deine anderen Macs mit diesem Konto öffnen hier Arbeitsbereiche und Terminals"
+            "value": "Deine anderen Macs mit diesem Konto öffnen hier Arbeitsbereiche und Terminals. Wenn du dies ausschaltest, enden ihre Verbindungen. In einem Terminal gestartete Programme laufen weiter."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tus otros Mac con esta cuenta pueden abrir aquí espacios de trabajo y terminales"
+            "value": "Tus otros Mac con esta cuenta pueden abrir aquí espacios de trabajo y terminales. Al desactivarlo, sus conexiones terminan. Los programas que iniciaron en una terminal siguen en marcha."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vos autres Mac connectés à ce compte ouvrent ici des espaces de travail et des terminaux"
+            "value": "Vos autres Mac connectés à ce compte ouvrent ici des espaces de travail et des terminaux. Si vous désactivez cette option, leurs connexions prennent fin. Les programmes lancés dans un terminal continuent."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Gli altri Mac connessi a questo account possono aprire qui spazi di lavoro e terminali"
+            "value": "Gli altri Mac connessi a questo account possono aprire qui spazi di lavoro e terminali. Se lo disattivi, le loro connessioni terminano. I programmi avviati in un terminale restano in esecuzione."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "このアカウントでサインインしたほかの Mac が、ここでワークスペースとターミナルを開けます"
+            "value": "このアカウントでサインインしたほかの Mac が、ここでワークスペースとターミナルを開けます。オフにすると接続は終了します。ターミナルで開始したプログラムは動き続けます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mac ផ្សេងទៀតដែលបានចូលគណនីនេះ អាចបើកកន្លែងធ្វើការ និងទែមីណាល់នៅទីនេះ"
+            "value": "Mac ផ្សេងទៀតដែលបានចូលគណនីនេះ អាចបើកកន្លែងធ្វើការ និងទែមីណាល់នៅទីនេះ។ ពេលអ្នកបិទវា ការតភ្ជាប់របស់ពួកវានឹងបញ្ចប់។ កម្មវិធីដែលបានចាប់ផ្តើមក្នុងទែមីណាល់នៅតែដំណើរការ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이 계정으로 로그인한 다른 Mac에서 여기에 워크스페이스와 터미널을 열 수 있습니다"
+            "value": "이 계정으로 로그인한 다른 Mac에서 여기에 워크스페이스와 터미널을 열 수 있습니다. 이 설정을 끄면 연결이 종료됩니다. 터미널에서 시작한 프로그램은 계속 실행됩니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dine andre Mac-er som er logget på denne kontoen, kan åpne arbeidsområder og terminaler her"
+            "value": "Dine andre Mac-er som er logget på denne kontoen, kan åpne arbeidsområder og terminaler her. Når du slår dette av, avsluttes tilkoblingene deres. Programmer de startet i en terminal, fortsetter å kjøre."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Twoje inne Maki zalogowane na to konto mogą tu otwierać obszary robocze i terminale"
+            "value": "Twoje inne Maki zalogowane na to konto mogą tu otwierać obszary robocze i terminale. Po wyłączeniu ich połączenia się kończą. Programy uruchomione w terminalu działają dalej."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Seus outros Macs conectados a esta conta podem abrir espaços de trabalho e terminais aqui"
+            "value": "Seus outros Macs conectados a esta conta podem abrir espaços de trabalho e terminais aqui. Ao desativar, as conexões deles terminam. Os programas iniciados em um terminal continuam em execução."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ваши другие Mac с этой учётной записью открывают здесь рабочие области и терминалы"
+            "value": "Ваши другие Mac с этой учётной записью открывают здесь рабочие области и терминалы. Если это выключить, их подключения завершатся. Программы, запущенные в терминале, продолжат работу."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mac เครื่องอื่นที่ลงชื่อเข้าบัญชีนี้เปิดพื้นที่ทำงานและเทอร์มินัลที่นี่ได้"
+            "value": "Mac เครื่องอื่นที่ลงชื่อเข้าบัญชีนี้เปิดพื้นที่ทำงานและเทอร์มินัลที่นี่ได้ เมื่อปิดตัวเลือกนี้ การเชื่อมต่อจะสิ้นสุดลง โปรแกรมที่เริ่มไว้ในเทอร์มินัลจะทำงานต่อ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bu hesapla oturum açmış diğer Mac'leriniz burada çalışma alanı ve terminal açabilir"
+            "value": "Bu hesapla oturum açmış diğer Mac'leriniz burada çalışma alanı ve terminal açabilir. Bunu kapattığınızda bağlantıları sona erer. Terminalde başlattıkları programlar çalışmaya devam eder."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ваші інші Mac з цим обліковим записом відкривають тут робочі області й термінали"
+            "value": "Ваші інші Mac з цим обліковим записом відкривають тут робочі області й термінали. Якщо це вимкнути, їхні з’єднання завершаться. Програми, запущені в терміналі, працюватимуть далі."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Các máy Mac khác đăng nhập tài khoản này có thể mở không gian làm việc và terminal tại đây"
+            "value": "Các máy Mac khác đăng nhập tài khoản này có thể mở không gian làm việc và terminal tại đây. Khi bạn tắt mục này, các kết nối của chúng sẽ kết thúc. Chương trình đã chạy trong terminal vẫn tiếp tục."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "登录此账户的其他 Mac 可以在这里打开工作区和终端"
+            "value": "登录此账户的其他 Mac 可以在这里打开工作区和终端。关闭后，它们的连接会结束。它们在终端中启动的程序会继续运行。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "登入此帳號的其他 Mac 可以在這裡打開工作區和終端機"
+            "value": "登入此帳號的其他 Mac 可以在這裡打開工作區和終端機。關閉後，它們的連線會結束。它們在終端機中啟動的程式會繼續執行。"
           }
         }
       }

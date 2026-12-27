@@ -336,6 +336,7 @@ impl HubCarrier {
         lane: CircuitLane,
         path: Path,
     ) -> Result<(Arc<mux::Mux>, mux::HelloAnswer, DialStages), String> {
+        self.refuse_removed(daemon)?;
         crate::gauges::bump(&crate::gauges::links().hub_kept_dials);
         let (secure, stages) = match path {
             Path::Relay => self.open_circuit(daemon).await?,
@@ -343,6 +344,7 @@ impl HubCarrier {
             Path::Iroh => self.open_iroh(daemon).await?,
             Path::Punched => self.open_punched(daemon, lane).await?,
         };
+        let secure = self.dialed(daemon, secure);
         secure.send(mux::mux_hello()).await.map_err(|e| e.to_string())?;
         let (mux, said) = mux::start_dialer(
             Box::new(secure),
@@ -568,7 +570,7 @@ impl HubCarrier {
         let (secure, stages) = self.open_circuit(daemon).await?;
         stages.log(daemon, "plain past a silent kept circuit");
         record_call(CircuitLane::of(CircuitService::Acpmux), false);
-        Ok(self.carry_plain(secure))
+        Ok(self.carry_plain(daemon, secure))
     }
 }
 
