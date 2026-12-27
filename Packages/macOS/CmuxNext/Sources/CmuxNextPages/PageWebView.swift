@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 public import CmuxNextDesign
-public import CmuxNextSettings
+public import CmuxNextPageContract; public import CmuxNextSettings
 import Observation
 import os
 import CmuxNextErrorCapture
@@ -24,11 +24,11 @@ public protocol PageSurface: AnyObject {
 /// Absorbs the Settings lead's `SettingsWebPageView` (branch feat-cmux-next-settings-react):
 /// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and snapshot.
 @MainActor
-public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
+public final class PageWebView: NSView, PageSurface, PageWebViewHost, WKNavigationDelegate {
     public internal(set) var descriptor: PageDescriptor
     /// The engine options the page was made with (``PageEngineOptions``).
     public let engineOptions: PageEngineOptions
-    public let router: PageRouter
+    public let router: PageRouter; public var hostView: NSView { self }
     var _webView: PageWKWebView?
     /// The underlying WebKit view if it has been materialized; nil on healthy Chromium pages that
     /// never fell back to WebKit (avoids ~15 ms main-thread `WKWebView` construction & window attach).

@@ -487,7 +487,7 @@ test("freezeInfiniteAnimations pins spinning and wall-clock-phased loops to iden
   const browser = await chromium.launch({ ...(process.env.CMUX_CHROME_HEADLESS_SHELL ? { executablePath: process.env.CMUX_CHROME_HEADLESS_SHELL } : { channel: "chrome" }) });
   try {
     const captureWithPhase = async (spinStartOffsetMs: number, loopDelayMs: number) => {
-      const page = await browser.newPage({ viewport: { width: 160, height: 80 }, deviceScaleFactor: 2 });
+      const page = await browser.newPage({ viewport: { width: 220, height: 80 }, deviceScaleFactor: 2 });
       try {
         await page.setContent(`
           <style>
@@ -503,15 +503,20 @@ test("freezeInfiniteAnimations pins spinning and wall-clock-phased loops to iden
           <svg class="spin" viewBox="0 0 16 16" fill="none"><path d="M8 2.75a5.25 5.25 0 1 1-4.55 2.63" stroke="#111" stroke-width="2" stroke-linecap="round"/></svg>
           <div class="phased" data-cmux-loop-phase style="--cmux-loop-delay: ${loopDelayMs}ms"><div class="band"></div></div>
           <div class="frozen"></div>
+          <iframe class="stage" style="width:28px;height:28px;border:0" srcdoc="<style>@keyframes cmux-spin{to{transform:rotate(360deg)}}body{margin:0;background:#fff}.spin{width:24px;height:24px;animation:cmux-spin 2000ms linear infinite}</style><svg class=spin viewBox=&quot;0 0 16 16&quot; fill=none><path d=&quot;M8 2.75a5.25 5.25 0 1 1-4.55 2.63&quot; stroke=&quot;#111&quot; stroke-width=2 stroke-linecap=round /></svg>"></iframe>
         `);
-        // Simulate spinnerClock wall-clock startTime alignment and an experimentRunner frozen frame strip.
+        await page.waitForFunction(() => Boolean(document.querySelector("iframe")?.contentDocument?.querySelector(".spin")));
+        // Simulate spinnerClock wall-clock startTime alignment (top document and child iframe) and an experimentRunner frozen frame strip.
         await page.evaluate((offset) => {
-          for (const animation of document.getAnimations()) {
-            const name = (animation as CSSAnimation).animationName;
-            if (name === "cmux-spin") animation.startTime = (document.timeline.currentTime as number) - offset;
-            if (name === "finite-fade") {
-              animation.pause();
-              animation.currentTime = 120;
+          const docs = [document, document.querySelector("iframe")?.contentDocument].filter((d): d is Document => Boolean(d));
+          for (const doc of docs) {
+            for (const animation of doc.getAnimations()) {
+              const name = (animation as CSSAnimation).animationName;
+              if (name === "cmux-spin") animation.startTime = (doc.timeline.currentTime as number) - offset;
+              if (name === "finite-fade") {
+                animation.pause();
+                animation.currentTime = 120;
+              }
             }
           }
         }, spinStartOffsetMs);

@@ -5,6 +5,7 @@
 // built from the tool calls (`viewChangesPatch`), which shows any file. Either way it is a tab on the
 // chat's right, never a view over the chat (Leo, 2026-11-03: "the diff thing/changes viewer still
 // doesn't open up on the right pane? why? just put it in a tab???").
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import { editPatch, turnFiles, turnPathsOnly, turnRows, type TurnFile } from "../diff";
 import type { AcpmuxRow } from "../model";
 import { readTurnCheckpoint, turnDisplay } from "../changes/turnCheckpoint";
@@ -136,7 +137,7 @@ export function viewChangesPatch(
     // header alone, as the page's own view lists it.
     if (shown.length === 0) text += headerPatch(changed, name);
   }
-  if (!text || new TextEncoder().encode(text).length > MAX_PATCH_BYTES) return undefined;
+  if (!text || utf8ExceedsBytes(text, MAX_PATCH_BYTES)) return undefined;
   return file === undefined ? { text } : { text, file };
 }
 

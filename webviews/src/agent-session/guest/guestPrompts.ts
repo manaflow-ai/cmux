@@ -63,8 +63,10 @@ export class GuestPrompts {
 
   keepDraft(text: string): void {
     try {
-      if (text) this.storage.setItem(draftKey(this.shareId), text);
-      else this.storage.removeItem(draftKey(this.shareId));
+      const k = draftKey(this.shareId);
+      if (text) {
+        if (this.storage.getItem(k) !== text) this.storage.setItem(k, text);
+      } else if (this.storage.getItem(k) !== null) this.storage.removeItem(k);
     } catch {
       // A full or refused storage only loses the draft across a reload.
     }
@@ -124,10 +126,12 @@ export class GuestPrompts {
   }
 
   private set(next: GuestPrompt[]): void {
-    const decided = next.filter((prompt) => !isOpen(prompt)).slice(-DECIDED_KEPT);
-    this.prompts = next.filter((prompt) => isOpen(prompt) || decided.includes(prompt));
+    const decided = new Set(next.filter((prompt) => !isOpen(prompt)).slice(-DECIDED_KEPT));
+    this.prompts = next.filter((prompt) => isOpen(prompt) || decided.has(prompt));
     try {
-      this.storage.setItem(key(this.shareId), JSON.stringify(this.prompts));
+      const k = key(this.shareId);
+      const raw = JSON.stringify(this.prompts);
+      if (this.storage.getItem(k) !== raw) this.storage.setItem(k, raw);
     } catch {
       // A full or refused storage only loses the messages across a reload.
     }

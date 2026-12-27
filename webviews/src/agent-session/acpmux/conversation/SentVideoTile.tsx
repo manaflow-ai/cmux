@@ -181,7 +181,10 @@ const READS_KEPT = 64;
 
 function readVideo(path: string): Promise<VideoInfo | undefined> {
   let read = reads.get(path);
-  if (!read) {
+  if (read) {
+    reads.delete(path);
+    reads.set(path, read);
+  } else {
     // A refusal is not kept: a host not ready yet (a reload, a reconnect) is asked again by the next tile.
     read = callChipHost("video.info", { src: path }).then(
       (answer) => {

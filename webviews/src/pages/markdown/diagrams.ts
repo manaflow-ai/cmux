@@ -9,6 +9,7 @@
 // cannot touch the page; it returns SVG text. Ondine always renders; Mermaid 11 (securityLevel
 // "strict") draws only a source Ondine refuses, with no flag or setting to choose it. Either SVG is parsed
 // as HTML (Mermaid writes HTML labels), cleaned of script, handlers and script URLs, then inserted.
+import { sharedDOMParser } from "../../ui/domParser";
 import { markdownColorScheme } from "./colorScheme";
 type MermaidAPI = {
   initialize(config: Record<string, unknown>): void;
@@ -156,10 +157,14 @@ export async function renderMermaid(libraries: DiagramLibraries, source: string,
 
 const SCRIPT_URL = /^(javascript|data|vbscript):/i;
 /** `text` without ASCII whitespace and control characters, which browsers drop before a URL scheme. */
-const withoutControls = (text: string) =>
-  Array.from(text)
-    .filter((char) => char.charCodeAt(0) > 32)
-    .join("");
+function withoutControls(text: string): string {
+  let i = 0;
+  while (i < text.length && text.charCodeAt(i) > 32) i += 1;
+  if (i === text.length) return text;
+  let out = text.slice(0, i);
+  for (; i < text.length; i += 1) if (text.charCodeAt(i) > 32) out += text[i]!;
+  return out;
+}
 const BLOCKED_ELEMENTS = new Set(["script", "iframe", "object", "embed", "link", "meta", "base", "form"]);
 
 /**
@@ -168,7 +173,7 @@ const BLOCKED_ELEMENTS = new Set(["script", "iframe", "object", "embed", "link",
  * elements, `on*` handlers, and `javascript:`/`data:`/`vbscript:` links and sources.
  */
 export function cleanSVG(text: string): SVGSVGElement {
-  const svg = new DOMParser().parseFromString(text, "text/html").body.querySelector("svg");
+  const svg = (sharedDOMParser() ?? new DOMParser()).parseFromString(text, "text/html").body.querySelector("svg");
   if (!svg) throw new Error("mermaid produced no svg");
   for (const element of [svg, ...svg.querySelectorAll("*")]) {
     if (BLOCKED_ELEMENTS.has(element.localName.toLowerCase())) {

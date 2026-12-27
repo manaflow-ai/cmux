@@ -1,7 +1,7 @@
 public import AppKit
 public import CmuxNextActions
 public import CmuxNextCompat
-import CmuxNextDesign
+public import CmuxNextDesign
 
 /// The cmux item in the macOS menu bar (`app.showMenuBarIcon`, on by default; user 2026-10-27,
 /// after Raycast's): a template cmux icon, with a dot while an agent acts through Computer Use
@@ -15,7 +15,7 @@ import CmuxNextDesign
 /// or observed while it is closed. The App's services own one; it shows while the setting is on.
 /// Background mode (``BackgroundActivation``) uses this item instead of adding a second one.
 @MainActor
-public final class MenuBarExtra: NSObject, NSMenuDelegate {
+public final class MenuBarExtra: NSObject, NSMenuDelegate, FloatingPreviewMenuHost {
     private let registry: ActionRegistry
     private let icon: NSImage
     /// The icon with its Computer Use dot (``MenuBarIcon/image(badged:)``); nil draws no dot.
@@ -84,17 +84,7 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     public var floatingPreview: FloatingPreview?
 
     /// What the menu reads and runs for the floating Computer Use preview.
-    public struct FloatingPreview {
-        /// Nil while `computerUse.floatingPreview` is off (no row), else whether the panel shows now.
-        public var shown: @MainActor () -> Bool?
-        /// Shows or hides the panel (the row's Show or Hide Floating Preview).
-        public var setShown: @MainActor (Bool) -> Void
-
-        public init(shown: @escaping @MainActor () -> Bool?, setShown: @escaping @MainActor (Bool) -> Void) {
-            self.shown = shown
-            self.setShown = setShown
-        }
-    }
+    public typealias FloatingPreview = MenuBarFloatingPreview
 
     /// The item is in the menu bar.
     public var isShown: Bool { item != nil }

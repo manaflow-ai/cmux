@@ -96,9 +96,15 @@ export function loadDock(pane: string, storage: Pick<Storage, "getItem"> | undef
   }
 }
 
-export function saveDock(pane: string, dock: DockState, storage: Pick<Storage, "setItem"> | undefined = safeStorage()) {
+export function saveDock(
+  pane: string,
+  dock: DockState,
+  storage: (Pick<Storage, "setItem"> & Partial<Pick<Storage, "getItem">>) | undefined = safeStorage(),
+) {
   try {
-    storage?.setItem(key(pane), JSON.stringify(dock));
+    const k = key(pane);
+    const raw = JSON.stringify(dock);
+    if (storage && storage.getItem?.(k) !== raw) storage.setItem(k, raw);
   } catch {
     // Storage full or blocked: the window just forgets its place.
   }
