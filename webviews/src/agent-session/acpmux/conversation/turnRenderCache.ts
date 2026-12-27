@@ -119,12 +119,12 @@ export function rowHeightCacheKey(
   return `row:${roundedWidth}:${roundedScale}:${lookKey}:${kind}:${hash ?? contentHash(text)}`;
 }
 
-function mdBytes(parsed: CachedMarkdownParse, sourceLen?: number): number {
-  if (sourceLen !== undefined) return 96 + sourceLen * 3 + (parsed.closed.length + parsed.tail.length) * 96;
-  let bytes = 96 + parsed.closedEnd * 3 + (parsed.closed.length + parsed.tail.length) * 96;
-  for (const { block } of parsed.tail)
-    bytes += "text" in block ? block.text.length * 3 : block.type === "code" ? block.code.length * 3 : 128;
-  return bytes;
+function mdBytes(p: CachedMarkdownParse, sourceLen?: number): number {
+  let b = 96 + (p.closed.length + p.tail.length) * 96;
+  if (sourceLen !== undefined) return b + sourceLen * 3;
+  if (Number.isFinite(p.closedEnd) && p.closedEnd > 0) b += p.closedEnd * 3;
+  for (const { block: x } of p.tail) b += "text" in x ? x.text.length * 3 : x.type === "code" ? x.code.length * 3 : 128;
+  return b;
 }
 
 function isValidMarkdownParse(value: unknown): value is CachedMarkdownParse {

@@ -67,13 +67,13 @@ export function readRecentWallpapers(): string[] {
 export function writeRecentWallpapers(recents: readonly string[]): void {
   try {
     const serialized = JSON.stringify(recents);
-    if (cachedRecentWallpapers?.raw === serialized) return;
+    const list = recents.filter((id) => isPickedPicture(id)).slice(0, MAX_REMEMBERED);
     if (window.localStorage.getItem(RECENT_WALLPAPERS_STORAGE_KEY) === serialized) {
-      cachedRecentWallpapers = { raw: serialized, list: recents.slice() };
+      cachedRecentWallpapers = { raw: serialized, list };
       return;
     }
     window.localStorage.setItem(RECENT_WALLPAPERS_STORAGE_KEY, serialized);
-    cachedRecentWallpapers = { raw: serialized, list: recents.slice() };
+    cachedRecentWallpapers = { raw: serialized, list };
   } catch {
     // Ignore storage failures in restricted contexts.
   }

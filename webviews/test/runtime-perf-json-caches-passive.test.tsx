@@ -52,6 +52,39 @@ describe("PR #2j: zero-JSON hot paths, memoized storage, and passive resize/view
     expect(stringifyCalls).toBe(0);
   });
 
+  test("TurnRenderCache hydration clamps negative or NaN closedEnd to positive finite bytes", async () => {
+    const badText = "corrupt closedEnd turn";
+    const { markdownCacheKey } = await import("../src/agent-session/acpmux/conversation/turnRenderCache");
+    const key = markdownCacheKey(badText, undefined);
+    const cache = new TurnRenderCache({
+      backend: {
+        async getMany() {
+          return [
+            {
+              key,
+              schema: "v1",
+              kind: "md",
+              usedAt: 1,
+              bytes: 0,
+              payload: { closed: [], closedEnd: Number.NaN, tail: [], closedFences: 0, fenceOpen: false },
+            },
+          ];
+        },
+        async putMany() {},
+        async prune() {},
+      },
+    });
+    const hydrated = await cache.hydrateRows(
+      [{ id: "r0", kind: "assistant", version: 1, text: badText }],
+      700,
+      1,
+      "look",
+    );
+    expect(hydrated).toBe(1);
+    expect(Number.isFinite(cache.l1ByteSize)).toBe(true);
+    expect(cache.l1ByteSize).toBeGreaterThan(0);
+  });
+
   test("SubsessionStore.set and PresetApprovalFold run zero JSON.stringify calls", () => {
     let stringifyCalls = 0;
     const realStringify = JSON.stringify;
@@ -80,6 +113,17 @@ describe("PR #2j: zero-JSON hot paths, memoized storage, and passive resize/view
       // Re-apply identical list to verify nameFields stability without JSON.stringify.
       store.set(entries.map((e) => ({ ...e })));
       expect(store.find("Worker")).toBe("child-1");
+
+      // Injective nameFields: formerNames ["a","b"] vs ["a,b"] vs ["a\x1fb"] vs [] must update name index.
+      store.set([{ sessionId: "edge-1", name: "Edge", harness: "claude", formerNames: ["a", "b"] }]);
+      expect(store.find("a")).toBe("edge-1");
+      store.set([{ sessionId: "edge-1", name: "Edge", harness: "claude", formerNames: ["a,b"] }]);
+      expect(store.find("a")).toBeUndefined();
+      expect(store.find("a,b")).toBe("edge-1");
+      store.set([{ sessionId: "edge-1", name: "Edge", harness: "claude", formerNames: ["a\x1fb"] }]);
+      expect(store.find("a\x1fb")).toBe("edge-1");
+      store.set([{ sessionId: "edge-1", name: "Edge", harness: "claude", formerNames: [] }]);
+      expect(store.find("a\x1fb")).toBeUndefined();
 
       const fold = new PresetApprovalFold();
       const first = fold.request(1, 100, { preset: "a:b", digest: "c", harness: "claude", policy: "ask" });
@@ -121,6 +165,18 @@ describe("PR #2j: zero-JSON hot paths, memoized storage, and passive resize/view
       expect(readRecentWallpapers()).toEqual(["paper-a", "paper-b"]);
       expect(readRecentWallpapers()).toEqual(["paper-a", "paper-b"]);
       expect(parseCalls).toBe(0);
+
+      // External localStorage.clear() must not be masked by stale module cache on same-list write.
+      dom.window.localStorage.clear();
+      writeRecentWallpapers(["paper-a", "paper-b"]);
+      expect(setCalls).toBe(2);
+      expect(dom.window.localStorage.getItem("cmux.settings.recentWallpapers")).toBe(
+        JSON.stringify(["paper-a", "paper-b"]),
+      );
+
+      // writeRecentWallpapers caches the sanitized list so readRecentWallpapers filters non-pictures.
+      writeRecentWallpapers(["none", "paper-x", "folder:/tmp", "desktop"]);
+      expect(readRecentWallpapers()).toEqual(["paper-x"]);
 
       realSetItem.call(dom.window.localStorage, "cmux.settings.recentWallpapers", JSON.stringify(["paper-c"]));
       expect(readRecentWallpapers()).toEqual(["paper-c"]);

@@ -308,10 +308,9 @@ function startedLine(
   const at = Math.min(...all.map((agent) => agent.startedAt));
   // Read beside a closed turn, whose fold hides the done lines, it says they finished (turns.ts `outside`).
   const allEnded = all.every((agent) => agent.state !== "running" && agent.state !== "failed" && !awaitsOwnWork(agent));
-  let key = `${at}\x1f${group.inBackground ?? ""}\x1f${line.named.length}\x1f${allEnded ? 1 : 0}`;
-  for (const a of all) {
-    key += `\x1e${a.id}\x1f${a.name}\x1f${a.task}\x1f${a.kind}\x1f${a.prompt ?? ""}\x1f${a.harness ?? ""}`;
-  }
+  const lf = (v: string | undefined) => (v === undefined ? "-" : `${v.length}:${v}`);
+  let key = `${at},${lf(group.inBackground)},${line.named.length},${allEnded ? 1 : 0},${all.length}`;
+  for (const a of all) key += `,${lf(a.id)},${lf(a.name)},${lf(a.task)},${lf(a.kind)},${lf(a.prompt)},${lf(a.harness)}`;
   made.add(id);
   const kept = cache.get(id);
   if (kept?.key === key) return [kept.row];

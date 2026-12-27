@@ -187,13 +187,13 @@ export function subsessionInfo(entry: AcpmuxSessionEntry): SubsessionInfo {
   };
 }
 
-const nf = (v: string | undefined) => (v === undefined ? "" : `=${v}`);
+const nf = (v: string | undefined) => (v === undefined ? "-" : `${v.length}:${v}`);
 /// What SubsessionStore's name index reads of a listed chat, as one string: an unchanged string leaves the index alone.
 function nameFields(entry: AcpmuxSessionEntry): string {
   const host = cloudHost(entry);
-  const former = entry.formerNames ? `=${entry.formerNames.join("\x1e")}` : "";
+  const former = entry.formerNames ? `${entry.formerNames.length}:${entry.formerNames.map(nf).join(",")}` : "-";
   const title = host && !entry.name?.trim() ? entry.displayTitle : undefined;
-  return `${nf(entry.name)}\x1f${nf(entry.displayName)}\x1f${former}\x1f${nf(iconKey(entry.icon))}\x1f${nf(entry.shortName)}\x1f${nf(entry.peer)}\x1f${nf(entry.harness)}\x1f${nf(entry.host)}\x1f${nf(entry.hostKind)}\x1f${nf(entry.startedBy)}\x1f${nf(entry.spawnedBy)}\x1f${entry.archived ? 1 : 0}\x1f${nf(entry.model)}\x1f${nf(entry.effort)}\x1f${nf(entry.cwd)}\x1f${nf(title)}\x1f${host ?? ""}\x1f${listed(entry) ? 1 : 0}`;
+  return `${nf(entry.name)},${nf(entry.displayName)},${former},${nf(iconKey(entry.icon))},${nf(entry.shortName)},${nf(entry.peer)},${nf(entry.harness)},${nf(entry.host)},${nf(entry.hostKind)},${nf(entry.startedBy)},${nf(entry.spawnedBy)},${entry.archived ? 1 : 0},${nf(entry.model)},${nf(entry.effort)},${nf(entry.cwd)},${nf(title)},${nf(host ?? "")},${listed(entry) ? 1 : 0}`;
 }
 
 /// What tells chat icons apart (an image is keyed by length and tail, not its base64).
