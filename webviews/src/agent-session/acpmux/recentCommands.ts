@@ -11,27 +11,64 @@ const RECENT_COMMANDS_LIMIT = 12;
 /// How many recent commands the + menu lists, at most.
 export const PLUS_RECENT_COMMANDS = 3;
 
-export function loadRecentCommandNames(): string[] {
+const EMPTY_RECENT_COMMANDS: readonly string[] = [];
+let cachedRecent: { raw: string | null; list: readonly string[] } | undefined;
+
+function readRecentCommandNames(): { raw: string | null | undefined; list: readonly string[] } {
   try {
-    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(RECENT_COMMANDS_KEY) ?? "[]");
-    if (!Array.isArray(value)) return [];
-    return value
-      .filter((name): name is string => typeof name === "string" && name.length > 0)
-      .slice(0, RECENT_COMMANDS_LIMIT);
+    const raw = globalThis.localStorage?.getItem(RECENT_COMMANDS_KEY) ?? null;
+    if (cachedRecent && cachedRecent.raw === raw) return cachedRecent;
+    if (raw === null) {
+      cachedRecent = { raw: null, list: EMPTY_RECENT_COMMANDS };
+      return cachedRecent;
+    }
+    let list: readonly string[] = EMPTY_RECENT_COMMANDS;
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (Array.isArray(value)) {
+        list = value
+          .filter((name): name is string => typeof name === "string" && name.length > 0)
+          .slice(0, RECENT_COMMANDS_LIMIT);
+      }
+    } catch {
+      list = EMPTY_RECENT_COMMANDS;
+    }
+    cachedRecent = { raw, list };
+    return cachedRecent;
   } catch {
-    return [];
+    return { raw: undefined, list: EMPTY_RECENT_COMMANDS };
   }
+}
+
+export function loadRecentCommandNames(): string[] {
+  return readRecentCommandNames().list.slice();
 }
 
 /// Puts `name` first in the kept list and returns the new list.
 export function rememberRecentCommand(name: string): string[] {
-  const next = [name, ...loadRecentCommandNames().filter((entry) => entry !== name)].slice(0, RECENT_COMMANDS_LIMIT);
+  const { raw: currentRaw, list: existing } = readRecentCommandNames();
+  let hasLaterDuplicate = false;
+  for (let i = 1; i < existing.length; i += 1) {
+    if (existing[i] === name) {
+      hasLaterDuplicate = true;
+      break;
+    }
+  }
+  const next =
+    existing[0] === name && !hasLaterDuplicate
+      ? existing.slice()
+      : [name, ...existing.filter((entry) => entry !== name)].slice(0, RECENT_COMMANDS_LIMIT);
+  const serialized = JSON.stringify(next);
   try {
-    globalThis.localStorage?.setItem(RECENT_COMMANDS_KEY, JSON.stringify(next));
+    const storage = globalThis.localStorage;
+    if (storage && currentRaw !== serialized) {
+      storage.setItem(RECENT_COMMANDS_KEY, serialized);
+      cachedRecent = { raw: serialized, list: next };
+    }
   } catch {
     // Private windows and blocked storage keep the menu working without recents.
   }
-  return next;
+  return next.slice();
 }
 
 /// The kept names this chat's agent advertises, most recent first, at most PLUS_RECENT_COMMANDS.
@@ -41,11 +78,17 @@ export function recentCommands(
   commands: readonly SlashCommand[] | undefined,
 ): SlashCommand[] {
   if (!commands?.length) return [];
-  const byName = new Map(commands.map((command) => [command.name, command]));
+  const byName = new Map<string, SlashCommand>();
+  for (let i = 0; i < commands.length; i += 1) {
+    const command = commands[i]!;
+    byName.set(command.name, command);
+  }
   const picked: SlashCommand[] = [];
-  for (const name of names) {
-    const command = byName.get(name);
-    if (!command || command.name.toLowerCase() === "goal" || picked.includes(command)) continue;
+  const seen = new Set<SlashCommand>();
+  for (let i = 0; i < names.length; i += 1) {
+    const command = byName.get(names[i]!);
+    if (!command || command.name.toLowerCase() === "goal" || seen.has(command)) continue;
+    seen.add(command);
     picked.push(command);
     if (picked.length === PLUS_RECENT_COMMANDS) break;
   }
