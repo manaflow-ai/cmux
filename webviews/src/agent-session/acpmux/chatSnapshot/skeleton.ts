@@ -216,7 +216,7 @@ function followShownPrompt(view: Window, doc: Document, field: HTMLElement, copy
     },
     stop,
   });
-  view.addEventListener("resize", fit);
+  view.addEventListener("resize", fit, { passive: true });
   watch(copy);
 }
 

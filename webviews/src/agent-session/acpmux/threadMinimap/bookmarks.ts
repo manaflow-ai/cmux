@@ -196,21 +196,49 @@ function localMarks(sessionId: string): { key: string; seq: number | undefined }
     .map((key) => ({ key, seq: promptSeq(key.slice(sessionId.length + 1).split("#")[0] ?? "") }));
 }
 
+const EMPTY_LOCAL_MARKS: readonly string[] = [];
+let cachedLocalMarks: { raw: string | null; list: readonly string[] } | undefined;
+
 function forgetLocalMark(key: string): void {
   try {
-    const rest = readLocalMarks().filter((kept) => kept !== key);
-    if (rest.length) globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
-    else globalThis.localStorage.removeItem(STORAGE_KEY);
+    const existing = readLocalMarks();
+    if (!existing.includes(key)) return;
+    const rest = existing.filter((kept) => kept !== key);
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    if (rest.length) {
+      const serialized = JSON.stringify(rest);
+      storage.setItem(STORAGE_KEY, serialized);
+      cachedLocalMarks = { raw: serialized, list: rest };
+    } else {
+      storage.removeItem(STORAGE_KEY);
+      cachedLocalMarks = { raw: null, list: EMPTY_LOCAL_MARKS };
+    }
   } catch {
     // Storage blocked: the key stays, and acpmux already holds its mark.
   }
 }
 
-function readLocalMarks(): string[] {
+function readLocalMarks(): readonly string[] {
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === "string") : [];
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+    if (cachedLocalMarks && cachedLocalMarks.raw === raw) return cachedLocalMarks.list;
+    if (raw === null) {
+      cachedLocalMarks = { raw: null, list: EMPTY_LOCAL_MARKS };
+      return EMPTY_LOCAL_MARKS;
+    }
+    let list: readonly string[] = EMPTY_LOCAL_MARKS;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        list = parsed.filter((key): key is string => typeof key === "string");
+      }
+    } catch {
+      list = EMPTY_LOCAL_MARKS;
+    }
+    cachedLocalMarks = { raw, list };
+    return list;
   } catch {
-    return [];
+    return EMPTY_LOCAL_MARKS;
   }
 }
