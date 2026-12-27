@@ -33,7 +33,7 @@ private nonisolated final class BuildProbeGate: Sendable {
     }
 }
 
-private final class ProbeCounter: Sendable {
+private nonisolated final class ProbeCounter: Sendable {
     private let count = Mutex(0)
     func increment() { count.withLock { $0 += 1 } }
     var value: Int { count.withLock { $0 } }
@@ -122,18 +122,18 @@ nonisolated struct AcpmuxBundledBuildCacheAndGitRepoTests {
         try Data("v1".utf8).write(to: binary)
 
         let cache = AcpmuxBundledBuildCache()
-        let attempts = Mutex(0)
+        let attempts = ProbeCounter()
         let first = await cache.resolve(binary) {
-            attempts.withLock { $0 += 1 }
+            attempts.increment()
             return nil
         }
         #expect(first == nil)
         let second = await cache.resolve(binary) {
-            attempts.withLock { $0 += 1 }
+            attempts.increment()
             return "recovered9"
         }
         #expect(second == "recovered9")
-        #expect(attempts.withLock { $0 } == 2)
+        #expect(attempts.value == 2)
     }
 
     @Test func gitHubRepositoryResolvesLocallyForStandardWorktreeBareAndNonRepo() async throws {
