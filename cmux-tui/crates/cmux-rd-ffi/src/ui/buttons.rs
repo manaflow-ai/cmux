@@ -2,12 +2,10 @@
 //! fill for each state, its focus rule, a menu button's retitle, and the switch's knob. Swift keeps
 //! the colours (it resolves `Palette` names) and draws. See `ui/mod.rs`.
 
+use super::{Answer, RawArgs, answer, args};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use super::{Answer, answer, args};
-
-pub(crate) fn handle(name: &str, raw: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, raw: RawArgs<'_>) -> Answer {
     Some(match name {
         "metrics" => args::<MetricsArgs>(raw).and_then(|a| answer(&metrics(&a))),
         "style" => args::<StyleArgs>(raw).and_then(|a| answer(&style(&a))),
@@ -226,6 +224,14 @@ fn switch_knob(a: &SwitchArgs) -> Knob {
         track_border_width: if a.on { 0.0 } else { 0.5 },
         knob_white: (a.dark && !a.on).then_some(0.886),
     }
+}
+
+#[cfg(test)]
+use serde_json::Value;
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]
