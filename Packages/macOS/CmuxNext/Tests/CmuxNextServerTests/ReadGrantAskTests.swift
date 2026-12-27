@@ -230,11 +230,11 @@ import Testing
         #expect(model.askError == JoinConsentStrings.personOnly && fake.answers.isEmpty && fake.confirms == 0)
         let owner = try #require(panel.content.card?.buttonView("owner"))
         fake.confirm = .cancelled
-        #expect(owner.accessibilityPerformPress())
+        _ = owner.accessibilityPerformPress() // AppKit's own answer is false here although it presses; the question below proves the press
         for _ in 0..<1000 where fake.confirms == 0 || model.writing { await Task.yield() }
         #expect(fake.confirms == 1 && fake.answers.isEmpty && model.ask != nil, "a cancelled question allows nothing")
         fake.confirm = .confirmed
-        #expect(try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress())
+        _ = try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress()
         for _ in 0..<1000 where model.ask != nil { await Task.yield() }
         #expect(fake.answers.map(\.1) == [true])
     }

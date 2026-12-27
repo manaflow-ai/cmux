@@ -23,7 +23,8 @@ import Testing
         for _ in 0..<50 { await Task.yield() }
         #expect(fake.writes.isEmpty && fake.confirms.isEmpty && model.askError == JoinConsentStrings.personOnly)
         let owner = try #require(panel.content.card?.buttonView("owner"))
-        #expect(!owner.button.personOnly && owner.accessibilityPerformPress())
+        #expect(!owner.button.personOnly)
+        _ = owner.accessibilityPerformPress() // AppKit's own answer is false here although it presses; the question below proves the press
         for _ in 0..<1000 where model.ask != nil { await Task.yield() }
         #expect(fake.confirms.count == 1, "no Touch ID or password question")
         #expect(fake.writes == ["control true"] && model.ask == nil)
