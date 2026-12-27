@@ -10,16 +10,31 @@
  * anything else (an issue, another host, a plain http link). A trailing path (`/files`, `/commits`),
  * query or fragment is dropped, so the prompt names the pull request itself.
  */
+const PR_PATH_RE = /^\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)(?:\/.*)?$/;
+// Omit `%` from pathname so percent-encoded dot segments (`/%2e`) fall back to WHATWG `new URL()`.
+const FAST_GITHUB_PR_RE =
+  /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)(?:\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#]*)?$/i;
+
 export function pullRequestUrl(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed.includes("/pull/") && !trimmed.includes("%")) return undefined;
+  if (!trimmed.includes("/.")) {
+    const fast = FAST_GITHUB_PR_RE.exec(trimmed);
+    if (fast) {
+      const [, owner, repo, number] = fast;
+      if (repo === "." || repo === "..") return undefined;
+      return `https://github.com/${owner}/${repo}/pull/${number}`;
+    }
+  }
   let url: URL;
   try {
-    url = new URL(text.trim());
+    url = new URL(trimmed);
   } catch {
     return undefined;
   }
   if (url.protocol !== "https:" || url.hostname !== "github.com" || url.port !== "") return undefined;
   if (url.username !== "" || url.password !== "") return undefined;
-  const match = /^\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)(?:\/.*)?$/.exec(url.pathname);
+  const match = PR_PATH_RE.exec(url.pathname);
   if (!match) return undefined;
   const [, owner, repo, number] = match;
   if (repo === "." || repo === "..") return undefined;
