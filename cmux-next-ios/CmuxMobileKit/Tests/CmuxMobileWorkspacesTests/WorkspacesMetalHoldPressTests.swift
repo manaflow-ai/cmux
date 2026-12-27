@@ -334,10 +334,11 @@ import UIKit
         #expect(list.engine.pressedID == nil, "the touch taken (a scroll, the system): the press goes")
     }
 
-    /// A hold whose menu opened opens no row at its release, a menu with nothing in it (its row gone in a live update
-    /// during the hold) as one with: the system settled the preview back with the finger still down, and the list's tap
-    /// recognized at the release and opened the workspace, where the UIKit list stays (the hold probe at ec2023a6).
-    @Test func aHoldWhoseMenuOpenedOpensNoRowAtItsRelease() throws {
+    /// A hold whose menu took the touch opens no row at its release, as the UIKit list's: the release presented the
+    /// menu (holds of 0.45 to 0.7 s), or settled back one that built nil (its row gone in a live update during the
+    /// hold), and the list's tap recognized at the release and opened the workspace (the hold probes at ec2023a6 and
+    /// 688e44ee). A release before the menu takes the touch (holds of 0.2 to 0.38 s) opens the row in both lists.
+    @Test func aHoldWhoseMenuTookTheTouchOpensNoRowAtItsRelease() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         let list = try shown(controller, actions)
@@ -374,6 +375,27 @@ import UIKit
         list.touchBegan()
         list.tapEnded(at: point)
         #expect(selected == [id, id])
+
+        // The menu interaction's own recognizers are watched: a continuous one (begun as the menu is asked for, ended
+        // with the touch) takes nothing; a discrete one recognizing is the menu taking the touch, before any release.
+        #expect(!list.menuRecognizers.isEmpty, "the recognizers the menu's interaction gave the scroll view")
+        let recognizers = (NSObject(), NSObject())
+        let continuous = ObjectIdentifier(recognizers.0)
+        let discrete = ObjectIdentifier(recognizers.1)
+        defer { withExtendedLifetime(recognizers) {} }
+        list.touchBegan()
+        list.menuRecognizer(continuous, changedTo: .began)
+        list.menuRecognizer(continuous, changedTo: .ended)
+        list.tapEnded(at: point)
+        #expect(selected == [id, id, id], "a hold released before the menu took the touch opens the row")
+        list.touchBegan()
+        list.menuRecognizer(continuous, changedTo: .began)
+        list.menuRecognizer(discrete, changedTo: .ended)
+        list.tapEnded(at: point)
+        #expect(selected == [id, id, id], "the menu took the touch: its release presents the menu, and opens no row")
+        list.touchBegan()
+        list.tapEnded(at: point)
+        #expect(selected == [id, id, id, id])
     }
 }
 extension MetalListView {

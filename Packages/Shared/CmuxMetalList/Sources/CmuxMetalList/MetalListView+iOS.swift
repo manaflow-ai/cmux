@@ -100,6 +100,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     var menusShown: Set<String> = []
     /// Whether a menu opened in the finger's touch now (`+MenuTap`): its release opens no row.
     var menuOpenedInTouch = false
+    /// The menu interaction's own gesture recognizers, and those of them that began in this touch (`+MenuTap`).
+    public internal(set) var menuRecognizers: [UIGestureRecognizer] = []
+    var menuRecognizersBegan: Set<ObjectIdentifier> = []
     /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
     var droppingRow: String?
     /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
@@ -142,7 +145,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.delegate = self
         scrollView.addGestureRecognizer(tap)
+        let before = scrollView.gestureRecognizers ?? []
         scrollView.addInteraction(menuInteraction)
+        let added = (scrollView.gestureRecognizers ?? []).filter { added in !before.contains { $0 === added } }
+        watchMenuRecognizers(added)
         installSystemDrag()
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         scrollView.addGestureRecognizer(hover)
