@@ -176,19 +176,27 @@ public struct SSHChatMoveFlow {
         let pausedInfo = CloudMoveTargetRules.pausedCloudTarget(
             named: target, peers: initialPeers, cachedCloudRegistryIDs: [:]
         )
-        let wake: SSHChatBatchMove.Wake? = (pausedInfo.isPaused && !options.dryRun) ? { @MainActor in
-            if interactive { showToast(id: toastID, message: SSHChatMoveStrings.waking(target), working: true, in: window()) }
-            switch await SSHChatMoveWake().attach(
-                target: target, cloudRegistryID: pausedInfo.cloudRegistryID,
-                appOps: appOps, readPeers: readPeers
-            ) {
-            case .success(let refreshed):
-                return .success(refreshed.map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url) })
-            case .failure(let error):
-                let detail = error.message.isEmpty ? nil : error.message
-                return .failure(SSHMoveRefusal(message: SSHChatMoveStrings.wakeFailed(target, detail: detail)))
+        let cloudRegistryID = pausedInfo.cloudRegistryID
+        let wake: SSHChatBatchMove.Wake?
+        if pausedInfo.isPaused && !options.dryRun {
+            wake = { @Sendable () async -> Result<[CloudMoveTargetRules.Peer], SSHMoveRefusal> in
+                if interactive {
+                    await showToast(id: toastID, message: SSHChatMoveStrings.waking(target), working: true, in: await window())
+                }
+                switch await SSHChatMoveWake().attach(
+                    target: target, cloudRegistryID: cloudRegistryID,
+                    appOps: appOps, readPeers: readPeers
+                ) {
+                case .success(let refreshed):
+                    return .success(refreshed.map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url) })
+                case .failure(let error):
+                    let detail = error.message.isEmpty ? nil : error.message
+                    return .failure(SSHMoveRefusal(message: SSHChatMoveStrings.wakeFailed(target, detail: detail)))
+                }
             }
-        } : nil
+        } else {
+            wake = nil
+        }
 
         let report = await SSHChatBatchMove().run(
             items: items,
@@ -196,9 +204,9 @@ public struct SSHChatMoveFlow {
             peers: initialPeers.map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url) },
             options: options,
             wake: wake,
-            progress: { @MainActor current, total, _ in
+            progress: { @Sendable current, total, _ in
                 guard interactive, !options.dryRun else { return }
-                showToast(id: toastID, message: SSHChatMoveStrings.movingBatch(current, of: total, to: target), working: true, in: window())
+                await showToast(id: toastID, message: SSHChatMoveStrings.movingBatch(current, of: total, to: target), working: true, in: await window())
             },
             move: runMove
         )
