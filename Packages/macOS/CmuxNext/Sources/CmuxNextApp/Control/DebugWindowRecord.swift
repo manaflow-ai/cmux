@@ -229,20 +229,20 @@ final class DebugWindowRecord {
                                                                 "alpha": alphas, "endedBy": endedBy,
                                                                 // The launch marks so far: launch_shift.py's tti.
                                                                 "launchMarks": DebugTimings.launchMarkTimes()] : [:]
-            let movedRects = sinceLaunch ? self.movedRects : []
+            let movedRects: [[[String: any Sendable]]] = sinceLaunch ? self.movedRects.map { $0.map { ["name": $0.name, "from": $0.from, "to": $0.to] } } : []
             let pageAges = pages?.ages ?? [], pagesMissing = pages?.missing ?? []
             encoder.async { Self.writeFramesIndex(to: index, times: times, processMs: processMs, brightness: brightness, launch: launch, movedRects: movedRects, pageAges: pageAges, pagesMissing: pagesMissing) }
             done()
         }
         private nonisolated static func prepareDirectory(_ dir: URL) { try? FileManager.checked.createDirectory(at: dir, withIntermediateDirectories: true) }
-        private nonisolated static func writeFramesIndex(to index: URL, times: [Double], processMs: [Double], brightness: WindowFrameBrightness, launch: [String: any Sendable], movedRects: [[WindowViewMove]], pageAges: [Double?], pagesMissing: [Int]) {
+        private nonisolated static func writeFramesIndex(to index: URL, times: [Double], processMs: [Double], brightness: WindowFrameBrightness, launch: [String: any Sendable], movedRects: [[[String: any Sendable]]], pageAges: [Double?], pagesMissing: [Int]) {
             let series = brightness.series
             var frames: [String: Any] = ["times": times, "luminance": series.means, "peak": series.peaks]
             if !processMs.isEmpty { frames["processMs"] = processMs }
             for (key, value) in RecordedPageLayers.json(ages: pageAges, missing: pagesMissing) { frames[key] = value }
             if !series.cells.isEmpty { frames["cells"] = series.cells }
             for (key, value) in launch { frames[key] = value }
-            if !movedRects.isEmpty { frames["movedRects"] = movedRects.map { frame in frame.map { ["name": $0.name, "from": $0.from, "to": $0.to] as [String: Any] } } }
+            if !movedRects.isEmpty { frames["movedRects"] = movedRects.map { frame in frame.map { $0 as [String: Any] } } }
             if let data = try? JSONSerialization.data(withJSONObject: frames) { try? data.blockingWrite(to: index) }
         }
     }

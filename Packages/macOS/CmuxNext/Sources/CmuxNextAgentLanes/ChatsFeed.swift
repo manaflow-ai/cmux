@@ -20,7 +20,7 @@ public final class ChatsFeed {
     /// The acpmux socket this feed reads (readers that ask acpmux themselves use it).
     public var socketPath: String { socket }
     private var subscription: AgentActivityLineConnection?
-    private var directoryWatch: MainQueueDirectoryWatch?
+    private var directoryWatch: (any DispatchSourceFileSystemObject)?
     private var watchedDirectory: String?
     private var reconnect: Task<Void, Never>?
     private var requestID = 2
@@ -226,16 +226,16 @@ public final class ChatsFeed {
         guard directory != watchedDirectory else { return }
         directoryWatch?.cancel()
         directoryWatch = nil
-        guard let watch = MainQueueDirectoryWatch(directory: directory, onEvent: { [weak self] in self?.connect() }) else { return }
+        guard let watch = MainQueueDirectoryWatch(directory: directory).start(onEvent: { [weak self] in self?.connect() }) else { return }
         directoryWatch = watch
         watchedDirectory = directory
     }
 }
 
-private nonisolated final class MainQueueDirectoryWatch: Sendable {
-    private nonisolated(unsafe) let source: any DispatchSourceFileSystemObject // crash-allow: immutable let set once in init; libdispatch DispatchSource is thread-safe for cancel from any thread
+private struct MainQueueDirectoryWatch {
+    let directory: String
 
-    init?(directory: String, onEvent: @escaping @MainActor () -> Void) {
+    func start(onEvent: @escaping @MainActor () -> Void) -> (any DispatchSourceFileSystemObject)? {
         let fd = open(directory, O_EVTONLY)
         guard fd >= 0 else { return nil }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
@@ -245,10 +245,8 @@ private nonisolated final class MainQueueDirectoryWatch: Sendable {
         }
         source.setCancelHandler { close(fd) }
         source.resume()
-        self.source = source
+        return source
     }
-
-    func cancel() { source.cancel() }
 }
 
 /// Compatibility for code and extensions that still name the old feed.
