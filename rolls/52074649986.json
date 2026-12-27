@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52074649986",
+  "recorded_at": "2026-12-27T07:33:40Z",
+  "reason": "cmux-tui bef2e8a90ed4 changes the image's cmux-tui (pinned 00689ddd6077)",
+  "dry_run": false,
+  "cmux_tui": "bef2e8a90ed428ce887c926ff26637ae7007df2c",
+  "fixes": [
+    {
+      "sha": "bef2e8a90ed428ce887c926ff26637ae7007df2c",
+      "mergedAt": "2026-12-27T07:07:19Z",
+      "subject": "perf(cmux-api-compat): algebraic Move/Convert fusion, zero-DOM scalar leaf streaming, and partial-object slow-key extraction (Wave 22B) (#89943)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T07:33:40Z",
+    "snapshot_id": "sh-6aac30c4b5024763b32b7961879d4a57",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52074649986): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ff66637287caee4b02c23ff3d82810adc8b92f32",
+    "image": "cloud-native-auto-bef2e8a9-52074649986-1",
+    "revision": "ci-52074649986-1",
+    "at": "2026-12-27T07:33:40Z"
+  },
+  "rolled_back": false
+}
