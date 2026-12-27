@@ -58,7 +58,7 @@ pub(super) fn linux_identity_sources() -> Vec<(&'static str, &'static PackedStr)
     ]
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_hub, target_os = "linux"))]
 mod tests {
     use super::linux_identity_sources;
 
