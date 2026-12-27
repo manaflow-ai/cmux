@@ -78,7 +78,8 @@ public struct ReadGrantAskServices {
 /// actually the proper scope for when the agent wants to access stuff on your mac that it didnt
 /// already get sync'd up"). acpmux keeps the asks and makes the grant; this only shows the oldest
 /// pending ask, one at a time, and sends the person's answer. A read of acpmux follows each change in its
-/// consent folder (the app's watch), never a poll.
+/// consent folder (the app's watch); only while acpmux does not answer for a question it wrote is it asked
+/// again, slower each time.
 @MainActor @Observable
 public final class ReadGrantAskModel {
     /// The ask the card shows; nil while it is hidden.
@@ -124,8 +125,17 @@ public final class ReadGrantAskModel {
     }
 
     /// Reads acpmux's asks and shows the oldest one not yet answered; hides the card when none is left.
-    public func refresh() async {
-        guard !writing, let asks = await Self.readAsks(services.asks, pace), !writing else { return }
+    /// Returns false when acpmux did not answer.
+    @discardableResult
+    public func refresh() async -> Bool {
+        guard !writing else { return true }
+        guard let asks = await Self.readAsks(services.asks, pace) else { return false }
+        show(asks)
+        return true
+    }
+
+    private func show(_ asks: [ReadGrantAsk]) {
+        guard !writing else { return }
         let next = asks.filter { !dismissed.contains($0.id) }.min { $0.at < $1.at }
         if next?.id != ask?.id { askError = nil }
         ask = next
@@ -209,6 +219,31 @@ public final class ReadGrantAskModel {
         }
         logger.error("read grant ask: acpmux did not answer \(readAttempts) reads")
         return nil
+    }
+
+    /// Reads on, one wait after the other with jittered backoff from `pace`'s end up to a minute, until acpmux answers;
+    /// `waits` says whether it still has anything to ask. Holds no model: it ends with the task that runs it.
+    static func readSlowly(_ read: @MainActor () async -> [ReadGrantAsk]?, _ pace: ClosedRange<Duration>,
+                           while waits: () async -> Bool) async -> [ReadGrantAsk]? {
+        var backoff = Backoff(initial: pace.upperBound, maximum: .seconds(60), jitter: 0.5)
+        while await waits() {
+            do { try await backoff.wait(owner: "read-grant-ask.read-slow") } catch { return nil }
+            if let asks = await read() { return asks }
+        }
+        return nil
+    }
+
+    /// Follows `changes`, one read for each. acpmux can need longer to start than ``readAsks(_:_:)`` waits, and no other
+    /// event comes for a question it wrote before: while `waits` says it wrote one, the reads go on, slowly.
+    func follow(_ changes: @escaping @Sendable () async -> AsyncStream<Void>, waits: @escaping @Sendable () async -> Bool) {
+        let read = services.asks, pace = pace
+        // task-owner: the model's `following`, cancelled with it; one read per folder burst
+        following = Task { [weak self] in
+            for await _ in await changes() {
+                guard !Task.isCancelled, let answered = await self?.refresh() else { return }
+                if !answered, let asks = await Self.readSlowly(read, pace, while: waits) { self?.show(asks) }
+            }
+        }
     }
 
     private func refuse(_ message: String) -> String {

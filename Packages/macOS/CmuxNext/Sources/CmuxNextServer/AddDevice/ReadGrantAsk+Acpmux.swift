@@ -78,8 +78,7 @@ extension ReadGrantAskModel {
     }
 
     /// Follows acpmux's consent folder, where an ask lands (`read-grants.json`): each burst of changes
-    /// there is one `read_grants_get`, never a read of the file. Event-driven, never a poll; ends with the
-    /// model (``following``).
+    /// there is one `read_grants_get`, never a read of the file; ends with the model (``following``).
     public func follow() {
         guard let folder = MachineConsentChanges.folder else { return }
         let file = folder.appending(path: "read-grants.json", directoryHint: .notDirectory)
@@ -87,16 +86,6 @@ extension ReadGrantAskModel {
                waits: { await Self.written(file) })
     }
 
+    /// Whether acpmux wrote anything a card could show.
     @concurrent private nonisolated static func written(_ file: URL) async -> Bool { FileManager.checked.fileExists(atPath: file.path) }
-
-    /// ``follow()`` over `changes`; `waits`: whether acpmux wrote anything a card could show.
-    func follow(_ changes: @escaping @Sendable () async -> AsyncStream<Void>, waits: @escaping @Sendable () async -> Bool) {
-        // task-owner: the model's `following`, cancelled with it; one read per folder burst
-        following = Task { [weak self] in
-            for await _ in await changes() {
-                guard let self, !Task.isCancelled else { return }
-                await refresh()
-            }
-        }
-    }
 }

@@ -76,6 +76,9 @@ enum ConfirmationStrings {
         String(localized: "confirm.remoteLocalhost.title", defaultValue: "Change this workspace's localhost?", table: "Handlers", bundle: .module.inAppLanguage)
     }
 
+    /// Its Touch ID or password question (macOS shows it after "cmux is trying to").
+    static var remoteLocalhostReason: String { String(localized: "confirm.remoteLocalhost.reason", defaultValue: "change this workspace's localhost", table: "Handlers", bundle: .module.inAppLanguage) }
+
     static func remoteLocalhostBody(_ workspace: String, _ choice: String) -> String {
         String(format: String(localized: "confirm.remoteLocalhost.body",
                               defaultValue: "A command wants to set localhost for %1$@ to %2$@.",

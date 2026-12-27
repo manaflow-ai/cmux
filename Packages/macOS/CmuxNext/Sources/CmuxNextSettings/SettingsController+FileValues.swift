@@ -15,6 +15,25 @@ public nonisolated struct SettingsFileValues: Sendable, Equatable {
         SettingsFileValues(values: values.filter { keys.contains($0.key) },
                            paths: paths.filter { keys.contains($0) }, presentParents: presentParents)
     }
+
+    /// The edits that write the values at `paths` back over `root`; none for a path that has its value.
+    func edits(over root: JSONValue, at paths: [[String]]) -> [SettingsFileEdit] {
+        var edits: [SettingsFileEdit] = []
+        var prune: [[String]] = []
+        for path in paths where root.value(at: path) != values[path] {
+            if let then = values[path] {
+                edits.append(.set(path, then))
+            } else {
+                edits.append(.reset(path))
+                for length in (1..<max(path.count, 1)).reversed() {
+                    let parent = Array(path.prefix(length))
+                    if !presentParents.contains(parent), !prune.contains(parent) { prune.append(parent) }
+                }
+            }
+        }
+        // Deepest first, each only while it is still empty.
+        return edits + prune.sorted { $0.count > $1.count }.map { .resetUnchanged($0, .object([:])) }
+    }
 }
 
 extension SettingsController {
@@ -55,30 +74,16 @@ extension SettingsController {
     /// Writes `saved` back in one publish: each path that differs now gets its value then exactly
     /// (`set_exact`, no default folding), or goes when it was absent, with the parent objects it
     /// leaves empty that did not exist then. Nothing differs: nothing is written. Returns whether it
-    /// wrote.
+    /// wrote. SECURITY: a security setting in it asks for the person (``SettingsPersonGate/restorable(_:over:)``).
     @discardableResult
     public func restore(_ saved: SettingsFileValues) async throws -> Bool {
-        let root = try await file.document()
-        var edits: [SettingsFileEdit] = []
-        var prune: [[String]] = []
-        for path in saved.paths {
-            let then = saved.values[path]
-            guard root.value(at: path) != then else { continue }
-            if let then {
-                edits.append(.set(path, then))
-            } else {
-                edits.append(.reset(path))
-                for length in (1..<max(path.count, 1)).reversed() {
-                    let parent = Array(path.prefix(length))
-                    if !saved.presentParents.contains(parent), !prune.contains(parent) { prune.append(parent) }
-                }
-            }
+        let (paths, refused) = try await personGate.restorable(saved, over: file.document())
+        let edits = try await saved.edits(over: file.document(), at: paths)
+        if !edits.isEmpty {
+            try await file.edit(edits)
+            await reloadAfterWrite()
         }
-        guard !edits.isEmpty else { return false }
-        // Deepest first, each only while it is still empty.
-        edits += prune.sorted { $0.count > $1.count }.map { .resetUnchanged($0, .object([:])) }
-        try await file.edit(edits)
-        await reloadAfterWrite()
-        return true
+        if let refused { throw refused }
+        return !edits.isEmpty
     }
 }

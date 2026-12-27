@@ -105,8 +105,10 @@ extension SettingsHistoryPage {
         do {
             return try await write(operation, params, key, "user")
         } catch {
-            guard let refused = (error as? SettingUserOnly)?.key ?? SettingsFileClient.agentRefusedKey(error) else { throw error }
-            try await person(SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: refused)).map { [$0] })
+            guard let refused = (error as? SettingUserOnly).map({ [$0.key] }) ?? SettingsFileClient.agentRefusedKeys(error) else { throw error }
+            let rows = refused.compactMap { SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: $0)) }
+            // A key this app does not know: the person is asked about every setting.
+            try await person(rows.count == refused.count ? rows : nil)
             return try await write(operation, params, key + ".person", "app")
         }
     }

@@ -36,19 +36,30 @@ extension SettingsSchema {
     public nonisolated static func needsPersonHere(_ path: [String]) -> Bool { !protectedSettings(at: path).isEmpty }
 
     /// The security settings a raw write at `path` changes: one it names in any spelling, one inside it, and one
-    /// whose older name it is (``RenamedSettingKeys``: a file from an earlier version still sets the row there).
+    /// whose older name it is (``olderNames(of:)``: a file from an earlier version still sets the row there).
     nonisolated static func protectedSettings(at path: [String]) -> [SettingDescriptor] {
         let parts = spelledParts(path)
         return all.filter { row in
-            row.isProtected && (spells(parts, row) || RenamedSettingKeys.legacyPaths(for: row.path).contains { spells(parts, $0) })
+            row.isProtected && (spells(parts, row) || olderNames(of: row).contains { spells(parts, $0) })
         }
+    }
+
+    /// The names classic gave a security setting: the app moves each to the setting at its next launch
+    /// (`migrate.classic`). The list is cmux-config's; its test `the_classic_names_of_the_security_settings` names these.
+    private nonisolated static let classicNames: [String: [[String]]] = [
+        "agents.providers.claude.path": [["integrations", "claudeCode", "customClaudePath"], ["automation", "claudeBinaryPath"]],
+        "terminal.linkOpener.default": [["browser", "interceptTerminalOpenCommandInCmuxBrowser"]],
+    ]
+
+    private nonisolated static func olderNames(of row: SettingDescriptor) -> [[String]] {
+        RenamedSettingKeys.legacyPaths(for: row.path) + (classicNames[row.id] ?? [])
     }
 
     /// The security setting whose older name `path` is; nil for the setting's own path and any other.
     public nonisolated static func protectedSetting(replacing path: [String]) -> SettingDescriptor? {
         let parts = spelledParts(path)
         return all.first { row in
-            row.isProtected && !spells(parts, row) && RenamedSettingKeys.legacyPaths(for: row.path).contains { spells(parts, $0) }
+            row.isProtected && !spells(parts, row) && olderNames(of: row).contains { spells(parts, $0) }
         }
     }
 
