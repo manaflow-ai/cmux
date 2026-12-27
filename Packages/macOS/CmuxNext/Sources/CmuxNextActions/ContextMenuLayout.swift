@@ -202,7 +202,7 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
             for unit in batch {
                 guard let at = siblingOrder.firstIndex[unit.key] else { continue }
                 let node: Node = folders.contains(unit.key) ? .folder(key: unit.key, title: nil, items: []) : .item(unit.key)
-                let spot = insertion(of: at, generated: siblingOrder.keys, in: keys, firstIndex: firstIndex)
+                let spot = insertion(of: at, generated: siblingOrder.keys, in: keys) { firstIndex[$0] }
                 let insertAt = min(max(0, spot.index), items.count)
                 let addBefore = spot.dividerBefore && insertAt > 0 && items[insertAt - 1] != .separator
                 let addAfter = spot.dividerAfter && insertAt < items.count && items[insertAt] != .separator
@@ -282,25 +282,21 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
     /// 5. at the end (the container holds none of its generated rows: the person's own rows stay first).
     /// A row added to a section stays in it, and a section the app adds keeps its dividers.
     static func insertion(of index: Int, generated: [String], in keys: [String]) -> Insertion {
-        var firstIndex: [String: Int] = [:]
-        firstIndex.reserveCapacity(keys.count)
-        for (i, key) in keys.enumerated() where key != separator {
-            if firstIndex[key] == nil { firstIndex[key] = i }
-        }
-        return insertion(of: index, generated: generated, in: keys, firstIndex: firstIndex)
+        insertion(of: index, generated: generated, in: keys) { keys.firstIndex(of: $0) }
     }
 
-    private static func insertion(of index: Int, generated: [String], in keys: [String], firstIndex: [String: Int]) -> Insertion {
+    @inline(__always)
+    private static func insertion(of index: Int, generated: [String], in keys: [String], indexOf: (String) -> Int?) -> Insertion {
         var sectionStart = 0
         for i in stride(from: index - 1, through: 0, by: -1) where generated[i] == separator { sectionStart = i + 1; break }
         for i in stride(from: index - 1, through: sectionStart, by: -1) {
-            if let at = firstIndex[generated[i]] { return Insertion(index: at + 1) }
+            if let at = indexOf(generated[i]) { return Insertion(index: at + 1) }
         }
         var sectionEnd = generated.count
         for i in (index + 1)..<generated.count where generated[i] == separator { sectionEnd = i; break }
         // The first of its section here: a divider before it unless the row before is of its section.
         for i in (index + 1)..<sectionEnd {
-            if let at = firstIndex[generated[i]] {
+            if let at = indexOf(generated[i]) {
                 let other = at > 0 && keys[at - 1] != separator
                     && !generated[sectionStart..<index].contains(keys[at - 1])
                     && !generated[(index + 1)..<sectionEnd].contains(keys[at - 1])
@@ -311,7 +307,7 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
         // next divider, or the end), so it never splits that run.
         for i in stride(from: sectionStart - 1, through: 0, by: -1) {
             let k = generated[i]
-            if k != separator, let at = firstIndex[k] {
+            if k != separator, let at = indexOf(k) {
                 var runEnd = at + 1
                 while runEnd < keys.count && keys[runEnd] != separator { runEnd += 1 }
                 return Insertion(index: runEnd, dividerBefore: true)
@@ -320,7 +316,7 @@ public nonisolated struct ContextMenuLayout: Sendable, Hashable {
         // Or before the run that holds the nearest later row (just after the divider before it).
         for i in sectionEnd..<generated.count {
             let k = generated[i]
-            if k != separator, let at = firstIndex[k] {
+            if k != separator, let at = indexOf(k) {
                 var runStart = at
                 while runStart > 0 && keys[runStart - 1] != separator { runStart -= 1 }
                 return Insertion(index: runStart, dividerAfter: true)
