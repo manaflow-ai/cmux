@@ -1083,7 +1083,7 @@ fn target_head_moving_during_payload_receipt_refuses_under_the_lock() {
         "git -c user.name=t -c user.email=t@t commit-tree HEAD^{tree} -p HEAD -m moved",
     );
     let index = std::fs::read(dst.path().join(".git/index")).unwrap();
-    let receipt = "tar -xf - -C \"$s\" staged patch intent intent-placeholders paths recovery-paths || exit 2";
+    let receipt = "tar -xzf - -C \"$s\" staged patch intent intent-placeholders paths recovery-paths || exit 2";
     let racing = APPLY_SCRIPT.replace(
         receipt,
         &format!("{receipt}\ngit -C \"$top\" update-ref HEAD {} || exit 2", next.trim()),
@@ -1149,7 +1149,7 @@ printf '%s' "$staged" | base64 -d >"$s/staged"
 printf '%s' "$patch" | base64 -d >"$s/patch""#;
     let new_script = r#"s=$(mktemp -d); trap 'rm -rf -- "$s"' EXIT
 read -r d; read -r base
-tar -xf - -C "$s" staged patch intent intent-placeholders paths"#;
+tar -xzf - -C "$s" staged patch intent intent-placeholders paths"#;
     for round in 0..3 {
         let start = std::time::Instant::now();
         assert!(here(old_script, old.as_bytes()).unwrap().ok);
@@ -1471,7 +1471,7 @@ fn apply_input_is_gzip_compressed_and_fresh_script_matches_full_apply() {
     assert_eq!(std::fs::read_to_string(dst.path().join("added.rs")).unwrap(), "new_file\n");
 
     // Fresh script still refuses a mismatched HEAD (exit 4).
-    sh(dst.path(), "git add -A && git commit -qm moved_head");
+    sh(dst.path(), "git add -A && git -c user.name=t -c user.email=t@t commit -qm moved_head");
     let bad = here(APPLY_FRESH_SCRIPT, &framed).unwrap();
     assert!(!bad.ok, "fresh apply must refuse mismatched HEAD");
     assert!(bad.stderr.contains("not"), "{}", bad.stderr);
