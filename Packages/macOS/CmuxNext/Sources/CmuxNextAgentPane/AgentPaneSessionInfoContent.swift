@@ -1330,6 +1330,7 @@ final class SessionInfoButtonView: NSView {
     private let ink: SessionInfoInk
     private let content: NSView
     private var hovered = false { didSet { paint() } }
+    private var tracking: NSTrackingArea?
     var onPress: (() -> Void)?
     private var enabled: Bool { button.disabled != true }
 
@@ -1376,8 +1377,7 @@ final class SessionInfoButtonView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }

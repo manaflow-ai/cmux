@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What one flush did: whether it made a bridge call (``AgentPaneTransportPacer/delivered()``
 /// follows when the page has run it) and whether frames are still waiting.

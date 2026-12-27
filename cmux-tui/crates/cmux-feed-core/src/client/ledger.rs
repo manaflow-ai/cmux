@@ -24,13 +24,22 @@ pub(crate) struct ListKey {
 
 impl ListKey {
     fn of(item: &FeedItem) -> Self {
+        let (section, rank, time) = Self::order_fields(item);
+        Self { section, rank, time, id: item.id.clone() }
+    }
+
+    fn order_fields(item: &FeedItem) -> (u8, Reverse<i8>, Reverse<i64>) {
         let request = item.is_open_request();
-        Self {
-            section: u8::from(!request),
-            rank: Reverse(if request { item.priority.rank() } else { 0 }),
-            time: Reverse(item.created_at),
-            id: item.id.clone(),
-        }
+        (
+            u8::from(!request),
+            Reverse(if request { item.priority.rank() } else { 0 }),
+            Reverse(item.created_at),
+        )
+    }
+
+    fn matches_item(&self, item: &FeedItem) -> bool {
+        let (section, rank, time) = Self::order_fields(item);
+        self.section == section && self.rank == rank && self.time == time && self.id == item.id
     }
 }
 
@@ -80,6 +89,11 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
+    /// O(1) check for whether any snoozed item is due by `now`.
+    pub(crate) fn has_woken(&self, now: i64) -> bool {
+        self.wakes.first().is_some_and(|(until, _)| *until <= now)
+    }
+
     /// Snoozed items whose time has come by `now`.
     // perf-hot: 1us feed-mirror-commit (every mirror commit, frame tick included)
     pub(crate) fn woken(&self, now: i64) -> Vec<String> {
@@ -131,44 +145,96 @@ impl Ledger {
             if !seen.insert(id) {
                 continue;
             }
-            let new = overlay(id, confirmed, pending, user, device);
             let was_active = self.list_key.contains_key(id);
+            // Borrow `confirmed.get(id)` directly when no pending intent touches `id`, so
+            // unchanged items compare by reference with zero `FeedItem` clones.
+            let touched_by_pending =
+                !pending.is_empty() && pending.iter().any(|intent| intent.touches(id));
+            let new = if touched_by_pending {
+                overlay(id, confirmed, pending, user, device)
+            } else {
+                let candidate = confirmed.get(id);
+                let is_active = candidate.is_some_and(|item| item.is_active(now));
+                if self.visible.get(id) == candidate && was_active == is_active {
+                    if forced.contains(id) {
+                        changed.push(id.to_owned());
+                    }
+                    continue;
+                }
+                candidate.cloned()
+            };
             let is_active = new.as_ref().is_some_and(|item| item.is_active(now));
             let old = self.visible.get(id);
-            if old == new.as_ref() && was_active == is_active {
+            if touched_by_pending && old == new.as_ref() && was_active == is_active {
                 if forced.contains(id) {
                     changed.push(id.to_owned());
                 }
                 continue;
             }
-            if let Some(old) = old.cloned() {
-                self.count(&old, was_active, -1);
-                self.timeline.remove(&TimeKey::of(&old));
-            }
-            if let Some(key) = self.list_key.remove(id) {
-                self.list.remove(&key);
+            let old_meta = old.map(|item| {
+                (item.is_unread(), item.is_request(), item.is_open_request(), item.created_at)
+            });
+            if let Some((unread, is_request, open_request, _)) = old_meta {
+                self.count_flags(unread, is_request, open_request, was_active, -1);
             }
             match new {
                 Some(new) => {
-                    self.count(&new, is_active, 1);
-                    self.timeline.insert(TimeKey::of(&new));
-                    if is_active {
-                        let key = ListKey::of(&new);
-                        self.list.insert(key.clone());
-                        self.list_key.insert(id.to_owned(), key);
+                    self.count_flags(
+                        new.is_unread(),
+                        new.is_request(),
+                        new.is_open_request(),
+                        is_active,
+                        1,
+                    );
+                    let same_time = old_meta
+                        .is_some_and(|(_, _, _, old_created_at)| old_created_at == new.created_at);
+                    if !same_time {
+                        if let Some((_, _, _, old_created_at)) = old_meta {
+                            self.timeline.remove(&TimeKey {
+                                time: Reverse(old_created_at),
+                                id: id.to_owned(),
+                            });
+                        }
+                        self.timeline.insert(TimeKey::of(&new));
+                    }
+                    let keep_list_key = was_active
+                        && is_active
+                        && self.list_key.get(id).is_some_and(|key| key.matches_item(&new));
+                    if !keep_list_key {
+                        if let Some(key) = self.list_key.remove(id) {
+                            self.list.remove(&key);
+                        }
+                        if is_active {
+                            let key = ListKey::of(&new);
+                            self.list.insert(key.clone());
+                            self.list_key.insert(id.to_owned(), key);
+                        }
                     }
                     match new.snoozed_until {
                         Some(until) if !new.is_archived() && until > now => {
-                            self.snooze(id, until);
+                            if self.snoozed.get(id).copied() != Some(until) {
+                                self.snooze(id, until);
+                            }
                         }
                         _ => {
-                            self.unsnooze(id);
+                            if self.snoozed.contains_key(id) {
+                                self.unsnooze(id);
+                            }
                         }
                     }
                     self.visible.insert(id.to_owned(), new);
                 }
                 None => {
-                    self.unsnooze(id);
+                    if let Some((_, _, _, old_created_at)) = old_meta {
+                        self.timeline
+                            .remove(&TimeKey { time: Reverse(old_created_at), id: id.to_owned() });
+                    }
+                    if let Some(key) = self.list_key.remove(id) {
+                        self.list.remove(&key);
+                    }
+                    if self.snoozed.contains_key(id) {
+                        self.unsnooze(id);
+                    }
                     self.visible.remove(id);
                 }
             }
@@ -177,18 +243,25 @@ impl Ledger {
         changed
     }
 
-    fn count(&mut self, item: &FeedItem, active: bool, sign: isize) {
+    fn count_flags(
+        &mut self,
+        unread: bool,
+        is_request: bool,
+        open_request: bool,
+        active: bool,
+        sign: isize,
+    ) {
         let add = |value: &mut usize| *value = value.saturating_add_signed(sign);
-        if item.is_unread() {
+        if unread {
             add(&mut self.counts.unread);
         }
         if !active {
             return;
         }
-        if item.is_open_request() {
+        if open_request {
             add(&mut self.counts.open_requests);
         }
-        if !item.is_request() && item.is_unread() {
+        if !is_request && unread {
             add(&mut self.counts.unread_notices);
         }
     }

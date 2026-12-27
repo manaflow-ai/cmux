@@ -86,6 +86,44 @@ grep -q '^::warning title=ratchet debt::.*a: missing de' "$tmp/out" || { cat "$t
 l10n L10N_STYLE_WARN_MAX=1 "$missing_two" && fail "two missing languages must fail over a ceiling of 1"
 l10n L10N_STYLE_WARN_MAX=99 "$placeholder" && fail "a placeholder mismatch must fail under any ceiling"
 
+positional_ok='for l, v in t["a"]["localizations"].items(): v["stringUnit"]["value"] = "%2$@ %1$d 100%%" if l == "ja" else "100%% %d %@"'
+l10n "$positional_ok" || { cat "$tmp/out"; fail "reordered positional placeholders with %% must pass"; }
+newline_diff='t["a"]["localizations"]["de"]["stringUnit"]["value"] = "Hello\n%@"'
+l10n "$newline_diff" && fail "line break mismatch must fail without L10N_STYLE_WARN_MAX"
+l10n L10N_STYLE_WARN_MAX=1 "$newline_diff" || { cat "$tmp/out"; fail "one line break mismatch must only warn under a ceiling of 1"; }
+plural_missing='t["a"]["localizations"]["en"] = {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%d item"}}, "other": {"stringUnit": {"state": "translated", "value": "%d items"}}}}}'
+l10n "$plural_missing" && fail "missing English plural forms in another language must fail"
+
+# Multi-table (>64 tables) deterministic order across parallel worker pool.
+l10n_parallel_order() {
+  local repo="$tmp/l10n-par"
+  rm -rf "$repo"; mkdir -p "$repo/Packages/macOS/CmuxNext/Sources/Fixture" "$repo/Resources"
+  python3 - "$repo" "$ROOT_DIR/scripts/cmux-next/check-l10n.sh" <<'PY'
+import json, re, sys, pathlib
+repo, check = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_text()
+langs = re.findall(r'"([a-zA-Z-]+)"', re.search(r'LANGS = \((.*?)\)', check, re.S)[1])
+def table(missing_lang=None):
+    locs = {l: {"stringUnit": {"state": "translated", "value": "Hi %@"}} for l in langs if l != missing_lang}
+    return {"sourceLanguage": "en", "strings": {"k": {"localizations": locs}}, "version": "1.0"}
+for i in range(70):
+    missing = "de" if i in (5, 42, 68) else None
+    (repo / f"Packages/macOS/CmuxNext/Sources/Fixture/T{i:03d}.xcstrings").write_text(json.dumps(table(missing)))
+(repo / "Resources/InfoPlist.xcstrings").write_text(json.dumps({"sourceLanguage": "en", "strings": {}, "version": "1.0"}))
+PY
+  bash "$ROOT_DIR/scripts/cmux-next/check-l10n.sh" "$repo" > "$tmp/out" 2>&1
+}
+l10n_parallel_order && fail "parallel multi-table missing-language fixture must fail"
+python3 - "$tmp/out" <<'PY'
+import pathlib, sys
+lines = [l for l in pathlib.Path(sys.argv[1]).read_text().splitlines() if "missing de" in l]
+want = [
+    "Packages/macOS/CmuxNext/Sources/Fixture/T005.xcstrings:k: missing de",
+    "Packages/macOS/CmuxNext/Sources/Fixture/T042.xcstrings:k: missing de",
+    "Packages/macOS/CmuxNext/Sources/Fixture/T068.xcstrings:k: missing de",
+]
+assert lines == want, f"unexpected parallel error order: {lines!r}"
+PY
+
 # --- Scrollbars: N custom web scrollbars.
 scroll() { # env-assignments... count -> exit status; output in $tmp/out
   local repo="$tmp/scroll" n="${*: -1}" i

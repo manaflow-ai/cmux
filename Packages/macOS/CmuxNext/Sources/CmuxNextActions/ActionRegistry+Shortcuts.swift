@@ -93,17 +93,17 @@ extension ActionRegistry {
     /// shortcut entirely.
     public func setShortcutOverride(_ shortcut: Shortcut?, for id: ActionID) {
         let id = canonicalID(for: id)
-        chordOverrides.removeValue(forKey: id)
-        alternateShortcuts.removeValue(forKey: id)
-        shortcutOverrides[id] = .some(shortcut)
+        if chordOverrides[id] != nil { chordOverrides.removeValue(forKey: id) }
+        if alternateShortcuts[id] != nil { alternateShortcuts.removeValue(forKey: id) }
+        if shortcutOverrides[id] != .some(shortcut) { shortcutOverrides[id] = .some(shortcut) }
     }
 
     /// Restores the default shortcut.
     public func removeShortcutOverride(for id: ActionID) {
         let id = canonicalID(for: id)
-        chordOverrides.removeValue(forKey: id)
-        alternateShortcuts.removeValue(forKey: id)
-        shortcutOverrides.removeValue(forKey: id)
+        if chordOverrides[id] != nil { chordOverrides.removeValue(forKey: id) }
+        if alternateShortcuts[id] != nil { alternateShortcuts.removeValue(forKey: id) }
+        if shortcutOverrides.index(forKey: id) != nil { shortcutOverrides.removeValue(forKey: id) }
     }
 
     /// Groups of actions that claim the same shortcut with the same required

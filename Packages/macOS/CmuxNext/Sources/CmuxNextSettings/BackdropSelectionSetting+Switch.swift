@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextDesign
 
 /// The automatic backgrounds (schemas/settings/source/appearance.json): Light and Dark

@@ -1,6 +1,6 @@
 import CmuxNextCompat
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 /// One field of an update command's answer (`action.run` `result`).
 nonisolated public enum UpdateAnswerField: Sendable, Equatable {

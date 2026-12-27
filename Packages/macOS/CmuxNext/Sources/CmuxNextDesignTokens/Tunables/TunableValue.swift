@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The stored value of one tunable (plans/cmux-next/debug-settings.md).
 /// Defaults live in code; the store keeps only overrides, as these values.

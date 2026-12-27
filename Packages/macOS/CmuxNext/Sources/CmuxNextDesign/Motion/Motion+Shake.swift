@@ -1,5 +1,5 @@
 public import QuartzCore
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 extension MotionGate {
     /// An extension's window nudge (`effect.shake`): `amplitude` points left and right, damped back

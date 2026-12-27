@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// The texture treatment applied once to a backdrop image when it is loaded.
 public nonisolated struct BackdropTexture: Hashable, Sendable {

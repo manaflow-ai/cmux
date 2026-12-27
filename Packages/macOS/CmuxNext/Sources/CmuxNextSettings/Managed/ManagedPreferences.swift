@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Who manages a settings key (spec/enterprise.md 4.4): the device's MDM
 /// profile, or the policy of the device's managing team.

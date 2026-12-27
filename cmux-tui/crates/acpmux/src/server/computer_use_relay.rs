@@ -251,10 +251,10 @@ pub(super) fn onward(call: &CallParams) -> Value {
 /// `_acpmux/computer_use_call`.
 pub(super) async fn call(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     let device = device_record(hub, conn.device.as_deref());
-    let call = parse(params)?;
     match admit(conn.origin, conn.auth, device.as_ref()) {
         Admission::Refused(why) => Err(refused("computer_use_remote_denied", why)),
         Admission::Forward => {
+            let call = parse(params)?;
             let onward = onward(&call);
             let Some(machine) = call.machine else {
                 return Err(refused(
@@ -288,6 +288,7 @@ pub(super) async fn call(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
             ))
         }
         Admission::Run { machine } => {
+            let call = parse(params)?;
             if call.machine.is_some() {
                 return Err(refused(
                     "computer_use_remote_denied",

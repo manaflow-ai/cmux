@@ -34,12 +34,17 @@ struct InlineTaskComposer: View {
     let composeOpen: Bool
     /// Open (focused): the host hides the compose button.
     @Binding var expanded: Bool
+    /// Opens a workspace the bar made, once the Mac has made it (the list's `openWorkspace`).
+    var open: (Workspace) -> Void = { _ in }
 
     @FocusState private var focused: Bool
     /// Settings > Composer > New tasks start (`SettingsStore.newTaskLaunch`).
     @AppStorage(SettingsStore.newTaskLaunchKey) private var launchPreference = TaskLaunch.chat.rawValue
     @State private var phase: InlineComposerAgents = .idle
     @State private var sending = false
+    /// The one workspace a send is making (its placeholder id): send keeps its spinner until the
+    /// Mac makes it, then it opens (Aziz, 2026-12-21: open it as soon as it's available).
+    @State private var awaiting: String?
     /// Why the last start didn't go, under the draft; cleared by an edit.
     @State private var failure: String?
     /// "Started on <Mac>" in the capsule for a moment after a send.
@@ -55,6 +60,8 @@ struct InlineTaskComposer: View {
     @State private var attachRefusal: String?
     /// What the menus do, kept for the composer's life (`InlineComposerMenus`).
     @State private var menuActions = InlineComposerMenuActions()
+    /// What the bottom row's menus show, the same object while it is equal (`InlineComposerMenus`).
+    @State private var keptMenus = InlineComposerMenusModel.Kept()
     /// The default folder held while the composer is open (``holdDefaultFolder()``).
     @State private var heldFolder: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -156,6 +163,7 @@ struct InlineTaskComposer: View {
             if focused != now { focused = now }
         }
         // A start the Mac refused gives the draft back to the creator, with the Mac's words.
+        .onChange(of: awaiting.flatMap { creator.phases[$0] }) { _, phase in made(phase) }
         .onChange(of: creator.taskRefusal, initial: true) { _, why in
             if let why { failure = why }
         }
@@ -339,7 +347,7 @@ struct InlineTaskComposer: View {
     /// The agent (its menu: the Mac's agents) and send.
     private var bottomRow: some View {
         HStack(spacing: 2) {
-            InlineComposerMenus(model: menusModel, probe: Self.probe(creator), actions: wiredMenuActions)
+            InlineComposerMenus(reading: keptMenus.reading(menusModel), actions: wiredMenuActions)
                 .equatable()
             Spacer(minLength: 0)
             sendButton
@@ -383,11 +391,11 @@ struct InlineTaskComposer: View {
 
     // MARK: Where it runs
 
-    /// The Mac (when the team has several) and the folder, above the card, read through a
+    /// The folder and the device picker, above the card, read through a
     /// `MenuSnapshot`: the Mac's recent folders reorder as its agents work, and the composer's own
     /// body never reads them, so neither an open menu nor the card is rebuilt by it.
     private var placeRow: some View {
-        InlineComposerPlaceRow(creator: creator, sameNames: sameNames, actions: wiredMenuActions)
+        InlineComposerPlaceRow(creator: creator, sameNames: sameNames, actions: wiredMenuActions, sending: sending)
             .equatable()
     }
 
@@ -401,10 +409,16 @@ struct InlineTaskComposer: View {
         let mac = creator.taskMac(for: draft)
         let recent = mac.map { creator.taskFolders(on: $0.id) } ?? []
         let folder = mac.flatMap { creator.taskFolder(for: draft, on: $0.id) }
-        let macs = creator.taskMacs
+        // Every Mac of the team, one or many, online or not: the picker never leaves the composer
+        // (2026-12-22: listing only the Macs that could start, and only when there were two, took
+        // it away whenever the others went offline).
+        let macs = creator.taskMacChoices.map {
+            InlineComposerPlaceModel.Mac(id: $0.id, name: sameNames.displayName($0.mac), unavailable: $0.unavailable.map(TaskMacStateText.init(state:)).map { text in text.words })
+        }
+        let shown = mac?.id ?? creator.unavailablePick(draft)?.id
         return InlineComposerPlaceModel(
-            macs: macs.count > 1 ? macs.map { .init(id: $0.id, name: sameNames.displayName($0)) } : [],
-            mac: mac.map { .init(id: $0.id, name: sameNames.displayName($0)) },
+            macs: macs,
+            mac: macs.first { $0.id == shown },
             folders: (folder.map { recent.contains($0) ? [] : [$0] } ?? []) + recent,
             folder: folder,
             browses: mac.map { creator.folders.offersBrowsing(on: $0.id) } ?? false
@@ -444,6 +458,7 @@ struct InlineTaskComposer: View {
         let actions = menuActions
         let attaching = attaching
         let loading = $loadingAttachments
+        actions.probe = Self.probe(creator)
         actions.photos.run = { _ in choosingPhotos = true }
         actions.camera.run = { _ in usingCamera = true }
         actions.files.run = { _ in choosingFiles = true }
@@ -451,7 +466,11 @@ struct InlineTaskComposer: View {
         actions.paste.run = { _ in Task { await attaching.pastePhotos(loading: loading) } }
         actions.pick.run = { pick($0.harness, model: $0.model) }
         actions.effort.run = { level in if let harness = shownHarness { setEffort(level, harness) } }
-        actions.chooseMac.run = { creator.taskDraft.chooseMac($0) }
+        // The row already checked, on a draft that names no Mac: a pick of the Mac shown, which keeps
+        // the agent and folder shown with it.
+        actions.chooseMac.run = { id in
+            creator.taskDraft.chooseMac(id, keepingPicks: creator.taskDraft.macID == nil && id == mac?.id)
+        }
         actions.chooseFolder.run = { path in
             guard let mac else { return }
             // The person's own pick: no longer a held default.
@@ -459,7 +478,7 @@ struct InlineTaskComposer: View {
             if creator.taskDraft.macID == nil || creator.taskDraft.macID == mac.id {
                 // The Mac shown is the draft's: naming it keeps the agent, model and effort picked
                 // (`chooseFolder` treats a nil Mac as a switch and clears them).
-                creator.taskDraft.macID = mac.id
+                creator.taskDraft.chooseMac(mac.id, keepingPicks: true)
                 creator.taskDraft.directory = path
             } else {
                 creator.taskDraft.chooseFolder(path, on: mac.id)
@@ -593,7 +612,8 @@ struct InlineTaskComposer: View {
     }
 
     private func finishSending() {
-        defer { sending = false }
+        var waits = false
+        defer { if !waits { sending = false } }
         guard let catalog else {
             if case .failed(_, let message) = phase { fail(message) } else { fail("Couldn't load this Mac's agents.") }
             return
@@ -631,11 +651,34 @@ struct InlineTaskComposer: View {
         heldFolder = nil
         theme.haptics.impactLight()
         failure = nil
+        if made.count == 1, let id = made.first?.id, creator.phases[id] == .pending {
+            // One workspace: the spinner stays until the Mac makes it, then it opens (`made`).
+            waits = true
+            awaiting = id
+            return
+        }
         // The keyboard goes first; `onChange(of: focused)` collapses the card on the next turn, so
         // the resign's input-view work never lands in the morph's first frame. Unfocused already
         // (a picker had the keyboard), it collapses now.
         if focused { focused = false } else { expanded = false }
         flashStarted(where_.map { "Started on \($0)" } ?? "Task started")
+    }
+
+    /// The awaited workspace's creation answered: made, it opens and the bar closes; refused, the
+    /// spinner stops and the Mac's reason shows under the draft (given back by the creator).
+    private func made(_ phase: WorkspaceCreator.Phase?) {
+        guard awaiting != nil, let phase, phase != .pending else { return }
+        awaiting = nil
+        sending = false
+        switch phase {
+        case .created(let realID):
+            if focused { focused = false } else { expanded = false }
+            if let workspace = creator.workspace(id: realID) { open(workspace) }
+        case .failed(let message):
+            if creator.taskRefusal == nil { fail(message) }
+        case .pending:
+            break
+        }
     }
 
     private func fail(_ message: String) {
@@ -753,18 +796,24 @@ struct InlineComposerPlaceRow: View, Equatable {
     let creator: WorkspaceCreator
     let sameNames: MacNameDisambiguation
     let actions: InlineComposerMenuActions
+    /// A start is on its way: where it runs is settled, so neither menu opens. The last field: SwiftUI
+    /// can compare the fields' bytes instead of asking `==`, and a Bool between two references leaves
+    /// padding there that is never equal for sure, which ran the row again on every letter typed.
+    let sending: Bool
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.creator === rhs.creator && lhs.actions === rhs.actions && lhs.sameNames == rhs.sameNames
+            && lhs.sending == rhs.sending
     }
 
     var body: some View {
         let creator = creator
         let sameNames = sameNames
         let actions = actions
+        let sending = sending
         MenuSnapshotHost(same: InlineComposerPlaceModel.same, passesWhileOpen: { $0.mac != $1.mac },
                          read: { InlineTaskComposer.placeModel(creator, sameNames: sameNames) }) { model, _ in
-            InlineComposerPlaceMenus(model: model, probe: InlineTaskComposer.probe(creator), actions: actions)
+            InlineComposerPlaceMenus(model: model, sending: sending, probe: InlineTaskComposer.probe(creator), actions: actions)
                 .equatable()
         }
     }

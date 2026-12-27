@@ -4,6 +4,8 @@
 //! home folder, and each terminal's scrollback is the text its new shell
 //! prints ([`crate::replay`]).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::decode::{self, Error, STABLE_BUNDLE_ID};
@@ -30,9 +32,26 @@ pub fn read(finder: &Finder, file: Option<&Path>, home: &Path) -> Result<Option<
         Some(file) => vec![(file.to_path_buf(), STABLE_BUNDLE_ID.to_string())],
         None => finder.all_candidates(),
     };
+    read_first(finder, &candidates, home)
+}
+
+/// The save of `channel` alone, as [`read`] reads every channel's.
+pub fn read_channel(finder: &Finder, channel: &str, home: &Path) -> Result<Option<Save>, Error> {
+    read_first(finder, &finder.candidates(Some(channel)), home)
+}
+
+/// The first of `candidates` that decodes and holds something. One with
+/// nothing in it (classic quit with no window left) is read only when no
+/// other holds anything, so it never hides the good copy beside it.
+fn read_first(
+    finder: &Finder,
+    candidates: &[(PathBuf, String)],
+    home: &Path,
+) -> Result<Option<Save>, Error> {
     let home_text = home.to_string_lossy();
     let mut skipped = Vec::new();
-    for (path, bundle) in &candidates {
+    let mut empty = None;
+    for (path, bundle) in candidates {
         let snapshot = match decode::read_file(path, &home_text) {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => continue,
@@ -41,8 +60,16 @@ pub fn read(finder: &Finder, file: Option<&Path>, home: &Path) -> Result<Option<
                 continue;
             }
         };
+        let dir_cache: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
         let opened = snapshot
-            .opening_missing_folders(&home_text, &|folder| Path::new(folder).is_dir())
+            .opening_missing_folders(&home_text, &|folder| {
+                if let Some(&cached) = dir_cache.borrow().get(folder) {
+                    return cached;
+                }
+                let exists = Path::new(folder).is_dir();
+                dir_cache.borrow_mut().insert(folder.to_string(), exists);
+                exists
+            })
             .replaying_scrollback();
         let Some(source) = finder.source(path, bundle, opened.created_at) else { continue };
         // Only the read channel's files are backed up: another channel's stale save may be huge.
@@ -53,7 +80,14 @@ pub fn read(finder: &Finder, file: Option<&Path>, home: &Path) -> Result<Option<
                 .filter(|(other, channel)| channel == bundle && other != path)
                 .map(|(other, _)| other.clone()),
         );
+        if opened.is_empty() {
+            empty.get_or_insert((opened, source, backups));
+            continue;
+        }
         return Ok(Some(Save { snapshot: opened, source, backups, skipped }));
+    }
+    if let Some((snapshot, source, backups)) = empty {
+        return Ok(Some(Save { snapshot, source, backups, skipped }));
     }
     match skipped.pop() {
         Some((_, error)) if candidates.len() == 1 => Err(error),
@@ -96,8 +130,16 @@ pub fn resume(finder: &Finder, source: &Source, backups: &Path, home: &Path) -> 
         if !same {
             continue;
         }
+        let dir_cache: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
         let opened = snapshot
-            .opening_missing_folders(&home_text, &|folder| Path::new(folder).is_dir())
+            .opening_missing_folders(&home_text, &|folder| {
+                if let Some(&cached) = dir_cache.borrow().get(folder) {
+                    return cached;
+                }
+                let exists = Path::new(folder).is_dir();
+                dir_cache.borrow_mut().insert(folder.to_string(), exists);
+                exists
+            })
             .replaying_scrollback();
         return Some(Save {
             snapshot: opened,

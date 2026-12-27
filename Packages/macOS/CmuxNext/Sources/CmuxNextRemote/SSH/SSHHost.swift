@@ -1,5 +1,5 @@
 import CryptoKit
-public import Foundation
+import Foundation
 
 /// One saved SSH machine: where it is, which cmux-tui session to attach,
 /// and where cmux-tui lives on it. Stored as the session registry's

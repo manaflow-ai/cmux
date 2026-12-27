@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Refusals and menu titles of the workspace verbs (Resources/WorkspaceVerbs.xcstrings).
 public nonisolated struct WorkspaceVerbStrings {

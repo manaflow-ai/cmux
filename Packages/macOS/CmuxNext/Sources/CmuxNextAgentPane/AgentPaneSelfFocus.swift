@@ -1,5 +1,5 @@
 public import AppKit
-public import WebKit
+import WebKit
 
 /// An agent page cannot take the keyboard by itself (cx-3hw0i.2). A page's own `element.focus()`
 /// (a subagent pane's composer as its page loads) makes WebKit ask the window to make its web

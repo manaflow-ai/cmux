@@ -14,6 +14,7 @@ workspace = true
 # Embedded schema, keybindings parser, and fsio without `notify`, `chrono-tz`, `plist`, or `url`.
 cmux-config = { path = "../cmux-config", default-features = false, features = ["schema", "keybindings"] }
 cmux-customize.workspace = true
+cmux-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

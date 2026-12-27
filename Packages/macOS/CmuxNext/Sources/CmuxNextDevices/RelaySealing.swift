@@ -1,5 +1,6 @@
 public import CryptoKit
 public import Foundation
+import CmuxNextCompat
 
 /// A relay's secret, as the configuring device enters it.
 public enum RelaySecret: Codable, Sendable, Equatable {
@@ -68,7 +69,7 @@ public struct RelaySealing: Sendable {
         guard let keyData = Data(base64Encoded: agreementKey),
               let key = try? P256.KeyAgreement.PublicKey(x963Representation: keyData) else { throw Failure.badRecipientKey }
         var sender = try HPKE.Sender(recipientKey: key, ciphersuite: ciphersuite, info: info(relayID: relayID))
-        let ciphertext = try sender.seal(try JSONEncoder().encode(secret))
+        let ciphertext = try sender.seal(try JSONCoders.encode(secret))
         return (sender.encapsulatedKey + ciphertext).base64EncodedString()
     }
 
@@ -87,7 +88,7 @@ public struct RelaySealing: Sendable {
         guard let data = Data(base64Encoded: blob), data.count > Self.encapsulatedKeyLength else { throw Failure.badBlob }
         let plaintext = try identity.keys.open(data.dropFirst(Self.encapsulatedKeyLength), encapsulatedKey: data.prefix(Self.encapsulatedKeyLength),
                                                info: Self.info(relayID: relayID))
-        do { return try JSONDecoder().decode(RelaySecret.self, from: plaintext) } catch { throw Failure.badSecret }
+        do { return try JSONCoders.decode(RelaySecret.self, from: plaintext) } catch { throw Failure.badSecret }
     }
 
     /// TURN REST credentials from a shared secret: `username = "<expiry>:<label>"`,

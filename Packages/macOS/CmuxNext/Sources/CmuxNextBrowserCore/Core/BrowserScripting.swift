@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// JavaScript world for `evaluate`.
 public nonisolated enum BrowserScriptWorld: Hashable, Sendable {

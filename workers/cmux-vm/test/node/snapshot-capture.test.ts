@@ -64,6 +64,47 @@ describe("durable snapshot capture", () => {
     expect(await f.run({ op: "inspect", key: "key" })).toEqual({ state: "legacy" });
     await expect(f.ledger.begin("key", "capture", 200_000_000)).rejects.toThrow("unrecognized");
   });
+  it("enforces the Cloud creator rule when fencing a Cloud snapshot capture", async () => {
+    const f = fixture();
+    const cloudIntent: SnapshotCaptureIntent = {
+      ...f.intent,
+      labels: { role: "cloud", cmux_next_creator: "user_amy" },
+      createdBy: "service:cloud-api",
+    };
+    await f.run({ op: "begin", key: "cloud", fingerprint: "cloud", intent: cloudIntent, nonce: "lease" });
+    expect(await f.run({ op: "fence", key: "cloud", expectedId: cloudIntent.id, createdBy: "user:user_bob", labels: {} })).toEqual({ state: "mismatch" });
+    expect(await f.run({ op: "fence", key: "cloud", expectedId: cloudIntent.id, createdBy: "key:team_key", labels: {} })).toEqual({ state: "mismatch" });
+    expect(await f.run({ op: "inspect", key: "cloud" })).toMatchObject({ state: "record", record: { state: "claimed" } });
+    expect(await f.run({ op: "fence", key: "cloud", expectedId: cloudIntent.id, createdBy: "user:user_amy", labels: {} })).toMatchObject({
+      state: "record",
+      granted: true,
+      record: { state: "cancelled" },
+    });
+
+    const cloudRuleOffIntent: SnapshotCaptureIntent = {
+      ...cloudIntent,
+      id: newSnapshotId(),
+    };
+    await f.run({ op: "begin", key: "cloud-off", fingerprint: "cloud-off", intent: cloudRuleOffIntent, nonce: "lease" });
+    expect(await f.run({ op: "fence", key: "cloud-off", expectedId: cloudRuleOffIntent.id, createdBy: "user:user_bob", labels: {}, cloudCreatorRule: false })).toMatchObject({
+      state: "record",
+      granted: true,
+      record: { state: "cancelled" },
+    });
+
+    const teamIntent: SnapshotCaptureIntent = {
+      ...f.intent,
+      id: newSnapshotId(),
+      labels: { role: "dev" },
+      createdBy: "user:user_amy",
+    };
+    await f.run({ op: "begin", key: "team", fingerprint: "team", intent: teamIntent, nonce: "lease" });
+    expect(await f.run({ op: "fence", key: "team", expectedId: teamIntent.id, createdBy: "user:user_bob", labels: {} })).toMatchObject({
+      state: "record",
+      granted: true,
+      record: { state: "cancelled" },
+    });
+  });
   it("commits a single identity permanently and lists newest captures without leaking key digests", async () => {
     const f = fixture(); await f.prepare(); await f.run({ op: "send", id: f.intent.id, token: "send" });
     await f.run({ op: "commit", id: f.intent.id });

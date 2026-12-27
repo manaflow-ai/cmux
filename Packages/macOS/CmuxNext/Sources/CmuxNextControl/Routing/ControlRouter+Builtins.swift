@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import CmuxNextActions
 import Foundation
 import os

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// When the Chiefs in a group answer: the owner's `settings.wake_policy`
 /// (plans/cmux-next/chief-group-chats-DESIGN.md section 3).

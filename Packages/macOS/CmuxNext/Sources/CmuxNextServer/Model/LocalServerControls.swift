@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The Server panel's switch and Show Pairing Code on this Mac (plans/cmux-next/server.md 3):
 /// `cmux server up|down` and the `cmux server pair` wait, through a CLI runner the App injects.

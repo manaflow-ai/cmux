@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Why a tab's content process ended while the page was open (the "sad
 /// tab" case). The tab keeps its URL and history; Reload starts a new

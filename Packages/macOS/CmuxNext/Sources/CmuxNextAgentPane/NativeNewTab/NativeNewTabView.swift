@@ -37,6 +37,8 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
     /// - Parameter model: The page's state.
     public init(model: NativeNewTabModel) {
         self.model = model
+        faviconImages.countLimit = 256
+        faviconImages.totalCostLimit = 4 * 1024 * 1024
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         build()
         render()

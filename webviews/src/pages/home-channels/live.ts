@@ -34,20 +34,31 @@ const ENDED_LIMIT = 512;
 
 const key = (conversation: string, author: string, run: string) => `${conversation}\0${author}\0${run}`;
 
+const TALK_SEGMENT_RE = /^talk:(\d+)$/;
+const WHITESPACE_RUN_RE = /\s+/g;
+
 /** `talk:3` -> 3 (the reply segment); other steps after every segment. */
 const segment = (step: string) => {
-  const match = /^talk:(\d+)$/.exec(step);
+  const match = TALK_SEGMENT_RE.exec(step);
   return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
 };
 
 /** The reply so far: the run's talk steps in order, joined by a blank line (as a draft). */
 export function liveReply(live: LiveRun | undefined): string {
-  if (!live) return "";
-  return live.steps
-    .filter((step) => step.kind === "talk" && step.text.trim())
-    .sort((a, b) => segment(a.step) - segment(b.step))
-    .map((step) => step.text.trim())
-    .join("\n\n");
+  if (!live || live.steps.length === 0) return "";
+  const talk: { step: string; text: string }[] = [];
+  for (let i = 0; i < live.steps.length; i += 1) {
+    const step = live.steps[i]!;
+    if (step.kind !== "talk") continue;
+    const trimmed = step.text.trim();
+    if (trimmed) talk.push({ step: step.step, text: trimmed });
+  }
+  if (talk.length === 0) return "";
+  if (talk.length === 1) return talk[0]!.text;
+  talk.sort((a, b) => segment(a.step) - segment(b.step));
+  let out = talk[0]!.text;
+  for (let i = 1; i < talk.length; i += 1) out += `\n\n${talk[i]!.text}`;
+  return out;
 }
 
 /** `text` from UTF-16 index `from`, never starting inside a surrogate pair. */
@@ -58,14 +69,14 @@ function from(text: string, start: number): string {
 
 /** The end of `text` that fits a line or two: "…" and its last `max` characters. */
 export function tail(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = text.replace(WHITESPACE_RUN_RE, " ").trim();
   return flat.length <= max ? flat : `…${from(flat, flat.length - max + 1).trimStart()}`;
 }
 
 export class LiveBook {
   private readonly runs = new Map<string, LiveRun>();
   /** Keys of runs (`conversation\0author\0run`) and steps (`…\0step`) that ended. */
-  private readonly ended: string[] = [];
+  private readonly ended = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -82,7 +93,11 @@ export class LiveBook {
 
   /** The conversation's live runs, in the order they began streaming. */
   inConversation(conversation: string): LiveRun[] {
-    return [...this.runs.values()].filter((live) => live.conversation === conversation);
+    const out: LiveRun[] = [];
+    for (const live of this.runs.values()) {
+      if (live.conversation === conversation) out.push(live);
+    }
+    return out;
   }
 
   /** Applies frames in order (each with its author); answers the conversations that missed one
@@ -99,7 +114,7 @@ export class LiveBook {
       }
       if (!frame.author) continue;
       const id = key(frame.conversation, frame.author, frame.run);
-      if (this.ended.includes(id)) continue;
+      if (this.ended.has(id)) continue;
       const held = this.runs.get(id) ?? {
         conversation: frame.conversation,
         author: frame.author,
@@ -112,8 +127,19 @@ export class LiveBook {
         changed = true;
         continue;
       }
-      if (this.ended.includes(`${id}\0${frame.step}`)) continue;
-      const index = held.steps.findIndex((step) => step.step === frame.step);
+      if (this.ended.has(`${id}\0${frame.step}`)) continue;
+      let index = -1;
+      const lastIndex = held.steps.length - 1;
+      if (lastIndex >= 0 && held.steps[lastIndex]!.step === frame.step) {
+        index = lastIndex;
+      } else {
+        for (let i = 0; i < lastIndex; i += 1) {
+          if (held.steps[i]!.step === frame.step) {
+            index = i;
+            break;
+          }
+        }
+      }
       const step = index >= 0 ? held.steps[index]! : undefined;
       // `seq` 0 on a streaming step starts it again (the owner also sends its run.live).
       const restart = step !== undefined && frame.seq === 0 && !step.ended;
@@ -141,14 +167,19 @@ export class LiveBook {
     for (const run of snapshot.runs) {
       if (!run.author) continue;
       const id = key(snapshot.conversation, run.author, run.run);
-      if (this.ended.includes(id)) continue;
+      if (this.ended.has(id)) continue;
+      const steps: LiveStep[] = [];
+      for (let i = 0; i < run.steps.length; i += 1) {
+        const { final, ...step } = run.steps[i]!;
+        if (!this.ended.has(`${id}\0${step.step}`)) {
+          steps.push({ ...step, ended: final === true });
+        }
+      }
       this.runs.set(id, {
         conversation: snapshot.conversation,
         author: run.author,
         run: run.run,
-        steps: run.steps
-          .filter((step) => !this.ended.includes(`${id}\0${step.step}`))
-          .map(({ final, ...step }) => ({ ...step, ended: final === true })),
+        steps,
         activity: run.activity,
       });
     }
@@ -168,10 +199,22 @@ export class LiveBook {
     const id = key(conversation, author, run);
     const held = this.runs.get(id);
     if (!held) return;
-    const done = new Set(held.steps.filter((step) => step.ended && steps.includes(step.step)).map((s) => s.step));
+    const wanted = steps.length > 4 && held.steps.length > 4 ? new Set(steps) : undefined;
+    const done = new Set<string>();
+    for (let i = 0; i < held.steps.length; i += 1) {
+      const step = held.steps[i]!;
+      if (step.ended && (wanted ? wanted.has(step.step) : steps.includes(step.step))) {
+        done.add(step.step);
+      }
+    }
     if (done.size === 0) return;
     for (const step of done) this.remember(`${id}\0${step}`);
-    this.runs.set(id, { ...held, steps: held.steps.filter((step) => !done.has(step.step)) });
+    const remaining: LiveStep[] = [];
+    for (let i = 0; i < held.steps.length; i += 1) {
+      const step = held.steps[i]!;
+      if (!done.has(step.step)) remaining.push(step);
+    }
+    this.runs.set(id, { ...held, steps: remaining });
     this.bump();
   }
 
@@ -189,9 +232,12 @@ export class LiveBook {
   }
 
   private remember(id: string): void {
-    if (this.ended.includes(id)) return;
-    this.ended.push(id);
-    if (this.ended.length > ENDED_LIMIT) this.ended.splice(0, this.ended.length - ENDED_LIMIT);
+    if (this.ended.has(id)) return;
+    this.ended.add(id);
+    if (this.ended.size > ENDED_LIMIT) {
+      const oldest = this.ended.values().next().value;
+      if (oldest !== undefined) this.ended.delete(oldest);
+    }
   }
 
   private bump(): void {

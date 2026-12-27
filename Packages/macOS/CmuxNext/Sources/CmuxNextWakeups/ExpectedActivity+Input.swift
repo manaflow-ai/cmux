@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 extension ExpectedActivity {
     /// Notes every input event the app receives as `.input` (one atomic add each), so the busy watchdog reads CPU

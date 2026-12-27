@@ -211,17 +211,30 @@ extension RemoteLayerMessage {
 
     public enum AccessibilityVerb: String, Codable, Sendable {
         case press, focus, increment, decrement
+        /// Later verbs: a node lists them in ``AccessibilityNode/moreActions``, and cmux sends one only to a node that does.
+        case setValue, showMenu, scrollToVisible
+
+        /// Whether every cmux knows it: an older one refuses a whole tree whose `actions` names any other.
+        var isOriginal: Bool {
+            switch self {
+            case .press, .focus, .increment, .decrement: true
+            case .setValue, .showMenu, .scrollToVisible: false
+            }
+        }
     }
 
-    /// VoiceOver (or another assistive app) acted on node `id` of the helper's last ``AccessibilityTree``.
+    /// VoiceOver (or another assistive app) acted on node `id` of the helper's last ``AccessibilityTree``. `value` is
+    /// the whole new text of a `setValue`.
     public struct AccessibilityAction: Codable, Equatable, Sendable {
         public var seq: UInt64
         public var id: Int
         public var verb: AccessibilityVerb
-        public init(seq: UInt64, id: Int, verb: AccessibilityVerb) {
+        public var value: String?
+        public init(seq: UInt64, id: Int, verb: AccessibilityVerb, value: String? = nil) {
             self.seq = seq
             self.id = id
             self.verb = verb
+            self.value = value
         }
     }
 

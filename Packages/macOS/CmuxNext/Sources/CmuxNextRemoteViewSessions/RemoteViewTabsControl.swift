@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import CmuxNextRemoteView
+import CmuxNextRemoteView
 import Foundation
 
 /// The control socket's view of the live `remote_view` tabs (`remote_view.state` and

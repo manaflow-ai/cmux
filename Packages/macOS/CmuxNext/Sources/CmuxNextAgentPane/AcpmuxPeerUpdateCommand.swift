@@ -39,7 +39,7 @@ nonisolated struct AcpmuxPeerUpdateCommand: Sendable {
         return whileBusy ? arguments : arguments + ["--if-idle"]
     }
 
-    func run(_ arguments: [String]) async -> Result {
+    @concurrent func run(_ arguments: [String]) async -> Result {
         let exit = AcpmuxChildExit()
         defer { exit.disarm() }
         // `finish`: a timeout resolves at the child's exit or at the SIGKILL, so the exit is confirmed below.

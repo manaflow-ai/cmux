@@ -67,7 +67,7 @@ fn error(code: &str, message: impl Into<String>) -> Value {
 }
 
 fn too_big(value: &Value) -> bool {
-    serde_json::to_vec(value).map_or(true, |b| b.len() > MAX_BYTES)
+    crate::json_bytes::json_bytes(value) > MAX_BYTES
 }
 
 /// The mount a pane's runtime names (`MountKey::wire`, `{client}:{mount_id}`).

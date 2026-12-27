@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The two macOS grants computer use needs, as the helper app
 /// (cmux Computer Use) holds them: macOS attributes both to that app, not

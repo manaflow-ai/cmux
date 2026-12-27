@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Who made a workspace that a person did not make, and why (the daemon's `extra.created_by`):
 /// an agent's acpmux session or a script, its host, and a one-line purpose. The hover card says it

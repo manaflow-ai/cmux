@@ -121,7 +121,7 @@ export function isAuthPreflightPending(
 }
 
 export function useRouteAuthSwitch(
-  apply: (sessionId: string, routeId: string | null) => Promise<void>,
+  apply: (sessionId: string, routeId: string | null) => Promise<string | void>,
   onEpoch: () => void,
 ) {
   const [routeChanging, setRouteChanging] = useState<string>();
@@ -144,8 +144,11 @@ export function useRouteAuthSwitch(
       setRouteAuthPending(true);
       setRouteAuthStarted(false);
       try {
-        await apply(sessionId, routeId);
+        const nextSessionId = await apply(sessionId, routeId);
         if (request !== serial.current) return;
+        if (typeof nextSessionId === "string" && nextSessionId && nextSessionId !== sessionId) {
+          setRouteChanging(nextSessionId);
+        }
         onEpoch();
         setRouteAuthStarted(true);
       } catch (error) {

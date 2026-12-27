@@ -116,9 +116,9 @@ public final class HomeConversationSession {
     }
 
     public func setTyping(_ participant: String, on: Bool) {
-        let before = typing
+        guard typing.contains(participant) != on else { return }
         if on { typing.insert(participant) } else { typing.remove(participant) }
-        if typing != before { emit(.typing(typing)) }
+        emit(.typing(typing))
     }
 
     // MARK: Intents

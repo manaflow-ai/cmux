@@ -27,7 +27,10 @@ let package = Package(
             dependencies: [
                 .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             ],
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .enableUpcomingFeature("InternalImportsByDefault"),
+            ]
         ),
         .testTarget(
             name: "CmuxSurfaceLatencyTests",

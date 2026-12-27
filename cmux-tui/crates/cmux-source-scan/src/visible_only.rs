@@ -35,10 +35,13 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, ExprMethodCall, FnArg, Signature, Type};
 
-use crate::source::{has_ident, read_source, rel_path, rust_files, snippet, visit_macro_body};
+use crate::source::{
+    ReadError, has_ident, par_map, read_source, rel_path, rust_files, snippet, visit_macro_body,
+};
 
 /// The comment that marks a line bounded for a reason the tree does not show.
 pub const MARKER: &str = "visible-only:";
+const MARKER_COMMENT: &str = "// visible-only:";
 /// The ratchet: `PATH FN walks=W clones=C :: why` per fn with hits, PATH from the checkout.
 pub const KNOWN: &str = include_str!("visible_only_known.txt");
 pub const KNOWN_FILE: &str = "cmux-tui/crates/cmux-source-scan/src/visible_only_known.txt";
@@ -145,22 +148,27 @@ pub fn scan(checkout: &Path, roots: &[PathBuf]) -> Result<Scan, String> {
     } else {
         roots.to_vec()
     };
-    let mut out = Scan::default();
+    let mut work: Vec<(PathBuf, String)> = Vec::new();
     for root in &roots {
         let Ok(root) = root.canonicalize() else {
             return Err(format!("{}: scan root does not exist", root.display()));
         };
         for path in rust_files(&root).map_err(|e| e.to_string())? {
             let rel = rel_path(&checkout, &path);
-            if is_test_path(&rel) {
-                continue;
+            if !is_test_path(&rel) {
+                work.push((path, rel));
             }
-            out.files += 1;
-            let text = read_source(&path).map_err(|e| e.to_string())?;
-            match judge_source(&rel, &text) {
-                Ok(found) => out.found.extend(found),
-                Err(error) => out.unparsed.push(format!("{rel}: {error}")),
-            }
+        }
+    }
+    let mut out = Scan { files: work.len(), ..Scan::default() };
+    let results = par_map(&work, |(path, rel)| {
+        let text = read_source(path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(judge_source(rel, &text).map_err(|error| format!("{rel}: {error}")))
+    });
+    for item in results {
+        match item? {
+            Ok(found) => out.found.extend(found),
+            Err(unparsed) => out.unparsed.push(unparsed),
         }
     }
     Ok(out)
@@ -172,12 +180,24 @@ pub fn tui_crates(crates: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = std::fs::read_dir(crates).map_err(|e| format!("{}: {e}", crates.display()))?;
     let mut out = Vec::new();
     for entry in entries {
-        let dir = entry.map_err(|e| format!("{}: {e}", crates.display()))?.path();
-        let manifest = dir.join("Cargo.toml");
-        if !manifest.is_file() {
+        let entry = entry.map_err(|e| format!("{}: {e}", crates.display()))?;
+        if entry.file_type().is_ok_and(|ft| !ft.is_dir() && !ft.is_symlink()) {
             continue;
         }
-        let text = read_source(&manifest).map_err(|e| e.to_string())?;
+        let dir = entry.path();
+        let manifest = dir.join("Cargo.toml");
+        let text = match std::fs::read_to_string(&manifest) {
+            Ok(text) => text,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(ReadError::new(&manifest, e).to_string()),
+        };
         if text.lines().any(|l| l.trim_start().starts_with("ratatui")) {
             out.push(lib_root(&dir, &text).map_err(|e| format!("{}: {e}", manifest.display()))?);
         }
@@ -224,19 +244,26 @@ pub fn judge_source(rel: &str, text: &str) -> Result<Vec<Finding>, syn::Error> {
         return Ok(Vec::new());
     }
     let file = syn::parse_file(text)?;
-    let lines: Vec<&str> = text.lines().collect();
     let ratatui = text.contains("ratatui");
     let ui = ratatui || rel.split('/').any(|p| p == "ui" || p == "tui");
     let mut items = Items { ratatui, ui, fns: Vec::new() };
     items.visit_file(&file);
+    if items.fns.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut lines: Option<Vec<&str>> = None;
     let mut found = Vec::new();
     for (name, block) in items.fns {
         let mut body = Body { found: Vec::new(), quiet: 0 };
         body.visit_block(block);
+        if body.found.is_empty() {
+            continue;
+        }
+        let lines = lines.get_or_insert_with(|| text.lines().collect());
         for (span, kind) in body.found {
             let line = span.start().line;
             let marked = |at: usize| {
-                at >= 1 && lines.get(at - 1).is_some_and(|l| l.contains(&format!("// {MARKER}")))
+                at >= 1 && lines.get(at - 1).is_some_and(|l| l.contains(MARKER_COMMENT))
             };
             if marked(line) || marked(line.wrapping_sub(1)) {
                 continue;
@@ -246,7 +273,7 @@ pub fn judge_source(rel: &str, text: &str) -> Result<Vec<Finding>, syn::Error> {
                 line,
                 func: name.clone(),
                 kind,
-                text: snippet(&lines, span),
+                text: snippet(lines, span),
             });
         }
     }

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The frames the agent pane may send to acpmux through the host's socket (``AgentPaneTransport``).
 /// Default deny: a method not listed here never reaches the daemon.

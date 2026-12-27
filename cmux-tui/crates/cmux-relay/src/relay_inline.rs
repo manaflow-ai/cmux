@@ -1,5 +1,5 @@
 //! One-hop cold dial (RFD 0039 cut 5), as the Durable Object relay runs it
-//! (`relays/cloudflare-do/src/inline.rs`): the relay pairs a client's inline `Connect` with a daemon
+//! (cmux-platform `workers/cmux-remote-relay/src/inline.rs`): the relay pairs a client's inline `Connect` with a daemon
 //! `Standby` socket and forwards binary frames between the two, with no second circuit socket.
 //!
 //! A daemon keeps up to [`MAX_STANDBY_SOCKETS_PER_SLOT`] spare sockets, each authenticated with its
@@ -133,6 +133,7 @@ impl Relay {
             });
             state.attachments.insert(peer.id, Attachment::Standby { slot: slot.to_owned() });
         }
+        self.inner.cleanup_wake.notify_one();
 
         let lease_seconds =
             deadline.saturating_duration_since(instant_now).as_secs().min(u64::from(u32::MAX))

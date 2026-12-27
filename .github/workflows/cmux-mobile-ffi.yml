@@ -559,10 +559,12 @@ jobs:
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked -p "$CMUX_MOBILE_FFI_CRATE" --lib
+          host_dir="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+          echo "MOBILE_FFI_HOST_DIR=$host_dir" >> "$GITHUB_ENV"
           out="$RUNNER_TEMP/uniffi-kotlin"
           rm -rf "$out"
           cargo run --locked -p "$CMUX_MOBILE_FFI_CRATE" --features bindgen --bin uniffi-bindgen -- \
-            generate --library target/debug/libcmux_mobile_ffi.so \
+            generate --library "$host_dir/libcmux_mobile_ffi.so" \
             --language kotlin --no-format --out-dir "$out"
           find "$out" -type f -print
 
@@ -573,11 +575,21 @@ jobs:
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo ndk -t arm64-v8a -t x86_64 --platform "$ANDROID_PLATFORM" -o "$RUNNER_TEMP/jniLibs" \
-            build --locked --release -p "$CMUX_MOBILE_FFI_CRATE" --lib
+          # Support Android devices using 16 KiB pages with NDK r27.
+          RUSTFLAGS="${RUSTFLAGS-} -C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo ndk -t arm64-v8a -t x86_64 --platform "$ANDROID_PLATFORM" -o "$RUNNER_TEMP/jniLibs" \
+              build --locked --release -p "$CMUX_MOBILE_FFI_CRATE" --lib
           find "$RUNNER_TEMP/jniLibs" -type f -name '*.so' -print
+          readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           for abi in arm64-v8a x86_64; do
-            test -s "$RUNNER_TEMP/jniLibs/$abi/libcmux_mobile_ffi.so"
+            lib="$RUNNER_TEMP/jniLibs/$abi/libcmux_mobile_ffi.so"
+            loads="$("$readelf" -lW "$lib" | awk '$1 == "LOAD" {print $NF}')"
+            while read -r align; do
+              if [[ ! "$align" =~ ^0x[[:xdigit:]]+$ ]] || (( align < 16384 )); then
+                echo "$lib needs 16 KiB ELF alignment, got ${align:-no LOAD segments}" >&2
+                exit 1
+              fi
+            done <<< "$loads"
           done
 
       - name: Kotlin fixture tests and AAR
@@ -587,7 +599,7 @@ jobs:
           gradle --no-daemon --stacktrace \
             -PuniffiKotlinDir="$RUNNER_TEMP/uniffi-kotlin" \
             -PjniLibsDir="$RUNNER_TEMP/jniLibs" \
-            -PhostLibDir="$GITHUB_WORKSPACE/cmux-tui/target/debug" \
+            -PhostLibDir="$MOBILE_FFI_HOST_DIR" \
             -PsizingFixtures="$GITHUB_WORKSPACE/schemas/terminal-sizing/fixtures.json" \
             :ffi:testDebugUnitTest :ffi:assembleRelease
           aar=ffi/build/outputs/aar/ffi-release.aar

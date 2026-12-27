@@ -20,6 +20,16 @@ LC_ATOM_INFO = 0x36
 MH_MAGIC_64 = 0xFEEDFACF
 FAT_MAGIC, FAT_MAGIC_64 = 0xCAFEBABE, 0xCAFEBABF
 
+# Extensions that can never be Mach-O images; skipping them avoids thousands of
+# open/read/close syscalls when scanning Contents/Frameworks (CEF, Sparkle, etc.).
+_NON_MACHO_EXTS = frozenset({
+    ".abi.json", ".car", ".css", ".dat", ".gif", ".gz", ".h", ".hpp", ".html",
+    ".icns", ".ico", ".jpeg", ".jpg", ".js", ".json", ".map", ".md", ".modulemap",
+    ".nib", ".otf", ".pak", ".pdf", ".plist", ".png", ".storyboardc", ".strings",
+    ".svg", ".swiftdoc", ".swiftinterface", ".swiftmodule", ".swiftsourceinfo",
+    ".ttf", ".txt", ".woff", ".woff2", ".xcprivacy", ".xml",
+})
+
 
 def slice_offsets(f) -> list[int]:
     """File offsets of the 64-bit Mach-O images in f."""
@@ -65,18 +75,53 @@ def has_atom_info(path: str) -> bool:
     return False
 
 
-def main(root: str) -> int:
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames.sort()
-        for name in sorted(filenames):
-            path = os.path.join(dirpath, name)
-            if os.path.islink(path) or not os.path.isfile(path):
+def _skip_non_macho_name(name: str) -> bool:
+    dot = name.rfind(".")
+    if dot <= 0:
+        return False
+    return name[dot:].lower() in _NON_MACHO_EXTS
+
+
+def iter_atom_info_macho(root: str) -> list[str]:
+    """Return sorted Mach-O paths under root containing LC_ATOM_INFO using os.scandir."""
+    matches: list[str] = []
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        subdirs: list[str] = []
+        files: list[os.DirEntry[str]] = []
+        for entry in entries:
+            if entry.is_symlink():
                 continue
             try:
-                if has_atom_info(path):
-                    sys.stdout.write(path + "\0")
+                if entry.is_dir(follow_symlinks=False):
+                    subdirs.append(entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    files.append(entry)
+            except OSError:
+                continue
+        subdirs.sort(reverse=True)
+        stack.extend(subdirs)
+        files.sort(key=lambda e: e.name)
+        for entry in files:
+            if _skip_non_macho_name(entry.name):
+                continue
+            try:
+                if has_atom_info(entry.path):
+                    matches.append(entry.path)
             except (OSError, struct.error):
                 continue
+    return matches
+
+
+def main(root: str) -> int:
+    for path in iter_atom_info_macho(root):
+        sys.stdout.write(path + "\0")
     return 0
 
 

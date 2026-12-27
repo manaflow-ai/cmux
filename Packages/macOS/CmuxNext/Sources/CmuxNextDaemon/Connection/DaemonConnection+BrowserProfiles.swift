@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Browser profile records in the home session (`browser-profiles-v1`).
 /// Each wrapper throws `missingCapabilities` on a daemon without it.

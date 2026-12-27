@@ -142,9 +142,12 @@ def check_workflow(failures: list[str]) -> None:
     import yaml
     steps = yaml.safe_load(wf)["jobs"]["swift-linux-packages"]["steps"]
     fleet = next((st.get("run", "") for st in steps if st.get("id") == "fleet-suites"), "")
-    safe, client = fleet.find('safe.directory "$GITHUB_WORKSPACE"'), fleet.find("ci-client.py\" run")
+    safe = fleet.find('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"')
+    client = fleet.find("ci-client.py\" run")
     if safe < 0 or client < 0 or safe > client:
-        failures.append(f"{WORKFLOW.name}: the fleet-suites step must mark the workspace a safe.directory before the client runs")
+        failures.append(f"{WORKFLOW.name}: the fleet-suites step must export safe.directory via GIT_CONFIG_* before the client runs")
+    if any("git config --global" in line.split("#", 1)[0] for line in fleet.splitlines()):
+        failures.append(f"{WORKFLOW.name}: fleet-suites must not write shared ~/.gitconfig with git config --global")
     # Pushes start it from its own trigger; feat-cmux-next pull requests through pr-router.yml, whose
     # manifest (scripts/ci/pr_router.json) carries its former pull_request paths.
     import json

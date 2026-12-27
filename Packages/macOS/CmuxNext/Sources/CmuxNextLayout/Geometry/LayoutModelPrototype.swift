@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 public import CoreGraphics
 
 /// Geometry of the layout model prototypes. Each returns nil when the

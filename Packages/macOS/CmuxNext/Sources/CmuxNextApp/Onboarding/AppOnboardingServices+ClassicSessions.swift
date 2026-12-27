@@ -35,13 +35,11 @@ extension AppOnboardingServices {
     /// in classic; `summary` names each.
     ///
     /// - Parameters:
-    ///   - created: told the new workspace's id as soon as it exists, before
-    ///     its layout is built (the ledger records it, so a cut-off run can close it).
+    ///   - key: the new workspace's id, which the ledger has already, so a cut-off run can close it.
     /// - Returns: the new workspace's id, or nil when nothing of it comes over.
-    func importClassicWorkspace(_ saved: ClassicSessionWorkspace, into target: String, frame: CGRect?,
+    func importClassicWorkspace(_ saved: ClassicSessionWorkspace, as key: WorkspaceKey, into target: String, frame: CGRect?,
                                 summary: inout ClassicImportSummary, unreachable: inout Set<String>,
-                                resumes: inout [SurfaceID: ClassicSessionAgent], on host: DaemonService? = nil,
-                                created: (String) async -> Void) async throws -> String? {
+                                resumes: inout [SurfaceID: ClassicSessionAgent], on host: DaemonService? = nil) async throws -> String? {
         let windows = services.windows
         let logger = services.daemon.logger
         if saved.cloudVM != nil {
@@ -64,14 +62,14 @@ extension AppOnboardingServices {
         if saved.leftOutPanels { summary.leftTabs = true }
         guard let layout = saved.layout.keeping({ browsers || $0.url == nil }) else { return nil }
         if saved.remote != nil, layout.tabs.contains(where: { $0.scrollback != nil }) { summary.leftSSHScrollback = true }
-        var node = WorkspaceBlueprint.Node.pane([])
+        var node = WorkspaceBlueprint.Node.pane([]), half: String?
         do {
             node = blueprintNode(layout, replays: saved.remote == nil)
-            // Recreated in their saved order: each one after the last loose row. An
-            // explicit slot, because the daemon itself puts a new workspace at the
-            // `workspaces.newPlacement` slot (after the current workspace by default).
+            // Recreated in their saved order: each one after the last loose row. An explicit slot, because the
+            // daemon itself puts a new workspace at the `workspaces.newPlacement` slot (after the current one by default).
             var spawn = WorkspaceSpawn(cwd: saved.workingDirectory, name: saved.name)
             spawn.slot = .bottom(anchor: nil)
+            spawn.key = key
             // That slot goes through the personal placement queue once the daemon lists the workspace.
             let listed = FirstOutcome<Void>()
             spawn.onListed = { _, _ in listed.resolve(()) }
@@ -81,8 +79,9 @@ extension AppOnboardingServices {
                 if let replay { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
             }
             let id = try await windows.createWorkspace(spawn, on: daemon, into: target, frame: frame)
-            await created(id)
+            half = id
             guard let connection = daemon.connection else { throw ClassicImportFailure.noDaemon }
+            if saved.named == true { _ = try? await connection.renameWorkspace(WorkspaceKey(rawValue: id), to: saved.name, source: .user) } // the person's name: no tab title replaces it
             try await restoreClassicLayout(node, workspaceID: id, browsers: browsers, daemon: daemon, connection: connection)
             resumes = try await restoreClassicTabs(layout, workspaceID: id, target: target, local: saved.remote == nil,
                                                    daemon: daemon, connection: connection)
@@ -92,8 +91,9 @@ extension AppOnboardingServices {
             summary.opened += 1
             return id
         } catch {
-            // A workspace that did not open leaves no saved scrollback behind.
-            for case .terminal(_, let replay?) in node.tabs { try? FileManager.default.removeItem(atPath: replay) }
+            // Close the half-made workspace now, unless the person already runs something in it. The next launch makes it again.
+            if let half, let ready = try? await connected(daemon) { await HalfMadeWorkspace(half, on: ready).closeUnlessUsed() }
+            let replays = node.tabs.compactMap { if case .terminal(_, let r?) = $0 { r } else { nil } }; Task.detached(priority: .utility) { replays.forEach { try? FileManager.checked.removeItem(atPath: $0) } }
             logger.error("classic session import failed: \(String(describing: error), privacy: .public)")
             throw error
         }
@@ -245,24 +245,22 @@ extension AppOnboardingServices {
         return file
     }
 
-    /// Match within each pane. A terminal that exited during creation must never shift a
-    /// resume to a different terminal. Restore selection even for an unmounted workspace.
+    /// Match within each pane. A terminal that exited during creation must never shift a resume or a title to a
+    /// different terminal: its pane keeps its own titles, and the workspace still comes over. Restores selection too.
     private func restoreClassicTabs(_ layout: ClassicSessionLayout, workspaceID: String, target: String, local: Bool,
                                     daemon: DaemonService, connection: DaemonConnection) async throws -> [SurfaceID: ClassicSessionAgent] {
         let key = WorkspaceKey(rawValue: workspaceID)
-        guard let screen = try await daemon.shape(of: key, after: connection)?.screens.first,
-              screen.layout.paneIDs.count == layout.panes.count else { throw ClassicImportFailure.layoutChanged }
+        guard let screen = try await daemon.shape(of: key, after: connection)?.screens.first else { throw ClassicImportFailure.layoutChanged }
+        guard screen.layout.paneIDs.count == layout.panes.count else { return [:] }
         var resumes: [SurfaceID: ClassicSessionAgent] = [:]
         for (paneID, saved) in zip(screen.layout.paneIDs, layout.panes) {
-            guard let pane = screen.panes.first(where: { $0.handle == paneID }),
-                  pane.surfaces.count == saved.tabs.count else { throw ClassicImportFailure.layoutChanged }
+            guard let pane = screen.panes.first(where: { $0.handle == paneID }), pane.surfaces.count == saved.tabs.count else { continue }
             for (surface, tab) in zip(pane.surfaces, saved.tabs) {
                 if local, tab.url == nil, let agent = tab.agent, agent.autoResume != nil {
                     resumes[surface] = agent
                 }
                 guard let title = tab.title, !title.isEmpty else { continue }
-                if tab.url != nil { try? await connection.renameTab(surface, to: title) }
-                else { try await daemon.renameTab(surface, to: title, in: key, on: connection) }
+                if tab.url != nil { try? await connection.renameTab(surface, to: title) } else { try? await daemon.renameTab(surface, to: title, in: key, on: connection) }
             }
             if pane.surfaces.indices.contains(saved.selectedTab), let model = daemon.store.pane(paneID),
                let tab = daemon.store.tab(surface: pane.surfaces[saved.selectedTab]) {
@@ -276,13 +274,14 @@ extension AppOnboardingServices {
 extension AppOnboardingServices {
     /// Restores classic's per-window Dock into the window's right dock, hidden by default until Cmd-Opt-B opens it
     /// (cmux#74660). Runs quietly so it never takes focus from the window's selected stage workspace.
-    func makeClassicDock(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState) async throws {
+    func makeClassicDock(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState<DaemonService>) async throws {
         // A Dock occupies a slot in the migration plan and advances the same
         // progress counter as an ordinary workspace.
         defer { run.handled() }
         let frame = index == 0 ? nil : run.plan.windows[index].frame(onScreens: NSScreen.screens.map(\.visibleFrame))
         let client = run.client, target = run.targets[index]
-        try await client.record(.workspace(key: saved.key, stage: .pending))
+        let key = WorkspaceKey.generate() // recorded before the daemon has it, as in makeClassicWorkspace
+        try await client.record(.workspace(key: saved.key, stage: .pending, nextWorkspace: key.rawValue))
         var summary = ClassicImportSummary(), unreachable = run.unreachable
         defer { run.outcome.summary.merge(summary); run.unreachable.formUnion(unreachable) }
         let quiet = ActionRunScope(origin: .user, allowsViewChange: false)
@@ -290,10 +289,8 @@ extension AppOnboardingServices {
         var resumes: [SurfaceID: ClassicSessionAgent] = [:]
         do {
             made = try await ActionRunScope.$current.withValue(quiet) { // concurrency-allow: binds quiet claim inside this run's task
-                try await importClassicWorkspace(saved, into: target, frame: frame, summary: &summary,
-                                                 unreachable: &unreachable, resumes: &resumes) { id in
-                    _ = try? await client.record(.workspace(key: saved.key, stage: .created, nextWorkspace: id))
-                }
+                try await importClassicWorkspace(saved, as: key, into: target, frame: frame, summary: &summary,
+                                                 unreachable: &unreachable, resumes: &resumes)
             }
         } catch {
             run.lastError = error; run.outcome.failures[saved.key] = String(describing: error)
@@ -336,7 +333,7 @@ extension AppOnboardingServices {
     func makeClassicGroups(_ groups: [ClassicMigrationPlan.Group], client: ClassicImportClient) async -> [String: WorkspaceGroupID] {
         var made: [String: WorkspaceGroupID] = [:]
         let local = services.machines.local
-        guard let connection = local.connection, local.store.servesStateResources else { return [:] }
+        guard let connection = local.connection, local.store.servesStateResources, await connection.supportsProfiles else { return [:] }
         for group in groups {
             if let existing = group.existing {
                 made[group.classic.id] = WorkspaceGroupID(rawValue: existing)
@@ -344,15 +341,13 @@ extension AppOnboardingServices {
             }
             do {
                 let name = SidebarGroup.named(group.classic.name)
-                let id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color).id
-                try await client.record(.group(classic: group.classic.id, next: id))
+                let id = GroupID.make().rawValue
+                try await client.record(.group(classic: group.classic.id, next: id)) // before it is made, as a workspace
+                try await connection.createPersonalGroup(name: name, id: WorkspaceGroupID(rawValue: id), room: .defaultProfile, color: group.classic.color, index: Int(Int32.max))
                 made[group.classic.id] = WorkspaceGroupID(rawValue: id)
-                let icon = local.supports(DaemonCapability.workspaceGroupIcon.rawValue) ? group.classic.icon : nil
-                let pinned: Bool? = local.supports(DaemonCapability.workspaceGroupPin.rawValue) && group.classic.pinned ? true : nil
-                if group.classic.collapsed || icon != nil || pinned != nil {
-                    try await connection.state.updateWorkspaceGroup(id, collapsed: group.classic.collapsed ? true : nil,
-                                                                    icon: icon.map { .set($0) } ?? .unchanged, pinned: pinned)
-                }
+                try await connection.state.restoreGroupLook(id, collapsed: group.classic.collapsed,
+                                                            icon: local.supports(DaemonCapability.workspaceGroupIcon.rawValue) ? group.classic.icon : nil,
+                                                            pinned: local.supports(DaemonCapability.workspaceGroupPin.rawValue) && group.classic.pinned)
             } catch {
                 services.daemon.logger.error("classic group not made: \(String(describing: error), privacy: .public)")
             }
@@ -377,10 +372,10 @@ extension AppOnboardingServices {
             if saved.pinned, local.supports(DaemonCapability.workspacePin.rawValue) {
                 _ = try await connection.setWorkspaceMetadata(key, pinned: true)
             }
-            if let session = store.registryID, store.servesStateResources, case let group = saved.groupID.flatMap({ groups[$0] }) {
-                try await connection.state.placePersonalWorkspace(session: session, key: key, resource: store.personalStateID(session: session, key: key), group: group.map { .set($0) } ?? .clear,
-                                                                  index: group.flatMap { store.personal.index(afterLastMemberOf: $0, moving: key.rawValue, session: session) })
+            if let session = store.registryID, store.servesStateResources, case let group = saved.groupID.flatMap({ groups[$0] }), case let index = group.flatMap({ store.personal.index(afterLastMemberOf: $0, moving: key.rawValue, session: session) }) {
+                try await connection.state.placePersonalWorkspace(session: session, key: key, resource: store.personalStateID(session: session, key: key), group: group.map { .set($0) } ?? .clear, index: index)
                 await local.appliedThroughReply(on: connection, after: "classic group") // the next member's index reads this row (#28425); a loose one always leaves its create's group (#37161): the store can trail that row
+                if index == nil, group != nil || !saved.pinned, let row = store.workspace(id: id) { await services.sidebarDoc.placeLast(row, in: group, session: session) } // loose, or its group's first; a loose pinned one is in Pinned
             }
         } catch {
             services.daemon.logger.error("classic workspace look not kept: \(String(describing: error), privacy: .public)")

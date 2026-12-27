@@ -1,5 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
-public import Foundation
+import Foundation
 
 /// What `--record-launch DIR [--record-launch-seconds S]` asks for (CmuxNextApp's `DebugWindowRecord`): every
 /// window recorded from the moment it is made, for S seconds (6 by default, at most 12), into `DIR/window-N`.

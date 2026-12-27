@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">Light</string>
+    <string name="icon_dark">Dark</string>
+    <string name="icon_mono">Mono</string>
+    <string name="icon_tinted">Tinted</string>
+    <string name="icon_tinted_dark">Tinted Dark</string>
+    <string name="icon_clear">Clear</string>
+    <string name="icon_clear_dark">Clear Dark</string>
+    <string name="icon_note">Automatic uses the system icon. Your launcher may apply its own shape and colors. Icon changes can take a moment.</string>
+    <string name="icon_failed">Couldn’t change the app icon. Try again.</string>
+    <string name="workspace_create_failure_title">Couldn’t create a workspace.</string>
+    <string name="action_dismiss">Dismiss</string>
+</resources>

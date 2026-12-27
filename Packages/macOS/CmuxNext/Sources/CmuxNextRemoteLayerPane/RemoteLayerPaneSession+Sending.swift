@@ -15,6 +15,9 @@ extension RemoteLayerPaneSession {
         sentSeq += 1
         let message = make(sentSeq)
         guard channel.send(message) else { return false }
+        if case .mouse(let mouse) = message, mouse.kind == .down || mouse.kind == .up {
+            RemoteLayerLatencyTrace(pane: contextID).mark("cmux.sent", seq: mouse.seq)
+        }
         if message.inputSequence != nil { armHangCheck() }
         return true
     }
@@ -56,17 +59,20 @@ extension RemoteLayerPaneSession {
             view.expectPicture(width: geometry.width, height: geometry.height, fence: fence)
         } else if sizeChanged { view.fenceReleased(nil) }
         channel.send(.geometry(geometry))
+        firstPicture.sent(width: geometry.width, height: geometry.height)
     }
 
     /// The first message, once the view knows its place and look.
     func sendHelloIfReady() {
         guard let channel, !helloSent, var hello = view.hello() else { return }
         hello.cmux = access.hello
+        hello.links = true
         // A session without a shared runtime is the compatibility path. Its
         // v1 hello lets old one-pane helpers negotiate down while v2 helpers
         // still answer with a supported ready version.
         if runtime == nil { hello.version = 1 }
         helloSent = channel.send(.hello(hello))
+        firstPicture.sent(width: hello.geometry.width, height: hello.geometry.height)
         // A ping right away: a helper that never answers is not responding, even before any input.
         if helloSent {
             reportVisibility()
@@ -81,5 +87,20 @@ extension RemoteLayerPaneSession {
     public func picture(timeout: Duration = .seconds(2)) async -> CGImage? {
         guard !surfaceHidden, phase == .running, let channel, helloSent else { return nil }
         return await pictures.request(timeout: timeout) { channel.send(.snapshot(.init(id: $0))) }
+    }
+
+    /// Offers the helper the pane as the place of its own elements in cmux's accessibility tree, each time it shows a
+    /// new context (it started, or started again) and when the pane is in another window.
+    func offerAccessibilityHost() {
+        guard helloSent, contextID != 0, let host = view.accessibilityHost() else { return }
+        channel?.send(.accessibilityHost(host))
+    }
+
+    /// An assistive app is about to read the helper's own elements, which cmux hears nothing of: a helper that hangs
+    /// is found by this, and cmux's copy takes over (``RemoteLayerPaneView/ownElement``). One question at a time: while
+    /// the helper owes an answer its hang check runs already.
+    func checkAnswering() {
+        guard ackedSeq >= sentSeq else { return }
+        send { .ping(.init(seq: $0)) }
     }
 }

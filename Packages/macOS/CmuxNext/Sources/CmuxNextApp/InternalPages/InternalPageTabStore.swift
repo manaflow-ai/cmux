@@ -12,13 +12,13 @@ import Observation
 /// Internal page tabs and their views; provider registration is observed.
 @Observable @MainActor
 final class InternalPageTabStore {
-    private var providers: [InternalPageID: any InternalPageProvider] = [:]
+    private(set) var providers: [InternalPageID: any InternalPageProvider] = [:]
     private let tabsByPane = ObservedMap<String, [String]>()
     @ObservationIgnored private var views: [String: InternalPageView] = [:]
     @ObservationIgnored let pictures = PageTabPictures()  // the tabs' hover-card pictures
     @ObservationIgnored let closedPictures = ClosedPagePictures() // closed file tabs' last frames, for Reopen Closed Tab
     /// The main window each tab opened in, for its provider's theme scope.
-    @ObservationIgnored private var windows: [String: WindowController] = [:]
+    @ObservationIgnored private(set) var windows: [String: WindowController] = [:]
     /// The daemon tree each pane with page tabs belongs to; watched so the
     /// tabs of a pane closed out of sight close once the tree drops it.
     @ObservationIgnored private var paneStores: [String: DaemonStore] = [:]
@@ -112,8 +112,8 @@ final class InternalPageTabStore {
 
     func stripItem(_ key: String) -> StripTabItem {
         let page = LocalPageTab.page(of: key), provider = page.flatMap { providers[$0] }
-        return StripTabItem(id: StripTabID(key), title: tabTitle(provider, key: key, page: page), subtitle: nil,
-                            icon: Self.tabIcon(provider, key: key), isBusy: false)
+        var item = StripTabItem(id: StripTabID(key), title: tabTitle(provider, key: key, page: page), subtitle: nil,
+                                icon: Self.tabIcon(provider, key: key), isBusy: false); item.contentBadgeCount = provider?.badgeCount(for: key); return item
     }
 
     /// The one name of a page tab: what its page shows now (a followed link, a renamed file), else what its
@@ -135,7 +135,7 @@ final class InternalPageTabStore {
 
     /// The key a tab's name reads its page by: none for another machine's routed tab, whose page here shows
     /// nothing of its route (no restore: a file or folder of this Mac would stand in for it).
-    private func shownKey(_ tab: TabModel) -> String? { tab.pageRoute == nil || place(tab)?.local == true ? observedKeys[tab.id] : nil }
+    func shownKey(_ tab: TabModel) -> String? { tab.pageRoute == nil || place(tab)?.local == true ? observedKeys[tab.id] : nil }
 
     private func setKey(_ id: String, _ key: String?) {
         storeKeys[id] = key
@@ -324,8 +324,7 @@ final class InternalPageTabStore {
     /// and the selection move to it.
     func storeTabCreated(_ provisional: String, as real: String, surface: SurfaceID) {
         guard provisional != real, let key = storeKeys[provisional] else { return }
-        setKey(real, key)
-        storeTabStores[real] = storeTabStores[provisional]
+        if let store = storeTabStores[provisional] { track(real, key: key, in: store, window: nil) } else { setKey(real, key) }
         // The provisional id resolves until the tree drops it.
         seenLive.insert(provisional)
         for pane in windows[key]?.content?.panes.values.map({ $0 }) ?? [] where pane.stripModel.selectedID?.rawValue == provisional { pane.selectWhenReported(surface: surface) }
@@ -377,6 +376,7 @@ final class InternalPageTabStore {
         storeTabStores[id] = store
         if let window { windows[key] = window }
         watch(store)
+        (LocalPageTab.page(of: key).flatMap { providers[$0] } as? any DaemonTabPage)?.tab(key, is: id, in: store)
     }
 
     /// The tab closed: drop its view and tell its provider.

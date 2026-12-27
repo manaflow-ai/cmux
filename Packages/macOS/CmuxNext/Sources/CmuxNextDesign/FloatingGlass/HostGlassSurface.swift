@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 extension Glass {
     /// The overlay role whose glass a web page's floating surface draws on (webviews

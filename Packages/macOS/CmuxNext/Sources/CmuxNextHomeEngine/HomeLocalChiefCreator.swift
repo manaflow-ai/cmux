@@ -1,7 +1,7 @@
 public import CmuxHomeCore
 public import CmuxNextDaemon
 public import CmuxNextHomeModel
-public import Foundation
+import Foundation
 
 /// New Chief on this Mac's Chief owner, for an engine whose Chiefs are this Mac's
 /// (``ChiefBackend/createsOnThisMac``: UniiChat, whose `unii login` lives here, Codex and Muse), or a

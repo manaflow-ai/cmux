@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation; public import CmuxNextBrowserCore
 public import Observation
 
 /// Observable owner of a ``BrowserTabStateMachine`` that suppresses no-op

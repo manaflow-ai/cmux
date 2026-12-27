@@ -159,7 +159,7 @@ pub(super) fn apply(
         }
     }
     updated.insert("updatedAt".into(), Value::String(now.to_owned()));
-    let bytes = serde_json::to_vec(&updated).map(|bytes| bytes.len()).unwrap_or(usize::MAX);
+    let bytes = crate::json_bytes::object_bytes(&updated);
     if bytes > MAX_COMMENT_BYTES {
         return Err(ResourceError::validation_invalid(
             Some("reply"),

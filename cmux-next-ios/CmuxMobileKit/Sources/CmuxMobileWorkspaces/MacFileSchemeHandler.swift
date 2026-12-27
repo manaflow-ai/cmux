@@ -18,7 +18,9 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "mac-file-page"
 ///   report of 300 pictures fills in steadily instead of opening 300 channels at once.
 /// - Markup, styles and scripts have their `file:` addresses rewritten to page addresses
 ///   (`MacFileAddressRewriter`), and text without a declared charset that is UTF-8 says so.
-/// - A `localhost:<port>` the page names is forwarded to the Mac before the page asks for it.
+/// - A `localhost:<port>` the page names is forwarded to the Mac before the page asks for it: in
+///   its markup, and in the scripts and styles it loads (a report's `app.js` calling its API). A
+///   port a script makes up as it runs is not seen (the mirrored page shows it).
 /// - Only a page that is itself a Mac file is served: a web page in the same tab naming a
 ///   `cmux-mac-file:` address gets 403 (and no CORS header lets another origin read one).
 /// - The page's document failing shows the tab's card (the navigation fails with the Mac's reason);
@@ -143,7 +145,9 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
             (start, count, modified) = (part.start, part.count, fact.modified)
         }
         var rewriter: MacFileAddressRewriter? = MacFileScheme.rewritesAddresses(mime) ? MacFileAddressRewriter() : nil
-        let scansPorts = isDocument && mime == "text/html" && loopbackPorts != nil
+        // Markup, scripts and styles: a script's port is forwarded before the script runs.
+        let scansPorts = MacFileScheme.rewritesAddresses(mime) && loopbackPorts != nil
+        var scanTail = Data()
         var sent: Int64 = 0
         var responded = false
         var head = Data()
@@ -175,7 +179,9 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
         func deliver(_ data: Data) async {
             var out = data
             if scansPorts {
-                let ports = MacFileScheme.loopbackPorts(in: data).subtracting(forwardedPorts)
+                // With the end of the chunk before: an address cut between two chunks is seen.
+                let ports = MacFileScheme.loopbackPorts(in: scanTail + data).subtracting(forwardedPorts)
+                scanTail = Data(data.suffix(MacFileScheme.longestLoopbackAddress))
                 if !ports.isEmpty, let forward = loopbackPorts {
                     forwardedPorts.formUnion(ports)
                     await forward(ports)

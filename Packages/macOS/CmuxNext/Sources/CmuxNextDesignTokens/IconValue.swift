@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The one icon value every object uses (R94; the page side is
 /// webviews/src/icon-picker/iconValue.ts): an emoji, an SF Symbol name, a

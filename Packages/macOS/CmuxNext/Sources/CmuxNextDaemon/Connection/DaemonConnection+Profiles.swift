@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Rooms and the rest of personal state (`profiles-v1`, home session only;
 /// plans/cmux-next/data-model.md 3.3). Every wrapper throws

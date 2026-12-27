@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 extension DaemonEvent {
     /// Client transaction id this event echoes, if any.
@@ -17,7 +18,7 @@ extension DaemonEvent {
 
     /// Decodes one subscribe-stream line whose `event` field is `name`.
     public static func decode(name: String, line: Data) -> DaemonEvent {
-        let decoder = WireCoding.decoder()
+        JSONCoders.withDefaultDecoder { decoder in
         func payload() -> JSONValue { (try? decoder.decode(JSONValue.self, from: line)) ?? .null }
         func d<T: Decodable>(_ type: T.Type) throws -> T { try decoder.decode(T.self, from: line) }
         do {
@@ -114,6 +115,7 @@ extension DaemonEvent {
             }
         } catch {
             return .unknown(name: name, payload: payload())
+        }
         }
     }
     private static func decodeScreenDelta(_ line: Data, decoder: JSONDecoder) throws -> ScreenDelta {

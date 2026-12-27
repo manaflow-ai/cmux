@@ -3,4 +3,4 @@ category: new
 platforms: ios
 docs: https://cmux.com/docs/ios
 
-A composer bar sits at the bottom of Workspaces on iPhone. Tap it, describe the task, pick the Mac, a folder (any folder on the Mac, through Browse Folders…) and the model, add photos, videos or files, and send: a new agent chat starts and its row shows up in the list.
+Tap the composer at the bottom of Workspaces on iPhone. Describe the task, pick a Mac and model, use Browse Folders to choose any folder on that Mac, and send with any photos, videos or files to start a chat in the list.

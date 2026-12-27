@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import Foundation
+import Foundation
 
 /// Who writes a setting (SECURITY, agent_settable enforcement). The one rule, at the one write
 /// path (`SettingsController.setSetting` / `resetAllSettings`): the user may write any unmanaged

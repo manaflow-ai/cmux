@@ -1,5 +1,5 @@
-public import CmuxNextAgentIntegrations
-public import AppKit
+import CmuxNextAgentIntegrations
+import AppKit
 public import CmuxNextBrowserImport
 public import Foundation
 

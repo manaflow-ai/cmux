@@ -118,8 +118,8 @@ struct PaneSendTargets {
 
     /// The local tab whose chat page is `view`.
     private func tab(showing view: AgentPaneView) -> TabModel? {
-        let tabs = services.agentTabs
-        return services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
-            .first { tabs.existingView($0.id) === view }
+        let tabs = services.agentTabs, store = services.daemon.store
+        return tabs.views.candidateIDs(for: view, aliases: tabs.aliases)
+            .lazy.compactMap(store.tab(id:)).first { tabs.existingView($0.id) === view }
     }
 }

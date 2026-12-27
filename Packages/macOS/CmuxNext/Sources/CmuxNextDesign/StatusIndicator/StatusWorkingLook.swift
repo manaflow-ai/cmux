@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// How agent work shows on a row, tab or transcript line (WORKING-LOOK). The spinner is the default

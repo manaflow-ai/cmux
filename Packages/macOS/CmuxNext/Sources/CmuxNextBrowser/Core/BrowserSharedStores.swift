@@ -1,6 +1,6 @@
 public import CmuxNextBrowserCore
 public import CmuxNextCompat
-public import Foundation
+import Foundation
 
 /// The browser stores both engines and the App share, constructed once by the App and passed by
 /// `init` to each engine: one answer to "is this profile off the record", one site-permission

@@ -1,5 +1,5 @@
 #if DEBUG
-public import AppKit
+import AppKit
 
 /// DEBUG ONLY: the UI shell's Layout scene (Prototypes/UiLayerHost `cmux-ui-layout --shoot DIR --scene
 /// layout-columns`, goal auto-ui-preview-under-60s): the real ``LayoutRootView`` with three columns, the middle

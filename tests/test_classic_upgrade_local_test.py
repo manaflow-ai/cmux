@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
+import re
+import shutil
 import tempfile
 import unittest
 import uuid
@@ -186,14 +189,17 @@ class MigrationVerificationTests(unittest.TestCase):
                 return mod.evaluate_migration(expected_workspaces=expected, ledger_data=ledger,
                     daemon_tree=daemon, daemon_personal=daemon["personal"], installed_info=info,
                     daemon_agents={"data": {"agents": [agent]}})
-            self.assertTrue(verify()["ok"])
+            report = verify()
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["warnings"], [])
             ws["title"] = "wrong"
             daemon["personal"]["data"]["workspaces"][0]["group"] = None
             agent["surface"] = 1
             report = verify()
             self.assertFalse(report["workspaces"][0]["ok"])
             self.assertEqual({c["check"].split(":")[0] for c in report["checks"] if not c["ok"]},
-                             {"title", "group", "agent_resume"})
+                             {"title", "group"})
+            self.assertTrue(any("agent resume hook not observed" in w for w in report["warnings"]))
 
     def test_agy_fixture_preserves_its_own_local_conversation(self):
         mod = load_module()
@@ -257,10 +263,10 @@ class MigrationVerificationTests(unittest.TestCase):
             )
             self.assertFalse(report["ok"])
             failed = [c["check"] for c in report["checks"] if not c["ok"]]
-            self.assertIn("classic_session_unchanged", failed)
-            self.assertIn("migration_ledger_completed", failed)
-            self.assertEqual(len(report["warnings"]), 1)
-            self.assertIn("showProjects", report["warnings"][0])
+            self.assertEqual(failed, ["migration_ledger_completed"])
+            rewrote, hidden = report["warnings"]
+            self.assertIn("Classic rewrote its live session", rewrote)
+            self.assertIn("showProjects", hidden)
 
     def test_clear_v2_onboarding_defaults_deletes_present_keys_only(self):
         mod = load_module()
@@ -283,14 +289,40 @@ class MigrationVerificationTests(unittest.TestCase):
         finally:
             mod.subprocess.run = orig
 
-        self.assertEqual(
-            prior,
-            {"onboarding.v2.finished": True, "onboarding.immersive.demoWorkspaceIDs": False},
-        )
+        self.assertEqual(prior, {key: key == "onboarding.v2.finished" for key in mod.V2_FIRST_LAUNCH_KEYS})
         self.assertIn(["defaults", "delete", "com.example.test", "onboarding.v2.finished"], calls)
         self.assertNotIn(
             ["defaults", "delete", "com.example.test", "onboarding.immersive.demoWorkspaceIDs"], calls
         )
+
+    def test_a_saved_next_sidebar_is_set_aside_and_the_first_backup_kept(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            home, lab = Path(tmp) / "home", Path(tmp) / "lab"
+            snapshot = mod.next_sidebar_snapshot_path(home)
+            self.assertFalse(mod.set_aside_next_sidebar(lab, home))
+            snapshot.parent.mkdir(parents=True)
+            for text in ("first", "second"):
+                snapshot.write_text(text)
+                self.assertTrue(mod.set_aside_next_sidebar(lab, home))
+                self.assertFalse(snapshot.exists())
+            self.assertEqual((lab / "backup" / snapshot.name).read_text(), "first")
+
+    def test_the_reset_clears_every_key_that_marks_a_returning_user(self):
+        mod = load_module()
+        sources = Path(__file__).resolve().parents[1] / "Packages/macOS/CmuxNext/Sources"
+        found = set()
+        for name in (
+            "CmuxNextOnboarding/Model/FirstLaunchOnboarding.swift",
+            "CmuxNextOnboarding/Model/FirstRunSetup.swift",
+            "CmuxNextOnboarding/Views/OnboardingWindowPresenter.swift",
+            "CmuxNextUpdater/WhatsNew/WhatsNewTracker.swift",
+        ):
+            text = (sources / name).read_text(encoding="utf-8")
+            found |= set(re.findall(r'let \w*(?:[kK]ey) = "([^"]+)"', text))
+        read_at_launch = {k for k in found if k.startswith(("onboarding.v2.", "home.firstRun.", "cmux.next."))}
+        self.assertGreater(len(read_at_launch), 10)
+        self.assertEqual(read_at_launch - set(mod.V2_FIRST_LAUNCH_KEYS), set())
 
     def test_sanitize_next_info_plist_strips_dev_env_and_normalizes_auth_scheme(self):
         mod = load_module()
@@ -423,6 +455,86 @@ class StaleBackupTests(unittest.TestCase):
             self.assertIn("real-new", Path(second["classic_session_backup"]).read_text(encoding="utf-8"))
             saved = json.loads((lab / "backup" / "manifest.json").read_text(encoding="utf-8"))
             self.assertIn("refreshed_at", saved)
+
+    def _reset_module(self, tmp: Path):
+        """The lab with every real path under ``tmp`` and nothing stopped, launched or cleared."""
+        mod = load_module()
+        home = tmp / "home"
+        for name in ("classic_session_path", "next_migration_dir", "next_sidebar_snapshot_path",
+                     "stable_tui_session_dirs", "prefs_plist_path"):
+            real = getattr(mod, name)
+            setattr(mod, name, lambda *_a, _real=real, **_k: _real(home))
+        mod.stop_stable_cmux_instances = lambda *a, **k: []
+        mod.clear_v2_onboarding_defaults = lambda *a, **k: {}
+        ledger = mod.next_migration_dir() / "ledger.json"
+        session = home / "Library/Application Support/cmux-tui/sessions/cmux-app-0123456789abcdef/state.json"
+        prefs = mod.prefs_plist_path()
+        return mod, ledger, session, prefs
+
+    def _write(self, text: str, *paths: Path) -> None:
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def test_a_reset_backs_up_next_state_an_older_backup_lacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, ledger, session, prefs = self._reset_module(Path(tmp))
+            lab = Path(tmp) / "lab"
+            self._write("real", ledger, session, prefs)
+            # An earlier run backed up the Classic session only.
+            mod.backup_real_state(lab, backup_session=True, backup_migration=False)
+            mod.reset_fresh_upgrade_state(lab)
+            self.assertFalse(ledger.exists() or session.exists())
+            manifest = json.loads((lab / "backup" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertTrue(manifest["had_next_migration"] and manifest["had_prefs_plist"])
+            self.assertEqual((Path(manifest["next_migration_backup"]) / "ledger.json").read_text(), "real")
+            self.assertEqual(Path(manifest["prefs_plist_backup"]).read_text(), "real")
+            (entry,) = manifest["stable_tui_session_backups"]
+            self.assertEqual(entry["original"], str(session.parent))
+            self.assertEqual((Path(entry["backup"]) / "state.json").read_text(), "real")
+
+            # A later reset, with state a lab update made, keeps the first backup.
+            self._write("lab", ledger, session)
+            mod.reset_fresh_upgrade_state(lab)
+            self.assertEqual((Path(manifest["next_migration_backup"]) / "ledger.json").read_text(), "real")
+            self.assertEqual((Path(entry["backup"]) / "state.json").read_text(), "real")
+
+    def test_a_reset_keeps_a_copy_of_next_state_made_after_the_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, ledger, session, prefs = self._reset_module(Path(tmp))
+            lab = Path(tmp) / "lab"
+            mod.backup_real_state(lab, backup_session=True, backup_migration=True)
+            self._write("later", ledger, session, prefs)
+            mod.reset_fresh_upgrade_state(lab)
+            self.assertFalse(ledger.exists() or session.exists())
+            manifest = json.loads((lab / "backup" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertFalse(manifest["had_next_migration"])
+            self.assertEqual(manifest["stable_tui_session_backups"], [])
+            copies = {e["original"]: Path(e["backup"]) for e in manifest["next_state_made_since"]}
+            self.assertEqual((copies[str(ledger.parent)] / "ledger.json").read_text(), "later")
+            self.assertEqual((copies[str(session.parent)] / "state.json").read_text(), "later")
+            self.assertEqual(copies[str(prefs)].read_text(), "later")
+
+            # The lab holds the only copies: a clean restore keeps it until they are gone from there.
+            clean = argparse.Namespace(lab_dir=str(lab), clean=True)
+            self.assertEqual(mod.cmd_restore(clean), 1)
+            self.assertTrue(all(path.exists() for path in copies.values()))
+            shutil.rmtree(lab / "backup" / "made-since")
+            self.assertEqual(mod.cmd_restore(clean), 0)
+            self.assertFalse(lab.exists())
+
+    def test_a_backup_that_fails_deletes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, ledger, session, _ = self._reset_module(Path(tmp))
+            self._write("real", ledger, session)
+
+            def refuse(*_a, **_k):
+                raise OSError("disk full")
+
+            mod._back_up_copy = refuse
+            with self.assertRaises(OSError):
+                mod.reset_fresh_upgrade_state(Path(tmp) / "lab")
+            self.assertTrue(ledger.exists() and session.exists())
 
     def test_seeded_fixture_never_replaces_the_real_backup(self):
         mod = load_module()

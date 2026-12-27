@@ -39,7 +39,7 @@ public final class ClosingWorkspaces {
     /// from the store). A refusal lists the row again and shows the toast in `window`: `reason` when the
     /// close knows why (its machine did not answer), else that it could not be closed.
     public func end(_ id: String, refused: Bool, reason: String? = nil, in window: NSWindow?) {
-        ids.remove(id)
+        if ids.contains(id) { ids.remove(id) }
         guard refused, let window else { return }
         // The refusal toast's own id: a tab close refused in the same moment (RefusedCloseNotice) replaces it.
         CmuxToastCenter.shared.show(CmuxToast(id: CmuxToast.refusalID, message: reason ?? Strings.closeRefused), in: window)

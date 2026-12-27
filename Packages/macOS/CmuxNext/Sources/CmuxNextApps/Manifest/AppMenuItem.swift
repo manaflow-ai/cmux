@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Manifest v2 `contributes.menus`: a row an app adds to one of cmux's own
 /// right-click menus. It runs one of the app's own catalog ops (`apps-run`)

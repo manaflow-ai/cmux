@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One evaluated boolean feature flag attached to Sentry crash and hang events
 /// via Sentry's first-class Feature Flags context (`contexts.flags.values`).

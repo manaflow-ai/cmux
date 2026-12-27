@@ -28,6 +28,7 @@
 // (App.tsx `dismissHatQuestion`, waitingAskStore.ts): it leaves the hat, while the ask itself still
 // waits where it was asked (its card, its chat, the sidebar's Needs you dot). A started chat's name
 // keeps the asker line above to itself, cut only where the pager and the × begin.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
@@ -114,6 +115,9 @@ function HatQuestionsView({
   const [draft, setDraft] = useState("");
   const [replying, setReplying] = useState(false);
   const [whole, setWhole] = useState(false);
+  // In-flight answer/reply token: switching questions or unmounting invalidates earlier promises so
+  // a late settlement from an old question cannot clear the current question's sending lock or error.
+  const sendSeq = useRef(0);
   // A new question shown is a new chance to answer: the last one's state goes.
   useEffect(() => {
     setSending(undefined);
@@ -121,6 +125,9 @@ function HatQuestionsView({
     setDraft("");
     setReplying(false);
     setWhole(false);
+    return () => {
+      sendSeq.current += 1;
+    };
   }, [shown?.id, setSending]);
   // Revealed by a click (the `reveal` look), the field takes the cursor; drawn from the start, it
   // waits for one.
@@ -140,9 +147,7 @@ function HatQuestionsView({
     const question = element.closest<HTMLElement>(".acpmux-hat-questions__question") ?? element;
     const measure = () => setOverflows(hasCutText(question));
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(question);
-    return () => observer.disconnect();
+    return observeElementResize(question, measure);
   }, [shown?.id, shown?.prompt, shown?.detail, shown?.who, shown?.about, whole]);
 
   // The band's height follows its content's, eased; zero while leaving or before it arrives.
@@ -174,9 +179,7 @@ function HatQuestionsView({
     if (!present || !element) return;
     const measure = () => setHeight(element.offsetHeight);
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+    return observeElementResize(element, measure);
   }, [present]);
   // Its first frame draws at zero height, the next eases to the content's: it arrives, never pops.
   useEffect(() => {
@@ -201,17 +204,21 @@ function HatQuestionsView({
   };
   const send = (answer: HatAnswer) => {
     if (sending !== undefined) return;
+    const run = ++sendSeq.current;
+    const targetId = shown.id;
     setSending(answer.id);
     setFailed(undefined);
     actions.answer(shown, answer).then(
       // Answered: the question leaves when its source says so; until then its buttons stay quiet.
       // Opened in its chat instead: the band takes a click again.
       (outcome) => {
+        if (run !== sendSeq.current) return;
         if (outcome === "opened") setSending(undefined);
       },
       () => {
+        if (run !== sendSeq.current) return;
         setSending(undefined);
-        setFailed(shown.id);
+        setFailed(targetId);
       },
     );
   };
@@ -219,15 +226,19 @@ function HatQuestionsView({
     event?.preventDefault();
     const text = draft.trim();
     if (!text || sending !== undefined) return;
+    const run = ++sendSeq.current;
+    const targetId = shown.id;
     setSending(REPLY);
     setFailed(undefined);
     actions.reply(shown, text).then(
       (outcome) => {
+        if (run !== sendSeq.current) return;
         if (outcome === "opened") setSending(undefined);
       },
       () => {
+        if (run !== sendSeq.current) return;
         setSending(undefined);
-        setFailed(shown.id);
+        setFailed(targetId);
       },
     );
   };
@@ -236,9 +247,17 @@ function HatQuestionsView({
   // Escape while the focus is in the band puts the shown question away; a control that used it
   // first (a menu, a field) keeps it, and so does a started chat's reply field holding a typed answer.
   const escapeKey = (event: React.KeyboardEvent<HTMLFieldSetElement>) => {
-    if (folded || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (
+      folded ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return;
     if (event.target === fieldRef.current && draft.trim()) return;
     event.preventDefault();
+    event.stopPropagation();
     dismiss();
   };
   const close = !folded && (

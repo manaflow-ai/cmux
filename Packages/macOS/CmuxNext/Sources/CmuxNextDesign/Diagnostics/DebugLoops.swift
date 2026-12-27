@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// `debug.loops`: every repeating Core Animation animation in the app's windows, and whether
 /// anyone can see it (hq#3716). `debug.wakeups` counts main-thread wakeups; a CA loop runs in the

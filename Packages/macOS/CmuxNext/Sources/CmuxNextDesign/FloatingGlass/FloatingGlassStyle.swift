@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 
 /// The one Liquid Glass look for floating chrome that carries text: toasts, dialogs and prompts,
 /// and the sidebar's bottom-left cards (tips, Update Ready). Neutral gray glass with a soft

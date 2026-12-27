@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
-public import CoreGraphics
+import CoreGraphics
 import GhosttyNextKit
 import IOSurface
 

@@ -359,7 +359,6 @@ fn session_env(
     command_env(&cmd)
 }
 
-#[cfg(unix)]
 fn var(env: &[(String, String)], key: &str) -> Option<String> {
     env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
 }

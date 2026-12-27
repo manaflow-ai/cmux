@@ -30,6 +30,7 @@ public struct FirstLaunchOnboarding {
     /// the import specific to the 1.x to 2.0 transition.
     private static let lastLaunchVersionKey = "onboarding.v2.lastLaunchVersion"
 
+    private static let classicStartingWorkspaceKey = "onboarding.v2.classicStartingWorkspace"
     // Restoration can finish before a foreground window can show the welcome.
     private static let classicWelcomePendingKey = "onboarding.v2.classicWelcomePending"
     public static let demoFinishedKey = "onboarding.v2.demo.finished"
@@ -181,12 +182,14 @@ public struct FirstLaunchOnboarding {
 
     /// Only a first launch or a pre-v2 upgrade can claim a Classic session.
     /// A previous claim survives a crash, even after Classic's files disappear.
+    ///
+    /// `classicSaved` is a launch's ``ClassicSaveProbe/found``; without it `classicSessions` is read here.
     public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?,
                                currentVersion: String? = nil, hasExistingInstall: Bool = false,
-                               classicConfig: URL? = nil) -> Bool {
+                               classicConfig: URL? = nil, classicSaved: Bool? = nil) -> Bool {
         if !returningV2(hasExistingInstall: hasExistingInstall) {
             // Classic can leave cmux.json for the daemon to import even with no saved windows.
-            if classicSessions.map({ Self.classicSessionExists(in: $0) }) == true ||
+            if (classicSaved ?? classicSessions.map { Self.classicSessionExists(in: $0) }) == true ||
                 Self.hasSavedFile(classicConfig?.appending(path: "cmux.json", directoryHint: .notDirectory)) {
                 recordClassicUpgrade()
             }
@@ -201,7 +204,17 @@ public struct FirstLaunchOnboarding {
     public var classicRestorePending: Bool { isClassicUpgrade && !defaults.bool(forKey: Self.classicRestoredKey) }
 
     /// The classic upgrade's restore ran to its end (``classicRestorePending`` turns false).
-    public func recordClassicRestored() { defaults.set(true, forKey: Self.classicRestoredKey) }
+    public func recordClassicRestored() {
+        defaults.set(true, forKey: Self.classicRestoredKey)
+        classicStartingWorkspace = nil
+    }
+
+    /// The empty workspace the update's launch opened, kept until the restore ends. A run closes it at its end, and the
+    /// launch that finishes a cut-off run made none of its own, so this names the one to close (`HalfMadeWorkspace.recorded`).
+    public var classicStartingWorkspace: String? {
+        get { defaults.string(forKey: Self.classicStartingWorkspaceKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.classicStartingWorkspaceKey) }
+    }
 
     /// An update from classic: the walk ends unseen and later launches keep restoring classic without asking.
     public func recordClassicUpgrade() {
@@ -214,13 +227,13 @@ public struct FirstLaunchOnboarding {
 
     /// Classic's shipping channels, the ones whose saves the classic import reads (cmux-classic-import
     /// `source::CHANNELS`): a classic debug build's save is never restored, so it never makes an upgrade.
-    public static let classicChannels = BuildIdentity.classicShippingChannels
+    public nonisolated static let classicChannels = BuildIdentity.classicShippingChannels
 
     /// Whether classic cmux left a save the classic import reads in `directory`, classic's Application Support
     /// folder (``BuildStatePaths/classicSessionsDirectory(environment:)``): a channel's `session-<id>.json`, its
     /// `-previous` copy (classic quit with no window, or crashed mid-save), or an archive in `session-history/`.
-    /// One or two directory reads.
-    public static func classicSessionExists(in directory: URL) -> Bool {
+    /// One or two directory reads, so the launch runs it on a background lane (`CmuxNextApp.main`).
+    public nonisolated static func classicSessionExists(in directory: URL) -> Bool {
         let names = allowBlocking(.firstLaunchClassicProbe) { try? FileManager.checked.contentsOfDirectory(atPath: directory.path) } ?? []
         let saves = Set(classicChannels.flatMap { ["session-\($0).json", "session-\($0)-previous.json"] })
         if names.contains(where: saves.contains) { return true }

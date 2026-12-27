@@ -424,6 +424,10 @@ impl AgentTool {
                     ("harness", "The harness: claude, codex or another acpmux profile."),
                     ("model", "The model, as the harness names it."),
                     ("effort", "Thinking effort: default, low, medium, high, xhigh or max."),
+                    (
+                        "service_tier",
+                        "Chat speed, such as fast or default, on models that offer it.",
+                    ),
                     ("mode", "The harness mode to start in."),
                     ("policy", "ask, approve-reads or deny-all."),
                     ("cwd", "The chat's folder, an absolute path."),
@@ -683,6 +687,9 @@ impl AgentTool {
                         words.push(format!("--{name}={value}"));
                     }
                 }
+                if let Some(tier) = args.text("service_tier")? {
+                    words.push(format!("--service-tier={tier}"));
+                }
                 if args.flag("top")? {
                     words.push("--top".into());
                 }
@@ -817,7 +824,7 @@ impl Arguments<'_> {
 /// large, `state` alone gives way, so the action, its result (the new ids)
 /// and the idempotency key survive.
 pub(super) fn fit_receipt(mut receipt: Value) -> Value {
-    let size = serde_json::to_vec(&receipt).map(|bytes| bytes.len()).unwrap_or(usize::MAX);
+    let size = cmux_tui_core::json_bytes::json_bytes(&receipt);
     if size > super::MAX_RESULT_BYTES {
         receipt.set("state", json!({"truncated": true, "hint": "call agents_snapshot"}));
     }
@@ -829,4 +836,21 @@ fn checked_word(tool: &str, name: &str, value: String) -> Result<String, String>
         return Err(format!("{tool}: {name} must not start with '-'"));
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_service_tier_reaches_the_same_chat_command_from_mcp() {
+        let tool = find("agents_chat_new").unwrap();
+        let args = json!({"harness": "codex", "service_tier": "fast", "prompt": "go"});
+        let (command, _, _) = tool.command(args.as_object().unwrap()).unwrap();
+        let AgentCommand::Chat(chat::ChatCommand::New(chat)) = command else {
+            panic!("expected a new chat");
+        };
+        assert_eq!(chat.service_tier.as_deref(), Some("fast"));
+        assert_eq!(chat.prompt.as_deref(), Some("go"));
+    }
 }

@@ -10,7 +10,7 @@ impl Hub {
         dir: &str,
         kind: &str,
         msg: Value,
-    ) -> EventRecord {
+    ) -> Arc<EventRecord> {
         self.append_with_host_seq(session, dir, kind, msg, None)
     }
 
@@ -154,7 +154,7 @@ impl Hub {
         kind: &str,
         msg: Value,
         host_seq: Option<u64>,
-    ) -> EventRecord {
+    ) -> Arc<EventRecord> {
         self.append_logged(session, dir, kind, msg, host_seq).0
     }
 
@@ -168,7 +168,7 @@ impl Hub {
         kind: &str,
         msg: Value,
         host_seq: Option<u64>,
-    ) -> (EventRecord, bool) {
+    ) -> (Arc<EventRecord>, bool) {
         self.append_at(session, dir, kind, msg, host_seq, None)
     }
 
@@ -181,7 +181,7 @@ impl Hub {
         dir: &str,
         kind: &str,
         msg: Value,
-    ) -> EventRecord {
+    ) -> Arc<EventRecord> {
         let mut msg = msg;
         tool_paths::add_canonical_paths(session, kind, &mut msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -199,7 +199,7 @@ impl Hub {
         msg: Value,
         host_seq: Option<u64>,
         at: Option<u64>,
-    ) -> (EventRecord, bool) {
+    ) -> (Arc<EventRecord>, bool) {
         let mut msg = msg;
         // Off the append lock: it reads the disk.
         tool_paths::add_canonical_paths(session, kind, &mut msg);
@@ -230,7 +230,7 @@ impl Hub {
         stored_only: bool,
         kept: log_deferral::Kept,
         notify: bool,
-    ) -> (EventRecord, bool) {
+    ) -> (Arc<EventRecord>, bool) {
         let msg = restore_writer::marked(msg);
         let (msg, kept) = match self.hold_restore_write(
             session,
@@ -261,7 +261,7 @@ impl Hub {
         at: Option<u64>,
         kept: log_deferral::Kept,
         notify: bool,
-    ) -> (EventRecord, bool) {
+    ) -> (Arc<EventRecord>, bool) {
         let started = std::time::Instant::now();
         let seq = session.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let at = at.unwrap_or_else(now_ms);
@@ -270,7 +270,7 @@ impl Hub {
         // silent drop would lose its durable cursor and allow replay after reconnect.
         let fenced = dir == "in"
             && msg.pointer("/params/update").is_some_and(|u| session.fences_compaction_update(u));
-        let record = if fenced {
+        let record = Arc::new(if fenced {
             EventRecord {
                 seq,
                 at,
@@ -282,7 +282,7 @@ impl Hub {
         } else {
             let record = EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq };
             history_timing::stamp(session, record)
-        };
+        });
         // The agent message runaway guard reads progress from here, not the store.
         if agent_pairs::progress_record(&record) {
             session.last_progress.store(seq, Ordering::SeqCst);
@@ -304,7 +304,14 @@ impl Hub {
             // A fenced record keeps its receipt.
             log_deferral::Kept::Stub(msg) if !fenced => self.store.append(
                 &session.id,
-                &EventRecord { msg, dir: record.dir.clone(), kind: record.kind.clone(), ..record },
+                &EventRecord {
+                    seq: record.seq,
+                    at: record.at,
+                    dir: record.dir.clone(),
+                    kind: record.kind.clone(),
+                    msg,
+                    host_seq: record.host_seq,
+                },
             ),
             _ => self.store.append(&session.id, &record),
         };
@@ -440,7 +447,7 @@ impl Hub {
         if notify {
             let event = HubEvent {
                 session_id: session.id_shared.clone(),
-                record: Arc::new(record.clone()),
+                record: Arc::clone(&record),
                 remote: None,
                 update_line: Default::default(),
                 event_params: Default::default(),
@@ -451,9 +458,7 @@ impl Hub {
             // A live chat's streamed text changes only its own row, which is never cached, so the
             // closed rows keep their bytes while agents stream. Read after the metadata update
             // above: a close that follows appends its own `status` record, which marks them stale.
-            let _ = if list_guard::streamed_chunk(&record.dir, &record.kind)
-                && session.status() != SessionStatus::Closed
-            {
+            let _ = if list_guard::streamed_chunk(&record.dir, &record.kind) && !closed {
                 self.events.send_live_stream(event)
             } else if list_guard::reaches_other_rows(&record.dir, &record.kind) {
                 let sent = self.events.send(event);

@@ -90,3 +90,104 @@ fn a_starved_link_at_the_two_second_floor_is_not_dropped() {
     assert!(past_budget(silent, Duration::ZERO, Duration::ZERO, floor));
     assert!(past_budget(silent, Duration::from_millis(500), Duration::from_millis(900), floor));
 }
+
+/// A healthy peer link keeps the 100 ms canary completely parked (0 ticks), arms it immediately
+/// on a late tick, holds it through `CALM_HOLD` to avoid flapping, and parks it again once calm.
+#[test]
+fn demand_watch_keeps_canary_parked_while_healthy_and_arms_on_stress() {
+    // test-hook-allow: holds no hook; this test's own meter, 'static only because the canary borrows it
+    static METER: OnceLock<Starved> = OnceLock::new();
+    // test-hook-allow: holds no hook; this test's own canary gate, 'static only because the canary borrows it
+    static GATE: Gate = Gate::new();
+    let meter = METER.get_or_init(Starved::default);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    rt.block_on(async {
+        let canary_task = tokio::spawn(canary(meter, &GATE));
+        let mut demand = DemandWatch::with_gate(&GATE);
+        let t0 = tokio::time::Instant::now();
+
+        // Healthy ticks: canary stays completely parked (0 wakeups in 400 ms vs ~4 at 10 Hz).
+        for step in 0..8 {
+            demand.on_ping_tick(
+                t0 + Duration::from_millis(50 * step),
+                Duration::from_millis(5),
+                false,
+                false,
+            );
+            demand.on_settled(t0 + Duration::from_millis(50 * step + 2), true);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!demand.is_armed(), "healthy link must not arm the 10 Hz canary");
+        assert_eq!(GATE.ticks(), 0, "canary must wake 0 times while all links are healthy");
+
+        // A single late tick (> SLACK) arms the canary immediately.
+        let stress_at = tokio::time::Instant::now();
+        demand.on_ping_tick(stress_at, SLACK + Duration::from_millis(10), false, false);
+        assert!(demand.is_armed(), "late tick must arm the canary");
+        tokio::time::sleep(TICK * 3).await;
+        assert!(GATE.ticks() >= 1, "canary must wake once armed on stress");
+
+        // Calm ticks within CALM_HOLD keep it armed (hysteresis prevents flapping).
+        demand.on_ping_tick(
+            stress_at + CALM_HOLD - Duration::from_secs(1),
+            Duration::ZERO,
+            false,
+            false,
+        );
+        demand.on_settled(stress_at + CALM_HOLD - Duration::from_secs(1), true);
+        assert!(demand.is_armed(), "canary stays armed during CALM_HOLD");
+
+        // Once CALM_HOLD passes with settled pongs, the canary parks back to 0 wakeups.
+        demand.on_settled(stress_at + CALM_HOLD, true);
+        assert!(!demand.is_armed(), "canary disarms once calm past CALM_HOLD");
+        tokio::time::sleep(TICK * 2).await;
+        let resting = GATE.ticks();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(
+            GATE.ticks(),
+            resting,
+            "canary woke {} times after parking back to calm",
+            GATE.ticks() - resting
+        );
+        canary_task.abort();
+    });
+}
+
+/// Unanswered pings (micro-starvation or lost pongs) and active probes arm the canary even when
+/// the ping tick itself fired with zero lateness.
+#[test]
+fn demand_watch_arms_on_unanswered_ping_and_active_probe() {
+    // test-hook-allow: holds no hook; this test's own canary gate
+    static GATE: Gate = Gate::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    rt.block_on(async {
+        let mut demand = DemandWatch::with_gate(&GATE);
+        let t0 = tokio::time::Instant::now();
+
+        demand.on_ping_tick(t0, Duration::ZERO, true, false);
+        assert!(demand.is_armed(), "unanswered ping must arm the canary");
+        demand.on_ping_tick(t0 + CALM_HOLD, Duration::ZERO, false, true);
+        assert!(demand.is_armed(), "active probe/replacement must extend the hold");
+        demand.on_ping_tick(t0 + CALM_HOLD * 2, Duration::ZERO, false, false);
+        assert!(!demand.is_armed(), "calm tick past extended CALM_HOLD disarms");
+    });
+}
+
+/// Default peer timings (`ping_every = 500 ms`, `quiet_ping_every = 2 s`) already check
+/// `SleepWatch` well within `SleepWatch::EVERY` (5 s), so no redundant 5 s interval is created.
+/// Longer ping intervals keep the fallback interval.
+#[test]
+fn needs_wake_check_skips_redundant_timer_at_default_timings_and_keeps_it_for_long_pings() {
+    let defaults = crate::peer_link::LinkTimings::default();
+    assert!(
+        !needs_wake_check(defaults.ping_every, defaults.quiet_ping_every),
+        "default 500 ms / 2 s quiet ping already covers SleepWatch::EVERY (5 s)"
+    );
+    assert!(!needs_wake_check(Duration::from_millis(500), None));
+    assert!(!needs_wake_check(crate::peer_link::SleepWatch::EVERY, None));
+    assert!(needs_wake_check(Duration::from_secs(6), None));
+    assert!(
+        needs_wake_check(Duration::from_secs(2), Some(Duration::from_secs(4))),
+        "quiet + ping = 6 s > SleepWatch::EVERY (5 s) keeps fallback wake_check"
+    );
+}

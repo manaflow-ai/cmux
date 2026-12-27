@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextDesign
 
 /// `appearance.backgroundRecents` (schemas/settings/source/appearance.json): the backgrounds shown

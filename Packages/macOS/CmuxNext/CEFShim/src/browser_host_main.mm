@@ -531,6 +531,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     }
   }
 
+  void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
+    cmux_shim::RestoreChildProcessTaskBatching(command_line);
+  }
+
   void OnContextInitialized() override {
     cmux_host::Header ready;
     ready.kind = cmux_host::kReady;

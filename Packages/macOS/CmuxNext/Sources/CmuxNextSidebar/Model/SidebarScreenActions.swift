@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Adds screen action metadata to existing machine sections without changing their layout.
 /// Inputs are value projections from the device hub and authenticated daemon identities; the sidebar

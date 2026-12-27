@@ -17,6 +17,7 @@ extension DaemonStore {
         index.tabWaits.read(.id(id))
         return index.tabsByID[id]
     }
+    public func tab(resourceID id: ResourceID) -> TabModel? { index.tabWaits.read(.resource(id)); return index.tabsByResource[id] }
     /// The tab with durable id or tab resource id `id` (a tab first seen
     /// without a `tab_` resource id keeps its first id; links name it by
     /// the resource id).

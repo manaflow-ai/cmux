@@ -192,27 +192,20 @@ fn hub_ended(hub: &Weak<Hub>) -> bool {
 
 /// How often a waiting loop reads the daemon's stopping flag, which some shutdown paths (a
 /// signal, `shutdown_all`) set without notifying `Hub::shutdown`.
-const STOPPING_RECHECK: Duration = Duration::from_secs(1);
-
 /// Resolves once the relay is stopped or its handle dropped, or the daemon stops: its hub's
-/// `shutdown` (registered before the stopping flag is read, so none is missed), its stopping flag
-/// (read again every [`STOPPING_RECHECK`]) or the hub gone.
+/// `shutdown` (notified whenever `stopping` is set, and registered before reading `is_stopping()`
+/// so no transition is missed) or the hub gone.
 async fn ended(stop: &mut watch::Receiver<bool>, hub: &Weak<Hub>) {
     let Some(hub) = hub.upgrade() else { return };
     let shutdown = hub.shutdown.notified();
     tokio::pin!(shutdown);
     shutdown.as_mut().enable();
-    let mut recheck = tokio::time::interval(STOPPING_RECHECK);
-    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        if hub.is_stopping() {
-            return;
-        }
-        tokio::select! {
-            () = stopped(stop) => return,
-            () = &mut shutdown => return,
-            _ = recheck.tick() => {}
-        }
+    if hub.is_stopping() {
+        return;
+    }
+    tokio::select! {
+        () = stopped(stop) => {}
+        () = &mut shutdown => {}
     }
 }
 

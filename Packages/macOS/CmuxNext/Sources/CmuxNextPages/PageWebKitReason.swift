@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Why a cmux page shows in WebKit when `browser.defaultEngine` asks for Chromium.
 ///

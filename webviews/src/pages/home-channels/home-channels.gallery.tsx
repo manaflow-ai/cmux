@@ -2,6 +2,7 @@
 // The channels Home (cmux-page://cmux.home-channels/): the same page main.tsx mounts, over the
 // in-memory provider's sample channels and direct messages, so the rail, timeline, message rows,
 // composer, thread panel and the Cmd-K switcher show without the app.
+import { sameJson } from "../../sameJson";
 import { useState, type CSSProperties } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { PlayContext } from "../../gallery/play";
@@ -235,14 +236,14 @@ async function expectCloudMachineRun(ctx: PlayContext): Promise<void> {
   await ctx.waitFor(() => ctx.document.querySelector("[data-new-cloud-machine]"));
   await ctx.click({ selector: "[data-new-cloud-machine]" });
   await ctx.waitFor(() => host.actions.length > 0);
-  if (JSON.stringify(host.actions) !== JSON.stringify([{ action: NEW_CLOUD_MACHINE }]))
+  if (!sameJson(host.actions, [{ action: NEW_CLOUD_MACHINE }]))
     throw new Error(`cmux.app.action.run: ${JSON.stringify(host.actions)}`);
 }
 
 function expectSelection(reply: unknown, expected: HomeSelection | null): void {
   const envelope = reply as { t?: string; value?: unknown };
   const actual = envelope.t === "ok" ? envelope.value : reply;
-  if (envelope.t !== "ok" || JSON.stringify(actual) !== JSON.stringify(expected))
+  if (envelope.t !== "ok" || !sameJson(actual, expected))
     throw new Error(`home.currentSelection: ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
 }
 

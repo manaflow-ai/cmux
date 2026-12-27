@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// What each agent chat's page last read of it, so the same chat opened in another tab draws at
 /// once instead of after acpmux's attach round trip (Leo 2026-10-20: a chat "should be instant if

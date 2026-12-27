@@ -64,3 +64,9 @@ test("a paste's size says its lines (when more than one) and its characters", ()
     "42 lines · 1.8K characters",
   );
 });
+
+test("textPreview resets regex state cleanly across repeated calls of varying lengths", () => {
+  expect(textPreview("a\nb\nc\nd\ne", 2)).toBe("a\nb");
+  expect(textPreview("solo")).toBe("solo");
+  expect(textPreview("\n\nfirst\r\nsecond\r\nthird", 2)).toBe("first\nsecond");
+});

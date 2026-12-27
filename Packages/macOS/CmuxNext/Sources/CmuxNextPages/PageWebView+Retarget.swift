@@ -1,6 +1,6 @@
 import AppKit
-public import CmuxNextDesign
-public import CmuxNextSettings
+import CmuxNextDesign
+import CmuxNextSettings
 import WebKit
 
 /// Rebinding support for the current pooled page bridge.

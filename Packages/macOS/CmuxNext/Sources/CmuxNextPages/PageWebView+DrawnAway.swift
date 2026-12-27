@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// A page its host keeps drawn while no pane shows it (a chat tab switched away from, `AgentPageDrawnParking`).
 /// Its engine keeps drawing it off screen, so showing it again shows its last frame at once: a Chromium page

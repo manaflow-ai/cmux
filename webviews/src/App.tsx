@@ -1,3 +1,4 @@
+import { observeElementResize } from "./ui/sharedResizeObserver";
 import { CodeView, WorkerPoolContextProvider, type CodeViewHandle } from "@pierre/diffs/react";
 import type { SelectedLineRange } from "@pierre/diffs";
 import {
@@ -39,7 +40,7 @@ import {
   viewedScopeFor,
   viewedStateOfItem,
 } from "./viewed-files";
-import { buildHunkAnchors, nextHunkIndex } from "./viewer-hunks";
+import { buildHunkAnchors, keepsPinnedHunkItem, nextHunkIndex } from "./viewer-hunks";
 import { saveViewerPrefs } from "./viewer-prefs";
 import { useDiffWrites } from "./diff-writes";
 import type { DiffViewerStatus } from "./status";
@@ -189,12 +190,10 @@ export function App({ config, initialStatus }: ConfigProps) {
   // The viewer's width, which decides whether a split diff fits.
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) =>
+    if (!viewer) return;
+    return observeElementResize(viewer, (entry) =>
       dispatch({ type: "set-viewer-width", width: Math.round(entry?.contentRect.width ?? 0) }),
     );
-    observer.observe(viewer);
-    return () => observer.disconnect();
   }, []);
   useDiffLanguageChanges(dispatch);
   const workerPoolOptions = createDiffWorkerPoolOptions();
@@ -226,6 +225,7 @@ export function App({ config, initialStatus }: ConfigProps) {
   const comments = useDiffComments({
     bridgeAvailable,
     canSend: payload.commentsSend === true,
+    comments: state.comments,
     commentsThreads: payload.commentsThreads === true,
     dispatch,
     latestState,
@@ -582,6 +582,7 @@ export function App({ config, initialStatus }: ConfigProps) {
   // Index of the last hunk reached through n/p; -1 once a file-level jump or
   // refresh makes it stale so the next keypress re-seeds from the active file.
   const hunkNavIndex = useRef(-1);
+  const hunkPinnedItem = useRef("");
   const scrollToItem = useCallback(
     (itemId: string) => {
       const current = latestState.current;
@@ -590,6 +591,8 @@ export function App({ config, initialStatus }: ConfigProps) {
         return;
       }
       hunkNavIndex.current = -1;
+      hunkPinnedItem.current = "";
+      hunkPinnedItem.current = "";
       codeViewRef.current?.scrollTo({ type: "item", id: target, align: "start", behavior: "smooth-auto" });
       dispatch({
         type: "set-active-item",
@@ -693,12 +696,14 @@ export function App({ config, initialStatus }: ConfigProps) {
     (direction: -1 | 1) => {
       const current = latestState.current;
       const anchors = buildHunkAnchors(visibleItemsRef.current);
-      const index = nextHunkIndex(anchors, hunkNavIndex.current, current.activeItemId, direction);
+      const itemOrder = visibleItemsRef.current.map((item) => item.id);
+      const index = nextHunkIndex(anchors, hunkNavIndex.current, current.activeItemId, direction, itemOrder);
       if (index < 0) {
         return;
       }
       const anchor = anchors[index];
       hunkNavIndex.current = index;
+      hunkPinnedItem.current = anchor.itemId;
       codeViewRef.current?.scrollTo({
         type: "line",
         id: anchor.itemId,
@@ -737,6 +742,19 @@ export function App({ config, initialStatus }: ConfigProps) {
         const itemId = visibleItemId(visibleItemsRef.current, codeViewScrollTopRef.current, (id) =>
           instance.getTopForItem(id),
         );
+        if (
+          keepsPinnedHunkItem(
+            hunkPinnedItem.current,
+            itemId,
+            codeViewScrollTopRef.current,
+            viewerRef.current?.clientHeight ?? 0,
+            (id) => instance.getTopForItem(id),
+          )
+        ) {
+          followCandidate.current = { itemId: "", frames: 0 };
+          return;
+        }
+        hunkPinnedItem.current = "";
         const current = latestState.current;
         if (itemId === "" || itemId === current.activeItemId) {
           followCandidate.current = { itemId: "", frames: 0 };

@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// A member's status tick that changes nothing its group's header shows configures nothing in that header (CMUX NEXT
@@ -8,7 +9,7 @@ import Testing
 /// member configured its group's header in full: in the fleet's 400-workspace sidebar with 15 agents ticking, 441
 /// samples across the workspace switch matrix and 127 while ticking. A change the header shows still reaches it,
 /// as it reaches a header made for the new group.
-@MainActor @Suite struct GroupHeaderTickTests {
+@MainActor @Suite(.closesItsWindows) struct GroupHeaderTickTests {
     static let groupID = GroupID("tick-g")
 
     static func member(_ n: Int, _ activity: StatusIndicatorState = .idle, unread: UnreadState = .none,

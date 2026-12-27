@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 
 extension SidebarRowTokens {
     /// The workspace hover card at this density (docs/cmux-next/derived-sizing.md): the rows' title and detail

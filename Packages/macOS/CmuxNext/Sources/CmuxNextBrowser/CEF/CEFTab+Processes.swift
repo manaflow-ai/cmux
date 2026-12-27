@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension CEFTab: BrowserProcessReporting {
     /// Renderer client ids hosting this tab's frames (main frame, out-of-process iframes; one per site).

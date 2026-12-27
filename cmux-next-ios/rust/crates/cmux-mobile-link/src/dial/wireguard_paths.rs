@@ -234,6 +234,14 @@ impl Paths {
         self.entries.iter().find(|entry| entry.id == id).map(|entry| entry.route)
     }
 
+    /// Whether `route` is a direct path inside one of this machine's local networks (the
+    /// same Wi-Fi or Ethernet): not a relay, a TURN allocation, an overlay or a routed address.
+    pub fn is_direct_lan(&self, route: Route) -> bool {
+        route.carrier == Carrier::Udp
+            && !self.networks.is_empty()
+            && medium_of(route.addr.ip(), &self.networks) != Medium::Routed
+    }
+
     /// The route the selector sends on: an alive path.
     pub fn current(&self) -> Option<Route> {
         self.route_of_id(self.selector.current())

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// Debug Settings tunables for status indicators (section "Status

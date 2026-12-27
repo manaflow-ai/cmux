@@ -150,6 +150,8 @@ struct MacFolderPage: View {
     }
 
     @State private var load: Load = .loading
+    /// Search: narrows the open folder's items by name (Aziz, 2026-12-21).
+    @State private var query = ""
     /// A failure that heals by itself (`MacFolderRetry.isTransient`) is said only once it has lasted
     /// the shared bound; until then the page keeps what it showed while it reads again.
     @State private var quiet = QuietStatusGate()
@@ -169,6 +171,8 @@ struct MacFolderPage: View {
         content
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: Text("Search \(title)"))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -214,6 +218,9 @@ struct MacFolderPage: View {
                 ContentUnavailableView("Empty Folder", systemImage: "folder",
                                        description: Text(showsHidden ? "This folder has no items." : "This folder has no visible items."))
                     .accessibilityIdentifier("folders.empty")
+            } else if listing.matching(query).isEmpty {
+                ContentUnavailableView.search(text: query)
+                    .accessibilityIdentifier("folders.noMatches")
             } else {
                 rows(listing)
             }
@@ -223,7 +230,7 @@ struct MacFolderPage: View {
     private func rows(_ listing: MacFolderListing) -> some View {
         List {
             Section {
-                ForEach(listing.entries) { entry in
+                ForEach(listing.matching(query)) { entry in
                     row(entry, in: listing)
                 }
             } header: {

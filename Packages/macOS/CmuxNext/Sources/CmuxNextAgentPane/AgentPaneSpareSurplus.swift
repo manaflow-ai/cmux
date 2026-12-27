@@ -1,4 +1,4 @@
-public import CmuxNextWakeups
+import CmuxNextWakeups
 
 /// When the New Tab spare pool (CmuxNextApp's `NewTabSparePool`) closes the pages it holds over its capacity: the
 /// closed New Tab pages it took back (``AgentPaneSpareSlot/returned(_:)``).

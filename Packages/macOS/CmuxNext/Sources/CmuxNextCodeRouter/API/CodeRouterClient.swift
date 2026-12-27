@@ -1,4 +1,5 @@
 public import CmuxEgress
+import CmuxNextCompat
 public import Foundation
 
 /// A CodeRouter control-plane failure. Messages come from the server's
@@ -139,7 +140,7 @@ public struct CodeRouterClient: Sendable {
     }
 
     private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
-        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw CodeRouterError.decoding(String(describing: T.self)) }
+        do { return try JSONCoders.decode(T.self, from: data) } catch { throw CodeRouterError.decoding(String(describing: T.self)) }
     }
 
     /// A single path segment; `/`, `.` and `..` would change the route.

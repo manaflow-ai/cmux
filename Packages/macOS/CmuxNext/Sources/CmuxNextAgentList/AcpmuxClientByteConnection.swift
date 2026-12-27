@@ -1,5 +1,5 @@
 public import Foundation
-import CmuxNextAgentActivity
+import CmuxNextWakeups
 
 /// Drives an `AcpmuxClient` over the existing serial socket connection. It
 /// pauses consumption at one undelivered 1 MiB batch and resumes only after

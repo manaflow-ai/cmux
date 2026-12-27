@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 
 /// The layout a pane-edge drop produces, for the final-layout preview
 /// (pane-drop-targets DESIGN.md (c)1) and for the ratios the drop sends, so

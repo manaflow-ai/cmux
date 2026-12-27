@@ -3,6 +3,7 @@
 // says so with a spinner. cmuxterm-hq#4755: "a paused machine's chat reads 'offline'. There is no
 // Resume in the pane".
 import { useEffect, useState } from "react";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { refreshCloudMachines, runCloudMachine, useCloudMachines, type CloudMachine } from "./cloudMachines";
 import { postNative } from "./native";
 
@@ -54,10 +55,9 @@ export function usePeerCloudMachine(peer: string | undefined, call: Call = postN
   const starting = peer !== undefined && state === "starting";
   useEffect(() => {
     if (!starting) return;
-    const timer = setInterval(() => {
+    return startVisibleInterval(() => {
       void refreshCloudMachines(call);
     }, STARTING_READ_MS);
-    return () => clearInterval(timer);
   }, [starting, machine?.id, call]);
   const resume = () => {
     if (!machine || state !== "paused") return;

@@ -388,6 +388,16 @@ public struct RootView: View {
             #else
             _ = (host, query)
             #endif
+        case .share(let job):
+            // The Share extension opened the app on a share: it is sent from the inbox at once.
+            log.info("opened on share \(job, privacy: .public)")
+            ShareDeliveries.shared.drain()
+        case .devSharePreview(let host, let query):
+            #if DEBUG
+            SharePreview.shared.open(host: host, query: query)
+            #else
+            _ = (host, query)
+            #endif
         }
     }
 
@@ -610,6 +620,8 @@ public struct RootView: View {
         // A pending approval/reply or notification route belongs to the old
         // account, including if sign-out came from an expired server session.
         PushReplies.shared.signedOut()
+        // No share of this account waits or is sent later; the sheet asks to sign in.
+        ShareDeliveries.shared.signedOut()
         let ending = live
         live = nil
         if reviewDemoChief {

@@ -57,21 +57,25 @@ public nonisolated struct OmniboxPhaseA {
             return Self.zeroPrefixRows(for: query, history: history, bookmarks: bookmarks, tabs: tabs, tabKeys: tabKeys)
         }
         guard text.utf16.count <= OmniboxText.maxInputLength else { return result }
+        let plan = OmniboxQuickIndex.QueryPlan(text)
         var candidates: [(row: BrowserSuggestion, key: String, order: Int, inline: Bool)] = []
         for (order, source) in query.sources.enumerated() {
             switch source {
             case .history:
-                for match in history.search(text, now: query.now, limit: query.maxRows) {
+                guard let plan else { continue }
+                for match in history.search(plan, now: query.now, limit: query.maxRows) {
                     candidates.append((Self.row(match, kind: .history), match.key, order, match.allowsInlineCompletion))
                 }
             case .bookmarks:
-                for match in bookmarks.search(text, now: query.now, limit: bookmarkLimit) {
+                guard let plan else { continue }
+                for match in bookmarks.search(plan, now: query.now, limit: bookmarkLimit) {
                     candidates.append((Self.row(match, kind: .bookmark), match.key, order, match.allowsInlineCompletion))
                 }
             case .tabs:
                 // One more match than shown when the asking tab may take one: it is never its own row.
+                guard let plan else { continue }
                 var offered = 0
-                for match in tabs.search(text, now: query.now, limit: tabLimit + (query.excludedTab == nil ? 0 : 1)) where offered < tabLimit {
+                for match in tabs.search(plan, now: query.now, limit: tabLimit + (query.excludedTab == nil ? 0 : 1)) where offered < tabLimit {
                     guard let key = tabKeys[match.key]?.first(where: { $0 != query.excludedTab }) else { continue }
                     var tab = Self.row(match, kind: .switchToTab)
                     tab.detail = Strings.switchToTab

@@ -10,7 +10,7 @@ nonisolated enum RustSidebarClient {
     static let initialCapacity = 4096
 
     static func call<Request: Encodable, Response: Decodable>(_ operation: String, _ request: Request, as: Response.Type) -> Response? {
-        guard let data = try? JSONEncoder().encode(request) else { return nil }
+        guard let data = try? JSONCoders.encode(request) else { return nil }
         return call(operation, json: data, as: Response.self)
     }
 
@@ -18,7 +18,7 @@ nonisolated enum RustSidebarClient {
     /// such as a `sidebar.apply` op array, which no `Encodable` value round-trips exactly).
     static func call<Response: Decodable>(_ operation: String, json data: Data, as: Response.Type) -> Response? {
         guard let reply = reply(operation, json: data) else { return nil }
-        return try? JSONDecoder().decode(Response.self, from: reply)
+        return try? JSONCoders.decode(Response.self, from: reply)
     }
 
     /// The reply's JSON bytes of one call with the request's JSON already made; nil when the reducer refuses it.
@@ -58,7 +58,7 @@ nonisolated enum RustSidebarClient {
                 continue
             }
             guard code == CMUX_LAYOUT_REDUCER_OK, outputLength <= capacity,
-                  let response = try? JSONDecoder().decode(Response.self, from: Data(output.prefix(outputLength))) else { return .failed }
+                  let response = try? JSONCoders.decode(Response.self, from: Data(output.prefix(outputLength))) else { return .failed }
             return .value(response)
         }
         return .failed
@@ -68,7 +68,7 @@ nonisolated enum RustSidebarClient {
     /// the request does not encode or the reducer refuses it.
     static func handle<Request: Encodable, Handle>(_ request: Request, _ new: (UnsafePointer<UInt8>?, Int) -> Handle?) -> Handle? {
         SidebarPerfCounters.add(.ffiCalls)
-        guard let data = try? JSONEncoder().encode(request) else { return nil }
+        guard let data = try? JSONCoders.encode(request) else { return nil }
         return data.withUnsafeBytes { new($0.bindMemory(to: UInt8.self).baseAddress, data.count) }
     }
 }

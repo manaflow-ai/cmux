@@ -42,6 +42,8 @@ Usage: scripts/cmux-next/check-main-actor-work.py [--root <repo>] [--update-base
 from __future__ import annotations
 
 import argparse
+import contextlib
+import multiprocessing
 import json
 import os
 import posixpath
@@ -445,20 +447,34 @@ def row_lines(lines: list[str], rows: list[Row]) -> tuple[dict[int, Row], list[R
 
 
 def strip(line: str) -> str:
-    code = STRING_LITERAL.sub('""', line)
-    return code.split("//", 1)[0]
+    code = STRING_LITERAL.sub('""', line) if '"' in line else line
+    return code.split("//", 1)[0] if "//" in code else code
 
 
 _PAREN_BRACE = re.compile(r"[(){}]")
 
 
-def main_actor_lines(lines: list[str], default_main: bool) -> list[bool]:
+def main_actor_lines(lines: list[str], default_main: bool, *, text: str | None = None) -> list[bool]:
     """Whether each line is main-actor code, by lexical scope (brace depth).
 
     The innermost enclosing `nonisolated` / `@concurrent` declaration, `actor`,
     `Task.detached` or global-queue closure makes a scope off-main; an
     `@MainActor` declaration makes it main; otherwise the target default holds.
     """
+    if text is not None:
+        if default_main:
+            if (
+                "nonisolated" not in text
+                and "@concurrent" not in text
+                and "actor" not in text
+                and "Task.detached" not in text
+                and "DispatchQueue" not in text
+                and "mayBlock:" not in text
+            ):
+                return [True] * len(lines)
+        else:
+            if "@MainActor" not in text:
+                return [False] * len(lines)
     result: list[bool] = []
     stack: list[tuple[int, bool]] = []
     depth = 0
@@ -554,19 +570,130 @@ _ALL_TRIGGER_NEEDLES_B = tuple(sorted({
     b"repeat",
     *(n.encode("ascii") for needles in _PER_RULE_NEEDLES.values() for n in needles),
 }))
+_KNOWN_TRIGGER_NEEDLES_B = frozenset((
+    b"main-actor-ok", b"@MainActor", b"while", b"repeat",
+    b".components(separatedBy:", b".split(", b".enumerateLines",
+    b"NSRegularExpression(", b"Regex", b"#/", b".matches(in:", b".firstMatch(of:", b".wholeMatch(of:",
+    b"JSONDecoder()", b"JSONSerialization.jsonObject(", b"JSONSerialization.data(", b"JSONEncoder()",
+    b"PropertyListDecoder()", b"PropertyListSerialization.propertyList(",
+    b"PropertyListEncoder()", b"PropertyListSerialization.data(",
+    b".sortedKeys",
+    b".enumerator(", b".contentsOfDirectory(", b".subpathsOfDirectory(", b".subpaths(",
+    b"Process()", b"posix_spawn(",
+    b"SecItem", b"SecKeychain", b"SecTrustEvaluate",
+    b"AXUIElement", b"CGWindowList",
+    b"getaddrinfo(", b"gethostbyname", b"getnameinfo(", b"CFHostStartInfoResolution(",
+    b"waitpid(", b"wait4(", b"waitid(",
+    b"fsync(", b"F_FULLFSYNC", b"F_BARRIERFSYNC",
+    b"sqlite3_",
+    b".write(to", b".blockingWrite(to:",
+    b".createDirectory(", b".removeItem(", b".moveItem(", b".copyItem(", b".linkItem(",
+    b".replaceItemAt(", b".trashItem(", b".createFile(", b".createSymbolicLink(", b".setAttributes(",
+))
+_ALL_RULES_COVERED = all(_PER_RULE_NEEDLES.get(name) is not None for name, _ in RULES)
+_USE_FAST_TRIGGER_B = _ALL_RULES_COVERED and _KNOWN_TRIGGER_NEEDLES_B.issuperset(_ALL_TRIGGER_NEEDLES_B)
 _ALL_TRIGGER_RE_B = (
-    re.compile(b"|".join(re.escape(n) for n in _ALL_TRIGGER_NEEDLES_B))
-    if all(_PER_RULE_NEEDLES.get(name) is not None for name, _ in RULES)
-    else None
+    None
+    if _USE_FAST_TRIGGER_B
+    else (re.compile(b"|".join(re.escape(n) for n in _ALL_TRIGGER_NEEDLES_B)) if _ALL_RULES_COVERED else None)
 )
+
+
+def _has_scan_needle_b(raw_b: bytes) -> bool:
+    return (
+        b".range(of:" in raw_b
+        or b".firstRange(of:" in raw_b
+        or b".firstIndex(of:" in raw_b
+        or b".lastIndex(of:" in raw_b
+        or b".index(" in raw_b
+        or b".components(separatedBy:" in raw_b
+        or b".distance(from:" in raw_b
+        or b".hasPrefix(" in raw_b
+        or b'.contains("' in raw_b
+    )
+
+
+def _has_trigger_b(raw_b: bytes) -> bool:
+    """Factored C-fastsearch check covering every rule, inline exemption, MainActor-Task, and loop-scan trigger."""
+    if b"main-actor-ok" in raw_b:
+        return True
+    if b"@MainActor" in raw_b and b"Task" in raw_b:
+        return True
+    if (b"while" in raw_b or b"repeat" in raw_b) and _has_scan_needle_b(raw_b):
+        return True
+    if b".split(" in raw_b or b".components(separatedBy:" in raw_b or b".enumerateLines" in raw_b:
+        return True
+    if b"JSON" in raw_b:
+        if (
+            b"JSONDecoder()" in raw_b
+            or b"JSONEncoder()" in raw_b
+            or b"JSONSerialization.jsonObject(" in raw_b
+            or b"JSONSerialization.data(" in raw_b
+        ):
+            return True
+    if b"PropertyList" in raw_b:
+        if (
+            b"PropertyListDecoder()" in raw_b
+            or b"PropertyListEncoder()" in raw_b
+            or b"PropertyListSerialization.propertyList(" in raw_b
+            or b"PropertyListSerialization.data(" in raw_b
+        ):
+            return True
+    if b"Regex" in raw_b or b"#/" in raw_b or b"NSRegularExpression(" in raw_b or b".matches(in:" in raw_b:
+        return True
+    if b"Match(of:" in raw_b and (b".firstMatch(of:" in raw_b or b".wholeMatch(of:" in raw_b):
+        return True
+    if b"Item(" in raw_b:
+        if (
+            b".removeItem(" in raw_b
+            or b".moveItem(" in raw_b
+            or b".copyItem(" in raw_b
+            or b".linkItem(" in raw_b
+            or b".trashItem(" in raw_b
+        ):
+            return True
+    if b".create" in raw_b:
+        if b".createDirectory(" in raw_b or b".createFile(" in raw_b or b".createSymbolicLink(" in raw_b:
+            return True
+    if b"OfDirectory(" in raw_b and (b".contentsOfDirectory(" in raw_b or b".subpathsOfDirectory(" in raw_b):
+        return True
+    if b"Sec" in raw_b and (b"SecItem" in raw_b or b"SecKeychain" in raw_b or b"SecTrustEvaluate" in raw_b):
+        return True
+    if b"wait" in raw_b and (b"waitpid(" in raw_b or b"wait4(" in raw_b or b"waitid(" in raw_b):
+        return True
+    if b"FSYNC" in raw_b and (b"F_FULLFSYNC" in raw_b or b"F_BARRIERFSYNC" in raw_b):
+        return True
+    return (
+        b".sortedKeys" in raw_b
+        or b".enumerator(" in raw_b
+        or b".subpaths(" in raw_b
+        or b"Process()" in raw_b
+        or b"posix_spawn(" in raw_b
+        or b"AXUIElement" in raw_b
+        or b"CGWindowList" in raw_b
+        or b"getaddrinfo(" in raw_b
+        or b"gethostbyname" in raw_b
+        or b"getnameinfo(" in raw_b
+        or b"CFHostStartInfoResolution(" in raw_b
+        or b"fsync(" in raw_b
+        or b"sqlite3_" in raw_b
+        or b".write(to" in raw_b
+        or b".blockingWrite(to:" in raw_b
+        or b".replaceItemAt(" in raw_b
+        or b".setAttributes(" in raw_b
+    )
 
 
 def scan_file(path: str, default_main: bool, rows: list[Row] | None = None) -> list[tuple[int, str, str]]:
     """(line number, rule, source line) for every main-actor hit; ROWS are the file's exemption rows."""
     with open(path, "rb") as handle:
         raw_b = handle.read()
-    if not rows and _ALL_TRIGGER_RE_B is not None and _ALL_TRIGGER_RE_B.search(raw_b) is None:
-        return []
+    if not rows:
+        if _USE_FAST_TRIGGER_B:
+            if not _has_trigger_b(raw_b):
+                return []
+        elif _ALL_TRIGGER_RE_B is not None and _ALL_TRIGGER_RE_B.search(raw_b) is None:
+            return []
     text = raw_b.decode("utf-8", errors="replace")
     if "\r" in text:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -609,7 +736,7 @@ def scan_file(path: str, default_main: bool, rows: list[Row] | None = None) -> l
         hits.append((0, STALE_RULE, row.site))
     if not active_rules and not has_loop_scan:
         return hits
-    main_lines = main_actor_lines(lines, default_main)
+    main_lines = main_actor_lines(lines, default_main, text=text)
     loop_until, loop_open = -1, None
     for index, raw in enumerate(lines):
         if COMMENT_ONLY.match(raw) or not main_lines[index] or index in exempt:
@@ -647,6 +774,36 @@ def changed_files(root: str, spec: str) -> set[str] | None:
     return None if paths & whole else paths
 
 
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+_MAIN_ACTOR_WORK: list[tuple[str, str, bool, list[Row] | None]] | None = None
+
+
+def _scan_main_actor_slice(bounds: tuple[int, int]) -> list[tuple[str, list[tuple[int, str, str]]]]:
+    assert _MAIN_ACTOR_WORK is not None
+    return _scan_main_actor_chunk(_MAIN_ACTOR_WORK[bounds[0]:bounds[1]])
+
+
 def _scan_main_actor_chunk(
     items: list[tuple[str, str, bool, list[Row] | None]],
 ) -> list[tuple[str, list[tuple[int, str, str]]]]:
@@ -659,6 +816,7 @@ def _scan_main_actor_chunk(
 
 
 def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list[tuple[int, str]]]]:
+    global _MAIN_ACTOR_WORK
     package_root = os.path.join(root, PACKAGE)
     sources = os.path.join(package_root, "Sources")
     with open(os.path.join(package_root, "Package.swift"), encoding="utf-8") as handle:
@@ -671,46 +829,76 @@ def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list
     pkg_prefix = package_root.rstrip(os.sep) + os.sep
     pkg_plen = len(pkg_prefix)
     work: list[tuple[str, str, bool, list[Row] | None]] = []
-    for dirpath, _, files in os.walk(sources):
-        for filename in sorted(files):
-            if not filename.endswith(".swift"):
+    if os.path.isdir(sources):
+        stack = [sources]
+        while stack:
+            dirpath = stack.pop()
+            subdirs: list[tuple[str, str]] = []
+            swift_entries: list[tuple[str, str]] = []
+            try:
+                with os.scandir(dirpath) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        if is_dir:
+                            if not entry.is_symlink():
+                                subdirs.append((name, entry.path))
+                            continue
+                        if not name.endswith(".swift"):
+                            continue
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        swift_entries.append((name, entry.path))
+            except OSError:
                 continue
-            path = os.path.join(dirpath, filename)
-            relative = (
-                path[root_plen:].replace(os.sep, "/")
-                if path.startswith(root_prefix)
-                else os.path.relpath(path, root).replace(os.sep, "/")
-            )
-            if only is not None and relative not in only:
+            subdirs.sort(reverse=True)
+            stack.extend(p for _, p in subdirs)
+            if not swift_entries:
                 continue
-            seen.add(relative)
-            in_package = (
-                path[pkg_plen:].replace(os.sep, "/")
-                if path.startswith(pkg_prefix)
-                else os.path.relpath(path, package_root).replace(os.sep, "/")
+            swift_entries.sort()
+            dir_in_pkg = (
+                dirpath[pkg_plen:].replace(os.sep, "/")
+                if dirpath.startswith(pkg_prefix)
+                else os.path.relpath(dirpath, package_root).replace(os.sep, "/")
             )
-            work.append((path, relative, default_isolation(in_package, targets) is True, rows.get(relative)))
+            dir_default_main = default_isolation(dir_in_pkg + "/", targets) is True
+            for _, path in swift_entries:
+                relative = (
+                    path[root_plen:].replace(os.sep, "/")
+                    if path.startswith(root_prefix)
+                    else os.path.relpath(path, root).replace(os.sep, "/")
+                )
+                if only is not None and relative not in only:
+                    continue
+                seen.add(relative)
+                work.append((path, relative, dir_default_main, rows.get(relative)))
     workers = min(os.cpu_count() or 1, 8)
     if (
         len(work) >= 256
         and workers >= 2
         and threading.active_count() == 1
-        and getattr(sys.modules.get(__name__), "_scan_main_actor_chunk", None) is _scan_main_actor_chunk
+        and getattr(sys.modules.get(__name__), "_scan_main_actor_slice", None) is _scan_main_actor_slice
     ):
+        chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+        bounds = [(i, min(i + chunk_size, len(work))) for i in range(0, len(work), chunk_size)]
+        prev_work = _MAIN_ACTOR_WORK
+        _MAIN_ACTOR_WORK = work
         try:
-            import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
-
-            chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
-            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                for batch in pool.map(_scan_main_actor_chunk, chunks):
-                    for relative, file_hits in batch:
-                        for line, rule, text in file_hits:
-                            result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
-            work = []
-        except (OSError, ValueError):
-            pass
+            with _managed_fork_pool(workers) as pool:
+                if pool is not None:
+                    for batch in pool.map(_scan_main_actor_slice, bounds):
+                        for relative, file_hits in batch:
+                            for line, rule, text in file_hits:
+                                result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
+                    work = []
+        finally:
+            _MAIN_ACTOR_WORK = prev_work
     for relative, file_hits in _scan_main_actor_chunk(work):
         for line, rule, text in file_hits:
             result.setdefault(relative, {}).setdefault(rule, []).append((line, text))

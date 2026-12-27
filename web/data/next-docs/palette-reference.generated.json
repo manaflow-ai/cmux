@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1530,
-    "shortcuts": 211
+    "entries": 1531,
+    "shortcuts": 212
   },
   "sections": [
     {
@@ -2650,6 +2650,12 @@
           "command": "cmux helper open"
         },
         {
+          "id": "helper.openNamed",
+          "title": "Open Helper…",
+          "shortcut": null,
+          "command": "cmux helper open-named"
+        },
+        {
           "id": "file.openRecoveredDraft",
           "title": "Open Recovered Draft…",
           "shortcut": null,
@@ -3594,7 +3600,7 @@
         {
           "id": "openBrowser",
           "title": "New Browser Tab",
-          "shortcut": null,
+          "shortcut": "⇧⌘L",
           "command": "cmux tab new-browser"
         },
         {

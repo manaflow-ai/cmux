@@ -99,6 +99,16 @@ struct TerminalSizingFixtureTests {
         #expect(try JSONDecoder().decode(TerminalSizingState.self, from: data) == engine.state)
     }
 
+    @Test func androidIsAHandheldAndKeepsItsWireName() throws {
+        let participant = TerminalSizingParticipant(id: "android", userID: "u1", deviceKind: .android)
+        #expect(participant.deviceKind.isHandheld)
+        #expect(!participant.deviceKind.isDesktop)
+        let data = try JSONEncoder().encode(participant)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["device_kind"] as? String == "android")
+        #expect(try JSONDecoder().decode(TerminalSizingParticipant.self, from: data) == participant)
+    }
+
     @Test func onlyNetworkDetachReconnects() {
         #expect(TerminalDetachReason(wireValue: "network", by: nil).reconnectsAutomatically)
         #expect(TerminalDetachReason(wireValue: nil, by: nil).reconnectsAutomatically)

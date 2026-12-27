@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextHomeEngine
 import Foundation
@@ -11,7 +12,7 @@ extension HostedChiefCopy {
     /// never going back, and drops references to a dropped message or part.
     nonisolated static func importMessages(_ local: [ConversationMessage], user: String, chief: String, localChief: String,
                                            now: Date = Date()) -> [[String: Any]] {
-        guard let data = try? JSONEncoder().encode(local), let messages = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        guard let data = try? JSONCoders.encode(local), let messages = try? JSONSerialization.jsonObject(with: data) else { return [] }
         let request: [String: Any] = ["messages": messages, "user": user, "chief": chief, "localChief": localChief, "now": now.timeIntervalSince1970]
         let reply = try? ChiefHomeRules().call("hosted_copy_import_messages", object: request)
         return reply?["messages"] as? [[String: Any]] ?? []

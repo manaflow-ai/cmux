@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import Foundation
+import Foundation
 import os
 
 private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "phone.surface")

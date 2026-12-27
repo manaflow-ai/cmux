@@ -62,6 +62,7 @@ HEAD_SECONDS = float(os.environ.get("FRESH_MERGE_HEAD_SECONDS", "300"))
 HEAD_POLL_SECONDS = float(os.environ.get("FRESH_MERGE_HEAD_POLL_SECONDS", "5"))
 HEAD_POLL_MAX_SECONDS = 30.0
 FETCH_ATTEMPTS = 4
+DEEPEN_STEPS = (200, 1000)
 FETCH_RETRY_SECONDS = float(os.environ.get("FRESH_MERGE_FETCH_RETRY_SECONDS", "2"))
 # --wait-checks: how long every check on the head may take to finish.
 CHECKS_SECONDS = int(os.environ.get("FRESH_MERGE_CHECKS_SECONDS", str(2 * 60 * 60)))
@@ -187,6 +188,52 @@ def wait_for_checks(number: int, sha: str) -> None:
     say(f"every check on {sha[:12]} is green or waived")
 
 
+def _has_unobstructed_merge_base(head: str, tip: str, cwd: str | None = None) -> bool:
+    mb = subprocess.run(["git", "merge-base", "--all", head, tip], cwd=cwd, capture_output=True, text=True)
+    bases = mb.stdout.split()
+    if mb.returncode != 0 or not bases:
+        return False
+    shallow_out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "shallow"],
+                                 cwd=cwd, capture_output=True, text=True)
+    shallow_file = Path(shallow_out.stdout.strip()) if shallow_out.returncode == 0 and shallow_out.stdout.strip() else None
+    if not shallow_file or not shallow_file.is_file():
+        return True
+    cuts = set(shallow_file.read_text().split())
+    if not cuts:
+        return True
+    behind = ["--not", *bases] if len(bases) == 1 else []
+    rev_list = subprocess.run(["git", "rev-list", head, tip, *behind], cwd=cwd, capture_output=True, text=True)
+    return rev_list.returncode == 0 and not cuts.intersection(rev_list.stdout.split())
+
+
+def ensure_merge_base(head: str, tip: str, *refs: str, cwd: str | None = None) -> None:
+    """Progressively deepen a shallow repository until HEAD and TIP share an unobstructed merge base."""
+    shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=cwd,
+                             capture_output=True, text=True)
+    if shallow.returncode != 0 or shallow.stdout.strip() != "true":
+        return
+    if _has_unobstructed_merge_base(head, tip, cwd=cwd):
+        return
+    fetch_refs = [ref for ref in refs if ref] or [f"refs/heads/{BASE}", head, tip]
+    for flag in (*(f"--deepen={depth}" for depth in DEEPEN_STEPS), "--unshallow"):
+        still = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=cwd,
+                               capture_output=True, text=True)
+        if still.returncode != 0 or still.stdout.strip() != "true":
+            break
+        res = subprocess.run(["git", "fetch", "--no-recurse-submodules", "--no-tags", "--quiet",
+                              flag, "origin", *fetch_refs], cwd=cwd, capture_output=True, text=True)
+        if res.returncode != 0:
+            for ref in fetch_refs:
+                still_ref = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=cwd,
+                                           capture_output=True, text=True)
+                if still_ref.returncode != 0 or still_ref.stdout.strip() != "true":
+                    break
+                subprocess.run(["git", "fetch", "--no-recurse-submodules", "--no-tags", "--quiet",
+                                flag, "origin", ref], cwd=cwd, capture_output=True, text=True)
+        if _has_unobstructed_merge_base(head, tip, cwd=cwd):
+            return
+
+
 def stale_paths(head: str, tip: str, wanted: set[str]) -> list[str]:
     base = git("merge-base", head, tip)
     changed = git("diff", "--name-only", base, tip).splitlines()
@@ -196,6 +243,7 @@ def stale_paths(head: str, tip: str, wanted: set[str]) -> list[str]:
 def merge_tip(pr: dict, head: str, tip: str) -> str:
     """Merges the tip into the head in a scratch worktree and pushes it; returns the new head
     once GitHub shows it on the pull request."""
+    ensure_merge_base(head, tip, f"refs/heads/{BASE}", f"refs/heads/{pr['headRefName']}")
     scratch = tempfile.mkdtemp(prefix="cmux-fresh-merge-")
     tree = os.path.join(scratch, "tree")
     git("worktree", "add", "--quiet", "--detach", tree, head)
@@ -275,7 +323,10 @@ def land(number: int, check: str | None, rounds: int, dry_run: bool, wait_checks
                 pr = wait_for_head(number, pushed, head)
                 head = pushed
                 wanted = classes(file["path"] for file in pr.get("files") or [])
-        stale = stale_paths(git("rev-parse", "FETCH_HEAD") if pr["isCrossRepository"] else head, tip, wanted)
+        head_commit = git("rev-parse", "FETCH_HEAD") if pr["isCrossRepository"] else head
+        head_ref = f"refs/pull/{number}/head" if pr["isCrossRepository"] else f"refs/heads/{pr['headRefName']}"
+        ensure_merge_base(head_commit, tip, f"refs/heads/{BASE}", head_ref)
+        stale = stale_paths(head_commit, tip, wanted)
         if not stale:
             say(f"#{number} ({'+'.join(sorted(wanted))}) is fresh against {BASE} {tip[:12]}")
             if check:

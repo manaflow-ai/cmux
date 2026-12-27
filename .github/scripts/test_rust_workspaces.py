@@ -543,6 +543,21 @@ class RustWorkspacesTests(unittest.TestCase):
                 self.assertEqual(self.planned(), planned)
 
     @_fork_case("RustWorkspacesTests")
+    def test_root_reads_resolves_tracked_paths_on_sparse_checkout(self) -> None:
+        # Sparse plan checkouts omit non-Rust files from the worktree; root_reads must resolve tracked
+        # affected-reads targets via git ls-files instead of falling back to ".".
+        root = 'let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");\n'
+        self.change("ws/crates/own/tests/t.rs", f"// sparse\n// affected-reads: fixtures/f.json\n{root}")
+        self.base = self.head()
+        self.change("README.md", "changed\n")
+        (self.repo / "fixtures/f.json").unlink()
+        self.assertEqual(self.planned(), [])
+        self.base = self.head()
+        self.change("fixtures/f.json", "changed\n")
+        (self.repo / "fixtures/f.json").unlink()
+        self.assertEqual(self.planned(), ["ws/crates/own"])
+
+    @_fork_case("RustWorkspacesTests")
     def test_no_usable_base_or_a_list_change_plans_every_run_entry(self) -> None:
         everything = ["ws/crates/own", "solo", "term", "vws", "solo/tool", "vws/side"]
         for base in ("", "0" * 40, "f" * 40):

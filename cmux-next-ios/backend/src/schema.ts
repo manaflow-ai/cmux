@@ -48,6 +48,24 @@ export const teamPrefs = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.teamId] })]
 )
 
+/** FCM registration for an Android phone. Kept separate so APNs columns and rows remain unchanged. */
+export const fcmPushTokens = pgTable(
+  "fcm_push_tokens",
+  {
+    deviceId: uuid("device_id").primaryKey(),
+    space: text("space").notNull().default(""),
+    ownerUserId: text("owner_user_id").notNull(),
+    token: text("token").notNull(),
+    projectId: text("project_id").notNull(),
+    packageName: text("package_name").notNull(),
+    kinds: text("kinds").notNull(),
+    mutedMacs: text("muted_macs"),
+    previews: boolean("previews"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [index("fcm_push_tokens_owner_idx").on(t.ownerUserId)]
+)
+
 /**
  * The APNs token of a phone (PROTOCOL.md `PUT /v1/devices/:deviceId/push`). One per phone; deleted with the
  * device. `owner_user_id` is the device's owner key, so a notify reads the owner's targets in one query.

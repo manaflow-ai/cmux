@@ -1,5 +1,5 @@
 import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// Why the host's socket refused a page frame or stopped. The raw value is the code the page
 /// receives (a bridge failure, or `closed.error` of a transport event).

@@ -1,8 +1,7 @@
 //! The old stop rows' titles still find the one stop row, Stop Sharing This Mac
 //! (`macScreen.stopSharing`), ranked first, through its built-in aliases.
 
-#[path = "support/catalog.rs"]
-mod catalog;
+use crate::support_catalog as catalog;
 
 use catalog::ranked_rows;
 

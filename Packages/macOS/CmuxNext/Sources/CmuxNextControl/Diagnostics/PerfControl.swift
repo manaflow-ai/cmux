@@ -1,5 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import CmuxNextSettings
+import CmuxNextCompat
 import CmuxNextSignposts
 import Foundation
 
@@ -18,7 +19,7 @@ extension ControlMethod {
             let kinds = call.params["kinds"]?.arrayValue?.compactMap(\.stringValue)
             let data = await PerfRecorder.shared.report(sinceMilliseconds: call.params["since_ms"]?.doubleValue,
                                                         kinds: kinds.map(Set.init), summaryOnly: call.params["summary_only"]?.boolValue == true)
-            guard case .object(var answer) = (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null else { return .null }
+            guard case .object(var answer) = (try? JSONCoders.decode(JSONValue.self, from: data)) ?? .null else { return .null }
             answer["cef_fences"] = .object(await fences().filter { $0.key.hasPrefix("fence") }.mapValues { .number($0) })
             return .object(answer)
         }

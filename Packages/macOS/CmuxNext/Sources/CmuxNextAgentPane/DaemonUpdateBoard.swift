@@ -38,10 +38,10 @@ public final class DaemonUpdateBoard {
     }
 
     public func apply(_ event: DaemonUpdateEvent) {
-        if event.state != .updating, event.state != .retrying { clicked.remove(event.id) }
+        if event.state != .updating, event.state != .retrying, clicked.contains(event.id) { clicked.remove(event.id) }
         guard !holdsOffline(event) else { return }
         guard event.state != .cleared else {
-            targets[event.id] = nil
+            if targets[event.id] != nil { targets[event.id] = nil }
             return
         }
         targets[event.id] = event

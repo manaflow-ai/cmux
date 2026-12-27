@@ -1,5 +1,5 @@
 import CoreGraphics
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// `appearance.statusIndicator.*`: how loading and status indicators look
 /// on sidebar rows, tabs, sections and pane headers. Each key's path, default and range are generated

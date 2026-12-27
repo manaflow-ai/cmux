@@ -1,5 +1,6 @@
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// The agent last picked on the new tab screen, kept on this Mac across
 /// relaunches (decision Q3: app-local memory; one input without a mode,
@@ -121,12 +122,12 @@ public final class NewTabChoiceMemory {
 nonisolated extension AgentPaneLastPicks {
     /// The picks a stored blob holds; nil when it holds none.
     init?(stored data: Data) {
-        guard let picks = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        guard let picks = try? JSONCoders.decode(Self.self, from: data) else { return nil }
         self = picks
     }
 
     /// These picks as the stored blob; nil when they do not encode.
-    var stored: Data? { try? JSONEncoder().encode(self) }
+    var stored: Data? { try? JSONCoders.encode(self) }
 }
 
 public extension AgentPaneNewTab {

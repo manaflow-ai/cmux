@@ -23,7 +23,11 @@ mod hub_health;
 /// has a missing or stale health reading, then return the current peer listing.
 pub(super) fn peers(hub: &Hub) -> Value {
     hub_health::refresh_background(hub);
-    json!({"peers": hub.peers()})
+    let default_machine = hub.default_machine.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match default_machine {
+        Some(default_machine) => json!({"peers": hub.peers(), "defaultMachine": default_machine}),
+        None => json!({"peers": hub.peers()}),
+    }
 }
 
 /// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,

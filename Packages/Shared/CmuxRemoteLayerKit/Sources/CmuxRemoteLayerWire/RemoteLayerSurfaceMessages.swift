@@ -7,20 +7,33 @@ extension RemoteLayerMessage {
     /// The v2 surface-open handshake. `args` are the arguments for this
     /// surface and are intentionally separate from the helper process launch
     /// arguments.
+    ///
+    /// `id` names the surface on this connection only and is new each time. `instance` is the tab the surface is: the
+    /// same after the helper or cmux restarts and when the closed tab comes back, new for each new tab. `link` is that
+    /// tab's `cmux://tab/` link. Both are absent when the tab does not last, and from an older cmux.
+    ///
+    /// `temporary` says why there is none when the helper should not use or save real data: `preview` (a new build the
+    /// person has not chosen to use) or `incognito` (a tab of an incognito window). Advice, not protection.
     public struct SurfaceOpen: Codable, Equatable, Sendable {
         public var id: RemoteLayerSurfaceID
         public var geometry: Geometry
         public var appearance: Appearance
         public var focus: Focus
         public var args: [String]
+        public var instance: String?
+        public var link: String?
+        public var temporary: String?
 
         public init(id: RemoteLayerSurfaceID, geometry: Geometry, appearance: Appearance,
-                    focus: Focus, args: [String] = []) {
+                    focus: Focus, args: [String] = [], instance: String? = nil, link: String? = nil, temporary: String? = nil) {
             self.id = id
             self.geometry = geometry
             self.appearance = appearance
             self.focus = focus
             self.args = args
+            self.instance = instance
+            self.link = link
+            self.temporary = temporary
         }
     }
 

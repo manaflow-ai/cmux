@@ -1,8 +1,4 @@
-public import CmuxNextActions
-public import CmuxNextAgentPane
-import CmuxNextCompat
-public import CmuxNextSettings
-public import CmuxNextSidebar
+public import CmuxNextCompat
 
 /// What the sidebar's Now Playing card (cx-ouoxo) shows and controls: the
 /// playing cmux browser tab today (`BrowserTabsNowPlaying`); system Now
@@ -21,28 +17,13 @@ extension NowPlayingSource {
     public func run(_ on: Bool) {}
 }
 
-extension NowPlayingSource {
-    /// Runs the card's control; any other intent is not the card's.
-    public func handle(_ intent: SidebarIntent) {
-        guard case .nowPlaying(let command) = intent else { return }
-        perform(command)
-    }
+/// Target model that displays the sidebar Now Playing card (`SidebarModel` conforms in `CmuxNextApp`).
+@MainActor
+public protocol NowPlayingCardTarget: AnyObject {
+    var nowPlaying: SidebarNowPlaying? { get set }
 }
 
-extension SidebarModel {
-    /// Shows `source` on the Now Playing card while `sidebar.nowPlaying.enabled` is on (off by
-    /// default) and `dismissal` does not hide it, and on the New Tab page while
-    /// `tabs.newTabNowPlaying` is on (off by default), hidden card or not; the page's menu writes
-    /// that key and opens its row in Settings through `registry` (`NewTabNowPlaying.page`).
-    public func followNowPlaying(_ source: any NowPlayingSource, dismissal: NowPlayingCardDismissal? = nil,
-                                 settings: @escaping @MainActor () -> SettingsController?,
-                                 registry: ActionRegistry?) -> Task<Void, Never> {
-        NewTabNowPlaying.page = NewTabNowPlaying.liveActions(settings: settings, registry: registry)
-        return followNowPlaying(source, dismissal: dismissal,
-                                enabled: { settings()?.snapshot.nowPlaying.enabled ?? NowPlayingSettings.enabledDefault },
-                                onNewTab: { settings()?.snapshot.nowPlaying.newTab ?? NowPlayingSettings.newTabDefault })
-    }
-
+extension NowPlayingCardTarget {
     /// Shows `source` on the Now Playing card while `enabled` and `dismissal` does not hide it,
     /// and on the New Tab page's player (`NewTabNowPlaying`) while `onNewTab`, each on its own:
     /// off on the New Tab page, the page gets nil, so it draws no player and keeps no space. The
@@ -51,7 +32,7 @@ extension SidebarModel {
     public func followNowPlaying(_ source: any NowPlayingSource, dismissal: NowPlayingCardDismissal? = nil,
                                  enabled: @escaping @MainActor () -> Bool,
                                  onNewTab: @escaping @MainActor () -> Bool = { false },
-                                 player: AgentPaneNowPlaying = .shared) -> Task<Void, Never> {
+                                 player: NewTabNowPlayingPlayer = .none) -> Task<Void, Never> {
         Task { [weak self] in
             // The hide state is read with the source, so a Hide or a Show reaches the card at once.
             for await (followed, _) in ObservationStream({

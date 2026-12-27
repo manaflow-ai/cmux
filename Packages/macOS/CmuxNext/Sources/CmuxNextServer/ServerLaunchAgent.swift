@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import Foundation
+import Foundation
 public import ServiceManagement
 
 /// Keeps the Mac's server running when the app quits (plans/cmux-next/server.md 4.3):

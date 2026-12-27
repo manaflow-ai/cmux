@@ -1,4 +1,5 @@
 import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import CmuxNextDesign
 import Foundation
 
@@ -38,7 +39,7 @@ struct WorkspaceRowLayoutResolver {
                 request["linesByAgent"] = selected(fields["linesByAgent"], key: agent)
                 request["kind"] = .string(kind.rawValue)
                 request["agent"] = agent.map(JSONValue.string) ?? .null
-                guard let data = try? JSONEncoder().encode(JSONValue.object(request)), let reply = call(data) else {
+                guard let data = try? JSONCoders.encode(JSONValue.object(request)), let reply = call(data) else {
                     diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "sidebar.workspaceRow.lines",
                                                           message: "sidebar row layout resolver is unavailable"))
                     return WorkspaceRowLayouts()
@@ -81,7 +82,7 @@ struct WorkspaceRowLayoutResolver {
             }
             if code == -3, length > capacity { capacity = length; continue }
             guard code == 0, length >= 0, length <= capacity else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length)))
         }
         return nil
     }

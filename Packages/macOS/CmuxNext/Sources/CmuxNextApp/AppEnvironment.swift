@@ -155,13 +155,13 @@ struct AppEnvironment: Sendable {
     /// Resolve the standard path once before any windows are created.
     mutating func openFirstLaunchOnboarding(
         screenReader: Bool, hasExistingInstall: Bool = false, defaults: UserDefaults = .standard,
-        isDebugBuild: Bool = Self.isDebugCompile, classicSessions: URL? = nil, classicConfig: URL? = nil
+        isDebugBuild: Bool = Self.isDebugCompile, classicSessions: URL? = nil, classicConfig: URL? = nil, classicSaved: Bool? = nil
     ) {
         let onboarding = FirstLaunchOnboarding(defaults: defaults)
         let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         resumeClassicImportOnly = onboarding.returningV2(hasExistingInstall: hasExistingInstall) && !onboarding.classicRestorePending
         classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions,
-                                                     currentVersion: currentVersion, hasExistingInstall: hasExistingInstall, classicConfig: classicConfig)
+                                                     currentVersion: currentVersion, hasExistingInstall: hasExistingInstall, classicConfig: classicConfig, classicSaved: classicSaved)
         if isDebugBuild && showsClassicWelcome { classicUpgrade = true }
         // Confirm this against the saved windows after the asynchronous sidebar read.
         needsInitialWorkspace = !hasExistingInstall && !secondCopy

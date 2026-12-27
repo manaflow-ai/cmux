@@ -186,3 +186,102 @@ test("a keystroke in a heading visits about as many nodes in 10,000 lines as in 
   expect(small).toBeGreaterThan(0);
   expect(large).toBeLessThanOrEqual(small * 1.2);
 });
+
+test("outline sync skips onOutline on prose edits, updates on heading edits, and keeps headingElementAt live", async () => {
+  const { TextSelection } = await import("@milkdown/kit/prose/state");
+  const { githubSlug, headingStructureVersion, headingTargets, Slugger } = await import("../src/pages/markdown/links");
+
+  const walked = (doc: ProseNode) => {
+    const slugger = new Slugger();
+    const out: Array<{ slug: string; text: string; level: number; pos: number }> = [];
+    doc.descendants((node, pos) => {
+      if (node.type.name !== "heading") return !node.isTextblock;
+      const text = node.textContent;
+      out.push({ slug: slugger.next(githubSlug(text)), text, level: Number(node.attrs.level ?? 1), pos });
+      return false;
+    });
+    return out;
+  };
+
+  for (const withLinks of [true, false]) {
+    const pending: Array<() => void> = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      pending.push(() => cb(0));
+      return pending.length;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame;
+    const flush = () => {
+      while (pending.length) pending.shift()!();
+    };
+
+    try {
+      const root = document.createElement("div");
+      document.body.append(root);
+      let outlineCalls = 0;
+      let positionCalls = 0;
+      let latestOutline: readonly { slug: string; text: string; level: number; pos: number }[] = [];
+      const opened = new MarkdownEditor({
+        root,
+        host: {
+          openLink: () => {},
+          imageURL: (src) => src,
+          label: (key) => key,
+          ...(withLinks
+            ? {
+                links: {
+                  resolved: () => ({ exists: true }),
+                  requestLinks: () => {},
+                  linkLabel: (key) => key,
+                },
+              }
+            : {}),
+        },
+        onOutline: (headings) => {
+          outlineCalls += 1;
+          latestOutline = headings;
+        },
+        onOutlinePositions: () => {
+          positionCalls += 1;
+        },
+      });
+      editors.push(opened);
+      await opened.create();
+      opened.load("# Alpha\n\nIntro paragraph here.\n\n## Beta\n\nMiddle body.\n\n## Gamma\n\nTail.\n");
+      opened.settle();
+      flush();
+
+      expect(outlineCalls).toBe(1);
+      expect(latestOutline.map((h) => h.text)).toEqual(["Alpha", "Beta", "Gamma"]);
+
+      const view = opened.editorView()!;
+      const versionBefore = headingStructureVersion(view.state.doc);
+      // Type inside the intro paragraph above Beta and Gamma (shifts their ProseMirror pos).
+      const introAt = textPos(view.state.doc, "Intro paragraph");
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, introAt)));
+      view.dispatch(view.state.tr.insertText(" extra words"));
+      flush();
+
+      expect(headingStructureVersion(view.state.doc)).toBe(versionBefore);
+      expect(outlineCalls).toBe(1);
+      expect(positionCalls).toBeGreaterThanOrEqual(1);
+      // headingElementAt resolves the shifted headings accurately despite zero onOutline calls.
+      expect(opened.headingElementAt(1)?.textContent).toBe("Beta");
+      expect(opened.headingElementAt(2)?.textContent).toBe("Gamma");
+      expect(headingTargets(view.state.doc)).toEqual(walked(view.state.doc));
+
+      // Case-only edit on a heading keeps the same slug ("beta") but must fire onOutline with updated text.
+      const betaStart = textPos(view.state.doc, "Beta") - 4;
+      view.dispatch(view.state.tr.insertText("BETA", betaStart, betaStart + 4));
+      flush();
+      expect(headingStructureVersion(view.state.doc)).not.toBe(versionBefore);
+      expect(outlineCalls).toBe(2);
+      expect(latestOutline.map((h) => h.text)).toEqual(["Alpha", "BETA", "Gamma"]);
+      expect(headingTargets(view.state.doc)).toEqual(walked(view.state.doc));
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+    }
+  }
+});

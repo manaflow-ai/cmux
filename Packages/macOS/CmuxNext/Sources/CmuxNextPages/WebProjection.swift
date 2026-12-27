@@ -1,6 +1,6 @@
 public import AppKit
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 import os
 public import WebKit
 

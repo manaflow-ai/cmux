@@ -466,8 +466,11 @@ export function useEscapingPopup(
       });
     };
     const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+      });
     };
     schedule();
     observer = new MutationObserver(schedule);

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 // `shell-runs-v1` (cmux-tui `crates/cmux-tui-core/src/shell_runs.rs`, `server/shell_wire.rs`):
 // shell mode's commands of a chat on another machine run there, on its daemon. A refusal is an

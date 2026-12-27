@@ -88,3 +88,55 @@ async fn cancelled_requests_leave_no_waiters_and_late_replies_do_not_close_the_c
     drop(answer);
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn connect_named_sends_single_initialize_and_caches_reply() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+
+    let dir = cmux_unix_socket::short_test_dir("client-init-once");
+    let sock = dir.path().join("daemon.sock");
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let init_count = Arc::new(AtomicUsize::new(0));
+    let seen_name = Arc::new(std::sync::Mutex::new(String::new()));
+    let c = init_count.clone();
+    let n = seen_name.clone();
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = listener.accept().await {
+            let (rd, mut wr) = stream.into_split();
+            let mut lines = BufReader::new(rd).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(Message::Request { id, method, params }) = Message::parse(&line) else {
+                    continue;
+                };
+                if method == method::INITIALIZE {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    if let Some(name) = params
+                        .as_ref()
+                        .and_then(|p| p.pointer("/clientInfo/name"))
+                        .and_then(Value::as_str)
+                    {
+                        *n.lock().unwrap() = name.to_owned();
+                    }
+                    let reply = Message::ok(
+                        id,
+                        json!({
+                            "protocolVersion": 1,
+                            "_meta": {"acpmux": {"capabilities": ["transfer-precopy-v1", "transfer-live-v1"]}}
+                        }),
+                    );
+                    let _ = wr.write_all(format!("{}\n", reply.to_value()).as_bytes()).await;
+                }
+            }
+        }
+    });
+
+    let client = Client::connect_named(&sock, "acpmux-move").await.unwrap();
+    assert_eq!(init_count.load(Ordering::SeqCst), 1);
+    assert_eq!(*seen_name.lock().unwrap(), "acpmux-move");
+    assert_eq!(
+        client.init_reply().pointer("/_meta/acpmux/capabilities"),
+        Some(&json!(["transfer-precopy-v1", "transfer-live-v1"]))
+    );
+}

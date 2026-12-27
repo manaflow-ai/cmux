@@ -18,8 +18,8 @@ final class SuggestionRowView: NSView {
             updateFill()
         }
     }
-    var leadingIconCenter: CGFloat = 16 { didSet { needsLayout = true } }
-    var textLeading: CGFloat = 33 { didSet { needsLayout = true } }
+    var leadingIconCenter: CGFloat = 16 { didSet { if leadingIconCenter != oldValue { needsLayout = true } } }
+    var textLeading: CGFloat = 33 { didSet { if textLeading != oldValue { needsLayout = true } } }
 
     let icon = NSImageView()
     let label = NSTextField(labelWithString: "")
@@ -225,10 +225,7 @@ final class SuggestionRowView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { onPointer?(true, screenPoint(event)) }

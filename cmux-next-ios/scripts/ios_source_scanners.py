@@ -109,7 +109,24 @@ def code_of_line(line: str) -> str:
 
 
 def swift_files(root: Path) -> list[Path]:
-    return sorted(p for p in root.rglob("*.swift") if p.is_file())
+    out: list[Path] = []
+    stack = [str(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for ent in it:
+                    try:
+                        if ent.is_dir(follow_symlinks=False):
+                            stack.append(ent.path)
+                        elif ent.name.endswith(".swift") and ent.is_file(follow_symlinks=True):
+                            out.append(Path(ent.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    out.sort()
+    return out
 
 
 def run_no_raw_timeout_copy(ios_root: Path, scanner_file: Path) -> list[str]:
@@ -130,10 +147,18 @@ def run_no_raw_timeout_copy(ios_root: Path, scanner_file: Path) -> list[str]:
 
     hits: list[str] = []
     for path in files:
-        rel = path.relative_to(sources).as_posix()
         content = path.read_text(encoding="utf-8")
+        if '"' not in content:
+            continue
+        content_lower = content.lower()
+        if not any(b in content_lower for b in banned_lower):
+            continue
+        rel = path.relative_to(sources).as_posix()
         for lineno, line in enumerate(content.split("\n"), start=1):
             if '"' not in line:
+                continue
+            line_lower = line.lower()
+            if not any(b in line_lower for b in banned_lower):
                 continue
             for literal in literals_in_line(line):
                 lower = literal.lower()
@@ -170,20 +195,26 @@ def run_removed_chief_states(ios_root: Path, scanner_file: Path) -> list[str]:
             if name in banned_filenames:
                 hits.append(f"{name}:1: the file is back")
             content = path.read_text(encoding="utf-8")
+            has_lit = '"' in content and any(b in content for b in banned_literals)
+            has_code = any(b in content for b in banned_code)
+            if not has_lit and not has_code:
+                continue
             for lineno, line in enumerate(content.split("\n"), start=1):
-                where = f"{name}:{lineno}"
-                if '"' in line:
+                if has_lit and '"' in line and any(b in line for b in banned_literals):
+                    where = f"{name}:{lineno}"
                     for literal in literals_in_line(line):
                         for banned in banned_literals:
                             if banned in literal:
                                 hits.append(f'{where}: "{banned}"')
                                 break
-                code = code_of_line(line)
-                if code:
-                    for banned in banned_code:
-                        if banned in code:
-                            hits.append(f"{where}: {banned}")
-                            break
+                if has_code and any(b in line for b in banned_code):
+                    code = code_of_line(line)
+                    if code:
+                        where = f"{name}:{lineno}"
+                        for banned in banned_code:
+                            if banned in code:
+                                hits.append(f"{where}: {banned}")
+                                break
     if count <= 100:
         hits.append(f"{scanner_file.name}:1: expected >100 Swift files under {kit_sources} and {app_sources}, found {count}")
 

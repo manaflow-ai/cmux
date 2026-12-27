@@ -42,6 +42,8 @@ package final class TabDragGhostPanel {
     private let sourceTab: TabID?
     /// The last frame `render` drew, drawn again after a theme change (a still pointer sends no frame).
     private var lastMotion: TabDragGhostMotion?
+    /// Cached geometry of `tabLayer.shadowPath` so 120Hz translation frames do not reallocate a CGPath.
+    private var tabShadowKey: (size: CGSize, corner: CGFloat)?
 
     /// - Parameter onGlass: The image was rendered without a card (`WindowBackdrop.dragCardFill`)
     ///   in the scope it was lifted from, not the app's: a workspace can pin its own background.
@@ -100,9 +102,11 @@ package final class TabDragGhostPanel {
         tabLayer.contentsScale = scale
         tabLayer.shadowColor = ThemeScope.app.perform { Palette.shadow.cgColor }
         // The raised elevation step (PopupStyle.elevation2): a tight lift, not a dark halo.
+        tabLayer.bounds = CGRect(origin: .zero, size: tabSize)
         tabLayer.shadowOpacity = onGlass ? 0 : Float(PopupStyle.elevation2.alpha)
         tabLayer.shadowRadius = PopupStyle.elevation2.layerRadius
         tabLayer.shadowOffset = PopupStyle.elevation2.layerOffset()
+        updateTabShadowPath(for: tabSize)
         overlay.addSublayer(tabLayer)
         panel.contentView = root
         ThemeScope.app.addResponder(self)
@@ -165,6 +169,7 @@ package final class TabDragGhostPanel {
                                   width: max(0, current.width - inset * 2), height: thumbHeight)
         thumbLayer.opacity = Float(c)
         tabLayer.frame = tabLocal
+        updateTabShadowPath(for: tabLocal.size)
         tabLayer.shadowOpacity = onGlass ? 0 : Float(PopupStyle.elevation2.alpha * (1 - c))
         let s = layout.scale
         if s != 1 {
@@ -178,6 +183,20 @@ package final class TabDragGhostPanel {
             root.layer?.sublayerTransform = CATransform3DIdentity
         }
         CATransaction.commit()
+    }
+
+    private func updateTabShadowPath(for size: CGSize) {
+        guard size.width > 0, size.height > 0 else {
+            tabLayer.shadowPath = nil
+            tabShadowKey = nil
+            return
+        }
+        let corner = min(max(Metrics.tabCornerRadius, 0), min(size.width, size.height) / 2)
+        if let key = tabShadowKey, key.size == size, key.corner == corner, tabLayer.shadowPath != nil {
+            return
+        }
+        tabShadowKey = (size, corner)
+        tabLayer.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: size), cornerWidth: corner, cornerHeight: corner, transform: nil)
     }
 }
 

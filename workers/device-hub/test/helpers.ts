@@ -2,6 +2,7 @@ import { env, exports as workerExports } from "cloudflare:workers";
 import { expect, vi } from "vitest";
 import { base64, base64url, sha256Hex } from "../src/crypto";
 import type { Env } from "../src/env";
+import type { DevicePlatform } from "../src/userDo";
 
 export const hubEnv = env as unknown as Env;
 export const worker = (workerExports as unknown as { default: Fetcher }).default;
@@ -263,10 +264,10 @@ export class Device {
   private constructor(
     readonly account: { userId: string; session: string; space?: string },
     readonly name: string,
-    readonly platform: "macos" | "ios" | "linux" | "windows",
+    readonly platform: DevicePlatform,
   ) {}
 
-  static async create(account: { userId: string; session: string; space?: string }, name = "Mac", platform: "macos" | "ios" | "linux" | "windows" = "macos") {
+  static async create(account: { userId: string; session: string; space?: string }, name = "Mac", platform: DevicePlatform = "macos") {
     const d = new Device(account, name, platform);
     d.signing = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
     d.signingKey = base64(new Uint8Array((await crypto.subtle.exportKey("raw", d.signing.publicKey)) as ArrayBuffer));

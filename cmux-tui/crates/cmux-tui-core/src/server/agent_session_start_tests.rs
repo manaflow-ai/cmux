@@ -6,16 +6,17 @@ use super::*;
 /// from before the param keep `ask`; the person's phone never gets a forced `ask`.
 #[test]
 fn an_owner_cloud_start_takes_the_persons_permission_mode() {
-    assert_eq!(start_policy(true, false, Some("fullAccess")), None);
-    assert_eq!(start_policy(true, false, Some("standard")), None);
-    assert_eq!(start_policy(true, false, Some("ask")), Some("ask"));
-    assert_eq!(start_policy(true, false, None), Some("ask"));
+    assert_eq!(start_policy(true, false, Some("fullAccess"), false), None);
+    assert_eq!(start_policy(true, false, Some("standard"), false), None);
+    assert_eq!(start_policy(true, false, Some("ask"), false), Some("ask"));
+    assert_eq!(start_policy(true, false, None, false), Some("ask"));
     // The person's phone starts as the person's app does: their default on their own VM, else
     // acpmux's start level (no forced `ask`).
-    assert_eq!(start_policy(true, true, Some("fullAccess")), None);
-    assert_eq!(start_policy(false, true, Some("fullAccess")), None);
-    assert_eq!(start_policy(false, true, None), None);
-    assert_eq!(start_policy(false, false, Some("fullAccess")), Some("ask"));
+    assert_eq!(start_policy(true, true, Some("fullAccess"), false), None);
+    assert_eq!(start_policy(false, true, Some("fullAccess"), false), None);
+    assert_eq!(start_policy(false, true, None, false), None);
+    assert_eq!(start_policy(false, false, Some("fullAccess"), false), Some("ask"));
+    assert_eq!(start_policy(false, false, Some("fullAccess"), true), None);
     let parsed = |mode: &str| {
         serde_json::from_value::<StartParams>(
             json!({"surface": 1, "cwd": "/w", "permission_mode": mode}),

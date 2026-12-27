@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Text of the join consent (Resources/AddDevice.xcstrings).
 public nonisolated struct JoinConsentStrings {

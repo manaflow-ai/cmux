@@ -1420,3 +1420,23 @@ fn external_connect_request() -> ProviderRequest {
 
 #[path = "machine_provider_client_version_tests.rs"]
 mod version_tests;
+
+#[cfg(unix)]
+#[test]
+fn closing_a_subscriber_wakes_recv_without_triggering_publish_overflow() {
+    let queue = Arc::new(ProviderEventQueue::new());
+    let receiver = ProviderEventReceiver { queue: Arc::clone(&queue) };
+    let closer = receiver.closer();
+
+    let waiter = std::thread::spawn(move || receiver.recv());
+    closer();
+    assert!(waiter.join().is_ok_and(|ev| ev.is_none()));
+
+    // Subsequent provider events published before the subscriber drops its Arc must not look like
+    // overflow or disconnect the shared provider client.
+    let event = ReceivedProviderEvent {
+        event: ProviderEvent::SnapshotChanged(protocol::SnapshotChangedEvent { revision: 1 }),
+        delivery: None,
+    };
+    assert!(queue.publish(event).is_ok());
+}

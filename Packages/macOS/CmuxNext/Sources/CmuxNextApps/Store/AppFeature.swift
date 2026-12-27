@@ -1,6 +1,6 @@
 public import CmuxNextDesign
 public import CmuxNextIcons
-public import Foundation
+import Foundation
 
 /// A part of cmux the App Store's Features tab turns on and off (Leo, 2026-10-20: "we already
 /// ship the code", so finished features are listed here instead of behind Labs). Each one is

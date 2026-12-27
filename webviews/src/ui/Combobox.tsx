@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -19,13 +20,7 @@ import {
   memo,
 } from "react";
 import { Autocomplete } from "@base-ui/react/autocomplete";
-import {
-  measureElement,
-  useVirtualizer,
-  type Virtualizer,
-  defaultRangeExtractor,
-  type Range,
-} from "@tanstack/react-virtual";
+import { useVirtualizer, type Virtualizer, defaultRangeExtractor, type Range } from "@tanstack/react-virtual";
 import { usePopupHost, usePortalContainer } from "./UiProvider";
 import { useEscapingPopup } from "./popupHost";
 import { cx } from "./cx";
@@ -36,6 +31,7 @@ import { useNativePopup, type NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent } from "./popupProtocol";
 import { popupAction, popupActionByValue, popupSearchId } from "./popupDescriptors";
 import { watchPress } from "./pressRelease";
+import "./popupSurface.css";
 
 type BaseUIKeyEvent = KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void };
 
@@ -325,22 +321,40 @@ export function Combobox({
     setKeyboardIndex(-1);
     update(next);
   };
-  const availableSuggestions = suggestions.filter((item) => !isItemDisabled?.(item));
   // Base UI highlights item zero even for an empty query. Put destinations first in its collection;
-  // pinned actions stay visually fixed above the scrolling results.
-  const pinnedSet = new Set(pinnedSuggestions);
-  const enabledSuggestions = hasPinned
-    ? [
-        ...availableSuggestions.filter((item) => !pinnedSet.has(item)),
-        ...availableSuggestions.filter((item) => pinnedSet.has(item)),
-      ]
-    : availableSuggestions;
-  // Scrolling rows (enabled suggestions minus pinned actions); collection index is the position here,
-  // as destinations come first in Base UI's collection.
-  const scrollingCount = hasPinned
-    ? enabledSuggestions.length - availableSuggestions.filter((item) => pinnedSet.has(item)).length
-    : enabledSuggestions.length;
-  const disabledSuggestions = suggestions.filter((item) => isItemDisabled?.(item) && !pinnedSet.has(item));
+  // pinned actions stay visually fixed above the scrolling results. Partition suggestions in one
+  // memoized pass instead of five linear filters on every render.
+  const { enabledSuggestions, scrollingCount, disabledSuggestions, pinnedSet, pinnedIndices } = useMemo(() => {
+    const nextPinnedSet = new Set(pinnedSuggestions);
+    const scrolling: string[] = [];
+    const pinnedEnabled: string[] = [];
+    const disabled: string[] = [];
+    for (let i = 0; i < suggestions.length; i += 1) {
+      const item = suggestions[i]!;
+      const isPinned = hasPinned && nextPinnedSet.has(item);
+      if (isItemDisabled?.(item)) {
+        if (!isPinned) disabled.push(item);
+      } else if (isPinned) {
+        pinnedEnabled.push(item);
+      } else {
+        scrolling.push(item);
+      }
+    }
+    const enabled = hasPinned ? scrolling.concat(pinnedEnabled) : scrolling;
+    const nextPinnedIndices = new Map<string, number>();
+    if (hasPinned) {
+      for (let i = 0; i < pinnedEnabled.length; i += 1) {
+        nextPinnedIndices.set(pinnedEnabled[i]!, scrolling.length + i);
+      }
+    }
+    return {
+      enabledSuggestions: enabled,
+      scrollingCount: scrolling.length,
+      disabledSuggestions: disabled,
+      pinnedSet: nextPinnedSet,
+      pinnedIndices: nextPinnedIndices,
+    };
+  }, [suggestions, pinnedSuggestions, hasPinned, isItemDisabled]);
   const scrollingRows = hasPinned ? scrollingCount : enabledSuggestions.length;
   // Once windowed, a list stays windowed while mounted: narrowing and re-widening must not rebuild
   // the window and re-measure per key. A list opening long windows at first render; one growing past
@@ -375,7 +389,7 @@ export function Combobox({
     if (!list || !row) return;
     revealedCurrent.current = true;
     revealRow(row, list);
-  });
+  }, [enabledSuggestions, isItemCurrent, autoHighlight, virtualized, scrollingRows]);
   const update = (next: string) => {
     setValue(next);
     onQuery(next);
@@ -511,9 +525,7 @@ export function Combobox({
   const pinnedRows = (
     <div ref={pinnedEdges} className="ui-combobox-pinned ui-scroll-edge-fade" data-placement={pinnedPlacement}>
       {pinnedSuggestions?.map((item) =>
-        isItemDisabled?.(item)
-          ? renderDisabledOption(item, "div")
-          : renderOption(item, enabledSuggestions.indexOf(item)),
+        isItemDisabled?.(item) ? renderDisabledOption(item, "div") : renderOption(item, pinnedIndices.get(item) ?? -1),
       )}
     </div>
   );
@@ -613,8 +625,16 @@ export function Combobox({
       virtualized={virtualized}
       onItemHighlighted={(item, details) => {
         // An arrow-reached virtualized row may be unmounted: scroll it into view (pinned actions are never
-        // in the scroller).
-        if (virtualized && details.reason !== "pointer" && details.index >= 0 && details.index < scrollingRows) {
+        // in the scroller). Auto-highlight on typing (`details.reason === "none"`, index 0) is already at
+        // the top of the reset scroller, so skipping setKeyboardIndex avoids a redundant full-list commit
+        // on every keystroke.
+        if (
+          virtualized &&
+          details.reason !== "pointer" &&
+          details.index >= 0 &&
+          details.index < scrollingRows &&
+          (details.reason === "keyboard" || details.index > 0)
+        ) {
           const index = details.index;
           setKeyboardIndex(index);
           queueMicrotask(() => virtualizer.current?.scrollToIndex(index, { align: "auto" }));
@@ -775,12 +795,12 @@ function VirtualRows({
         const height = node.getBoundingClientRect().height;
         if (height > 0) {
           measured.current = true;
-          setRowHeight(height);
+          if (Math.abs(height - estimate) > 0.01) setRowHeight(height);
         }
       }
       virtualizer.measureElement(node);
     },
-    [virtualizer],
+    [virtualizer, estimate],
   );
   // A DOM with no layout (jsdom) has no viewport or resize to wait for: list every row, as an
   // unvirtualized list would; nothing paints there.

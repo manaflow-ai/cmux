@@ -56,12 +56,25 @@ def is_macho(path: Path) -> bool:
 
 def macho_files(app: Path) -> list[str]:
     found = []
-    for root, dirs, files in os.walk(app, followlinks=False):
-        for name in files:
-            p = Path(root) / name
-            if not p.is_symlink() and is_macho(p):
-                found.append(p.relative_to(app).as_posix())
-    return sorted(found)
+    if not app.is_dir():
+        return found
+    stack = [(os.fspath(app), "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{entry.name}/"))
+                        elif not entry.is_symlink() and is_macho(Path(entry.path)):
+                            found.append(f"{rel_prefix}{entry.name}")
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
+    return found
 
 
 def _codesign(*args: str) -> subprocess.CompletedProcess:

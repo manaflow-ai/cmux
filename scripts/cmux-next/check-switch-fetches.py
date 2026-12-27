@@ -26,9 +26,11 @@ not trip it. Exits 1 with one line per hit, 0 when clean.
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -175,13 +177,42 @@ MARK = "mount-read:"
 
 
 def view_files(root: str) -> list[str]:
+    base_dir = os.path.join(root, ACPMUX)
+    if not os.path.isdir(base_dir):
+        return []
+    sep = os.sep
+    root_prefix = root.rstrip(sep) + sep
+    prefix_len = len(root_prefix)
     files: list[str] = []
-    for directory, _, names in os.walk(os.path.join(root, ACPMUX)):
-        for name in sorted(names):
+    stack = [base_dir]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link:
+                    stack.append(entry.path)
+                continue
+            name = entry.name
             if not name.endswith((".ts", ".tsx")) or ".gallery." in name or ".test." in name:
                 continue
-            files.append(os.path.relpath(os.path.join(directory, name), root))
-    return sorted(files)
+            full = entry.path
+            rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root)
+            files.append(rel)
+    files.sort()
+    return files
 
 
 _MASK_NEXT = re.compile(r"""//|/\*|["'`]""")
@@ -372,17 +403,22 @@ def check_text(path: str, text: str) -> list[str]:
     return hits
 
 
-def check(root: str) -> list[str]:
+_EFFECT_READ_BYTES_RE = re.compile(b"|".join(re.escape(n) for n in _EFFECT_READ_BYTES))
+_LISTENER_EVENT_BYTES_RE = re.compile(rb"visibilitychange|focus|pageshow")
+_POOL_ROOT = ""
+
+
+def _scan_chunk(paths: list[str]) -> list[str]:
+    root = _POOL_ROOT
+    join = os.path.join
+    effect_re = _EFFECT_READ_BYTES_RE
+    listener_re = _LISTENER_EVENT_BYTES_RE
     hits: list[str] = []
-    for path in view_files(root):
-        with open(os.path.join(root, path), "rb") as handle:
+    for path in paths:
+        with open(join(root, path), "rb") as handle:
             raw = handle.read()
-        has_effect = (b"useEffect(" in raw or b"useLayoutEffect(" in raw) and any(
-            needle in raw for needle in _EFFECT_READ_BYTES
-        )
-        has_listener = b"addEventListener" in raw and (
-            b"visibilitychange" in raw or b"focus" in raw or b"pageshow" in raw
-        )
+        has_effect = (b"useEffect(" in raw or b"useLayoutEffect(" in raw) and effect_re.search(raw) is not None
+        has_listener = b"addEventListener" in raw and listener_re.search(raw) is not None
         if not has_effect and not has_listener:
             continue
         text = raw.decode("utf-8")
@@ -390,6 +426,47 @@ def check(root: str) -> list[str]:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         hits.extend(check_text(path, text))
     return hits
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def check(root: str) -> list[str]:
+    global _POOL_ROOT
+    paths = view_files(root)
+    workers = min(_usable_cpus(), 8)
+    _POOL_ROOT = root
+    try:
+        if (
+            len(paths) >= 128
+            and workers >= 2
+            and sys.platform != "win32"
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_chunk", None) is _scan_chunk
+        ):
+            chunk_size = max(32, (len(paths) + workers * 4 - 1) // (workers * 4))
+            chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+            except (OSError, ValueError):
+                return _scan_chunk(paths)
+            try:
+                batches = pool.map(_scan_chunk, chunks)
+                pool.close()
+                pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+            return [hit for batch in batches for hit in batch]
+        return _scan_chunk(paths)
+    finally:
+        _POOL_ROOT = ""
 
 
 def self_test() -> None:

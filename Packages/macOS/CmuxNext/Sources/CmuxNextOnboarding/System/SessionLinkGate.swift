@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// The agent session a `cmux://session/<id>` link names, as this Mac knows it.
 public nonisolated struct SessionLinkSubject: Equatable, Sendable {

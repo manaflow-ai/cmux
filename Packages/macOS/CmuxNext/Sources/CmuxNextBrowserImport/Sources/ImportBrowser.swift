@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The browser engine family a source belongs to, which decides the file
 /// formats its profiles use.

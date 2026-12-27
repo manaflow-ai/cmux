@@ -99,6 +99,9 @@ const PERMISSION_OFF: &[(&str, To)] = &[("false", To::Text("off"))];
 const TURN_NEVER: &[(&str, To)] = &[("never", To::Text("off"))];
 /// Classic's `open https://...` not intercepted: programs' links go to the default browser.
 const OPEN_SYSTEM: &[(&str, To)] = &[("false", To::Text("system"))];
+/// Classic's sidebar row details (folder, branch, pull request, ports): only off comes over. A row after the
+/// update is its name, next's own default, until the person turns a detail on.
+const ROW_DETAIL_OFF: &[(&str, To)] = &[("false", To::Bool(false))];
 const ON_OFF: &[(&str, To)] = &[("true", To::Text("on")), ("false", To::Text("off"))];
 const LINE_HIGHLIGHT: &[(&str, To)] = &[("true", To::Text("line")), ("false", To::Text("none"))];
 
@@ -455,20 +458,23 @@ const PREFERENCES: &[Preference] = &[
     // Panes and sidebar
     pref(&["layout", "paneBorderColor"], Read::Text("paneBorderColor", Map::Same)),
     pref(&["focusRing", "color"], Read::Text("activePaneBorderColor", Map::Same)),
-    pref(&["sidebar", "workspaceRow", "ports"], Read::Bool("sidebarShowPorts", Map::Same)),
+    pref(
+        &["sidebar", "workspaceRow", "ports"],
+        Read::Bool("sidebarShowPorts", Map::Table(ROW_DETAIL_OFF)),
+    ),
     pref(&["sidebar", "workspaceRow", "log"], Read::Bool("sidebarShowLog", Map::Same)),
     pref(&["sidebar", "workspaceRow", "progress"], Read::Bool("sidebarShowProgress", Map::Same)),
     pref(
         &["sidebar", "workspaceRow", "pullRequest"],
-        Read::Bool("sidebarShowPullRequest", Map::Same),
+        Read::Bool("sidebarShowPullRequest", Map::Table(ROW_DETAIL_OFF)),
     ),
     pref(
         &["sidebar", "workspaceRow", "directory"],
-        Read::Bool("sidebarShowBranchDirectory", Map::Same),
+        Read::Bool("sidebarShowBranchDirectory", Map::Table(ROW_DETAIL_OFF)),
     ),
     pref(
         &["sidebar", "workspaceRow", "branch"],
-        Read::Bool("sidebarShowBranchDirectory", Map::Same),
+        Read::Bool("sidebarShowBranchDirectory", Map::Table(ROW_DETAIL_OFF)),
     ),
     pref(
         &["sidebar", "workspaceRow", "working"],

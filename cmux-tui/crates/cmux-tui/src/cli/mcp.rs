@@ -2088,7 +2088,7 @@ pub(super) fn success(value: Value, applied: bool) -> Value {
 /// `value` when it serializes within `MAX_RESULT_BYTES`; else its `items`
 /// halved until it does (`truncated`, `next_offset`), else an error.
 fn fit(mut value: Value) -> Result<Value, Value> {
-    let size = |value: &Value| serde_json::to_vec(value).map(|bytes| bytes.len()).unwrap_or(0);
+    let size = cmux_tui_core::json_bytes::json_bytes;
     if size(&value) <= MAX_RESULT_BYTES {
         return Ok(value);
     }

@@ -1,6 +1,6 @@
 import CmuxEgress
 import CryptoKit
-import Foundation
+public import Foundation
 
 /// This device's signing key, as the device hub knows it (the app supplies
 /// its Secure Enclave identity).

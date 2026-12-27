@@ -1,0 +1,22 @@
+{
+  "id": "reply-quote-line-gap",
+  "title": "A reply's quote is labelled \"1 Reply\" / \"N Replies\" as in Messages, and the reply line starts beside the label, its ink 7 pt under the quote instead of on its outline: a reply of mine to their message, light and dark, at three text sizes; the count covers every reply of the thread the transcript holds and VoiceOver reads it",
+  "source": [
+    "regression:reply-quote-line-gap"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ReplyQuoteRepliesLabelTests"
+  ],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationReplyThreadTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyThread.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationRows.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/MessageCellLayout.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationAccessibility.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/Resources/Localizable.xcstrings",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ReplyQuoteRepliesLabelTests.swift"
+  ]
+}

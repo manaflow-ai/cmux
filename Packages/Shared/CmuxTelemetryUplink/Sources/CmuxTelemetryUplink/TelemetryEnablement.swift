@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Whether this phone collects and sends telemetry now (OBSERVABILITY.md, "Who sends"). A pure
 /// value: the uplink builds one from the build, the account and the person's choice whenever

@@ -9,6 +9,7 @@ import CmuxNextDesign
 @testable import CmuxNextHomeEngine
 @testable import CmuxNextKeepAwake
 @testable import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -36,7 +37,7 @@ import Testing
 /// Limits: the count has the streams, trackings and loops that record themselves in `ObservationWakes`; a SwiftUI
 /// body is not in it. The rows do not count what the New Tab places feed does for each open New Tab page (it is no
 /// observation wake). The home view is in no window in rows 1 and 3.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(5)))
+@MainActor @Suite(.serialized, .timeLimit(.minutes(5)), .closesItsWindows)
 struct HomeViewTabListReadersTests {
     private static let conversation = "conv_local"
     private static func key(_ workspace: Int) -> String { "home-readers-ws-\(workspace)" }

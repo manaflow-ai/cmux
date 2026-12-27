@@ -222,6 +222,16 @@ pub trait Underlay: Send + 'static {
     fn reorders(&self) -> bool {
         false
     }
+
+    /// Whether the route the session is on now is a direct path inside one local network (the
+    /// iPhone and the Mac on the same Wi-Fi). Bulk connections then aim their delay window at
+    /// [`crate::delay_window::LAN_TARGET`]: under the wide-area target Wi-Fi's own round-trip
+    /// swings of tens of milliseconds read as a queue the window built, and it shrank toward
+    /// its floor (3.3 Mbit/s of file data on a Wi-Fi LAN, 2026-12-19). Interactive traffic still goes first in the pacer and
+    /// is marked for the Wi-Fi voice queue. A carrier that does not say keeps the window.
+    fn on_direct_lan(&self) -> bool {
+        false
+    }
 }
 
 /// A datagram socket: Tokio's UDP socket, or a simulated one in tests.

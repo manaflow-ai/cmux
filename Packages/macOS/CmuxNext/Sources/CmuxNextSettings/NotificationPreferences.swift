@@ -1,6 +1,6 @@
 public import CmuxNextCompat
 public import CmuxNextDesign
-public import Foundation
+import Foundation
 
 /// Everything under `notifications` in cmux.json that the app applies.
 public nonisolated struct NotificationPreferences: Hashable, Sendable, Codable {

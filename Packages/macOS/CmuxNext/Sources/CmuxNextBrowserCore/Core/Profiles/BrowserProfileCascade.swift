@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Which browser profile a new tab gets and when the UI shows it
 /// (plans/cmux-next/data-model.md section 5). The result is stored on the

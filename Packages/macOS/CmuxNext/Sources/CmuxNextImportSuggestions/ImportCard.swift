@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What a card's button does (`import.card {id, action}`).
 public nonisolated enum ImportCardAction: String, Codable, Sendable, CaseIterable, Hashable {

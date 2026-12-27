@@ -272,11 +272,16 @@ fn only_the_section_4_commands_pass_the_gate() {
         names.push(extra.to_string());
     }
     let expected = [
+        // The four descriptions of the API: read from the specs compiled into the build.
+        "api-describe",
+        "api-list",
+        "api-llms",
         "conversation-history",
         "conversation-list",
         "conversation-op",
         "conversation-snapshot",
         "conversation-typing",
+        "describe-api",
         "identify",
         // Passes the frame gate only; `intercept` admits it for a verified
         // Cloud mobile owner alone (`cloud_mobile_frame_path_is_exact_and_owner_scoped`).

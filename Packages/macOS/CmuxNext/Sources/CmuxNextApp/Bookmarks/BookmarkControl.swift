@@ -92,10 +92,10 @@ enum BookmarkControl {
             "id": .string(node.id), "kind": .string(node.kind.rawValue), "parent": .string(node.parent),
             "title": .string(node.title), "index": .number(Double(tree.index(of: node.id) ?? 0)),
             "path": .string(tree.folderPath(of: node.id).joined(separator: "/")),
-            "created": .string(ISO8601DateFormatter().string(from: node.created)),
+            "created": .string(node.created.formatted(.iso8601)),
         ]
         if let url = node.url { object["url"] = .string(url.absoluteString) }
-        if let used = node.lastUsed { object["last_used"] = .string(ISO8601DateFormatter().string(from: used)) }
+        if let used = node.lastUsed { object["last_used"] = .string(used.formatted(.iso8601)) }
         if let source = node.sourceKey { object["source_key"] = .string(source) }
         return .object(object)
     }

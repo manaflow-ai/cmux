@@ -128,6 +128,7 @@ impl Peer {
             return true;
         }
         self.with_paths(|paths| paths.add(Via::Wireguard));
+        self.wake_probes();
         tracing::info!(peer = %self.name, "WireGuard reaches this machine too: a path beside ssh");
         if self.link().is_ready() {
             if self.probing.load(Ordering::SeqCst) {

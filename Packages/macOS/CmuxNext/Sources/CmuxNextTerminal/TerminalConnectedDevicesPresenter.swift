@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import CmuxNextDesign
 
 /// This Mac's Terminal Size When Shared as Connected Devices reads and writes it (`mobile.terminalSizing`,

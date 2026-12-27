@@ -364,15 +364,25 @@ async fn run(events: ManagedEvents, cancellation: CancellationToken) {
     };
     let flusher = tokio::spawn(run_flusher(shared.clone()));
     let socket_dirs = socket_directories();
+    let mut watcher = crate::journal_watch::SocketDirWatcher::new(socket_dirs.clone());
+    let watch_wake = watcher.wake();
     let mut tasks: HashMap<String, JoinHandle<()>> = HashMap::new();
-    let mut scan = tokio::time::interval(SOCKET_SCAN_INTERVAL);
-    scan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut fallback_scan = tokio::time::interval(SOCKET_SCAN_INTERVAL);
+    fallback_scan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    fallback_scan.reset();
     discover_sessions(&shared, &socket_dirs, &mut tasks).await;
     loop {
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            _ = scan.tick() => discover_sessions(&shared, &socket_dirs, &mut tasks).await,
+            _ = watch_wake.notified() => {
+                watcher.sync_watches();
+                discover_sessions(&shared, &socket_dirs, &mut tasks).await;
+            }
+            _ = fallback_scan.tick(), if !watcher.is_fully_watching() => {
+                watcher.sync_watches();
+                discover_sessions(&shared, &socket_dirs, &mut tasks).await;
+            }
         }
     }
     abort_and_join_tasks(tasks).await;

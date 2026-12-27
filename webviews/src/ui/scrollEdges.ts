@@ -30,31 +30,53 @@ export function followScrollEdges(
   { quietWhile }: { quietWhile?: string } = {},
 ): () => void {
   const quiet = () => quietWhile !== undefined && node.hasAttribute(quietWhile);
+  let startOn: boolean | undefined;
+  let endOn: boolean | undefined;
+  let rtlCached: boolean | undefined;
+  let rtlDirKey: string | undefined;
+  const setEdge = (name: string, next: boolean, prev: boolean | undefined): boolean => {
+    if (next === prev) return prev;
+    node.toggleAttribute(name, next);
+    return next;
+  };
+  const clearEdge = (name: string, prev: boolean | undefined): boolean => {
+    if (prev === false) return false;
+    node.removeAttribute(name);
+    return false;
+  };
+  const readRtl = () => {
+    const dirKey = `${node.dir ?? ""}:${node.ownerDocument?.documentElement?.dir ?? ""}`;
+    if (rtlCached === undefined || dirKey !== rtlDirKey) {
+      rtlDirKey = dirKey;
+      rtlCached = getComputedStyle(node).direction === "rtl";
+    }
+    return rtlCached;
+  };
   const mark =
     axis === "y"
       ? () => {
           if (quiet()) {
-            node.removeAttribute("data-fade-top");
-            node.removeAttribute("data-fade-bottom");
+            startOn = clearEdge("data-fade-top", startOn);
+            endOn = clearEdge("data-fade-bottom", endOn);
             return;
           }
           const past = Math.max(0, node.scrollHeight - node.clientHeight);
           const above = Math.min(past, Math.max(0, node.scrollTop));
-          node.toggleAttribute("data-fade-top", above > EDGE_TOLERANCE);
-          node.toggleAttribute("data-fade-bottom", past - above > EDGE_TOLERANCE);
+          startOn = setEdge("data-fade-top", above > EDGE_TOLERANCE, startOn);
+          endOn = setEdge("data-fade-bottom", past - above > EDGE_TOLERANCE, endOn);
         }
       : () => {
           if (quiet()) {
-            node.removeAttribute("data-fade-left");
-            node.removeAttribute("data-fade-right");
+            startOn = clearEdge("data-fade-left", startOn);
+            endOn = clearEdge("data-fade-right", endOn);
             return;
           }
           const past = Math.max(0, node.scrollWidth - node.clientWidth);
           // Right to left, scrollLeft runs from 0 at the right edge down to -past at the left one.
-          const offset = getComputedStyle(node).direction === "rtl" ? past + node.scrollLeft : node.scrollLeft;
+          const offset = readRtl() ? past + node.scrollLeft : node.scrollLeft;
           const left = Math.min(past, Math.max(0, offset));
-          node.toggleAttribute("data-fade-left", left > EDGE_TOLERANCE);
-          node.toggleAttribute("data-fade-right", past - left > EDGE_TOLERANCE);
+          startOn = setEdge("data-fade-left", left > EDGE_TOLERANCE, startOn);
+          endOn = setEdge("data-fade-right", past - left > EDGE_TOLERANCE, endOn);
         };
   // A DOM with no frames (the unit tests' fake platforms) reads in the edit's task, as before.
   const framed = typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function";
@@ -72,7 +94,12 @@ export function followScrollEdges(
         });
       }
     : mark;
-  const resize = new ResizeObserver(framed ? markNow : mark);
+  const onResize = () => {
+    rtlCached = undefined;
+    if (framed) markNow();
+    else mark();
+  };
+  const resize = new ResizeObserver(onResize);
   resize.observe(node);
   const children = new Set<Element>();
   const boxless = new Set<Element>();

@@ -317,7 +317,7 @@ mod own_host;
 #[cfg(test)]
 mod owned_scope_bench_tests;
 pub(crate) mod owner_return;
-mod page_bytes;
+pub(crate) mod page_bytes;
 mod page_first;
 pub(crate) mod page_replies;
 mod paging;
@@ -985,12 +985,12 @@ pub struct PromptOptions {
     pub interrupt_turn: Option<String>,
     /// Who sent the prompt, when not the person (`prompt_provenance.rs`).
     pub provenance: Option<Value>,
-    /// Connection proof that a person authored this prompt. A `person_message` kind alone is not
-    /// enough: local clients may supply that shape without the authenticated person handshake.
+    /// Connection proof that a teammate wrote this prompt; a `person_message` kind alone is none.
     pub human_authenticated: bool,
-    /// The owner's own terminal send (`server/requests.rs` `owner_terminal`): recorded as the
-    /// person's prompt, yet no connection proved the person, so it lifts no protected hold
-    /// (`protected_hold.rs`), as #37497 made it.
+    /// The proven person's own prompt, naming no other sender (`server/requests/prompt_sender.rs`).
+    pub persons_own: bool,
+    /// The owner's own terminal send (`owner_terminal`): recorded as the person's prompt, yet no
+    /// connection proved the person, so it lifts no hold (`protected_hold.rs`, `session_hold.rs`).
     pub unproven_owner: bool,
     /// Sender identity carried across a peer link. Provenance is intentionally removed at that
     /// boundary, but the additive message event still needs the sender's stable identity.
@@ -1252,12 +1252,12 @@ pub struct Hub {
     /// Moves on with each `peer_add` (under the config lock): a reload whose file read began
     /// before one leaves the saved peers' boundaries and GitHub lending as that add left them.
     pub(super) peer_config_gen: std::sync::atomic::AtomicU64,
-    /// The config's `usageWarnings` thresholds, set at start and on each reload
-    /// (`catalog_reload.rs`): a summary reads them here, so a writer holding the config lock never
-    /// swaps the configured rules for the defaults (`usage_warnings.rs`).
+    /// `usageWarnings` thresholds, refreshed on reload so readers never drop them under config lock.
     pub(super) usage_limits: StdMutex<crate::config::UsageLimits>,
-    /// Names in the active page rule. Inbox admission can read them while config is being written.
+    /// Names in the active page rule (read while config is being written).
     page_rule_sessions: StdMutex<HashSet<String>>,
+    /// Configured `defaultMachine` snapshot, kept in sync at start and on reload (`catalog_reload.rs`).
+    pub(crate) default_machine: StdMutex<Option<String>>,
     /// The links of Macs that lend this machine their GitHub login (`github_owner.rs`).
     pub(super) github_owners: github_owner::Owners,
     /// Agent byte channels: listeners and open channels (`server/channels.rs`).
@@ -1409,8 +1409,7 @@ pub struct Hub {
     pub(super) idle_child: StdMutex<Option<std::time::Duration>>,
     /// Which policy picks each chat's idle period (`residency.rs`, `ACPMUX_IDLE_POLICY`).
     pub(super) idle_policy: std::sync::atomic::AtomicU8,
-    /// How long a start that waits on its harness lets it do no work (`start_watch.rs`
-    /// `START_HUNG`; tests shorten it).
+    /// Idle timeout for a starting harness (`start_watch.rs::START_HUNG`; tests shorten it).
     pub(super) start_hung: StdMutex<std::time::Duration>,
     /// The background-task runner's binary and spool segment a test set (`bg_tasks.rs`).
     pub(super) bg_runner: StdMutex<Option<(crate::self_command::SelfCommand, u64)>>,
@@ -1418,18 +1417,19 @@ pub struct Hub {
     pub(super) bg_starts: tokio::sync::Mutex<()>,
     /// The chats' task folders at their last look (`bg_folder.rs`).
     pub(super) bg_folders: bg_folder::BgFolders,
-    /// The harnesses the model probes may start (`ACPMUX_PROBE_HARNESSES`);
-    /// None: every harness.
+    /// Harnesses model probes may start (`ACPMUX_PROBE_HARNESSES`); None = all.
     pub(super) probe_only: StdMutex<Option<std::collections::BTreeSet<String>>>,
     pub(super) idle_wake: Arc<Notify>,
+    pub(super) owner_return_wake: Arc<Notify>,
+    pub(super) live_session_wake: Arc<Notify>,
     /// Paces the host's background capacity continuations (`auto_resume/capacity_gate.rs`).
     pub(super) capacity_gate: auto_resume::CapacityGate,
     pub(super) idle_reaper: AtomicBool,
     /// The clocks at the last gap check, and how many gaps were seen (`resume.rs`).
     pub(super) resume_watch: Arc<resume::ResumeState>,
     pub(super) resumes: tokio::sync::watch::Sender<u64>,
-    /// When a person last prompted a chat here, Unix ms, 0 for never (`person_prompt_at.rs`).
-    pub(super) person_prompts: tokio::sync::watch::Sender<u64>,
+    /// What the Cloud activity report says of the chats here (`person_prompt_at.rs`).
+    pub(super) cloud_report: person_prompt_at::CloudReport,
     /// Tool calls whose wait is handed to the platform (`parked_wait.rs`).
     pub parked: crate::parked_wait::Parked,
     /// Paused machines' replicas and write journals, when `writeJournal.enabled` (`paused_fs.rs`).
@@ -1469,7 +1469,7 @@ pub struct Hub {
     pub(super) host_moved: StdMutex<HashSet<String>>,
     /// Wakes the recap loop when `recap_due` changes.
     pub(super) recap_wake: Arc<Notify>,
-    pub(crate) migration_fence: migration_fence::OwnershipEpochFence,
+    pub(crate) delta_hashes: migration_fence::DeltaHashCache,
     /// Chats with a surge triage pass due or running, and whether another is asked after it
     /// (`surge_triage.rs`).
     pub(super) surge_triage_due: StdMutex<HashMap<String, bool>>,

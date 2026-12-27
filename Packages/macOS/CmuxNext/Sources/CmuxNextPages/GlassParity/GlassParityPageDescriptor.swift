@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 public extension PageDescriptor {
     /// The web half of the Liquid Glass Parity playground (webviews/src/pages/glass-parity; CmuxNextApp

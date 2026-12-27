@@ -124,3 +124,85 @@ test("a worker whose script fails fails its job and never decodes it on the page
   void prepareImageOffThread(new Blob(["b"]));
   expect(made).toHaveLength(2);
 });
+
+test("idle image workers terminate after imageIdleTerminate.ms and lazily respawn on the next job", async () => {
+  const origSet = globalThis.setTimeout;
+  const origClear = globalThis.clearTimeout;
+  let now = 0;
+  let nextTimer = 1;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  const advance = (ms: number) => {
+    now += ms;
+    while (true) {
+      let due: [number, { at: number; run: () => void }] | undefined;
+      for (const entry of timers.entries()) {
+        if (entry[1].at <= now && (!due || entry[1].at < due[1].at)) due = entry;
+      }
+      if (!due) break;
+      timers.delete(due[0]);
+      due[1].run();
+    }
+  };
+  g.setTimeout = (run: () => void, ms = 0) => {
+    const id = nextTimer++;
+    timers.set(id, { at: now + ms, run });
+    return id;
+  };
+  g.clearTimeout = (id: number) => timers.delete(id);
+  try {
+    const { prepareImageOffThread, imageIdleTerminate } = await pool();
+    imageIdleTerminate.ms = 500;
+    const first = prepareImageOffThread(new Blob(["a"]));
+    const w0 = made[0]!;
+    w0.answer({ id: w0.posted[0]!.id, value: { mimeType: "image/png", data: "ONE" } });
+    expect(await first).toEqual({ mimeType: "image/png", data: "ONE" });
+    expect(w0.terminated).toBe(false);
+
+    advance(499);
+    expect(w0.terminated).toBe(false);
+    advance(1);
+    expect(w0.terminated).toBe(true);
+
+    const second = prepareImageOffThread(new Blob(["b"]));
+    expect(made).toHaveLength(2);
+    const w1 = made[1]!;
+    expect(w1.terminated).toBe(false);
+    w1.answer({ id: w1.posted[0]!.id, value: { mimeType: "image/png", data: "TWO" } });
+    expect(await second).toEqual({ mimeType: "image/png", data: "TWO" });
+  } finally {
+    g.setTimeout = origSet;
+    g.clearTimeout = origClear;
+  }
+});
+
+test("hiding the page terminates idle image workers immediately and defers active ones until completion", async () => {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "cmux-agent://pane/index.html" });
+  Object.defineProperty(dom.window.document, "hidden", { configurable: true, get: () => false });
+  Object.defineProperty(dom.window.document, "visibilityState", { configurable: true, get: () => "visible" });
+  const prevDoc = g.document;
+  const prevMO = g.MutationObserver;
+  g.document = dom.window.document;
+  g.MutationObserver = dom.window.MutationObserver;
+  try {
+    const { prepareImageOffThread, imageIdleTerminate } = await pool();
+    imageIdleTerminate.ms = 60_000;
+    const job = prepareImageOffThread(new Blob(["a"]));
+    const w0 = made[0]!;
+    // Hiding while a job is in flight keeps the worker alive until it finishes.
+    dom.window.document.documentElement.setAttribute("data-cmux-page-hidden", "");
+    for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    expect(w0.terminated).toBe(false);
+
+    // Once the job settles while still hidden, the worker terminates immediately.
+    w0.answer({ id: w0.posted[0]!.id, value: { mimeType: "image/png", data: "DONE" } });
+    expect(await job).toEqual({ mimeType: "image/png", data: "DONE" });
+    expect(w0.terminated).toBe(true);
+  } finally {
+    if (prevDoc === undefined) delete g.document;
+    else g.document = prevDoc;
+    if (prevMO === undefined) delete g.MutationObserver;
+    else g.MutationObserver = prevMO;
+    dom.window.close();
+  }
+});

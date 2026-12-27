@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One recent build of this app's nightly track as `updates.builds` answers it (`cmux nightly list`):
 /// the Channels card's Nightly row plus each build's first change titles, so a person picking a

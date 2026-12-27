@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import type { FromMachine, StoredEvent, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
 import { MODEL_LOGIN_EVENT, MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { Control } from "../server/control/src/control.ts";
@@ -54,6 +54,55 @@ function fakeLink(c: Control, machineId: string) {
 
 const errors = (c: Control, id: string) => c.events(id).filter((e) => e.ev.t === "error") as (StoredEvent & { ev: { t: "error"; message: string; code?: string; details?: Record<string, unknown> } })[];
 
+test("prompt delivery across overlapping links uses the same ID and expires after two minutes", async () => {
+  const dataDir = tempDir("prompt-overlap");
+  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver: idle });
+  try {
+    const c = app.control;
+    const { id, sessionId } = c.createThread({ agent: "echo" });
+    const machineId = await until(() => c.getThread(id)?.machineId);
+    const dial = () => {
+      const socket = fakeLink(c, machineId);
+      socket.say({ op: "hello", machineId, version: 1, warm: {}, takesOnce: true });
+      return { ...socket, prompts: () => socket.got.flatMap((m) => m.op === "session.prompt" ? [m.mid] : []) };
+    };
+    const old = dial();
+    await until(() => old.starts().length === 1);
+    old.say({ op: "session.ready", sessionId, warmHit: false, ms: 1, seq: ["boot", 1] });
+    const now = Date.now();
+    setSystemTime(now);
+    const first = await c.prompt(id, "first");
+    expect(old.prompts()).toEqual([first]);
+    // Lost confirmation. At the inclusive boundary a new socket gets the same
+    // delivery. An acknowledgement arriving late makes subsequent dials quiet.
+    setSystemTime(now + 120_000);
+    const current = dial();
+    expect(current.prompts()).toEqual([first]);
+    old.say({ op: "session.got", mid: first });
+    const began: FromMachine = { op: "session.event", sessionId, seq: ["boot", 2], ev: { t: "turn_start", id: first } };
+    current.say(began);
+    current.say({ op: "session.event", sessionId, seq: ["boot", 3], ev: { t: "text", text: "one" } });
+    old.say(began);
+    expect(c.events(id).filter(({ ev }) => ev.t === "turn_start")).toHaveLength(1);
+    current.say({ op: "session.event", sessionId, seq: ["boot", 4], ev: { t: "turn_end", stop: "end_turn" } });
+    old.close();
+    const next = dial();
+    expect(next.prompts()).toEqual([]);
+    current.close();
+    const last = await c.prompt(id, "last");
+    expect(last).not.toBe(first);
+    expect(next.prompts()).toEqual([last]);
+    setSystemTime(now + 240_001);
+    const back = dial();
+    expect(back.prompts()).toEqual([]);
+    expect(c.events(id).flatMap(({ ev }) => ev.t === "user" ? [ev.id] : [])).toEqual([first, last]);
+  } finally {
+    setSystemTime();
+    await app.stop();
+    removeDir(dataDir);
+  }
+});
+
 test("a session start sent into a link that died goes again when the machine links again, and never after the session is ready", async () => {
   const dataDir = tempDir("relink-start");
   const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver: idle });
@@ -82,7 +131,7 @@ test("a session start sent into a link that died goes again when the machine lin
     fourth.hello();
     expect(fourth.starts()).toEqual([]);
     // What the plane has of this machine's messages, said on each hello.
-    expect(fourth.got.find((m) => m.op === "link.seq")).toEqual({ op: "link.seq", seq: ["e1", 1] });
+    expect(fourth.got.find((m) => m.op === "link.seq")).toEqual({ op: "link.seq", seq: ["e1", 1], terms: {} });
   } finally {
     app.stop();
     removeDir(dataDir);
@@ -160,7 +209,7 @@ test("a plane that restarted knows the last message it took from a machine, and 
     const b = fakeLink(c, machineId);
     b.hello();
     // The agent sends what came after 7 again, and nothing twice.
-    expect(b.got.find((m) => m.op === "link.seq")).toEqual({ op: "link.seq", seq: ["ep", 7] });
+    expect(b.got.find((m) => m.op === "link.seq")).toEqual({ op: "link.seq", seq: ["ep", 7], terms: {} });
     b.say({ op: "session.event", sessionId: t.sessionId, ev: { t: "text", text: "a" }, seq: ["ep", 7] });
     b.say({ op: "session.event", sessionId: t.sessionId, ev: { t: "text", text: "b" }, seq: ["ep", 8] });
     expect(c.events(t.id).filter((e) => e.ev.t === "text")).toHaveLength(2);
@@ -310,15 +359,19 @@ test("a command waiting on the chat sends the login again when the plane asks, a
     // The CLI's own context: its login is the one this process runs on (the environment source).
     const cli = cloudContext({ CMUX_CLOUD_V2_URL: app.url, CMUX_CLOUD_V2_TOKEN: "local", CLAUDE_CODE_OAUTH_TOKEN: OWN, CMUX_CLOUD_V2_STATE: `${dataDir}/cli-state` });
     const waiting = cli.ops.chatSend({ thread: thread.id, text: "again", wait: true, timeout_s: 8 });
-    await until(() => m.got.some((x) => x.op === "session.prompt"));
+    const prompts = () => m.got.filter((x) => x.op === "session.prompt");
+    // As a machine does: a turn's first word is that it took the prompt.
+    const begins = (seq: number) => m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_start", id: prompts().at(-1)!.promptId }, seq: ["ep", seq] });
+    await until(() => prompts().length === 1);
+    begins(2);
     seen.length = 0;
     // The agent calls the model for that turn; the plane holds no login, asks on the thread, and the command answers.
     const res = await call(app.url, token, thread);
     expect(res.status).toBe(200);
     expect(seen).toEqual([`Bearer ${OWN}`]);
     expect(asked(c, thread.id)).toHaveLength(1);
-    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "text", text: "done" }, seq: ["ep", 2] });
-    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 3] });
+    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "text", text: "done" }, seq: ["ep", 3] });
+    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 4] });
     const out = (await waiting) as { state?: string; reply?: string };
     expect(out.state).toBe("ended");
     expect(out.reply).toBe("done");
@@ -327,13 +380,15 @@ test("a command waiting on the chat sends the login again when the plane asks, a
     // A command that begins to watch after the plane asked (the agent's call is already waiting) answers too.
     await fetch(`${app.url}/v1/model-route/threads/${thread.id}/credentials`, { method: "PUT", body: JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: OWN }, expiresAt: Date.now() - 1000 }) });
     await c.prompt(thread.id, "third");
+    await until(() => prompts().length === 2);
+    begins(5);
     seen.length = 0;
     const held = call(app.url, token, thread);
     await until(() => asked(c, thread.id).length === 2);
     const late = cli.ops.chatState({ thread: thread.id, wait_s: 8 });
     expect((await held).status).toBe(200);
     expect(seen).toEqual([`Bearer ${OWN}`]);
-    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 4] });
+    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 6] });
     expect(((await late) as { state?: string }).state).toBe("ended");
   } finally {
     app.stop();

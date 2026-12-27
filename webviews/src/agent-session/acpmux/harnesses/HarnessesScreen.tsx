@@ -1,6 +1,7 @@
 import { loginTerminal } from "../loginTerminal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import { AgentMark } from "../../shared/AgentMark";
 import { WaitSpinner } from "../conversation/WaitSpinner";
 import { confirmedLogin, discoverAfterInstall, type HarnessHealth } from "../harnessHealthNoticeModel";
@@ -167,11 +168,11 @@ export function HarnessesScreen({
     const ends = Date.now() + SIGN_IN_WAIT_MS;
     let live = true;
     let busy = false;
-    const timer = setInterval(() => {
+    const stop = startVisibleInterval(() => {
       if (busy) return;
       if (Date.now() > ends) {
         for (const id of ids) mark(id, undefined);
-        return;
+        return false;
       }
       busy = true;
       void Promise.all(
@@ -193,7 +194,7 @@ export function HarnessesScreen({
     }, signInPollMs);
     return () => {
       live = false;
-      clearInterval(timer);
+      stop();
     };
   }, [callNative, mark, needsOf, remember, waiting, signInPollMs]);
   useEscapeCloses(true, onClose);

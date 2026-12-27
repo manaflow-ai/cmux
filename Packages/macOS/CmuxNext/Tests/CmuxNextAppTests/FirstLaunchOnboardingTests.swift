@@ -14,7 +14,7 @@ import Foundation
 import Testing
 
 /// Automatic setup and the explicitly launched demo have independent completion markers.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct FirstLaunchOnboardingTests {
     private func withTempDefaults(_ label: String, _ body: (UserDefaults) async throws -> Void) async throws {
         let suite = "FirstLaunchOnboardingTests.\(label).\(UUID().uuidString)"

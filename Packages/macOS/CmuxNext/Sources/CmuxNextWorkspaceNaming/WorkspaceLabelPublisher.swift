@@ -61,16 +61,16 @@ public final class WorkspaceLabelPublisher {
     }
 
     /// The longest label the daemon keeps, in characters (`MAX_WORKSPACE_LABEL_CHARS`).
-    static let maxLabelCharacters = 512
+    nonisolated static let maxLabelCharacters = 512
 
     /// `name` as the daemon stores it (`clean_workspace_label`): its first non-blank line, trimmed, at most
     /// `maxLabelCharacters`. Compared in that form, a name the daemon trims still matches its copy.
-    static func wireLabel(_ name: String) -> String {
+    nonisolated static func wireLabel(_ name: String) -> String {
         // Rust's `lines()` splits at "\n" (dropping a "\r" before it) and counts `char`s, Unicode scalars.
-        // Split the scalars: as a `Character`, "\r\n" is one grapheme and never equals "\n".
-        let line = name.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).lazy
-            .map { String(String.UnicodeScalarView($0)).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty } ?? ""
+        // Scalars here too: as a `Character`, "\r\n" is one grapheme and never equals "\n". It reads up to the
+        // first non-blank line only: a terminal can set a title of any length.
+        let text = name.unicodeScalars.drop { CharacterSet.whitespacesAndNewlines.contains($0) }
+        let line = String(text.prefix { $0 != "\n" }).trimmingCharacters(in: .whitespacesAndNewlines)
         return String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxLabelCharacters)))
     }
 

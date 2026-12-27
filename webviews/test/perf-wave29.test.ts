@@ -173,7 +173,7 @@ test("classicScript batched classicLazy builds nested/sibling lazy chunks cleanl
       }
     }
 
-    const written = await classicScript({ outdir, outputs, staticOut, entryOut, maps: true });
+    const written = await classicScript({ outdir, outputs, staticOut, entryOut, maps: true, emitClassicLazy: true });
     expect(existsSync(path.join(outdir, ".classic-tmp"))).toBe(false);
     const lazyJs = written.filter((f: string) => f.startsWith("chunks/") && !f.startsWith("chunks/c/"));
     expect(lazyJs.length).toBeGreaterThanOrEqual(2);

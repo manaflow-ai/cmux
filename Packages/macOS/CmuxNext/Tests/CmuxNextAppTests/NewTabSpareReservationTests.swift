@@ -15,7 +15,7 @@ import Testing
 struct NewTabSpareReservationTests {
     /// One scroll with no distance, as the pool's input monitor sees a person's input (`NSApp.sendEvent`).
     static func input() {
-        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 0, wheel2: 0, wheel3: 0),
+        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 0, wheel2: 0, wheel3: 0)?.withoutHeldKeys(),
               let event = NSEvent(cgEvent: cg) else { return }
         NSApp.sendEvent(event)
     }

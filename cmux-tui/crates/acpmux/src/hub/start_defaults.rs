@@ -162,6 +162,7 @@ pub(super) struct SessionStart {
     pub model_soft: bool,
     pub effort: Option<String>,
     pub effort_soft: bool,
+    pub service_tier: Option<String>,
     pub retry_effort: Option<String>,
     pub unfit_effort: Option<UnfitEffort>,
 }
@@ -308,7 +309,8 @@ impl Hub {
         // Keep the same settings snapshot until the session can confirm a level missing
         // from the catalog. A Settings choice takes priority over an earlier chat pick.
         let mut retry_effort = None;
-        let (start_model, start_effort, unfit_effort) = if let Some(chosen) = settings {
+        let (start_model, start_effort, unfit_effort, service_tier) = if let Some(chosen) = settings
+        {
             if !effort_pinned && crate::config::derive_family(agent, profile) == "codex" {
                 retry_effort = chosen.effort.clone().or_else(|| defaults.effort.clone());
             }
@@ -320,7 +322,7 @@ impl Hub {
                 chosen,
             )
         } else {
-            (None, None, None)
+            (None, None, None, None)
         };
         let retry_effort = retry_effort.filter(|level| {
             usable(level) && start_effort.as_ref().is_none_or(|start| start.value != *level)
@@ -346,6 +348,7 @@ impl Hub {
             model_soft,
             effort,
             effort_soft,
+            service_tier,
             retry_effort,
             unfit_effort,
         }
@@ -363,7 +366,9 @@ impl Hub {
     ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>) {
         let family = crate::config::derive_family(agent, profile);
         let chosen = crate::model_settings::ChatDefaults::current(&family);
-        self.start_defaults_with_settings(agent, profile, saved, model, chosen)
+        let (model, effort, unfit, _) =
+            self.start_defaults_with_settings(agent, profile, saved, model, chosen);
+        (model, effort, unfit)
     }
 
     pub(super) fn start_defaults_with_settings(
@@ -373,10 +378,9 @@ impl Hub {
         saved: &crate::config::SessionDefaults,
         model: Option<&str>,
         chosen: crate::model_settings::ChatDefaults,
-    ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>) {
+    ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>, Option<String>) {
         let curated = super::models_view::curated_for(&self.catalog, agent, profile);
-        // The harness's own config, read (blocking file IO) only when the request and the saved
-        // pick leave a value open.
+        // Share one config read across model, effort and speed.
         let read = std::cell::OnceCell::new();
         // Never a capture fixture's harness (`harness_fixture.rs`): this host's config would show.
         let fixture = crate::harness_fixture::active().is_some_and(|f| f.names(agent));
@@ -511,7 +515,8 @@ impl Hub {
                     .filter(fits)
                     .map(|value| StartValue { value, source: StartSource::Catalog })
             });
-        (start_model, start_effort, unfit)
+        let tier = own().service_tier.clone();
+        (start_model, start_effort, unfit, tier)
     }
 
     /// The model ids `agent` itself reported (its last session or probe);

@@ -2,6 +2,9 @@
 //! unique data, so one goes only when all of these hold, each checked again
 //! right before:
 //!
+//! - the person turned it on (`worktrees.cleanOldTranscripts`, off by default,
+//!   or `care.families.<name>: true`); otherwise the family is switched off and
+//!   its folder is not even read;
 //! - it is older than the family's age ([`DEFAULT_DAYS`], or
 //!   `CMUX_CARE_TRANSCRIPT_DAYS`), the same at every disk pressure;
 //! - no running session is its owner (the Claude Code registry names the
@@ -28,6 +31,9 @@ use crate::store::Store;
 
 /// The default age, in days, past which a transcript may go.
 pub const DEFAULT_DAYS: u64 = 90;
+/// The transcript families. They lie in other programs' folders and hold the
+/// person's own chats, so a caller leaves them off unless the person asked.
+pub const FAMILIES: [&str; 2] = ["claude-transcripts", "codex-transcripts"];
 /// How deep below the root transcripts lie (codex: `YYYY/MM/DD/file`; claude:
 /// `project/session/subagents/file`).
 const DEPTH: usize = 5;
@@ -102,11 +108,12 @@ fn shaped(root: &Path, path: &Path) -> bool {
 /// older than the family's age.
 pub(crate) fn entries(index: usize, family: &Family, now_ms: u64, found: &mut Vec<Entry>) {
     let root = &family.root;
-    if !std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+    let Ok(root_meta) = std::fs::symlink_metadata(root) else { return };
+    if !root_meta.is_dir() {
         return;
     }
     let cutoff = now_ms.saturating_sub(age_ms(family));
-    let mut newest = std::fs::symlink_metadata(root).ok().and_then(|m| modified_ms(&m));
+    let mut newest = modified_ms(&root_meta);
     let mut old = Vec::new();
     let mut seen = 0usize;
     let mut stack = vec![(root.clone(), 0usize)];
@@ -117,17 +124,22 @@ pub(crate) fn entries(index: usize, family: &Family, now_ms: u64, found: &mut Ve
             if seen > WALK_LIMIT {
                 break 'walk;
             }
-            let path = child.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-            if meta.is_dir() {
+            let Ok(ft) = child.file_type() else { continue };
+            if ft.is_dir() {
                 if depth + 1 < DEPTH && child.file_name() != "memory" {
-                    stack.push((path, depth + 1));
+                    stack.push((child.path(), depth + 1));
                 }
                 continue;
             }
-            if !meta.is_file() || !shaped(root, &path) {
+            if !ft.is_file() {
                 continue;
             }
+            let name = child.file_name();
+            if Path::new(&name).extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            let path = child.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
             let Some(ms) = modified_ms(&meta) else { continue };
             newest = newest.max(Some(ms));
             if ms < cutoff {
@@ -171,12 +183,16 @@ pub(crate) fn recent_bytes(family: &Family, now_ms: u64) -> Option<u64> {
         }
         let read = std::fs::read_dir(&dir).ok()?;
         for child in read.flatten() {
-            let path = child.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-            if meta.is_dir() && depth + 1 < DEPTH {
-                stack.push((path, depth + 1));
-            } else if meta.is_file() && modified_ms(&meta).is_some_and(|ms| ms >= cutoff) {
-                total += meta.len();
+            let Ok(ft) = child.file_type() else { continue };
+            if ft.is_dir() {
+                if depth + 1 < DEPTH {
+                    stack.push((child.path(), depth + 1));
+                }
+            } else if ft.is_file() {
+                let Ok(meta) = child.metadata() else { continue };
+                if modified_ms(&meta).is_some_and(|ms| ms >= cutoff) {
+                    total += meta.len();
+                }
             }
         }
     }

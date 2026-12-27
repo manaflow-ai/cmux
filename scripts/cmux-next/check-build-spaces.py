@@ -18,6 +18,7 @@ No build and no network: a few regexes over a handful of files.
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -58,9 +59,26 @@ def findings(root: Path) -> list[str]:
                            f"PER_BUILD_BINDINGS nor ACCOUNT_WIDE_BINDINGS of {SPACES}: say whether a dev build's data in it is its own")
     src = root / API / "src"
     if src.is_dir():
-        for path in sorted(src.rglob("*.ts")):
-            rel = path.relative_to(root).as_posix()
-            text = path.read_text(encoding="utf-8", errors="replace")
+        ts_files: list[tuple[str, str]] = []
+        stack = [(os.fspath(src), f"{API}/src/")]
+        while stack:
+            cur, prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{prefix}{entry.name}/"))
+                            elif entry.name.endswith(".ts"):
+                                ts_files.append((f"{prefix}{entry.name}", entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        ts_files.sort(key=lambda item: item[0].split("/"))
+        for rel, full_path in ts_files:
+            with open(full_path, "r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
             for m in SPACED_ENTRY.finditer(text):
                 out.append(f"{rel}:{line_of(text, m.start())}: an entry point takes the raw bindings (RawEnv) and reaches objects "
                            f"through spacedEnv, never Env: `{m.group(0)}`")

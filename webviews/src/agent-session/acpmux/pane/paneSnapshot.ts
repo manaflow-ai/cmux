@@ -211,7 +211,7 @@ import type { clientWaiter } from "../lostPrompt";
 import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
 import { setSuggestedTasks, subscribeSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
-import { offerWorktree } from "../offer/offerWorktree";
+import { offerWorktree, releaseOfferWorktree } from "../offer/offerWorktree";
 import { openStartedOffer } from "../offer/openStartedOffer";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
 import { setExperimentSwitches } from "../../../experiments/switches";
@@ -3002,7 +3002,9 @@ export function paneSnapshotEffect({
           if (!chat || !offer) throw new Error(translate("offer.failed"));
           const fresh = typeof worktree === "boolean" ? worktree : offer.worktree;
           const cwd = fresh ? await offerWorktree(callNative, offer) : offer.cwd;
-          return client.startOffer(chat, offer, cwd, offerPicks(params), openStartedOffer);
+          const started = await client.startOffer(chat, offer, cwd, offerPicks(params), openStartedOffer);
+          if (fresh) releaseOfferWorktree(offer.offerId);
+          return started;
         },
         // Do it here (cx-lo9yf): acpmux records the answer, then the task's prompt goes to this chat
         // as the person's own (queued behind a running turn).
@@ -3011,12 +3013,14 @@ export function paneSnapshotEffect({
           const offer = client.offer(String(offerId));
           if (!chat || !offer) throw new Error(translate("offer.failed"));
           await client.offerHere(chat, offer.offerId);
+          releaseOfferWorktree(offer.offerId);
           void send(offer.prompt).catch(() => undefined);
         },
         "chat.offer.dismiss": async ({ offerId }) => {
           const chat = client.selectedSession;
           if (!chat) throw new Error(translate("error.notOpen"));
           await client.dismissOffer(chat, String(offerId));
+          releaseOfferWorktree(String(offerId));
         },
         // Reply on another agent's message card: goes to the sending chat, in its thread
         // (conversation/IncomingMessageCard.tsx).

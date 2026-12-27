@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import os
 import math
 import re
 import statistics
@@ -48,14 +49,37 @@ SYSTEM_IMAGES = ("libsystem", "libdispatch", "libobjc", "libswift", "dyld", "Cor
                  "XCTest", "libRPAC", "CoreAutoLayout", "0x")
 
 
+_ROT_SUFFIX_RE = re.compile(r"(_\d+_[0-9A-Fa-f-]{36})?(\.txt)?$")
+
+
 def attachments(folder: Path, kind: str) -> dict[str, Path]:
     """rot-KIND-SURFACE attachments, by file name or through xcresulttool's manifest.json."""
-    found = {}
+    found: dict[str, Path] = {}
+    manifests: list[Path] = []
     prefix = f"rot-{kind}-"
-    for p in folder.rglob(f"{prefix}*"):
-        name = re.sub(r"(_\d+_[0-9A-Fa-f-]{36})?(\.txt)?$", "", p.name[len(prefix):])
-        found[name] = p
-    for manifest in folder.rglob("manifest.json"):
+    prefix_len = len(prefix)
+    sub_suffix = _ROT_SUFFIX_RE.sub
+    stack = [os.fspath(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    ename = entry.name
+                    if ename.startswith(prefix):
+                        name = sub_suffix("", ename[prefix_len:])
+                        found[name] = Path(entry.path)
+                    elif ename == "manifest.json":
+                        manifests.append(Path(entry.path))
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    att_re = re.compile(rf"{re.escape(prefix)}(.+?)(?:_\d+_[0-9A-Fa-f-]{{36}})?(?:\.txt)?$")
+    for manifest in manifests:
         try:
             entries = json.loads(manifest.read_text())
         except (OSError, ValueError):
@@ -64,7 +88,7 @@ def attachments(folder: Path, kind: str) -> dict[str, Path]:
             for att in (entry.get("attachments") or []) if isinstance(entry, dict) else []:
                 name = str(att.get("suggestedHumanReadableName") or att.get("name") or "")
                 file = manifest.parent / str(att.get("exportedFileName") or "")
-                m = re.match(rf"{prefix}(.+?)(?:_\d+_[0-9A-Fa-f-]{{36}})?(?:\.txt)?$", name)
+                m = att_re.match(name)
                 if m and file.is_file():
                     found[m.group(1)] = file
     return found
@@ -226,12 +250,31 @@ def analyze_surface(trace: Path, marks_path: Path | None, latency: Path | None):
 
 def runs(evidence: Path):
     """(label, attachments folder) per UI run in the evidence."""
-    found = []
-    for d in sorted(evidence.rglob("ui-duress-*-attachments")):
-        found.append((d.name[len("ui-duress-"):-len("-attachments")], d))
-    if not found:
-        found = [("plain", d) for d in sorted(evidence.rglob("ui-attachments"))]
-    return found
+    duress: list[Path] = []
+    plain: list[Path] = []
+    stack = [os.fspath(evidence)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    ename = entry.name
+                    if ename.startswith("ui-duress-") and ename.endswith("-attachments"):
+                        duress.append(Path(entry.path))
+                    elif ename == "ui-attachments":
+                        plain.append(Path(entry.path))
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    if duress:
+        duress.sort()
+        return [(d.name[len("ui-duress-"):-len("-attachments")], d) for d in duress]
+    plain.sort()
+    return [("plain", d) for d in plain]
 
 
 def cell(d, k):

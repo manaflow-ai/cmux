@@ -82,6 +82,19 @@ final class CEFDownloads {
     /// Downloads whose file name is being looked up (`start`), by token.
     private var placing: Set<Int32> = []
 
+    // These values mirror cef_download_interrupt_reason_t. Chromium retries
+    // these interruptions and can continue writing the existing partial file.
+    // Terminal file, policy, authorization, and user-cancel reasons must end
+    // the row so it cannot remain stuck in progress.
+    private static func isResumableInterrupt(_ reason: Int64) -> Bool {
+        switch reason {
+        case 10, 20, 21, 22, 23, 30, 33, 38, 41, 50:
+            return true
+        default:
+            return false
+        }
+    }
+
     init(shim: @escaping () -> CEFDownloadShim?) {
         self.shim = shim
     }
@@ -136,6 +149,15 @@ final class CEFDownloads {
         case let .done(id, end, reason, path):
             // Chromium ended it while the question was open: nothing started.
             if admitting.remove(id) != nil || placing.remove(id) != nil { return }
+            // A transient Chromium interruption is followed by another
+            // OnBeforeDownload for the same token. Keep the item and its
+            // temporary path so Chromium resumes into the bytes already
+            // written instead of creating a fresh zero-byte download.
+            if end == .interrupted, Self.isResumableInterrupt(reason), let item = items[id] {
+                logger.notice("download \(id) interrupted; retaining partial file for Chromium retry (reason \(reason))")
+                item.update(received: item.receivedBytes, total: item.totalBytes, bytesPerSecond: nil, paused: false)
+                return
+            }
             guard let item = items.removeValue(forKey: id) else { return }
             if end == .complete, let written = item.placement?.temporaryURL, !path.isEmpty,
                URL(filePath: path).standardizedFileURL != written.standardizedFileURL {

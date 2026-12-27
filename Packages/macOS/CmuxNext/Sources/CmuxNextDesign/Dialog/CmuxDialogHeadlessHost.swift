@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// A host that keeps dialogs off screen (tests, headless automation): it
 /// records what shows, and `closeScope(of:)` acts as if the dialog's tab or

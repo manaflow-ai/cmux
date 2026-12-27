@@ -1,7 +1,7 @@
-//! The model and effort a harness CLI's own config chooses (cx-uq9xi; Leo 2026-10-14): Codex's
-//! `$CODEX_HOME/config.toml` (`model` and `model_reasoning_effort`, the active
+//! The model, effort and service tier a harness CLI's own config chooses (cx-uq9xi; Leo 2026-10-14): Codex's
+//! `$CODEX_HOME/config.toml` (`model`, `model_reasoning_effort` and `service_tier`, the active
 //! `[profiles.<profile>]` table's first) and Claude Code's `$CLAUDE_CONFIG_DIR/settings.json`
-//! `model`. A new chat with nothing picked starts on them before the catalog default
+//! `model` and `fastMode`. A new chat with nothing picked starts on them before the catalog default
 //! (`hub::start_defaults`). A file that is missing or does not parse chooses nothing.
 
 use std::collections::BTreeMap;
@@ -12,6 +12,7 @@ use std::path::PathBuf;
 pub struct Choice {
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub service_tier: Option<String>,
 }
 
 /// The choice of a `family` ("codex" or "claude"; any other chooses nothing). `envs`: the
@@ -56,17 +57,26 @@ pub fn codex(config_toml: &str) -> Choice {
         .and_then(toml::Value::as_str)
         .and_then(|name| table.get("profiles")?.get(name)?.as_table());
     let pick = |key: &str| text(profile.and_then(|p| p.get(key))).or_else(|| text(table.get(key)));
-    Choice { model: pick("model"), effort: pick("model_reasoning_effort") }
+    Choice {
+        model: pick("model"),
+        effort: pick("model_reasoning_effort"),
+        service_tier: pick("service_tier"),
+    }
 }
 
 /// Claude Code's settings.json `model`: an alias such as `sonnet`, or a model id. A variant
 /// suffix (`sonnet[1m]`, the 1M-context variant) is dropped: the catalog lists the model bare.
 pub fn claude(settings_json: &str) -> Choice {
-    let model = serde_json::from_str::<serde_json::Value>(settings_json)
-        .ok()
+    let settings = serde_json::from_str::<serde_json::Value>(settings_json).ok();
+    let model = settings
+        .as_ref()
         .and_then(|v| v.get("model")?.as_str().map(without_variant).map(str::to_owned))
         .filter(|m| !m.is_empty());
-    Choice { model, effort: None }
+    let service_tier = settings
+        .as_ref()
+        .and_then(|v| v["fastMode"].as_bool())
+        .map(|fast| if fast { "fast" } else { "default" }.to_owned());
+    Choice { model, service_tier, ..Choice::default() }
 }
 
 /// Claude Code's saved default permission mode: `$CLAUDE_CONFIG_DIR/settings.json`

@@ -179,10 +179,15 @@ def _gha_num(val: Any) -> float:
         return float("nan")
 
 
+_ORIG_GLOB = glob.glob
+
+
 def compute_hash_files(patterns: list[str], repo_root: Path) -> str:
     """Compute the GitHub Actions hashFiles() SHA-256 digest over matching files."""
-    included: set[Path] = set()
-    root_resolved = repo_root.resolve()
+    included: set[str] = set()
+    root_str = os.path.realpath(str(repo_root))
+    root_prefix = root_str if root_str.endswith(os.sep) else root_str + os.sep
+    use_fast_glob = glob.glob is _ORIG_GLOB
     for raw in patterns:
         pattern = str(raw).strip()
         if not pattern:
@@ -190,17 +195,16 @@ def compute_hash_files(patterns: list[str], repo_root: Path) -> str:
         negate = pattern.startswith("!")
         if negate:
             pattern = pattern[1:]
-        full_pat = str(root_resolved / pattern)
-        matched = [
-            Path(p).resolve()
-            for p in glob.glob(full_pat, recursive=True)
-            if os.path.isfile(p)
-        ]
-        # Keep only files inside repo_root
-        safe_matched = [
-            p for p in matched
-            if p == root_resolved or root_resolved in p.parents
-        ]
+        full_pat = os.path.join(root_str, pattern)
+        if use_fast_glob and not any(ch in pattern for ch in ("*", "?", "[")):
+            candidates = [full_pat] if os.path.isfile(full_pat) else []
+        else:
+            candidates = [p for p in glob.glob(full_pat, recursive=True) if os.path.isfile(p)]
+        safe_matched = []
+        for cand in candidates:
+            rp = os.path.realpath(cand)
+            if rp == root_str or rp.startswith(root_prefix):
+                safe_matched.append(rp)
         if negate:
             included.difference_update(safe_matched)
         else:
@@ -208,12 +212,21 @@ def compute_hash_files(patterns: list[str], repo_root: Path) -> str:
     if not included:
         return ""
     outer = hashlib.sha256()
-    for path in sorted(included, key=lambda p: p.relative_to(root_resolved).as_posix()):
-        file_hash = hashlib.sha256()
-        with path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(65536), b""):
-                file_hash.update(chunk)
-        outer.update(file_hash.digest())
+    has_file_digest = hasattr(hashlib, "file_digest")
+    root_prefix_len = len(root_prefix)
+    ordered = sorted(
+        included,
+        key=lambda rp: ("" if rp == root_str else rp[root_prefix_len:]).replace(os.sep, "/"),
+    )
+    for rp in ordered:
+        with open(rp, "rb") as fh:
+            if has_file_digest:
+                outer.update(hashlib.file_digest(fh, "sha256").digest())
+            else:
+                file_hash = hashlib.sha256()
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    file_hash.update(chunk)
+                outer.update(file_hash.digest())
     return outer.hexdigest()
 
 

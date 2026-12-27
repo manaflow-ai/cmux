@@ -159,6 +159,8 @@ on:
       # cmux-cloud-start-core's client_ops_catalog_tests.rs names "/tests/" (a path filter), which check-app-ffi-pin.sh
       # --list-excluded reads as naming its tests/ (app_ffi_pin.py not_built), so that directory stays an input.
       - "cmux-tui/crates/cmux-cloud-start-core/tests/**"
+      # cmux-chat-markdown's differential_tests.rs reads tests/fuzz_regressions/parse_differential.
+      - "cmux-tui/crates/cmux-chat-markdown/tests/**"
       # cmux-signed-envelope's hybrid_tests.rs includes tests/fixtures/production_ml_dsa_87_partner.json.
       - "cmux-tui/crates/cmux-signed-envelope/tests/**"
   workflow_dispatch:

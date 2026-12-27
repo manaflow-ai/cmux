@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// The decision nonce and daemon run of each prompt this pane was shown (acpmux

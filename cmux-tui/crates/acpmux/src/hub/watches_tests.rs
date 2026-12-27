@@ -488,6 +488,78 @@ async fn failing_sources_never_hold_a_worker_from_a_healthy_one() {
     hub.shutdown_all().await;
 }
 
+/// A Cloud machine may not read a chat on another machine. Its watch of one asked again about
+/// every two minutes for ever, and its owner was never told. Any other failure is still retried.
+#[tokio::test]
+async fn a_source_refused_for_good_ends_and_tells_its_owner_once() {
+    let _hook = HOOK_TEST.lock().await;
+    let dir = cmux_unix_socket::short_test_dir("watch-refused");
+    #[cfg(unix)]
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Local;
+    let hub = Hub::new(config.clone(), store::open(&config.store, dir.path()).unwrap());
+    for (id, sessions) in [("both", vec!["far/no", "far/down"]), ("only", vec!["far/no"])] {
+        hub.watches
+            .add(Watch {
+                id: id.into(),
+                to: "sink".into(),
+                sessions: sessions.into_iter().map(str::to_owned).collect(),
+                until: vec!["ready".into()],
+                once: true,
+                active: true,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let reads = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
+    let hook: ReadHook = {
+        let reads = reads.clone();
+        Arc::new(move |key: String| {
+            let reads = reads.clone();
+            Box::pin(async move {
+                let reason =
+                    if key == "far/no" { "mesh.cloud_machine_scope" } else { "mesh.unavailable" };
+                *reads.lock().unwrap().entry(key).or_default() += 1;
+                Err(RpcError::new(-32000, "refused").with_data(json!({"reason": reason})))
+            })
+        })
+    };
+    *READ_HOOK.get_or_init(Mutex::default).lock().unwrap() = Some(hook);
+    let worker = tokio::spawn(remote_worker(hub.clone()));
+    for key in ["far/no", "far/down"] {
+        hub.watches.jobs.lock().unwrap().enqueue(key.into());
+    }
+    hub.watches.available.notify_one();
+    // Retries come 250 ms and 500 ms after the first failure.
+    sleep(Duration::from_secs(1)).await;
+    worker.abort();
+    *READ_HOOK.get_or_init(Mutex::default).lock().unwrap() = None;
+    let (refused, down) = {
+        let reads = reads.lock().unwrap();
+        (reads["far/no"], reads["far/down"])
+    };
+    assert_eq!(refused, 2, "one read for each of the two watches");
+    assert!(down >= 2, "a hub that is down is asked again: {down}");
+    let active: Vec<_> = snapshot(&hub).into_iter().map(|w| (w.id, w.sessions)).collect();
+    assert_eq!(active, [("both".to_owned(), vec!["far/down".to_owned()])]);
+    let told = |id: &str| -> Vec<(String, Value)> {
+        let inner = hub.watches.inner.lock().unwrap();
+        let owed = inner.saved.pending.values().filter(|d| watch_of(d) == Some(id));
+        owed.map(|d| {
+            let text = d.request["prompt"][0]["text"].as_str().unwrap().to_owned();
+            (text, d.request["_meta"]["acpmux"]["watchDone"].clone())
+        })
+        .collect()
+    };
+    let (both, only) = (told("both"), told("only"));
+    assert_eq!((both.len(), only.len()), (1, 1), "each owner is told once");
+    assert!(both[0].0.contains("goes on for its other chats") && both[0].1 == json!(false));
+    assert!(only[0].0.contains("The watch has ended.") && only[0].1 == json!(true));
+    assert!(only[0].0.contains("far/no can't be watched from here"), "{}", only[0].0);
+    hub.shutdown_all().await;
+}
+
 /// A save holds no lock a reader waits on: under the duress bench's bigchat leg each watch
 /// change synced the whole watch file under `inner`, so every read of the watches (a list, the
 /// loop's snapshot, a drain) waited out its fsyncs on a core worker. A change still in its

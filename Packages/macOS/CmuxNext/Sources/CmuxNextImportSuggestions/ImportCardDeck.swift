@@ -1,5 +1,5 @@
-public import CmuxNextBrowserImport
-public import Foundation
+import CmuxNextBrowserImport
+import Foundation
 
 /// The cards Settings › Import lists, from what the scan found, what the person
 /// dismissed, the Chief's requests and the jobs: everything found, dismissed ones

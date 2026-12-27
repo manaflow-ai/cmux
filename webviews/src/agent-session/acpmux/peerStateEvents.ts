@@ -27,6 +27,15 @@ type Link = {
 type VersionedLink = { link: Link; revision: number };
 const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/// Configured default target machine (`defaultMachine`) from `_acpmux/peers` or `_acpmux/status`.
+/// Omitted, `null`, empty/whitespace, or non-string values read as `null`.
+export function parseDefaultMachine(value: unknown): string | null {
+  const raw = object(value).defaultMachine;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 /// The link's dot item (`status`), field by field: a new one redraws the dot.
 const sameStatus = (a: StatusItem | undefined, b: StatusItem | undefined) =>
   a === b ||
@@ -57,6 +66,7 @@ const same = (a: Link | undefined, b: Link) =>
 export class PeerStateEvents {
   supported = false;
   authoritative = false;
+  defaultMachine: string | null = null;
   /// One clock for notes and for the start of every read, status and snapshot alike: an entry keeps
   /// the tick it was written at, and a read that lands is ordered against the others by the tick it
   /// started at, so neither kind of read brings back or erases what a newer one said.
@@ -73,6 +83,7 @@ export class PeerStateEvents {
     this.supported =
       acpmux.origin === "local" && Array.isArray(acpmux.features) && acpmux.features.includes("peerStateEvents");
     this.authoritative = false;
+    this.defaultMachine = null;
     this.links.clear();
     // The clock never goes back, so no read from before reads as one from this connection.
     this.latestRead = 0;
@@ -131,6 +142,7 @@ export class PeerStateEvents {
     this.links = next;
     this.snapshotLanded = start;
     this.authoritative = true;
+    this.defaultMachine = parseDefaultMachine(value);
     return true;
   }
 
@@ -140,11 +152,14 @@ export class PeerStateEvents {
   /// speaks for them. A failed restart goes restarting -> reconnecting, both `reconnecting` on the
   /// wire, so the daemon sends no note and only a status read says so. A snapshot that started after
   /// it stays the authority.
-  statusRead(start: number): boolean {
+  statusRead(start: number, value?: unknown): boolean {
     if (start <= this.statusLanded) return false;
     this.statusLanded = start;
     for (const [name, entry] of this.links) if (entry.revision < start) this.links.delete(name);
-    if (start > this.snapshotLanded) this.authoritative = false;
+    if (start > this.snapshotLanded) {
+      this.authoritative = false;
+      if (value !== undefined) this.defaultMachine = parseDefaultMachine(value);
+    }
     return true;
   }
 

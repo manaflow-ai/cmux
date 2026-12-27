@@ -64,6 +64,35 @@ final class MacFolderBrowserBarUITests: XCTestCase {
         app.terminate()
     }
 
+    /// Search narrows the open folder (Aziz, 2026-12-21): "do" keeps Documents and Downloads, a
+    /// name with no match says so, and clearing it brings every item back.
+    @MainActor func testSearchNarrowsTheOpenFolderLight() { search(look: "light") }
+    @MainActor func testSearchNarrowsTheOpenFolderDark() { search(look: "dark") }
+
+    @MainActor
+    private func search(look: String) {
+        let name = "foldersearch-\(look)"
+        let app = launch(look: look, size: nil)
+        XCTAssertTrue(element(app, "folders.row.Developer").waitForExistence(timeout: 30), "\(name): the Mac's home folder\n\(app.debugDescription)")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "\(name): a search field\n\(app.debugDescription)")
+        field.tap()
+        field.typeText("do")
+        pause(1)
+        // Both are macOS-protected in the mock: locked rows, still listed.
+        XCTAssertTrue(element(app, "folders.locked.Documents").exists && element(app, "folders.locked.Downloads").exists,
+                      "\(name): matches stay\n\(app.debugDescription)")
+        XCTAssertFalse(element(app, "folders.row.Developer").exists, "\(name): others go")
+        attach(XCUIScreen.main.screenshot().image, "\(name)-1-matches")
+        field.typeText("zzz")
+        XCTAssertTrue(element(app, "folders.noMatches").waitForExistence(timeout: 5), "\(name): no results\n\(app.debugDescription)")
+        attach(XCUIScreen.main.screenshot().image, "\(name)-2-none")
+        // Cleared (iOS 27's search bar closes with an X, not Cancel): every item is back.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+        XCTAssertTrue(element(app, "folders.row.Developer").waitForExistence(timeout: 5), "\(name): all back")
+        app.terminate()
+    }
+
     /// French, the longest titles of the app's languages ("Nouveau chat avec l’agent" is 25
     /// characters): both whole, each on its own glass, at the default text size and the largest.
     @MainActor

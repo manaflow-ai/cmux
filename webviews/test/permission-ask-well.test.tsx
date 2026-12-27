@@ -156,12 +156,19 @@ test("the fade follows the scroll: both edges in the middle, the top at the end"
   let top = 0;
   Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top });
 
+  const flushFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   top = 200;
-  await act(async () => scroller.dispatchEvent(new dom.window.Event("scroll")));
+  await act(async () => {
+    scroller.dispatchEvent(new dom.window.Event("scroll"));
+    await flushFrame();
+  });
   expect(scroller.getAttribute("data-fade")).toBe("both");
 
   top = 720 - 136;
-  await act(async () => scroller.dispatchEvent(new dom.window.Event("scroll")));
+  await act(async () => {
+    scroller.dispatchEvent(new dom.window.Event("scroll"));
+    await flushFrame();
+  });
   expect(scroller.getAttribute("data-fade")).toBe("top");
   await ask.unmount();
 });

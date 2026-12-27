@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxTheme
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// The omnibar's ink (https://github.com/manaflow-ai/cmux/issues/50986): one set of text and icon colors
 /// for everything drawn on the bar (the URL's host and path, the typed text, the placeholder and caret, the

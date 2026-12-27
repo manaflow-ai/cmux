@@ -358,3 +358,24 @@ fn rollover_rebuilds_old_or_damaged_copies() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn text_index_survives_shifted_st_dev_across_reboot() {
+    let root = root();
+    let store = LocalStore::new(root.clone(), 64 * 1024).unwrap();
+    std::fs::create_dir_all(store.dir("c")).unwrap();
+    let before = Stamp { id: (16_777_230, 900_001, 1_793_665_237_000_000_001), len: 256 };
+    let after = Stamp { id: (16_777_232, 900_001, 1_793_665_237_000_000_001), len: 256 };
+    let wrong_ino = Stamp { id: (16_777_232, 900_002, 1_793_665_237_000_000_001), len: 256 };
+    let mut projector = Projector::default();
+    projector.entries.push(entry(1, Role::User, "hello"));
+    store.write_text_index("c", 1, &before, 256, &projector, 42).unwrap();
+
+    let hit = store
+        .read_text_index("c", 1, &after, 42)
+        .expect("shifted st_dev must hit existing text index");
+    assert_eq!(hit.0, projector.entries);
+    assert_eq!(hit.1, 256);
+    assert!(store.read_text_index("c", 1, &wrong_ino, 42).is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

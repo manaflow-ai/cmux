@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+import CmuxNextCompat
 public import Observation
 
 /// Cmd-Shift-T draws a reopened workspace once, at its old sidebar place (cmux#66274: "it reanimated my whole sidebar

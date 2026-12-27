@@ -16,3 +16,9 @@ pub(super) fn line(
         .or_else(|| super::super::vm::created_line(params, value, global))
         .or_else(|| super::helper::human_line(method, value))
 }
+
+/// The note printed after `method`'s reply `value`: the grey areas of a masked capture, or what a
+/// parked `helper open` means for its focus.
+pub(super) fn note(method: &str, params: &Value, value: &Value) -> Option<String> {
+    super::page::masked_note(params, value).or_else(|| super::helper::parked_note(method, value))
+}

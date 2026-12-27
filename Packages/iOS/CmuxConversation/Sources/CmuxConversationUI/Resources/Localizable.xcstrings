@@ -426,36 +426,38 @@
         }
       }
     },
-    "conversation.message.oneReply": {
+    "conversation.message.replyCount": {
+      "comment": "Under a message, and under a reply's quote of it: how many replies its thread has. Tapping it opens the thread.",
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 Reply"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Reply"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Replies"
+                }
+              }
+            }
           }
         },
         "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1件の返信"
-          }
-        }
-      }
-    },
-    "conversation.message.replies": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d Replies"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d件の返信"
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld件の返信"
+                }
+              }
+            }
           }
         }
       }

@@ -16,7 +16,7 @@ libwebrtc = "0.3.52"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-ureq = "3"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 serde_json.workspace = true
 anyhow = "1"
 

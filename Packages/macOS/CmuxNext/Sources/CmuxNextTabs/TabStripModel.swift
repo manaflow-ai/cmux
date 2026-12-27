@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 public import Foundation
 public import Observation
 import CmuxNextDesign
@@ -18,7 +18,7 @@ public enum TabStripStyle: Hashable, Sendable {
 public final class TabStripModel {
     /// Identifies this strip in cross-strip drags.
     public let stripID: UUID
-    public var tabs: [TabItem] { didSet { followTabs() } }
+    public var tabs: [TabItem] { didSet { followTabs(); syncSelectedPresence() } }
     /// The strip holds one tab: a pane whose chat shares its row shows that row as no band over the chat,
     /// the transcript running up under the tab and tools (Leo, 2026-11-03: "isn't it kinda arbitrary anyway
     /// if you literally only have one tab there?"). Two or more tabs keep the row as before.
@@ -29,7 +29,10 @@ public final class TabStripModel {
     /// in the tab row (#33132; `PaneTabRowSharing.tabRowTakesLoneTab`). Off by default (Leo 2026-11-03: "leave it as an optional toggle").
     public var hidesLoneTab: Bool { DesignSettings.shared.hideLoneChatTab && tabs.count == 1 && groups.isEmpty }
     /// The active tab. One outside `multiSelection` ends that selection.
-    public var selectedID: TabID? { didSet { if selectedID != oldValue { followActive() } } }
+    public var selectedID: TabID? { didSet { if selectedID != oldValue { followActive(); syncSelectedPresence() } } }
+    /// The selected tab's agent presence, kept in sync with `tabs` and `selectedID` so observers
+    /// wake only when the selected tab's presence changes (never on unrelated tab updates).
+    public private(set) var selectedPresence: TabPresence?
     /// Cmd- and Shift-click's selection (`TabMultiSelection`); empty while only `selectedID` is selected.
     public var multiSelection = TabMultiSelection()
     /// Cmd- and Shift-click select several tabs. Off for a strip whose App takes no multi-tab
@@ -98,6 +101,12 @@ public final class TabStripModel {
         self.style = style
         self.showsNewTabButton = showsNewTabButton
         self.allowsMultiSelection = allowsMultiSelection
+        self.selectedPresence = selectedID.flatMap { id in tabs.first { $0.id == id }?.presence }
+    }
+
+    private func syncSelectedPresence() {
+        let next = selectedID.flatMap { id in tabs.first { $0.id == id }?.presence }
+        if next != selectedPresence { selectedPresence = next }
     }
 
     /// Display order: pinned tabs first, then unpinned tabs in `tabs` order

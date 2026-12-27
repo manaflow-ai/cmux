@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextPages
+import CmuxNextBrowserCore
 import ImageIO
 import Foundation
 import os
@@ -84,7 +84,7 @@ final class CEFRuntime {
             guard let self else { return [] }
             return tabsByBrowser.map { browser, tab in
                 let clients: [Int32] = if case .chromiumRendererClients(let ids) = tab.contentProcesses { ids } else { [] }
-                return CEFPageRendererGC.Page(browser: browser, isCmuxPage: CEFPageRendererGC.isCmuxPage(tab.state.url), rendererClients: clients)
+                return CEFPageRendererGC.Page(browser: browser, isCmuxPage: CEFPageRendererGC.isCmuxPage(tab.state.url), rendererClients: clients, isHidden: tab.isContentHidden)
             }
         },
         heapUsed: { [weak self] browser in await CEFPageRendererGC.heapUsed(of: browser, in: self) },
@@ -463,7 +463,7 @@ final class CEFRuntime {
         guard state == .idle, loadTask == nil else { return }
         state = .loading
         preloaded = true
-        let task = newLoadTask(candidate, priority: .utility)
+        let task = newLoadTask(candidate, priority: initializeAfter == nil ? .userInitiated : .utility)
         loadTask = task
         // The reads before CefInitialize (profile root, the kept log, the person's ad blocker) start when the first
         // frame commits, off the main thread, before any page's start needs them (CMUX-571).

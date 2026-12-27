@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 /// The live preview card of computer use (B6): a small view, at the top right of an agent chat, of

@@ -1,5 +1,5 @@
 public import CmuxNextCloud
-public import Foundation
+import Foundation
 import os
 
 extension AcpmuxEnvironment {

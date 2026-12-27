@@ -8,6 +8,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -17,7 +18,7 @@ import {
 } from "react";
 import { focusRoute } from "../../ui/focusRoute";
 import type { Strings } from "../shared/i18n";
-import type { Outline } from "./outline";
+import { outlineHeadingKeys, type Outline } from "./outline";
 import { L } from "./strings";
 
 /** How the panel is open: by pointing (closes when the pointer leaves) or pinned by a click. */
@@ -26,8 +27,11 @@ type OpenState = "hover" | "pinned" | null;
 /** Marks the edges of a scrolling box that have more beyond them (`data-more-above`, `data-more-below`), which styles.css fades. */
 function markEdges(box: HTMLElement | null): void {
   if (!box) return;
-  box.toggleAttribute("data-more-above", box.scrollTop > 0);
-  box.toggleAttribute("data-more-below", box.scrollTop + box.clientHeight < box.scrollHeight - 1);
+  const top = box.scrollTop;
+  const moreAbove = top > 0;
+  const moreBelow = top + box.clientHeight < box.scrollHeight - 1;
+  if (box.hasAttribute("data-more-above") !== moreAbove) box.toggleAttribute("data-more-above", moreAbove);
+  if (box.hasAttribute("data-more-below") !== moreBelow) box.toggleAttribute("data-more-below", moreBelow);
 }
 
 /** Scrolls a box so its child at `index` sits in the middle, as far as the box can scroll. */
@@ -53,6 +57,27 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
   const nav = useRef<HTMLElement | null>(null);
   const rail = useRef<HTMLButtonElement | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
+  const cancelScrollEdgeFrame = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      cancelScrollEdgeFrame.current?.();
+      cancelScrollEdgeFrame.current = null;
+    },
+    [],
+  );
+  const scheduleMarkEdges = (box: HTMLElement) => {
+    if (cancelScrollEdgeFrame.current) return;
+    const win = box.ownerDocument.defaultView;
+    if (win?.requestAnimationFrame) {
+      const id = win.requestAnimationFrame(() => {
+        cancelScrollEdgeFrame.current = null;
+        if (box.isConnected) markEdges(box);
+      });
+      cancelScrollEdgeFrame.current = () => win.cancelAnimationFrame?.(id);
+    } else {
+      markEdges(box);
+    }
+  };
   // Leaving the hover panel while a button is held (e.g. dragging a long outline's scrollbar thumb)
   // keeps it open until the pointer releases outside it.
   const [dragging, setDragging] = useState(false);
@@ -92,8 +117,16 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
       window.removeEventListener("pointercancel", finish, true);
     };
   }, [dragging, open]);
+  const keys = useMemo(() => outlineHeadingKeys(headings), [headings]);
+  const top = useMemo(() => {
+    let min = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < headings.length; i++) {
+      const level = headings[i]!.level;
+      if (level < min) min = level;
+    }
+    return Number.isFinite(min) ? min : 1;
+  }, [headings]);
   if (!show) return null;
-  const top = Math.min(...headings.map((heading) => heading.level));
   const label = strings.t(L.outlineLabel);
   const close = (focusRail: boolean) => {
     setDragging(false);
@@ -141,7 +174,7 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
         >
           {headings.map((heading, index) => (
             <span
-              key={`${heading.pos}:${heading.slug}`}
+              key={keys[index]}
               className="md-outline-dash"
               data-depth={Math.min(heading.level - top, 3)}
               data-active={index === current || undefined}
@@ -149,9 +182,9 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
           ))}
         </button>
         <div className="md-outline-panel" inert={!open} aria-hidden={!open || undefined}>
-          <ol className="md-outline-list" ref={list} onScroll={(event) => markEdges(event.currentTarget)}>
+          <ol className="md-outline-list" ref={list} onScroll={(event) => scheduleMarkEdges(event.currentTarget)}>
             {headings.map((heading, index) => (
-              <li key={`${heading.pos}:${heading.slug}`}>
+              <li key={keys[index]}>
                 <button
                   type="button"
                   className="md-outline-item"

@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -8,7 +9,7 @@ import Testing
 /// 1. Workspace row patches (`patchWorkspaces` -> `patchRowsNow`) with pinned blocks, session tree parents, and settleFinished.
 /// 2. Workspace switch / RenderState builds (`SidebarView.RenderState` + `SidebarView.renderNow` + `resolvedItemInfo`).
 /// 3. Pinned block in-place ticks (`SidebarListView.patchBlocks` + single-pass `blockLayouts`).
-@MainActor @Suite(.serialized) struct SidebarHotPathPerfTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarHotPathPerfTests {
     private static let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
 
     private static func makeBlocks(pinnedCount: Int = 6, tick: Int = 0) -> (SidebarListBlocks, [SidebarSection], SidebarLayoutDocument, [LayoutItemID: SidebarItemInfo]) {
@@ -87,7 +88,10 @@ import Testing
             SidebarSessionTree.shared.state = SidebarSessionTreeState(parents: parents, states: states)
         }
 
-        let sidebar = SidebarView(model: model, design: DesignSettings())
+        // The view applies its design's list preferences to the model on every render, so the setting goes there.
+        let design = DesignSettings()
+        design.sidebarSections.settleFinished = settlesFinished
+        let sidebar = SidebarView(model: model, design: design)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         sidebar.frame = NSRect(x: 0, y: 0, width: 260, height: 800)
@@ -257,6 +261,7 @@ import Testing
 
         // Prime settleCache and parentTitlesCache.
         let parents = try #require(SidebarSessionTree.shared.state?.parents)
+        #expect(model.settlesFinished, "the harness's setting did not reach the model")
         _ = model.settledChats()
         _ = model.parentTitles(parents)
         #expect(model.settleCache?.revision == model.contentRevision)

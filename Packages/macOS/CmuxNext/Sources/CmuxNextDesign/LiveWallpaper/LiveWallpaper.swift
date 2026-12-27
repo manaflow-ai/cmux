@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CCmuxWallpaperFFI
 
 /// One live wallpaper (plans/cmux-next/live-wallpapers.md): a WGSL program the GPU runs for every

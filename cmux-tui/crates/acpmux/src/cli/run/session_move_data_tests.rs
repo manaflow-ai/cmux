@@ -217,7 +217,7 @@ async fn a_failed_rsync_endpoint_ends_without_waiting_for_the_copy_bound() {
     {
         let error = tokio::time::timeout(
             Duration::from_secs(10),
-            copy(None, "", from.to_str().unwrap(), to.to_str().unwrap()),
+            copy(None, "", from.to_str().unwrap(), to.to_str().unwrap(), None),
         )
         .await
         .expect("a failed endpoint closes the relay promptly")
@@ -392,4 +392,215 @@ async fn cancelling_destination_local_copy_reaps_rsync_and_its_descendants() {
             .unwrap(),
         0
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn bridge_cleanup_preserves_unexpected_files_and_symlink_targets() {
+    use std::os::unix::fs::symlink;
+    let parent = tempfile::tempdir().unwrap();
+    let outside = parent.path().join("outside");
+    std::fs::write(&outside, b"keep outside").unwrap();
+    let path = parent.path().join("bridge");
+    let bridge = LocalBridge::create(&path).unwrap();
+    std::fs::write(path.join("from-source"), b"unexpected file").unwrap();
+    symlink(&outside, path.join("to-source")).unwrap();
+    drop(bridge);
+    assert_eq!(std::fs::read(path.join("from-source")).unwrap(), b"unexpected file");
+    assert!(path.join("to-source").symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(outside).unwrap(), b"keep outside");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn copy_accepts_source_and_bridge_paths_with_spaces_and_apostrophes() {
+    // The sender exits first; completion must not wait for the client to close stdin.
+    let source = tempfile::Builder::new().prefix("source with ' quote ").tempdir().unwrap();
+    let target = tempfile::Builder::new().prefix("target with ' quote ").tempdir().unwrap();
+    let from = std::fs::canonicalize(source.path()).unwrap();
+    let parent = std::fs::canonicalize(target.path()).unwrap();
+    let to = parent.join("destination with ' quote");
+    std::fs::create_dir(&to).unwrap();
+    std::fs::write(from.join("payload"), b"quoted paths").unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        copy(None, "", from.to_str().unwrap(), to.to_str().unwrap(), None),
+    )
+    .await
+    .expect("quoted-path fixture is bounded")
+    .unwrap();
+    assert_eq!(std::fs::read(to.join("payload")).unwrap(), b"quoted paths");
+    assert_eq!(std::fs::read_dir(parent).unwrap().count(), 1, "bridge was reclaimed");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn precopy_cooperative_cancel_aborts_mid_copy_and_cleans_stage_dir() {
+    let source = tempfile::tempdir().unwrap();
+    let stage_root = tempfile::tempdir().unwrap();
+    let top = std::fs::canonicalize(source.path()).unwrap();
+    let stages = std::fs::canonicalize(stage_root.path()).unwrap();
+    std::fs::create_dir_all(top.join(".cmux")).unwrap();
+    let roots = ["r0", "r1", "r2", "r3"];
+    std::fs::write(top.join(MANIFEST), serde_json::to_vec(&roots).unwrap()).unwrap();
+    for root in roots {
+        std::fs::create_dir_all(top.join(root)).unwrap();
+        // Multi-megabyte roots keep rsync running long enough to trigger cancel mid-copy.
+        std::fs::write(top.join(root).join("blob"), vec![b'q'; 8 << 20]).unwrap();
+    }
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    let stages_watch = stages.clone();
+    let watcher = async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let saw_stage = std::fs::read_dir(&stages_watch)
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("lane-data."));
+            if saw_stage {
+                let _ = cancel_tx.send(true);
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let _ = cancel_tx.send(true);
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let (res, observed_stage) =
+        tokio::join!(precopy_in(None, "", &top, Some(&stages), cancel_rx), watcher);
+    assert!(observed_stage, "expected stage directory to be created before cancel");
+    let err = res.err().expect("cancelled precopy must return an error");
+    assert!(format!("{err:#}").contains("cancelled"), "expected cancellation error, got: {err:#}");
+    let remaining: Vec<_> = std::fs::read_dir(&stages).unwrap().collect();
+    assert!(
+        remaining.is_empty(),
+        "cooperative cancel must clean up stage directory, left: {remaining:?}"
+    );
+}
+
+#[cfg(unix)]
+mod endpoint_lifecycle_tests {
+    use super::*;
+
+    async fn blocked_endpoint(
+        parent: &Path,
+    ) -> (Endpoint, tokio::process::ChildStdout, std::path::PathBuf) {
+        let path = parent.join(format!(".acpmux-rsync-{}", uuid::Uuid::now_v7()));
+        let bridge = LocalBridge::create(&path).unwrap();
+        // The background child holds stdout while blocked opening the FIFO. EOF
+        // after cancellation therefore proves the entire owned group was ended.
+        let script = format!(
+            "mkfifo {p}/from-source {p}/to-source; cat < {p}/from-source & printf ready; wait",
+            p = quote(path.to_str().unwrap())
+        );
+        let mut cmd = command(None, &script).unwrap();
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let mut endpoint = Endpoint::spawn(cmd, Some(bridge)).unwrap();
+        let mut stdout = endpoint.child.stdout.take().unwrap();
+        let mut ready = [0; 5];
+        tokio::time::timeout(Duration::from_secs(2), stdout.read_exact(&mut ready))
+            .await
+            .expect("fixture starts within its bound")
+            .unwrap();
+        assert_eq!(&ready, b"ready");
+        (endpoint, stdout, path)
+    }
+
+    async fn assert_ended(mut stdout: tokio::process::ChildStdout, bridge: &Path) {
+        let mut remaining = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), stdout.read_to_end(&mut remaining))
+            .await
+            .expect("no descendant may retain the endpoint pipe")
+            .unwrap();
+        assert!(!bridge.exists(), "owned bridge must be reclaimed after cancellation");
+    }
+
+    #[tokio::test]
+    async fn cancellation_kills_owned_fifo_waiters_and_reclaims_the_bridge() {
+        let parent = tempfile::tempdir().unwrap();
+        let (endpoint, stdout, bridge) = blocked_endpoint(parent.path()).await;
+        let result = tokio::time::timeout(Duration::from_millis(10), async move {
+            let _endpoint = endpoint;
+            std::future::pending::<()>().await;
+        })
+        .await;
+        assert!(result.is_err());
+        assert_ended(stdout, &bridge).await;
+    }
+
+    #[test]
+    fn runtime_shutdown_does_not_abandon_endpoint_descendants() {
+        use std::io::Read as _;
+        use std::os::fd::OwnedFd;
+        let parent = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (endpoint, stdout, bridge) = runtime.block_on(blocked_endpoint(parent.path()));
+        let pipe: OwnedFd = stdout.into_owned_fd().unwrap();
+        drop(runtime);
+        let (done, receipt) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut file = std::fs::File::from(pipe);
+            let mut tail = Vec::new();
+            let _ = done.send(file.read_to_end(&mut tail));
+        });
+        drop(endpoint);
+        assert_eq!(
+            receipt
+                .recv_timeout(Duration::from_secs(3))
+                .expect("cleanup survives the async runtime")
+                .unwrap(),
+            0
+        );
+        reader.join().unwrap();
+        assert!(!bridge.exists(), "owned bridge is reclaimed without a runtime");
+    }
+
+    #[tokio::test]
+    async fn receiver_spawn_failure_also_ends_the_already_started_sender() {
+        let parent = tempfile::tempdir().unwrap();
+        let (sender, stdout, bridge) = blocked_endpoint(parent.path()).await;
+        let result = {
+            let _sender = sender;
+            Endpoint::spawn(Command::new(parent.path().join("absent-executable")), None)
+        };
+        assert!(result.is_err());
+        assert_ended(stdout, &bridge).await;
+    }
+
+    #[tokio::test]
+    async fn a_completed_endpoint_cleanup_accepts_independent_writer_exit() {
+        use tokio::io::AsyncReadExt;
+
+        for diagnostics in ["", "buffered diagnostics"] {
+            let cmd = command(None, &format!("printf %s {} >&2", quote(diagnostics))).unwrap();
+            let mut endpoint = Endpoint::spawn(cmd, None).unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), endpoint.child.wait())
+                    .await
+                    .expect("fixture exit is bounded")
+                    .unwrap()
+                    .success()
+            );
+            assert!(endpoint.child.id().is_none());
+            // Observe writer closure even with unread diagnostics and after
+            // Darwin refuses a repeated signal to the already-ended group.
+            tokio::time::timeout(Duration::from_secs(2), endpoint.shutdown())
+                .await
+                .expect("completed endpoint cleanup is bounded")
+                .unwrap();
+            let mut observed = Vec::new();
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                endpoint.child.stderr.as_mut().unwrap().read_to_end(&mut observed),
+            )
+            .await
+            .expect("diagnostics reach EOF")
+            .unwrap();
+            assert_eq!(observed, diagnostics.as_bytes());
+        }
+    }
 }

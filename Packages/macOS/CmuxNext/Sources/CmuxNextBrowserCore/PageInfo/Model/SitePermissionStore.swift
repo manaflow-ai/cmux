@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 public import Observation
 
 /// The single owner of one profile's per-site permission decisions, shared

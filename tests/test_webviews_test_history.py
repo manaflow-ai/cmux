@@ -10,12 +10,14 @@ import io
 import os
 import itertools
 import json
+import multiprocessing
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import contextlib
 import functools
@@ -1800,6 +1802,68 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(result.read_text(), expected)
                 self.assertEqual((root / "webviews/graph").exists(), direct is None)
 
+
+    def test_fetch_verdict_is_skipped_when_known_or_flaky_already_empties_replay(self):
+        base = self.job("react-apps-base-check")
+        step = base[base.index("      - name: Restore the base's webview test history"):]
+        step = step[:step.index("\n      - name:", 10)]
+        body = step[step.index("        run: |\n") + len("        run: |\n"):].splitlines()
+        script = "\n".join(line[10:] for line in itertools.takewhile(lambda line: line.startswith(" " * 10), body))
+
+        def run_case(history_runs, head_map):
+            with tempfile.TemporaryDirectory() as temp:
+                runner = Path(temp, "head-results/runner")
+                runner.mkdir(parents=True)
+                (runner / "webviews_test_results.py").write_text(
+                    (ROOT / "scripts/ci/webviews_test_results.py").read_text(encoding="utf-8"), encoding="utf-8")
+                (runner / "real_history.py").write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+                (runner / "test_reds.py").write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+                called = Path(temp, "fetch-verdict-called")
+                (runner / "webviews_test_history.py").write_text(
+                    "import json, pathlib, runpy, sys\n"
+                    f"CALLED = pathlib.Path({str(called)!r})\n"
+                    "if sys.argv[1] == 'fetch':\n"
+                    "    pathlib.Path(sys.argv[2]).parent.mkdir(parents=True, exist_ok=True)\n"
+                    f"    pathlib.Path(sys.argv[2]).write_text(json.dumps({{'runs': {history_runs!r}}}))\n"
+                    "    sys.exit(0)\n"
+                    "if sys.argv[1] == 'fetch-verdict':\n"
+                    "    CALLED.write_text('1')\n"
+                    "    sys.exit(0)\n"
+                    "if sys.argv[1] == 'fetch-shared':\n"
+                    "    pathlib.Path(sys.argv[3]).write_text(pathlib.Path(sys.argv[2]).read_text())\n"
+                    "    sys.exit(0)\n"
+                    "sys.argv[0] = str(pathlib.Path(__file__).with_name('real_history.py'))\n"
+                    "runpy.run_path(sys.argv[0], run_name='__main__')\n", encoding="utf-8")
+                Path(temp, "scripts/ci").mkdir(parents=True)
+                Path(temp, "scripts/ci/webviews_test_history.py").write_text("print('same')\n", encoding="utf-8")
+                env = git_fixture_env.fixture_env({"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin"})
+                subprocess.run(["git", "init", "-q"], cwd=temp, check=True, env=env)
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"],
+                               cwd=temp, check=True, env=env)
+                head = Path(temp, "head-results/webviews-head-results.json")
+                head.write_text(json.dumps(head_map), encoding="utf-8")
+                output = Path(temp, "output")
+                subprocess.run(["bash", "-e", "-c", script], check=True, capture_output=True, cwd=temp, env={**env,
+                    "RUNNER_TEMP": temp, "HEAD_RESULTS": str(head), "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                    "BASE_REF": "feat-cmux-next", "GITHUB_OUTPUT": str(output)})
+                return called.exists(), output.read_text(encoding="utf-8")
+
+        # 1) known already answers the only head red -> skip fetch-verdict!
+        called, out = run_case(runs(False, keys=["same"]), {TEST: False})
+        self.assertFalse(called, "fetch-verdict must not wait when known already emptied base-replay-files")
+        self.assertIn("replay=0\n", out)
+
+        # 2) flaky-only answers the only head red (flipped on recent base pushes) -> skip fetch-verdict!
+        called, out = run_case(runs(False, True, False, keys=["old1", "old2", "old3"]), {TEST: False})
+        self.assertFalse(called, "fetch-verdict must not wait when flaky-only already emptied base-replay-files")
+        self.assertIn("replay=0\n", out)
+
+        # 3) genuinely unanswered non-flaky red -> must still call fetch-verdict!
+        called, out = run_case([], {TEST: False})
+        self.assertTrue(called, "fetch-verdict must run when unanswered non-flaky files remain")
+        self.assertIn("replay=1\n", out)
+
+
     def test_the_early_base_job_runs_the_replay_its_way_and_never_blocks_the_check(self):
         jobs = _workflow_doc()["jobs"]
         early, check = jobs["react-apps-base-early"], jobs["react-apps-base-check"]
@@ -2136,5 +2200,141 @@ class NoDataIsNoGreen(unittest.TestCase):
                 self.assertTrue(red, f"record {outcome}: the job ends green with no data")
 
 
+
+def _available_cpus_webviews_history():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_webviews_history(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_webviews_history_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_webviews_history():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+    _workflow_doc()
+
+    workers = min(len(work), min(_available_cpus_webviews_history(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_webviews_history(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_webviews_history_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_WEBVIEWS_TEST_HISTORY_SERIAL") != "1"
+        and _available_cpus_webviews_history() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_webviews_history())
     unittest.main()

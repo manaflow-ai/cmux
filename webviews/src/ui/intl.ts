@@ -62,6 +62,15 @@ export const intl = {
     cached("DisplayNames", locales, options, () => new Intl.DisplayNames(locales as string[], options)),
 };
 
+const MAX_DATE_MS = 8.64e15;
+
+/** Format an epoch-ms timestamp with a cached DateTimeFormat, returning "Invalid Date" for
+ *  out-of-range or non-finite values just like `new Date(ms).toLocale*String(...)`. */
+export function formatDate(ms: number, locales?: Locales, options?: Intl.DateTimeFormatOptions): string {
+  if (!Number.isFinite(ms) || Math.abs(Math.trunc(ms)) > MAX_DATE_MS) return "Invalid Date";
+  return intl.DateTimeFormat(locales, options).format(ms);
+}
+
 /** Tests only: start from an empty cache. */
 export function resetIntlCacheForTests(): void {
   cache = new Map();

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ControlOpts, SentAgain } from "../server/control/src/control.ts";
 import { compact } from "../server/control/src/db.ts";
 import { start } from "../server/control/src/main.ts";
 import { controlSuite } from "./control-suite.ts";
@@ -54,6 +55,52 @@ test("a redialed machine is told the last session message taken, and one sent ag
     expect(texts()).toBe(before + 1);
     c.onMachineMessage(th.machineId!, link, { ...ev(1), seq: ["another", 1] }); // the agent process started again
     expect(texts()).toBe(before + 2);
+  } finally {
+    await app.stop();
+  }
+});
+
+test("only an agent that takes a message once gets one twice, and a word neither side knows is passed over", async () => {
+  const app = await start({ port: 0, dataDir: tempDir("test-control-named"), pool: {}, warmAgents: "", idlePauseMs: 0, development: false });
+  try {
+    const c = app.control;
+    const again: SentAgain[] = [];
+    // A counter that throws costs no message: everything below holds with it.
+    (c as unknown as { o: ControlOpts }).o.onSentAgain = (what) => {
+      again.push(what);
+      throw new Error("the host's counter failed");
+    };
+    const t = c.createThread({ agent: "echo", prompt: "Reply with exactly: ok" });
+    for (let i = 0; i < 300 && c.getThread(t.id)!.marks.turn_end === undefined; i++) await Bun.sleep(50);
+    const machineId = c.getThread(t.id)!.machineId!;
+    type Said = { op: string; mid?: string; promptId?: string };
+    /** A link of this machine whose agent is of this kind; what it is sent. */
+    const linked = (takesOnce?: boolean) => {
+      const got: Said[] = [];
+      const link = c.onMachineOpen(machineId, (m) => got.push(m as Said));
+      c.onMachineMessage(machineId, link, { op: "hello", machineId, version: 1, warm: {}, ...(takesOnce ? { takesOnce } : {}) });
+      return { got, link, prompts: () => got.filter((m) => m.op === "session.prompt") };
+    };
+    // An agent from before `takesOnce`: what may have reached it is never sent again.
+    const old = linked();
+    await c.prompt(t.id, "first");
+    expect(old.prompts().length).toBe(1);
+    expect(linked().prompts().length).toBe(0);
+    // An agent of now: again until it says it has it, in order with the Stop of something else, and not after.
+    const a = linked(true);
+    const id = await c.prompt(t.id, "second");
+    expect(a.prompts().map((m) => m.mid)).toEqual([id]);
+    const third = await c.prompt(t.id, "third"); // behind it, and lost with it
+    const b = linked(true);
+    expect(b.prompts().map((m) => m.mid)).toEqual([id, third]);
+    c.onMachineMessage(machineId, b.link, { op: "session.got", mid: third });
+    c.onMachineMessage(machineId, b.link, { op: "session.got", mid: id });
+    expect(linked(true).prompts().length).toBe(0);
+    expect(again).toEqual([id, third].map(() => ({ op: "session.prompt", sends: 2 }))); // told once for each that went twice
+    // This is what an older control plane does with `session.got`: a word it does not know changes nothing.
+    const seen = app.store.events(t.id).length;
+    c.onMachineMessage(machineId, b.link, { op: "no.such.word", mid: id } as never);
+    expect(app.store.events(t.id).length).toBe(seen);
   } finally {
     await app.stop();
   }

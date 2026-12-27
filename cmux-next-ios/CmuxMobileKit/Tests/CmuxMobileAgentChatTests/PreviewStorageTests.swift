@@ -10,7 +10,12 @@ import Testing
         private var remaining: [Data]
         private var received = 0
         private var closed = false
-        init(_ chunks: [Data]) { remaining = chunks }
+        /// The header frame, which a size probe (a read of `length` 0) gets on a channel of its own.
+        let header: Data?
+        init(_ chunks: [Data]) {
+            remaining = chunks
+            header = chunks.first
+        }
         func send(_ data: Data) async throws {}
         func receive() async throws -> Data? {
             lock.withLock {
@@ -47,6 +52,9 @@ import Testing
         var states: AsyncStream<LinkState> { AsyncStream { $0.finish() } }
         func openChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
             #expect(service == "file-preview")
+            // A video's load first probes its size (#85621's streaming check): answer it apart,
+            // so the read that follows still gets its own header and bytes.
+            if args["length"] == "0" { return Channel(channel.header.map { [$0] } ?? []) }
             await rendezvous?.meet()
             return channel
         }

@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// The versioned host handshake: the one value Swift hands the React agent
 /// pane (`webviews/src/agent-session/acpmux`). Everything above it, the

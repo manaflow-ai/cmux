@@ -122,6 +122,15 @@ class TreeLoopIntelWarmupWiring(unittest.TestCase):
         self.assertIs(inputs["include_intel"]["default"], False)
         self.assertIn("inputs.include_intel == true", artifacts["env"]["CMUX_TUI_DARWIN_X86_64"])
 
+    def test_the_artifacts_run_owns_the_intel_key_and_newer_intel_builds_replace_older_ones(self) -> None:
+        artifacts = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text(encoding="utf-8"))
+        inspect = next(s for s in artifacts["jobs"]["tree-preflight"]["steps"] if s.get("id") == "inspect")
+        self.assertIn('${INCLUDE_INTEL:-}" == 1', inspect["run"])
+        build = artifacts["jobs"]["build"]["concurrency"]
+        self.assertIn("intel-prewarm-feat-cmux-next", build["group"])
+        self.assertIn("inputs.include_intel", build["cancel-in-progress"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", build["cancel-in-progress"])
+
 
 if __name__ == "__main__":
     unittest.main()

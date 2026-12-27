@@ -55,8 +55,10 @@ import Testing
         let seen = StagedUpdatePrewarmInstallStopTests.Seen()
         let (gate, open) = AsyncStream<Void>.makeStream()
         defer { open.finish() }
+        let (started, start) = AsyncStream<Void>.makeStream()
         updater.prewarmRunner = { _ in
             await withTaskCancellationHandler {
+                start.yield()
                 for await _ in gate {}
             } onCancel: {
                 seen.cancelled.withLock { $0 = true }
@@ -66,6 +68,9 @@ import Testing
         }
         updater.followStagedUpdate(.ready(version: "2.0.0"))
         #expect(updater.prewarmedBuild == "200")
+        // The pre-warm runs before the quit: a task cancelled before its first step has nothing to stop, and runs its
+        // cancel handler only once it starts.
+        for await _ in started { break }
         _ = updater.prepareForQuit()
         #expect(seen.cancelled.withLock { $0 }, "the app quit with the staged build's pre-warm still running")
         #expect(updater.log.recent.contains("launch pre-warm of 200: stopped for the quit"), "\(updater.log.recent)")

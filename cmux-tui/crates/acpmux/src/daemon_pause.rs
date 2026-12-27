@@ -200,10 +200,7 @@ mod mark_watch {
             };
             off += hdr;
             let len = ev.len as usize;
-            if off.saturating_add(len) > bytes.len() {
-                break;
-            }
-            let raw_name = &bytes[off..off + len];
+            let Some(raw_name) = bytes.get(off..off.saturating_add(len)) else { break };
             off += len;
             if (ev.mask & (libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_IGNORED)) != 0 {
                 return Err(Error::other("inotify watch invalidated"));

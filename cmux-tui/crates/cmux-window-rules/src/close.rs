@@ -58,8 +58,7 @@ impl ClosingTab {
 
 /// Whether `url` is the New Tab page or the blank page.
 pub fn is_new_tab_page(url: &str) -> bool {
-    let url = url.to_lowercase();
-    NEW_TAB_PAGES.contains(&url.as_str())
+    NEW_TAB_PAGES.iter().any(|page| url.eq_ignore_ascii_case(page))
 }
 
 /// A tab that reopens with nothing lost: a page, a New Tab or blank page, a

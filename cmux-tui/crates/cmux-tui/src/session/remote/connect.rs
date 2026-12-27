@@ -218,10 +218,10 @@ impl RemoteSession {
         }
         if self.supports_capability(SHARED_SIZING_CAPABILITY) {
             // Join shared sizing as a terminal client named after this host,
-            // like the Mac and iPhone (docs/shared-terminal-sizing.md).
+            // like the Mac and mobile clients (docs/shared-terminal-sizing.md).
             negotiated.push(SHARED_SIZING_CAPABILITY);
             // The sizing labels read every device kind (an unknown one is
-            // "Device"), so the host may send linux and windows as they are.
+            // "Device"), so the host may send linux, windows and Android as they are.
             if self.supports_capability(OPEN_DEVICE_KINDS_CAPABILITY) {
                 negotiated.push(OPEN_DEVICE_KINDS_CAPABILITY);
             }

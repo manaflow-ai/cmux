@@ -15,13 +15,14 @@ use super::Reader;
 pub const KEY: &str = "slots";
 
 /// schemas/theme/slots.json, also read by `cmux-theme-pack` so the binary carries one copy.
-pub static SCHEMA: &str = include_str!("../../../../../schemas/theme/slots.json");
+pub static SCHEMA: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../schemas/theme/slots.json"));
 
 /// Each shipped slot id with its variant ids, in schemas/theme/slots.json order.
 pub fn known() -> &'static [(String, Vec<String>)] {
     static KNOWN: OnceLock<Vec<(String, Vec<String>)>> = OnceLock::new();
     KNOWN.get_or_init(|| {
-        let schema: Value = serde_json::from_str(SCHEMA).unwrap_or(Value::Null);
+        let schema: Value = serde_json::from_str(&SCHEMA.inflate()).unwrap_or(Value::Null);
         let ids = |list: Option<&Value>| -> Vec<String> {
             list.and_then(Value::as_array)
                 .into_iter()

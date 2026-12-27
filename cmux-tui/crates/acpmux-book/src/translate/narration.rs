@@ -65,46 +65,80 @@ const FINDING_VERBS: &[&str] = &[
     "looks", "turns", "proves", "confirms",
 ];
 
+#[inline]
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
+
+#[inline]
 fn any_eq(words: &[&str], word: &str) -> bool {
     !word.is_empty() && words.iter().any(|w| w.eq_ignore_ascii_case(word))
 }
 
+#[inline]
+fn strip_prefix_ascii_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| s.get(prefix.len()..).unwrap_or_default())
+}
+
+#[inline]
+fn strip_suffix_ascii_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    let start = s.len().checked_sub(suffix.len())?;
+    let tail = s.get(start..)?;
+    tail.eq_ignore_ascii_case(suffix).then(|| s.get(..start).unwrap_or_default())
+}
+
 /// Whether trimmed reply `text` is work narration: one or two sentences, each a progress note.
 pub(super) fn is_work_narration(text: &str) -> bool {
-    let mut sentences = Vec::new();
-    let mut part = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        // A run of three or more dots, or an ellipsis, is one stop.
-        let stop = if ch == '…' {
-            Some('.')
-        } else if ch == '.' && chars.clone().take(2).filter(|c| *c == '.').count() == 2 {
-            while chars.peek() == Some(&'.') {
-                chars.next();
+    let bytes = text.as_bytes();
+    let mut sentence_start = 0usize;
+    let mut count = 0usize;
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        let Some(rest) = text.get(idx..) else { break };
+        let Some(ch) = rest.chars().next() else { break };
+        let ch_len = ch.len_utf8();
+        let stop_end = if ch == '…' {
+            Some(idx + ch_len)
+        } else if ch == '.' && rest.starts_with("...") {
+            let mut end = idx + 3;
+            while bytes.get(end) == Some(&b'.') {
+                end += 1;
             }
-            Some('.')
+            Some(end)
+        } else if matches!(ch, '.' | '!' | '?') {
+            Some(idx + ch_len)
         } else {
-            matches!(ch, '.' | '!' | '?').then_some(ch)
+            None
         };
-        let Some(stop) = stop else {
-            part.push(ch);
+        let Some(end) = stop_end else {
+            idx += ch_len;
             continue;
         };
-        if chars.peek().is_none_or(|next| next.is_whitespace()) {
-            while chars.peek().is_some_and(|next| next.is_whitespace()) {
-                chars.next();
+        let after = text.get(end..).unwrap_or_default();
+        if after.chars().next().is_none_or(char::is_whitespace) {
+            let part = text.get(sentence_start..idx).unwrap_or_default().trim();
+            if !part.is_empty() {
+                count += 1;
+                if count > 2 || !is_note(part) {
+                    return false;
+                }
             }
-            sentences.push(std::mem::take(&mut part));
+            let ws_len = after.len() - after.trim_start().len();
+            idx = end + ws_len;
+            sentence_start = idx;
         } else {
-            part.push(stop);
+            idx = end;
         }
     }
-    sentences.push(part);
-    sentences.retain(|part| !part.trim().is_empty());
-    (1..=2).contains(&sentences.len()) && sentences.iter().all(|part| is_note(part.trim()))
+    let tail = text.get(sentence_start..).unwrap_or_default().trim();
+    if !tail.is_empty() {
+        count += 1;
+        if count > 2 || !is_note(tail) {
+            return false;
+        }
+    }
+    count >= 1
 }
 
 fn is_note(note: &str) -> bool {
@@ -126,12 +160,12 @@ fn is_note(note: &str) -> bool {
 
 /// "Both checks are still running", "The jobs still pending".
 fn is_still_running(note: &str) -> bool {
-    let lower = note.to_ascii_lowercase();
-    let Some(after) = ["both ", "the ", "all "].iter().find_map(|p| lower.strip_prefix(p)) else {
+    let Some(after) = ["both ", "the ", "all "].iter().find_map(|p| strip_prefix_ascii_ci(note, p))
+    else {
         return false;
     };
     ["still running", "still pending", "are running", "are pending"].iter().any(|end| {
-        after.strip_suffix(end).is_some_and(|middle| {
+        strip_suffix_ascii_ci(after, end).is_some_and(|middle| {
             middle.as_bytes().last().is_some_and(|b| !is_word(*b))
                 && !middle.contains([',', ';', ':', '|'])
         })
@@ -140,23 +174,23 @@ fn is_still_running(note: &str) -> bool {
 
 /// The byte length of the action a note opens with, if it opens with one.
 fn action_len(note: &str) -> Option<usize> {
-    let lower = note.to_ascii_lowercase();
-    let bounded = |len: usize| lower.as_bytes().get(len).is_none_or(|b| !is_word(*b));
+    let bytes = note.as_bytes();
+    let bounded = |len: usize| bytes.get(len).is_none_or(|b| !is_word(*b));
     for lead in ["let me ", "i'll ", "i’ll ", "i will "] {
-        if let Some(after) = lower.strip_prefix(lead) {
+        if let Some(after) = strip_prefix_ascii_ci(note, lead) {
             for action in ACTIONS {
                 let len = lead.len() + action.len();
-                if after.starts_with(action) && bounded(len) {
+                if strip_prefix_ascii_ci(after, action).is_some() && bounded(len) {
                     return Some(len);
                 }
             }
         }
     }
     for lead in ["i'm ", "i’m ", "i am ", ""] {
-        if let Some(after) = lower.strip_prefix(lead) {
+        if let Some(after) = strip_prefix_ascii_ci(note, lead) {
             for gerund in GERUNDS {
                 let len = lead.len() + gerund.len();
-                if after.starts_with(gerund) && bounded(len) {
+                if strip_prefix_ascii_ci(after, gerund).is_some() && bounded(len) {
                     return Some(len);
                 }
             }
@@ -165,24 +199,63 @@ fn action_len(note: &str) -> Option<usize> {
     None
 }
 
+fn clean_word<'a>(raw: &str, buf: &'a mut [u8; 64], spill: &'a mut String) -> &'a str {
+    if raw.len() <= buf.len() {
+        let mut n = 0usize;
+        let mut fit = true;
+        for c in raw.chars() {
+            if c.is_alphabetic() || matches!(c, '\'' | '’' | '-') {
+                let len = c.len_utf8();
+                if let Some(dst) = buf.get_mut(n..n + len) {
+                    c.encode_utf8(dst);
+                    n += len;
+                } else {
+                    fit = false;
+                    break;
+                }
+            }
+        }
+        if fit
+            && let Some(slice) = buf.get(..n)
+            && let Ok(s) = std::str::from_utf8(slice)
+        {
+            return s;
+        }
+    }
+    spill.clear();
+    for c in raw.chars() {
+        if c.is_alphabetic() || matches!(c, '\'' | '’' | '-') {
+            spill.push(c);
+        }
+    }
+    spill.as_str()
+}
+
 /// Whether the words after an action hold a finite verb: the action was a gerund subject and the
 /// sentence says what it found. The first word is the action's object, never a verb.
 fn has_finite_verb(rest: &str) -> bool {
-    let words: Vec<String> = rest
-        .split_whitespace()
-        .map(|word| {
-            word.chars().filter(|c| c.is_alphabetic() || matches!(c, '\'' | '’' | '-')).collect()
-        })
-        .collect();
-    words.windows(2).any(|pair| {
-        let [previous, word] = pair else { return false };
-        any_eq(FINDING_VERBS, word)
-            || (word.ends_with("ed")
-                && word.chars().count() >= 4
-                && word.chars().all(char::is_alphabetic)
-                && !word.to_ascii_lowercase().ends_with("eed")
-                && !any_eq(ED_ADJECTIVE_AFTER, previous))
-    })
+    let mut cur_buf = [0u8; 64];
+    let mut cur_spill = String::new();
+    let mut has_prev = false;
+    let mut prev_is_ed_adj = false;
+
+    for raw in rest.split_whitespace() {
+        let word = clean_word(raw, &mut cur_buf, &mut cur_spill);
+        if has_prev {
+            let is_finding = any_eq(FINDING_VERBS, word)
+                || (word.ends_with("ed")
+                    && word.chars().count() >= 4
+                    && word.chars().all(char::is_alphabetic)
+                    && strip_suffix_ascii_ci(word, "eed").is_none()
+                    && !prev_is_ed_adj);
+            if is_finding {
+                return true;
+            }
+        }
+        prev_is_ed_adj = any_eq(ED_ADJECTIVE_AFTER, word);
+        has_prev = true;
+    }
+    false
 }
 
 #[cfg(test)]

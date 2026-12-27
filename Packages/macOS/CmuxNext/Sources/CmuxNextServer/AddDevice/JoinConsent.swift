@@ -1,6 +1,6 @@
 public import Foundation
-public import CmuxNextCloud
 import CryptoKit
+public import CmuxNextCompat
 
 /// What a joined machine's team may do on this Mac only after the person allows it here (the one-line
 /// join's consent gate, contract §5). The join itself grants mesh membership alone; acpmux blocks
@@ -69,7 +69,7 @@ public nonisolated struct JoinStatus: Equatable, Sendable, Decodable {
 
     /// ``isOwn(person:personalTeam:)`` for the person signed in to `auth` (its platform user id, the id
     /// acpmux's join names), false when nobody is signed in.
-    @MainActor public func isOwn(signedIn auth: CloudAuth?) -> Bool {
+    @MainActor public func isOwn(signedIn auth: (any CloudSignedInIdentityProviding)?) -> Bool {
         guard let auth, auth.isSignedIn, let person = auth.platformUserID else { return false }
         return isOwn(person: person, personalTeam: Self.personalTeam(user: person))
     }
@@ -79,7 +79,7 @@ public nonisolated struct JoinStatus: Equatable, Sendable, Decodable {
         "team_" + SHA256.hash(data: Data("personal:\(user)".utf8)).prefix(10).map { String(format: "%02x", $0) }.joined()
     }
 
-    public static func parse(_ data: Data) -> JoinStatus? { try? JSONDecoder().decode(JoinStatus.self, from: data) }
+    public static func parse(_ data: Data) -> JoinStatus? { try? JSONCoders.decode(JoinStatus.self, from: data) }
 }
 
 /// acpmux's consent record (`_acpmux/machine_consent_get`, and `_acpmux/machine_consent_set`'s answer):

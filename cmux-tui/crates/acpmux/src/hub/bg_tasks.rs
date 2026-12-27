@@ -408,9 +408,8 @@ impl Hub {
     ) -> Result<BTreeMap<String, String>, RpcError> {
         let (profile, defaults) = {
             let cfg = self.config.read().await;
-            let profile =
-                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                    .map_err(RpcError::invalid_params)?;
+            let profile = super::resolve::session_profile_for_meta(&cfg, meta)
+                .map_err(RpcError::invalid_params)?;
             (profile, cfg.defaults_for(&meta.harness))
         };
         let profile = self.spawn_profile_for(meta, &profile, &defaults.env).await?;

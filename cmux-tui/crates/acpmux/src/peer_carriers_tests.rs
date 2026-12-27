@@ -724,3 +724,31 @@ async fn tailnet_race_netlab_bench() {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn doubt_or_check_parks_without_500ms_polling_when_idle_and_wakes_on_change() {
+    let (tx, mut rx) = tokio::sync::watch::channel(0u64);
+    let mut check: Option<tokio::time::Interval> = None;
+
+    // Without a shadow and with no doubt ahead, it must park across multiple DOUBT_CHECK intervals.
+    let parked = tokio::time::timeout(
+        Duration::from_secs(5),
+        super::doubt_or_check(&mut check, &mut rx, false, false, None),
+    )
+    .await;
+    assert!(parked.is_err(), "idle doubt_or_check must not wake on 500ms timer");
+    assert!(check.is_none(), "no DOUBT_CHECK interval allocated while idle");
+
+    // A paths_changed notification wakes it immediately.
+    let waker = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tx.send_modify(|n| *n += 1);
+    });
+    let woken = tokio::time::timeout(
+        Duration::from_secs(1),
+        super::doubt_or_check(&mut check, &mut rx, false, false, None),
+    )
+    .await;
+    assert!(woken.is_ok(), "paths_changed wakes parked doubt_or_check immediately");
+    waker.await.unwrap();
+}

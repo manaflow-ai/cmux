@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import CoreGraphics
+import CoreGraphics
 import AppKit
 
 /// Hand-tuned values of the sidebar's rows (Home, the pinned rows and the workspace list), each a Debug Settings

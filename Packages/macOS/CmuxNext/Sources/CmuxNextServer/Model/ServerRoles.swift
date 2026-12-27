@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The roles of the `cmux` binary on a server (server.md section 5).
 public nonisolated enum ServerRole: String, Sendable, Equatable, Codable, CaseIterable {

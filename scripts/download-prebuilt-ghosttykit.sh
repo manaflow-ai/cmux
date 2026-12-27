@@ -117,8 +117,36 @@ ARCHIVE_PATH="$TMP_DIR/$ARCHIVE_BASENAME"
 EXTRACT_DIR="$TMP_DIR/extract"
 mkdir -p "$EXTRACT_DIR"
 
+sha256_file() {
+  python3 -I - "$1" <<'PY'
+import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(1048576), b""):
+        h.update(chunk)
+print(h.hexdigest())
+PY
+}
+
+cow_copy_file() {
+  if [[ "${OSTYPE:-}" == darwin* ]]; then
+    /bin/cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"
+  else
+    cp "$1" "$2"
+  fi
+}
+
+ARCHIVE_VERIFIED_SHA256=""
 archive_matches_checksum() {
-  [ -f "$ARCHIVE_PATH" ] && [ "$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')" = "$EXPECTED_SHA256" ]
+  [ -f "$ARCHIVE_PATH" ] || return 1
+  local digest
+  digest="$(sha256_file "$ARCHIVE_PATH")"
+  if [ "$digest" = "$EXPECTED_SHA256" ]; then
+    ARCHIVE_VERIFIED_SHA256="$digest"
+    return 0
+  fi
+  ARCHIVE_VERIFIED_SHA256=""
+  return 1
 }
 
 # A persistent Mac (an owned CI mini) downloads the same pinned archive for
@@ -147,7 +175,7 @@ store_archive_in_cache() {
   [ -n "$CACHED_ARCHIVE" ] || return 0
   mkdir -p "$ARCHIVE_CACHE_DIR" 2>/dev/null || return 0
   local staged="$ARCHIVE_CACHE_DIR/.incoming.$$.$RANDOM"
-  if cp "$ARCHIVE_PATH" "$staged" 2>/dev/null && mv -f "$staged" "$CACHED_ARCHIVE" 2>/dev/null; then
+  if cow_copy_file "$ARCHIVE_PATH" "$staged" 2>/dev/null && mv -f "$staged" "$CACHED_ARCHIVE" 2>/dev/null; then
     echo "Kept $ARCHIVE_NAME in $ARCHIVE_CACHE_DIR"
   else
     rm -f "$staged" 2>/dev/null || true
@@ -166,7 +194,7 @@ store_archive_in_cache() {
 
 FROM_CACHE=0
 if [ -n "$CACHED_ARCHIVE" ] && [ -f "$CACHED_ARCHIVE" ]; then
-  if cp "$CACHED_ARCHIVE" "$ARCHIVE_PATH" 2>/dev/null && archive_matches_checksum; then
+  if cow_copy_file "$CACHED_ARCHIVE" "$ARCHIVE_PATH" 2>/dev/null && archive_matches_checksum; then
     FROM_CACHE=1
     touch "$CACHED_ARCHIVE" 2>/dev/null || true
     echo "Using cached $ARCHIVE_NAME for ghostty $GHOSTTY_SHA from $ARCHIVE_CACHE_DIR"
@@ -311,7 +339,11 @@ if [ "$FROM_CACHE" -eq 0 ]; then
   fi
 fi
 
-ACTUAL_SHA256="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
+if [ "$ARCHIVE_VERIFIED_SHA256" = "$EXPECTED_SHA256" ]; then
+  ACTUAL_SHA256="$ARCHIVE_VERIFIED_SHA256"
+else
+  ACTUAL_SHA256="$(sha256_file "$ARCHIVE_PATH")"
+fi
 if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
   echo "$ARCHIVE_NAME checksum mismatch" >&2
   echo "Expected: $EXPECTED_SHA256" >&2

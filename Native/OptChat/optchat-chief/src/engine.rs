@@ -212,7 +212,7 @@ pub fn apply_preset(mut choice: EngineChoice, preset: &str) -> Result<EngineChoi
     choice.harness = harness;
     choice.model = model;
     choice.effort = effort;
-    // The compactor runs at the turns' speed (fast only on codex).
+    // The compactor runs at the turns' speed.
     choice.compactor_speed = speed.clone();
     choice.speed = speed;
     choice.compactor_harness = compactor;
@@ -222,24 +222,15 @@ pub fn apply_preset(mut choice: EngineChoice, preset: &str) -> Result<EngineChoi
     Ok(choice)
 }
 
-/// The speeds a Chief engine takes: `default` (the harness's) and `fast`
-/// (codex's priority tier, "2x speed, increased usage").
+/// Built-in adapters support Fast. Other adapters declare it per model.
 pub const SPEEDS: &[&str] = &["default", "fast"];
 
-/// Whether `speed` can run on a `family` harness: Err with the reason when
-/// it cannot (Claude Code's adapter has no fast mode).
 pub fn check_speed(speed: &str, family: crate::acpmux::Family) -> Result<(), String> {
-    use crate::acpmux::Family;
-    match (speed.trim(), family) {
-        ("" | "default", _) | ("fast", Family::Codex) => Ok(()),
-        ("fast", Family::Claude) => Err(
-            "speed fast is not available on a Claude harness: Claude Code's acpmux adapter has no fast mode"
-                .to_owned(),
-        ),
-        ("fast", Family::Other) => {
-            Err("speed fast is available only on a codex harness".to_owned())
-        }
-        (other, _) => Err(format!("speed {other} is not one of {}", SPEEDS.join(", "))),
+    match speed.trim() {
+        "" | "default" => Ok(()),
+        "fast" if family != crate::acpmux::Family::Other => Ok(()),
+        "fast" => Err("this model does not advertise Fast mode".into()),
+        other => Err(format!("speed {other} is not one of {}", SPEEDS.join(", "))),
     }
 }
 

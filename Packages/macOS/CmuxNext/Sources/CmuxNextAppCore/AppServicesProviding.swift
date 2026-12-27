@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 public import CmuxNextDaemonService
 
 /// A value-only view of one app window. Feature modules can consume this seam

@@ -86,3 +86,100 @@ test("typing in the search shows the field at once and the matching rows after t
   });
   expect(container.querySelector('button[data-chat="s-1"]')).not.toBeNull();
 });
+
+test("filtering preserves pinned and activity order, filters by cwd/peer/title, and keeps hover cards working after clear", async () => {
+  const orderedSessions: AcpmuxSessionEntry[] = [
+    {
+      sessionId: "s-old",
+      title: "Payments older task",
+      harness: "claude",
+      peer: "host-alpha",
+      cwd: "/Users/you/work/billing",
+      activityAt: 100,
+    },
+    {
+      sessionId: "s-pinned",
+      title: "Payments pinned task",
+      harness: "codex",
+      peer: "host-beta",
+      cwd: "/Users/you/work/core",
+      pinned: true,
+      activityAt: 50,
+    },
+    {
+      sessionId: "s-new",
+      title: "Payments newest task",
+      harness: "claude",
+      peer: "host-gamma",
+      cwd: "/Users/you/work/checkout",
+      activityAt: 200,
+    },
+    {
+      sessionId: "s-linked",
+      title: "Linked workspace chat",
+      harness: "claude",
+      peer: "host-delta",
+      cwd: "/Users/you/work/linked",
+      activityAt: 300,
+    },
+  ];
+  const ws: BrowserWorkspaces = {
+    available: true,
+    registryId: "r-2",
+    workspaces: [
+      {
+        id: "w-linked",
+        name: "alpha",
+        title: "Alpha workspace",
+        chats: [{ tabId: "t-linked", sessionId: "s-linked", local: true, title: "Old tab title", host: "This Mac" }],
+      },
+    ],
+  };
+  const picked: string[] = [];
+  const page = await renderInDom(
+    <BrowserSidebar sessions={orderedSessions} workspaces={ws} selected="s-new" onSelect={(id) => picked.push(id)} />,
+  );
+  close = page.close;
+  const container = page.container;
+  const flatIds = () =>
+    [...container.querySelectorAll<HTMLButtonElement>("button[data-chat]:not([data-tab])")].map(
+      (btn) => btn.dataset.chat,
+    );
+
+  // Linked local session is excluded from the flat list; pinned sorts first, then activity descending.
+  expect(flatIds()).toEqual(["s-pinned", "s-new", "s-old"]);
+  expect(container.querySelector('button[data-chat="s-new"]')?.getAttribute("aria-current")).toBe("page");
+
+  const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const { act } = await import("react");
+  const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!;
+  const type = async (value: string) => {
+    await act(async () => {
+      setValue.call(input, value);
+      input.dispatchEvent(new input.ownerDocument.defaultView!.Event("input", { bubbles: true }));
+    });
+  };
+
+  // Matches session title while preserving pinned -> newest -> oldest order.
+  await type("PAYMENTS");
+  expect(flatIds()).toEqual(["s-pinned", "s-new", "s-old"]);
+
+  // Matches cwd and peer.
+  await type("host-alpha");
+  expect(flatIds()).toEqual(["s-old"]);
+  await type("/work/checkout");
+  expect(flatIds()).toEqual(["s-new"]);
+
+  // Matches linked workspace by its renamed session title.
+  await type("linked workspace chat");
+  expect(container.querySelector("details[data-workspace='w-linked']")).not.toBeNull();
+  expect(flatIds()).toEqual([]);
+
+  // Clear restores full list, selection click works, and hover card still opens on focus.
+  await type("");
+  expect(flatIds()).toEqual(["s-pinned", "s-new", "s-old"]);
+  const pinnedButton = container.querySelector<HTMLButtonElement>('button[data-chat="s-pinned"]')!;
+  await act(async () => pinnedButton.click());
+  expect(picked).toEqual(["s-pinned"]);
+  expect(await factsCardText(pinnedButton)).toBe("Payments pinned taskhost-beta/Users/you/work/core");
+});

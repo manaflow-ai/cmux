@@ -1,0 +1,18 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 29).
+[step.nightly-next-gates-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Nightly next gates unit tests"
+about = "unit tests for .github/nightly-next-gates.toml and scripts/cmux-next/request-nightly-next.sh"
+needs = []
+inputs = [
+  "ci/steps.d/nightly-next-gates-unit.toml",
+  "tests/test_nightly_next_gates.py",
+  ".github/nightly-next-gates.toml",
+  "scripts/cmux-next/request-nightly-next.sh",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_nightly_next_gates.py"

@@ -1,4 +1,5 @@
-//! The document as bytes for the app (its decoder: MessagesLabHome's MarkdownBridge.swift).
+//! Compact binary encoding of [`Document`] and `&[Block]` for the C FFI (`src/ffi.rs`). The
+//! macOS app decodes these bytes straight into its own `MDBlock` / `MDText` model.
 //!
 //! Little endian. A string is a u32 byte count then UTF-8; a count is a u32.
 //!
@@ -22,35 +23,98 @@ pub const KIND_LIST: u8 = 4;
 pub const KIND_TABLE: u8 = 5;
 pub const KIND_RULE: u8 = 6;
 
-/// A whole document.
+/// A whole document, pre-sized in one allocation.
 pub fn document(doc: &Document) -> Vec<u8> {
-    let mut w = Writer::default();
+    let cap = 1usize.saturating_add(blocks_size(&doc.blocks));
+    let mut w = Writer { out: Vec::with_capacity(cap) };
     w.u8(u8::from(doc.is_rich));
     w.blocks(&doc.blocks);
     w.out
 }
 
-/// Blocks alone (a stream's tail): count, blocks.
+/// Blocks alone (a stream's tail): count, blocks, pre-sized in one allocation.
 pub fn blocks(blocks: &[Block]) -> Vec<u8> {
-    let mut w = Writer::default();
+    let mut w = Writer { out: Vec::with_capacity(blocks_size(blocks)) };
     w.blocks(blocks);
     w.out
 }
 
-#[derive(Default)]
+fn str_size(s: &str) -> usize {
+    4usize.saturating_add(s.len())
+}
+
+fn text_size(t: &Text) -> usize {
+    let mut n = str_size(&t.string).saturating_add(4);
+    for s in &t.spans {
+        n = n.saturating_add(11);
+        if let Some(l) = &s.link {
+            n = n.saturating_add(str_size(l));
+        }
+        if let Some(i) = &s.image {
+            n = n.saturating_add(str_size(i));
+        }
+    }
+    n
+}
+
+fn blocks_size(blocks: &[Block]) -> usize {
+    let mut n = 4usize;
+    for b in blocks {
+        n = n.saturating_add(10);
+        match &b.kind {
+            Kind::Paragraph(t) => n = n.saturating_add(text_size(t)),
+            Kind::Heading(_, t) => n = n.saturating_add(1).saturating_add(text_size(t)),
+            Kind::Code { lang, text, .. } => {
+                n = n
+                    .saturating_add(str_size(lang))
+                    .saturating_add(str_size(text))
+                    .saturating_add(1);
+            }
+            Kind::Quote(inner) => n = n.saturating_add(blocks_size(inner)),
+            Kind::List(l) => {
+                n = n.saturating_add(13);
+                for item in &l.items {
+                    n = n
+                        .saturating_add(str_size(&item.marker))
+                        .saturating_add(1)
+                        .saturating_add(blocks_size(&item.blocks));
+                }
+            }
+            Kind::Table(t) => {
+                n = n.saturating_add(4).saturating_add(t.aligns.len()).saturating_add(4);
+                for h in &t.header {
+                    n = n.saturating_add(text_size(h));
+                }
+                n = n.saturating_add(4);
+                for r in &t.rows {
+                    n = n.saturating_add(4);
+                    for c in r {
+                        n = n.saturating_add(text_size(c));
+                    }
+                }
+            }
+            Kind::Rule => {}
+        }
+    }
+    n
+}
+
 struct Writer {
     out: Vec<u8>,
 }
 
 impl Writer {
+    #[inline]
     fn u8(&mut self, v: u8) {
         self.out.push(v);
     }
 
+    #[inline]
     fn u32(&mut self, v: usize) {
         self.out.extend_from_slice(&u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes());
     }
 
+    #[inline]
     fn str(&mut self, s: &str) {
         self.u32(s.len());
         self.out.extend_from_slice(s.as_bytes());

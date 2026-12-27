@@ -14,13 +14,18 @@ back) in the same change; that row is then skipped. Adding a row: the pattern mu
 
   python3 -I scripts/cmux-next/check-removed-ui.py [--root DIR] [--list FILE] [--json]
 """
+from __future__ import annotations
+
 import argparse
+import contextlib
 import io
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -35,6 +40,52 @@ SKIP = re.compile(
     r"|\.(test|spec)\.[cm]?[jt]sx?$|Tests?\.swift$|\.md$|\.xcstrings$|\.snap$"
 )
 TEXT_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".css", ".html", ".swift", ".rs", ".json", ".toml", ".py")
+_REGEX_META = frozenset(".^$*+?{}[]()")
+_SAFE_ESCAPES = frozenset(".-/:_\\+*?()[]{}^$|\"'<> =,;!@#%&~`")
+
+
+def _extract_literal_needles(pattern: str, flags: int) -> tuple[bytes, ...] | None:
+    """Sound UTF-8 byte substrings required by every match of `pattern`, or None when general regex."""
+    if (flags & ~re.U) != 0 or "(?" in pattern:
+        return None
+    if "\r" in pattern or "\n" in pattern or "\ufffd" in pattern:
+        return None
+    branches: list[bytes] = []
+    cur: list[str] = []
+    i = 0
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "|":
+            if not cur:
+                return None
+            branches.append("".join(cur).encode("utf-8"))
+            cur = []
+            i += 1
+        elif ch == "\\":
+            if i + 1 >= n:
+                return None
+            nxt = pattern[i + 1]
+            if nxt == "b":
+                # Zero-width word boundary: the surrounding literal core must still appear verbatim.
+                i += 2
+            elif nxt in _SAFE_ESCAPES:
+                cur.append(nxt)
+                i += 2
+            else:
+                return None
+        elif ch in _REGEX_META:
+            return None
+        else:
+            cur.append(ch)
+            i += 1
+    if not cur:
+        return None
+    branches.append("".join(cur).encode("utf-8"))
+    # Deduplicate and drop needles that strictly contain a shorter needle (a in raw => ab in raw is redundant).
+    uniq = list(dict.fromkeys(branches))
+    pruned = tuple(b for b in uniq if not any(other != b and other in b for other in uniq))
+    return pruned or None
 
 
 def load(path):
@@ -59,6 +110,7 @@ def load(path):
                 else None
             )
             pat_s = row["pattern"]
+            row["_needles_b"] = _extract_literal_needles(pat_s, compiled.flags)
             # ASCII-safe bytes prefilter only when raw un-normalized bytes (CRLF, multi-byte UTF-8) cannot diverge.
             if (
                 pat_s.isascii()
@@ -79,7 +131,12 @@ def load(path):
 
 
 def tracked(root, paths):
-    out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", *paths], capture_output=True, check=True)
+    out = subprocess.run(
+        ["git", "-C", root, "ls-files", "-z", "--", *paths],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
     return [p for p in out.stdout.decode().split("\0") if p and p.endswith(TEXT_EXT) and not SKIP.search(p)]
 
 
@@ -96,6 +153,7 @@ def hits(root, row):
     pat = row["_re"]
     pat_ml = row.get("_re_ml")
     pat_b = row.get("_re_b")
+    needles_b = row.get("_needles_b")
     for rel in tracked(root, row["paths"]):
         full = os.path.join(root, rel)
         try:
@@ -103,7 +161,13 @@ def hits(root, row):
                 raw = f.read()
         except FileNotFoundError:  # sparse checkout
             continue
-        if pat_b is not None and pat_b.search(raw) is None:
+        if needles_b is not None:
+            for needle in needles_b:
+                if needle in raw:
+                    break
+            else:
+                continue
+        elif pat_b is not None and pat_b.search(raw) is None:
             continue
         text = raw.decode("utf-8", errors="replace")
         if "\r" in text:
@@ -112,6 +176,62 @@ def hits(root, row):
             continue
         found.extend(_line_hits(rel, text, pat))
     return found
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+_BATCH_ROOT: str = ""
+_BATCH_WORK: list[tuple[str, list[int]]] = []
+_BATCH_ROWS: list[tuple[tuple[bytes, ...] | None, re.Pattern[bytes] | None, re.Pattern[str] | None, re.Pattern[str]]] = []
+
+
+def _scan_batch_slice(bounds: tuple[int, int]) -> list[tuple[int, list[tuple[str, int, str]]]]:
+    start, end = bounds
+    root = _BATCH_ROOT
+    work = _BATCH_WORK
+    row_specs = _BATCH_ROWS
+    join = os.path.join
+    out: list[tuple[int, list[tuple[str, int, str]]]] = []
+    for i in range(start, end):
+        rel, row_idxs = work[i]
+        try:
+            with open(join(root, rel), "rb") as f:
+                raw = f.read()
+        except FileNotFoundError:  # sparse checkout
+            continue
+        text = None
+        for idx in row_idxs:
+            needles_b, pat_b, pat_ml, pat = row_specs[idx]
+            if needles_b is not None:
+                for needle in needles_b:
+                    if needle in raw:
+                        break
+                else:
+                    continue
+            elif pat_b is not None and pat_b.search(raw) is None:
+                continue
+            if text is None:
+                text = raw.decode("utf-8", errors="replace")
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
+            if pat_ml is not None and pat_ml.search(text) is None:
+                continue
+            file_hits = _line_hits(rel, text, pat)
+            if file_hits:
+                out.append((idx, file_hits))
+    return out
 
 
 def _batch_hits(root, active_rows):
@@ -155,44 +275,46 @@ def _batch_hits(root, active_rows):
         for rel in rels:
             file_to_rows.setdefault(rel, []).append(idx)
 
-    # Combined bytes regex for rows with ASCII-safe bytes patterns (single C scan per file).
-    all_bytes_safe = all(row.get("_re_b") is not None for row in active_rows)
-    combined_b = None
-    if all_bytes_safe and len(active_rows) > 1:
-        try:
-            combined_b = re.compile(
-                b"|".join(b"(?:" + row["pattern"].encode("ascii") + b")" for row in active_rows),
-                re.M,
-            )
-            # Only use combined_b if all rows share the same ignorecase/flags (default 0).
-            if any(row["_re"].flags & ~re.U for row in active_rows):
-                combined_b = None
-        except re.error:
-            combined_b = None
-
+    work = list(file_to_rows.items())
+    row_specs = [
+        (row.get("_needles_b"), row.get("_re_b"), row.get("_re_ml"), row["_re"])
+        for row in active_rows
+    ]
     results = {row["id"]: [] for row in active_rows}
-    for rel, row_idxs in file_to_rows.items():
-        try:
-            with open(os.path.join(root, rel), "rb") as f:
-                raw = f.read()
-        except FileNotFoundError:  # sparse checkout
-            continue
-        if combined_b is not None and combined_b.search(raw) is None:
-            continue
-        text = None
-        for idx in row_idxs:
-            row = active_rows[idx]
-            pat_b = row.get("_re_b")
-            if pat_b is not None and pat_b.search(raw) is None:
-                continue
-            if text is None:
-                text = raw.decode("utf-8", errors="replace")
-                if "\r" in text:
-                    text = text.replace("\r\n", "\n").replace("\r", "\n")
-            pat_ml = row.get("_re_ml")
-            if pat_ml is not None and pat_ml.search(text) is None:
-                continue
-            results[row["id"]].extend(_line_hits(rel, text, row["_re"]))
+    if not work:
+        return results
+
+    global _BATCH_ROOT, _BATCH_WORK, _BATCH_ROWS
+    _BATCH_ROOT = root
+    _BATCH_WORK = work
+    _BATCH_ROWS = row_specs
+    try:
+        n_items = len(work)
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            n_items >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_batch_slice", None) is _scan_batch_slice
+        ):
+            chunk_size = max(128, (n_items + workers * 2 - 1) // (workers * 2))
+            slices = [(i, min(i + chunk_size, n_items)) for i in range(0, n_items, chunk_size)]
+            try:
+                with _managed_fork_pool(workers) as pool:
+                    batches = list(pool.map(_scan_batch_slice, slices))
+            except (OSError, ValueError):
+                batches = [_scan_batch_slice((0, n_items))]
+        else:
+            batches = [_scan_batch_slice((0, n_items))]
+    finally:
+        _BATCH_ROOT = ""
+        _BATCH_WORK = []
+        _BATCH_ROWS = []
+
+    row_ids = [row["id"] for row in active_rows]
+    for batch in batches:
+        for idx, file_hits in batch:
+            results[row_ids[idx]].extend(file_hits)
     return results
 
 

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Why the app could not reach an acpmux daemon, so the banner and the log name
 /// the cause instead of only "did not start".

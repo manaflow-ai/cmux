@@ -86,7 +86,7 @@ IMPORT_BASELINE = frozenset((
     "CmuxNextResources", "CmuxNextSettingsWindow",
     "CmuxNextTerminal")))
 TARGET = re.compile(r'^\s*\.(target|testTarget|executableTarget)\(\s*$')
-IMPORT = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|package|internal|private|fileprivate)\s+)?import\s+(\w+)")
+IMPORT = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|package|internal|private|fileprivate)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)")
 
 OPEN = re.compile(r"^(\s*)dependencies: \[\s*" + re.escape(MARKER) + r"\s*$")
 NAME = re.compile(r'^\s*name: "([^"]+)",\s*$')
@@ -476,7 +476,7 @@ def manifest_targets(text: str, _code: str | None = None,
 
 
 # Prefilter regex: omitting leading \b lets CPython SRE use fast C literal search for b"import" (superset, exact check follows).
-_RAW_IMPORT_MOD_B = re.compile(rb"import[\t\x0b\x0c\r ]+([A-Za-z0-9_]+)")
+_RAW_IMPORT_MOD_B = re.compile(rb"import[\t\x0b\x0c\r ]+(?:(?:typealias|struct|class|enum|protocol|let|var|func)[\t\x0b\x0c\r ]+)?([A-Za-z0-9_]+)")
 _SCAN_INTERESTING_B: dict[str, tuple[frozenset[bytes], frozenset[str]]] = {}
 
 
@@ -484,10 +484,21 @@ def _swift_files_in(folder: Path) -> list[str]:
     if not folder.is_dir():
         return []
     out: list[str] = []
-    for dirpath, _, filenames in os.walk(folder):
-        for fname in filenames:
-            if fname.endswith(".swift"):
-                out.append(os.path.join(dirpath, fname))
+    stack = [os.fspath(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".swift"):
+                            out.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     out.sort()
     return out
 

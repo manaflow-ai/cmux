@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// hostd's `surface` sources by tab: `d~<display>` to this Mac's displays (``MacDisplaySurfaceSources``),
 /// every other tab to the phone tabs' simulators (``SimulatorSurfaceSources``; nil when SimulatorKit does not load).

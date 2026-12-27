@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 extension StatusIndicatorView {
     /// A loading spinner for chrome (the palette's search bar, sidebar notices, a remote pane's

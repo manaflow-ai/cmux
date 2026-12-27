@@ -1,6 +1,6 @@
+public import CmuxNextWakeups
 public import AppKit
 public import CmuxNextDesign
-import CmuxNextBrowserCore
 import Foundation
 import WebKit
 
@@ -8,7 +8,7 @@ import WebKit
 // protocol), so a host never reaches into ``PageWebView/webKitView`` for them: a script, a picture
 // of the page, the next drawn frame, and extra message handlers. A function's value is
 // ``PageWebView/callPageFunction(_:arguments:)``.
-extension PageWebView {
+extension PageWebView: ChromiumPasteAndMatchStyleHost {
     /// Whether a Chromium page shows the document now (``engineDecision`` may still say Chromium
     /// while the page starts).
     public var showsChromium: Bool { chromiumSession != nil }
@@ -134,9 +134,8 @@ extension PageWebView {
     /// ``clearAreaSnapshot()`` with every part of the page in it.
     private func wholeClearAreaSnapshot() async -> NSImage? {
         guard let page = chromiumSession?.page else { return try? await webViewIfLoaded?.takeSnapshot(configuration: nil) }
-        tracePicture("ask", "png-clear")
-        let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams)
-        tracePicture("reply", "png-clear")
+        let heldAway = holdAwayDrawing(); defer { if heldAway { releaseAwayDrawing() } }
+        tracePicture("ask", "png-clear"); let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams); tracePicture("reply", "png-clear")
         guard let json, let data = await Self.screenshotData(json) else { return nil }
         return await chromiumPicture(data)
     }
@@ -284,8 +283,8 @@ extension PageWebView {
     /// elsewhere): the window follows its view only when told (`CEFHostView.pagesNeedUpdate`).
     public func chromiumWindowMoved() {
         guard chromiumSession != nil, let window else { return }
-        NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window,
-                                        userInfo: [browserPagesForceUpdateKey: true])
+        NotificationCenter.default.post(name: browserChildWindowPagesNeedUpdateName, object: window,
+                                        userInfo: [browserPagesForceUpdateKeyName: true])
     }
 
     /// WebKit's next presentation update (the layer tree the window shows), then `body`.

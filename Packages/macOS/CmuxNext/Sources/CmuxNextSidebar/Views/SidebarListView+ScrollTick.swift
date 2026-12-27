@@ -88,6 +88,9 @@ extension SidebarListViewComponents {
     /// blocked, of 1,847 while scrolling 1,450 workspaces (sample-scroll 2026-12-07). A scroll dismisses a pending or
     /// shown card on its next wheel event anyway, so the card of the row the pointer rests on is the one that shows.
     func pointerEvent(_ event: NSEvent) {
+        if groupNameClick.isWaiting, event.type == .mouseMoved {
+            groupNameClick.pointerMoved(to: convert(event.locationInWindow, from: nil), now: event.timestamp)
+        }
         guard let window else { return updateHover(event.locationInWindow) }
         let screen = window.convertPoint(toScreen: event.locationInWindow)
         guard screen == scrollTick.pointerSent else {

@@ -134,8 +134,8 @@ extension WorkspaceRowView {
         // (with one machine listed it draws none). No line draws it (Leo 2026-10-30: "remove the second
         // line"), and the detail now holds only the facts the person turned on, so it is said on its own,
         // never matched against them: a branch named like the machine is no proof the machine was said
-        // (review of #28510 at 4acab8c2).
-        if let spoken = content.machineLabel ?? content.machine?.name { parts.append(spoken) }
+        // (review of #28510 at 4acab8c2). An expanded row's third line, read above, already says it.
+        if !content.metaNamesMachine, let spoken = content.machineLabel ?? content.machine?.name { parts.append(spoken) }
         parts += presence.map(Strings.presenceLine)
         return parts.joined(separator: ", ")
     }

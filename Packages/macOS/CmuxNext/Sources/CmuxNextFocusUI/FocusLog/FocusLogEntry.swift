@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One line of the focus log (``FocusLog``): a keyboard focus change, what it went from and
 /// to, what caused it, and the call stack that made it. Never carries typed text.

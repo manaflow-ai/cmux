@@ -8,6 +8,8 @@
 //!   given folders, and its facts (branch, HEAD, changes, unpushed commits,
 //!   last activity, bytes, ignored build output).
 //! - [`owner`]: the session `wt new` recorded as a worktree's owner.
+//! - [`made`]: whether cmux made a worktree: the only ones an automatic pass
+//!   acts on.
 //! - [`policy`]: a verdict per worktree from those facts, the sessions that
 //!   use it, the programs registered as working in it and how full its disk is: kept (in use,
 //!   recent, or unsafe to archive) or reclaimed (finished, idle and pushed,
@@ -40,7 +42,9 @@ mod external;
 mod finished_memo;
 mod git;
 pub mod inventory;
+mod inventory_fs;
 pub mod ledger;
+pub mod made;
 pub mod never_delete;
 pub mod owner;
 mod park;

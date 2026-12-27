@@ -262,7 +262,7 @@ struct State {
     /// A list in flight to the server, by [`list_key`] -> the chats asking it since: one ask goes
     /// to the server, so a burst of chats never queues more answers than it holds (lane-gh closes
     /// on its 33rd unwritten one).
-    list_waiters: HashMap<String, Vec<(u64, Value)>>,
+    list_waiters: HashMap<String, std::collections::VecDeque<(u64, Value)>>,
     /// When the last chat or call left; the idle stop counts from here.
     last_left: Option<std::time::Instant>,
     /// An idle stop waits: the next one leaving arms none.
@@ -554,11 +554,11 @@ fn on_client(st: &mut State, client: u64, mut m: Value) {
                 return;
             }
             if let Some(waiters) = list.as_ref().and_then(|k| st.list_waiters.get_mut(k)) {
-                waiters.push((client, id));
+                waiters.push_back((client, id));
                 return;
             }
             if let Some(k) = &list {
-                st.list_waiters.insert(k.clone(), Vec::new());
+                st.list_waiters.insert(k.clone(), std::collections::VecDeque::new());
             }
             st.next += 1;
             let g = st.next;
@@ -655,9 +655,9 @@ fn leave(pool: &Arc<Pool>, sh: &Arc<Shared>, id: u64) {
                 return true;
             }
             let Some(k) = &p.list else { return false };
-            match list_waiters.get_mut(k).filter(|w| !w.is_empty()) {
-                Some(w) => {
-                    (p.client, p.id) = w.remove(0);
+            match list_waiters.get_mut(k).and_then(std::collections::VecDeque::pop_front) {
+                Some(next) => {
+                    (p.client, p.id) = next;
                     true
                 }
                 None => {

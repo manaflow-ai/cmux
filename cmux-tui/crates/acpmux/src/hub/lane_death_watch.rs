@@ -210,9 +210,10 @@ impl Hub {
                         crate::peer_health::HEALTH_FRESH_MS,
                         GRACE_MS,
                     )
+                    && let Some(row) = row.as_object_mut()
                 {
-                    row["stuckReason"] = json!("host_no_progress");
-                    row["stuckSince"] = json!(since.max(stalled));
+                    row.insert("stuckReason".to_owned(), json!("host_no_progress"));
+                    row.insert("stuckSince".to_owned(), json!(since.max(stalled)));
                 }
                 (key, host, row)
             })

@@ -58,7 +58,7 @@ extension CmuxNextCloud.CloudChatFocus {
         let shown = named ?? shownTab(of: pane, services: services)
         guard let target = cloudChat(shownBy: shown, byPerson: byPerson, namesPlace: placed, services: services) ?? cloudChat(showingPage: page, byPerson: byPerson, namesPlace: placed, services: services) else { return false }
         let child = shown.map { v2Chat(owning: $0, services: services) != nil } ?? false
-        if child, !offersCloudTools(target, services: services) { services.registry.refuse(WorkspaceVerbStrings.cloudChatClosed); return true }
+        if child, services.agentTabs.cloudOpenToolOverride == nil, !offersCloudTools(target, services: services) { services.registry.refuse(WorkspaceVerbStrings.cloudChatClosed); return true }
         let place = CloudToolPlace.resolve(fromChat: !child, splitDown: split.map { $0 == .down })
         return openOnCloud(kind, chat: target, in: controller, cwd: cwd, typing: typing, url: url, split: split, byPerson: invocation.isPersonsOwnRun, place: place, services: services)
     }
@@ -107,7 +107,7 @@ extension CmuxNextCloud.CloudChatFocus {
             guard services.machines.daemon(forTab: tab).isLocal, let record = tab.agentSession, services.agentTabs.hostKind(record, listedHere: true) != .remote else { return nil }
             return (link, nil, chat.key)
         }
-        guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
+        guard let daemon = (try? services.machines.agentDaemon(forTab: tab)) ?? services.agentTabs.peerName(of: tab.id, machine: services.machines.daemon(forTab: tab).machineID).flatMap({ services.machines.peerDaemon(peer: $0) }) else { return nil }
         return (link, daemon, chat.key)
     }
 

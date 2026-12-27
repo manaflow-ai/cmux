@@ -13,9 +13,12 @@
 //! Equivalence: for any data, `HomeOrder::rows` of a window equals the same
 //! cut of [`home_inbox`](crate::home_inbox) (`tests` below, random data).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
-use crate::home::{SortKey, activity_key, build_row, channels_of, listed};
+use crate::home::{
+    SortKey, build_row, build_row_with_channel, channels_mask, is_deleted_chiefs_direct_flag,
+};
 use crate::{HomeInboxInput, HomeRow, Summary};
 
 /// One conversation's head as the order reads it: the summary (its last
@@ -95,8 +98,10 @@ fn plain_agent_id(id: &str) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct HomeOrder {
     ids: Vec<String>,
-    index: HashMap<String, usize>,
-    channels: BTreeSet<String>,
+    /// Built lazily on first `HomeWindow::Ids` lookup so `HomeOrder::new`,
+    /// `digest()`, and `Range` reads pay zero HashMap construction or id clones.
+    index: OnceLock<HashMap<String, usize>>,
+    channels: HashSet<String>,
 }
 
 impl HomeOrder {
@@ -111,32 +116,37 @@ impl HomeOrder {
     /// of scope left out. Channels are found over every head, as the whole
     /// list's rows are.
     pub fn scoped(heads: &[HomeHead<'_>], input: &HomeInboxInput<'_>, scope: HomeScope) -> Self {
-        let channels = channels_of(heads.iter().map(|head| head.summary), input.me);
-        let held: Vec<&HomeHead<'_>> = heads
-            .iter()
-            .filter(|head| scope.holds(head.summary) && listed(head.summary, input, &channels))
-            .collect();
-        // Each time's sort key once, not on every comparison (a sort of N
-        // heads compares N log N times): the key of a key is itself.
-        let times: Vec<std::borrow::Cow<'_, str>> =
-            held.iter().map(|head| activity_key(head.activity_at)).collect();
-        let mut keyed: Vec<SortKey<'_>> = held
-            .iter()
-            .zip(&times)
-            .map(|(head, time)| {
-                let state = input.states.get(&head.summary.id).copied().unwrap_or_default();
-                SortKey {
-                    pinned: state.pinned,
-                    pin_position: state.pin_position.filter(|_| state.pinned),
-                    activity_at: time,
-                    id: &head.summary.id,
-                }
-            })
-            .collect();
-        keyed.sort_by(SortKey::cmp_list);
-        let ids: Vec<String> = keyed.iter().map(|key| key.id.to_owned()).collect();
-        let index = ids.iter().enumerate().map(|(at, id)| (id.clone(), at)).collect();
-        Self { ids, index, channels }
+        let is_channel = channels_mask(heads.iter().map(|h| h.summary), heads.len(), input.me);
+        let has_states = !input.states.is_empty();
+        let mut channels = HashSet::new();
+        let mut keyed: Vec<(SortKey<'_>, usize)> = Vec::with_capacity(heads.len());
+        for (orig_idx, head) in heads.iter().enumerate() {
+            let ch = is_channel.get(orig_idx).copied().unwrap_or(false);
+            if ch {
+                channels.insert(head.summary.id.clone());
+            }
+            if !scope.holds(head.summary) || is_deleted_chiefs_direct_flag(head.summary, input, ch)
+            {
+                continue;
+            }
+            let state = if has_states {
+                input.states.get(&head.summary.id).copied().unwrap_or_default()
+            } else {
+                Default::default()
+            };
+            keyed.push((
+                SortKey::new(
+                    state.pinned,
+                    state.pin_position.filter(|_| state.pinned),
+                    head.activity_at,
+                    &head.summary.id,
+                ),
+                orig_idx,
+            ));
+        }
+        keyed.sort_unstable_by(|a, b| a.0.cmp_list(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let ids: Vec<String> = keyed.iter().map(|(key, _)| key.id.to_owned()).collect();
+        Self { ids, index: OnceLock::new(), channels }
     }
 
     /// Rows in the whole list.
@@ -147,6 +157,16 @@ impl HomeOrder {
     /// The list's ids in order.
     pub fn ids(&self) -> &[String] {
         &self.ids
+    }
+
+    fn index(&self) -> &HashMap<String, usize> {
+        self.index.get_or_init(|| {
+            let mut map = HashMap::with_capacity(self.ids.len());
+            for (at, id) in self.ids.iter().enumerate() {
+                map.insert(id.clone(), at);
+            }
+            map
+        })
     }
 
     /// The window's rows as (index in the list, id), in list order. An id
@@ -162,10 +182,11 @@ impl HomeOrder {
                 .map(|(at, id)| (at, id.as_str()))
                 .collect(),
             HomeWindow::Ids(asked) => {
+                let index = self.index();
                 let mut found: Vec<(usize, &str)> = asked
                     .iter()
                     .filter_map(|id| {
-                        let at = *self.index.get(id)?;
+                        let at = *index.get(id)?;
                         Some((at, self.ids.get(at)?.as_str()))
                     })
                     .collect();
@@ -189,16 +210,41 @@ impl HomeOrder {
     }
 }
 
+/// Formats `value` as lowercase hexadecimal without going through `core::fmt`.
+#[inline]
+fn format_hex_u64(mut value: u64) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    if value == 0 {
+        return "0".to_owned();
+    }
+    let mut buf = [0u8; 16];
+    let mut pos = 16usize;
+    while value != 0 {
+        pos = pos.saturating_sub(1);
+        let nibble = (value & 0xf) as usize;
+        if let Some(dst) = buf.get_mut(pos)
+            && let Some(&ch) = HEX.get(nibble)
+        {
+            *dst = ch;
+        }
+        value >>= 4;
+    }
+    let slice = buf.get(pos..).unwrap_or_default();
+    String::from_utf8_lossy(slice).into_owned()
+}
+
 /// FNV-1a 64 over each id and a newline, lowercase hex.
 pub fn order_digest<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for id in ids {
-        for byte in id.bytes().chain(std::iter::once(b'\n')) {
+        for &byte in id.as_bytes() {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
+        hash ^= u64::from(b'\n');
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    format!("{hash:x}")
+    format_hex_u64(hash)
 }
 
 /// A window of `summaries`' Home rows, each with its index in the list, and
@@ -208,16 +254,72 @@ pub fn home_inbox_window(
     input: &HomeInboxInput<'_>,
     window: &HomeWindow,
 ) -> (Vec<(usize, HomeRow)>, usize) {
-    let heads: Vec<HomeHead<'_>> = summaries.iter().map(HomeHead::of).collect();
-    let order = HomeOrder::new(&heads, input);
-    let by_id: HashMap<&str, &Summary> =
-        summaries.iter().map(|summary| (summary.id.as_str(), summary)).collect();
-    let rows = order
-        .select(window)
-        .into_iter()
-        .filter_map(|(at, id)| by_id.get(id).map(|summary| (at, order.row(summary, input))))
-        .collect();
-    (rows, order.total())
+    let is_channel = channels_mask(summaries.iter(), summaries.len(), input.me);
+    let has_states = !input.states.is_empty();
+    let mut keyed: Vec<(SortKey<'_>, usize)> = Vec::with_capacity(summaries.len());
+    for (orig_idx, summary) in summaries.iter().enumerate() {
+        let ch = is_channel.get(orig_idx).copied().unwrap_or(false);
+        if is_deleted_chiefs_direct_flag(summary, input, ch) {
+            continue;
+        }
+        let state = if has_states {
+            input.states.get(&summary.id).copied().unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        keyed.push((
+            SortKey::new(
+                state.pinned,
+                state.pin_position.filter(|_| state.pinned),
+                crate::home::activity_of(summary),
+                &summary.id,
+            ),
+            orig_idx,
+        ));
+    }
+    let total = keyed.len();
+    let cmp_entry = |a: &(SortKey<'_>, usize), b: &(SortKey<'_>, usize)| {
+        a.0.cmp_list(&b.0).then_with(|| a.1.cmp(&b.1))
+    };
+
+    match window {
+        HomeWindow::Range { offset, limit } => {
+            if *limit == 0 || *offset >= total {
+                return (Vec::new(), total);
+            }
+            let end = offset.saturating_add(*limit).min(total);
+            if end < total {
+                keyed.select_nth_unstable_by(end, cmp_entry);
+            }
+            let top = keyed.get_mut(..end).unwrap_or_default();
+            top.sort_unstable_by(cmp_entry);
+            let mut rows = Vec::with_capacity(end.saturating_sub(*offset));
+            for (at, &(_, orig_idx)) in top.iter().enumerate().skip(*offset) {
+                if let Some(summary) = summaries.get(orig_idx) {
+                    let ch = is_channel.get(orig_idx).copied().unwrap_or(false);
+                    rows.push((at, build_row_with_channel(summary, input, ch)));
+                }
+            }
+            (rows, total)
+        }
+        HomeWindow::Ids(asked) => {
+            if asked.is_empty() || total == 0 {
+                return (Vec::new(), total);
+            }
+            let wanted: HashSet<&str> = asked.iter().map(String::as_str).collect();
+            keyed.sort_unstable_by(cmp_entry);
+            let mut rows = Vec::with_capacity(wanted.len().min(total));
+            for (at, (_, orig_idx)) in keyed.into_iter().enumerate() {
+                if let Some(summary) = summaries.get(orig_idx)
+                    && wanted.contains(summary.id.as_str())
+                {
+                    let ch = is_channel.get(orig_idx).copied().unwrap_or(false);
+                    rows.push((at, build_row_with_channel(summary, input, ch)));
+                }
+            }
+            (rows, total)
+        }
+    }
 }
 
 #[cfg(test)]

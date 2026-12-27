@@ -159,13 +159,13 @@ public final class OwnerPanicForwarder: Sendable {
 
     private func loadState() -> State? {
         guard let data = try? Data(contentsOf: stateFile) else { return nil }
-        return try? JSONDecoder().decode(State.self, from: data)
+        return try? JSONCoders.decode(State.self, from: data)
     }
 
     private func save(_ state: State) {
         do {
             try FileManager.default.createDirectory(at: stateFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
+            try JSONCoders.encode(state).write(to: stateFile, options: .atomic)
         } catch {
             logger.error("owner panic forwarder state not saved: \(String(describing: error), privacy: .public)")
         }

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The ids of the built-in palette scopes (plans/cmux-next/palette-scopes.md
 /// section 3.5).

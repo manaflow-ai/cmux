@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// What a sidebar workspace hover card shows (u3320: "We also need to make it more
 /// customizable"), from `sidebar.hoverCards.*` in cmux.json; the settings applier writes it into

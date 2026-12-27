@@ -1,6 +1,6 @@
-public import CmuxNextAgentIntegrations
-public import CmuxNextDesign
-public import Foundation
+import CmuxNextAgentIntegrations
+import CmuxNextDesign
+import Foundation
 public import Observation
 
 /// The tool window: one screen for one tool, Agents (first run), Import

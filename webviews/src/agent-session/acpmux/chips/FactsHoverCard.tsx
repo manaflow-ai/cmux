@@ -9,9 +9,20 @@
 // The card (FactsCard.tsx, with the card glass and Base UI's positioner) is its own chunk: a trigger
 // draws without it, and the first trigger fetches it once the page is idle, so a hover finds it
 // loaded. A card asked for before then opens when the chunk arrives.
-import { useId, useState, type FocusEvent, type PointerEvent, type ReactNode, useEffect } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { lazyChunk } from "../../../lazyChunk";
-import { useHoverCard } from "./useHoverCard";
+import { movedFrom, slidUnderStillPointer, trackPointerRest, type PointerPlace } from "../../../ui/scrollHover";
+import { useHoverCard, type HoverCard } from "./useHoverCard";
 import { useDescription } from "./useDescription";
 import "./factsCard.css";
 
@@ -47,10 +58,15 @@ function loadFactsCardWhenIdle(): Promise<FactsCardModule> {
   return idleLoad;
 }
 
+/** Starts the one idle preload without subscribing idle trigger rows to React state updates. */
+function scheduleIdleFactsCard(): void {
+  if (factsCard || idleLoad) return;
+  void loadFactsCardWhenIdle();
+}
+
 /**
- * The card's module: at once when it is loaded; else from when the page is idle, or as soon as the
- * chunk arrives when `wanted` (the card was asked for first). Once there, the card stays drawn
- * (closed) under its trigger, as it was before the split.
+ * The card's module: at once when it is loaded; else loaded immediately when `wanted` (an active
+ * card opened before the idle fetch finished).
  */
 function useFactsCard(wanted: boolean): FactsCardModule | undefined {
   const [module, setModule] = useState(factsCard);
@@ -66,6 +82,192 @@ function useFactsCard(wanted: boolean): FactsCardModule | undefined {
     };
   }, [module, wanted]);
   return module;
+}
+
+type FactsActivation =
+  | { mode: "focus"; target: HTMLElement }
+  | { mode: "hover"; target: HTMLElement; point: { x: number; y: number } };
+
+/**
+ * Lightweight trigger state for an idle `WithFacts` row: avoids allocating `HoverBridge`, wheel
+ * listeners, or post-mount `setAnchor` state updates until the row actually receives hover intent
+ * or keyboard focus.
+ */
+function useLazyFactsTrigger() {
+  const anchorRef = useRef<HTMLElement | null>(null);
+  const handlersRef = useRef<HoverCard["trigger"] | null>(null);
+  const parkedRef = useRef<PointerPlace | null>(null);
+  const cancelledRef = useRef(false);
+  const [activation, setActivation] = useState<FactsActivation | null>(null);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    trackPointerRest();
+    scheduleIdleFactsCard();
+  }, []);
+
+  const attachAnchor = useCallback((element: HTMLElement | null) => {
+    anchorRef.current = element;
+    setAnchor((current) => {
+      if (element === null) return current === null ? current : null;
+      return current !== null && current !== element ? element : current;
+    });
+  }, []);
+
+  const syncAnchor = useCallback((fallback: HTMLElement) => {
+    const target = anchorRef.current ?? fallback;
+    setAnchor((current) => (current === target ? current : target));
+    return target;
+  }, []);
+
+  const registerHandlers = useCallback((handlers: HoverCard["trigger"] | null) => {
+    handlersRef.current = handlers;
+  }, []);
+
+  const consumeCancelled = useCallback(() => {
+    const wasCancelled = cancelledRef.current;
+    cancelledRef.current = false;
+    return wasCancelled;
+  }, []);
+
+  const onPointerEnter = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      const target = syncAnchor(event.currentTarget);
+      if (handlersRef.current) {
+        handlersRef.current.onPointerEnter(event);
+        return;
+      }
+      cancelledRef.current = false;
+      if (slidUnderStillPointer(event)) {
+        parkedRef.current = { x: event.clientX, y: event.clientY };
+        return;
+      }
+      parkedRef.current = null;
+      setActivation({ mode: "hover", target, point: { x: event.clientX, y: event.clientY } });
+    },
+    [syncAnchor],
+  );
+
+  const onPointerMove = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      if (handlersRef.current) {
+        syncAnchor(event.currentTarget);
+        handlersRef.current.onPointerMove(event);
+        return;
+      }
+      const still = parkedRef.current;
+      if (!still || !movedFrom(still, event)) return;
+      parkedRef.current = null;
+      cancelledRef.current = false;
+      const target = syncAnchor(event.currentTarget);
+      setActivation({ mode: "hover", target, point: { x: event.clientX, y: event.clientY } });
+    },
+    [syncAnchor],
+  );
+
+  const onPointerLeave = useCallback((event: PointerEvent<HTMLElement>) => {
+    parkedRef.current = null;
+    if (handlersRef.current) {
+      handlersRef.current.onPointerLeave(event);
+      return;
+    }
+    cancelledRef.current = true;
+  }, []);
+
+  const onFocus = useCallback(
+    (event: FocusEvent<HTMLElement>) => {
+      const target = syncAnchor(event.currentTarget);
+      parkedRef.current = null;
+      if (handlersRef.current) {
+        handlersRef.current.onFocus(event);
+        return;
+      }
+      cancelledRef.current = false;
+      setActivation({ mode: "focus", target });
+    },
+    [syncAnchor],
+  );
+
+  const onBlur = useCallback(() => {
+    if (handlersRef.current) {
+      handlersRef.current.onBlur();
+      return;
+    }
+    cancelledRef.current = true;
+  }, []);
+
+  return {
+    attachAnchor,
+    activation,
+    anchor,
+    registerHandlers,
+    consumeCancelled,
+    trigger: {
+      onPointerEnter,
+      onPointerMove,
+      onPointerLeave,
+      onFocus,
+      onBlur,
+    },
+  };
+}
+
+/**
+ * Mounted as a sibling only after a trigger receives hover intent or focus. Owns `useHoverCard`
+ * and `FactsCard` so idle list rows pay zero hover-card hooks, refs, wheel listeners, or closed
+ * tooltip trees while the trigger element itself never unmounts.
+ */
+function ActiveFactsCard({
+  activation,
+  anchor,
+  side,
+  lines,
+  registerHandlers,
+  consumeCancelled,
+}: {
+  activation: FactsActivation;
+  anchor: HTMLElement | null;
+  side: "top" | "bottom";
+  lines: readonly HoverFact[];
+  registerHandlers: (handlers: HoverCard["trigger"] | null) => void;
+  consumeCancelled: () => boolean;
+}) {
+  const hover = useHoverCard(undefined, activation.mode === "focus");
+  const card = useFactsCard(hover.open);
+  const startedRef = useRef(false);
+  const latestTrigger = useRef(hover.trigger);
+  const latestStart = useRef({ startFocus: hover.startFocus, startHover: hover.startHover, dismiss: hover.dismiss });
+
+  useLayoutEffect(() => {
+    latestTrigger.current = hover.trigger;
+    latestStart.current = { startFocus: hover.startFocus, startHover: hover.startHover, dismiss: hover.dismiss };
+  });
+
+  useLayoutEffect(() => {
+    registerHandlers({
+      onPointerEnter: (event) => latestTrigger.current.onPointerEnter(event),
+      onPointerMove: (event) => latestTrigger.current.onPointerMove(event),
+      onPointerLeave: (event) => latestTrigger.current.onPointerLeave(event),
+      onFocus: (event) => latestTrigger.current.onFocus(event),
+      onBlur: () => latestTrigger.current.onBlur(),
+    });
+    if (!startedRef.current) {
+      startedRef.current = true;
+      if (consumeCancelled()) {
+        latestStart.current.dismiss();
+      } else if (activation.mode === "focus") {
+        latestStart.current.startFocus(activation.target);
+      } else {
+        latestStart.current.startHover(activation.target, activation.point);
+      }
+    }
+    return () => {
+      registerHandlers(null);
+    };
+  }, [activation, consumeCancelled, registerHandlers]);
+
+  if (!card) return null;
+  return <card.FactsCard anchor={hover.open ? anchor : null} side={side} lines={lines} card={hover.card} />;
 }
 
 /** One line of a facts card: a value, and what it is when the value alone does not say. */
@@ -90,14 +292,27 @@ export interface FactsTrigger {
 
 /** The facts that say something: a fact with no value is left out. */
 function shown(facts: readonly (HoverFact | false | null | undefined)[]): HoverFact[] {
-  return facts.filter(
-    (fact): fact is HoverFact => !!fact && typeof fact.value === "string" && fact.value.trim() !== "",
-  );
+  const out: HoverFact[] = [];
+  for (let i = 0; i < facts.length; i += 1) {
+    const fact = facts[i];
+    if (fact && typeof fact.value === "string" && fact.value.trim() !== "") out.push(fact);
+  }
+  return out;
 }
 
 /** Its facts as one sentence for screen readers. */
 function spoken(facts: readonly HoverFact[]): string {
-  return facts.map((fact) => (fact.label ? `${fact.label}: ${fact.value}` : fact.value)).join(", ");
+  if (facts.length === 1) {
+    const only = facts[0]!;
+    return only.label ? `${only.label}: ${only.value}` : only.value;
+  }
+  let text = "";
+  for (let i = 0; i < facts.length; i += 1) {
+    const fact = facts[i]!;
+    if (i > 0) text += ", ";
+    text += fact.label ? `${fact.label}: ${fact.value}` : fact.value;
+  }
+  return text;
 }
 
 /**
@@ -120,18 +335,25 @@ export function WithFacts({
   children: (trigger: FactsTrigger) => ReactNode;
 }) {
   const lines = shown(facts);
-  const hover = useHoverCard();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const id = useId();
-  const card = useFactsCard(hover.open);
-  if (lines.length === 0) return <>{children({ ref: setAnchor })}</>;
+  const lazy = useLazyFactsTrigger();
+  if (lines.length === 0) return <>{children({ ref: lazy.attachAnchor })}</>;
   return (
     <>
-      {children({ ref: setAnchor, "aria-describedby": id, ...hover.trigger })}
+      {children({ ref: lazy.attachAnchor, "aria-describedby": id, ...lazy.trigger })}
       <span id={id} hidden>
         {spoken(lines)}
       </span>
-      {card && <card.FactsCard anchor={hover.open ? anchor : null} side={side} lines={lines} card={hover.card} />}
+      {lazy.activation && (
+        <ActiveFactsCard
+          activation={lazy.activation}
+          anchor={lazy.anchor}
+          side={side}
+          lines={lines}
+          registerHandlers={lazy.registerHandlers}
+          consumeCancelled={lazy.consumeCancelled}
+        />
+      )}
     </>
   );
 }

@@ -167,6 +167,44 @@ impl<'a> MoveEnd<'a> {
         self.call(m, params, Wait::Finish, true).await
     }
 
+    /// One bounded attempt of `m` on the current connection without reconnecting on drop,
+    /// allowing concurrent pipelined requests to share `&self`.
+    pub(crate) async fn call_once(&self, m: &str, params: Value, wait: Wait) -> Result<Value> {
+        let wait = match wait {
+            Wait::Page => Some(self.waits.0),
+            Wait::Finish => Some(self.waits.1),
+            Wait::Turn => None,
+        };
+        let asked = self.client().request(m, params);
+        match wait {
+            None => asked.await,
+            Some(wait) => match tokio::time::timeout(wait, asked).await {
+                Ok(answer) => answer,
+                Err(_) => Err(anyhow::Error::new(Stalled(format!(
+                    "no answer to {m} from the {} within {}s",
+                    self.what,
+                    wait.as_secs()
+                )))),
+            },
+        }
+    }
+
+    /// Reconnect after a dropped or stalled connection error, or return the error when this end
+    /// has no reconnect target.
+    pub(crate) async fn recover_drop(&mut self, e: anyhow::Error) -> Result<()> {
+        if self.reach.is_none() {
+            return Err(e);
+        }
+        eprintln!(
+            "acpmux: the connection to the move's {} dropped ({e:#}); reconnecting",
+            self.what
+        );
+        if let Err(again) = self.reopen().await {
+            return Err(e.context(format!("{again:#}")));
+        }
+        Ok(())
+    }
+
     /// `m` with `params`, its answer within `wait`. A dropped or stalled connection is opened
     /// again, and with `retry` the request is asked again on it; without, the dropped error is
     /// the answer, and the end is connected again for whatever the caller asks next.
@@ -177,54 +215,37 @@ impl<'a> MoveEnd<'a> {
         wait: Wait,
         retry: bool,
     ) -> Result<Value> {
-        let wait = match wait {
-            Wait::Page => Some(self.waits.0),
-            Wait::Finish => Some(self.waits.1),
-            Wait::Turn => None,
-        };
         loop {
-            let asked = self.client().request(m, params.clone());
-            let answer = match wait {
-                None => asked.await,
-                Some(wait) => match tokio::time::timeout(wait, asked).await {
-                    Ok(answer) => answer,
-                    Err(_) => Err(anyhow::Error::new(Stalled(format!(
-                        "no answer to {m} from the {} within {}s",
-                        self.what,
-                        wait.as_secs()
-                    )))),
-                },
-            };
-            let e = match answer {
+            let e = match self.call_once(m, params.clone(), wait).await {
                 Err(e) if dropped(&e) && self.reach.is_some() => e,
                 other => return other,
             };
-            eprintln!(
-                "acpmux: the connection to the move's {} dropped ({e:#}); reconnecting",
-                self.what
-            );
-            if let Err(again) = self.reopen().await {
-                return Err(e.context(format!("{again:#}")));
-            }
-            if !retry {
+            if retry {
+                self.recover_drop(e).await?;
+            } else {
+                eprintln!(
+                    "acpmux: the connection to the move's {} dropped ({e:#}); reconnecting",
+                    self.what
+                );
+                if let Err(again) = self.reopen().await {
+                    return Err(e.context(format!("{again:#}")));
+                }
                 return Err(e);
             }
         }
     }
 }
 
-/// A client of the daemon `reach` names, initialized, and the forward it goes through.
+/// A client of the daemon `reach` names, initialized once, and the forward it goes through.
 pub(crate) async fn connect_reach(reach: &Reach) -> Result<(Arc<Client>, Option<Forward>)> {
-    let (client, forward) = match reach {
-        Reach::Socket { path } => (Client::connect(path).await?, None),
+    match reach {
+        Reach::Socket { path } => Ok((Client::connect_named(path, "acpmux-move").await?, None)),
         Reach::Ssh { host, socket } => {
             let forward = Forward::open(host, socket).await?;
-            (Client::connect(&forward.local).await?, Some(forward))
+            let client = Client::connect_named(&forward.local, "acpmux-move").await?;
+            Ok((client, Some(forward)))
         }
-    };
-    let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"}});
-    client.request(method::INITIALIZE, hello).await?;
-    Ok((client, forward))
+    }
 }
 
 /// A move under way, as its journal entry keeps it (`moves/<transferId>.json`).

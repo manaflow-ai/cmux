@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextCompat
-public import CmuxNextWakeups
+import CmuxNextWakeups
 public import Foundation
 
 /// ``NotificationSoundPlaying`` with `NSSound`: one instance per sound, kept, so a burst never

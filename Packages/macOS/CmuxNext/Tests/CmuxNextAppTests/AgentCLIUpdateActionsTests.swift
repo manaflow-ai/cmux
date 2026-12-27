@@ -11,7 +11,7 @@ import Testing
 /// Settings and palette use the production registry binding; the owner boundary
 /// records requests and returns terminal receipts without running a package manager.
 @MainActor struct AgentCLIUpdateActionsTests {
-    typealias JSONValue = CmuxNextSettings.JSONValue
+    typealias JSONValue = CmuxNextDaemon.JSONValue
     @MainActor final class Owner {
         var starts: [(AgentCLIFamily, String)] = []
         var captures = 0
@@ -79,7 +79,7 @@ import Testing
                 }
                 var value = try JSONValue.parse(Data(result.utf8)).objectValue ?? [:]
                 value["terminal_id"] = .string(receipt.path.terminalID.rawValue)
-                return try JSONDecoder().decode(AgentCLIJobStatus.self, from: Data(JSONValue.object(value).compactText.utf8))
+                return try JSONDecoder().decode(AgentCLIJobStatus.self, from: try JSONEncoder().encode(JSONValue.object(value)))
             }, resolve: resolve)
         }
 
@@ -90,7 +90,7 @@ import Testing
                 "cli": .string(cli.rawValue), "revision": "1", "replayed": false,
                 "path": ["kind": "terminal", "workspace_id": .string("ws_" + suffix), "screen_id": .string("screen_" + suffix),
                     "pane_id": .string("pane_" + suffix), "tab_id": .string("tab_" + suffix), "terminal_id": .string("term_" + suffix)]]
-            return try JSONDecoder().decode(AgentCLIJobReceipt.self, from: Data(value.compactText.utf8))
+            return try JSONDecoder().decode(AgentCLIJobReceipt.self, from: try JSONEncoder().encode(value))
         }
     }
 
@@ -107,8 +107,8 @@ import Testing
         return (owner, updates, registry)
     }
 
-    private func page(_ key: String = "original-operation", user: Bool = true) -> PageCallContext {
-        .init(page: "cmux.settings", opid: key, userGesture: user, gestureEvent: user ? 1 : nil)
+    private func page(_ key: String = "original-operation", user: Bool = true) -> AgentCLIUpdatePageContext {
+        .init(authorized: user, opid: key)
     }
 
     @Test func settingsUsesTheOwnersFamilyAndOriginalKeyInsteadOfTheProfileName() async throws {
@@ -154,7 +154,7 @@ import Testing
         do {
             _ = try await updates.runSettings(id: nil, context: page(user: false), registry: registry)
             Issue.record("page without a gesture updated")
-        } catch let error as PageError { #expect(error.code == PageNativeOp.userOnlyCode) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.code == PageNativeOp.userOnlyCode) }
         for origin in [ActionOrigin.script, .cli, .user] {
             var invocation = ActionInvocation(origin: origin)
             if origin == .user { invocation.callerApp = "example.app" }
@@ -225,7 +225,7 @@ import Testing
         do {
             _ = try await updates.runSettings(id: nil, context: page("refused-batch"), registry: registry)
             Issue.record("a refused family reported success")
-        } catch let error as PageError { #expect(error.message.contains("claude")) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.message.contains("claude")) }
         #expect(owner.starts.map { $0.0.rawValue } == ["claude", "codex"])
         let jobs = try #require(updates.state.arrayValue)
         #expect(jobs.map { $0["cli"] } == ["codex"] && jobs.first?["state"] == "created")
@@ -396,7 +396,7 @@ import Testing
         do {
             _ = try await updates.runSettings(id: "work-profile", context: page("failed-start"), registry: registry)
             Issue.record("a failed start reported success")
-        } catch let error as PageError { #expect(error.message.contains("codex")) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.message.contains("codex")) }
         #expect(updates.state.arrayValue?.first?["state"] == "unknown")
         await updates.refresh()
         #expect(updates.state.arrayValue?.isEmpty == true)

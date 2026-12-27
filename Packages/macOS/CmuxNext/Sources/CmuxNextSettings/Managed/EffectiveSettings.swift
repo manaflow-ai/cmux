@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Device-scoped values from the policy of the device's managing team
 /// (spec/enterprise.md 4.4, decision E3). Keys are cmux.json key paths.

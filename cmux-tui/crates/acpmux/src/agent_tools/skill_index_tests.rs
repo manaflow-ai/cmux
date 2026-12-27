@@ -60,7 +60,7 @@ fn a_session_without_tools_gets_no_index() {
 fn bundled_agents_skill_contains_cli_mechanics_not_chat_policy() {
     let text = super::super::SKILL_FILES
         .iter()
-        .find_map(|(path, text)| (*path == "agents/SKILL.md").then_some(*text))
+        .find_map(|(path, text)| (*path == "agents/SKILL.md").then(|| text.inflate()))
         .expect("bundled agents skill");
     assert!(!text.contains("Never ask the user to allow"), "chat policy leaked into the CLI skill");
     assert!(

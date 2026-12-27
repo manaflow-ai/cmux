@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A visible app contribution that can be mounted inside Session Info.
 public nonisolated struct AppSessionInfoPanel: Sendable, Hashable, Identifiable {

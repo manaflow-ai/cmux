@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_invite">Inviter</string>
+    <string name="team_invite_to">Inviter à rejoindre %1$s</string>
+    <string name="team_invite_action">Inviter dans l’équipe</string>
+    <string name="team_invite_message">La personne recevra une invitation par e-mail.</string>
+    <string name="team_invite_email">E-mail</string>
+    <string name="team_invite_invalid_email">Saisissez une adresse e-mail valide.</string>
+    <string name="team_invite_sent">Invitation envoyée</string>
+    <string name="team_invite_failed">Impossible d’envoyer l’invitation.</string>
+    <string name="team_invite_unavailable">Les liens d’invitation nécessitent le service cmux.</string>
+    <string name="team_appearance_action">Modifier la couleur et l’icône</string>
+    <string name="team_copy_name">Copier le nom de l’équipe</string>
+</resources>

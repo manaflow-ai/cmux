@@ -29,19 +29,35 @@ const NFKD: DecomposingNormalizerBorrowed<'static> = DecomposingNormalizerBorrow
 const COMBINING_CLASS: CanonicalCombiningClassMapBorrowed<'static> =
     CanonicalCombiningClassMapBorrowed::new();
 
-/// The folded form of `text`, for substring matching.
-pub fn fold(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+/// Appends the folded form of `text` to `out`.
+pub(crate) fn fold_into(text: &str, out: &mut String) {
+    if text.is_ascii() {
+        out.reserve(text.len());
+        for &b in text.as_bytes() {
+            out.push(char::from(b.to_ascii_lowercase()));
+        }
+        return;
+    }
+    out.reserve(text.len());
     for ch in NFKD.normalize_iter(text.chars()) {
         if is_combining_mark(ch) {
             continue;
         }
         for lower in ch.to_lowercase() {
             if !is_combining_mark(lower) {
-                push_case_folded(&mut out, lower);
+                push_case_folded(out, lower);
             }
         }
     }
+}
+
+/// The folded form of `text`, for substring matching.
+pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut out = String::with_capacity(text.len());
+    fold_into(text, &mut out);
     out
 }
 

@@ -74,4 +74,108 @@ import Testing
         #expect(!harness.sidebar.list.groupEditor.isVisible)
         #expect(harness.toggles == 1, "\(harness.intents)")
     }
+
+    @Test func movingPointerAwayAfterClickingNameFlushesFoldImmediately() throws {
+        let harness = try Harness()
+        defer { harness.sidebar.list.groupEditor.hide(); harness.window.close() }
+        let header = try harness.header
+        header.layoutSubtreeIfNeeded()
+        let name = header.titleFrame
+        let clickPoint = NSPoint(x: name.midX, y: name.midY)
+        try harness.click(at: clickPoint)
+        #expect(harness.toggles == 0)
+        #expect(harness.sidebar.list.groupNameClick.isWaiting)
+
+        // Sub-threshold jitter keeps waiting so double-click rename is not disrupted.
+        let jitterLocation = header.convert(NSPoint(x: clickPoint.x + 2, y: clickPoint.y), to: nil)
+        let jitter = try #require(NSEvent.mouseEvent(
+            with: .mouseMoved, location: jitterLocation, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+        ))
+        harness.sidebar.list.mouseMoved(with: jitter)
+        #expect(harness.toggles == 0)
+        #expect(harness.sidebar.list.groupNameClick.isWaiting)
+
+        // Moving away past the drag threshold flushes the fold immediately.
+        let awayLocation = header.convert(NSPoint(x: clickPoint.x + SidebarPress.dragThreshold + 4, y: clickPoint.y), to: nil)
+        let moved = try #require(NSEvent.mouseEvent(
+            with: .mouseMoved, location: awayLocation, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+        ))
+        harness.sidebar.list.mouseMoved(with: moved)
+        #expect(harness.toggles == 1)
+        #expect(!harness.sidebar.list.groupNameClick.isWaiting)
+    }
+
+    @Test func lateDoubleClickWithinSystemIntervalRevertsEarlyFoldAndRenames() throws {
+        let harness = try Harness()
+        defer {
+            harness.sidebar.list.inlineRename.end(commit: false)
+            harness.sidebar.list.groupEditor.hide()
+            harness.window.close()
+        }
+        let header = try harness.header
+        header.layoutSubtreeIfNeeded()
+        let name = header.titleFrame
+        let location = header.convert(NSPoint(x: name.midX, y: name.midY), to: nil)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        let down1 = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: location, modifierFlags: [], timestamp: t0,
+            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        let up1 = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: location, modifierFlags: [], timestamp: t0 + 0.05,
+            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
+        ))
+        harness.sidebar.list.mouseDown(with: down1)
+        harness.sidebar.list.mouseUp(with: up1)
+        // Simulate fast cap expiring (250 ms after click 1, still inside macOS 500 ms double-click interval).
+        harness.sidebar.list.groupNameClick.flush(now: t0 + 0.25)
+        #expect(harness.toggles == 1)
+
+        // Click 2 arrives at 300 ms: reverts the early fold and enters inline rename.
+        let down2 = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: location, modifierFlags: [], timestamp: t0 + 0.30,
+            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1
+        ))
+        harness.sidebar.list.mouseDown(with: down2)
+        #expect(harness.toggles == 2, "late double-click must revert the early fold")
+        #expect(harness.sidebar.list.inlineRename.isActive, "late double-click must still open inline rename")
+    }
+
+    @Test func slowPressPastFastCapFoldsImmediatelyOnMouseUp() throws {
+        let harness = try Harness()
+        defer { harness.sidebar.list.groupEditor.hide(); harness.window.close() }
+        let header = try harness.header
+        header.layoutSubtreeIfNeeded()
+        let name = header.titleFrame
+        let location = header.convert(NSPoint(x: name.midX, y: name.midY), to: nil)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        let down = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: location, modifierFlags: [], timestamp: t0,
+            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        let up = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: location, modifierFlags: [],
+            timestamp: t0 + SidebarGroupNameClick.fastDisambiguationCap + 0.02,
+            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
+        ))
+        harness.sidebar.list.mouseDown(with: down)
+        harness.sidebar.list.mouseUp(with: up)
+        #expect(harness.toggles == 1, "a press already past the fast cap must fold immediately on mouse-up")
+        #expect(!harness.sidebar.list.groupNameClick.isWaiting)
+    }
+
+    @Test func clickingBeforeNameTextFoldsImmediatelyWithoutDelay() throws {
+        let harness = try Harness()
+        defer { harness.sidebar.list.groupEditor.hide(); harness.window.close() }
+        let header = try harness.header
+        header.layoutSubtreeIfNeeded()
+        let leadingX = max(2, header.name.frame.minX - 4)
+        try harness.click(at: NSPoint(x: leadingX, y: header.bounds.midY))
+        #expect(harness.toggles == 1, "clicking leading icon/padding before the name text must fold immediately")
+        #expect(!harness.sidebar.list.groupNameClick.isWaiting)
+    }
 }

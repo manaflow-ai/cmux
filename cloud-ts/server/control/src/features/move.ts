@@ -6,10 +6,12 @@ import type {
   BackCommitRequest,
   MachineExportResponse,
   MachineHavesResponse,
+  MachineLoadReport,
   MachineRestoreRequest,
   MachineRestoreResponse,
   MoveAction,
   MoveChat,
+  MoveLoadStep,
   MoveManifest,
   MovePolicy,
   PresenceRequest,
@@ -21,8 +23,9 @@ import type {
   ToCloudRequest,
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
-import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
-import { refusalFields } from "../refusal.ts";
+import { MOVE_CHUNK_BYTES, MOVE_LOAD_STEPS, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import { visibleTo } from "../control.ts";
+import { Refused, refusalFields } from "../refusal.ts";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./types.ts";
 
@@ -39,6 +42,9 @@ import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./type
 const json = (v: unknown, status = 200) => Response.json(v, { status });
 const fail = (status: number, code: string, message: string, details?: Record<string, unknown>) =>
   json({ error: message, code, ...(details ? { details } : {}) }, status);
+
+const NO_ANSWER = "Your Cloud machine did not answer. This chat stays on your computer. Try again in a moment.";
+const NOT_STARTED = "This chat could not start on your Cloud machine. It stays on your computer.";
 
 type Row = {
   id: string;
@@ -69,7 +75,40 @@ export type MoveOptions = {
   sweepMs?: number;
   /** How long to wait for a machine to restore and load a session. */
   startTimeoutMs?: number;
+  /** How long a machine has to say whether the chat's agent starts there (default 15 s). */
+  readyMs?: number;
+  /** When the machine says where a load is that somebody waits for, in ms since the wait began. */
+  loadReportMs?: number[];
 };
+
+/** How long a report may take to arrive before the machine counts as silent. */
+const REPORT_SLACK_MS = 2_000;
+
+/** A load somebody waits for: since when, when the machine was asked for reports, and the last one it sent. */
+export type LoadWait = { since: number; marks: number[]; asked?: boolean; last?: { report: MachineLoadReport; at: number } };
+
+const count = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+
+/** A machine's word about a load, kept only as fixed words and whole numbers; undefined when it is not one. */
+export function loadReportOf(body: unknown): MachineLoadReport | undefined {
+  const b = (body ?? {}) as Partial<MachineLoadReport>;
+  if (typeof b.sessionId !== "string" || !MOVE_LOAD_STEPS.includes(b.step as MoveLoadStep) || !count(b.atMs) || !count(b.inStepMs)) return undefined;
+  return { sessionId: b.sessionId, step: b.step!, atMs: Math.round(b.atMs), inStepMs: Math.round(b.inStepMs), outputAgoMs: count(b.outputAgoMs) ? Math.round(b.outputAgoMs) : null };
+}
+
+/**
+ * What is known of a load that failed. `not_asked`: the move never got as far as the machine. `no_report`: nothing came
+ * back at all (the machine, or one with an older agent, which has no such report). `machine_silent`: it spoke first and
+ * then missed a report, so the machine or its link is the fault; `reported`: it kept speaking, so the step it names is.
+ */
+export function loadStateOf(w: LoadWait, now: number): Record<string, unknown> {
+  if (!w.asked) return { state: "not_asked" };
+  if (!w.last) return { state: "no_report" };
+  const { step, inStepMs, outputAgoMs } = w.last.report;
+  const saidAtMs = w.last.at - w.since;
+  const due = w.marks.filter((m) => w.since + m + REPORT_SLACK_MS <= now).at(-1);
+  return { state: due !== undefined && saidAtMs < due - REPORT_SLACK_MS ? "machine_silent" : "reported", step, inStepMs, outputAgoMs, saidAtMs };
+}
 
 const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -87,8 +126,11 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   let timer: (() => void) | null = null;
   const byThread = new Map<string, string>(); // threadId -> chatId
   const starting = new Map<string, Deferred>(); // threadId -> waiting for the session to load
-  const firstRestore = new Map<string, { chatId: string; manifest: MoveManifest }>(); // threadId -> restore to run before session.start
-  let creating: { chatId: string; manifest: MoveManifest } | null = null;
+  const loads = new Map<string, LoadWait>(); // threadId -> a load its asker waits for
+  // The last one just before the wait ends, so that it still counts.
+  const loadMarks = o.loadReportMs ?? [30_000, 60_000, startTimeoutMs - 5_000].filter((ms, i, all) => ms > 0 && (i === all.length - 1 || ms < all.at(-1)!));
+  const firstRestore = new Map<string, { chatId: string; manifest: MoveManifest; load?: LoadWait }>(); // threadId -> restore to run before session.start
+  let creating: { chatId: string; manifest: MoveManifest; load?: LoadWait } | null = null;
   const watchers = new Set<LiveClient>();
   const busy = new Set<string>(); // chat ids with a move in flight
 
@@ -225,10 +267,10 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   }
 
   /** The machine a chat's thread runs on, linked and awake; a new one if the old one is gone. */
-  async function machineFor(t: ThreadInfo, size: ToCloudRequest["size"], teamId: string | null): Promise<string> {
+  async function machineFor(t: ThreadInfo, size: ToCloudRequest["size"], chat: Row): Promise<string> {
     let m = t.machineId ? ctx.control.getMachine(t.machineId) : undefined;
     if (!m || m.state === "deleted" || m.state === "error") {
-      const made = await ctx.control.createMachine({ size: size ?? "sm", teamId });
+      const made = await ctx.control.createMachine({ size: size ?? "sm", teamId: chat.team_id, ownerId: chat.owner_id });
       ctx.control.updateThread(t.id, { machineId: made.id });
       return made.id;
     }
@@ -236,13 +278,75 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
     return m.id;
   }
 
-  async function activate(chat: Row, manifest: MoveManifest, req: Omit<ToCloudRequest, "manifest">, principal: Principal | null): Promise<ThreadInfo> {
-    let t = chat.thread_id ? ctx.control.getThread(chat.thread_id) : undefined;
+  /** The machine a chat's readiness step found last, until its thread starts. `own`: made for it (else a spare it holds). */
+  const found = (chatId: string) => ctx.sql.get<{ machine_id: string; own: number }>("SELECT machine_id, own FROM move_ready WHERE chat_id = ?", chatId);
+  /** A machine made for a move whose agent never dialed in has nothing on it and never will: the next try gets another. */
+  async function dropUnlinked(chatId: string, machineId: string) {
+    const had = found(chatId);
+    if (!had?.own || had.machine_id !== machineId || ctx.control.getMachine(machineId)?.state !== "booting") return;
+    ctx.sql.run("DELETE FROM move_ready WHERE chat_id = ?", chatId);
+    await ctx.control.deleteMachine(machineId).catch(() => {}); // refused: it stays in the person's list, and no chat's
+  }
+  /** One question at a time per chat: a second one asked meanwhile gets the first one's machine. */
+  const readying = new Map<string, Promise<string>>();
+
+  /** The machine a chat with no thread yet will start on. Asked again it is the same one, whether a held spare or its own. */
+  function readyMachine(chat: Row, size: ToCloudRequest["size"], principal: Principal | null): Promise<string> {
+    const asked = readying.get(chat.id);
+    if (asked) return asked;
+    const p = (async () => {
+      const had = found(chat.id);
+      const m = had?.own ? ctx.control.getMachine(had.machine_id) : undefined;
+      if (m && m.state !== "deleted" && m.state !== "error" && m.size === (size ?? "sm")) {
+        if (m.state === "paused") await ctx.control.resumeMachine(m.id);
+        return m.id;
+      }
+      const got = await ctx.control.machineForChat({ by: chat.id, size, agent: chat.agent, teamId: chat.team_id, ownerId: chat.owner_id }, principal);
+      ctx.sql.run("INSERT OR REPLACE INTO move_ready (chat_id, machine_id, own) VALUES (?, ?, ?)", chat.id, got.machine.id, got.spare ? 0 : 1);
+      return got.machine.id;
+    })().finally(() => readying.delete(chat.id));
+    readying.set(chat.id, p);
+    // Whoever asked may be gone before a new machine is made: it is still written down as this chat's, for the next try.
+    ctx.waitUntil(p.catch(() => {}));
+    return p;
+  }
+
+  /**
+   * The machine a chat's start names. For a spare its readiness step holds it names none: the start takes that spare where
+   * any start takes one, after the same checks, or, if it is gone or another chat has it by now, what any start gets.
+   */
+  function startMachine(chat: Row, asked: string | undefined): string | undefined {
+    const had = asked ? found(chat.id) : undefined;
+    if (!asked || had?.machine_id !== asked) return asked;
+    const m = had.own ? ctx.control.getMachine(asked) : undefined;
+    return m && m.state !== "deleted" && m.state !== "error" ? asked : undefined;
+  }
+
+  /** The chat's thread, unless its start ended before it had a machine: nothing is there, and the next move starts anew. */
+  function threadOf(chat: Row): ThreadInfo | undefined {
+    const t = chat.thread_id ? ctx.control.getThread(chat.thread_id) : undefined;
+    return t?.status === "error" && !t.machineId ? undefined : t;
+  }
+
+  /** The moments still ahead, for a machine asked now. The first is now: it shows that this machine's agent can say it. */
+  function askReports(w: LoadWait): number[] {
+    const gone = Date.now() - w.since;
+    w.asked = true;
+    return [0, ...w.marks.map((ms) => ms - gone).filter((ms) => ms > 0)];
+  }
+
+  /** `waits`: somebody waits for this load, so its machine is asked to say where it is. */
+  async function activate(chat: Row, manifest: MoveManifest, req: Omit<ToCloudRequest, "manifest">, principal: Principal | null, waits = false): Promise<ThreadInfo> {
+    let t = threadOf(chat);
     let pipelined = false;
+    const load: LoadWait | undefined = waits ? { since: Date.now(), marks: loadMarks } : undefined;
     if (!t) {
       // First time in Cloud: a new thread. Its placement runs while `beforeSessionStart` below
       // restores the copy, and the machine loads the session instead of creating one.
-      creating = { chatId: chat.id, manifest };
+      // A machine that could not say whether the chat's agent starts there: the chat is Cloud's only once it did.
+      const unsaid = !!ctx.sql.get("SELECT chat_id FROM move_unsaid WHERE chat_id = ?", chat.id);
+      pipelined = !!req.prompt && !unsaid;
+      creating = { chatId: chat.id, manifest, ...(load && !pipelined ? { load } : {}) }; // a pipelined start is waited for by nobody
       try {
         // The person's model login rides with the thread's start, as any start's does (model-route.ts).
         const start = {
@@ -250,23 +354,28 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           title: chat.title,
           model: req.model,
           size: req.size,
-          machineId: req.machineId,
-          ...(req.prompt ? { prompt: req.prompt } : {}),
+          machineId: startMachine(chat, req.machineId),
+          ...(pipelined ? { prompt: req.prompt } : {}),
           ...(req.credentials ? { credentials: req.credentials } : {}),
         };
-        t = ctx.control.createThread(start, principal);
+        t = ctx.control.createThread(start, principal, chat.id);
       } finally {
         creating = null;
       }
+      if (load && !pipelined) loads.set(t.id, load);
+      if (chat.thread_id) ctx.control.deleteThread(chat.thread_id); // the start that got nowhere (`threadOf`)
       chat.thread_id = t.id;
       save(chat);
       // The first prompt rides with session.start. Returning while that start loads keeps the
       // move request bounded by transfer time instead of the cold machine and harness startup.
-      pipelined = !!req.prompt;
-      if (!pipelined) await waitStarted(t.id);
+      if (!pipelined)
+        await waitStarted(t.id).catch((e: Error) => {
+          throw unsaid ? new Refused("restore_failed", NOT_STARTED, { cause: e.message }, 502) : e;
+        });
     } else {
-      const machineId = await machineFor(t, req.size, chat.team_id);
-      const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id) };
+      const machineId = await machineFor(t, req.size, chat);
+      if (load) loads.set(t.id, load);
+      const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id), ...(load ? { reportAt: askReports(load) } : {}) };
       const r = await ctx.requestMachine<MachineRestoreResponse>(machineId, MOVE_NS, "restore", body, startTimeoutMs);
       ctx.control.updateThread(t.id, { cwd: r.cwd, status: "starting" });
       const started = waitStarted(t.id);
@@ -402,22 +511,40 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       if (b.agent !== r.agent) return fail(400, "bad_request", "the readiness harness does not match the chat");
       try {
         let machineId: string;
-        const t = r.thread_id ? ctx.control.getThread(r.thread_id) : undefined;
+        const t = threadOf(r);
         if (t) {
-          machineId = await machineFor(t, b.size, r.team_id);
-        } else if (b.machineId) {
+          machineId = await machineFor(t, b.size, r);
+        } else if (b.machineId && b.machineId !== found(r.id)?.machine_id) {
           const m = ctx.control.getMachine(b.machineId);
+          if (m && !visibleTo(rc.principal, m.teamId)) throw new Error(`no machine ${b.machineId}`); // same check as to-cloud
           if (!m || m.state === "deleted" || m.state === "error") {
-            const made = await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id });
-            machineId = made.id;
+            machineId = await readyMachine(r, b.size, rc.principal);
           } else {
             if (m.state === "paused") await ctx.control.resumeMachine(m.id);
             machineId = m.id;
           }
         } else {
-          machineId = (await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id })).id;
+          // The machine a start would take: a waiting spare first. This step is most of what a person waits for.
+          machineId = await readyMachine(r, b.size, rc.principal);
         }
-        const probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000);
+        let probe: MachineReadyResponse;
+        try {
+          probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, o.readyMs ?? 15_000);
+        } catch (e) {
+          const cause = (e as Error).message;
+          // An awake machine keeps its agent until it wakes the next time, and one from before `ready` does not know the
+          // question. It takes a move all the same, as every machine did before the question: only a "no" stops one.
+          if (cause.startsWith("unknown move request")) {
+            ctx.sql.run("INSERT OR REPLACE INTO move_unsaid (chat_id) VALUES (?)", r.id); // `activate` finds out instead
+            return json({ machineId, agent: r.agent } satisfies ReadyResponse);
+          }
+          ctx.control.releaseSpare(machineId, r.id); // no move follows a no: the spare is anybody's again
+          await dropUnlinked(r.id, machineId);
+          // The person reads this sentence: what the machine said goes in the details.
+          return fail(502, "ready_failed", NO_ANSWER, { cause });
+        }
+        ctx.sql.run("DELETE FROM move_unsaid WHERE chat_id = ?", r.id);
+        if (!probe.ok) ctx.control.releaseSpare(machineId, r.id);
         if (!probe.ok) return fail(422, probe.code, probe.message, probe.details);
         return json({ machineId, agent: probe.agent } satisfies ReadyResponse);
       } catch (e) {
@@ -444,12 +571,18 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           }
           // Asking for Cloud by hand on a chat set to run here means: keep it there.
           if (r.policy === "here") r.policy = "cloud";
-          const thread = await activate(r, manifest, opts, rc.principal);
+          const thread = await activate(r, manifest, opts, rc.principal, true);
           return json({ chat: toChat(r), thread } satisfies ToCloudResponse);
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message, refusalFields(e).details);
+        // The machine the move got, which the chat keeps for its next try: whoever asked can look at it, or delete it.
+        const machineId = code === "moving" || !r.thread_id ? undefined : ctx.control.getThread(r.thread_id)?.machineId;
+        const load = code === "moving" || !r.thread_id ? undefined : loads.get(r.thread_id);
+        const details = { ...refusalFields(e).details, ...(machineId ? { machineId } : {}), ...(load ? { load: loadStateOf(load, Date.now()) } : {}) };
+        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message, Object.keys(details).length ? details : undefined);
+      } finally {
+        if (r.thread_id && !busy.has(r.id)) loads.delete(r.thread_id);
       }
     },
     "POST /v1/move/chats/:id/back/begin": async (req, rc) => {
@@ -471,7 +604,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           if (existing) {
             return json({ transferId: existing.id, manifest: JSON.parse(existing.manifest) as MoveManifest, chat: toChat(r) } satisfies BackBeginResponse);
           }
-          const machineId = await machineFor(t, undefined, r.team_id);
+          const machineId = await machineFor(t, undefined, r);
           const out = await ctx.requestMachine<MachineExportResponse>(
             machineId, MOVE_NS, "export", { chatId: r.id, sessionId: t.sessionId, haves: (b.haves ?? []).slice(0, 64) }, startTimeoutMs,
           ); // prettier-ignore
@@ -581,6 +714,8 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           title TEXT NOT NULL, policy TEXT NOT NULL, place TEXT NOT NULL, epoch INTEGER NOT NULL, owner_id TEXT, team_id TEXT,
           local_cwd TEXT, host_id TEXT, checkpoint TEXT, working INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS move_chats_thread ON move_chats (thread_id);
+        CREATE TABLE IF NOT EXISTS move_unsaid (chat_id TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS move_ready (chat_id TEXT PRIMARY KEY, machine_id TEXT NOT NULL, own INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS move_blobs (sha TEXT PRIMARY KEY, data BLOB NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS move_transfers (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, direction TEXT NOT NULL, state TEXT NOT NULL,
           manifest TEXT NOT NULL, opts TEXT, guard INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
@@ -606,7 +741,8 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       const f = firstRestore.get(thread.id);
       if (!f) return;
       firstRestore.delete(thread.id);
-      const body: MachineRestoreRequest = { chatId: f.chatId, sessionId: thread.sessionId, manifest: f.manifest, skipUserTurns: 0 };
+      ctx.sql.run("DELETE FROM move_ready WHERE chat_id = ?", f.chatId); // the thread has its machine: a retry goes there
+      const body: MachineRestoreRequest = { chatId: f.chatId, sessionId: thread.sessionId, manifest: f.manifest, skipUserTurns: 0, ...(f.load ? { reportAt: askReports(f.load) } : {}) };
       const r = await ctx.requestMachine<MachineRestoreResponse>(machine.id, MOVE_NS, "restore", body, startTimeoutMs);
       return { cwd: r.cwd };
     },
@@ -624,6 +760,18 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       // A turn ended in Cloud: tell the owner's clients if the chat should come home now.
       const a = decide(r);
       if (a.action === "bring_back") notify(r, "action", a);
+    },
+    onMachineExt(machineId, msg) {
+      if (msg.ns !== MOVE_NS || msg.type !== "load") return;
+      const report = loadReportOf(msg.body);
+      if (!report) return;
+      for (const [threadId, w] of loads) {
+        const t = ctx.control.getThread(threadId);
+        if (t?.sessionId !== report.sessionId || t.machineId !== machineId) continue;
+        w.last = { report, at: Date.now() };
+        const { step, atMs, inStepMs, outputAgoMs } = report;
+        console.log(JSON.stringify({ msg: "cloud_v2.move_load", machine: machineId, step, at_ms: atMs, in_step_ms: inStepMs, output_ago_ms: outputAgoMs }));
+      }
     },
     onClientExt(client, msg) {
       if (msg.ns !== MOVE_NS) return;

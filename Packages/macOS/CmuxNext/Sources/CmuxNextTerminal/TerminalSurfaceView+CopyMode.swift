@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 // Copy mode's public entrypoints; ``TerminalCopyMode`` owns the session.
 

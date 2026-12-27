@@ -1,5 +1,6 @@
 public import Foundation
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// What the install check's canary chat found (the app runs it: the agent pane's
 /// `AcpmuxInstallCanary`, which this package does not link).
@@ -116,12 +117,12 @@ public struct NightlyInstallCheck {
 
     /// The CLI's output (a process's, unbounded) decoded off the main actor.
     @concurrent nonisolated private static func decoded<Value: Decodable & Sendable>(_ type: Value.Type, from output: Data) async -> Value? {
-        try? JSONDecoder().decode(type, from: output)
+        try? JSONCoders.decode(type, from: output)
     }
 
     /// The request (every kept build) encoded off the main actor.
     @concurrent nonisolated private static func encoded(_ request: InstallCheckRequest) async -> Data? {
-        try? JSONEncoder().encode(request)
+        try? JSONCoders.encode(request)
     }
 
     /// `cmux __install-check arguments`; nil on a launch failure, a non-zero exit or a timeout (logged).

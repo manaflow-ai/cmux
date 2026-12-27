@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import functools
 import hashlib
 import json
 import os
@@ -48,12 +51,43 @@ def load_tests(
     return suite
 
 
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=64)
+def _parse_yaml_safe_cached(text: str):
+    return yaml.load(text, Loader=_SAFE_LOADER)
+
+
+@functools.lru_cache(maxsize=64)
+def _parse_yaml_base_cached(text: str):
+    return yaml.load(text, Loader=_BASE_LOADER)
+
+
+def _load_yaml_safe(text: str):
+    return _clone_yaml(_parse_yaml_safe_cached(text))
+
+
+def _load_yaml_base(text: str):
+    return _clone_yaml(_parse_yaml_base_cached(text))
+
+
 def workflow(name: str) -> str:
     return (ROOT / ".github" / "workflows" / name).read_text()
 
 
 def workflow_triggers(text: str) -> dict[str, object]:
-    document = yaml.load(text, Loader=yaml.BaseLoader)
+    document = _load_yaml_base(text)
     assert isinstance(document, dict)
     triggers = document.get("on")
     if isinstance(triggers, dict):
@@ -281,7 +315,7 @@ def test_cmux_next_daemon_artifact_fetch_retries_cargo_and_requeues_failures() -
     # reached by the workflow rather than requiring an inline shell copy.
     daemon_gate = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text()
     assert "for attempt in 1 2 3" in daemon_gate
-    assert 'cargo test "${members[@]}" --locked cmux_next_' in daemon_gate
+    assert '"${members[@]}" --locked cmux_next_' in daemon_gate
     assert "scripts/ci/cmux-next-daemon-test-packages.sh" in daemon_gate
     assert "set -euo pipefail" in daemon_gate
     assert 'tee "$log" || status=$?' in daemon_gate
@@ -302,7 +336,10 @@ def test_cmux_next_daemon_artifact_fetch_retries_cargo_and_requeues_failures() -
     # app host and Cloud server beside the daemon.
     assert "publish-cmux-tui-tree.py --list-companions" in tree_publisher
     companions = subprocess.check_output(
-        ["python3", str(ROOT / "scripts/ci/publish-cmux-tui-tree.py"), "--list-companions"], text=True
+        ["python3", str(ROOT / "scripts/ci/publish-cmux-tui-tree.py"), "--list-companions"],
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=30,
     ).split()
     assert "cmux-tui-app-host-aarch64-apple-darwin" in companions
     assert "cmux-tui-cloud-server-aarch64-apple-darwin" in companions
@@ -389,7 +426,8 @@ def test_tree_request_keys_each_revision_in_its_blobless_sparse_checkout() -> No
 
     def key(checkout: Path, revision: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(("python3", "-I", "scripts/ci/cmux_tui_tree_key.py", "--version", "v2", revision),
-                              cwd=checkout, check=False, text=True, capture_output=True)
+                              cwd=checkout, check=False, text=True, capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=30)
 
     with tempfile.TemporaryDirectory(prefix="cmux-tree-request-key-") as raw:
         temporary = Path(raw)
@@ -435,7 +473,8 @@ def test_tree_request_keys_each_revision_in_its_blobless_sparse_checkout() -> No
 
         subprocess.run(("bash", "-c", f'set -euo pipefail\n{prefetch.group(1)}\n'
                         f'prefetch_key_inputs {requested}\nprefetch_key_inputs {older}\n'),
-                       cwd=checkout, check=True, text=True, capture_output=True)
+                       cwd=checkout, check=True, text=True, capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=30)
         for revision, result in expected.items():
             assert key(checkout, revision).stdout == result.stdout, revision
 
@@ -510,7 +549,7 @@ def test_feat_push_concurrency_cannot_drop_an_unpublished_tree_key() -> None:
 
 def test_cmux_next_pull_request_fetch_waits_for_base_or_own_tree() -> None:
     next_workflow = workflow("cmux-next.yml")
-    jobs = yaml.safe_load(next_workflow)["jobs"]
+    jobs = _load_yaml_safe(next_workflow)["jobs"]
     # No step waits for the same-tree cmux-tui: path routing probes it once
     # (pull requests included: the base push's tree when the merge keeps it,
     # else the pull request's own), and each tree job's `fetch` runs only on a
@@ -880,7 +919,7 @@ def test_tui_pypi_publishers_reconcile_every_wheel_after_upload() -> None:
     )
 
     for name, job_name, publish_name, verify_name, version in cases:
-        document = yaml.load(workflow(name), Loader=yaml.BaseLoader)
+        document = _load_yaml_base(workflow(name))
         assert isinstance(document, dict)
         jobs = document.get("jobs")
         assert isinstance(jobs, dict)
@@ -1002,7 +1041,7 @@ def test_tui_delivery_is_checked_independently_of_artifact_completion() -> None:
 
 
 def test_installed_pypi_wheel_probe_rejects_stale_executable() -> None:
-    document = yaml.safe_load(workflow("cmux-tui-build-package.yml"))
+    document = _load_yaml_safe(workflow("cmux-tui-build-package.yml"))
     smoke = next(
         step["run"]
         for job in document["jobs"].values()
@@ -1021,6 +1060,8 @@ def test_installed_pypi_wheel_probe_rejects_stale_executable() -> None:
             env=dict(env, CMUX_TUI_WHEEL_PROBE=json.dumps(probe)),
             capture_output=True,
             text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
         )
         assert (result.returncode == 0) == (key is None), result.stderr
 
@@ -1037,8 +1078,8 @@ def test_native_tui_releases_do_not_gate_on_separately_deployed_worker() -> None
     them a change to this repository -- could therefore stop cmux-relay
     shipping.
 
-    The Worker now has its own lane, so there is no input left to pass and no
-    caller left to get it wrong.
+    The Worker then got its own lane, and its server code and deploy now live in
+    the cmux-platform repo, so no workflow here may reference it.
     """
     shared = workflow("cmux-tui-build-package.yml")
     assert "build_cloudflare_relay" not in shared
@@ -1046,47 +1087,15 @@ def test_native_tui_releases_do_not_gate_on_separately_deployed_worker() -> None
     assert "cloudflare-do" not in shared
 
     for name in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-        if name.name == "cloudflare-relay.yml":
-            continue
         text = name.read_text(encoding="utf-8")
         assert "relays/cloudflare-do" not in text, (
-            f"{name.name} references the Worker directory; verifying it outside "
-            "cloudflare-relay.yml risks gating a shipping lane on it again"
+            f"{name.name} references the Worker directory, which moved to the "
+            "cmux-platform repo; verifying it here risks gating a shipping lane on it again"
         )
-
-
-def test_cloudflare_worker_is_verified_on_the_pull_request_that_changes_it() -> None:
-    """The Worker's only lane must be triggered by changes to the Worker.
-
-    Before it had its own workflow the verification ran only during a
-    cmux-relay publish, which last succeeded 2026-08-27 -- so edits to
-    cmux-tui/relays/cloudflare-do went unverified between releases, and the
-    verification was discovered only at the moment it could block one.
-    """
-    document = yaml.safe_load(workflow("cloudflare-relay.yml"))
-    triggers = document.get("on") or document.get(True)
-    assert "pull_request" in triggers, "the Worker must be verified on pull requests"
-
-    component = "cmux-tui/relays/cloudflare-do/**"
-    for event in ("pull_request", "push"):
-        paths = triggers[event]["paths"]
-        assert component in paths, f"{event} must cover {component}"
-        assert ".github/workflows/cloudflare-relay.yml" in paths, (
-            f"{event} must re-run the lane when the lane itself changes"
-        )
-
-    body = workflow("cloudflare-relay.yml")
-    for check in (
-        "python3 tests/validate_wrangler_config.py",
-        "cargo clippy --locked --all-targets -- -D warnings",
-        "npm audit --audit-level=high",
-        "wrangler deploy --dry-run",
-    ):
-        assert check in body, f"the Worker lane lost {check!r}"
 
 
 def test_experimental_windows_is_opt_in_without_blocking_unix_publication() -> None:
-    document = yaml.load(workflow("cmux-tui-release.yml"), Loader=yaml.BaseLoader)
+    document = _load_yaml_base(workflow("cmux-tui-release.yml"))
     assert document["on"]["workflow_dispatch"]["inputs"]["include_windows"]["default"] == "false"
     assert document["jobs"]["build-package"]["with"]["include_windows"] == "${{ inputs.include_windows == true }}"
     publisher = workflow("tui-publish-npm.yml")
@@ -1251,7 +1260,8 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
     # runtime token that can write cache entries, so a cache that published binaries read is a
     # supply-chain risk. No job of the package workflow may use actions/cache. A later cache needs
     # a separate, write-protected scope that only release builds can write.
-    jobs = _package_workflow_document()["jobs"]
+    document = _package_workflow_document()
+    jobs = document["jobs"]
     assert isinstance(jobs, dict)
     for name, job in jobs.items():
         if not isinstance(job, dict):
@@ -1267,11 +1277,11 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
     # The reviewed MinGW sysroot is shared only through the secret-backed R2
     # store. PRs may read it anonymously; only successful branch pushes may save.
     windows = jobs["cross-build-windows"]
-    assert windows["env"]["CI_CACHE_R2_BUCKET"] == "cmux-ci-cache-next"
-    assert windows["environment"] == (
+    assert workflow_jobs.effective_env(document, windows)["CI_CACHE_R2_BUCKET"] == "cmux-ci-cache-next"
+    assert workflow_jobs.environment_spec(windows) == {"name": (
         "${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' "
         "&& 'next-cache-writer' || '' }}"
-    )
+    )}
     sysroot_steps = [
         step for step in jobs["cross-build-windows"]["steps"]
         if step.get("with", {}).get("path") == "${{ runner.temp }}/cmux-windows-gnu-sysroot"
@@ -1296,9 +1306,8 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
 
 PACKAGE_BUILD_JOBS = (
     "build",
-    # cloudflare-relay moved to its own lane; it checks out the pull request
-    # directly rather than a caller-supplied ref, so it is no longer one of the
-    # jobs this invariant applies to.
+    # cloudflare-relay moved out of this workflow (its deploy now lives in the
+    # cmux-platform repo), so it is no longer one of the jobs this applies to.
     "cross-build-windows",
     "wine-smoke-windows",
     "build-windows",
@@ -1310,10 +1319,7 @@ PACKAGE_BUILD_JOBS = (
 
 
 def _package_workflow_document() -> dict[str, object]:
-    document = yaml.load(
-        workflow("cmux-tui-build-package.yml"),
-        Loader=yaml.BaseLoader,  # noqa: S506 - preserve raw workflow expressions
-    )
+    document = _load_yaml_base(workflow("cmux-tui-build-package.yml"))
     assert isinstance(document, dict)
     return document
 
@@ -1577,7 +1583,7 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
     # push's (or dispatch's) build shares one group per branch with
     # cancel-in-progress; every trunk, integration and nightly build, pushed or
     # dispatched, keeps a group per run that nothing cancels. The R2 writers keep their per-run groups.
-    document = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
+    document = _load_yaml_base(workflow("cmux-tui-artifacts.yml"))
     jobs = document["jobs"]
     concurrency = jobs["build"]["concurrency"]
 
@@ -1644,7 +1650,7 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
 
 
 def test_daemon_gate_keeps_testing_its_feat_tree_after_head_moves() -> None:
-    artifacts = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
+    artifacts = _load_yaml_base(workflow("cmux-tui-artifacts.yml"))
     daemon = artifacts["jobs"]["cmux-next-daemon-tests"]
     steps = {step["id"]: step for step in daemon["steps"] if "id" in step}
     current = steps["current"]["run"]
@@ -1664,7 +1670,7 @@ def test_cmux_tui_artifacts_never_drops_a_feat_cmux_next_push() -> None:
     # own group; a run whose tree is published stops at tree-preflight.
     # Other branches (cmux-tui-pin-*) keep one group per ref, main keeps one
     # group, and push and dispatch runs are never cancelled once started.
-    document = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
+    document = _load_yaml_base(workflow("cmux-tui-artifacts.yml"))
     concurrency = document["concurrency"]
     group = concurrency["group"]
 
@@ -1707,7 +1713,7 @@ def test_cmux_tui_artifacts_never_drops_a_feat_cmux_next_push() -> None:
     assert evaluate("push", nightly, "a" * 40) != evaluate("push", feat, "a" * 40)
 
 def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_pool() -> None:
-    document = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
+    document = _load_yaml_base(workflow("cmux-tui-artifacts.yml"))
     jobs = document["jobs"]
     daemon_cells = workflow_jobs.runs_on_cells(jobs["cmux-next-daemon-tests"])
     # #65532: the nightly refs run on a whole one-job GCP VM (cmux-need-secret-nightly), not a 14 GiB pool
@@ -1737,8 +1743,7 @@ def test_tree_publish_and_nightly_promotion_do_not_wait_for_daemon_tests() -> No
     # published did not test it; tree-preflight (daemon_tested) and
     # tree-owner-wait (unmarked) now test such a tree, so no publisher needs
     # the tests or writes the marker (tests/test_cmux_tui_feat_publish_order.py).
-    import yaml
-    jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text())["jobs"]
+    jobs = _load_yaml_safe(workflow("cmux-tui-artifacts.yml"))["jobs"]
     marker_script = "scripts/ci/cmux-tui-mark-daemon-tested.sh"
     assert "publish-tree-daemon-tested" not in jobs
     for name in ("publish-tree",):
@@ -1790,14 +1795,13 @@ def test_tree_publish_and_nightly_promotion_do_not_wait_for_daemon_tests() -> No
 def test_cmux_tui_preflight_seeds_canonical_key_before_docs_skip():
     """Old immutable keys may be read but must not suppress the new publish."""
     import subprocess
-    import yaml
 
-    document = yaml.safe_load(workflow("cmux-tui-artifacts.yml"))
+    document = _load_yaml_safe(workflow("cmux-tui-artifacts.yml"))
     inspect = next(s["run"] for s in document["jobs"]["tree-preflight"]["steps"] if s.get("id") == "inspect")
     selection = inspect.split("          tree_ready=false", 1) if "          tree_ready=false" in inspect else inspect.split("tree_ready=false", 1)
     selection = "tree_ready=false" + selection[1].split('if [[ "$tree_ready" == true ]]', 1)[0]
     for ready, expected in (("legacy", "false"), ("canonical", "true")):
-        result = subprocess.run(["bash", "-c", 'key=canonical; legacy_key=legacy; tree_complete() { [[ "$1" == "' + ready + '" ]]; }; ' + selection + 'echo "$tree_ready"'], capture_output=True, text=True, check=True)
+        result = subprocess.run(["bash", "-c", 'key=canonical; legacy_key=legacy; tree_complete() { [[ "$1" == "' + ready + '" ]]; }; ' + selection + 'echo "$tree_ready"'], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=30)
         assert result.stdout.strip() == expected
     assert '--version v2-legacy "$SOURCE_COMMIT"' in inspect
 
@@ -1896,7 +1900,11 @@ def test_adopted_commit_manifest_is_the_commits_own_with_the_trees_bytes():
     assert manifest["attestationUrl"] == "https://github.com/manaflow-ai/cmux/actions/runs/7"
     assert manifest["binaries"] == digests
     assert manifest["adoptedFrom"]["commit"] == ADOPT_PUBLISHER and manifest["adoptedFrom"]["treeKey"] == ADOPT_KEY
-    assert json.loads((out / "manifest.json").read_text()) == manifest
+    text = (out / "manifest.json").read_text()
+    assert json.loads(text) == manifest
+    # install-static.sh, as cmux.com serves it to every app's Add Device line, reads the commit with sed and refuses
+    # two: from 2026-12-25 18:44Z no new Mac could install the current Nightly, whose build was adopted.
+    assert re.findall(r'"commit"\s*:\s*"([0-9a-f]{40})"', text) == [ADOPT_SHA]
     for name, digest in digests.items():
         assert hashlib.sha256((out / name).read_bytes()).hexdigest() == digest
 
@@ -2011,7 +2019,7 @@ def test_cdn_gate_skips_only_a_pending_deferral_or_a_superseded_push():
         # An unpublished tree: the pending branch's completion.json read answers nothing.
         result = subprocess.run(["bash", "-c", "curl() { return 22; }; " + script],
                                 env={**os.environ, "ADOPT_STATE": state, "STALE": "false", "TREE_KEY": "k", "GITHUB_SHA": "s"},
-                                capture_output=True, text=True, check=True)
+                                capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=30)
         assert ("CHECKED" in result.stdout) == checked, state
 
 
@@ -2060,7 +2068,7 @@ def test_pending_deferral_is_red_once_its_tree_is_published():
         result = subprocess.run(["bash", "-c", fake + cdn_gate_script()],
                                 env={**os.environ, "ADOPT_STATE": "pending", "STALE": "false", "TREE_KEY": key,
                                      "GITHUB_SHA": "s", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"},
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
         assert result.returncode == code, (completion, result.stdout, result.stderr)
         assert "CHECKED" not in result.stdout
         if code:
@@ -2077,7 +2085,7 @@ def test_pending_red_names_the_word_base_red_watch_skips():
     result = subprocess.run(["bash", "-c", fake + cdn_gate_script()],
                             env={**os.environ, "ADOPT_STATE": "pending", "STALE": "false", "TREE_KEY": key,
                                  "GITHUB_SHA": "s", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"},
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
     assert result.returncode == 1, (result.stdout, result.stderr)
     # GitHub logs `::error title=T::message` as `##[error]message`.
     logged = [line.split("::", 2)[2] for line in result.stdout.splitlines() if line.startswith("::error")]

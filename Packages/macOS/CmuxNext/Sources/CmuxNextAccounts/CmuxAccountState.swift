@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// cmux's own account as the Accounts screen shows it: who is signed in,
 /// and where a sign-in in progress stands. The App reads it from Cloud auth.

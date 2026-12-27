@@ -1,6 +1,6 @@
 public import CmuxNextCloud
 import CmuxNextPages
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 import Observation
 

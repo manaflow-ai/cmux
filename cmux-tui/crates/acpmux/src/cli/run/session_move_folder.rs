@@ -33,11 +33,11 @@ struct Made {
 /// target that drops while the folder is made ends the move here, the chat never frozen, as a
 /// drop during the copy under the freeze does (`place_cancel_matrix.rs` `netdrop`): the copy
 /// after the freeze would only meet the same dropped link with the chat stopped.
-pub(super) async fn stage(of: &FolderOf<'_>, o: &mut Outcome) -> Result<Option<Staged>> {
+pub(super) async fn stage(of: &FolderOf<'_>, chat_name: &str) -> Result<Option<Staged>> {
     if of.source.ssh().is_some() || of.args.cwd.is_some() {
         return Ok(None);
     }
-    match make(of, o, None, true).await {
+    match make(of, chat_name, None, None, true).await {
         Ok(made) => Ok(made.staged),
         Err(e) if crate::server::ssh_carry::not_connected(&format!("{e:#}")) => Err(e),
         Err(e) => {
@@ -56,7 +56,8 @@ pub(super) async fn prepare(
     o: &mut Outcome,
     staged: Option<&Staged>,
 ) -> Result<(Value, bool)> {
-    let made = make(of, o, staged, false).await?;
+    let chat_name = o.name.clone();
+    let made = make(of, &chat_name, Some(o), staged, false).await?;
     Ok((made.record, made.same))
 }
 
@@ -64,7 +65,8 @@ pub(super) async fn prepare(
 /// the pass ends early when the folder is not one it can stage. `before`: what [`stage`] made.
 async fn make(
     of: &FolderOf<'_>,
-    o: &mut Outcome,
+    chat_name: &str,
+    mut outcome: Option<&mut Outcome>,
     before: Option<&Staged>,
     staging: bool,
 ) -> Result<Made> {
@@ -256,7 +258,7 @@ async fn make(
                 let (dest, commit) = tokio::task::spawn_blocking({
                     let (top, dest, ssh) =
                         (c.top.clone(), dest.clone(), source.ssh().map(str::to_owned));
-                    let lane = lane_of(&o.name);
+                    let lane = lane_of(chat_name);
                     let prefix = branch_prefix();
                     move || {
                         push_or_prefixed(&dest, prefix.as_deref(), |to| match &ssh {
@@ -318,7 +320,7 @@ async fn make(
             // submodule.<name>.ignore can hide work the carry must refuse.
             let read = tokio::task::spawn_blocking({
                 let (top, ssh) = (top.clone(), source.ssh().map(str::to_owned));
-                let roots = o.data_paths.clone();
+                let roots = outcome.as_ref().map(|o| o.data_paths.clone()).unwrap_or_default();
                 move || match ssh {
                     None => carry::snapshot_excluding(
                         &|script, input| run_here(script, input),
@@ -343,7 +345,9 @@ async fn make(
             .await??;
             carry::check_base(&read, &commit)?;
             record.set("uncommittedCarried", read.record());
-            o.carried = Some(read.record());
+            if let Some(o) = outcome.as_mut() {
+                o.carried = Some(read.record());
+            }
             carry = Some(read);
         } else if dirty {
             let left_on = match source {
@@ -353,7 +357,7 @@ async fn make(
             record.set("uncommittedLeftOn", json!(left_on));
         }
     }
-    if !staging {
+    if !staging && let Some(o) = outcome.as_mut() {
         o.stages.add("folder.read", reading);
     }
     let making = std::time::Instant::now();
@@ -411,7 +415,7 @@ async fn make(
     };
     if let Some((dest, _, top)) = at {
         // The target has the commit (or failed to): the move's own ref is not left on origin.
-        let (ssh, lane) = (source.ssh().map(str::to_owned), lane_of(&o.name));
+        let (ssh, lane) = (source.ssh().map(str::to_owned), lane_of(chat_name));
         let _ = tokio::task::spawn_blocking(move || match ssh {
             None => drop_ref(&top, &dest, lane.as_deref()),
             Some(ssh) => drop_ref_on(&ssh, &top, &dest, lane.as_deref()),
@@ -419,7 +423,7 @@ async fn make(
         .await;
     }
     let there = there??;
-    if !staging {
+    if !staging && let Some(o) = outcome.as_mut() {
         o.stages.add("folder.make", making);
     }
     let carrying = std::time::Instant::now();
@@ -431,9 +435,11 @@ async fn make(
             move || apply_carry(&host, &there, &carry)
         })
         .await??;
-        o.stages.add("folder.carry", carrying);
+        if let Some(o) = outcome.as_mut() {
+            o.stages.add("folder.carry", carrying);
+        }
     }
-    if !staging {
+    if !staging && let Some(o) = outcome.as_mut() {
         o.cwd = Some(there.clone());
     }
     record.set("cwd", json!(there));

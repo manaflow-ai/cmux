@@ -62,7 +62,7 @@ final class OmnibarPillView: NSView {
     private var lookLoop: ObservationLoop?
     /// The editing ring, drawn inset inside the bar's bounds with the bar's own corner radius so
     /// it never bleeds into the tab strip or adjacent toolbar buttons (matches the New Tab omnibar).
-    private let ringLayer = CALayer()
+    private let ringLayer = CALayer(); private var shadowPathCache = ShadowPathCache()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -233,10 +233,10 @@ final class OmnibarPillView: NSView {
             layer?.shadowOpacity = Float(elevation.alpha)
             layer?.shadowRadius = elevation.layerRadius
             layer?.shadowOffset = elevation.layerOffset()
-            layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            if let layer { shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: radius) }
         } else if !applyShellCompactShadow(radius: radius) {
             layer?.shadowOpacity = 0
-            layer?.shadowPath = nil
+            if let layer { shadowPathCache.update(layer: layer, active: false, cornerRadius: 0) }
         }
         CATransaction.commit()
     }
@@ -323,7 +323,7 @@ final class OmnibarCardTopView: NSView {
     let card = CALayer()
     private let shadowClip = CALayer()
     private let shadowCaster = CALayer()
-    private let borderLayer = CAShapeLayer()
+    private let borderLayer = CAShapeLayer(); private var casterShadowCache = ShadowPathCache(); private var cardShadowCache = ShadowPathCache()
     /// The rows sit above the bar.
     var opensUpward = false {
         didSet { if opensUpward != oldValue { needsLayout = true } }
@@ -375,7 +375,7 @@ final class OmnibarCardTopView: NSView {
         card.maskedCorners = opensUpward ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         if unified {
             card.shadowOpacity = 0
-            card.shadowPath = nil
+            cardShadowCache.update(layer: card, active: false, cornerRadius: 0)
             let bleed: CGFloat = 48
             shadowClip.isHidden = false
             shadowClip.frame = opensUpward
@@ -384,19 +384,18 @@ final class OmnibarCardTopView: NSView {
             shadowCaster.frame = opensUpward
                 ? CGRect(x: bleed, y: bleed, width: bounds.width, height: bounds.height + 40)
                 : CGRect(x: bleed, y: -40, width: bounds.width, height: bounds.height + 40)
-            shadowCaster.shadowPath = CGPath(roundedRect: shadowCaster.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            casterShadowCache.update(layer: shadowCaster, active: true, rect: shadowCaster.bounds, cornerRadius: radius)
             let lineWidth = Metrics.lineWidth(1)
             borderLayer.frame = bounds
             borderLayer.lineWidth = lineWidth
             borderLayer.path = OmnibarStyle.openSeamBorderPath(in: bounds, radius: radius, lineWidth: lineWidth, openBottom: !opensUpward)
         } else {
             shadowClip.isHidden = true
+            casterShadowCache.update(layer: shadowCaster, active: false, cornerRadius: 0)
             borderLayer.path = nil
             card.shadowOpacity = Float(PopupStyle.elevation2.alpha)
-            // Extend the shadow shape past the seam toward the rows, so no line shows
-            // between the two halves (the panel of rows casts no shadow of its own).
             let shape = CGRect(x: 0, y: opensUpward ? 0 : -40, width: bounds.width, height: bounds.height + 40)
-            card.shadowPath = CGPath(roundedRect: shape, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            cardShadowCache.update(layer: card, active: true, rect: shape, cornerRadius: radius)
         }
         CATransaction.commit()
         refresh()

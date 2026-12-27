@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// `notifications.*` and `feed.mirrorNotifications` in cmux.json (the attention ring is
 /// `PaneRingConfigParser.attention`), read by Rust (`notifications.parse`). A bad value keeps its

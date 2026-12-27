@@ -737,3 +737,25 @@ fn the_machine_phases_join_every_daemon() {
     assert_eq!(phases["turns"].as_array().unwrap().len(), 2);
     assert_eq!(s.reporter.activity().active_sessions, 2);
 }
+
+/// How the turns ended goes with the report the turn's end makes, one block per acpmux daemon;
+/// a daemon from before the counts adds none, and the report then names none.
+#[test]
+fn turn_ends_ride_along_with_the_report() {
+    let line = |daemon: &str, turns: u64, ends: Value| {
+        json!({"acp_activity": {"turns": turns, "daemon": daemon, "turn_ends": ends}}).to_string()
+    };
+    let mut s = session();
+    let start = s.start(0);
+    s.answered(&start[0], &ok(), 0, 0.5);
+    let (r, _) = s.line(&acp_from("/old.sock", 1), 20_000);
+    assert!(r[0].params.get("turn_ends").is_none(), "{:?}", r[0].params);
+    s.answered(&r[0], &ok(), 20_000, 0.5);
+    let ends = json!({"build": "0123456789ab", "since": 1, "kinds": {}});
+    let (r, _) = s.line(&line("/a.sock", 1, ends.clone()), 40_000);
+    assert_eq!(r[0].params["turn_ends"], json!([ends]));
+    s.answered(&r[0], &ok(), 40_000, 0.5);
+    let huge = json!({"build": "x".repeat(5_000)});
+    let (r, _) = s.line(&line("/a.sock", 0, huge), 60_000);
+    assert_eq!(r[0].params["turn_ends"], json!([ends]), "an oversized block changes nothing");
+}

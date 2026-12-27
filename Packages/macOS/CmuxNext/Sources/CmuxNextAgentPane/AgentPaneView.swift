@@ -1,6 +1,5 @@
 public import AppKit
 import CmuxNextCompat
-import struct CmuxNextControl.LaunchPriorChat
 public import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextDictation
@@ -267,7 +266,7 @@ public final class AgentPaneView: NSView {
     ///   - flickerLog: The app's flicker ring file (``AgentPaneShared/flickerLog``); nil (tests) writes none.
     public init?(model: AgentPaneModel, source: AgentPaneSource? = nil, renderRate: AgentPaneRenderRate = .capped,
                  pageHost: Bool = false, testRoot: Bool = false, chromium: (any PageChromiumHosting)? = PageWebView.chromiumHosting,
-                 panelProvider: (any PageProvider)? = nil,
+                 panelProvider: (any PageProvider)? = nil, customizeRoute: PageRoute? = nil,
                  openPanel: MadeAheadOpenPanel? = nil, terminations: AgentPageTerminations? = nil,
                  eventSources: EventSourceProcesses = EventSourceProcesses(), flickerLog: AgentPageFlickerLog? = nil) {
         self.terminations = terminations ?? Self.processGroups.terminations
@@ -297,7 +296,7 @@ public final class AgentPaneView: NSView {
             let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
-                                                                 chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
+                                                                 chromium: chromium, panelProvider: panelProvider, customizeRoute: customizeRoute, resources: resources, chatModel: model)
             else { return nil }
             self.page = page
             pageEvents = provider
@@ -349,7 +348,7 @@ public final class AgentPaneView: NSView {
             webHost = .own(legacyWebView)
             dictation = AgentPaneDictation(evaluate: { [weak legacyWebView] script in legacyWebView?.evaluateJavaScript(script, completionHandler: nil) })
         }
-        super.init(frame: .zero)
+        super.init(frame: .zero); model.tabFollower.follow(self)
         if let legacyWebView = madeOwnWebView {
             WebBundleServedViews.shared.coverReloads(of: legacyWebView, with: self) // a web update swaps in under a picture
         } else if let wk = page?.webKitViewIfLoaded {
@@ -628,7 +627,7 @@ public final class AgentPaneView: NSView {
 
     /// Stops the page (and its WebSocket) for good; call when the tab closes.
     public func close() {
-        model.pageClosed = true // it leaves the live pages (``AgentPageLiveness``)
+        model.tabFollower.stop(); model.pageClosed = true // it leaves the live pages (``AgentPageLiveness``)
         // A closed page must not notify the pane that used to host it after it leaves.
         onNativeToolOwnerChange = nil
         // A closed chat leaves its crash group: a sibling's Reload must not reload it.

@@ -160,6 +160,16 @@ test("building an Intl formatter points at the shared cache (src/ui/intl.ts)", (
     ["export const zone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;", 1],
     ["export const has = typeof Intl.Segmenter === 'function';", 0],
     ["import { intl } from './intl'; export const compact = (n: number) => intl.NumberFormat('en').format(n);", 0],
+    // toLocale*String with an options object constructs an ephemeral formatter per call; bare/locale-only is allowed.
+    ["export const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 1 });", 1],
+    [
+      "export const hhmm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });",
+      1,
+    ],
+    ["export const day = (d: Date) => d.toLocaleDateString('en-US', { dateStyle: 'medium' });", 1],
+    ["export const bare = (n: number) => n.toLocaleString();", 0],
+    ["export const locOnly = (n: number) => n.toLocaleString('en-US');", 0],
+    ["export const undefOpts = (n: number) => n.toLocaleString('en-US', undefined);", 0],
   ] as const;
   const files = sources.map(([code], index) => {
     const file = join(directory, `intl-${index}.ts`);

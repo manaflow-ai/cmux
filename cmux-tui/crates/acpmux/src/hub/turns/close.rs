@@ -179,6 +179,8 @@ impl Hub {
         self.inbox_closed(session);
         // A lane link either end of which closes is retired (`lane_reports.rs`).
         self.lane_retire(&session.id);
+        // Drop per-session static caches (`bridge`, `cache_alarm`, `sidecars`, `stalled_turn`, `plan_first`, `turn_frames::shape`).
+        super::evict::forget_session_caches(&session.id);
         #[cfg(unix)]
         if let Ok(_spawn) = session.spawn_lock.try_lock() {
             crate::agent::copilot_auth::remove_session(&session.id);

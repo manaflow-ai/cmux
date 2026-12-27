@@ -163,41 +163,69 @@ fn samples(pixels: &Pixels<'_>) -> Result<Vec<[u8; 3]>, ImageError> {
 /// Median cut: splits the samples into up to `k` boxes, the box with the
 /// widest channel range (weighted by its size) first, at that channel's
 /// median. Returns each box's mean color and share, largest share first.
+#[derive(Clone, Copy)]
+struct CutBox {
+    start: usize,
+    end: usize,
+    range: u8,
+    channel: usize,
+    score: f64,
+}
+
+impl CutBox {
+    fn from_slice(colors: &[[u8; 3]], start: usize, end: usize) -> Self {
+        let slice = colors.get(start..end).unwrap_or_default();
+        if slice.len() <= 1 {
+            return Self { start, end, range: 0, channel: 0, score: 0.0 };
+        }
+        let (mut lo0, mut lo1, mut lo2) = (255u8, 255u8, 255u8);
+        let (mut hi0, mut hi1, mut hi2) = (0u8, 0u8, 0u8);
+        for &[r, g, b] in slice {
+            lo0 = lo0.min(r);
+            hi0 = hi0.max(r);
+            lo1 = lo1.min(g);
+            hi1 = hi1.max(g);
+            lo2 = lo2.min(b);
+            hi2 = hi2.max(b);
+        }
+        let r0 = hi0.saturating_sub(lo0);
+        let r1 = hi1.saturating_sub(lo1);
+        let r2 = hi2.saturating_sub(lo2);
+        let (range, channel) = if r0 >= r1 && r0 >= r2 {
+            (r0, 0)
+        } else if r1 >= r2 {
+            (r1, 1)
+        } else {
+            (r2, 2)
+        };
+        let score = f64::from(range) * (slice.len() as f64).sqrt();
+        Self { start, end, range, channel, score }
+    }
+}
+
 fn median_cut(mut colors: Vec<[u8; 3]>, k: usize) -> Vec<(Rgb, f64)> {
     let total = colors.len();
     colors.sort_unstable();
-    let mut boxes: Vec<Vec<[u8; 3]>> = vec![colors];
+    let mut boxes: Vec<CutBox> = Vec::with_capacity(k);
+    boxes.push(CutBox::from_slice(&colors, 0, total));
     while boxes.len() < k {
-        // The channel range of a box and its widest channel.
-        let widest = |b: &[[u8; 3]]| -> (u8, usize) {
-            (0..3usize)
-                .map(|c| {
-                    let lo = b.iter().filter_map(|p| p.get(c).copied()).min().unwrap_or(0);
-                    let hi = b.iter().filter_map(|p| p.get(c).copied()).max().unwrap_or(0);
-                    (hi.saturating_sub(lo), c)
-                })
-                .max_by_key(|(range, c)| (*range, usize::MAX.saturating_sub(*c)))
-                .unwrap_or((0, 0))
-        };
         let pick = boxes
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.len() > 1 && widest(b.as_slice()).0 > 0)
-            .max_by(|(ia, a), (ib, b)| {
-                let score = |b: &[[u8; 3]]| f64::from(widest(b).0) * (b.len() as f64).sqrt();
-                score(a.as_slice()).total_cmp(&score(b.as_slice())).then(ib.cmp(ia))
-            })
+            .filter(|(_, b)| b.end.saturating_sub(b.start) > 1 && b.range > 0)
+            .max_by(|(ia, a), (ib, b)| a.score.total_cmp(&b.score).then(ib.cmp(ia)))
             .map(|(i, _)| i);
         let Some(index) = pick else { break };
-        let mut taken = boxes.swap_remove(index);
-        let channel = widest(taken.as_slice()).1;
-        taken.sort_unstable_by_key(|p| (p.get(channel).copied().unwrap_or(0), *p));
+        let taken = boxes.swap_remove(index);
+        let channel = taken.channel;
+        let Some(slice) = colors.get_mut(taken.start..taken.end) else { break };
+        slice.sort_unstable_by_key(|p| (p.get(channel).copied().unwrap_or(0), *p));
         // Split where the channel's value changes nearest the median, so
         // one color never lands in two boxes (and is never averaged away).
-        let value = |i: usize| taken.get(i).and_then(|p| p.get(channel)).copied();
-        let half = taken.len().checked_div(2).unwrap_or(0);
+        let value = |i: usize| slice.get(i).and_then(|p| p.get(channel)).copied();
+        let half = slice.len().checked_div(2).unwrap_or(0);
         let changes = |i: &usize| *i > 0 && value(*i) != value(i.saturating_sub(1));
-        let above = (half..taken.len()).find(changes);
+        let above = (half..slice.len()).find(changes);
         let below = (1..=half).rev().find(changes);
         let at = match (below, above) {
             (Some(b), Some(a)) => {
@@ -211,32 +239,39 @@ fn median_cut(mut colors: Vec<[u8; 3]>, k: usize) -> Vec<(Rgb, f64)> {
             (None, Some(a)) => a,
             (None, None) => break,
         };
-        let upper = taken.split_off(at);
-        boxes.push(taken);
-        boxes.push(upper);
+        let mid = taken.start.saturating_add(at);
+        boxes.push(CutBox::from_slice(&colors, taken.start, mid));
+        boxes.push(CutBox::from_slice(&colors, mid, taken.end));
     }
-    let mut out: Vec<(Rgb, f64)> = boxes
+    let mut keyed: Vec<(u32, Rgb, f64)> = boxes
         .iter()
-        .filter(|b| !b.is_empty())
+        .filter(|b| b.end > b.start)
         .map(|b| {
-            let n = b.len() as f64;
-            let sum =
-                |c: usize| b.iter().map(|p| f64::from(p.get(c).copied().unwrap_or(0))).sum::<f64>();
-            let color = Rgb::new(sum(0) / n / 255.0, sum(1) / n / 255.0, sum(2) / n / 255.0, 1.0);
-            (Rgb::hex(color.to_hex()), n / total as f64)
+            let slice = colors.get(b.start..b.end).unwrap_or_default();
+            let n = slice.len() as f64;
+            let (mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64);
+            for &[r, g, b] in slice {
+                sr += u64::from(r);
+                sg += u64::from(g);
+                sb += u64::from(b);
+            }
+            let color =
+                Rgb::new(sr as f64 / n / 255.0, sg as f64 / n / 255.0, sb as f64 / n / 255.0, 1.0);
+            let hex = color.to_hex();
+            (hex, Rgb::hex(hex), n / total as f64)
         })
         .collect();
     // Boxes that average to the same 8-bit color are one swatch.
-    out.sort_by_key(|(c, _)| c.to_hex());
-    out.dedup_by(|later, kept| {
-        let same = later.0.to_hex() == kept.0.to_hex();
+    keyed.sort_unstable_by_key(|&(hex, _, _)| hex);
+    keyed.dedup_by(|later, kept| {
+        let same = later.0 == kept.0;
         if same {
-            kept.1 += later.1;
+            kept.2 += later.2;
         }
         same
     });
-    out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.to_hex().cmp(&b.0.to_hex())));
-    out
+    keyed.sort_unstable_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+    keyed.into_iter().map(|(_, rgb, share)| (rgb, share)).collect()
 }
 
 /// Hue (0...360), saturation and lightness (0...1).

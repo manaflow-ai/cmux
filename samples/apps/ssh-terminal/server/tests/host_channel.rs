@@ -3,7 +3,7 @@
 //! buffers, the exit shape, stale handles and resume tokens. Generic
 //! interface behavior is in conformance.rs.
 
-mod common;
+use crate::common;
 
 use common::{FINGERPRINT, HANDLE, Trust, contains, events_until, fixture, output, ssh_request};
 use ssh_terminal::iface::{

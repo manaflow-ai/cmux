@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 public nonisolated enum AgentPaneIMessageAction: String, Equatable, Sendable, CaseIterable {
     case status, connect, disconnect, threads, automation

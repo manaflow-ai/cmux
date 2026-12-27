@@ -31,17 +31,14 @@ extension CEFTab {
         """
     }
 
-    /// `[r, g, b]` from `pageBackdropScript` as opaque 0xAARRGGBB; nil for
-    /// anything else.
+    /// `[r, g, b]` from `pageBackdropScript` as opaque 0xAARRGGBB; nil for anything else.
     nonisolated static func backdropARGB(from value: BrowserJSValue) -> UInt32? {
         PageBackground.rgbARGB(from: value)
     }
 
-    /// The page's background color for the host view, nil when the gap
-    /// keeps the pane ground: before the first real page (the New Tab page
-    /// is a hole that shows the window backdrop).
-    /// A document that has not settled yet takes the loading base, so the gap
-    /// matches the page area (`CEFTab+LoadingBackground`).
+    /// The page's background color for the host view, nil when the gap keeps the pane ground: before the first real
+    /// page (the New Tab page is a hole that shows the window backdrop). A document that has not settled yet takes the
+    /// loading base, so the gap matches the page area (`CEFTab+LoadingBackground`).
     /// The same rule as a closing pane's ground (`PageBackground.closingGroundARGB`).
     var pageBackdropColor: CGColor? {
         let loading = loadingBaseARGB
@@ -57,19 +54,20 @@ extension CEFTab {
     /// painted, each of which shows the pane under it (``showsPaneGround``).
     public var pageGround: CGColor? { showsPaneGround ? nil : pageBackdropColor }
 
-    /// Reads the document's background (after a load, when a live resize
-    /// starts, and when the page hears a new color scheme) and applies it to
-    /// Chromium's page background and the host view. `keepsColorWithoutAnswer`:
-    /// an answer that is no color leaves the color read before.
-    func samplePageBackdrop(script: String = CEFTab.pageAppearanceScript, keepsColorWithoutAnswer: Bool = false) {
+    /// Reads the document's background (after a load, when a live resize starts, and when the page hears a new color
+    /// scheme) and applies it to Chromium's page background and the host view. `keepsColorWithoutAnswer`: an answer that
+    /// is no color leaves the color read before. `resendsBackground`: then sends it again (``colorSchemeWasSent(dark:)``).
+    func samplePageBackdrop(script: String = CEFTab.pageAppearanceScript, keepsColorWithoutAnswer: Bool = false, resendsBackground: Bool = false) {
         guard pastFirstRealPage, browserID != nil, !isClosed else { return }
         let document = pageBackdropDocument
         pageChromeSampling.samplingInFlight = true
         Task { [weak self] in
             defer { self?.pageChromeSampling.samplingInFlight = false }
-            guard let value = try? await self?.evaluate(script, world: .page, gesture: .cmux) else { return }
+            let value = try? await self?.evaluate(script, world: .page, gesture: .cmux)
             // A navigation since the read: the next document samples its own.
             guard let self, document == self.pageBackdropDocument, !self.isClosed else { return }
+            defer { if resendsBackground, let browser = self.browserID { self.applyPageBackground(to: browser) } }
+            guard let value else { return }
             let parsed = PageBackground.parseAppearance(from: value, darkCanvasARGB: PageBackground.chromiumDarkCanvasARGB)
             let argb = parsed.backdrop
             let canvasDark = parsed.canvasDark
@@ -113,18 +111,19 @@ extension CEFTab {
     /// page that follows it changes its own background, which a closing pane and a resize gap must show (CLOSE GROUND
     /// FIX: it was read only at load end and at a live resize start). A document that has not settled reads its color
     /// when it does; when that read is already in flight it may answer with the color from before the scheme, so one
-    /// more read follows it.
+    /// more read follows it. Chromium drops the page background cmux set when the page takes a new scheme while the memo
+    /// says it was sent, so a page with no background of its own showed the pane's dark ground under black text until a
+    /// reload (Aziz, 2026-12-21): after the read its color and switch go again (`resendsBackground`, as `SeeThroughReassert`).
     func colorSchemeWasSent(dark: Bool) {
         guard documentSettled else {
             if pageBackdropReading == pageBackdropDocument { pageBackdropReReadOwed = true }
             return
         }
-        samplePageBackdrop(script: Self.pageBackdropScript(afterScheme: dark), keepsColorWithoutAnswer: true)
+        samplePageBackdrop(script: Self.pageBackdropScript(afterScheme: dark), keepsColorWithoutAnswer: true, resendsBackground: true)
     }
 
-    /// A new document committed: its background is unknown until it loads, so
-    /// the loading base applies again (a page without a background of its own
-    /// must never show the previous page's color).
+    /// A new document committed: its background is unknown until it loads, so the loading base applies again (a page
+    /// without a background of its own must never show the previous page's color).
     func resetPageBackdrop(for url: URL? = nil, clearsChrome: Bool = false) {
         pageBackdropDocument += 1
         let settled = documentSettled

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The code editor page's host commands (diff-host.md "Editor page", webviews/src/pages/editor/keys.ts).
 /// `editorAction` carries a Monaco action id as `text` (keys.ts `EDITOR_ACTIONS`).

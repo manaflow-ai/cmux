@@ -135,7 +135,9 @@ impl<'a> RecoveryFold<'a> {
 
     /// The permissions lock, this fold no longer counted: what it kept is still there for the
     /// caller to apply, and cleared by the caller once no fold runs.
-    fn end(mut self) -> std::sync::MutexGuard<'a, crate::hub::permission_groups::PermissionState> {
+    fn end(
+        mut self,
+    ) -> parking_lot::MutexGuard<'a, crate::hub::permission_groups::PermissionState> {
         self.ended = true;
         let mut state = self.session.permissions.lock().unwrap_or_else(|e| e.into_inner());
         state.recovering = state.recovering.saturating_sub(1);

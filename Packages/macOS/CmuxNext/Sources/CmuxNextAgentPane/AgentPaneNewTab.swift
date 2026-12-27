@@ -1,7 +1,7 @@
 public import CmuxNextAgentPanePlacement
 import CmuxNextDesign
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// The kinds the new tab page offers in its Terminal | Browser | Agent switch.
 public nonisolated enum AgentPaneTabKind: String, CaseIterable, Codable, Sendable {

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// The hover card state machine (plans/cmux-next/hovercards.md). One per

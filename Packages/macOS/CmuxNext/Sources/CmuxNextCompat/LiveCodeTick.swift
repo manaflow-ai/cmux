@@ -10,7 +10,7 @@
 // adds no SwiftUI import. Only a live code build (Info.plist CMUXLiveCodeBuild, what a tagged DEV build
 // is by default) reads the tick; in any other build, a plain Debug build included, observe() does
 // nothing, so a view depends on nothing new.
-public import Foundation
+import Foundation
 public import Observation
 
 /// Moves once per live code patch applied or undone. Main actor, as the views that read it are.

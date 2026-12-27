@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A projection of `server.status` (plans/cmux-next/server.md section 13).
 /// The `server` role on that machine owns every fact; the app only renders

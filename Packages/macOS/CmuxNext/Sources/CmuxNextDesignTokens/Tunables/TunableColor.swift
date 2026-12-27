@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A chrome color a tunable may pick: a role of the view's Ghostty-derived
 /// theme (`ThemeTokens`). Blue and cyan ANSI colors are left out on purpose

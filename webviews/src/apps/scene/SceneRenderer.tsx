@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   createContext,
   memo,
@@ -917,19 +918,19 @@ function LazyStackChildren({
   // Content above the stack can move it: watch each box from the stack up to the frame (no per-child observer).
   useLayoutEffect(() => {
     const viewport = frame();
-    if (!windowed || !viewport || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    if (!windowed || !viewport) return;
+    const targets: Element[] = [];
+    for (let element: HTMLElement | null = stack.current; element; element = element.parentElement) {
+      targets.push(element);
+      if (element === viewport) break;
+    }
+    return observeElementsResize(targets, () => {
       measureMargin();
       for (const wrapper of wrappers.current) {
         if (!wrapper.isConnected) wrappers.current.delete(wrapper);
         else virtualizer.resizeItem(Number(wrapper.dataset.index), childHeight(wrapper, gap));
       }
     });
-    for (let element: HTMLElement | null = stack.current; element; element = element.parentElement) {
-      observer.observe(element);
-      if (element === viewport) break;
-    }
-    return () => observer.disconnect();
   }, [windowed, frame, measureMargin, stack, virtualizer, gap]);
   const measure = useCallback(
     (element: HTMLElement | null) => {

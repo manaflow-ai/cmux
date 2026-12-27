@@ -57,7 +57,11 @@ fn ring_file(pair: &Ed25519KeyPair, seq: u64, fast_resume: bool) -> Files {
 }
 
 fn run(home: &Path, files: &Files, keys: &[Key]) -> RingOutcome {
-    futures::executor::block_on(tick(home, files, keys, RING, NOW))
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(tick(home, files, keys, RING, NOW))
 }
 
 #[test]

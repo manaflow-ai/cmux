@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Result of an explicit Chief turn action. A refused action is still a valid
 /// response (`retried`/`continued` is false); `reason` lets the caller keep a

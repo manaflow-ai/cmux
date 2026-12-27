@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextSidebar
+import CmuxNextSidebar
 
 /// A group's Sort (Manual, Name, Recent; Leo 2026-11-03: "honestly i think we ought to be able to sort/filter
 /// the group alphabetically or smth..."): `workspaceGroup.setSort` stores it on the group in the home daemon's

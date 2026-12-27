@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The always-on `switch.wake` interval (``SignpostName/switchWake``): from the system or a display waking to
 /// the end of the Core Animation commit of the first main-thread turn after it (``CommitBoundary``).

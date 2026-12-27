@@ -285,7 +285,11 @@ export function makeUpstreamMesh(config: UpstreamConfig): UpstreamMeshService {
     deleteRule: (rule) => http.json("deleteRule", "DELETE", `/v5/firewall/rules/${path(ruleIdOf(rule))}`).pipe(Effect.asVoid),
     discardCreatedRule: (created) =>
       createdRules.has(created)
-        ? http.json("discardCreatedRule", "DELETE", `/v5/firewall/rules/${path(created.upstreamRuleId)}`).pipe(Effect.asVoid)
+        ? http.json("discardCreatedRule", "DELETE", `/v5/firewall/rules/${path(created.upstreamRuleId)}`).pipe(
+            Effect.asVoid,
+            // Already gone (its tunnel or VM was deleted meanwhile) is the outcome the discard wants.
+            Effect.catchIf((error) => error.status === 404, () => Effect.void),
+          )
         : Effect.fail(new UpstreamError({ operation: "discardCreatedRule", status: null })),
   };
 }

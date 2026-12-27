@@ -1,4 +1,4 @@
-import CoreGraphics
+public import CoreGraphics
 import CoreText
 
 /// Measured style metrics of the reference design (points; the reference

@@ -38,6 +38,7 @@ const cssCurves: Record<string, CubicBezier> = {
   "ease-out": [0, 0, 0.58, 1],
   "ease-in-out": [0.42, 0, 0.58, 1],
 };
+export const MAX_CURVES = 64;
 const curves = new Map<string, Curve>();
 
 // CSS linear() allows zero, one or two input percentages per output, with
@@ -77,7 +78,11 @@ function parseLinearStops(stops: readonly string[]): { x: number; y: number }[] 
 
 function curve(text: string): Curve {
   const cached = curves.get(text);
-  if (cached) return cached;
+  if (cached) {
+    curves.delete(text);
+    curves.set(text, cached);
+    return cached;
+  }
   const easing = text.trim();
   let result: Curve;
   if (easing === "linear") {
@@ -149,8 +154,12 @@ function curve(text: string): Curve {
       result = { range: () => ({ low: Math.min(0, ...values), high: Math.max(1, ...values) }), monotone: false };
     }
   }
-  // The app's finite easing palette is reused every pass; bound custom editor values too.
-  if (curves.size >= 64) curves.clear();
+  // The app's finite easing palette is reused every pass; evict oldest custom entries in LRU order.
+  while (curves.size >= MAX_CURVES) {
+    const oldest = curves.keys().next().value;
+    if (oldest === undefined) break;
+    curves.delete(oldest);
+  }
   curves.set(text, result);
   return result;
 }

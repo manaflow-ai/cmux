@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// `files.textEditor`: the app a path's Open in Text Editor uses, as an app name ("Zed"), a
 /// bundle ID (`dev.zed.Zed`) or a `.app` path. Empty (the default) means the system's app for

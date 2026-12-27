@@ -36,4 +36,29 @@ struct DockRimThemeTests {
         #expect(rim(of: host) == nil)
         #expect(host.layer?.cornerRadius == 0)
     }
+
+    @Test func floatingWorkspaceKeepsRoundedShadowPathSynchronizedWithBounds() throws {
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        host.applyDockedWorkspaceChrome(floating: true)
+        let initial = try #require(host.layer?.shadowPath)
+        #expect(initial.boundingBoxOfPath == CGRect(x: 0, y: 0, width: 300, height: 400))
+
+        host.frame = NSRect(x: 0, y: 0, width: 420, height: 520)
+        let resized = try #require(host.layer?.shadowPath)
+        #expect(resized.boundingBoxOfPath == CGRect(x: 0, y: 0, width: 420, height: 520))
+
+        // A view configured before receiving non-zero bounds picks up its shadowPath on first resize.
+        let deferred = NSView(frame: .zero)
+        deferred.applyDockedWorkspaceChrome(floating: true)
+        #expect(deferred.layer?.shadowPath == nil)
+        deferred.frame = NSRect(x: 0, y: 0, width: 240, height: 320)
+        #expect(deferred.layer?.shadowPath?.boundingBoxOfPath == CGRect(x: 0, y: 0, width: 240, height: 320))
+
+        host.applyDockedWorkspaceChrome(floating: false, docked: true)
+        #expect(host.layer?.shadowPath == nil)
+        host.applyDockedWorkspaceChrome(floating: true)
+        #expect(host.layer?.shadowPath?.boundingBoxOfPath == CGRect(x: 0, y: 0, width: 420, height: 520))
+        host.applyDockedWorkspaceChrome(floating: false, docked: false)
+        #expect(host.layer?.shadowPath == nil)
+    }
 }

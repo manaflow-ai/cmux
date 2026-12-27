@@ -3,8 +3,8 @@
 Use this when an agent has no cmux app to talk to: CI, a headless agent, a Linux
 host. `cmux machine` calls the cmux VM API (https://vm.cmux.dev) directly, so it
 needs an API key instead of the app's sign-in. (`cmux vm`, its old name, still
-works for every verb.) With the app running and signed in, use
-`cmux cloud` instead (`cmux cloud --help`); it shares the sidebar's machine list.
+works for every verb.) With the app running and signed in,
+see [the command reference](commands.md) instead.
 
 `cmux machine` runs the `cmux-vm` program's code in process. Where only `cmux-vm`
 is installed, the same commands work with `cmux-vm` and its own verb names:

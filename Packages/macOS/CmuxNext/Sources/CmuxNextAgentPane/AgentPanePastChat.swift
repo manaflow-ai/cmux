@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One past exchange of a chat that opened before it can resume (cx-khns1): acpmux's
 /// `_acpmux/chat_transcript` read it from the chat's own transcript. The page draws these

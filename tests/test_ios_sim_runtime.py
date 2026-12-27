@@ -315,7 +315,8 @@ class IOSSimRuntimeTest(unittest.TestCase):
     def test_review_devices_run_the_native_app_and_extensions(self):
         project = (ROOT / "cmux-next-ios/project.yml").read_text()
         families = re.findall(r'^        TARGETED_DEVICE_FAMILY: "([^"]+)"', project, re.MULTILINE)
-        self.assertEqual(families, ["1,2"] * 4)
+        # The app and its extensions (both notification extensions, the Share extension, ...): each on iPhone and iPad.
+        self.assertEqual(families, ["1,2"] * 5)
         self.assertIn("UISupportedInterfaceOrientations~ipad:", project)
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         commands = "\n".join(line for line in workflow.splitlines() if not line.lstrip().startswith("#"))

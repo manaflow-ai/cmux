@@ -1,6 +1,6 @@
 public import CmuxNextCompat
 import CmuxNextComputerUse
-public import CmuxNextDevices
+import CmuxNextDevices
 public import CmuxNextSettings
 import Foundation
 import os

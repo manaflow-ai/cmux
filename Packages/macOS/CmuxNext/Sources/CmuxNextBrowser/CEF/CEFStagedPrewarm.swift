@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextCompat
 import CmuxNextWakeups
 import Darwin
-public import Foundation
+import Foundation
 
 /// Chromium's first start in a staged update's copy, paid while the person still works in the running build
 /// (goal next-launch-instant, CMUX-571; `StagedUpdatePrewarm`'s last run, `--cmux-prewarm-chromium`).

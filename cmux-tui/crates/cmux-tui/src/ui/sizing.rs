@@ -104,6 +104,7 @@ fn device_kind_label(kind: TerminalDeviceKind, strings: &MenuMessages) -> &'stat
         TerminalDeviceKind::Linux => strings.device_linux,
         TerminalDeviceKind::Windows => strings.device_windows,
         TerminalDeviceKind::Unknown => strings.device_unknown,
+        TerminalDeviceKind::Android => strings.device_android,
     }
 }
 

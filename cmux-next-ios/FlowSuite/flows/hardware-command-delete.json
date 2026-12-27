@@ -1,0 +1,17 @@
+{
+  "id": "hardware-command-delete",
+  "title": "Command-Left, Command-Right and Command-Delete on a hardware keyboard in the terminal send ^A, ^E and ^U, as the Mac's terminal does; Option-Delete stays Alt-Backspace",
+  "source": [
+    "regression:hardware-command-delete"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalCommandLineEditTests",
+    "CmuxMobileTerminalTests/TerminalHardwareKeyOrderTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Input/TerminalInputRouter.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView+Keys.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalCommandLineEditTests.swift"
+  ]
+}

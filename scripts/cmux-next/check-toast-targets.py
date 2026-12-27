@@ -14,6 +14,8 @@ line `toast-target-allow: <reason>`. Exits 1 with one line per hit; 0 when clean
 
   python3 scripts/cmux-next/check-toast-targets.py [--root DIR]
 """
+from __future__ import annotations
+
 import argparse
 import os
 import re
@@ -43,6 +45,8 @@ def closure_body(lines, start):
 
 
 def scan_swift(text, path):
+    if "onAction" not in text or ("settingsWindow" not in text and "openSettings" not in text):
+        return []
     hits = []
     lines = text.splitlines()
     for index, line in enumerate(lines):
@@ -55,6 +59,8 @@ def scan_swift(text, path):
     return hits
 
 
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=REPO)
@@ -64,13 +70,45 @@ def main(argv=None):
         print(f"check-toast-targets: no {SWIFT_TREE} under {args.root}", file=sys.stderr)
         return 2
     hits = []
-    for folder, _, files in os.walk(tree):
-        for name in sorted(files):
-            if not name.endswith(".swift"):
+    stack = [tree]
+    while stack:
+        folder = stack.pop()
+        subdirs = []
+        swift_entries = []
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if not entry.is_symlink():
+                            subdirs.append(entry.path)
+                        continue
+                    name = entry.name
+                    if not name.endswith(".swift"):
+                        continue
+                    try:
+                        if not entry.is_file(follow_symlinks=True):
+                            continue
+                    except OSError:
+                        continue
+                    swift_entries.append((name, entry.path))
+        except OSError:
+            continue
+        subdirs.sort(reverse=True)
+        stack.extend(subdirs)
+        swift_entries.sort()
+        for _, full in swift_entries:
+            with open(full, "rb") as handle:
+                raw = handle.read()
+            if b"onAction" not in raw or (b"settingsWindow" not in raw and b"openSettings" not in raw):
                 continue
-            full = os.path.join(folder, name)
-            with open(full, encoding="utf-8") as handle:
-                hits += scan_swift(handle.read(), os.path.relpath(full, args.root))
+            text = raw.decode("utf-8")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            hits += scan_swift(text, os.path.relpath(full, args.root))
     if hits:
         print("\n".join(sorted(hits)))
         print(

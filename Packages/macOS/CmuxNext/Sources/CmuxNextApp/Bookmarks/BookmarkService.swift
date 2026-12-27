@@ -161,7 +161,7 @@ final class BookmarkService {
     /// A browser profile was deleted: its bookmarks go too (the daemon
     /// deletes its rows itself).
     func dropProfile(_ profile: String) {
-        trees[profile] = nil
+        if trees[profile] != nil { trees[profile] = nil }
         fetched.remove(profile)
         loadedFromDaemon.remove(profile)
     }

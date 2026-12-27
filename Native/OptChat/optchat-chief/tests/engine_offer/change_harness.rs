@@ -35,3 +35,45 @@ fn switching_from_antigravity_to_claude_drops_the_gemini_turn_model() {
         "{explicit:#}"
     );
 }
+
+#[test]
+fn fast_without_a_model_uses_the_host_turn_model() {
+    for (harness, family, model, supported) in [
+        ("nameless", Family::Other, "quick", true),
+        ("claude-sr", Family::Claude, "opus", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = super::common::settings(dir.path());
+        host.harness = harness.into();
+        host.model = Some(model.into());
+        let mut brain = super::recording_brain(
+            dir.path(),
+            &[(harness, family)],
+            std::time::Duration::ZERO,
+            Default::default(),
+            host,
+        );
+        let shown = engine(&mut brain, EngineRequest::Show);
+        assert_eq!(shown["engine"]["model"], model);
+        let picked = engine(
+            &mut brain,
+            EngineRequest::Set {
+                turn_routing: None,
+                harness: None,
+                model: None,
+                speed: Some("fast".into()),
+                effort: None,
+                compactor_speed: None,
+                compactor_harness: None,
+                compactor_model: None,
+                reactions: Default::default(),
+            },
+        );
+        if supported {
+            assert_eq!(picked["engine"]["speed"], "fast", "{picked}");
+            assert!(picked["choice"]["model"].is_null());
+        } else {
+            assert_eq!(picked["error"]["code"], "invalid_speed", "{picked}");
+        }
+    }
+}

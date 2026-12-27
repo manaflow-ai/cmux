@@ -228,7 +228,11 @@ impl Doc {
     /// top level cannot cycle (a cycle has no top-level member), so this
     /// recursion ends; the depth bound keeps a corrupt document finite.
     fn push_subtree<'a>(&'a self, item: &'a Item, out: &mut Vec<&'a Item>) {
-        let mut stack: Vec<(&Item, usize)> = vec![(item, 0)];
+        self.push_subtree_at(item, 0, out);
+    }
+
+    fn push_subtree_at<'a>(&'a self, item: &'a Item, start_depth: usize, out: &mut Vec<&'a Item>) {
+        let mut stack: Vec<(&Item, usize)> = vec![(item, start_depth)];
         while let Some((item, depth)) = stack.pop() {
             #[cfg(test)]
             SUBTREE_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -312,8 +316,11 @@ impl Doc {
     /// first, without `group` itself.
     pub fn descendants<'a>(&'a self, group: &'a Item) -> Vec<&'a Item> {
         let mut out = Vec::new();
-        self.push_subtree(group, &mut out);
-        out.remove(0);
+        if group.body.is_group() {
+            for child in self.list(&group.section, Some(group.id.as_str())) {
+                self.push_subtree_at(child, 1, &mut out);
+            }
+        }
         out
     }
 

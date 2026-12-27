@@ -6,6 +6,7 @@ import CmuxNextDesign
 @testable import CmuxNextRemoteBrowser
 @testable import CmuxNextTabs
 @testable import CmuxNextTerminal
+import CmuxNextTestSupport
 import CmuxTheme
 import Testing
 
@@ -13,7 +14,7 @@ import Testing
 /// in the theme of the scope they sit in (cx-wqn5 stress pass): under a saturated purple theme
 /// their text is the theme's ink and their fills the theme's surfaces, not macOS's gray labels or
 /// a fixed dark pill.
-@MainActor @Suite(.serialized) struct ThemedOverlayColorsTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct ThemedOverlayColorsTests {
     /// A room with a saturated purple theme, unlike macOS's own grays.
     static func purpleRoom() throws -> ThemeScope {
         let scope = ThemeScope(level: .room)
@@ -86,9 +87,10 @@ import Testing
 
         // The sheets' factory-made buttons keep the system's automatic style, so they are named.
         let found = views.flatMap(Self.pushButtons(in:))
-        // Chief's Harness, Model, Effort and Speed controls are borderless custom-drawn pickers.
+        // Chief's Harness, Model, Effort, Speed and memory summary controls are borderless custom-drawn pickers.
         let quietPickers = Self.quietPickers(in: settings)
-        #expect(quietPickers.count == 4)
+        #expect(Set(quietPickers.map(ObjectIdentifier.init))
+            == Set([settings.harness, settings.model, settings.effort, settings.speed, settings.compactor].map(ObjectIdentifier.init)))
         #expect(quietPickers.allSatisfy { !$0.isBordered })
         // The remaining bordered push button is the card footer.
         #expect(Self.pushButtons(in: settings).count == 1)

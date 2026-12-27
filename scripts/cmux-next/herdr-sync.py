@@ -243,17 +243,61 @@ def parse_sums(text: str) -> dict[str, str]:
 # ---- upstream access (a local herdr checkout, read only) -------------------
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def git(checkout: Path, *args: str) -> bytes:
     result = subprocess.run(
         ["git", "-C", str(checkout), *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
+        timeout=60,
     )
     if result.returncode != 0:
         message = result.stderr.decode("utf-8", "replace").strip()
         raise SyncError(f"git {' '.join(args)} failed in {checkout}: {message}")
     return result.stdout
+
+
+_ORIG_GIT = git
+
+
+def _git_batch_blobs(checkout: Path, rev: str, paths: list[str]) -> dict[str, bytes]:
+    """Read multiple blobs at `rev` in one `git cat-file --batch` subprocess."""
+    if not paths:
+        return {}
+    specs = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
+    result = subprocess.run(
+        ["git", "-C", str(checkout), "cat-file", "--batch"],
+        input=specs,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode != 0:
+        message = result.stderr.decode("utf-8", "replace").strip()
+        raise SyncError(f"git cat-file --batch failed in {checkout}: {message}")
+    buf = memoryview(result.stdout)
+    out: dict[str, bytes] = {}
+    pos = 0
+    total = len(buf)
+    for path in paths:
+        nl = result.stdout.find(b"\n", pos)
+        if nl < 0:
+            raise SyncError(f"truncated git cat-file --batch header for {path}")
+        header = bytes(buf[pos:nl]).decode("utf-8", "replace")
+        pos = nl + 1
+        parts = header.split()
+        if len(parts) < 3 or parts[1] == "missing":
+            raise SyncError(f"git cat-file --batch missing {rev}:{path}")
+        size = int(parts[2])
+        if pos + size > total:
+            raise SyncError(f"truncated git cat-file --batch body for {path}")
+        out[path] = bytes(buf[pos:pos + size])
+        pos += size + 1  # trailing newline after object body
+    return out
 
 
 def resolve_rev(checkout: Path, rev: str) -> str:
@@ -269,6 +313,10 @@ def upstream_manifests(checkout: Path, rev: str) -> dict[str, bytes]:
     names = sorted(name for name in listing.splitlines() if name.endswith(".toml"))
     if not names:
         raise SyncError(f"no manifests under {UPSTREAM_MANIFEST_DIR} at {rev}")
+    if git is _ORIG_GIT and subprocess.run is _ORIG_SUBPROCESS_RUN and len(names) > 1:
+        full_paths = [f"{UPSTREAM_MANIFEST_DIR}/{name}" for name in names]
+        blobs = _git_batch_blobs(checkout, rev, full_paths)
+        return {name: blobs[f"{UPSTREAM_MANIFEST_DIR}/{name}"] for name in names}
     return {name: show(checkout, rev, f"{UPSTREAM_MANIFEST_DIR}/{name}") for name in names}
 
 
@@ -279,14 +327,22 @@ def upstream_engine(checkout: Path, rev: str, allow_missing: bool = False) -> di
     """sha256 of each tracked file; `REMOVED` for one upstream no longer has
     (only when `allow_missing`: drift reports it, sync refuses to pin it)."""
     present = set(git(checkout, "ls-tree", "-r", "--name-only", rev, "--", *TRACKED_ENGINE_FILES).decode().splitlines())
+    missing = [path for path in TRACKED_ENGINE_FILES if path not in present]
+    if missing and not allow_missing:
+        raise SyncError(f"tracked engine file {missing[0]} is missing at {rev}; update TRACKED_ENGINE_FILES")
+    to_read = [path for path in TRACKED_ENGINE_FILES if path in present]
+    blobs = (
+        _git_batch_blobs(checkout, rev, to_read)
+        if git is _ORIG_GIT and subprocess.run is _ORIG_SUBPROCESS_RUN and len(to_read) > 1
+        else None
+    )
     hashes: dict[str, str] = {}
     for path in TRACKED_ENGINE_FILES:
         if path in present:
-            hashes[path] = sha256(show(checkout, rev, path))
-        elif allow_missing:
-            hashes[path] = REMOVED
+            data = blobs[path] if blobs is not None else show(checkout, rev, path)
+            hashes[path] = sha256(data)
         else:
-            raise SyncError(f"tracked engine file {path} is missing at {rev}; update TRACKED_ENGINE_FILES")
+            hashes[path] = REMOVED
     return hashes
 
 

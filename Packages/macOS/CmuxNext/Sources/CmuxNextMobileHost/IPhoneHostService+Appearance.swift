@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import CmuxNextDesign
+import CmuxNextDesign
 import CmuxNextMobile
 import Foundation
 

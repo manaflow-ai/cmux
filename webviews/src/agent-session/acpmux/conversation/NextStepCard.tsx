@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import React, {
   memo,
   useEffect,
@@ -218,10 +219,7 @@ export const NextStepCard = memo(function NextStepCard({
     const measure = () =>
       setClipped(Array.from(element.children).some((child) => child.scrollHeight > child.clientHeight + 1));
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+    return observeElementResize(element, measure);
   }, [ask.question, ask.detail, whole, settled]);
   // A wrap-up with nothing to decide (wrapUp.ts) draws nothing: its recap is the agent's answer.
   if (!ask.question) return null;

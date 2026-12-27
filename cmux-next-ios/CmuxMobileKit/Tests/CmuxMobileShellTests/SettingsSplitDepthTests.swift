@@ -7,7 +7,7 @@ import Testing
 /// Settings' depth and its tab's second tap in the `wide` layout, where the path's first route is
 /// the page beside the list (`SettingsScreen`'s split), not a push: the Teams drawer's edge pan and
 /// the second tap treat it as the root, as the phone layout treats its list.
-@Suite struct SettingsSplitDepthTests {
+@Suite @MainActor struct SettingsSplitDepthTests {
     @Test func thePhoneLayoutCountsEveryPush() {
         #expect(ShellModel.settingsDepth([], split: false) == 0)
         #expect(ShellModel.settingsDepth([.terminal], split: false) == 1)

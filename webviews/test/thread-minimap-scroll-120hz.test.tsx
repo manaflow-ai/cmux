@@ -266,4 +266,86 @@ describe("ThreadMinimap 120Hz scroll capture", () => {
     expect(lit()).toEqual(afterPlacement);
     expect(lit()).not.toContain(8);
   });
+
+  test("placed.current cancels the redundant capture-phase scroll rAF", async () => {
+    const { win } = setupDom();
+    let cancelled = 0;
+    const origCancel = (win as any).cancelAnimationFrame;
+    const trackCancel = (id: number) => {
+      cancelled += 1;
+      origCancel(id);
+    };
+    (globalThis as any).cancelAnimationFrame = trackCancel;
+    (win as any).cancelAnimationFrame = trackCancel;
+
+    const { ThreadMinimap } = await import("../src/agent-session/acpmux/threadMinimap/ThreadMinimap");
+    const host = win.document.createElement("div");
+    const scroller = win.document.createElement("div");
+    let scrollTopValue = 0;
+    Object.defineProperties(scroller, {
+      scrollTop: {
+        configurable: true,
+        get: () => scrollTopValue,
+        set(v: number) {
+          scrollTopValue = v;
+        },
+      },
+      clientHeight: { configurable: true, get: () => 800 },
+      scrollHeight: { configurable: true, get: () => 6000 },
+    });
+    host.appendChild(scroller);
+    win.document.body.appendChild(host);
+    const root = createRoot(scroller as unknown as HTMLElement);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+    const rows: AcpmuxRow[] = [];
+    for (let i = 0; i < 20; i++) {
+      rows.push({
+        id: `u-${i}`,
+        kind: "user",
+        text: `Prompt ${i}`,
+        version: 1,
+        at: 1_700_000_000_000 + i * 1000,
+      } as AcpmuxRow);
+      rows.push({
+        id: `a-${i}`,
+        kind: "assistant",
+        text: `Reply ${i}`,
+        version: 1,
+        at: 1_700_000_000_500 + i * 1000,
+      } as AcpmuxRow);
+    }
+    const geometry = {
+      count: rows.length,
+      topAt: (i: number) => i * 75,
+      heightAt: () => 75,
+      upperBoundTop: (y: number) => Math.min(rows.length, Math.max(0, Math.floor(y / 75) + 1)),
+    };
+    const layout = { totalHeight: rows.length * 75, origin: 0, geometry } as any;
+    const placed: { current: ((top?: number) => void) | undefined } = { current: undefined };
+
+    await act(async () => {
+      root.render(
+        <ThreadMinimap
+          rows={rows}
+          layout={layout}
+          scrollTop={0}
+          scrolls={true}
+          viewportHeight={800}
+          width={640}
+          railBox={{ height: 760, foot: 700, live: 700 }}
+          scroller={{ current: scroller as unknown as HTMLDivElement }}
+          sessionId="sess-minimap-cancel"
+          placed={placed}
+        />,
+      );
+    });
+    cancelled = 0;
+    scrollTopValue = 900;
+    (scroller as unknown as HTMLElement).dispatchEvent(new (win.Event as any)("scroll"));
+    act(() => placed.current?.(900));
+    expect(cancelled).toBeGreaterThanOrEqual(1);
+  });
 });

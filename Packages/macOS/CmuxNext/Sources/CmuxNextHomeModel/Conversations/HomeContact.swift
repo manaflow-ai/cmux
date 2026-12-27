@@ -1,5 +1,5 @@
 public import CmuxHomeCore
-public import Foundation
+import Foundation
 
 /// A person the user can message from New Message: a member of the user's
 /// team (TeamDO) or a connected person (a DM both of them wrote in).

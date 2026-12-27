@@ -1,5 +1,6 @@
 //! The pure reducer of the local feed owner.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::model::{
@@ -126,26 +127,30 @@ impl Feed {
     /// drop items from the pass's copy while it still matches against it.
     pub fn post_unpruned(&mut self, notice: Notice) -> Result<(PostOutcome, Changes), FeedError> {
         validate_notice(&notice)?;
-        if let Some(existing) = self.find_key(&notice.dedupe_key) {
-            return Ok((PostOutcome::Deduped(existing.clone()), Changes::default()));
+        let coalesce_terminal =
+            notice.coalesce.then_some(notice.context.terminal.as_deref()).flatten();
+        let mut id_taken = false;
+        let mut last_terminal_index = None;
+        for (index, item) in self.items.iter().enumerate() {
+            if item.has_key(&notice.dedupe_key) {
+                return Ok((PostOutcome::Deduped((**item).clone()), Changes::default()));
+            }
+            if item.id == notice.id {
+                id_taken = true;
+            }
+            if coalesce_terminal.is_some_and(|t| item.context.terminal.as_deref() == Some(t)) {
+                last_terminal_index = Some(index);
+            }
         }
-        if self.get(&notice.id).is_some() {
+        if id_taken {
             return Err(FeedError::Invalid(format!("feed item id {} is taken", notice.id)));
         }
         let mut changes = Changes::default();
-        let target = notice
-            .coalesce
-            .then_some(notice.context.terminal.as_deref())
-            .flatten()
-            .and_then(|terminal| {
-                self.items
-                    .iter()
-                    .rposition(|item| item.context.terminal.as_deref() == Some(terminal))
-            })
-            .filter(|&index| {
-                let item = &self.items[index];
-                item.state == ItemState::Open && item.is_unread()
-            });
+        let target = last_terminal_index.filter(|&index| {
+            self.items
+                .get(index)
+                .is_some_and(|item| item.state == ItemState::Open && item.is_unread())
+        });
         let outcome = match target {
             Some(index) => {
                 let item = Arc::make_mut(&mut self.items[index]);
@@ -204,13 +209,38 @@ impl Feed {
     /// with `owner.unreachable` (B5, retryable), a handing-off one with
     /// `feed.moving`. Reading a read item changes nothing.
     pub fn read(&mut self, ids: &[String], at_ms: u64) -> Result<Changes, FeedError> {
+        if ids.is_empty() {
+            return Ok(Changes::default());
+        }
+        let mut changes = Changes::default();
+        if ids.len() > 8 {
+            let by_id: HashMap<&str, &Item> =
+                self.items.iter().map(|item| (item.id.as_str(), &**item)).collect();
+            for id in ids {
+                let item = by_id
+                    .get(id.as_str())
+                    .copied()
+                    .ok_or_else(|| FeedError::NotFound(id.clone()))?;
+                refuse_unowned(item)?;
+            }
+            let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            for shared in &mut self.items {
+                if shared.read_at_ms.is_some() || !wanted.contains(shared.id.as_str()) {
+                    continue;
+                }
+                let item = Arc::make_mut(shared);
+                item.read_at_ms = Some(at_ms);
+                item.updated_at_ms = item.updated_at_ms.max(at_ms);
+                changes.upserts.push(item.clone());
+            }
+            return Ok(changes);
+        }
         for id in ids {
             let item = self.get(id).ok_or_else(|| FeedError::NotFound(id.clone()))?;
             refuse_unowned(item)?;
         }
         // Each item is visited once, so its change is pushed without a
         // dedupe scan of the changes so far.
-        let mut changes = Changes::default();
         for shared in &mut self.items {
             if shared.read_at_ms.is_some() || !ids.contains(&shared.id) {
                 continue;

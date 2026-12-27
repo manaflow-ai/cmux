@@ -15,7 +15,7 @@
 //! Cost while on: one idle socket per relay endpoint and message limit, a 40-byte `Ping` every
 //! [`PING_EVERY`], and one reconnect every [`KEEP_FOR`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -45,8 +45,34 @@ struct Slot {
 }
 
 static SLOTS: LazyLock<Mutex<HashMap<Key, Slot>>> = LazyLock::new(Mutex::default);
+const MAX_REFUSED_ENDPOINTS: usize = 64;
+
+#[derive(Default)]
+struct RefusedSet {
+    set: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl RefusedSet {
+    fn contains(&self, endpoint: &str) -> bool {
+        self.set.contains(endpoint)
+    }
+
+    fn insert(&mut self, endpoint: String) {
+        if !self.set.insert(endpoint.clone()) {
+            return;
+        }
+        self.order.push_back(endpoint);
+        while self.set.len() > MAX_REFUSED_ENDPOINTS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.set.remove(&oldest);
+            }
+        }
+    }
+}
+
 /// Endpoints whose relay refused a `Ping` before an attach (no pre-attach hold).
-static REFUSED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+static REFUSED: LazyLock<Mutex<RefusedSet>> = LazyLock::new(Mutex::default);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Whether dials leave a standby socket for the next one.
@@ -202,4 +228,20 @@ async fn settle(socket: &mut RelaySocket, outstanding: Option<(u64, Instant)>) -
     })
     .await
     .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod refused_set_tests {
+    use super::*;
+
+    #[test]
+    fn refused_set_evicts_oldest_past_cap() {
+        let mut set = RefusedSet::default();
+        for i in 0..(MAX_REFUSED_ENDPOINTS + 16) {
+            set.insert(format!("wss://relay-{i}.example"));
+        }
+        assert_eq!(set.set.len(), MAX_REFUSED_ENDPOINTS);
+        assert!(!set.contains("wss://relay-0.example"));
+        assert!(set.contains(&format!("wss://relay-{}.example", MAX_REFUSED_ENDPOINTS + 15)));
+    }
 }

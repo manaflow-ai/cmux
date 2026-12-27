@@ -506,6 +506,15 @@ pub struct GateRequest {
     pub people: Option<Vec<String>>,
     #[serde(default)]
     pub waiting: bool,
+    #[serde(flatten)]
+    pub book: Book,
+}
+
+/// Muting is no [`Change`]: it goes to no owner, so its request names none.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuteRequest {
+    pub conversation: String,
     #[serde(default)]
     pub can_mute: bool,
     #[serde(flatten)]

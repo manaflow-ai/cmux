@@ -144,10 +144,25 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
         try store.keep(bundle: app, build: "100", limit: 2, record: KeptRecord(build: "100", teamID: "TEAM"))
         let log = UpdateLogBuffer()
-        await KeptWarmup.warmPending(store: store, log: log, runningBuild: "199", running: "OTHER")
+        let trace = root.appending(path: "trace")
+        let scan: @Sendable (URL) async -> Void = { bundle in
+            let line = "scan:\(bundle.lastPathComponent)\n"
+            if let handle = FileHandle(forWritingAtPath: trace.path) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data(line.utf8))
+            } else {
+                try? Data(line.utf8).write(to: trace)
+            }
+            #expect(!FileManager.default.fileExists(atPath: runs.path), "Gatekeeper pre-warm must run before the kept CLI executes")
+        }
+        await KeptWarmup.warmPending(store: store, log: log, runningBuild: "199", running: "OTHER", gatekeeperScan: scan)
+        #expect(!FileManager.default.fileExists(atPath: trace.path), "a build signed by another team is never scanned or run")
         #expect(!FileManager.default.fileExists(atPath: runs.path), "a build signed by another team never runs (and the next build tries again)")
-        await KeptWarmup.warmPending(store: store, log: log, runningBuild: "200", running: "TEAM")
-        await KeptWarmup.warmPending(store: store, log: log, runningBuild: "200", running: "TEAM")
+        await KeptWarmup.warmPending(store: store, log: log, runningBuild: "200", running: "TEAM", gatekeeperScan: scan)
+        await KeptWarmup.warmPending(store: store, log: log, runningBuild: "200", running: "TEAM", gatekeeperScan: scan)
+        let scanned = try String(contentsOf: trace, encoding: .utf8).split(separator: "\n")
+        #expect(scanned == ["scan:cmux.app"], "Gatekeeper pre-warm runs once for the kept bundle before exec")
         let ran = try String(contentsOf: runs, encoding: .utf8).split(separator: "\n")
         #expect(ran.count == 1, "runs once, and the record says so")
         let listed = try #require(store.list(teams: false).first)

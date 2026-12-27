@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { experimentArm } from "../../experiments/experiment";
 import { Tooltip } from "../../ui/Tooltip";
@@ -198,10 +199,8 @@ function GoalStrip({
     if (!node) return;
     const measure = () => setCut(clamped && !shown && node.scrollWidth > node.clientWidth + 0.5);
     measure();
-    if (!clamped || shown || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!clamped || shown) return;
+    return observeElementResize(node, measure);
   }, [goal.objective, clamped, shown]);
   const toggle = () => {
     if (editing) return;

@@ -1,6 +1,6 @@
 import Foundation
 #if canImport(AppKit)
-public import AppKit
+import AppKit
 #endif
 
 /// What else a chord may mean where an action's shortcut runs, supplied by

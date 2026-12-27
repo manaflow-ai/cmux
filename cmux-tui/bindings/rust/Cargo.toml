@@ -8,6 +8,7 @@ description = "Typed Rust SDK for the cmux terminal multiplexer"
 repository = "https://github.com/manaflow-ai/cmux"
 homepage = "https://github.com/manaflow-ai/cmux/tree/main/cmux-tui/bindings/rust"
 publish = true
+autotests = false
 
 [lib]
 name = "cmux"
@@ -62,3 +63,38 @@ windows-sys = { workspace = true, features = [
     "Win32_System_SystemServices",
     "Win32_System_Threading",
 ] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Referenced by .github/workflows/cmux-tui-sdks.yml (`--test ...`).
+[[test]]
+name = "byte_attachment_live"
+path = "tests/byte_attachment_live.rs"
+
+[[test]]
+name = "capabilities_per_connection_live"
+path = "tests/capabilities_per_connection_live.rs"
+
+[[test]]
+name = "home_conversation_live"
+path = "tests/home_conversation_live.rs"
+
+# Referenced by .github/workflows/cmux-tui.yml (Windows) and mutates env vars.
+[[test]]
+name = "local_socket_windows"
+path = "tests/local_socket_windows.rs"
+
+# Referenced by ci/steps.toml (`--test machine_catalog_reads`).
+[[test]]
+name = "machine_catalog_reads"
+path = "tests/machine_catalog_reads.rs"
+
+[[test]]
+name = "state_resources_live"
+path = "tests/state_resources_live.rs"
+
+[[test]]
+name = "typed_state_ops_live"
+path = "tests/typed_state_ops_live.rs"

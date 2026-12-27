@@ -105,10 +105,66 @@ impl Identity {
     }
 }
 
+/// Most checkpoint file digests kept across the process: covers >1,300 active chats with all
+/// three checkpoint files while preventing unbounded growth across deleted/temp directories.
+const MAX_KNOWN: usize = 4096;
+
+struct KnownCache {
+    entries: HashMap<PathBuf, (Identity, Digest, u64)>,
+    clock: u64,
+    cap: usize,
+}
+
+impl Default for KnownCache {
+    fn default() -> Self {
+        Self::with_cap(MAX_KNOWN)
+    }
+}
+
+impl KnownCache {
+    fn with_cap(cap: usize) -> Self {
+        Self { entries: HashMap::new(), clock: 0, cap }
+    }
+
+    fn tick(&mut self) -> u64 {
+        self.clock = self.clock.wrapping_add(1);
+        self.clock
+    }
+
+    fn insert(&mut self, path: &Path, identity: Identity, digest: Digest) {
+        if self.cap == 0 {
+            return;
+        }
+        if !self.entries.contains_key(path) && self.entries.len() >= self.cap {
+            let drop_count = (self.cap / 16).max(1).min(self.entries.len());
+            let mut stamps: Vec<u64> = self.entries.values().map(|e| e.2).collect();
+            let (_, cutoff, _) = stamps.select_nth_unstable(drop_count.saturating_sub(1));
+            let cutoff = *cutoff;
+            self.entries.retain(|_, e| e.2 > cutoff);
+            while self.entries.len() >= self.cap {
+                let Some(oldest) = self.entries.keys().next().cloned() else { break };
+                self.entries.remove(&oldest);
+            }
+        }
+        let used = self.tick();
+        self.entries.insert(path.to_owned(), (identity, digest, used));
+    }
+
+    fn get(&mut self, path: &Path) -> Option<(Identity, Digest)> {
+        let used = self.tick();
+        let entry = self.entries.get_mut(path)?;
+        entry.2 = used;
+        Some((entry.0, entry.1))
+    }
+
+    fn remove(&mut self, path: &Path) {
+        self.entries.remove(path);
+    }
+}
+
 /// The digest of what each checkpoint file held when this process last read or wrote it whole.
 /// One entry a file (three a chat at most): a digest and a stat.
-static KNOWN: LazyLock<Mutex<HashMap<PathBuf, (Identity, Digest)>>> =
-    LazyLock::new(Default::default);
+static KNOWN: LazyLock<Mutex<KnownCache>> = LazyLock::new(Default::default);
 
 /// Writers of a path, striped by its hash.
 static WRITING: [Mutex<()>; 16] = [const { Mutex::new(()) }; 16];
@@ -122,20 +178,24 @@ fn remember(path: &Path, identity: Identity, digest: Digest) {
     if identity.len != digest.len {
         return forget(path);
     }
-    KNOWN
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(path.to_owned(), (identity, digest));
+    KNOWN.lock().unwrap_or_else(PoisonError::into_inner).insert(path, identity, digest);
 }
 
 fn forget(path: &Path) {
     KNOWN.lock().unwrap_or_else(PoisonError::into_inner).remove(path);
 }
 
+/// Drops cached digests for a deleted chat folder's checkpoint files.
+pub(in crate::store) fn forget_session_dir(dir: &Path) {
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    for name in [super::ADOPTION_CHECKPOINT, super::RESTORE_POINT, super::INBOX_POINT] {
+        known.remove(&dir.join(name));
+    }
+}
+
 /// Whether `path` is still the file whose bytes were last known, and they are `digest`'s.
 fn holds(path: &Path, digest: &Digest) -> bool {
-    let Some(known) = KNOWN.lock().unwrap_or_else(PoisonError::into_inner).get(path).copied()
-    else {
+    let Some(known) = KNOWN.lock().unwrap_or_else(PoisonError::into_inner).get(path) else {
         return false;
     };
     known.1 == *digest && Identity::of(path) == Some(known.0)
@@ -221,5 +281,43 @@ mod tests {
         assert_eq!(after, ino, "what it read is left alone");
         write_atomic_if_changed(&fresh, b"four!").unwrap();
         assert_eq!(std::fs::read(&fresh).unwrap(), b"four!", "same length, new bytes: written");
+    }
+
+    #[test]
+    fn known_cache_is_bounded_and_keeps_hot_entries() {
+        let mut cache = KnownCache::with_cap(4);
+        let id = Identity { dev: 1, ino: 1, len: 3, mtime: (0, 0), ctime: (0, 0) };
+        let digest = Digest::of(b"abc");
+        let hot = PathBuf::from("/tmp/hot-point.json");
+        cache.insert(&hot, id, digest);
+        for i in 0..8 {
+            let _ = cache.get(&hot);
+            cache.insert(&PathBuf::from(format!("/tmp/cold-{i}.json")), id, digest);
+        }
+        assert!(cache.entries.len() <= 4, "KnownCache grew to {}", cache.entries.len());
+        assert!(cache.get(&hot).is_some(), "hot entry must survive cold eviction");
+        assert!(cache.get(Path::new("/tmp/cold-0.json")).is_none(), "oldest cold entry evicted");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn forget_session_dir_drops_only_that_sessions_checkpoints() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("chat-a");
+        let b = dir.path().join("chat-b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let a_restore = a.join(super::super::RESTORE_POINT);
+        let a_inbox = a.join(super::super::INBOX_POINT);
+        let b_restore = b.join(super::super::RESTORE_POINT);
+        write_atomic_if_changed(&a_restore, b"a1").unwrap();
+        write_atomic_if_changed(&a_inbox, b"a2").unwrap();
+        write_atomic_if_changed(&b_restore, b"b1").unwrap();
+
+        forget_session_dir(&a);
+        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(known.get(&a_restore).is_none());
+        assert!(known.get(&a_inbox).is_none());
+        assert!(known.get(&b_restore).is_some(), "other chat's checkpoint stays cached");
     }
 }

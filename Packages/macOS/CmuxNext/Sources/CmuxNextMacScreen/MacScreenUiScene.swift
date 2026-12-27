@@ -1,5 +1,5 @@
 #if DEBUG
-public import AppKit
+import AppKit
 
 /// DEBUG ONLY: the UI shell's MacScreen scene (Prototypes/UiLayerHost `cmux-ui-screen --shoot DIR --scene
 /// mac-screen-home`, goal auto-ui-preview-under-60s): the real Screen Sharing page (``MacScreenHomeView``) in two

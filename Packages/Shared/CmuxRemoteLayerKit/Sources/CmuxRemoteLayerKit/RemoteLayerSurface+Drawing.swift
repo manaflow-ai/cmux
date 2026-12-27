@@ -113,6 +113,7 @@ extension RemoteLayerSurface {
         fences.forEach { RemoteLayerFenceInbox.release($0.port) }
         // The fence this commit carried, not the one asked for: one let go is answered by the inbox (`fenceReleased`).
         // Before the context, so cmux places a new context on the canvas.
+        sizeCommitted = true
         send(.resized(.init(width: size.width, height: size.height, fence: carried, canvasWidth: canvasPlaced ? canvasSize.width : nil,
                             canvasHeight: canvasPlaced ? canvasSize.height : nil, committed: committed)))
         publishContext()
@@ -148,8 +149,12 @@ extension RemoteLayerSurface {
         layer.sublayers?.forEach(display)
     }
 
+    /// Clear unless the app sets ``backgroundColor``: the helper's picture is composited over what cmux draws under the
+    /// pane (the theme's background, or the window's glass or picture in a see-through window), so Liquid Glass and
+    /// other backdrop materials in the view sample that, as in a window of cmux. An opaque canvas here made every glass
+    /// surface a flat fill of the theme's background.
     func paintCanvas() {
-        canvas.layer?.backgroundColor = (backgroundColor ?? theme?.background)?.cgColor
+        canvas.layer?.backgroundColor = backgroundColor?.cgColor
     }
 
     /// A new size: the live resize starts, or goes on for another 0.15 s.
@@ -202,19 +207,25 @@ extension RemoteLayerSurface {
 
     func publishContext() {
         let id = window.contextID
-        guard id != 0, id != sentContext else { return }
+        guard sizeCommitted, id != 0, id != sentContext else { return }
         sentContext = id
         send(.context(.init(id: id)))
     }
 
+    /// Whether cmux's copy of the tree follows the view: while the pane shows, and while it is hidden once an assistive
+    /// app acted on the copy (``RemoteLayerContentView/showToClient()``), so the app reads what its action did.
+    private var copyFollows: Bool { !drawingPaused || (isConnected && stage.host == nil && !stage.isHidden) }
+
     /// After input or a layout pass: a new context id, the text state and the accessibility tree, sent when changed.
     func contentChanged() {
-        guard !drawingPaused else { return }
-        publishContext()
-        let state = input.textState()
-        if state != lastTextState {
-            lastTextState = state
-            send(.textState(state))
+        guard copyFollows else { return }
+        if !drawingPaused {
+            publishContext()
+            let state = input.textState()
+            if state != lastTextState {
+                lastTextState = state
+                send(.textState(state))
+            }
         }
         guard !accessibilityPending else { return }
         accessibilityPending = true
@@ -233,10 +244,16 @@ extension RemoteLayerSurface {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.accessibilityPending = false
-            guard !self.drawingPaused else { return }
+            // Not while AppKit may be answering an assistive app. A button the app presses waits 0.1 s in a tracking loop
+            // first, AppKit keeps one result for the answer, and reading any element's label can overwrite it: a press
+            // that worked was reported as failed (`kAXErrorAttributeUnsupported`), and the app pressed again
+            // (2026-12-22). The end of the loop, and of ``takeHostKeyboard()``'s wait, comes back here. Only once cmux
+            // has the elements: a client of cmux's copy asks AppKit nothing here, and an open menu is such a loop too,
+            // whose items the client has to see.
+            guard self.copyFollows, self.stage.host == nil || !self.input.tracking, !self.takingKeyboard else { return }
             if let tree = self.accessibility.treeIfChanged() {
                 self.accessibilitySent = .now()
-                self.send(.accessibilityTree(.init(nodes: tree)))
+                self.send(.accessibilityTree(.init(nodes: tree, stableIDs: true)))
             }
         }
     }
@@ -262,21 +279,5 @@ extension RemoteLayerSurface {
         guard text.count == 6, let value = UInt32(text, radix: 16) else { return nil }
         return NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
                        blue: CGFloat(value & 0xFF) / 255, alpha: 1)
-    }
-}
-
-/// The helper window's content view: it tells the helper when anything inside laid out, so the text state and the
-/// accessibility tree follow the view without polling.
-final class RemoteLayerContentView: NSView {
-    var onChange: (() -> Void)?
-
-    override func layout() {
-        super.layout()
-        onChange?()
-    }
-
-    override func didAddSubview(_ subview: NSView) {
-        super.didAddSubview(subview)
-        onChange?()
     }
 }

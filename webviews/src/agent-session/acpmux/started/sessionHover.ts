@@ -22,6 +22,7 @@ import {
   type SessionMention,
   type SessionStatus,
   type StartedPullRequests,
+  type StartedSession,
   sessionStatus,
   startedPullRequests,
   startedState,
@@ -114,6 +115,26 @@ export function withSessionIds(
     out.push({ text: id, sessionId: id, title: entry.displayTitle || entry.title || id, state: startedState(entry) });
   }
   return out.sort((a, b) => b.text.length - a.text.length);
+}
+
+/// Stable identity key for started-session mention chips (`App.tsx`). Tracks only the started
+/// children's chip fields and other sessions' ids so unrelated list churn does not rebuild mentions.
+export function startedMentionsKey(
+  startedOn: boolean,
+  started: readonly StartedSession[],
+  otherIds: readonly SessionMention[],
+): string {
+  if (!startedOn) return "0";
+  let key = "1";
+  for (let i = 0; i < started.length; i += 1) {
+    const child = started[i]!;
+    key += `\0${child.sessionId}\x1f${child.title ?? ""}\x1f${child.named ? "1" : "0"}\x1f${child.state}`;
+  }
+  key += "\x1e";
+  for (let i = 0; i < otherIds.length; i += 1) {
+    key += `\0${otherIds[i]!.sessionId}`;
+  }
+  return key;
 }
 
 /// The sessions' hover cards by id, which components read with ``useSessionHoverInfo``.

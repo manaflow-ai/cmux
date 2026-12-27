@@ -1,5 +1,6 @@
 internal import CCmuxLayoutReducerFFI
-package import Foundation
+import CmuxNextCompat
+import Foundation
 
 /// The workspace creation rules answered by the app's Rust library (cmux-tui/crates/
 /// cmux-app-workspace-creation, with its parity tests) over the app FFI's JSON channel
@@ -13,9 +14,9 @@ package nonisolated struct WorkspaceCreationFFI {
     package static func call<Request: Encodable, Reply: Decodable>(
         _ name: String, _ request: Request, as _: Reply.Type = Reply.self
     ) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request),
+        guard let data = try? JSONCoders.encode(request),
               let reply = callData("workspace_creation_" + name, data) else { return nil }
-        return try? JSONDecoder().decode(Reply.self, from: reply)
+        return try? JSONCoders.decode(Reply.self, from: reply)
     }
 
     /// One `cmux_layout_reducer_json` call, retried once at the size it asks for.

@@ -1,0 +1,27 @@
+# ci-guards.yml pool-make-room.sh disk eviction unit suite:
+# runs tests/test_ci_pool_make_room.py directly in the step-table linux job.
+[step.ci-pool-make-room-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite exercising scripts/ci/pool-make-room.sh in temp dirs and checking cmux-tui-build-package.yml wiring; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "CI pool-make-room disk cleanup unit tests"
+about = "run tests/test_ci_pool_make_room.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-pool-make-room-unit.toml",
+  ".github/workflows/cmux-tui-build-package.yml",
+  "scripts/ci/pool-make-room.sh",
+  "tests/test_ci_pool_make_room.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_ci_pool_make_room.py
+"""

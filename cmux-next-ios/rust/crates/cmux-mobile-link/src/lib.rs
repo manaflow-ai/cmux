@@ -18,6 +18,7 @@
 //!   latency records and the person's report.
 
 pub mod api;
+pub mod approval;
 pub mod bandwidth;
 pub mod body;
 pub mod build_space;

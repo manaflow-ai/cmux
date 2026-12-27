@@ -53,17 +53,20 @@ final class InlineTaskComposerUITests: XCTestCase {
             let rest = cardFrame(app)
             XCTAssertLessThan(rest.height, 80, "the capsule holds one line at rest: \(rest)")
 
-            // Open again and start: the list stays, the new chat's row comes in.
+            // Open again and start: send spins until the Mac makes the workspace, then it opens
+            // (Aziz, 2026-12-21: "open as soon as it's available").
             tapCapsule(app)
             XCTAssertTrue(send.waitForExistence(timeout: 5))
             settle()
             send.tap()
-            XCTAssertTrue(waitGone(send), "the composer closed after the start")
-            let row = app.staticTexts["fix the flaky reconnect test in cmux-tui"].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 10), "the new chat's row is in the list\n\(app.debugDescription)")
+            shoot(app, "\(mode)-6a-creating")
+            XCTAssertTrue(waitGone(send), "the composer closed once the workspace was made")
+            let list = app.navigationBars["Workspaces"]
+            let left = NSPredicate(format: "exists == false")
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: left, evaluatedWith: list)], timeout: 10), .completed,
+                           "the new workspace opened\n\(app.debugDescription)")
+            settle()
             shoot(app, "\(mode)-6-started")
-            XCTAssertTrue(app.navigationBars["Workspaces"].exists || app.staticTexts["Workspaces"].exists,
-                          "the person stays on the list")
             app.terminate()
         }
     }
@@ -81,13 +84,7 @@ final class InlineTaskComposerUITests: XCTestCase {
             XCTAssertTrue(send.waitForExistence(timeout: 5))
             waitForField(app).typeText("summarize today's CI failures")
             send.tap()
-            // At rest the capsule's mark goes from the started check to the refusal's warning,
-            // one mark at a time (Aziz, 2026-12-14: the two drew over each other mid-swap); the
-            // video records the swap.
-            XCTAssertTrue(waitGone(send), "the composer closed after the start")
-            Thread.sleep(forTimeInterval: 4)
-            shoot(app, "\(mode)-7a-refused-at-rest")
-            // The refusal comes back after the optimistic start: open the composer to read it.
+            // Send spins until the Mac answers; refused, the composer stays open with the Mac's words.
             let deadline = Date().addingTimeInterval(10)
             let failure = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.failure").firstMatch
             while !failure.exists && Date() < deadline {
@@ -98,12 +95,11 @@ final class InlineTaskComposerUITests: XCTestCase {
             settle()
             shoot(app, "\(mode)-7-error")
 
-            // Sent again, it starts: the warning gives way to the check, then the agent's mark.
+            // Sent again, it starts and the workspace opens.
             send.tap()
-            XCTAssertTrue(waitGone(send), "the composer closed after the second start")
+            XCTAssertTrue(waitGone(send, timeout: 10), "the composer closed after the second start")
             Thread.sleep(forTimeInterval: 1)
             shoot(app, "\(mode)-7b-started-after-refusal")
-            Thread.sleep(forTimeInterval: 3)
             app.terminate()
         }
     }

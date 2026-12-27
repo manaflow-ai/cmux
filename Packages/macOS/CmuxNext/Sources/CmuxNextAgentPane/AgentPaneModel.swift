@@ -71,7 +71,7 @@ public final class AgentPaneModel {
     /// Called when acpmux reports the agent the pane's session runs (its `session/new` or
     /// `_acpmux/attach` reply; ``AcpmuxPaneSessions/harness(of:)``), so the App records the
     /// harness on the tab (cx-w4bbw). Only for the session the pane shows.
-    @ObservationIgnored public var onSessionHarness: ((_ session: String) -> Void)?
+    @ObservationIgnored public var onSessionHarness: ((_ session: String) -> Void)?; @ObservationIgnored public let tabFollower = AgentPaneTabFollower() // and the chat another device moves the tab to
     @ObservationIgnored public var onUnsentDraft: ((String) -> Void)? // a new chat's typed text, until it has a session
     @ObservationIgnored public var onNewChatLeftover: ((String) -> Void)? // what a new chat leaves when its tab opens another chat
     @ObservationIgnored public var onNewChatLeftoverTaken: ((String) -> Void)? // a New Tab page showed that text as its draft
@@ -160,7 +160,7 @@ public final class AgentPaneModel {
     /// A chat on another machine (set by the host when it makes the page, and by a handshake that
     /// gives a remote connection; never cleared): the page's folder tools (project list, Browse,
     /// Choose Folder, Use Folder, the shell box) act there or are refused, never on this Mac (cx-k21v).
-    @ObservationIgnored public var remoteChat = false
+    @ObservationIgnored public var remoteChat = false; @ObservationIgnored public var remotePeer: String?
     @ObservationIgnored var repositoryClone = AgentPaneRepositoryClone()
     /// The origin the pane's page is served from, which its granted media URLs use (the page's CSP
     /// plays media only from its own origin): the pane's own host, or the shared page host's
@@ -226,10 +226,10 @@ public final class AgentPaneModel {
     /// Opens a file of a Cloud chat's machine (an absolute path there) in cmux's file pages, read through that machine's
     /// daemon with no symlink followed, or a folder there in the Files tree; never this Mac's of the same path. False
     /// when it could not, or when the path reaches through a symlink there.
-    @ObservationIgnored public var onOpenMachineFile: (@MainActor (String) async -> Bool)?
-    /// Opens a turn's local web page in a browser tab beside the agent;
-    /// false when it could not.
+    @ObservationIgnored public var onOpenMachineFile: (@MainActor (String, Int?) async -> Bool)?
+    /// Opens a turn's local web page in a browser tab beside the agent; `onOpenMachinePreview` opens a remote chat's loopback preview.
     @ObservationIgnored public var onOpenPreview: (@MainActor (URL) -> Bool)?
+    @ObservationIgnored public var onOpenMachinePreview: (@MainActor (URL) async -> Bool)?
     /// Opens an authenticated Cloud preview for this chat's machine.
     @ObservationIgnored public var onOpenCloudPreview: (@MainActor (Int) async throws -> Bool)?
     /// Reads the Mac-local Cloud repository catalog through the local cmux daemon frame protocol.
@@ -495,7 +495,7 @@ public final class AgentPaneModel {
         transport.sessions.onHarness { [weak self] session, _ in
             // task-owner: one hop to the main actor per reply that names a session's harness
             Task { @MainActor in
-                guard let self, session == self.sessionId else { return }
+                guard let self, session == self.sessionId, !self.tabFollower.moved(from: session) else { return }
                 self.onSessionHarness?(session)
             }
         }
@@ -899,15 +899,7 @@ public final class AgentPaneModel {
         case .openFile(let path, let target): return await openFile(path, target: target)
         case .quickDismiss, .quickSetOnTop, .quickSetCollapsed, .quickFloatingState, .quickContext, .quickOpenInWindow, .quickStartInBackground:
             return await quick?.respond(to: request, in: self) ?? Self.unsupported(String(describing: request))
-        case .openPreview(let url):
-            guard !chatIsElsewhere, url.isAgentPanePreview else {
-                return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
-            }
-            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
-            guard let onOpenPreview, onOpenPreview(url) else {
-                return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
-            }
-            return AgentPaneReply.success()
+        case .openPreview(let url): return await openPreview(url)
         case .openCloudPreview(let port):
             guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             guard let onOpenCloudPreview else { return Self.unsupported("cloud.preview.open") }
@@ -968,6 +960,14 @@ public final class AgentPaneModel {
         }
     }
 
+    func openPreview(_ url: URL) async -> [String: Any] {
+        guard url.isAgentPanePreview, !chatIsElsewhere || (remoteChat && onOpenMachinePreview != nil) else {
+            return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+        }
+        guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        let opened = chatIsElsewhere ? (await onOpenMachinePreview?(url) ?? false) : (onOpenPreview?(url) ?? false)
+        return opened ? AgentPaneReply.success() : AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+    }
     /// Leaves the New Tab page in place (e.g. onboarding replay promoting the composer into a chat).
     public func leaveNewTab() { newTab = nil }
 

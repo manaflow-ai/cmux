@@ -99,6 +99,12 @@ extension StateResourceClient {
         return try await stateMutation("workspace_group.create", params, as: CreatedGroup.self)
     }
 
+    /// Gives a group just made for an imported one the look it had; one with no look of its own sends nothing.
+    public func restoreGroupLook(_ id: String, collapsed: Bool, icon: String?, pinned: Bool) async throws {
+        guard collapsed || icon != nil || pinned else { return }
+        try await updateWorkspaceGroup(id, collapsed: collapsed ? true : nil, icon: icon.map { .set($0) } ?? .unchanged, pinned: pinned ? true : nil)
+    }
+
     /// `topIndex` (`personal-mixed-order-v1`): the personal row index the
     /// group shows right before; `.clear` puts it after every loose workspace.
     /// `icon` (`workspace-group-icon-v1`) and `pinned` (`workspace-group-pin-v1`).

@@ -1,9 +1,9 @@
 #if os(iOS)
 import CCmuxScreenKit
-import CmuxScreenKit
+public import CmuxScreenKit
 import GameController
 import Observation
-import UIKit
+public import UIKit
 
 /// The remote screen: a zoomable view of the framebuffer, the local cursor,
 /// touch gestures and keyboard input. Two input modes (``inputMode``):

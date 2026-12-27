@@ -1563,7 +1563,9 @@ public struct WorkspacesList: View {
 
     /// New task, inline (`InlineTaskComposer`): the composer bar beside the compose button.
     func inlineComposer(composeOpen: Bool, expanded: Binding<Bool>) -> some View {
-        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded)
+        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded) { ws in
+            openWorkspace(ws, status: .working)
+        }
     }
 
     /// On for the chosen scope; turning one on chooses it (turning the chosen one off does nothing).

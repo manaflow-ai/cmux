@@ -1,6 +1,6 @@
 #if os(iOS)
-import SwiftUI
-import VisionKit
+public import SwiftUI
+public import VisionKit
 
 /// VisionKit's live scanner, QR codes only; reports the first pairing link
 /// (`cmux-vnc://…`). Check `PairingScanner.isSupported` before showing it.

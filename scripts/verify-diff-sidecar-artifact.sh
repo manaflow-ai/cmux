@@ -53,7 +53,17 @@ if [ "$ACTUAL_ARCHS" != "$EXPECTED_ARCHS" ]; then
   exit 1
 fi
 for arch in $ARCHS; do
-  MINOS="$(otool -arch "$arch" -l "$BINARY" | awk '/LC_BUILD_VERSION/{found=1; next} found && /minos / && !printed {print $2; printed=1}')"
+  # Single otool -l pass per arch extracts both MINOS and STROFF (was 2x otool -l + 2x awk).
+  read -r MINOS STROFF < <(
+    otool -arch "$arch" -l "$BINARY" | awk '
+      /LC_BUILD_VERSION/ { found = 1; next }
+      found && /minos / && minos == "" { minos = $2; found = 0 }
+      $1 == "stroff" && stroff == "" { stroff = $2 }
+      END { print (minos == "" ? "-" : minos), (stroff == "" ? "-" : stroff) }
+    '
+  )
+  [[ "$MINOS" == "-" ]] && MINOS=""
+  [[ "$STROFF" == "-" ]] && STROFF=""
   if [[ "$MINOS" != "14.0" ]]; then
     echo "error: $arch diff sidecar has macOS minimum $MINOS, expected 14.0" >&2
     exit 1
@@ -63,11 +73,10 @@ for arch in $ARCHS; do
       /usr/lib/*|/System/Library/*) ;;
       *) echo "error: unexpected $arch dependency: $dependency" >&2; exit 1 ;;
     esac
-  done < <(otool -arch "$arch" -L "$BINARY" | tail -n +2 | awk '{print $1}')
+  done < <(otool -arch "$arch" -L "$BINARY" | awk 'NR > 1 {print $1}')
   # macOS 27 dyld refuses an image whose LINKEDIT string pool is not 8-byte
   # aligned ("mis-aligned LINKEDIT string pool"). Apple's ld and strip pad it;
   # the rust-objcopy that strips Rust < 1.98 does not (rust-lang/rust#157750).
-  STROFF="$(otool -arch "$arch" -l "$BINARY" | awk '$1 == "stroff" {print $2; exit}')"
   if [[ -z "$STROFF" ]] || (( STROFF % 8 != 0 )); then
     echo "error: $arch diff sidecar LINKEDIT string pool offset '${STROFF}' is not 8-byte aligned; macOS 27 dyld rejects it (strip with Rust >= 1.98)" >&2
     exit 1

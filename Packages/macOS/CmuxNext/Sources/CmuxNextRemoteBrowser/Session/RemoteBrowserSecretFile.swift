@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 #if DEBUG
 /// A remote browser host's per-launch secret, kept in a file that only this

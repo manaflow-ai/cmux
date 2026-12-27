@@ -117,13 +117,7 @@ impl Hub {
         }
         if meta.remote_origin {
             let cfg = self.config.read().await;
-            super::resolve::admit_remote_profile(
-                &cfg,
-                &meta.harness,
-                &mut p,
-                defaults_env,
-                Some(meta.cwd.as_path()),
-            )?;
+            super::resolve::admit_remote_profile_for_meta(&cfg, meta, &mut p, defaults_env)?;
         }
         let home = dirs::home_dir().unwrap_or_default();
         let model = meta.model_request.clone().unwrap_or_default();
@@ -171,10 +165,9 @@ impl Hub {
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
         crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
-        // A remote-origin chat with no answer of its own (a phone or Web client started it; one
-        // another Mac's daemon started carries that Mac's, `cmux_tools_answer.rs`) gets none of
-        // cmux's servers (`agent_tools::left_out`), and its person's own `cmux` entry gets `off`.
-        crate::agent_tools::remote_origin_answer(&mut p.env, meta.remote_origin);
+        // Remote Claude keeps `--strict-mcp-config`; ACP keeps tools at Linux `vmBoundary`.
+        let stripped = self.remote_agent_tools_stripped_for(meta, p.kind).await;
+        crate::agent_tools::remote_origin_answer(&mut p.env, stripped);
         // The person's per-agent switch (cmux#49395): a Claude Code or Codex chat switched off in
         // Settings > Agents gets the answer `off`.
         let agent = if crate::agent_tools::is_codex(meta, Some(&p)) {

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The source of a cookie import as the CLI names it: `<browser>[:<profile>]`
 /// (`chrome`, `arc:Work`, `brave:Profile 2`, `safari`, `firefox:default-release`).

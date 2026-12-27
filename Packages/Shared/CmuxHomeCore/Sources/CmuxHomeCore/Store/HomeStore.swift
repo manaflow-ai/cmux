@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 public import Observation
 
 /// Why `perform` did not return a committed result.

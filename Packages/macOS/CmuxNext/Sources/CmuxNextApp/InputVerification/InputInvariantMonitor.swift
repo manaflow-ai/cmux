@@ -201,11 +201,11 @@ final class InputInvariantMonitor {
 
     func url(of report: DesyncReport) -> String? { store.url(for: report)?.path(percentEncoded: false) }
 
-    private static func stamp(_ date: Date) -> String {
+    private static let stampFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyyMMdd'T'HHmmss"
-        return formatter.string(from: date)
-    }
+        return formatter
+    }()
+    private static func stamp(_ date: Date) -> String { stampFormatter.string(from: date) }
 }

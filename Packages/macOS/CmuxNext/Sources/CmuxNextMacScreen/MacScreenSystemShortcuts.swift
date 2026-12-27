@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import ApplicationServices
 import CmuxNextRemoteView
 public import Observation

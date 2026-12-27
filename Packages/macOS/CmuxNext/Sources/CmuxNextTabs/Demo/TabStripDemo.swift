@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// Mock data and a standalone window for demoing the strip without the daemon.
 public struct TabStripDemo {

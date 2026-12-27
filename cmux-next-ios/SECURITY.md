@@ -521,8 +521,19 @@ every resource operation, on any of the person's machines and sessions.
 
 ## `cloud-directory` and `cloud-acpmux`: authenticated Cloud chat
 
-This path reaches a Cloud VM, not the Mac, and is outside T45: its asking floor
-and narrowed starts below are unchanged.
+This path reaches a Cloud VM, not the Mac. Its narrowed starts below are
+unchanged by T45, and so is hostd's check before every prompt. The Cloud mobile
+marker itself no longer holds a prompt to the Web's rules (#75573): on the VM,
+as on the Mac, acpmux serves the daemon's own socket as the Mac app.
+
+**Not served today:** the Mac app hands hostd no Cloud machines, so hostd refuses
+every `cloud-acpmux` channel. Before this route is served again:
+
+- The machine must check the chat's mode itself, at dispatch. hostd's check runs
+  before the prompt is sent, and the mode can change in between or while the
+  prompt waits in the queue.
+- Someone must decide whether the phone's Full access switch (Settings > Devices)
+  counts on a Cloud machine. Today nothing on this route reads it.
 
 `cloud-directory` asks the signed-in Mac app for a fresh snapshot of its
 authenticated owner CloudLinkSession objects. It returns only machine id, team
@@ -549,10 +560,9 @@ session summary and refuses missing or unknown modes, non-asking modes, and an
 acpmux enforcement policy other than `ask`. Its preflight accepts Claude
 `default`/`plan` and Codex `ask` only. History remains readable in other modes.
 
-This preflight is not atomic VM authorization. The VM enforces the
-authenticated owner, actual harness profile and asking-mode floor itself, and
-its daemon advertises `cloud-mobile-chat-v1` only because it does
-(hq#8003):
+This preflight is not atomic VM authorization, and it is where the asking mode
+is checked. The VM enforces the authenticated owner and what this connection may
+send, and its daemon advertises `cloud-mobile-chat-v1` because it does (hq#8003):
 
 - The carrier reaches the VM daemon as a `mux-control` stream. The session
   host writes the verified carrier grant's role (`vmk`) on it before any of
@@ -566,12 +576,12 @@ its daemon advertises `cloud-mobile-chat-v1` only because it does
   to, and `agent-session-{of,start,attach,events,prompt,cancel,detach,context}`.
   It may not send command-bearing params. The declaration lasts for the
   connection's life.
-- Its start needs an acpmux that reports the Cloud mobile floor. It must be a
-  family the floor has a mode for, and the new session must end up in a mode
-  acpmux's floor accepts for the profile it actually runs. Otherwise the
-  session is ended.
-- Every one of its prompts is stamped `via: cloud-mobile`. acpmux holds it to
-  that floor at dispatch, through the queue and for the active turn.
+- Its start runs as the person's own start on that machine, with policy `ask`
+  when the start names no permission mode.
+- Every one of its prompts is stamped `via: cloud-mobile`. The marker says where
+  the prompt came from and keeps it on this machine (it never goes on to a
+  peer). It neither grants nor takes rights: a paired phone's own Full access
+  setting decides on the Mac (tests: acpmux `tests/stand_in_tests/phone_lane.rs`).
  The adapter cannot establish a Codex bridge profile from its
 mode name, or prevent a concurrent mode change by itself. No Mac approval
 signature or Full-access setting is transplanted to the VM. Approval answers, mode changes, file operations and other native
@@ -805,6 +815,20 @@ manaflow-ai/cmux#13742 (comment 6534420678).
     top-level page load (`GET` with `Sec-Fetch-Mode: navigate` and
     `Sec-Fetch-Dest: document`), as desktop browsers and SameSite=Lax allow:
     a sign-in callback loads, an internet page's script can't send requests;
+  - a page that is one of the Mac's own files (`file:///…/report.html`, opened
+    on the phone as `cmux-mac-file://mac/…`) is the Mac's, as a `file:` page on
+    the Mac is (Chromium puts both in the local address space). WebKit calls
+    each of its requests `cross-site`, since its scheme isn't http, so the gate
+    refused every picture, video and API call such a report made to its dev
+    server (2026-12-21). Now a request whose `Origin` is `cmux-mac-file://mac`
+    is not another site's; no web page can send that `Origin`. Its pictures and
+    video send no `Origin`, so on a port a Mac file's page named (the phone
+    forwards the ports it names in its markup, scripts and styles), a cross-site
+    `GET` or `HEAD` with `Sec-Fetch-Mode: no-cors` and `Sec-Fetch-Dest` `image`,
+    `video`, `audio` or `track` passes. While that port forwards, an internet
+    page in another phone tab could show a picture or video from it as well:
+    it can't read the bytes, and could already load the same address as a page.
+    Scripts, styles, frames and calls from another site stay refused;
   - only HTTP/1.x request heads pass: TLS (`https://localhost`, whose Mac
     certificate this iPhone doesn't trust anyway) and other protocols are
     refused, and so is a chunked request body (WebKit sends none);
@@ -815,7 +839,10 @@ manaflow-ai/cmux#13742 (comment 6534420678).
   Open on iPhone, a restored tab, a tapped link, Back/Forward), a same-origin
   one, or one to a port already open; a page's script or form can't make the
   phone listen on a new port. A redirect to another loopback port that isn't
-  open yet is refused (the person can type it). One port forwards to one Mac:
+  open yet is refused (the person can type it). A link that opens a new window
+  (`target="_blank"`) opens in the tab, through the same checks. A Mac file's
+  page also opens the ports it names in its own markup, scripts and styles, as
+  the Mac's own page; a port its script builds as it runs is not opened. One port forwards to one Mac:
   while it forwards to one Mac and that Mac's tab shows it, another Mac's tab
   gets the mirror instead.
 - **On the phone.** The listeners are bound to `127.0.0.1` and `[::1]`, so
@@ -1990,8 +2017,11 @@ connect?" prompt, exactly as Allow would (`IPhoneDevAutoApprove`,
 - the paired list it would join is the signed-in user's (`account.userID == list.userID`), and the
   Mac was not removed from the account. Admission is already same-user only (hostd serves a dial
   only when the backend stamped it with the Mac's own user, "Who the peer is");
-- the phone names its app as `dev.cmux.mobile.<the same tag>` (the `auth` arg `bundleId`, which
-  hostd forwards as `bundle_id`, PROTOCOL.md "Pairing");
+- the phone names the same tag in its `auth` argument `bundleId`. hostd forwards the value as
+  `bundle_id` (PROTOCOL.md “Pairing”). iOS sends `dev.cmux.mobile.<tag>`. A tagged Android DEBUG
+  build sends its installed package `dev.cmux.android.t<tag>` with dashes encoded as underscores.
+  The host accepts the canonical lowercase Android format and checks the decoded tag. Untagged and
+  release Android apps omit this argument. Malformed and reserved Android tags cannot auto-approve.
 - the launch did not set `CMUX_NEXT_IPHONE_APPROVE_FIRST=1` (`review.sh --approve-first`), which
   keeps the prompt to test it.
 
@@ -2296,3 +2326,29 @@ That is a missing feature, not a limit: under T45 the owner's approved phone may
 Mac app does, once a phone surface carries them.
 
 Parity row: `verify/parity-mac/2026-11-25-developer-api-tokens.md`.
+
+## The Share extension: photos, videos and files from other apps (`ios-share-extension`)
+
+The system share sheet runs cmux's Share extension (`<app>.share`) in its own process. It reads the
+shared items, lets the person pick Chief, an agent chat or a terminal and add a message, and hands the
+job to the app through the App Group `group.<app>`. The extension holds no session, no link and no
+keys: only the app sends, over the same link and the same requests a share from the app's own
+composer makes (Chief `send`, the agent chat's upload and prompt, the terminal upload and a bracketed
+paste). So the Mac sees nothing it would not see from the app itself, and this adds no phone-only
+rule on the Mac.
+
+| Threat | What stops it | What's left |
+| --- | --- | --- |
+| Another app or extension writes a job into the inbox | the App Group container is readable and writable only by apps signed by the team with that group in their entitlements; the app resolves the group only when its own signed entitlements carry it (`ShareSpace.resolver`) | none beyond the team's own apps |
+| A job written while the phone is locked, or read by a later process | every job file is written with complete file protection (`.completeFileProtection`), so it exists only from an unlocked phone and cannot be read while it is locked | none |
+| A job file name walks out of its folder (`../`) | `ShareInbox.commit` refuses a name that is not one plain path component; the app re-checks each name when it claims the job | none |
+| A job sent to the wrong account | the job names the account the directory snapshot was written for; the app refuses a job for another account (`failureOtherAccount`), and signing out removes every job, the snapshot and the recents | none |
+| A terminal gets input nobody meant to send | the terminal paste is bracketed (`paste: true`) and runs only when the app is active and not behind the app lock; the person picked that terminal and pressed Send in the sheet | the person reads what they send, as with the app's own paste |
+| A job waits for days | jobs older than 7 days, and a half-written job older than an hour, are removed at the next look | none |
+| The share URL (`<app>://share?job=UUID`) opened by another app | the URL only names a job; the app sends only a job it finds in its own inbox, so a forged URL sends nothing | none |
+| The directory snapshot (workspace, tab and Mac names) in the App Group | written only by the app, with protection until first unlock so the sheet can list it; it holds names and ids, no content or credentials | names are readable by the team's other apps in that group |
+
+Builds: the App Store and TestFlight configurations build without the extension until
+`group.com.cmux.app` and the extension's profiles exist (`CMUX_MOBILE_SHARE_EXTENSION`,
+`verify/share-extension.md`). A dev device build whose profile lacks the group installs the
+extension, which then says sharing is not available in that build.

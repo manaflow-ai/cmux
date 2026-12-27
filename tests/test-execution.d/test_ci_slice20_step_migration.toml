@@ -1,4 +1,0 @@
-[[test]]
-path = "tests/test_ci_slice20_step_migration.py"
-lane = "manual"
-reason = "YAML-Exodus Slice 20 verification test for presence-worker-tests, nightly-sim-rules, and car-guards-unit step migrations; run via cmux-ci test and local validation."

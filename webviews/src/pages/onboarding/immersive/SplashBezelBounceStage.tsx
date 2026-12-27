@@ -3,7 +3,7 @@ import { Button } from "../../../ui/Button";
 import type { Strings } from "../../shared/i18n";
 import type { ImmersivePayload, SplashSidebarMetrics } from "./ImmersiveOnboarding";
 import { tr } from "./immStrings";
-import cmuxDarkIconImg from "./assets/cmux-dark-icon.png";
+import cmuxDarkIconImg from "./assets/cmux-dark-icon.webp";
 
 const DEFAULT_SIDEBAR_METRICS: SplashSidebarMetrics = {
   dividerX: 240,

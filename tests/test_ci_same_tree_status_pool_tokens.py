@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# guard-inputs: .github/workflows/cmux-next.yml
 """A same-tree status post waits on its runner only once every token it holds is spent.
 
 POOL_TOKEN_CHAIN (ci-min-per-pr-1500). Run 45898765362's `same-tree status (scheme)` job (2026-11-26 21:35Z) held

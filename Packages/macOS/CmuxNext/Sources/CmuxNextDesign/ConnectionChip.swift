@@ -1,4 +1,4 @@
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 public import SwiftUI
 import CmuxNextWakeups
 import CmuxNextCompat

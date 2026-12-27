@@ -279,10 +279,14 @@ public nonisolated struct HomeChiefFiles: Sendable {
         }
     }
 
+    private static let makeDayFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = .autoupdatingCurrent; return f
+    }
+
     /// The trace's last `turn.end`s, newest first (today's file, then yesterday's).
     func recentTurns(limit: Int) -> [HomeEngineTurn] {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
+        let dict = Thread.current.threadDictionary, key = "cmux.HomeChiefFiles.recentTurns"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = Self.makeDayFormatter(); dict[key] = f; return f }()
         let texts = [0, -1].map { offset -> String? in
             let day = formatter.string(from: Date().addingTimeInterval(Double(offset) * 86_400))
             // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor

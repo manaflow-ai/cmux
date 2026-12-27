@@ -1,8 +1,7 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextRemoteLocalhost
-public import CmuxNextSettings
 import CryptoKit
 public import Foundation
 import Observation
@@ -22,7 +21,7 @@ public final class RemoteLocalhostService {
     private var clients: [ObjectIdentifier: LoopbackForwardClient] = [:]
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-localhost")
     /// cmux.json `browser.remoteLocalhost*`, live.
-    public var setting: RemoteLocalhostSetting = .fallback
+    public var setting: RemoteLocalhostPolicy = .fallback
     @ObservationIgnored private var observation: Task<Void, Never>?
 
     /// DEBUG builds: `CMUX_NEXT_REMOTE_LOCALHOST_DEBUG_SOCKET` names a second
@@ -50,10 +49,10 @@ public final class RemoteLocalhostService {
 
     private static let debugMachineName = "debug-remote"
 
-    public func follow(_ settings: SettingsController) {
+    public func follow(_ read: @escaping @MainActor @Sendable () -> RemoteLocalhostPolicy) {
         observation?.cancel()
         observation = Task { [weak self] in
-            for await value in ObservationStream({ settings.snapshot.remoteLocalhost }) {
+            for await value in ObservationStream(read) {
                 self?.setting = value
             }
         }
@@ -108,13 +107,8 @@ public final class RemoteLocalhostService {
         return setting.isEnabled(workspace: id)
     }
 
-    /// `base` with the store and navigation guard for `tab` showing `url`:
-    /// a loopback URL of a remote machine gets the derived store (its
-    /// requests go through the proxy); any other URL of a remote tab keeps
-    /// the profile's store and may not navigate to loopback, so this Mac's
-    /// localhost is never reached silently. Nil when the proxy failed to
-    /// start (the caller shows the failure instead of loading).
-    public func configuration(for tab: TabModel, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
+    /// The configuration for ``configuration(for:url:base:)``, the one caller: it has asked for the tab's sign-in callback.
+    func routedConfiguration(for tab: TabModel, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
         var configuration = base
         // A bound Cloud browser page follows its URL's egress plan. Local-egress pages use
         // the user's local profile, while Cloud-egress pages stay in the isolated derived store.
@@ -177,7 +171,7 @@ public final class RemoteLocalhostService {
     public func storePlan(for tab: TabModel, url: URL?) -> RemoteLocalhostStorePlan {
         let route = route(for: tab, engine: .cef, url: url)
         if let binding = boundTabs[tab.id] {
-            if let url, LoopbackHost(url: url)?.isLoopback == true, let callback = binding.callback, !callback.allows(url) { return .blank }
+            if !callbackBindingAllows(url, in: tab.id) { return .blank }
             if let machine = binding.machine, machine.hasPrefix(Self.proxyMachinePrefix), proxyMachines[machine] == nil { return .blank }
             if let machine = binding.machine, proxyMachines[machine]?.everyHost == true {
                 return RemoteLocalhostStorePlan.plan(cloudEgress: cloudBrowserEgress(machine: machine), url: url)
@@ -239,12 +233,6 @@ public final class RemoteLocalhostService {
                                     current: @escaping @MainActor () -> Bool, closePending: (@MainActor () -> Void)? = nil) {
         expectPage(page, binding: SignInBinding(machine: machine, callback: .active(port: port, owner: owner, current: current)),
                    close: closePending)
-    }
-
-    package func isSignInApprovalTab(_ key: String) -> Bool { boundTabs[key]?.callback != nil }
-
-    package func allowsSignInCallback(_ url: URL, in key: String) -> Bool {
-        boundTabs[key]?.callback?.allows(url) == true
     }
 
     /// Invalidate the callback before closing its live tab, including one still being adopted.
@@ -518,38 +506,32 @@ public final class RemoteLocalhostService {
     }
 
     /// Proxy port, counters and recent outcomes (`debug.remote-localhost`).
-    public func report() -> CmuxNextSettings.JSONValue {
-        typealias JSONValue = CmuxNextSettings.JSONValue
+    public func report() -> RemoteLocalhostReport {
         let stats = proxy.stats
         let counters: [String: Int] = [
             "accepted": stats.accepted, "unauthorized": stats.unauthorized, "tunnels": stats.tunnels,
             "direct": stats.direct, "refused_local": stats.refusedLocal, "failures": stats.failures, "open": stats.open,
         ]
-        let ports: [String: JSONValue] = proxy.machinePorts.mapValues { .number(Double($0)) }
-        let proxyCounters: [String: JSONValue] = counters.mapValues { .number(Double($0)) }
-        let debugSocketValue: JSONValue = debugSocket.map(JSONValue.string) ?? .null
         // Tabs bound to a chat's machine (a Cloud chat's sign-in page): tab id to that machine's name.
-        var bound: [String: JSONValue] = [:]
+        var bound: [String: String?] = [:]
         for (tab, binding) in boundTabs {
             guard let machine = binding.machine else {
-                bound[tab] = .null
+                bound.updateValue(nil, forKey: tab)
                 continue
             }
-            let name: String = machines.remoteDaemon(machine: machine).map(machineName(of:)) ?? machine
-            bound[tab] = .string(name)
+            bound[tab] = machines.remoteDaemon(machine: machine).map(machineName(of:)) ?? machine
         }
-        let fields: [String: JSONValue] = [
-            "ports": .object(ports),
-            "enabled": .bool(setting.enabled),
-            "machines": .number(Double(clients.count + debugClients.count)),
-            "debug_socket": debugSocketValue,
-            "proxy": .object(proxyCounters),
-            "recent": .array(proxy.recentEvents.map(JSONValue.string)),
-            "plans": .object(plans.mapValues(JSONValue.string)),
-            "bound": .object(bound),
-            "cloud_egress": .object(cloudEgressReport().mapValues(JSONValue.string)),
-        ]
-        return .object(fields)
+        return RemoteLocalhostReport(
+            ports: proxy.machinePorts,
+            enabled: setting.enabled,
+            machines: clients.count + debugClients.count,
+            debugSocket: debugSocket,
+            proxy: counters,
+            recent: proxy.recentEvents,
+            plans: plans,
+            bound: bound,
+            cloudEgress: cloudEgressReport()
+        )
     }
 
     /// Closes the forwarding connection of a machine that left the registry:

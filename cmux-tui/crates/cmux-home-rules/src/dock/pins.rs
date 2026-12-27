@@ -3,7 +3,7 @@
 //! (CmuxNextHomeEngine/HomeSidebarSource.swift). The app keeps the stores and makes the owner calls.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A row an owner lists, and whether it is pinned there.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -78,9 +78,10 @@ pub fn migration_adopted(
         refused: refused.clone(),
         drop: accepted.to_vec(),
     };
+    let accepted_set: HashSet<&str> = accepted.iter().map(String::as_str).collect();
     for id in ids {
         out.sending.remove(id);
-        if !accepted.contains(id) {
+        if !accepted_set.contains(id.as_str()) {
             out.refused.insert(id.clone());
         }
     }
@@ -97,8 +98,9 @@ pub struct Pins {
 
 /// `drop(_:account:)`: the pins without `gone`.
 pub fn drop_pins(mut pins: Pins, gone: &[String]) -> Pins {
-    pins.pinned.retain(|id| !gone.contains(id));
-    pins.positions.retain(|id, _| !gone.contains(id));
+    let gone_set: HashSet<&str> = gone.iter().map(String::as_str).collect();
+    pins.pinned.retain(|id| !gone_set.contains(id.as_str()));
+    pins.positions.retain(|id, _| !gone_set.contains(id.as_str()));
     pins
 }
 
@@ -163,10 +165,19 @@ pub fn place(
     let mut order: Vec<&str> = pinned.iter().map(String::as_str).filter(|&pin| pin != id).collect();
     let at = usize::try_from(index.max(0)).unwrap_or(usize::MAX).min(order.len());
     order.insert(at, id);
+    let total_rows: usize = inboxes.iter().filter_map(Option::as_ref).map(Vec::len).sum();
+    let mut owner_map: HashMap<&str, usize> = HashMap::with_capacity(total_rows);
+    for (inbox_idx, rows) in inboxes.iter().enumerate() {
+        if let Some(rows) = rows {
+            for row in rows {
+                owner_map.entry(row.as_str()).or_insert(inbox_idx);
+            }
+        }
+    }
     let mut plan = PlacePlan { inboxes: vec![Vec::new(); inboxes.len()], local: Vec::new() };
     for (offset, pin) in (0u64..).zip(order) {
         let placed = Placed { id: pin.to_owned(), position: base + offset };
-        match owner_of(pin, inboxes).and_then(|inbox| plan.inboxes.get_mut(inbox)) {
+        match owner_map.get(pin).copied().and_then(|inbox| plan.inboxes.get_mut(inbox)) {
             Some(inbox) => inbox.push(placed),
             None => plan.local.push(placed),
         }

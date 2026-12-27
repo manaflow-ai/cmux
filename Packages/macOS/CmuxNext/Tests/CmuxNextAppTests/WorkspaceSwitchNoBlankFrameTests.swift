@@ -286,9 +286,10 @@ import CmuxNextWakeupsTestSupport
     }
 
     /// Cmd-N's reserved view holding an older size (`LiveResizeHoldingView`: a live resize's hold whose end has not
-    /// come) shows at once, as it did when it followed every step: `show` sizes it to the window and its page catches
-    /// up in place. The hold adds no wait to the key (the user, 2026-11-28: resizing never waits).
-    @Test func cmdNsReservedViewHoldingAnOlderSizeShowsAtOnce() throws {
+    /// come) shows as any workspace shown at a new size does (#75150): `show` sizes it to the window, the outgoing
+    /// workspace stays until its page drew at that size, and no frame shows the page at the old one. A reserved view at the
+    /// window's size, the usual Cmd-N, waits for nothing (`cmdNsReservedViewShowsAtOnce`).
+    @Test func cmdNsReservedViewHoldingAnOlderSizeShowsOnceItsPageDrewAtTheNewOne() throws {
         let (window, root) = WorkspaceSwitchRedrawHoldTests.root()
         defer { window.close() }
         let old = WorkspaceSwitchRedrawHoldTests.workspace(NSView())
@@ -302,8 +303,12 @@ import CmuxNextWakeupsTestSupport
         let host = root.contentHost.bounds.size
         reserved.setFrameSize(NSSize(width: host.width - 100, height: host.height))
         root.show(reserved)
-        #expect(reserved.alphaValue == 1, "the held reserved view waited for its page")
-        #expect(old.isHidden, "the outgoing workspace stayed after the key")
+        #expect(page.asked == 1, "the page is asked to draw at the window's size")
+        #expect(reserved.alphaValue == 0, "a frame shows the page at its older size")
+        #expect(!old.isHidden, "neither workspace is on screen after the key")
+        page.redraw()
+        #expect(reserved.alphaValue == 1, "the reserved view stayed out of sight after its page drew")
+        #expect(old.isHidden, "the outgoing workspace stayed after the page drew")
         #expect(reserved.frame.size == host, "shown at \(reserved.frame.size), not the window's \(host)")
     }
 

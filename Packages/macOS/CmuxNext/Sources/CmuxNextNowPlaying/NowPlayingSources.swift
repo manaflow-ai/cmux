@@ -1,4 +1,4 @@
-public import CmuxNextSidebar
+public import CmuxNextCompat
 
 /// Who holds Now Playing (cx-imt2i): cmux's player while it plays, else a browser tab playing
 /// aloud, else another app that plays (Spotify, Music: `system`), else a paused player (it stays

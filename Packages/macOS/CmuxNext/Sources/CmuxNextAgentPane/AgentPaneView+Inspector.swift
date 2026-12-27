@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 // The page's ACP inspector, from the host side: the palette toggles it
 // (`agentPane.toggleInspector`), and its Export saves through a save panel

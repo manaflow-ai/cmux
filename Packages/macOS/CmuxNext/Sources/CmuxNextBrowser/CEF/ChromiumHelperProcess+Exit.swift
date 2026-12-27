@@ -1,4 +1,4 @@
-public import Darwin
+import Darwin
 import CmuxNextWakeups
 import Foundation
 

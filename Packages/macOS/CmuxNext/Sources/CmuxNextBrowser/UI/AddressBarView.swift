@@ -630,7 +630,7 @@ public final class AddressBarView: NSView {
         pill.state = cardOpen ? .card : (state.hasFocus ? .editing : .idle)
         // The bar's card top appears immediately in the rounded shell, or fades in with Helium's card otherwise.
         if cardOpen, backdrop.isHidden {
-            if OmnibarStyle.drawsUnifiedCardBorder {
+            if OmnibarStyle.drawsUnifiedCardBorder || state.popup.replacesTypedRows {
                 backdrop.alphaValue = 1
                 backdrop.isHidden = false
             } else {

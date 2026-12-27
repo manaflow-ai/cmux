@@ -220,7 +220,16 @@ export function metaLine(item: ViewItem, threadCount: number, strings: Pick<Stri
 
 // MARK: - Times (they advance only on events and actions: nothing ticks while the page is idle)
 
+export const MAX_RELATIVE_FORMATS = 64;
 const relativeFormats = new Map<string, Intl.NumberFormat>();
+
+export function relativeFormatsCacheSizeForTest(): number {
+  return relativeFormats.size;
+}
+
+export function resetRelativeFormatsCacheForTest(): void {
+  relativeFormats.clear();
+}
 
 /** "40s", "3m", "2h", "1d": one unit, rounded down, localized (FeedRelativeTime). */
 export function relativeTime(at: number, now: number, language: string): string {
@@ -242,8 +251,15 @@ export function relativeTime(at: number, now: number, language: string): string 
   }
   const key = `${language}:${unit}`;
   let format = relativeFormats.get(key);
-  if (!format) {
+  if (format) {
+    relativeFormats.delete(key);
+    relativeFormats.set(key, format);
+  } else {
     format = intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "narrow" });
+    if (relativeFormats.size >= MAX_RELATIVE_FORMATS) {
+      const oldest = relativeFormats.keys().next().value;
+      if (oldest !== undefined) relativeFormats.delete(oldest);
+    }
     relativeFormats.set(key, format);
   }
   return format.format(Math.floor(seconds / size));

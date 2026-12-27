@@ -96,7 +96,7 @@ subsecond = { workspace = true, optional = true }
 # and each read parses them back to the same values, at any depth (resource_api/committed_snapshot.rs
 # `CompactJson`). cmux-layout-reducer already turns both on for this build.
 serde_json = { workspace = true, features = ["float_roundtrip", "unbounded_depth"] }
-uuid.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
 toml.workspace = true
 anyhow.workspace = true
 base64.workspace = true
@@ -135,6 +135,7 @@ cmux-app-host.workspace = true
 [dev-dependencies]
 # The integration tests serve `identify` with no cmux-tui binary (server/identify_reply.rs).
 cmux-tui-core = { path = ".", features = ["bundled-identify"] }
+cmux-device-kind.workspace = true
 # Seeded-secret tests: gated clients send to a local capture server (server/forum_routed.rs).
 cmux-egress = { workspace = true, features = ["capture"] }
 # The headless Mac output to iPhone paint row (server/output_to_paint_tests.rs).
@@ -166,14 +167,14 @@ acpmux-list-types = { path = "../acpmux-list-types" }
 cmux-cloud-api.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 # The Forum page's hosted forum (server/forum_routed.rs): the /v1/forum client and its times.
 cmux-forum-hosted = { path = "../cmux-forum-hosted", features = ["http"] }
 time.workspace = true
 # The link share bridge's room socket (agent_session_share_room.rs), the
 # client the cmux-tui binary already links for cmux.wire/1.
 tokio-tungstenite.workspace = true
-futures-util.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # The app's language packs (language_packs.rs): a zstd tar, the reader the cmux-tui binary
 # already links for `cmux customize use pr:N`, and git installs: the archive of a repository at a
 # commit (apps/git_source.rs).
@@ -220,11 +221,6 @@ windows-sys = { workspace = true, features = [
 name = "it"
 path = "tests/it/main.rs"
 
-# crate-level inner attribute
-[[test]]
-name = "activity"
-path = "tests/activity.rs"
-
 # referenced by --test in CI/scripts
 [[test]]
 name = "attach_mode_bench"
@@ -250,20 +246,10 @@ path = "tests/chief_tools_socket_env.rs"
 name = "daemon_socket_rtt"
 path = "tests/daemon_socket_rtt.rs"
 
-# crate-level inner attribute
-[[test]]
-name = "diff_comments"
-path = "tests/diff_comments.rs"
-
 # mutates process env/cwd; crate-level inner attribute
 [[test]]
 name = "flow_trace_bind"
 path = "tests/flow_trace_bind.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "frontend_hello"
-path = "tests/frontend_hello.rs"
 
 # crate-level inner attribute; custom main
 [[test]]
@@ -315,32 +301,7 @@ path = "tests/kitty_file_media.rs"
 name = "launch_credential"
 path = "tests/launch_credential.rs"
 
-# crate-level inner attribute
-[[test]]
-name = "native_hosted_browser_provider"
-path = "tests/native_hosted_browser_provider.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "phone_link"
-path = "tests/phone_link.rs"
-
 # referenced by --test in CI/scripts
 [[test]]
 name = "pty"
 path = "tests/pty.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "terminal_ports"
-path = "tests/terminal_ports.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "terminal_resources"
-path = "tests/terminal_resources.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "url_open"
-path = "tests/url_open.rs"

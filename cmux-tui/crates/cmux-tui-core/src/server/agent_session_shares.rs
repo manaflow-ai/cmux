@@ -238,7 +238,7 @@ fn fits(shares: &[LinkShare]) -> bool {
             share.pending_room_ops.push(json!({"op": "delete"}));
         }
     }
-    serde_json::to_vec(&worst).is_ok_and(|bytes| bytes.len() <= MAX_SAVED_BYTES)
+    crate::json_bytes::serialized_bytes(&worst).is_ok_and(|bytes| bytes <= MAX_SAVED_BYTES)
 }
 
 /// Whether `shares` [`fits`], once the ended shares that may go are gone if it did not, and then

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="chief_reply_count">
+        <item quantity="other">%1$d件の返信</item>
+    </plurals>
+</resources>

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The build's distribution, from `ConnectivityIncidentApp.config` (the bundle id decides):
 /// `AppStore`, `TestFlight` (cmux INTERNAL), `Production` (the hand-installed production

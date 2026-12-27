@@ -1,6 +1,6 @@
 import CryptoKit
 import Darwin
-public import Foundation
+import Foundation
 
 /// Argument vectors for every process cmux starts to reach an SSH machine.
 ///

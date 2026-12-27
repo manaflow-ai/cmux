@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 public import Foundation
 
 /// A chat share link the app was handed (a click on a share page, or the guest page's open-in-app

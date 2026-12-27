@@ -7,21 +7,59 @@ use protocol::{MachineSecret, MigrationToken, PairingCode};
 use super::super::transport::duplex_from_unix_stream;
 use super::*;
 
-struct AtomicStop(AtomicBool);
+struct AtomicStopState {
+    stopped: bool,
+    wakes: Vec<Box<dyn Fn() + Send + Sync>>,
+}
+
+struct AtomicStop {
+    state: Mutex<AtomicStopState>,
+    changed: std::sync::Condvar,
+}
 
 impl AtomicStop {
     fn new() -> Arc<Self> {
-        Arc::new(Self(AtomicBool::new(false)))
+        Arc::new(Self {
+            state: Mutex::new(AtomicStopState { stopped: false, wakes: Vec::new() }),
+            changed: std::sync::Condvar::new(),
+        })
     }
 
     fn stop(&self) {
-        self.0.store(true, Ordering::Release);
+        let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.stopped = true;
+        for wake in &guard.wakes {
+            wake();
+        }
+        self.changed.notify_all();
     }
 }
 
 impl StopSignal for AtomicStop {
     fn requested(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).stopped
+    }
+
+    fn wait_until_elapsed(&self, duration: Duration) -> bool {
+        let guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (guard, _) = self
+            .changed
+            .wait_timeout_while(guard, duration, |state| !state.stopped)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        !guard.stopped
+    }
+
+    fn attach_wake(
+        &self,
+        wake: Box<dyn Fn() + Send + Sync>,
+    ) -> Option<super::super::stop_wake::StopWakeGuard> {
+        let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.stopped {
+            wake();
+        } else {
+            guard.wakes.push(wake);
+        }
+        Some(super::super::stop_wake::StopWakeGuard::with_cleanup(|| {}))
     }
 }
 

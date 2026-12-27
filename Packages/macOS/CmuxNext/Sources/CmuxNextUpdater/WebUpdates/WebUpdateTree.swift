@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// An unpacked web update: the repository layout of `build-web-bundles.sh --out-root`
 /// (plans/cmux-next/web-ota.md). ``outputDigest()`` is web-bundle-key.py's `--outputs`
@@ -28,7 +29,7 @@ nonisolated public struct WebUpdateTree: Sendable {
     public static func abi(inPages pages: URL) -> Int? {
         nonisolated struct File: Decodable { var abi: Int }
         guard let data = try? Data(contentsOf: pages.appending(path: "web-abi.json")) else { return nil }
-        return (try? JSONDecoder().decode(File.self, from: data))?.abi
+        return (try? JSONCoders.decode(File.self, from: data))?.abi
     }
 
     /// The `--outputs` digest of the tree. Throws for a link or any other non-regular file, which

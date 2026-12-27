@@ -10,6 +10,7 @@ use cmux_worktree_care::pass::{self, Options};
 use cmux_worktree_care::policy::{Action, Pressure, Settings};
 use cmux_worktree_care::procs::{Open, Uses};
 use cmux_worktree_care::restore::restore;
+use cmux_worktree_care::store::Manifest;
 use cmux_worktree_care::{Store, archive};
 
 /// Nothing registered as working anywhere.
@@ -414,6 +415,7 @@ fn care_a_pass_reclaims_idle_work_and_keeps_an_open_session_s() {
         uses: nothing(),
         open: closed(),
         guarded: unguarded(),
+        made: None,
         apply: true,
         pressure: Some(Pressure::Critical),
         only: Vec::new(),
@@ -513,31 +515,155 @@ fn care_a_file_marked_assume_unchanged_keeps_its_worktree() {
     assert!(facts.unarchivable.is_some(), "{facts:?}");
 }
 
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Archives a new worktree of `main` after `change`, its manifest dated 15 days back.
+fn archived_15_days_ago(
+    store: &Store,
+    main: &Path,
+    branch: Option<&str>,
+    name: &str,
+    change: impl FnOnce(&Path),
+) -> Manifest {
+    let wt = main.parent().unwrap().join(name);
+    match branch {
+        Some(branch) => git(main, &["worktree", "add", "-q", "-b", branch, wt.to_str().unwrap()]),
+        None => git(main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]),
+    };
+    change(&wt);
+    let repo = scan(main);
+    let (worktree, facts) = facts_of(&repo, &wt);
+    let action = if facts.is_clean_and_pushed() { Action::Reclaim } else { Action::Archive };
+    let mut manifest =
+        archive::reclaim(&repo, worktree, facts, action, "test", store, &*nothing(), &*closed())
+            .unwrap();
+    assert!(!wt.exists());
+    manifest.created_ms -= 15 * DAY_MS;
+    store.save(&manifest).unwrap();
+    manifest
+}
+
+/// A whole acting pass over `base`.
+fn whole_pass(base: &Path, store: &Store, guarded: Arc<Guarded>) -> pass::Report {
+    let options = Options {
+        roots: vec![base.to_path_buf()],
+        sessions: Vec::new(),
+        settings: Settings::default(),
+        uses: nothing(),
+        open: closed(),
+        guarded,
+        made: None,
+        apply: true,
+        pressure: Some(Pressure::Critical),
+        only: Vec::new(),
+        measure: false,
+    };
+    pass::run(&options, store).unwrap()
+}
+
 #[test]
-fn care_an_archive_goes_after_its_keep_time() {
+fn care_an_old_archive_with_the_only_copy_of_something_stays() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("only-copy");
+    let store = Store::open(base.join("store")).unwrap();
+    let old = |branch, name: &str, change: &dyn Fn(&Path)| {
+        archived_15_days_ago(&store, &main, branch, name, change)
+    };
+    let commit = |wt: &Path| {
+        write(&wt.join("src/lib.txt"), &format!("{}\n", wt.display()));
+        git(wt, &["commit", "-qam", "local only"]);
+    };
+    let changed = old(Some("feat/changed"), "wt-changed", &|wt| write(&wt.join("README"), "x\n"));
+    // Staged, then undone in the folder: only the index has it.
+    let staged = old(Some("feat/staged"), "wt-staged", &|wt| {
+        write(&wt.join("README"), "staged\n");
+        git(wt, &["add", "README"]);
+        write(&wt.join("README"), "readme\n");
+    });
+    let untracked = old(Some("feat/new"), "wt-new", &|wt| write(&wt.join("notes.md"), "mine\n"));
+    let ignored = old(Some("feat/env"), "wt-env", &|wt| write(&wt.join(".env"), "SECRET=1\n"));
+    let detached = old(None, "wt-detached", &commit);
+    let unbranched = old(Some("feat/deleted"), "wt-deleted", &commit);
+    git(&main, &["branch", "-q", "-D", "feat/deleted"]);
+    // A manifest that cannot be read: its bundle and ref are all there is.
+    let unreadable = old(Some("feat/broken"), "wt-broken", &|wt| write(&wt.join("a.md"), "a\n"));
+    std::fs::write(store.manifest_path(&unreadable.id), "{\"id\": 1").unwrap();
+    // One from before a field was recorded: its ref says there is more.
+    let mut partial = old(Some("feat/partial"), "wt-partial", &|wt| write(&wt.join("b.md"), "b\n"));
+    (partial.archive_commit, partial.archive_ref) = (None, None);
+    let bundle = partial.bundle.take().unwrap();
+    std::fs::remove_file(bundle).unwrap();
+    store.save(&partial).unwrap();
+    // All in git without the archive.
+    let branched = old(Some("feat/branched"), "wt-branched", &commit);
+    assert!(branched.archive_ref.is_some());
+    let pushed = old(Some("feat/pushed"), "wt-pushed", &|_| {});
+    assert!(pushed.archive_ref.is_none());
+
+    let mut expired = whole_pass(&base, &store, unguarded()).expired;
+    expired.sort();
+    let mut gone = vec![branched.id.clone(), pushed.id];
+    gone.sort();
+    assert_eq!(expired, gone);
+    assert!(!branched.bundle.as_ref().unwrap().exists());
+    assert!(git(&main, &["log", "-1", "--format=%s", "feat/branched"]).contains("local only"));
+    assert!(whole_pass(&base, &store, unguarded()).expired.is_empty(), "nothing more goes later");
+
+    let refs = git(&main, &["for-each-ref", "--format=%(refname)", "refs/cmux/archive"]);
+    for kept in [&changed, &staged, &untracked, &ignored, &detached, &unbranched, &unreadable] {
+        assert!(kept.bundle.as_ref().unwrap().exists(), "{}", kept.path.display());
+        assert!(refs.contains(kept.archive_ref.as_deref().unwrap()), "{}", kept.path.display());
+    }
+    assert!(refs.contains(&partial.id) && store.manifest_path(&partial.id).exists());
+    for kept in [&changed, &staged, &untracked, &ignored, &detached, &unbranched] {
+        restore(&store, &store.load(&kept.id).unwrap(), None).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(changed.path.join("README")).unwrap(), "x\n");
+    assert_eq!(git(&staged.path, &["show", ":README"]), "staged");
+    assert_eq!(std::fs::read_to_string(untracked.path.join("notes.md")).unwrap(), "mine\n");
+    assert_eq!(std::fs::read_to_string(ignored.path.join(".env")).unwrap(), "SECRET=1\n");
+    assert_eq!(git(&detached.path, &["log", "-1", "--format=%s"]), "local only");
+    assert_eq!(git(&unbranched.path, &["log", "-1", "--format=%s"]), "local only");
+}
+
+#[test]
+fn care_an_old_archive_stays_while_its_repository_cannot_be_asked() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("unasked");
+    let store = Store::open(base.join("store")).unwrap();
+    let archived = archived_15_days_ago(&store, &main, Some("feat/m"), "wt-m", |wt| {
+        write(&wt.join("src/lib.txt"), "m\n");
+        git(wt, &["commit", "-qam", "m"]);
+    });
+    let bundle = archived.bundle.clone().unwrap();
+    // The repository is away (an unmounted volume, a moved folder).
+    let away = base.join("away");
+    std::fs::rename(&main, &away).unwrap();
+    assert!(whole_pass(&base, &store, unguarded()).expired.is_empty());
+    assert!(bundle.exists() && store.load(&archived.id).is_ok());
+    std::fs::rename(&away, &main).unwrap();
+    // A privacy-protected one is not asked at all.
+    assert!(whole_pass(&base, &store, guarded_under(&main)).expired.is_empty());
+    assert!(bundle.exists());
+    // Asked at last: the branch has the commit.
+    assert_eq!(whole_pass(&base, &store, unguarded()).expired, vec![archived.id]);
+    assert!(!bundle.exists());
+}
+
+#[test]
+fn care_an_archive_git_has_everything_of_goes_after_its_keep_time() {
     let _slot = merge_tree_slot();
     let (base, main) = repository("expire");
-    let wt = base.join("wt-j");
-    git(&main, &["worktree", "add", "-q", "-b", "feat/j", wt.to_str().unwrap()]);
-    write(&wt.join("wip.txt"), "wip\n");
-    let repo = scan(&main);
-    let (worktree, facts) = facts_of(&repo, &wt);
     let store = Store::open(base.join("store")).unwrap();
-    let manifest = archive::reclaim(
-        &repo,
-        worktree,
-        facts,
-        Action::Archive,
-        "test",
-        &store,
-        &*nothing(),
-        &*closed(),
-    )
-    .unwrap();
-    let day = 24 * 60 * 60 * 1000;
-    assert!(archive::expire(&store, manifest.created_ms + day, 14 * day).unwrap().is_empty());
-    let dropped = archive::expire(&store, manifest.created_ms + 15 * day, 14 * day).unwrap();
-    assert_eq!(dropped, vec![manifest.id.clone()]);
+    let manifest = archived_15_days_ago(&store, &main, Some("feat/j"), "wt-j", |wt| {
+        write(&wt.join("src/lib.txt"), "j\n");
+        git(wt, &["commit", "-qam", "j"]);
+    });
+    let expire = |days: u64| {
+        archive::expire(&store, manifest.created_ms + days * DAY_MS, 14 * DAY_MS, &|_| false)
+    };
+    assert!(expire(1).unwrap().is_empty());
+    assert_eq!(expire(15).unwrap(), vec![manifest.id.clone()]);
     assert!(store.list().is_empty());
     assert!(!manifest.bundle.as_ref().unwrap().exists());
     assert!(git(&main, &["for-each-ref", "refs/cmux/archive"]).is_empty());
@@ -562,6 +688,7 @@ fn care_a_worktree_whose_folder_is_missing_keeps_its_git_state() {
         uses: nothing(),
         open: closed(),
         guarded: unguarded(),
+        made: None,
         apply: true,
         pressure: Some(Pressure::Critical),
         only: Vec::new(),
@@ -608,6 +735,7 @@ fn care_a_claude_session_registered_in_a_worktree_keeps_it() {
         }),
         open: closed(),
         guarded: unguarded(),
+        made: None,
         settings: Settings {
             recent_hours: zero,
             idle_pushed_hours: zero,
@@ -657,6 +785,7 @@ fn pr_archive_preserves_late_writes_and_restores_the_linked_checkout() {
             Ok(None)
         }),
         guarded: unguarded(),
+        made: None,
         apply: true,
         pressure: Some(Pressure::Normal),
         only: vec![wt.clone()],
@@ -675,7 +804,7 @@ fn pr_archive_preserves_late_writes_and_restores_the_linked_checkout() {
     assert!(item.outcome.as_ref().unwrap().ok, "{:?}", item.outcome);
     assert!(!wt.exists());
     let manifest = store.find("cmux/pr").unwrap();
-    assert!(archive::expire(&store, u64::MAX, 0).unwrap().is_empty());
+    assert!(archive::expire(&store, u64::MAX, 0, &|_| false).unwrap().is_empty());
     std::fs::create_dir(&wt).unwrap();
     assert!(restore(&store, &manifest, None).is_err());
     std::fs::remove_dir(&wt).unwrap();
@@ -757,6 +886,7 @@ fn high_pressure(base: &Path, apply: bool) -> Options {
         only: Vec::new(),
         measure: false,
         guarded: unguarded(),
+        made: None,
     }
 }
 
@@ -921,6 +1051,7 @@ fn care_a_linked_worktree_in_a_guarded_location_is_left_alone() {
         uses: nothing(),
         open: closed(),
         guarded: guarded_under(&desk),
+        made: None,
         apply: true,
         pressure: Some(Pressure::Critical),
         only: Vec::new(),
@@ -930,4 +1061,166 @@ fn care_a_linked_worktree_in_a_guarded_location_is_left_alone() {
     let report = pass::run(&options, &store).unwrap();
     assert!(report.items.iter().all(|i| i.path != wt));
     assert!(wt.join("README").exists(), "the pass removed a guarded worktree");
+}
+
+/// What cmux leaves when it makes the worktree at `path` on `branch`.
+fn record_made(main: &Path, path: &Path, branch: &str) {
+    git(main, &["config", &format!("branch.{branch}.cmuxBase"), "main"]);
+    let git_dir = git(path, &["rev-parse", "--absolute-git-dir"]);
+    cmux_git::worktree_made::record(Path::new(&git_dir)).unwrap();
+}
+
+/// cmux#87766: a worktree cmux made, removed and made again by hand at the same place on the
+/// same branch, is the person's. The branch and its `cmuxBase` are still cmux's.
+#[cfg(unix)]
+#[test]
+fn care_an_automatic_pass_keeps_a_worktree_made_again_by_hand() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("made-again");
+    let in_repo = main.join(".claude/worktrees");
+    let paths = [in_repo.join("removed"), in_repo.join("deleted")];
+    for path in &paths {
+        let (at, name) = (path.to_str().unwrap(), path.file_name().unwrap().to_str().unwrap());
+        let branch = format!("cmux/{name}");
+        git_ago(&main, 25, &["worktree", "add", "-q", "-b", &branch, at, "origin/main"]);
+        record_made(&main, path, &branch);
+    }
+    age(&base, 25);
+    let store = Store::open(base.join("store")).unwrap();
+    let options = |apply| Options {
+        roots: vec![base.clone()],
+        pressure: Some(Pressure::Critical),
+        made: Some(cmux_worktree_care::made::MadeIn {
+            own: base.join(".cmux/worktrees"),
+            location: None,
+        }),
+        ..high_pressure(&base, apply)
+    };
+    let before = pass::run(&options(false), &store).unwrap();
+    for path in &paths {
+        let verdict = verdict_of(&before, path);
+        assert_eq!(verdict.action, Action::Reclaim, "{}: {}", path.display(), verdict.reason);
+    }
+
+    git(&main, &["worktree", "remove", paths[0].to_str().unwrap()]);
+    git_ago(&main, 25, &["worktree", "add", "-q", paths[0].to_str().unwrap(), "cmux/removed"]);
+    // Its folder deleted instead, and the new one put over the registration left behind.
+    std::fs::remove_dir_all(&paths[1]).unwrap();
+    let again = ["worktree", "add", "-q", "--force", paths[1].to_str().unwrap(), "cmux/deleted"];
+    git_ago(&main, 25, &again);
+    age(&base, 25);
+    let report = pass::run(&options(true), &store).unwrap();
+    for path in &paths {
+        let verdict = verdict_of(&report, path);
+        assert_eq!(verdict.action, Action::Keep, "{}: {}", path.display(), verdict.reason);
+        assert!(verdict.reason.starts_with("not known to be made by cmux"), "{}", verdict.reason);
+        assert!(path.join("README").exists(), "{} was removed", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// cmux#85944: right after an update, automatic passes on a 97% full disk
+/// removed 58 worktrees their owner had made by hand or with Claude Code. A
+/// pass nobody asked for acts only on those cmux made, at any pressure.
+#[cfg(unix)]
+#[test]
+fn care_an_automatic_pass_removes_only_worktrees_cmux_made() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("made");
+    let add = |path: PathBuf, branch: &str, recorded: bool| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let at = path.to_str().unwrap();
+        git_ago(&main, 25, &["worktree", "add", "-q", "-b", branch, at, "origin/main"]);
+        if recorded {
+            record_made(&main, &path, branch);
+        }
+        path
+    };
+    let own = base.join(".cmux/worktrees");
+    let projects = base.join("Projects");
+    let in_repo = main.join(".claude/worktrees");
+    let theirs = [
+        add(projects.join("app-wt"), "topic", false),
+        // Claude Code's own, beside one cmux made for a chat.
+        add(in_repo.join("theirs"), "worktree-theirs", false),
+        // Where cmux makes some, but not one of them.
+        add(projects.join("main/by-hand"), "by-hand", false),
+        // On a branch cmux made, in a folder it did not.
+        add(projects.join("ours-too"), "cmux/ours-too", true),
+        // Made by something else inside one of cmux's.
+        add(own.join("main/kept/.claude/worktrees/deep"), "worktree-deep", false),
+        // By a cmux that left no record in the worktree yet: not known.
+        add(in_repo.join("older"), "cmux/older", false),
+    ];
+    git(&main, &["config", "branch.cmux/older.cmuxBase", "main"]);
+    let ours = [
+        // On whatever branch its agent switched to.
+        add(own.join("main/lane"), "fix/other-name", false),
+        add(in_repo.join("ours"), "cmux/ours", true),
+        add(projects.join("main/named"), "cmux/named", true),
+    ];
+    age(&base, 25);
+    let store = Store::open(base.join("store")).unwrap();
+    let mut options = Options {
+        roots: vec![base.clone()],
+        apply: false,
+        pressure: Some(Pressure::Critical),
+        ..high_pressure(&base, false)
+    };
+
+    // Asked for, a pass considers every one: they are all finished and idle.
+    let asked = pass::run(&options, &store).unwrap();
+    for path in theirs.iter().chain(&ours) {
+        let verdict = verdict_of(&asked, path);
+        assert_eq!(verdict.action, Action::Reclaim, "{}: {}", path.display(), verdict.reason);
+    }
+
+    options.apply = true;
+    options.made = Some(cmux_worktree_care::made::MadeIn { own, location: Some(projects) });
+    let report = pass::run(&options, &store).unwrap();
+    for path in &theirs {
+        let verdict = verdict_of(&report, path);
+        assert_eq!(verdict.action, Action::Keep, "{}: {}", path.display(), verdict.reason);
+        assert!(verdict.reason.starts_with("not known to be made by cmux"), "{}", verdict.reason);
+        assert!(path.join("README").exists(), "{} was removed", path.display());
+    }
+    for path in &ours {
+        let item = report.items.iter().find(|i| &i.path == path).unwrap();
+        assert!(!path.exists(), "{} stayed: {item:?}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The build output of a worktree cmux did not make stays too, and so does one
+/// with work only in it.
+#[cfg(unix)]
+#[test]
+fn care_an_automatic_pass_neither_trims_nor_archives_a_worktree_made_by_hand() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("made-trim");
+    let wt = base.join("wt-hand");
+    git_ago(&main, 25, &["worktree", "add", "-q", "-b", "topic", wt.to_str().unwrap()]);
+    write(&wt.join("node_modules/pkg/index.js"), "x");
+    write(&wt.join("wip.txt"), "wip\n");
+    let store = Store::open(base.join("store")).unwrap();
+    // Idle long enough to trim, then long enough to archive.
+    for (hours, action) in [(12, Action::Trim), (30, Action::Archive)] {
+        age(&base, hours);
+        let mut options = Options {
+            roots: vec![base.clone()],
+            pressure: Some(Pressure::Critical),
+            ..high_pressure(&base, false)
+        };
+        let asked = verdict_of(&pass::run(&options, &store).unwrap(), &wt);
+        assert_eq!(asked.action, action, "{}", asked.reason);
+        options.apply = true;
+        options.made = Some(cmux_worktree_care::made::MadeIn {
+            own: base.join(".cmux/worktrees"),
+            location: None,
+        });
+        let kept = verdict_of(&pass::run(&options, &store).unwrap(), &wt);
+        assert_eq!(kept.action, Action::Keep, "{}", kept.reason);
+        assert!(wt.join("node_modules/pkg/index.js").exists() && wt.join("wip.txt").exists());
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }

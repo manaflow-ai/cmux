@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// A fullscreen page its window gives the whole screen, as Chrome does for a page's fullscreen in
 /// a window with no other content beside it. The window owns it while the page has the screen.

@@ -15,7 +15,7 @@ final class FileInfoWindow: NSObject, NSWindowDelegate {
     private let hideExtension = NSButton(checkboxWithTitle: FilesStrings.infoHideExtension, target: nil, action: nil)
     private var loading: Task<Void, Never>?
     private var onClose: (() -> Void)?
-    private let dates: DateFormatter = {
+    private static let dates: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .full
         formatter.timeStyle = .short
@@ -74,10 +74,15 @@ final class FileInfoWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     private func fill(_ info: FileInfo, folderSize: FolderSize?) {
         while grid.numberOfRows > 0 { grid.removeRow(at: 0) }
-        let bytes = ByteCountFormatter()
-        bytes.countStyle = .file
+        let bytes = Self.byteFormatter
         let sizeText: String
         if let size = info.size {
             sizeText = FilesStrings.infoBytes(bytes.string(fromByteCount: size), size)
@@ -91,9 +96,9 @@ final class FileInfoWindow: NSObject, NSWindowDelegate {
             (FilesStrings.infoSize, sizeText),
             (FilesStrings.infoWhere, info.folder.path),
         ]
-        if let created = info.created { rows.append((FilesStrings.infoCreated, dates.string(from: created))) }
-        if let modified = info.modified { rows.append((FilesStrings.infoModified, dates.string(from: modified))) }
-        if let opened = info.lastOpened { rows.append((FilesStrings.infoOpened, dates.string(from: opened))) }
+        if let created = info.created { rows.append((FilesStrings.infoCreated, Self.dates.string(from: created))) }
+        if let modified = info.modified { rows.append((FilesStrings.infoModified, Self.dates.string(from: modified))) }
+        if let opened = info.lastOpened { rows.append((FilesStrings.infoOpened, Self.dates.string(from: opened))) }
         if let owner = info.owner { rows.append((FilesStrings.infoOwner, owner)) }
         rows.append((FilesStrings.infoPermissions, Self.permissionText(info.permissions)))
         for (title, value) in rows {

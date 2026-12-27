@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 // `cloud-host-replica-v1` replies, the ask event and the client (split from
 // CloudHostReplicaRequests.swift, which holds the requests).

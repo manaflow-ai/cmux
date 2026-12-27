@@ -30,16 +30,14 @@ export const FOLD_MS = MOTION_SETTLE_MS;
 /// passes it (Leo, 2026-11-07: "they dont overshoot but they decelerate at the end. i think that might
 /// be the key"). Read from the box's --cmux-ease-settle when it has one, so the token is the one place
 /// to change it (and a gallery comparison can swap it), else the generated copy.
-const foldEase = (box: HTMLElement) =>
-  box.ownerDocument.defaultView?.getComputedStyle(box).getPropertyValue("--cmux-ease-settle").trim() || MOTION_SETTLE;
-
-/// The settle's length on `box` (--cmux-motion-settle, so a gallery comparison can swap it), else FOLD_MS.
-function foldDuration(box: HTMLElement): number {
-  const value =
-    box.ownerDocument.defaultView?.getComputedStyle(box).getPropertyValue("--cmux-motion-settle").trim() ?? "";
-  const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(value);
-  if (!match) return FOLD_MS;
-  return Number(match[1]) * (match[2] === "s" ? 1000 : 1);
+/// Reads both `--cmux-motion-settle` and `--cmux-ease-settle` in one `getComputedStyle(box)` call.
+function foldTiming(box: HTMLElement): { duration: number; easing: string } {
+  const style = box.ownerDocument.defaultView?.getComputedStyle(box);
+  const easing = style?.getPropertyValue("--cmux-ease-settle").trim() || MOTION_SETTLE;
+  const rawDuration = style?.getPropertyValue("--cmux-motion-settle").trim() ?? "";
+  const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(rawDuration);
+  const duration = match ? Number(match[1]) * (match[2] === "s" ? 1000 : 1) : FOLD_MS;
+  return { duration, easing };
 }
 
 /// The list a close scrolls back to its top: the box, or one of its own children (Outputs' list in its
@@ -153,7 +151,7 @@ export function useFoldMotion<E extends HTMLElement>(
       return;
     }
     box.dataset.folding = "";
-    const timing = { duration: foldDuration(box), easing: foldEase(box) };
+    const timing = foldTiming(box);
     const fold = box.animate([{ height: `${start}px` }, { height: `${end}px` }], {
       ...timing,
       // Closing holds the end height until the rows that go have left (the effect below).

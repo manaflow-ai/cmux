@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The one-time GitHub star ask in the tip card's slot (``StarPromptCenter``): what its card's presses do.
 extension UpdaterService {
@@ -43,7 +43,7 @@ extension UpdaterService {
         }
         let record = starPrompt.snapshot
         var state = ["offered": String(starPrompt.isOffered), "done": String(record.done), "launches": String(record.launches)]
-        state["firstLaunchAt"] = record.firstLaunchAt.map { ISO8601DateFormatter().string(from: $0) }
+        state["firstLaunchAt"] = record.firstLaunchAt.map { $0.formatted(.iso8601) }
         state["shownInLaunch"] = record.shownInLaunch.map(String.init)
         return state
     }

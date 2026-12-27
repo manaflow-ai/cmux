@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The hang report files in one folder (the app's `Application Support/<build>/HangReports`):
 /// the watchdog aggregate saved for the next launch, the outbox of reports not yet accepted, the
@@ -46,14 +47,14 @@ public actor HangReportStore {
     /// Saves the watchdog aggregate for the next launch (an empty one removes the file).
     public func savePending(_ aggregate: StallAggregate) {
         guard !aggregate.isEmpty else { return removePending() }
-        write(try? JSONEncoder().encode(aggregate), to: pendingURL)
+        write(try? JSONCoders.encode(aggregate), to: pendingURL)
     }
 
     /// The saved aggregate, removed from disk (it joins the collector's).
     public func takePending() -> StallAggregate? {
         defer { removePending() }
         guard let data = try? Data(contentsOf: pendingURL) else { return nil }
-        return try? JSONDecoder().decode(StallAggregate.self, from: data)
+        return try? JSONCoders.decode(StallAggregate.self, from: data)
     }
 
     private func removePending() { try? manager.removeItem(at: pendingURL) }
@@ -103,14 +104,14 @@ public actor HangReportStore {
 
     /// The send log (empty when missing).
     public func sendLog() -> SendLog {
-        guard let data = try? Data(contentsOf: sendLogURL), let log = try? JSONDecoder().decode(SendLog.self, from: data) else {
+        guard let data = try? Data(contentsOf: sendLogURL), let log = try? JSONCoders.decode(SendLog.self, from: data) else {
             return SendLog()
         }
         return log
     }
 
     /// Saves the send log.
-    public func saveSendLog(_ log: SendLog) { write(try? JSONEncoder().encode(log), to: sendLogURL) }
+    public func saveSendLog(_ log: SendLog) { write(try? JSONCoders.encode(log), to: sendLogURL) }
 
     /// Deletes everything but the last report's copy (hang reports turned off).
     public func clearQueued() {

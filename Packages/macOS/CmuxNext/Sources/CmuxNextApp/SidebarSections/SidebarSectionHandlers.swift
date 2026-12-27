@@ -270,7 +270,7 @@ enum SidebarSectionResolve {
         case "workspace":
             let refs = WorkspaceLayoutRefs(machines: machines)
             if refs.workspace(for: .workspace(value)) != nil { return .workspace(value) }
-            let found = machines.allWorkspaces.first { $0.0.id == value || $0.0.resourceID?.rawValue == value }
+            let found = machines.daemons.lazy.compactMap { d in d.store.workspace(idOrResource: value).map { ($0, d) } }.first
             guard let found, let ref = refs.ref(for: found.0, on: found.1) else { throw ActionFailure(message: SidebarSectionStrings.noSuchItem) }
             return ref
         default:

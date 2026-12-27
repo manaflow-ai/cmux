@@ -13,13 +13,24 @@ import UniformTypeIdentifiers
 /// modification date.
 @MainActor
 public final class FileIconProvider {
-    private var typeIcons: [String: NSImage] = [:]
+    private static let maxThumbnailBytes = 64 * 1024 * 1024
+    private static let maxTypeIcons = 256
+    private static let maxPackageIcons = 128
+
+    private let typeIcons = NSCache<NSString, NSImage>()
+    private let typeKinds = NSCache<NSString, NSString>()
+    private var typeKindsLocale = Locale.current.identifier
+    private let packageIcons = NSCache<NSString, NSImage>()
     private let thumbnails = NSCache<NSString, NSImage>()
-    private var pending: [NSString: Task<NSImage?, Never>] = [:]
+    private var pending: [NSString: Task<(image: NSImage, cost: Int)?, Never>] = [:]
 
     /// Makes a provider. One per app is enough; panes share it.
     public init() {
+        typeIcons.countLimit = Self.maxTypeIcons
+        typeKinds.countLimit = Self.maxTypeIcons
+        packageIcons.countLimit = Self.maxPackageIcons
         thumbnails.countLimit = 2_000
+        thumbnails.totalCostLimit = Self.maxThumbnailBytes
     }
 
     /// The type icon for `entry` (folder, package, or by extension).
@@ -29,26 +40,43 @@ public final class FileIconProvider {
         case .folder: key = "/folder"
         case .symlink: key = "/symlink"
         case .package: return packageIcon(entry)
-        case .file, .other: key = entry.pathExtension
+        case .file, .other: key = entry.pathExtension.lowercased()
         }
-        if let cached = typeIcons[key] { return cached }
+        let cacheKey = key as NSString
+        if let cached = typeIcons.object(forKey: cacheKey) { return cached }
         let image: NSImage
         switch entry.kind {
         case .folder: image = NSWorkspace.shared.icon(for: .folder)
         case .symlink: image = NSWorkspace.shared.icon(for: .symbolicLink)
         default: image = NSWorkspace.shared.icon(for: UTType(filenameExtension: key) ?? .data)
         }
-        typeIcons[key] = image
+        typeIcons.setObject(image, forKey: cacheKey)
         return image
     }
 
     /// The system's localized kind for `entry` ("Folder", "PNG image").
     public func kind(for entry: FileEntry) -> String {
-        switch entry.kind {
-        case .folder: return UTType.folder.localizedDescription ?? ""
-        case .symlink: return UTType.symbolicLink.localizedDescription ?? ""
-        default: return UTType(filenameExtension: entry.pathExtension)?.localizedDescription ?? UTType.data.localizedDescription ?? ""
+        let locale = Locale.current.identifier
+        if locale != typeKindsLocale {
+            typeKinds.removeAllObjects()
+            typeKindsLocale = locale
         }
+        let key: String
+        switch entry.kind {
+        case .folder: key = "/folder"
+        case .symlink: key = "/symlink"
+        default: key = entry.pathExtension.lowercased()
+        }
+        let cacheKey = key as NSString
+        if let cached = typeKinds.object(forKey: cacheKey) { return cached as String }
+        let description: String
+        switch entry.kind {
+        case .folder: description = UTType.folder.localizedDescription ?? ""
+        case .symlink: description = UTType.symbolicLink.localizedDescription ?? ""
+        default: description = UTType(filenameExtension: key)?.localizedDescription ?? UTType.data.localizedDescription ?? ""
+        }
+        typeKinds.setObject(description as NSString, forKey: cacheKey)
+        return description
     }
 
     /// A cached thumbnail of `entry` at `size` points, or nil when none is made yet.
@@ -62,27 +90,28 @@ public final class FileIconProvider {
         guard entry.kind == .file else { return nil }
         let key = Self.key(entry, size)
         if let cached = thumbnails.object(forKey: key) { return cached }
-        if let running = pending[key] { return await running.value }
+        if let running = pending[key] { return await running.value?.image }
         let url = entry.url
-        let task = Task<NSImage?, Never> {
+        let task = Task<(image: NSImage, cost: Int)?, Never> {
             let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size),
                                                        scale: scale, representationTypes: .thumbnail)
-            let cgImage = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).cgImage
-            return cgImage.map { NSImage(cgImage: $0, size: CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale)) }
+            guard let cgImage = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).cgImage else { return nil }
+            let image = NSImage(cgImage: cgImage, size: CGSize(width: CGFloat(cgImage.width) / scale, height: CGFloat(cgImage.height) / scale))
+            return (image, max(1, cgImage.bytesPerRow * cgImage.height))
         }
         pending[key] = task
-        let image = await task.value
-        pending[key] = nil
-        if let image { thumbnails.setObject(image, forKey: key) }
-        return image
+        let result = await task.value
+        if pending[key] == task { pending[key] = nil }
+        if let result { thumbnails.setObject(result.image, forKey: key, cost: result.cost) }
+        return result?.image
     }
 
     private func packageIcon(_ entry: FileEntry) -> NSImage {
         // Apps carry their own icons, so packages are looked up per item (rare in a folder).
-        let key = "/package" + entry.url.path
-        if let cached = typeIcons[key] { return cached }
+        let key = entry.url.path as NSString
+        if let cached = packageIcons.object(forKey: key) { return cached }
         let image = NSWorkspace.shared.icon(forFile: entry.url.path)
-        typeIcons[key] = image
+        packageIcons.setObject(image, forKey: key)
         return image
     }
 

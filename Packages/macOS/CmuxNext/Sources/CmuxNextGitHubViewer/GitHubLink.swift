@@ -1,5 +1,5 @@
 public import Foundation
-public import CmuxNextAgentPane
+import CmuxNextAgentPane
 
 /// A github.com link the GitHub page shows natively instead of loading github.com (Leo, 2026-11-05:
 /// "why am I loading a web page every single time?"). Only a pull request so far, by the chat's own

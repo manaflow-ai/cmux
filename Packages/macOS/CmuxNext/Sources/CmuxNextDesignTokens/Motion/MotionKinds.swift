@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The structural changes a user can turn animation on or off one by one
 /// (`ui.animations.newTab`, on by default; `ui.animations.newWorkspace`, off

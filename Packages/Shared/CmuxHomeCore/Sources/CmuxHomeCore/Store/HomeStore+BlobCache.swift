@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 // HomeStore's blob cache pruning: crash leftovers, old blobs, and the
 // size cap, never touching blobs a pending send uses.

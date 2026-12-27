@@ -181,7 +181,7 @@ final class MacScreenPageService: InternalPageProvider {
         consent.changed = { [weak consent, weak host = pages.hubHost] in
             host?.consentChanged { consent?.macScreenPermits($0) ?? false }
         }
-        pages.deviceSetup.runner = MacScreenDeviceSetup.runner(daemon: services.daemon)
+        pages.deviceSetup.runner = MacScreenDeviceSetup.runner(daemon: services.daemon, store: services.daemon.store)
         // SECURITY: an approved phone with Full access on sees and controls this Mac with no prompt (``MacScreenApprovedPhone``).
         pages.approval.pairedPhones = MacScreenApprovedPhone.reader(phones: { [weak services] in services.map { IPhoneApprovedPhones.list($0.iphone) } ?? [] },
                                                                     listing: { [weak services] in await services?.devices.readDevicesNow() }, fullAccess: DeviceDirectory.phoneFullAccess)

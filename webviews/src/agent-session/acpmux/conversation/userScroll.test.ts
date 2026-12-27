@@ -52,3 +52,62 @@ for (const end of ["pointercancel", "lostpointercapture", "buttons=0", "blur"])
     expect(intent.isScrollbarDragging()).toBe(false);
     expect(intent.isHeld()).toBe(true);
   });
+
+test("scheduleQuiet avoids redundant clearTimeout/setTimeout during 120Hz wheel bursts", () => {
+  const { node, intent } = scroller();
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const origPerfNow = performance.now.bind(performance);
+  let now = 5_000;
+  let nextId = 0;
+  let setCalls = 0;
+  let clearCalls = 0;
+  const scheduled = new Map<number, { fn: () => void; at: number }>();
+  performance.now = () => now;
+  globalThis.setTimeout = ((fn: () => void, ms = 0) => {
+    setCalls += 1;
+    const id = ++nextId;
+    scheduled.set(id, { fn, at: now + ms });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: unknown) => {
+    clearCalls += 1;
+    scheduled.delete(id as number);
+  }) as typeof clearTimeout;
+  const advance = (ms: number) => {
+    now += ms;
+    for (const [id, entry] of [...scheduled].sort((a, b) => a[1].at - b[1].at)) {
+      if (entry.at <= now && scheduled.delete(id)) entry.fn();
+    }
+  };
+  let quietFired = 0;
+  const unsub = intent.subscribeQuiet(() => {
+    quietFired += 1;
+  });
+  try {
+    // 30 rapid wheel ticks (240ms total): arms 1 timer with 0 clears.
+    for (let i = 0; i < 30; i += 1) {
+      node.dispatchEvent(new dom!.window.Event("wheel", { bubbles: true }));
+      now += 8;
+    }
+    expect(setCalls).toBe(1);
+    expect(clearCalls).toBe(0);
+    expect(quietFired).toBe(0);
+
+    // First timer fires early at +1000ms from first tick -> reschedules once for the remaining 232ms.
+    advance(5_000 + 1000 - now);
+    expect(quietFired).toBe(0);
+    expect(setCalls).toBe(2);
+    expect(clearCalls).toBe(0);
+
+    // Remainder elapses -> quiet listener fires.
+    advance(240);
+    expect(quietFired).toBe(1);
+    expect(scheduled.size).toBe(0);
+  } finally {
+    unsub();
+    performance.now = origPerfNow;
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+});

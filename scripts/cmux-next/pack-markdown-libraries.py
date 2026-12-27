@@ -30,8 +30,22 @@ import tempfile
 from pathlib import Path
 
 # What runs only when a page draws a diagram or a chart (MarkdownPageResource.libraryFiles, Home's
-# Ondine renderer); vega-embed.min.js only the dev host loads.
-PACKED = ("mermaid.min.js", "ondine.min.js", "vega.min.js", "vega-lite.min.js", "vega-embed.min.js")
+# Ondine renderer).
+PACKED = ("mermaid.min.js", "ondine.min.js", "vega.min.js", "vega-lite.min.js")
+# Classic markdown viewer and dev-server-only files copied into the app by Xcode's folder reference
+# for Resources/markdown-viewer/ that cmux-next never reads from the built app bundle (repo sources
+# stay untouched for webviews/dev-server, build-webviews-app.sh, and webviews tests).
+PRUNED_DEV_ONLY = (
+    "github-markdown.css",
+    "highlight-github-dark.css",
+    "highlight-github.css",
+    "highlight.min.js",
+    "markdown-sanitizer.js",
+    "marked.min.js",
+    "shell.html",
+    "vega-embed.min.js",
+    "viewer-navigation.js",
+)
 SUFFIX = ".xz"
 
 
@@ -104,6 +118,20 @@ def pack_folder(folder: Path, cache: Path | None = None) -> list[tuple[str, int,
     return [item for item in results if item is not None]
 
 
+def prune_dev_only(folder: Path) -> list[tuple[str, int]]:
+    """Removes classic-viewer and dev-host-only files from the built app's markdown-viewer folder."""
+    removed: list[tuple[str, int]] = []
+    for name in PRUNED_DEV_ONLY:
+        for candidate in (name, name + SUFFIX, name + SUFFIX + ".sha256"):
+            path = folder / candidate
+            if path.is_symlink() or not path.is_file():
+                continue
+            size = path.stat().st_size
+            path.unlink()
+            removed.append((candidate, size))
+    return removed
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("folder", type=Path)
@@ -112,6 +140,8 @@ def main(argv: list[str]) -> int:
     if not args.folder.is_dir():
         print(f"pack-markdown-libraries: no {args.folder}; nothing to pack")
         return 0
+    for name, size in prune_dev_only(args.folder):
+        print(f"pruned {name}: {size} bytes")
     try:
         import lzma  # noqa: F401
     except ImportError:

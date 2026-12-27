@@ -1,6 +1,6 @@
 import AppKit
 import CoreText
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// Draws a `StatusMark` as an alpha mask (opaque where the mark is), the one
 /// drawing the live indicator layer and the image export both use. Vector
@@ -8,10 +8,11 @@ public import CmuxNextDesignTokens
 /// 10 to 32 points; badges cut their figure out of the container.
 @MainActor
 enum StatusMarkArt {
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
     /// The mark in a square of `pixels`, as an alpha-only image.
     static func mask(_ mark: StatusMark, pixels: Int) -> CGImage? {
         guard pixels > 0, let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels,
-                                                  space: CGColorSpaceCreateDeviceGray(),
+                                                  space: deviceGraySpace,
                                                   bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
         context.setShouldAntialias(true)
         draw(mark, in: context, rect: CGRect(x: 0, y: 0, width: pixels, height: pixels))
@@ -260,7 +261,7 @@ enum StatusMarkArt {
         var alpha = [UInt8](repeating: 0, count: width * height)
         let drawn = alpha.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
+                                          space: deviceGraySpace, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
             else { return false }
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true

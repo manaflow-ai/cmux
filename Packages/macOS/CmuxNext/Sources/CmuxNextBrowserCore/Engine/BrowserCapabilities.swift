@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Features an engine supports. Callers branch on capabilities, never on
 /// engine kind (plans/cmux-next/browser.md section 3).

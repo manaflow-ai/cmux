@@ -1,5 +1,5 @@
 import CoreGraphics
-import Foundation
+public import Foundation
 
 /// The host's screen stream rules, asked of Rust (cmux-tui/crates/cmux-rd-screen, with their
 /// tests; ops `screen_*`): viewer demand, the viewer's caps, the cursor shape's id and delivery,

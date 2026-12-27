@@ -67,8 +67,9 @@ final class RemoteLayerStatusView: NSView {
         previewIcon.contentTintColor = .secondaryLabelColor
         previewIcon.symbolConfiguration = .init(pointSize: TypeScale.caption, weight: .regular)
         previewIcon.setContentHuggingPriority(.required, for: .horizontal)
-        // A narrow pane wraps the notice (it says what Preview withholds), never cuts it; the button keeps its title.
-        previewLabel.maximumNumberOfLines = 3
+        // A narrow pane wraps the notice (it says what Preview withholds, and of a build that is not sealed what using
+        // it leaves as it is), never cuts it; the button keeps its title.
+        previewLabel.maximumNumberOfLines = 0
         previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         previewUse.title = RemoteLayerStrings.previewUse
         previewUse.bezelStyle = .push
@@ -76,6 +77,7 @@ final class RemoteLayerStatusView: NSView {
         previewUse.target = self
         previewUse.action = #selector(usePressed)
         previewUse.setAccessibilityIdentifier("cmux.remote-layer.preview.use")
+        primary.setAccessibilityIdentifier("cmux.remote-layer.status.primary")
         previewUse.setContentCompressionResistancePriority(.required, for: .horizontal)
         previewStrip.orientation = .horizontal
         previewStrip.spacing = 8
@@ -133,6 +135,11 @@ final class RemoteLayerStatusView: NSView {
         return card.isHidden ? nil : super.hitTest(point)
     }
 
+    /// Whether the card or the Preview strip is drawn at `point`: the helper's picture shows elsewhere.
+    func covers(_ point: NSPoint) -> Bool {
+        !card.isHidden || (!previewStrip.isHidden && previewStrip.frame.contains(point))
+    }
+
     /// The notice wraps at the room the strip leaves it beside the button.
     override func layout() {
         let insets = previewStrip.edgeInsets
@@ -144,13 +151,21 @@ final class RemoteLayerStatusView: NSView {
         super.layout()
     }
 
-    /// Shows or hides the Preview strip.
-    func showPreview(_ shown: Bool) {
+    /// Shows or hides the Preview strip. `notSealed`: the build's code is not sealed (``RemoteLayerCode/sealed``), so
+    /// the notice says before the person's Use This Build that cmux will go on asking at each start. The button is
+    /// named with what it acts on: read aloud alone, "Use This Build" says nothing of which build or what it gives.
+    func showPreview(_ shown: Bool, notSealed: Bool = false) {
         previewStrip.isHidden = !shown
         shownPreview = shown
+        shownPreviewNotSealed = shown && notSealed
+        previewLabel.stringValue = notSealed ? RemoteLayerStrings.previewNoticeNotSealed : RemoteLayerStrings.previewNotice
+        previewUse.setAccessibilityLabel(previewUse.title)
+        previewUse.setAccessibilityHelp(previewLabel.stringValue)
+        needsLayout = true
     }
 
     private(set) var shownPreview = false
+    private(set) var shownPreviewNotSealed = false
 
     @objc private func usePressed() { onUseBuild?(NSApp.currentEvent) }
 
@@ -244,6 +259,10 @@ final class RemoteLayerStatusView: NSView {
         detail.isHidden = detailText.isEmpty
         primary.title = label ?? ""
         primary.isHidden = label == nil
+        // Named for assistive apps by what it says and, as its help, by the card's title, which names the helper:
+        // "Show Once…" read alone says nothing of what is shown.
+        primary.setAccessibilityLabel(label)
+        primary.setAccessibilityHelp(label == nil ? nil : text)
         primaryAction = action
     }
 

@@ -52,7 +52,7 @@ extension HomeService {
             cloudLinker?.sessionNeeded(reason: needed.reason, expiresAt: needed.expiresAt)
             return
         }
-        if case .hostReplicaNeeded(let needed) = event { return services.cloud.hostReplica.needed(needed) }
+        if case .hostReplicaNeeded(let needed) = event { return services.cloud.hostReplica.needed(reason: needed.reason) }
         cloudSource.handle(event)
     }
 }

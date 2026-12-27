@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// The person's own workspace list (`cmux.sidebar/1`): an extension, named in
 /// `sidebar.workspaceListApp`, that draws the whole list in place of the built-in one. The app layer

@@ -1,8 +1,8 @@
 #if canImport(CCmuxInteractivityFFI)
 import CCmuxInteractivityFFI
 #endif
-public import AppKit
-public import Foundation
+import AppKit
+import Foundation
 
 /// Priority by interactivity: the app tells the Rust policy (cmux-interactivity) what the person touches and
 /// asks it the priority of a class of work. The table and the decay (300-500 ms after the last input) live in

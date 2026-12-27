@@ -60,17 +60,26 @@ export const setCloudCreatorRule = (on: boolean): void => {
   cloudCreatorRule = on;
 };
 
+export const isCloudCreatorRuleEnabled = (): boolean => cloudCreatorRule;
+
 /**
- * Whether the principal may reach a VM or snapshot with these labels under the Cloud creator rule. A Cloud machine
- * (role=cloud) is its creator's: the service that made it reaches it (and decides who shares it), a member's session
- * reaches one labelled with them as its creator, and any caller reaches what it made itself. Other resources are
- * the team's, as before.
+ * Whether `actor` (an `actorRef` string) may reach a VM or snapshot with these labels under the Cloud creator rule.
+ * A Cloud machine (role=cloud) is its creator's: the service that made it reaches it (and decides who shares it), a
+ * member's session reaches one labelled with them as its creator, and any caller reaches what it made itself. Other
+ * resources are the team's, as before.
  */
-export const reachesCloudResource = (principal: Principal, row: { readonly labels: Readonly<Record<string, string>>; readonly createdBy: string }): boolean => {
-  if (!cloudCreatorRule || row.labels[CLOUD_ROLE_LABEL] !== CLOUD_ROLE) return true;
-  if (principal.actor.kind === "service" || row.createdBy === actorRef(principal.actor)) return true;
-  return principal.actor.kind === "session" && row.labels[CLOUD_CREATOR_LABEL] === principal.actor.userId;
+export const actorReachesCloudResource = (
+  actor: string,
+  row: { readonly labels: Readonly<Record<string, string>>; readonly createdBy: string },
+  enforceCloudCreatorRule = cloudCreatorRule,
+): boolean => {
+  if (!enforceCloudCreatorRule || row.labels[CLOUD_ROLE_LABEL] !== CLOUD_ROLE) return true;
+  if (actor.startsWith("service:") || row.createdBy === actor) return true;
+  return actor.startsWith("user:") && row.labels[CLOUD_CREATOR_LABEL] === actor.slice("user:".length);
 };
+
+export const reachesCloudResource = (principal: Principal, row: { readonly labels: Readonly<Record<string, string>>; readonly createdBy: string }): boolean =>
+  actorReachesCloudResource(actorRef(principal.actor), row);
 
 export class CurrentPrincipal extends Context.Tag("cmux-vm/CurrentPrincipal")<CurrentPrincipal, Principal>() {}
 

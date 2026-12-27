@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// `debug.frames`' layout counts per display frame, from ``LayoutPassGuard``'s counters: the `NSView.layout()` calls and
 /// window layout passes in each frame, and in DEV and bench builds which window each pass laid out, by its role

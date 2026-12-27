@@ -1,4 +1,4 @@
-public import CmuxNextActions
+import CmuxNextActions
 
 /// Makes a new object of one target kind from a name typed into an argument page that lists none
 /// by that name: New Tab with Browser Profile… typed "austin" offers Create Browser Profile

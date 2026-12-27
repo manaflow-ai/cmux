@@ -1,0 +1,32 @@
+# ci-guards.yml (workflow-guard-tests) Swift build diagnostics & graph health unit suites:
+# runs test_swift_incremental_diagnostics.py and test_build_graph_health.py directly in
+# the step-table linux job and land gates.
+[step.swift-build-diagnostics-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suites over swift_incremental_diagnostics.py, build_graph_health.py, and dev-loop scripts; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "Swift incremental diagnostics and build-graph health unit tests"
+about = "run test_swift_incremental_diagnostics.py and test_build_graph_health.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/swift-build-diagnostics-unit.toml",
+  "scripts/ci/swift_incremental_diagnostics.py",
+  "scripts/ci/build_graph_health.py",
+  "scripts/reload.sh",
+  "scripts/measure/dev-loop/debug_link.sh",
+  "tests/test_swift_incremental_diagnostics.py",
+  "tests/test_build_graph_health.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_swift_incremental_diagnostics.py
+python3 tests/test_build_graph_health.py
+'''

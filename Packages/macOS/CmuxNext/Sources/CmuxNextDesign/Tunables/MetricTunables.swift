@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// A density metric that Debug Settings can override. Its default is the

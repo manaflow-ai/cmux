@@ -74,7 +74,7 @@ public final class SidebarContainerView: NSView {
     /// ``floatCornerRadius``'s storage (`SidebarContainerView+Float`).
     var floatCornerRadiusValue: CGFloat = 0
     /// Casts the floating card's shadow, under the panel in the clip.
-    let floatShadowLayer = CALayer()
+    let floatShadowLayer = CALayer(); var floatShadowCache = ShadowPathCache()
     /// The float card's surface: the overlays' shared glass (solid only under Reduce Transparency).
     let floatGlass = Glass.makeOverlayPanel(interactive: false)
     /// The clip's layer: the float unclips it so the card's shadow shows.

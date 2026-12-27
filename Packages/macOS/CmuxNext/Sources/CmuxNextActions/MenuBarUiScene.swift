@@ -1,5 +1,5 @@
 #if DEBUG
-public import AppKit
+import AppKit
 
 /// DEBUG ONLY: the UI shell's menu bar scene (Prototypes/UiLayerHost `cmux-ui-actions --shoot DIR --scene menu-bar
 /// --variant NAME`). The cmux menu bar item's menu (``MenuBarMenuBuilder``) over made-up chats, drawn by

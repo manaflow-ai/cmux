@@ -1,5 +1,5 @@
 @_implementationOnly import CCmuxLayoutReducerFFI
-public import Foundation
+import Foundation
 
 /// What a client does to its own view after a tab move lands: focus the
 /// moved tab, show the workspace it landed in, make its window key. Client

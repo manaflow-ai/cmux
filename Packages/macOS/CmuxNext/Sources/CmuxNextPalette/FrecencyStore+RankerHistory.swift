@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 extension FrecencyStore {
     /// ``rankerHistory(keyPrefix:query:now:)`` built and encoded off the main thread (it maps and
@@ -25,7 +26,7 @@ extension FrecencyStore {
             let now: Double
             let frecency: PaletteRankerBridgeFrecency
         }
-        guard let data = try? JSONEncoder().encode(Payload(now: now.timeIntervalSinceReferenceDate, frecency: mine)) else { return nil }
+        guard let data = try? JSONCoders.encode(Payload(now: now.timeIntervalSinceReferenceDate, frecency: mine)) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 }

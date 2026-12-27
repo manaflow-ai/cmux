@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
 import os
@@ -147,7 +147,7 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
     /// Downloads `artifact` of the bundled build and places it as `file` (mode 755), unless the
     /// published build is another commit than `build` (a tree build of an earlier commit): its
     /// daemon would report another build and the CLI would roll it back.
-    func stage(_ artifact: String, as file: URL, for build: DaemonBuildCommit) async throws {
+    @concurrent func stage(_ artifact: String, as file: URL, for build: DaemonBuildCommit) async throws {
         let (downloaded, commit) = try await download(artifact)
         guard build.sameCommit(commit) else {
             throw StageError(description: "published build \(commit.prefix(12)) is not \(build.hash)")
@@ -169,10 +169,11 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
         -> AcpmuxPeerUpdateSource {
         var environment = ProcessInfo.processInfo.environment
         environment.merge(acpmux.childEnvironment) { $1 }
+        let statusSession = AcpmuxStatusSession(socketPath: acpmux.socketPath)
         return AcpmuxPeerUpdateSource(
             status: {
-                guard let result = try? await AcpmuxStatusClient.call(socketPath: acpmux.socketPath, method: "_acpmux/status",
-                                                                     deadline: .seconds(5)) else { return nil }
+                guard let result = try? await statusSession.call(method: "_acpmux/status",
+                                                                 deadline: .seconds(5)) else { return nil }
                 let status = AcpmuxPeerUpdateStatus(result)
                 return status.daemon.serves(home: acpmux.home) ? status : nil
             },

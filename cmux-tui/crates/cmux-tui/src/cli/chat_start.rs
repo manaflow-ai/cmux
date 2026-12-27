@@ -196,9 +196,9 @@ const LIST_VMS: &str = "run `cmux vm ls` for your VMs, or use --on vm:new";
 /// `--account` and `--make-room` refused for a chat that does not start a Cloud machine.
 const CLOUD_START_ONLY: &str = "--account, --make-room, --size, --snapshot and --team pick, size and make room for a Cloud machine: \
      use them with --on cloud, vm, vm:new, vm:new:NAME or vm:ID|NAME";
-
 /// `cmux chat --help` (chat_start/usage.txt).
-pub(super) const USAGE: &str = include_str!("chat_start/usage.txt");
+pub(super) static USAGE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("chat_start/usage.txt"));
 
 /// A parsed `cmux chat …` start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -330,8 +330,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let start = match parsed {
         Ok(Parsed::Help) => {
             // The cmux app's `chat …` verbs too (cli/app_action_help.rs).
-            let usage = super::app_action_help::append("chat", USAGE);
-            print!("{}", usage.as_deref().unwrap_or(USAGE));
+            let usage = super::app_action_help::append("chat", USAGE.get());
+            print!("{}", usage.as_deref().unwrap_or(USAGE.get()));
             return Some(0);
         }
         Ok(Parsed::Run(start)) => start,
@@ -680,7 +680,7 @@ fn set_prompt(slot: &mut Option<String>, text: String) -> Result<(), UsageError>
 pub(super) struct Reads<C, S, L, P> {
     /// The daemon's machine catalog (`machine.list`, `catalog: true`).
     pub catalog: C,
-    /// The app's cloud sign-in now.
+    /// The app's cloud sign-in now, or why the app could not say.
     pub signed_in: S,
     /// The app's `cloud list-machines` answer.
     pub cloud_machines: L,
@@ -694,7 +694,7 @@ pub(super) struct Reads<C, S, L, P> {
 pub(super) fn route<C, S, L, P>(on: Option<&str>, reads: Reads<C, S, L, P>) -> Result<Route, Value>
 where
     C: FnOnce() -> Result<Value, Value>,
-    S: FnOnce() -> bool,
+    S: FnOnce() -> Result<bool, Value>,
     L: FnOnce() -> Result<Value, Value>,
     P: FnOnce() -> Result<Value, String>,
 {
@@ -704,7 +704,7 @@ where
     }
     // `cloud` is cmux Cloud's choice of place, never a question (module docs); `vm` is my VM.
     if on == "cloud" || on == "vm" {
-        if let Err(refusal) = cmux::resolve_chat_target("cloud", &Value::Null, (reads.signed_in)())
+        if let Err(refusal) = cmux::resolve_chat_target("cloud", &Value::Null, (reads.signed_in)()?)
         {
             return Err(refused(&refusal));
         }
@@ -817,14 +817,14 @@ fn device_route<S, L>(
     cloud_machines: L,
 ) -> Result<Route, Value>
 where
-    S: FnOnce() -> bool,
+    S: FnOnce() -> Result<bool, Value>,
     L: FnOnce() -> Result<Value, Value>,
 {
     let id = device_id(on, catalog)?;
     let record =
         machines(catalog).iter().find(|machine| machine.get_str("id") == Some(id.as_str()));
     let origin = record.and_then(|machine| machine.get_str("origin")).unwrap_or("local");
-    let signed_in = origin == "cloud" && signed_in();
+    let signed_in = origin == "cloud" && signed_in()?;
     match cmux::resolve_chat_target(&id, catalog, signed_in) {
         Err(refusal) => Err(refused(&refusal)),
         Ok(ChatTarget::Cloud) => Ok(Route::Cloud(Machine::New)),
@@ -996,7 +996,7 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     }
     let reads = Reads {
         catalog: || read_catalog(global),
-        signed_in: || cloud_start_chat::app_signed_in(global),
+        signed_in: || cloud_start_chat::sign_in::app_signed_in(global),
         cloud_machines: || cloud_start_chat::app_machines(global),
         peers: || super::agents::chat::chat_peers(global),
     };
@@ -1122,7 +1122,7 @@ fn cloud_start(global: &GlobalArgs, start: &Start, machine: &Machine) -> i32 {
         Ok(words) => match cloud_start_chat::parse(&words, read_stdin) {
             Ok(cloud_start_chat::Parsed::Run(request)) => cloud_start_chat::start(global, &request),
             Ok(cloud_start_chat::Parsed::Help) => {
-                print!("{USAGE}");
+                print!("{}", USAGE.get());
                 0
             }
             Err(error) => usage_failure(&error, global.output),
@@ -1215,12 +1215,12 @@ pub(super) fn route_start<C, S, L, P>(
 ) -> Result<Route, Value>
 where
     C: FnOnce() -> Result<Value, Value>,
-    S: FnOnce() -> bool,
+    S: FnOnce() -> Result<bool, Value>,
     L: FnOnce() -> Result<Value, Value>,
     P: FnOnce() -> Result<Value, String>,
 {
     if start.environment.is_some() && start.on.as_deref() == Some("cloud") {
-        if let Err(refusal) = cmux::resolve_chat_target("cloud", &Value::Null, (reads.signed_in)())
+        if let Err(refusal) = cmux::resolve_chat_target("cloud", &Value::Null, (reads.signed_in)()?)
         {
             return Err(refused(&refusal));
         }
@@ -1491,7 +1491,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
     if let Some(code) = cloud_start_chat::folder_refused(error, output) {
         return code;
     }
-    super::app::failure("usage.invalid", &format!("cmux: {}\n{USAGE}", error.0), output, 2)
+    super::app::failure("usage.invalid", &format!("cmux: {}\n{}", error.0, USAGE.get()), output, 2)
 }
 
 mod auto_place;

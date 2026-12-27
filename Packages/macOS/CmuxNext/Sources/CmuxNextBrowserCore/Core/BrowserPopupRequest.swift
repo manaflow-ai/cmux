@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Foundation
+import Foundation
 
 /// A popup window a page asked for: `window.open` with window features
 /// (OAuth and payment sign-in), an extension's

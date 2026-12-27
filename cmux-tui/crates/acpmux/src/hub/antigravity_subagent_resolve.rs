@@ -60,12 +60,7 @@ impl Hub {
                 .map(|p| p.join(".gemini/antigravity-cli/brain"))
         };
         if let Ok(cfg) = self.config.try_read()
-            && let Ok(profile) = super::super::super::resolve::session_profile(
-                &cfg,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
+            && let Ok(profile) = super::super::super::resolve::session_profile_for_meta(&cfg, &meta)
         {
             if let Some(brain) = env_brain(&profile.env) {
                 dirs.push(brain);

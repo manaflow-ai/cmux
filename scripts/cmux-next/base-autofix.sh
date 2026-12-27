@@ -103,6 +103,8 @@
 # A path matching base-autofix-frozen.txt is never written; it is reported.
 # Prints one line per change ("fixed: ..."), skip ("skipped (frozen): ...") or
 # repair left to a person ("left: ...").
+# Each repair stands alone: one whose command fails prints "failed: ...", puts its files back and the others still
+# run. The exit status is then 3: what the tree holds is good to land, and the caller names the failed ones.
 #
 # Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
 set -euo pipefail
@@ -160,8 +162,25 @@ frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a pat
 # log names the budget for the left: message.
 # CMUX_BASE_AUTOFIX_CARGO_DEADLINE (epoch seconds) caps every step's budget at the time left before it, so a job's
 # steps together end before the job's timeout (cmux-next-base-autofix.yml cargo-repairs); past it a step does not start.
+#
+# Each `cargo test` here writes a file from one named test. When that test is gone, cargo passes with 0 tests run (or
+# says there is no such target) and the repair does nothing, so it is named as failed.
+missing_tests="$(mktemp)"
+trap 'rm -f "$missing_tests"' EXIT
 cargo_step() {
-  cargo_repair_step "cargo $1" cargo "$@"
+  local out status=0
+  if [[ "$1" != test ]]; then cargo_repair_step "cargo $1" cargo "$@"; return; fi
+  out="$(mktemp)"
+  cargo_repair_step "cargo $1" cargo "$@" >"$out" 2>&1 || status=$?
+  cat "$out"
+  if grep -q '^error: no test target named' "$out" \
+    || { ((status == 0)) && grep -q '^running 0 tests' "$out" && ! grep -qE '^running [1-9]' "$out"; }; then
+    echo "error: cargo $* ran no test"
+    printf '%s\n' "cargo $*" >> "$missing_tests"
+    status=1
+  fi
+  rm -f "$out"
+  return "$status"
 }
 
 # Some generators invoke cargo themselves. Bound their whole operation with
@@ -181,6 +200,53 @@ cargo_repair_step() {
   timeout --kill-after=30 "$budget" "$@" || status=$?
   if ((status == 124 || status == 137)); then echo "error: $label ran past its ${budget}s budget (no warm build)" >&2; fi
   return "$status"
+}
+
+# A repair's command failed: named here, and in the exit status (3) once the others are done. Until 2026-12-25 it ended
+# the script, so `cargo fmt` in cmux-tui, red from 12-21 on a crate outside the workspace, threw away every other
+# repair of every run for four days.
+failed=0
+repair_failed() { # NAME [REASON]
+  failed=1
+  echo "failed: $1${2:+: $2}"
+}
+
+# repair NAME [PATH...] -- COMMAND...: runs COMMAND in REPO. When it fails, PATHs go back to what they were before it
+# (an earlier repair's edits stay), so half of its output never lands.
+snapshot() { # INDEX PATH...: the tree of PATHs as they are now; the checkout's own index stays as it is
+  local index="$1" path; shift
+  for path; do
+    # A path neither in the index nor on disk is no error: the repair may be what makes it.
+    GIT_INDEX_FILE="$index" git -C "$repo" add -A -- "$path" >/dev/null 2>&1 || true
+  done
+  GIT_INDEX_FILE="$index" git -C "$repo" write-tree
+}
+repair() {
+  local name="$1" index log before after rel paths=(); shift
+  while [[ "$1" != -- ]]; do paths+=("$1"); shift; done
+  shift
+  log="$(mktemp)" index="$(mktemp)"
+  if ((${#paths[@]})); then
+    cp "$(git -C "$repo" rev-parse --path-format=absolute --git-path index)" "$index" 2>/dev/null || rm -f "$index"
+    before="$(snapshot "$index" "${paths[@]}")"
+  fi
+  if ! (cd "$repo" && "$@") >/dev/null 2>"$log"; then
+    cat "$log" >&2
+    if ((${#paths[@]})); then
+      after="$(snapshot "$index" "${paths[@]}")"
+      while IFS= read -r -d '' rel; do
+        if git -C "$repo" cat-file -e "$before:$rel" 2>/dev/null; then
+          GIT_INDEX_FILE="$index" git -C "$repo" checkout --quiet "$before" -- ":(literal)$rel"
+        else
+          rm -f "${repo:?}/$rel"
+        fi
+      done < <(git -C "$repo" diff --name-only --no-renames -z "$before" "$after")
+    fi
+    repair_failed "$name" "$(grep -v '^[[:space:]]*$' "$log" | tail -n 1)"
+  else
+    cat "$log" >&2
+  fi
+  rm -f "$log" "$index"
 }
 
 # 1. Generated files.
@@ -402,6 +468,8 @@ if [[ -n "$package_dump" ]]; then
     echo "skipped (frozen): $graph"
   else
     before="$(cksum < "$repo/$graph" 2>/dev/null || true)"
+    graph_before="$(mktemp)"
+    cp "$repo/$graph" "$graph_before" 2>/dev/null || rm -f "$graph_before"
     graph_status=0
     python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null || graph_status=$?
     if ((graph_status == 3)); then
@@ -409,10 +477,12 @@ if [[ -n "$package_dump" ]]; then
       # committed graph, never a graph without it (0355502c4020 dropped CmuxNextFeedbackTests).
       echo "left: $graph (the package dump drops a target Package.swift still declares; see the error above)"
     elif ((graph_status != 0)); then
-      exit "$graph_status"
+      if [[ -f "$graph_before" ]]; then cp "$graph_before" "$repo/$graph"; else rm -f "$repo/$graph"; fi
+      repair_failed "$graph" "ci-target-graph.py exited $graph_status"
     else
       [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
     fi
+    rm -f "$graph_before"
   fi
 fi
 
@@ -426,7 +496,7 @@ fi
 if (( sdk )); then
   codegen="$repo/cmux-tui/bindings/codegen/generate.py"
   if [[ -f "$codegen" ]] && ! python3 -I "$codegen" --check >/dev/null 2>&1; then
-    python3 -I "$codegen" --write >/dev/null
+    repair "SDK wire layers" cmux-tui/bindings -- python3 -I "$codegen" --write
     changed="$(git -C "$repo" ls-files --modified --others --exclude-standard -- cmux-tui/bindings)"
     while IFS= read -r rel; do
       [[ -n "$rel" ]] || continue
@@ -445,7 +515,8 @@ fi
 # after a Swift-only capability change.
 if (( capabilities )) && [[ -f "$repo/scripts/cmux-next/check-daemon-capabilities-fresh.py" ]]; then
   before="$(cksum < "$repo/plans/cmux-next/daemon-capabilities.json" 2>/dev/null || true)"
-  python3 -I "$repo/scripts/cmux-next/check-daemon-capabilities-fresh.py" --repo "$repo" --write >/dev/null
+  repair "daemon capability export" plans/cmux-next/daemon-capabilities.json -- \
+    python3 -I "$repo/scripts/cmux-next/check-daemon-capabilities-fresh.py" --repo "$repo" --write
   if [[ "$before" != "$(cksum < "$repo/plans/cmux-next/daemon-capabilities.json")" ]]; then
     echo "fixed: regenerated plans/cmux-next/daemon-capabilities.json"
   fi
@@ -463,7 +534,7 @@ if (( unverified_exports )); then
 fi
 if (( docs_shortcuts )) && [[ -f "$repo/web/scripts/export-docs-shortcuts.ts" ]]; then
   before="$(cksum < "$repo/$shortcuts" 2>/dev/null || true)"
-  (cd "$repo" && bun web/scripts/export-docs-shortcuts.ts >/dev/null)
+  repair "docs shortcuts" "$shortcuts" -- bun web/scripts/export-docs-shortcuts.ts
   if [[ "$before" != "$(cksum < "$repo/$shortcuts")" ]]; then
     if frozen "$shortcuts"; then
       git -C "$repo" checkout --quiet -- "$shortcuts"
@@ -477,7 +548,7 @@ fi
 # 1e1. The cmux-next docs reference pages (web/data/next-docs), from the same
 # export and the settings schema (plans/cmux-next/docs-DESIGN.md).
 if (( docs_shortcuts )) && [[ -f "$repo/web/scripts/export-next-docs.ts" ]]; then
-  (cd "$repo" && bun web/scripts/export-next-docs.ts >/dev/null)
+  repair "docs reference pages" web/data/next-docs -- bun web/scripts/export-next-docs.ts
   changed="$(git -C "$repo" status --porcelain -- web/data/next-docs | cut -c4-)"
   if [[ -n "$changed" ]]; then
     while IFS= read -r rel; do
@@ -506,7 +577,7 @@ if (( !docs_shortcuts && !cargo_only )) && [[ -f "$repo/web/scripts/export-next-
     echo "left: $settings_reference (no bun on this runner; bun web/scripts/export-next-docs.ts --settings)"
   else
     before="$(cksum < "$repo/$settings_reference" 2>/dev/null || true)"
-    (cd "$repo" && bun web/scripts/export-next-docs.ts --settings >/dev/null)
+    repair "settings reference" "$settings_reference" -- bun web/scripts/export-next-docs.ts --settings
     if [[ "$before" != "$(cksum < "$repo/$settings_reference")" ]]; then
       if frozen "$settings_reference"; then
         git -C "$repo" checkout --quiet -- "$settings_reference" 2>/dev/null || rm -f "$repo/$settings_reference"
@@ -521,7 +592,7 @@ fi
 # 1e2. The app-host generated files, from the same export and the operation catalogs.
 app_host_gen=cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
 if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
-  (cd "$repo" && bun "$app_host_gen" >/dev/null)
+  repair "app-host files" cmux-tui/crates/cmux-app-host/generated cmux-tui/crates/cmux-app-host/schema/merged -- bun "$app_host_gen"
   # generated/ and schema/merged/ (the merged op index and digests the generator's --check also compares):
   # collecting only generated/ dropped schema/merged's rewrite and left app platform red on base (run 46172899166).
   changed="$(git -C "$repo" status --porcelain --untracked-files=all -- cmux-tui/crates/cmux-app-host/generated cmux-tui/crates/cmux-app-host/schema/merged | cut -c4-)"
@@ -539,7 +610,7 @@ if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
   # and a regeneration without them left it red on base (f2a158b55281, f7fd559f9).
   app_runtime=Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform
   if [[ -f "$repo/scripts/cmux-next/sync-app-runtime.sh" ]]; then
-    (cd "$repo" && scripts/cmux-next/sync-app-runtime.sh >/dev/null)
+    repair "bundled app runtime" "$app_runtime" -- scripts/cmux-next/sync-app-runtime.sh
     changed="$(git -C "$repo" status --porcelain --untracked-files=all -- "$app_runtime" | cut -c4-)"
     if [[ -n "$changed" ]]; then
       while IFS= read -r rel; do
@@ -566,7 +637,7 @@ elif (( unverified_exports || unverified_settings )); then
   echo "left: $defaults_snapshot (waits for the ${waits[*]} exports; their Mac job did not regenerate them)"
 elif [[ -f "$repo/scripts/ci/defaults_guard.py" ]]; then
   before="$(cksum < "$repo/$defaults_snapshot" 2>/dev/null || true)"
-  (cd "$repo" && python3 scripts/ci/defaults_guard.py snapshot >/dev/null)
+  repair "defaults snapshot" "$defaults_snapshot" -- python3 scripts/ci/defaults_guard.py snapshot
   if [[ "$before" != "$(cksum < "$repo/$defaults_snapshot")" ]]; then
     if frozen "$defaults_snapshot"; then
       git -C "$repo" checkout --quiet -- "$defaults_snapshot" 2>/dev/null || rm -f "$repo/$defaults_snapshot"
@@ -632,7 +703,8 @@ fi
 # 1g. The cloud wire clients. The generators need no installed packages.
 protocol=backend/packages/protocol
 if (( cloud_clients )) && [[ -f "$repo/$protocol/scripts/export-rust-client.ts" ]]; then
-  (cd "$repo/$protocol" && bun scripts/export-client.ts >/dev/null && bun scripts/export-rust-client.ts >/dev/null)
+  repair "cloud wire clients" clients/ts/cloud cmux-tui/crates/cmux-cloud-wire/src/generated -- \
+    bash -c 'cd "$1" && bun scripts/export-client.ts && bun scripts/export-rust-client.ts' _ "$protocol"
   changed="$(git -C "$repo" ls-files --modified --deleted --others --exclude-standard -- clients/ts/cloud cmux-tui/crates/cmux-cloud-wire/src/generated)"
   while IFS= read -r rel; do
     [[ -n "$rel" ]] || continue
@@ -667,14 +739,17 @@ if [[ -n "$webviews_patch" && -s "$webviews_patch" ]]; then
   if [[ -n "$outside" ]]; then
     echo "left: the webviews formatting patch reaches $outside; nothing applied (vp fmt in webviews by hand)"
   elif (( ${#include[@]} )); then
-    git -C "$repo" apply "${include[@]}" "$webviews_patch"
-    for arg in "${include[@]}"; do
-      if [[ "${arg#--include=}" == "$inspector_page" ]]; then
-        echo "fixed: rebuilt $inspector_page"
-      else
-        echo "fixed: vp fmt ${arg#--include=}"
-      fi
-    done
+    if git -C "$repo" apply "${include[@]}" "$webviews_patch"; then
+      for arg in "${include[@]}"; do
+        if [[ "${arg#--include=}" == "$inspector_page" ]]; then
+          echo "fixed: rebuilt $inspector_page"
+        else
+          echo "fixed: vp fmt ${arg#--include=}"
+        fi
+      done
+    else
+      repair_failed "webviews formatting" "the patch does not apply here"
+    fi
   fi
 fi
 
@@ -701,7 +776,8 @@ fi
 if (( fmt )) && [[ -f "$repo/cmux-tui/Cargo.toml" ]]; then
   before="$(git -C "$repo" status --porcelain -- cmux-tui)"
   # The it-binary crates' test files are formatted per crate, with that crate's edition.
-  (cd "$repo/cmux-tui" && bash "$script_dir/../ci/cmux-tui-fmt.sh")
+  # Formatted files are good on their own: what it did before a failure stays.
+  repair "cargo fmt in cmux-tui" -- bash -c 'cd cmux-tui && bash "$1"' _ "$script_dir/../ci/cmux-tui-fmt.sh"
   after="$(git -C "$repo" status --porcelain -- cmux-tui)"
   [[ "$before" == "$after" ]] || echo "fixed: cargo fmt in cmux-tui"
 fi
@@ -976,4 +1052,6 @@ if (( job_inputs )) && [[ -f "$script_dir/../ci/job_inputs.py" ]]; then
     echo "left: job_inputs.py fix failed: $(tail -n 1 < <(printf '%s\n' "$out"))"
   fi
 fi
+while IFS= read -r name; do repair_failed "$name" "its test is missing"; done < "$missing_tests"
+if ((failed)); then exit 3; fi
 exit 0

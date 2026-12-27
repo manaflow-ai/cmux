@@ -2,11 +2,12 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 @testable import CmuxNextTabs
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 @MainActor
-@Suite struct SidebarRowTokensAndVerticalDraw120HzTests {
+@Suite(.closesItsWindows) struct SidebarRowTokensAndVerticalDraw120HzTests {
     private static func percentiles(_ samplesNs: [Double]) -> (p50: Double, p95: Double, p99: Double, max: Double) {
         let sorted = samplesNs.sorted()
         func at(_ p: Double) -> Double {
@@ -92,6 +93,7 @@ import Testing
         let css = Self.percentiles(cssSamples)
 
         let (list, window) = Self.make212TabList()
+        defer { window.closeAfterTest() }
         _ = window
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: 440, pixelsHigh: 1400,

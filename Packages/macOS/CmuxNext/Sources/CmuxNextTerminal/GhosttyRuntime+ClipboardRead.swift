@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import GhosttyNextKit
 
 /// Ghostty's `clipboard-read` key (`allow`, `deny`, `ask`) as the C API

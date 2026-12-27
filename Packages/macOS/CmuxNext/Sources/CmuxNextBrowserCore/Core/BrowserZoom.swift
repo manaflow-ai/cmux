@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Chromium's page zoom ladder and stepping rules, shared by every engine.
 public nonisolated enum BrowserZoom {

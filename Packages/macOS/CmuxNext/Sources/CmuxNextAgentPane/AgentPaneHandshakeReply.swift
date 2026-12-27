@@ -28,6 +28,7 @@ enum AgentPaneHandshakeReply {
         }
         // Each step's end, for the relaunch bench (first ready only: the App keeps each name's first time).
         let step: (String) -> Void = { name in if request == .ready { AgentPaneLaunchTimings.shared.mark("agent_pane.ready.\(name)") } }
+        let asked = model.sessionId
         do {
             var handshake = request == .ready
                 ? try await model.host.handshake(sessionId: model.sessionId)
@@ -95,6 +96,15 @@ enum AgentPaneHandshakeReply {
                 (model.handedWake, model.pendingWake) = (model.pendingWake, nil)
                 model.openWaits.ran(.handshake)
             }
+            // Another device moved the tab during the awaits above (``AgentPaneTabFollower``): the page opens
+            // that chat. What was kept of the one it left (its place, its last screen) stays with that one.
+            if asked != nil, let session = model.sessionId, session != asked {
+                handshake.sessionId = session
+                (handshake.wake, model.handedWake) = (nil, nil)
+                if request == .ready {
+                    handshake.place = AgentPaneHandshake.Place(session: session, tab: model.tabKey(), in: AgentPaneScrollAnchors.shared)
+                }
+            }
             // Read pending reveals after the last `await` so in-flight reveals ride on this handshake.
             let chat = model.sessionId ?? handshake.sessionId
             if let opened = AgentPaneShownSubagent(reveal: model.pendingRevealTurn, session: chat) { model.shownSubagent = opened }
@@ -115,6 +125,7 @@ enum AgentPaneHandshakeReply {
             // A filled-in folder stays the workspace's, no root of its own (cx-9aps).
             if let cwd = handshake.cwd, !filled { model.handshakeCwd = cwd }
             if let session = handshake.sessionId { model.transport.sessions.add(session) }
+            if let peer = handshake.peer, !peer.isEmpty { model.remotePeer = peer }
             if handshake.connection?.remote != nil || handshake.peer != nil { model.remoteChat = true }
             // The connection stays here; the reply never encodes it.
             model.pendingConnection = handshake.connection

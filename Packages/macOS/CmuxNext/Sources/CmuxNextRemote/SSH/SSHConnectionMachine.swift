@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The connection lifecycle of one SSH machine, as a pure reducer. It owns
 /// only the decision whether an attempt may run now (``mayAttempt``) and

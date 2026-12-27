@@ -9,7 +9,7 @@ fn samples_are_embedded_but_not_shipped() {
         assert!(embedded_by_id(id).is_some(), "{id} is embedded");
         assert!(first_party().iter().all(|w| w.folder != *id), "{id} is not shipped");
     }
-    assert_eq!(first_party().len(), EMBEDDED.len() - SAMPLE_IDS.len());
+    assert_eq!(first_party().len(), embedded().len() - SAMPLE_IDS.len());
 }
 
 /// Every folder under wallpapers/ (samples too): the manifest is valid,
@@ -20,7 +20,7 @@ fn samples_are_embedded_but_not_shipped() {
 #[test]
 fn every_first_party_wallpaper_is_valid_and_translated() {
     let mut failures = Vec::new();
-    for w in EMBEDDED {
+    for w in embedded() {
         let m = match Manifest::parse(w.manifest_json.as_bytes()) {
             Ok(m) => m,
             Err(e) => {
@@ -36,7 +36,7 @@ fn every_first_party_wallpaper_is_valid_and_translated() {
             failures.push(format!("{}: scene file embedded: {}", w.folder, w.is_scene()));
         }
         if w.is_scene() {
-            if w.msl != SCENE_ENGINE_MSL || w.source != SCENE_ENGINE_SOURCE {
+            if w.msl != scene_engine_msl() || w.source != scene_engine_source() {
                 failures.push(format!("{}: a scene must carry the engine", w.folder));
             }
         } else if m.shader != "wallpaper.wgsl" {
@@ -55,7 +55,7 @@ fn every_first_party_wallpaper_is_valid_and_translated() {
 #[test]
 fn every_embedded_scene_parses() {
     let mut failures = Vec::new();
-    for w in EMBEDDED {
+    for w in embedded() {
         let Some(bytes) = w.scene_json else { continue };
         let m = match Manifest::parse(w.manifest_json.as_bytes()) {
             Ok(m) => m,
@@ -68,15 +68,15 @@ fn every_embedded_scene_parses() {
             failures.push(format!("{}: {e}", w.folder));
         }
     }
-    assert!(EMBEDDED.iter().any(FirstParty::is_scene), "no scene sample embedded");
+    assert!(embedded().iter().any(FirstParty::is_scene), "no scene sample embedded");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn the_scene_engine_is_embedded() {
-    assert!(SCENE_ENGINE_MSL.contains("fs_main"));
-    assert!(SCENE_ENGINE_MSL.contains("[[buffer(1)]]"));
-    assert!(SCENE_ENGINE_GLSL.starts_with("#version 300 es"));
+    assert!(scene_engine_msl().contains("fs_main"));
+    assert!(scene_engine_msl().contains("[[buffer(1)]]"));
+    assert!(scene_engine_glsl().starts_with("#version 300 es"));
 }
 
 /// The embedded Metal is what the run-time translator writes today.
@@ -84,13 +84,13 @@ fn the_scene_engine_is_embedded() {
 #[test]
 fn embedded_metal_matches_the_translator() {
     assert_eq!(
-        crate::program::compile_scene_engine(SCENE_ENGINE_SOURCE)
+        crate::program::compile_scene_engine(scene_engine_source())
             .map(|c| (c.msl, c.glsl))
             .as_ref()
             .map(|(m, g)| (m.as_str(), g.as_str())),
-        Ok((SCENE_ENGINE_MSL, SCENE_ENGINE_GLSL)),
+        Ok((scene_engine_msl(), scene_engine_glsl())),
     );
-    for w in EMBEDDED.iter().filter(|w| !w.is_scene()) {
+    for w in embedded().iter().filter(|w| !w.is_scene()) {
         assert_eq!(crate::compile(w.source).map(|c| c.msl).as_deref(), Ok(w.msl), "{}", w.folder);
     }
 }
@@ -105,4 +105,11 @@ fn lookups_agree() {
     for id in SAMPLE_IDS {
         assert_eq!(first_party_by_id(id), None);
     }
+}
+
+#[test]
+fn shipped_pool_compresses_substantially() {
+    let (raw, packed) = shipped_pool_sizes();
+    assert!(raw > 400_000, "unexpectedly small raw pool: {raw}");
+    assert!(packed * 3 < raw, "expected >3x zstd compression, got {raw} -> {packed}");
 }

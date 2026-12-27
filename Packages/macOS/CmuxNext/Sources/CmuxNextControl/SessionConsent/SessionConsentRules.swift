@@ -1,4 +1,5 @@
-import CmuxNextCloud
+import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import CmuxNextSettings
 public import Foundation
 
@@ -54,7 +55,7 @@ struct SessionConsentRules: Sendable {
             var code: String?, message: String?, title: String?, allow: String?, deny: String?
             var timeoutSeconds: Int?, declined: Pair?, recipient: Recipient?
         }
-        guard let reply = CloudStartCore().call("cloud_handoff_request_answer", facts, as: Reply.self) else {
+        guard let reply = Self.callFFI("cloud_handoff_request_answer", facts, as: Reply.self) else {
             return .refuse(Self.unavailable)
         }
         if reply.kind == "askConsent", let title = reply.title, let message = reply.message, let allow = reply.allow,
@@ -72,10 +73,10 @@ struct SessionConsentRules: Sendable {
     func mintCall(authWebOrigin: String, ask: SessionConsentAsk) -> SessionConsentMintCall? {
         struct Request: Encodable { var authWebOrigin: String, bundleId: String, tag: String? }
         struct Reply: Decodable { var url: String, body: JSONValue }
-        guard let reply = CloudStartCore().call("cloud_handoff_mint_request",
+        guard let reply = Self.callFFI("cloud_handoff_mint_request",
                                                 Request(authWebOrigin: authWebOrigin, bundleId: ask.bundleID, tag: ask.tag),
                                                 as: Reply.self),
-              let url = URL(string: reply.url), let body = try? JSONEncoder().encode(reply.body) else { return nil }
+              let url = URL(string: reply.url), let body = try? JSONCoders.encode(reply.body) else { return nil }
         return SessionConsentMintCall(url: url, body: body)
     }
 
@@ -85,11 +86,24 @@ struct SessionConsentRules: Sendable {
         struct Pair: Decodable { var code: String, message: String }
         struct Reply: Decodable { var result: JSONValue?, refusal: Pair? }
         let request = Request(status: max(0, min(status, 999)), body: String(decoding: body, as: UTF8.self))
-        guard let reply = CloudStartCore().call("cloud_handoff_mint_answer", request, as: Reply.self) else {
+        guard let reply = Self.callFFI("cloud_handoff_mint_answer", request, as: Reply.self) else {
             return .failure(Self.unavailable)
         }
         if let result = reply.result { return .success(result) }
         let refusal = reply.refusal ?? Pair(code: Self.unavailable.code, message: Self.unavailable.message)
         return .failure(ControlError(code: refusal.code, message: refusal.message))
+    }
+
+    private static func callFFI<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
+        guard let data = try? JSONCoders.encode(request) else { return nil }
+        var capacity = 4096
+        for _ in 0..<2 {
+            var output = [UInt8](repeating: 0, count: capacity); var outputLength = 0
+            let code: Int32 = data.withUnsafeBytes { req in operation.withCString { op in output.withUnsafeMutableBytes { out in cmux_layout_reducer_json(req.bindMemory(to: UInt8.self).baseAddress, data.count, op, out.bindMemory(to: UInt8.self).baseAddress, out.count, &outputLength) } } }
+            if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, outputLength > capacity { capacity = outputLength; continue }
+            guard code == CMUX_LAYOUT_REDUCER_OK, outputLength >= 0, outputLength <= capacity else { return nil }
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(outputLength)))
+        }
+        return nil
     }
 }

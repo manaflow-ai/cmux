@@ -3,31 +3,7 @@ import { diffLanguages, type DiffLanguageRegistry } from "./diff-languages/regis
 
 const markdownLanguages = new Set(["markdown", "mdx"]);
 
-const fencedLanguageByName = new Map<string, string>([
-  ["bash", "shellscript"],
-  ["c++", "cpp"],
-  ["csharp", "csharp"],
-  ["cs", "csharp"],
-  ["dockerfile", "docker"],
-  ["gql", "graphql"],
-  ["groovy", "groovy"],
-  ["js", "javascript"],
-  ["kt", "kotlin"],
-  ["md", "markdown"],
-  ["objc", "objective-c"],
-  ["patch", "diff"],
-  ["py", "python"],
-  ["rb", "ruby"],
-  ["rs", "rust"],
-  ["sh", "shellscript"],
-  ["shell", "shellscript"],
-  ["swift", "swift"],
-  ["ts", "typescript"],
-  ["yml", "yaml"],
-  ["zsh", "shellscript"],
-]);
-
-for (const language of [
+const FENCED_SELF_LANGUAGES = [
   "c",
   "clojure",
   "coffee",
@@ -76,9 +52,32 @@ for (const language of [
   "typescript",
   "xml",
   "yaml",
-]) {
-  fencedLanguageByName.set(language, language);
-}
+] as const;
+
+const fencedLanguageByName: ReadonlyMap<string, string> = new Map<string, string>([
+  ["bash", "shellscript"],
+  ["c++", "cpp"],
+  ["csharp", "csharp"],
+  ["cs", "csharp"],
+  ["dockerfile", "docker"],
+  ["gql", "graphql"],
+  ["groovy", "groovy"],
+  ["js", "javascript"],
+  ["kt", "kotlin"],
+  ["md", "markdown"],
+  ["objc", "objective-c"],
+  ["patch", "diff"],
+  ["py", "python"],
+  ["rb", "ruby"],
+  ["rs", "rust"],
+  ["sh", "shellscript"],
+  ["shell", "shellscript"],
+  ["swift", "swift"],
+  ["ts", "typescript"],
+  ["yml", "yaml"],
+  ["zsh", "shellscript"],
+  ...FENCED_SELF_LANGUAGES.map((language): [string, string] => [language, language]),
+]);
 
 type DiffFileText = {
   additionLines?: unknown;

@@ -6,11 +6,15 @@ scripts/cmux-next checks and a small CmuxNext package, then pushes to a bare
 `origin` through the real `git push`, so the installed trusted hook copy is what
 runs. The base already carries a `try!` (base debt): only what a push adds counts.
 """
+from __future__ import annotations
+
+import atexit
 import codecs
 import contextlib
 import importlib.util
 import io
 import json
+import multiprocessing
 import sys
 import os
 from pathlib import Path
@@ -186,8 +190,43 @@ struct RecordChiefVoiceNoteIntent: AppIntent {
 }
 """
 
-# copy_sources -> the TemporaryDirectory holding its base fixture (PrePushGateTests.setUp).
-_BASE_FIXTURES = {}
+# copy_sources -> (base_dir_path, raw_root_str, resolved_root_str, creator_pid)
+# Plain mkdtemp + PID-checked atexit cleanup (never TemporaryDirectory, whose weakref.finalize
+# would delete the shared base directory when a forked worker exits).
+_BASE_FIXTURES: dict[object, tuple[Path, str, str, int]] = {}
+
+
+def _cleanup_base_fixtures() -> None:
+    pid = os.getpid()
+    for base_dir, _, _, creator_pid in list(_BASE_FIXTURES.values()):
+        if creator_pid == pid:
+            shutil.rmtree(base_dir, ignore_errors=True)
+
+
+atexit.register(_cleanup_base_fixtures)
+
+
+def _relocate_git_metadata(repo: Path, old_raw: str, old_real: str, new_root: Path) -> None:
+    """Update the two files inside .git/ where install-git-hooks.sh / git fetch record the fixture root."""
+    new_raw = str(new_root)
+    new_real = str(new_root.resolve())
+    for rel in (".git/config", ".git/FETCH_HEAD"):
+        target = repo / rel
+        if not target.is_file():
+            continue
+        text = target.read_text(encoding="utf-8", errors="surrogateescape")
+        updated = text
+        if old_real != new_real:
+            updated = updated.replace(old_real, new_real)
+        if old_raw != old_real and old_raw != new_raw:
+            updated = updated.replace(old_raw, new_raw)
+        if updated != text:
+            target.write_text(updated, encoding="utf-8", errors="surrogateescape")
+    lock_file = repo / ".git" / "cmux-git-hooks" / "install.lock"
+    try:
+        lock_file.unlink()
+    except FileNotFoundError:
+        pass
 _refresh_checks_spec = importlib.util.spec_from_file_location("refresh_checks_for_gate_tests",
                                                               SOURCE / "scripts/git-hooks/refresh_checks.py")
 refresh_checks = importlib.util.module_from_spec(_refresh_checks_spec)
@@ -246,10 +285,10 @@ class PrePushGateTests(unittest.TestCase):
                         CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         git_fixture_env.without_auto_maintenance(self.env)
 
-        # The base (repository and origin, before the hook installs) is the same for every test of a class's
-        # copy_sources: made once a process, then copied, since making it is most of a test's git work.
+        # The base (repository, origin, and installed git hooks) is the same for every test of a class's
+        # copy_sources: built and installed once per process, then cloned and path-relocated per test.
         base = _BASE_FIXTURES.get(type(self).copy_sources)
-        if base is None:
+        if base is None or not base[0].is_dir():
             git_fixture_env.init_repo(self.origin, "--bare", "--initial-branch=feat-cmux-next", env=self.env)
             self.repo.mkdir()
             self.git("init", "--quiet", "--initial-branch=feat-cmux-next")
@@ -261,17 +300,17 @@ class PrePushGateTests(unittest.TestCase):
             self.commit("base")
             self.git("push", "--quiet", "--no-verify", "origin", "feat-cmux-next")
             self.git("fetch", "--quiet", "origin")
-            base = tempfile.TemporaryDirectory(prefix="cmux-prepush-gate-base-")
+            installed = subprocess.run(["bash", INSTALLER], cwd=self.repo, env=self.env, text=True, capture_output=True)
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+            base_dir = Path(tempfile.mkdtemp(prefix="cmux-prepush-gate-base-"))
             for name in (self.repo.name, self.origin.name):
-                shutil.copytree(self.root / name, Path(base.name) / name, symlinks=True, copy_function=clone_copy)
-            _BASE_FIXTURES[type(self).copy_sources] = base
+                shutil.copytree(self.root / name, base_dir / name, symlinks=True, copy_function=clone_copy)
+            _BASE_FIXTURES[type(self).copy_sources] = (base_dir, str(self.root), str(self.root.resolve()), os.getpid())
         else:
+            base_dir, old_raw, old_real, _ = base
             for name in (self.repo.name, self.origin.name):
-                shutil.copytree(Path(base.name) / name, self.root / name, symlinks=True, copy_function=clone_copy)
-            self.git("remote", "set-url", "origin", str(self.origin))
-            self.git("fetch", "--quiet", "origin")
-        installed = subprocess.run(["bash", INSTALLER], cwd=self.repo, env=self.env, text=True, capture_output=True)
-        self.assertEqual(installed.returncode, 0, installed.stderr)
+                shutil.copytree(base_dir / name, self.root / name, symlinks=True, copy_function=clone_copy)
+            _relocate_git_metadata(self.repo, old_raw, old_real, self.root)
 
     def copy_sources(self):
         tracked = subprocess.run(["git", "-C", str(SOURCE), "ls-files", "scripts/cmux-next"],
@@ -2698,6 +2737,118 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertEqual(self.remote_head(), before, "the added site must not reach origin")
         self.assertIn(moved, output)
 
+    # A reviewed process-scan row (Process-scan-OK): the hook reads the installed table, so a new reviewed exception
+    # needs the trailer that names its path and count; CI reads the pushed table and asks for the same trailer.
+    HELD = "cmux-tui/crates/fixture/src/held.rs"
+
+    def commit_scan_row(self, sites=2, count=None, kind="keep", reason="one held child", trailer=None, path=None):
+        """A commit that adds HELD with SITES process-scan lines, its row (COUNT None: SITES; 0: no row), and TRAILER
+        after `Process-scan-OK: ` ("" for none; None: the one that fits)."""
+        path, count = path or self.HELD, sites if count is None else count
+        self.write(self.HELD, self.scan_source(sites))
+        if count:
+            table = self.repo / "scripts/cmux-next/process-scan-baseline.tsv"
+            kept = [line for line in table.read_text().splitlines() if not line.startswith(path + "\t")]
+            table.write_text("\n".join([*kept, f"{path}\t{count}\t{kind}\t{reason}"]) + "\n")
+        trailer = f"{path} {count} review 7" if trailer is None else trailer
+        self.commit("reads one held child" + (f"\n\nProcess-scan-OK: {trailer}" if trailer else ""))
+
+    def ci_gate(self, *args):
+        """CI's own run of the pushed tree's gate, with no installed copy: `--base B --head H --advisory` in a pull
+        request's fast gates (cmux_next_fast_gates.py), `--commits RANGE` after a push."""
+        return subprocess.run(["python3", "-I", "scripts/cmux-next/prepush-gate.py", *args], cwd=self.repo,
+                              env={**self.env, "GITHUB_ACTIONS": "true"}, text=True, capture_output=True)
+
+    def assert_scan_row_refused(self, *said, ci=True):
+        """The hook refuses the push and says each of SAID, and so does CI in both of its forms."""
+        before = self.remote_head()
+        result = self.push()
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertEqual(self.remote_head(), before, "the unreviewed site must not reach origin")
+        self.assertIn(f"{self.HELD} has ", output)
+        for words in said:
+            self.assertIn(words, output)
+        for form in (("--base", before, "--head", "HEAD", "--advisory"), ("--commits", f"{before}..HEAD")):
+            result = self.ci_gate(*form)
+            output = result.stdout + result.stderr
+            self.assertNotEqual(result.returncode, 0, output)
+            for words in said:
+                self.assertIn(words, output)
+
+    def test_a_reviewed_process_scan_row_passes_and_is_named(self):
+        self.commit_scan_row()
+        before = self.remote_head()
+
+        ci = [self.ci_gate("--base", before, "--head", "HEAD", "--advisory"), self.ci_gate("--commits", f"{before}..HEAD")]
+        result = self.push()
+
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn(f"(review 7): {self.HELD} 2 line(s)", output)
+        self.assertEqual(self.remote_head(), self.git("rev-parse", "HEAD").stdout.strip())
+        for run in ci:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_a_process_scan_row_without_the_trailer_is_refused(self):
+        self.commit_scan_row(trailer="")
+
+        self.assert_scan_row_refused("Process-scan row review", "has no Process-scan-OK trailer")
+
+    def test_a_process_scan_trailer_without_a_row_is_refused(self):
+        self.commit_scan_row(count=0, trailer=f"{self.HELD} 2 review 7")
+
+        self.assert_scan_row_refused("baseline 0")
+
+    def test_a_process_scan_trailer_that_names_another_count_is_refused(self):
+        for named in (1, 3):
+            with self.subTest(named=named):
+                self.commit_scan_row(trailer=f"{self.HELD} {named} review 7")
+                self.assert_scan_row_refused("is not the row its Process-scan-OK trailer names")
+                self.git("reset", "--quiet", "--hard", "HEAD^")
+
+    def test_more_process_scan_lines_than_the_reviewed_row_are_refused(self):
+        self.commit_scan_row(sites=3, count=2)
+
+        self.assert_scan_row_refused("has 3 process-scan line(s), baseline 2")
+
+    def test_a_process_scan_trailer_for_another_file_is_refused(self):
+        self.commit_scan_row(trailer=f"{self.SCAN} 2 review 7")
+
+        self.assert_scan_row_refused("has no Process-scan-OK trailer")
+
+    def test_a_process_scan_trailer_without_a_reviewer_is_refused(self):
+        self.commit_scan_row(trailer=f"{self.HELD} 2")
+
+        self.assert_scan_row_refused("has no Process-scan-OK trailer")
+
+    def test_a_process_scan_row_that_is_not_keep_or_has_no_reason_is_refused(self):
+        for kind, reason in (("remove", "later"), ("keep", " ")):
+            with self.subTest(kind=kind, reason=reason):
+                self.commit_scan_row(kind=kind, reason=reason)
+                self.assert_scan_row_refused("is not a `keep` row with a reason")
+                self.git("reset", "--quiet", "--hard", "HEAD^")
+
+    def test_a_process_scan_trailer_covers_only_its_own_commit(self):
+        self.commit_scan_row(trailer="")
+        self.write("docs/notes.md", "notes\n")
+        self.commit(f"other work\n\nProcess-scan-OK: {self.HELD} 2 review 7")
+
+        self.assert_scan_row_refused("has no Process-scan-OK trailer")
+
+    def test_a_process_scan_row_raised_after_its_review_is_refused(self):
+        self.commit_scan_row()
+        self.commit_scan_row(sites=3, trailer="")
+
+        self.assert_scan_row_refused("Process-scan row review")
+
+    def test_a_moved_process_scan_row_needs_no_trailer_in_ci(self):
+        self.move_the_scan_file(2)
+
+        result = self.ci_gate("--base", "HEAD^", "--head", "HEAD", "--advisory")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     # Packages/iOS: of the scanners only the visible-only one (and the fixture host names) judge it, so the fixture
     # repo needs none of the macOS package scanners' data.
     EAGER = "Packages/iOS/CmuxFixture/Sources/CmuxFixture/EagerTable.swift"
@@ -4717,9 +4868,168 @@ class FedInputNeverPipedTests(unittest.TestCase):
                     fed.append(node.lineno)
         self.assertEqual(fed, [], f"{GATE} lines {fed}: feed the child through run_fed, never input= with a read pipe")
 
+def _available_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _run_one_prepush_test(item: tuple[str, str]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=0)
+    result = runner.run(suite)
+    failures = [(result.getDescription(test), err) for test, err in result.failures]
+    errors = [(result.getDescription(test), err) for test, err in result.errors]
+    return (
+        result.testsRun,
+        failures,
+        errors,
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _prewarm_default_base_fixture(method_name: str) -> None:
+    if PrePushGateTests.copy_sources in _BASE_FIXTURES:
+        return
+    probe = PrePushGateTests(method_name)
+    try:
+        probe.setUp()
+    finally:
+        probe.doCleanups()
+
+
+def _run_parallel_prepush(unittest_shard, shard: tuple[int, int] | None) -> int:
+    t0 = time.perf_counter()
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    all_tests: dict[str, tuple[str, str]] = {}
+    for name in dir(mod):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method in loader.getTestCaseNames(obj):
+                tid = f"{__name__}.{obj.__name__}.{method}"
+                all_tests[tid] = (obj.__name__, method)
+
+    relpath = unittest_shard.suite_relpath(__name__)
+    timings_ms = unittest_shard.load_suite_timings(relpath)
+    if shard is not None:
+        index, count = shard
+        buckets, loads, algo = unittest_shard.partition_test_ids(sorted(all_tests.keys()), count, timings_ms)
+        selected_ids = buckets[index - 1]
+        extra = f" ({algo}, est={loads[index - 1] / 1000.0:.2f}s)" if algo in ("kk", "lpt") else f" ({algo})"
+        print(f"shard {index}/{count}{extra}: {len(selected_ids)} of {len(all_tests)} tests", file=sys.stderr)
+        if not selected_ids:
+            return 0
+    else:
+        selected_ids = sorted(all_tests.keys())
+
+    # Longest tests first (LPT) using recorded timings so tail stragglers start immediately.
+    selected_ids.sort(
+        key=lambda tid: (-timings_ms.get(unittest_shard.normalize_test_key(tid), 1000), tid)
+    )
+    work = [all_tests[tid] for tid in selected_ids]
+
+    cpus = _available_cpus()
+    if shard is not None:
+        _, count = shard
+        # Keep total cores bounded when CI runs all N shards concurrently on one VM.
+        workers = min(len(work), max(2, min(cpus // max(count, 1), 4)))
+    else:
+        workers = min(len(work), min(cpus, 8))
+
+    _first_pg = next((m for c, m in work if c == "PrePushGateTests"), None)
+    if _first_pg is not None:
+        _prewarm_default_base_fixture(_first_pg)
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_prepush_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
     # `--shard I/N`: the checks job runs this file as four pool commands (tests/unittest_shard.py).
     _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
     unittest_shard = importlib.util.module_from_spec(_shard_spec)
     _shard_spec.loader.exec_module(unittest_shard)
+    _rest_argv, _shard = unittest_shard.parse_shard(sys.argv)
+    if (
+        len(_rest_argv) == 1
+        and os.environ.get("TEST_PREPUSH_GATE_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_prepush(unittest_shard, _shard))
     unittest_shard.main()

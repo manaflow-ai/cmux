@@ -244,10 +244,14 @@ public final class GitHubConnections {
     /// github.com itself, with no user, password or port.
     public nonisolated static func installationURL(_ raw: String) -> URL? {
         guard let url = URL(string: raw), url.scheme == "https", url.host == "github.com",
-              url.user == nil, url.password == nil, url.port == nil,
-              Self.connectPaths.contains(where: { url.path.range(of: $0, options: .regularExpression) != nil }) else { return nil }
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        let path = url.path
+        let full = NSRange(path.startIndex..., in: path)
+        guard Self.connectPathRegexes.contains(where: { $0.firstMatch(in: path, range: full) != nil }) else { return nil }
         return url
     }
+
+    private nonisolated static let connectPathRegexes = connectPaths.compactMap { try? NSRegularExpression(pattern: $0) }
 
     /// The paths of the pages ``installationURL(_:)`` lets open.
     nonisolated static let connectPaths = [

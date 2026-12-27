@@ -19,13 +19,13 @@ public nonisolated struct HomeRules {
     public static func call<In: Encodable, Out: Decodable>(_ op: String, _ input: In) throws -> Out {
         let request: Data
         do {
-            request = try JSONEncoder().encode(input)
+            request = try JSONCoders.encode(input)
         } catch {
             throw HomeRulesError(op: op, code: .encode, detail: String(describing: error))
         }
         let reply = try callData(op, request)
         do {
-            return try JSONDecoder().decode(Out.self, from: reply)
+            return try JSONCoders.decode(Out.self, from: reply)
         } catch {
             throw HomeRulesError(op: op, code: .decode, detail: String(describing: error))
         }

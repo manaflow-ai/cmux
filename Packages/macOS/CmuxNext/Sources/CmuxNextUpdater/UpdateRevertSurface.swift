@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// Going back from the Updated card's changes (the React surface beside the sidebar): its footer's
 /// "Go back to <version> from <date>" and the list of recent builds under it. The App's

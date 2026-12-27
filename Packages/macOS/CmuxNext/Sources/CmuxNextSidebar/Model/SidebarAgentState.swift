@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// What a workspace's agents are doing, for the session tree's roll-ups (`sidebar.sessionTree`).
 /// Stricter than the priority buckets (`SidebarPriorityBucket`): an unread mark alone is not

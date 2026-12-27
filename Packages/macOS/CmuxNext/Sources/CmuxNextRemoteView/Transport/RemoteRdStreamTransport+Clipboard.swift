@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 nonisolated extension RemoteRdHello {
     /// The rd cap for clipboard text sync (host and viewer apply each other's text while the

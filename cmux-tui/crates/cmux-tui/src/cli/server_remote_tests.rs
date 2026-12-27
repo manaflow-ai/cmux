@@ -149,11 +149,12 @@ fn only_published_commits_are_pinned() {
 
 #[test]
 fn the_built_in_installer_is_the_served_one_with_the_server_step() {
-    assert!(INSTALLER.starts_with("#!/bin/sh\n"));
-    assert!(INSTALLER.contains("--server) want_server=1"));
-    assert!(INSTALLER.contains("\"$bin_dir/cmux\" server install \"$@\""));
-    assert!(INSTALLER.contains("--channel | --channel=*)"));
+    let installer = INSTALLER.inflate();
+    assert!(installer.starts_with("#!/bin/sh\n"));
+    assert!(installer.contains("--server) want_server=1"));
+    assert!(installer.contains("\"$bin_dir/cmux\" server install \"$@\""));
+    assert!(installer.contains("--channel | --channel=*)"));
     // One `{ ... }` group: a cut-short stdin runs nothing.
-    assert!(INSTALLER.ends_with("|| true\n}\n"));
-    assert!(INSTALLER.contains("checksum verification failed"));
+    assert!(installer.ends_with("|| true\n}\n"));
+    assert!(installer.contains("checksum verification failed"));
 }

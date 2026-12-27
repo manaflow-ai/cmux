@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// How late (phase B) rows join the card (plans/cmux-next/omnibar-suggestions.md,
 /// "Merge rule"), pure: no row on screen at or above the highlighted row

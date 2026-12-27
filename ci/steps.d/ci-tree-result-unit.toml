@@ -1,0 +1,18 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 29).
+[step.ci-tree-result-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "CI tree-result unit tests"
+about = "unit tests for scripts/ci/tree_result.py and .github/actions/tree-result/action.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-tree-result-unit.toml",
+  "tests/test_ci_tree_result.py",
+  "scripts/ci/tree_result.py",
+  ".github/actions/tree-result/action.yml",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_ci_tree_result.py"

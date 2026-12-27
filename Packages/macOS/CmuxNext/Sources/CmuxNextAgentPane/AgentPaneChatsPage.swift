@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One page request of the New Tab page's All chats list (`chats.page {query?, cursor?, limit?}`,
 /// cx-n0i9): the page asks for the rows near its viewport, the host asks the daemon

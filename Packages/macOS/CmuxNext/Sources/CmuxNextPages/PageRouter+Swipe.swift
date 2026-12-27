@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// Two-finger Back / Forward over a page (webviews/src/swipeNavigation): the router only carries it.
 /// The host forwards trackpad events on ``PageNativeOp/pageSwipe`` (``PageSwipeForwarder``); the page

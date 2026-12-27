@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A check after an update failed: what the notice card offers and what the report files (Leo
 /// 2026-11-21: "we ought to have good recovery and bisecting either automatically or agents being

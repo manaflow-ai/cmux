@@ -46,19 +46,25 @@ def _source_rel_paths(root: Path) -> list[str]:
     source = root / SOURCE_ROOT
     if not source.is_dir():
         return []
-    root_str = str(root)
-    prefix = root_str.rstrip(os.sep) + os.sep
-    prefix_len = len(prefix)
+    src_rel = os.path.relpath(str(source), str(root)).replace(os.sep, "/").strip("/")
+    init_prefix = "" if not src_rel or src_rel == "." else f"{src_rel}/"
     found: list[str] = []
-    for dirpath, _, filenames in os.walk(str(source)):
-        for fname in filenames:
-            if not fname.endswith(".swift"):
-                continue
-            full = os.path.join(dirpath, fname)
-            if not os.path.isfile(full):
-                continue
-            rel = full[prefix_len:] if full.startswith(prefix) else os.path.relpath(full, root_str)
-            found.append(rel.replace(os.sep, "/"))
+    stack = [(os.fspath(source), init_prefix)]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    fname = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                        elif fname.endswith(".swift") and entry.is_file(follow_symlinks=True):
+                            found.append(f"{rel_prefix}{fname}")
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     found.sort(key=lambda rel: rel.split("/"))
     return found
 

@@ -87,7 +87,10 @@ public final class NotificationRouter {
     /// wait until it is unlocked.
     public internal(set) var appLocked = false {
         didSet {
-            if !appLocked { PushReplies.shared.appStateChanged() }
+            if !appLocked {
+                PushReplies.shared.appStateChanged()
+                ShareDeliveries.shared.appStateChanged()
+            }
             // The terminals give the Mac its size back while the lock covers the app.
             if appLocked != oldValue { NotificationCenter.default.post(name: Self.appLockChanged, object: nil) }
         }

@@ -162,22 +162,34 @@ def _hash_tree_fs(directory: Path) -> str:
     """Deterministic SHA-256 of all files under directory, skipping build artifacts."""
     h = hashlib.sha256()
     h.update(b"dir-v1\n")
-    entries: list[tuple[str, Path]] = []
-    for cur_root, dirnames, filenames in os.walk(directory, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIR_NAMES)
-        cur_path = Path(cur_root)
-        for fname in sorted(filenames):
-            fpath = cur_path / fname
-            rel = fpath.relative_to(directory).as_posix()
-            entries.append((rel, fpath))
+    entries: list[tuple[str, os.DirEntry]] = []
+    stack = [(os.fspath(directory), "")]
+    while stack:
+        cur_root, prefix = stack.pop()
+        try:
+            with os.scandir(cur_root) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIR_NAMES:
+                                stack.append((entry.path, f"{prefix}{name}/"))
+                        else:
+                            entries.append((f"{prefix}{name}", entry))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     entries.sort(key=lambda item: item[0])
-    for rel, fpath in entries:
-        if fpath.is_symlink():
-            target_str = os.readlink(fpath)
+    for rel, entry in entries:
+        if entry.is_symlink():
+            target_str = os.readlink(entry.path)
             h.update(f"L {rel}\0{target_str}\n".encode("utf-8"))
-        elif fpath.is_file():
-            mode = "x" if (fpath.stat().st_mode & 0o111) else "f"
-            h.update(f"{mode} {rel}\0{_sha256_file(fpath)}\n".encode("utf-8"))
+        else:
+            st = entry.stat(follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode):
+                mode = "x" if (st.st_mode & 0o111) else "f"
+                h.update(f"{mode} {rel}\0{_sha256_file(Path(entry.path))}\n".encode("utf-8"))
     return h.hexdigest()
 
 

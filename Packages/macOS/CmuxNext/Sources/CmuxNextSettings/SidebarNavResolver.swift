@@ -12,7 +12,7 @@ enum SidebarNavResolver {
 
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> [SidebarNavRow] {
         guard let nav = root.value(at: SidebarSectionsSetting.navPath) else { return [] }
-        guard let data = try? JSONEncoder().encode(JSONValue.object(["nav": nav])), let reply = call(data) else { return [] }
+        guard let data = try? JSONCoders.encode(JSONValue.object(["nav": nav])), let reply = call(data) else { return [] }
         for problem in reply.problems {
             diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: problem.path, message: problem.why))
         }
@@ -34,7 +34,7 @@ enum SidebarNavResolver {
             }
             if code == -3, length > capacity { capacity = length; continue }
             guard code == 0, length >= 0, length <= capacity else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length)))
         }
         return nil
     }

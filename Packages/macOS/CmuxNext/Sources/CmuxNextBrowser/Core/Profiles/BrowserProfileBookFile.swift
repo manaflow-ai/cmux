@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 import os
 
 /// Reads and writes the browser profile book as JSON, off the main thread.
@@ -24,7 +25,7 @@ public actor BrowserProfileBookFile {
         // concurrency-allow: actor-isolated; runs on the actor's executor, never the main thread.
         if let data = try? Data(contentsOf: url) {
             // A damaged file is left as it is: it may name profiles deleted here.
-            guard let saved = try? JSONDecoder().decode(BrowserProfileBook.self, from: data) else { return book }
+            guard let saved = try? JSONCoders.decode(BrowserProfileBook.self, from: data) else { return book }
             book = saved
         }
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser-profiles")
@@ -39,9 +40,7 @@ public actor BrowserProfileBookFile {
     }
 
     public func save(_ book: BrowserProfileBook) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try encoder.encode(book).write(to: url, options: .atomic)
+        try JSONCoders.encodePrettySorted(book).write(to: url, options: .atomic)
     }
 }

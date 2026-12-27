@@ -60,9 +60,8 @@ extension AgentTabStore {
     func workspace(holding key: String, machine: String? = nil) -> WorkspaceModel? {
         let scoped = tabKey(key, machine: machine)
         guard let store = tabStores[scoped] else { return nil }
-        return store.workspaces.first { workspace in
-            workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.id == scoped.key } } }
-        } ?? openedInPane[scoped].flatMap { store.workspace(containing: $0) }
+        return store.workspace(holdingTab: scoped.key)
+            ?? openedInPane[scoped].flatMap { store.workspace(containing: $0) }
     }
 
     /// The local folders of the workspace that holds agent tab `key`: its agent folder first, then

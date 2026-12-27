@@ -325,7 +325,7 @@ extension AgentPaneModel {
     func openReplyPath(_ text: String, line: Int? = nil) async -> Result<Void, AgentPaneReplyError> {
         // A chat on another machine never opens this Mac's files (cx-k21v), whatever
         // `agentPane.links.outsideRoots` says: its path opens on that machine, or not at all.
-        guard !chatIsElsewhere else { return await openMachinePath(text) }
+        guard !chatIsElsewhere else { return await openMachinePath(text, line: line) }
         let resolved = await offMainReplyPaths { $0.resolveShown(text) }
         guard let resolved else { return .failure(.pathInvalid) }
         switch resolved.place {
@@ -351,7 +351,7 @@ extension AgentPaneModel {
     /// path starts from the chat's folder there; the deny list applies by spelling, and the host
     /// refuses a path that reaches through a symlink there. Nothing on this Mac is looked up or
     /// opened (cx-k21v): only the machine's path goes to ``onOpenMachineFile``.
-    private func openMachinePath(_ text: String) async -> Result<Void, AgentPaneReplyError> {
+    private func openMachinePath(_ text: String, line: Int? = nil) async -> Result<Void, AgentPaneReplyError> {
         // Only a chat the handshake marked remote has a machine to open on; a remote wire alone,
         // before that, opens nothing anywhere.
         guard remoteChat, let open = onOpenMachineFile else { return .failure(.pathOutsideRoots) }
@@ -372,7 +372,7 @@ extension AgentPaneModel {
             // The chat may have changed while the sheet was up.
             guard remoteChat, onOpenMachineFile != nil else { return .failure(.pathOutsideRoots) }
         }
-        return await open(path) ? .success(()) : .failure(.openFailed)
+        return await open(path, line ?? AgentPaneReplyPaths.lineFragment(of: text)) ? .success(()) : .failure(.openFailed)
     }
 
     /// Opens `path` after every check: a folder in Finder, a file in the pane's file pages.

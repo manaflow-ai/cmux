@@ -1,13 +1,14 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextHome
+import CmuxNextTestSupport
 import Testing
 
 /// Home's chat column against the window's top row (the person, 2026-11-24: the Chats button ran from
 /// the pointer as the corner hover opened and closed the toolbar band, and in full screen the band
 /// opened over it).
 @MainActor
-@Suite struct HomeTopRowTests {
+@Suite(.closesItsWindows) struct HomeTopRowTests {
     /// A window with no traffic lights (as in full screen) whose toolbar band is `frame` now and
     /// `reserve` fully open.
     private final class BandWindow: NSWindow, TitlebarAccessoryHosting {

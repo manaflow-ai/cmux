@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// The browser profiles classic cmux saved in this app's own defaults (`browserProfiles.v1`: a JSON
@@ -17,7 +18,7 @@ public nonisolated struct ClassicBrowserProfileList: Hashable, Sendable {
     /// `data` is the stored value, nil when classic never ran here.
     public init(data: Data?) {
         guard let data else { return }
-        guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
+        guard let entries = try? JSONCoders.decode([Entry].self, from: data) else {
             unreadable = 1
             return
         }

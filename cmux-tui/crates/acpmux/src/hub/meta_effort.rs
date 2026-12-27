@@ -73,7 +73,7 @@ fn running(
     if crate::model_catalog::effort_option_id(&own).is_some() {
         return None;
     }
-    let models = meta.models.as_ref()?;
+    let models = meta.models.as_deref()?;
     let model = opts
         .iter()
         .find(|o| o["id"] == "model" || o["category"] == "model")

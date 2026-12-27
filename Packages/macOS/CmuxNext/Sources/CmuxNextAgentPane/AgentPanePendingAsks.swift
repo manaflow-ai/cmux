@@ -1,6 +1,6 @@
 import CmuxNextPages
 import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// `chat.asks.pending {sessionId}`: the permission requests acpmux holds open for one chat, for the
 /// pane's Needs you list (webviews `needsYou/asks.ts`). The pane's relay never sends `_acpmux/info`

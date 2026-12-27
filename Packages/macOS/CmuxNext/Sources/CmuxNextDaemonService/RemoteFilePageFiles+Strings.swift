@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What a page says about a file of another machine (table `RemoteFiles`; #25581).
 extension RemoteFilePageFiles {

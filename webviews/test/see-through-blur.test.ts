@@ -393,8 +393,10 @@ await requireBrowserLane("see-through-blur.test.ts", async () => {
         target.attachSeeThroughBlur(card, () => document.querySelectorAll(".chat"), { owner: "hover-card" });
       });
       await settle(page);
+      // On an opaque page, non-hover-card surfaces (Summary) stay dormant with zero DOM writes;
+      // only the hover card attaches and blurs its own hole.
       expect(await page.evaluate(() => document.querySelector(".chat")!.getAttribute("data-glass-under"))).toBe(
-        "summary hover-card",
+        "hover-card",
       );
       expect(await barContrast(page, MIDDLE, 48, 160)).toBeLessThan(5);
       expect(await barContrast(page, MIDDLE, ...INSIDE)).toBeGreaterThan(40);

@@ -374,10 +374,7 @@ import CmuxPagePushBound
         self.ledger = PagePushLedger(bounds: limits.pushBounds)
         self.gestures = gestures
         self.pacerStorage = pacer ?? AgentPaneNextTurnPacer()
-        webModes = { [weak self] session, configId, value in
-            guard let path = self?.socketPath else { return nil }
-            return await AcpmuxStatusClient.webModes(socketPath: path, sessionId: session, configId: configId, value: value)
-        }
+        webModes = AcpmuxStatusClient.webModesReader { [weak self] in self?.socketPath }
         markUnread = { [weak self] session in
             guard let path = self?.socketPath else { throw AcpmuxStatusClient.Failure.closed }
             try await AcpmuxStatusClient.markUnread(socketPath: path, sessionId: session)

@@ -65,9 +65,8 @@ public extension PageDescriptor {
                         entry: String = "index.html") throws(PageID.Refusal) -> PageDescriptor {
         guard !PageID.isReserved(id) else { throw .reservedID(id) }
         let host = id.lowercased()
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-")
         guard host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains(".."),
-              host.unicodeScalars.allSatisfy(allowed.contains) else { throw .invalidID(id) }
+              host.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 || $0 == 45 }) else { throw .invalidID(id) }
         if let reserved = namespaces.first(where: { PageID.isReserved($0) || !$0.lowercased().hasPrefix(host + ".") }) {
             throw .reservedNamespace(reserved)
         }

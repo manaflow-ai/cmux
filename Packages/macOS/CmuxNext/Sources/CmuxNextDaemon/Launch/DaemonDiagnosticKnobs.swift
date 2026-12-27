@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The app's diagnostic launch knobs that the daemon reads under its own names.
 ///

@@ -22,7 +22,7 @@
 mod codex_live;
 mod toggle;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -148,41 +148,55 @@ pub fn list(homes: &Homes, options: &ListOptions) -> Listing {
     let mut problems = Vec::new();
     let mut skills = claude(homes, options.cwd.as_deref());
     let mut codex_source = "files";
-    let (codex, apply_rules) =
+    let (codex, codex_rules_loaded) =
         match options.codex_live.as_ref().and_then(|live| live.list(homes, options.cwd.as_deref()))
         {
             Some((live, live_problems)) => {
                 codex_source = "app-server";
                 problems.extend(live_problems);
-                (live, false)
+                (live, None)
             }
-            None => (codex_files(homes, options.cwd.as_deref(), &mut problems), true),
+            None => {
+                let doc = read_codex_config_doc(homes);
+                let found = codex_files(homes, options.cwd.as_deref(), doc.as_ref(), &mut problems);
+                let rules = doc.as_ref().map(codex_rules_from_doc).unwrap_or_default();
+                (found, Some(rules))
+            }
         };
-    skills.extend(with_codex_switches(homes, codex, apply_rules));
+    skills.extend(with_codex_switches(homes, codex, codex_rules_loaded));
     Listing { skills, problems, sources: Sources { claude: "files", codex: codex_source } }
 }
 
 // ----- Claude Code -----
 
-/// Claude Code's `skillOverrides`, merged user then project then local (later wins).
-fn claude_overrides(files: &[PathBuf]) -> Vec<(String, String)> {
-    let mut merged: Vec<(String, String)> = Vec::new();
+/// Reads Claude Code's `skillOverrides` and `enabledPlugins` from each settings file once,
+/// merged user then project then local (later wins).
+fn claude_settings_maps(files: &[PathBuf]) -> (HashMap<String, String>, HashMap<String, bool>) {
+    let mut overrides = HashMap::new();
+    let mut plugins = HashMap::new();
     for file in files {
         let Ok(text) = fs::read_to_string(file) else { continue };
         let Ok(members) = Members::parse(&text) else { continue };
-        let Some(raw) = members.get("skillOverrides") else { continue };
-        let Ok(map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw.get())
-        else {
-            continue;
-        };
-        for (name, value) in map {
-            if let Some(value) = value.as_str() {
-                merged.retain(|(existing, _)| *existing != name);
-                merged.push((name, value.to_owned()));
+        if let Some(raw) = members.get("skillOverrides")
+            && let Ok(map) =
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw.get())
+        {
+            for (name, value) in map {
+                if let Some(value) = value.as_str() {
+                    overrides.insert(name, value.to_owned());
+                }
+            }
+        }
+        if let Some(raw) = members.get("enabledPlugins")
+            && let Ok(map) =
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw.get())
+        {
+            for (id, on) in map {
+                plugins.insert(id, on.as_bool().unwrap_or(false));
             }
         }
     }
-    merged
+    (overrides, plugins)
 }
 
 /// Claude Code's `enabledPlugins` (`plugin@marketplace` → on), merged the same way.
@@ -208,8 +222,7 @@ fn claude(homes: &Homes, cwd: Option<&Path>) -> Vec<Skill> {
         settings.push(root.join(".claude/settings.json"));
         settings.push(root.join(".claude/settings.local.json"));
     }
-    let overrides = claude_overrides(&settings);
-    let plugins_on = claude_enabled_plugins(&settings);
+    let (overrides, plugins_on) = claude_settings_maps(&settings);
     let mut out = Vec::new();
     let user_switch = Some(homes.claude_settings());
     claude_skill_folder(&homes.claude.join("skills"), Scope::User, None, &user_switch, &mut out);
@@ -226,7 +239,7 @@ fn claude(homes: &Homes, cwd: Option<&Path>) -> Vec<Skill> {
         claude_commands(&dir.join(".claude/commands"), Scope::Project, None, &mut out);
     }
     for (id, install) in claude_installed_plugins(homes, root.as_deref()) {
-        let on = plugins_on.iter().rev().find(|(p, _)| *p == id).is_some_and(|(_, on)| *on);
+        let on = plugins_on.get(&id).copied().unwrap_or(false);
         let start = out.len();
         let short = id.split('@').next().unwrap_or(&id).to_owned();
         claude_skill_folder(
@@ -247,7 +260,7 @@ fn claude(homes: &Homes, cwd: Option<&Path>) -> Vec<Skill> {
         }
     }
     for skill in &mut out {
-        if let Some((_, value)) = overrides.iter().find(|(name, _)| *name == skill.name) {
+        if let Some(value) = overrides.get(&skill.name) {
             skill.r#override = Some(value.clone());
             if value == "off" {
                 skill.enabled = false;
@@ -270,16 +283,21 @@ fn claude_skill_folder(
     let Ok(entries) = fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
         let dir = entry.path();
-        // `metadata` follows a symlinked skill folder, as Claude Code does.
-        if !fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        // Use `d_type` when known; follow a symlinked skill folder, as Claude Code does.
+        let is_dir = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => true,
+            Ok(kind) if kind.is_file() => false,
+            _ => fs::metadata(&dir).is_ok_and(|m| m.is_dir()),
+        };
+        if !is_dir {
             continue;
         }
         let file = dir.join("SKILL.md");
-        if !fs::metadata(&file).is_ok_and(|m| m.is_file()) {
+        let Some(head) = read_head_if_file(&file) else {
             continue;
-        }
+        };
         let folder_name = entry.file_name().to_string_lossy().into_owned();
-        let front = frontmatter::parse(&read_head(&file)).unwrap_or_default();
+        let front = frontmatter::parse(&head).unwrap_or_default();
         out.push(Skill {
             agent: Agent::Claude,
             kind: Kind::Skill,
@@ -309,16 +327,24 @@ fn claude_commands(
     while let Some((dir, prefix)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy();
             if name.starts_with('.') {
                 continue;
             }
-            let Ok(meta) = fs::metadata(&path) else { continue };
-            if meta.is_dir() {
+            let path = entry.path();
+            let is_dir = match entry.file_type() {
+                Ok(kind) if kind.is_dir() => true,
+                Ok(kind) if kind.is_file() => false,
+                _ => match fs::metadata(&path) {
+                    Ok(meta) => meta.is_dir(),
+                    Err(_) => continue,
+                },
+            };
+            if is_dir {
                 if prefix.len() + 1 < COMMAND_MAX_DEPTH {
                     let mut deeper = prefix.clone();
-                    deeper.push(name);
+                    deeper.push(name.into_owned());
                     stack.push((path, deeper));
                 }
                 continue;
@@ -389,7 +415,12 @@ pub(crate) fn claude_installed_plugins(
 type CodexRoot = (PathBuf, Scope, Option<(String, String)>, bool);
 
 /// Codex's skills from its folders (no app-server).
-fn codex_files(homes: &Homes, cwd: Option<&Path>, problems: &mut Vec<Problem>) -> Vec<Skill> {
+fn codex_files(
+    homes: &Homes,
+    cwd: Option<&Path>,
+    config_doc: Option<&toml_edit::DocumentMut>,
+    problems: &mut Vec<Problem>,
+) -> Vec<Skill> {
     let mut roots: Vec<CodexRoot> = vec![
         (homes.codex.join("skills"), Scope::User, None, true),
         (homes.agents_skills(), Scope::User, None, true),
@@ -401,18 +432,27 @@ fn codex_files(homes: &Homes, cwd: Option<&Path>, problems: &mut Vec<Problem>) -
             roots.push((dir.join(".agents/skills"), Scope::Project, None, true));
         }
     }
-    for (id, folder) in codex_enabled_plugins(homes) {
+    let plugins =
+        config_doc.map(|doc| codex_enabled_plugins_from_doc(homes, doc)).unwrap_or_default();
+    for (id, folder) in plugins {
         let short = id.split('@').next().unwrap_or(&id).to_owned();
         roots.push((folder.join("skills"), Scope::Plugin, Some((short, id)), true));
     }
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for (root, scope, plugin, follow) in roots {
+        // Canonicalize the root once; paths reached strictly through real directories below it are
+        // already canonical (eliminating per-file `canonicalize` `readlink` storms).
+        let (walk_root, root_is_canonical) = match fs::canonicalize(&root) {
+            Ok(canonical_root) => (canonical_root, true),
+            Err(_) => continue,
+        };
         let mut files = Vec::new();
-        find_skill_files(&root, 0, follow, &mut files);
-        files.sort();
-        for file in files {
-            let canonical = fs::canonicalize(&file).unwrap_or(file);
+        find_skill_files(&walk_root, 0, follow, !root_is_canonical, &mut files);
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        for (file, needs_canonicalize) in files {
+            let canonical =
+                if needs_canonicalize { fs::canonicalize(&file).unwrap_or(file) } else { file };
             if !seen.insert(canonical.clone()) {
                 continue;
             }
@@ -471,39 +511,60 @@ fn codex_problem(problems: &mut Vec<Problem>, scope: Scope, path: &Path, message
 }
 
 /// Every `SKILL.md` under `dir`: a folder holding one is a skill (not searched further); hidden
-/// folders are skipped; symlinked folders are followed when `follow`.
-fn find_skill_files(dir: &Path, depth: usize, follow: bool, out: &mut Vec<PathBuf>) {
+/// folders are skipped; symlinked folders are followed when `follow`. The second tuple element
+/// records whether a symlink was crossed (so the caller only calls `fs::canonicalize` then).
+fn find_skill_files(
+    dir: &Path,
+    depth: usize,
+    follow: bool,
+    via_symlink: bool,
+    out: &mut Vec<(PathBuf, bool)>,
+) {
     if depth > CODEX_MAX_DEPTH {
         return;
     }
-    let skill = dir.join("SKILL.md");
-    if depth > 0 && fs::metadata(&skill).is_ok_and(|m| m.is_file()) {
-        out.push(skill);
-        return;
+    if depth > 0 {
+        let skill = dir.join("SKILL.md");
+        if let Ok(link) = fs::symlink_metadata(&skill) {
+            let kind = link.file_type();
+            if kind.is_file() {
+                out.push((skill, via_symlink));
+                return;
+            }
+            if kind.is_symlink() && fs::metadata(&skill).is_ok_and(|m| m.is_file()) {
+                out.push((skill, true));
+                return;
+            }
+        }
     }
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        let path = entry.path();
         let Ok(kind) = entry.file_type() else { continue };
-        let is_dir = if kind.is_symlink() {
-            follow && fs::metadata(&path).is_ok_and(|m| m.is_dir())
-        } else {
-            kind.is_dir()
-        };
-        if is_dir {
-            find_skill_files(&path, depth + 1, follow, out);
+        if kind.is_dir() {
+            find_skill_files(&entry.path(), depth + 1, follow, via_symlink, out);
+        } else if kind.is_symlink() && follow {
+            let path = entry.path();
+            if fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
+                find_skill_files(&path, depth + 1, follow, true, out);
+            }
         }
     }
 }
 
+fn read_codex_config_doc(homes: &Homes) -> Option<toml_edit::DocumentMut> {
+    let text = fs::read_to_string(homes.codex_config()).ok()?;
+    text.parse::<toml_edit::DocumentMut>().ok()
+}
+
 /// `[plugins."name@marketplace"] enabled = true` in config.toml, each with its newest cached
 /// version folder (`plugins/cache/<marketplace>/<name>/<version>`).
-fn codex_enabled_plugins(homes: &Homes) -> Vec<(String, PathBuf)> {
-    let Ok(text) = fs::read_to_string(homes.codex_config()) else { return Vec::new() };
-    let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else { return Vec::new() };
+fn codex_enabled_plugins_from_doc(
+    homes: &Homes,
+    doc: &toml_edit::DocumentMut,
+) -> Vec<(String, PathBuf)> {
     let Some(plugins) = doc.get("plugins").and_then(|p| p.as_table_like()) else {
         return Vec::new();
     };
@@ -527,10 +588,9 @@ fn codex_enabled_plugins(homes: &Homes) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// `[[skills.config]]` rules from config.toml: (path or name selector, enabled), in file order.
-pub(crate) fn codex_rules(homes: &Homes) -> Vec<(Option<PathBuf>, Option<String>, bool)> {
-    let Ok(text) = fs::read_to_string(homes.codex_config()) else { return Vec::new() };
-    let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else { return Vec::new() };
+type CodexRule = (Option<PathBuf>, Option<String>, bool);
+
+fn codex_rules_from_doc(doc: &toml_edit::DocumentMut) -> Vec<CodexRule> {
     let Some(rules) =
         doc.get("skills").and_then(|s| s.get("config")).and_then(|c| c.as_array_of_tables())
     else {
@@ -547,15 +607,19 @@ pub(crate) fn codex_rules(homes: &Homes) -> Vec<(Option<PathBuf>, Option<String>
         .collect()
 }
 
-/// Codex's on/off from config.toml when cmux read the folders (`apply_rules`; a live list comes
-/// with Codex's own answer), and the switch file on every Codex skill.
-fn with_codex_switches(homes: &Homes, mut skills: Vec<Skill>, apply_rules: bool) -> Vec<Skill> {
-    let rules = if apply_rules { codex_rules(homes) } else { Vec::new() };
+/// Codex's on/off from config.toml when cmux read the folders (`rules`: `Some` from `codex_files`
+/// whose paths are already canonical; `None` for a live list that carries Codex's own answer), and
+/// the switch file on every Codex skill.
+fn with_codex_switches(
+    homes: &Homes,
+    mut skills: Vec<Skill>,
+    rules: Option<Vec<CodexRule>>,
+) -> Vec<Skill> {
+    let rules = rules.unwrap_or_default();
     let config = homes.codex_config();
     for skill in &mut skills {
-        let canonical = fs::canonicalize(&skill.path).unwrap_or_else(|_| skill.path.clone());
         for (path, name, enabled) in &rules {
-            let hit = path.as_ref().is_some_and(|p| *p == canonical || *p == skill.path)
+            let hit = path.as_ref().is_some_and(|p| *p == skill.path)
                 || name.as_ref().is_some_and(|n| *n == skill.name);
             if hit {
                 skill.enabled = *enabled;
@@ -569,20 +633,86 @@ fn with_codex_switches(homes: &Homes, mut skills: Vec<Skill>, apply_rules: bool)
 
 // ----- shared -----
 
+/// Identity of a file for symlink-aware deduplication without calling `fs::canonicalize`
+/// (`readlink` per path component) on Unix.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum FileKey {
+    #[cfg(unix)]
+    Inode(u64, u64),
+    Path(PathBuf),
+}
+
+impl FileKey {
+    pub(crate) fn of(path: &Path) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            if let Ok(meta) = fs::metadata(path) {
+                return Self::Inode(meta.dev(), meta.ino());
+            }
+            Self::Path(path.to_path_buf())
+        }
+        #[cfg(not(unix))]
+        {
+            Self::Path(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn from_metadata(meta: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt as _;
+        Self::Inode(meta.dev(), meta.ino())
+    }
+}
+
 fn dedup_by_path(skills: &mut Vec<Skill>) {
     let mut seen = HashSet::new();
-    skills.retain(|skill| {
-        seen.insert(fs::canonicalize(&skill.path).unwrap_or_else(|_| skill.path.clone()))
-    });
+    skills.retain(|skill| seen.insert(FileKey::of(&skill.path)));
+}
+
+fn read_head_from_file(handle: fs::File, cap: usize) -> String {
+    use std::io::Read as _;
+    let mut bytes = Vec::with_capacity(cap);
+    let _ = handle.take(HEAD_BYTES).read_to_end(&mut bytes);
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+}
+
+/// Opens `file` once, checks `fstat` `is_file()`, and returns its head text (avoiding a separate
+/// path `stat` before `open`).
+fn read_head_if_file(file: &Path) -> Option<String> {
+    let handle = fs::File::open(file).ok()?;
+    let meta = handle.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let cap = usize::try_from(meta.len().min(HEAD_BYTES)).unwrap_or(0);
+    Some(read_head_from_file(handle, cap))
 }
 
 /// The start of `file`, enough for its frontmatter.
 pub(crate) fn read_head(file: &Path) -> String {
-    use std::io::Read as _;
     let Ok(handle) = fs::File::open(file) else { return String::new() };
-    let mut bytes = Vec::new();
-    let _ = handle.take(HEAD_BYTES).read_to_end(&mut bytes);
-    String::from_utf8_lossy(&bytes).into_owned()
+    read_head_from_file(handle, 4096)
+}
+
+/// Reads the head of `file` and returns its [`FileKey`] from the open file handle on Unix
+/// (zero extra `stat` or `readlink` syscalls).
+pub(crate) fn read_head_with_key(file: &Path) -> (String, FileKey) {
+    let Ok(handle) = fs::File::open(file) else {
+        return (String::new(), FileKey::Path(file.to_path_buf()));
+    };
+    #[cfg(unix)]
+    let (cap, key) = match handle.metadata() {
+        Ok(meta) => (
+            usize::try_from(meta.len().min(HEAD_BYTES)).unwrap_or(4096),
+            FileKey::from_metadata(&meta),
+        ),
+        Err(_) => (4096, FileKey::Path(file.to_path_buf())),
+    };
+    #[cfg(not(unix))]
+    let (cap, key) = (4096, FileKey::of(file));
+    (read_head_from_file(handle, cap), key)
 }
 
 #[cfg(test)]

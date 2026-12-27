@@ -1,6 +1,6 @@
 import CmuxNextErrorJournal
-public import AppKit
-public import CmuxNextDesign
+import AppKit
+import CmuxNextDesign
 public import CmuxNextSettings
 public import WebKit
 

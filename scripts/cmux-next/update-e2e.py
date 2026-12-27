@@ -161,14 +161,76 @@ def snapshot(depth=3):
         if not os.path.exists(root):
             continue
         found.add(root)
-        base = root.rstrip("/").count("/")
-        for current, dirs, files in os.walk(root):
-            level = current.rstrip("/").count("/") - base
-            if level >= depth or os.path.basename(current) == "cmux-cli-shims":
-                dirs[:] = []
-            for name in dirs + files:
-                found.add(os.path.join(current, name))
+        stack = [(root, 0)]
+        while stack:
+            current, level = stack.pop()
+            descend = level < depth and os.path.basename(current) != "cmux-cli-shims"
+            try:
+                with os.scandir(current) as it:
+                    for entry in it:
+                        found.add(entry.path)
+                        if descend:
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append((entry.path, level + 1))
+                            except OSError:
+                                pass
+            except OSError:
+                pass
     return found
+
+
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+
+
+def _linux_pgrep_f(needle: str, proc: str = "/proc") -> list[int]:
+    pids: list[int] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if raw and needle in raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace"):
+                    pids.append(int(name))
+    except OSError:
+        return []
+    return pids
+
+
+def _linux_proc_env_list(pid: int, proc: str = "/proc") -> list[str]:
+    try:
+        with open(f"{proc}/{pid}/environ", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return []
+    return [item.decode("utf-8", "replace") for item in raw.split(b"\x00") if item]
+
+
+def _scandir_filenames(root: str) -> list[str]:
+    names: list[str] = []
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            names.append(entry.name)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return names
 
 
 SESSION_HINTS = [""]
@@ -419,7 +481,10 @@ class App:
         return self.wait_ready()
 
     def pids(self):
-        return [int(p) for p in run("pgrep", "-f", os.path.join(self.path, "Contents/MacOS/")).stdout.split()]
+        needle = os.path.join(self.path, "Contents/MacOS/")
+        if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            return _linux_pgrep_f(needle)
+        return [int(p) for p in run("pgrep", "-f", needle).stdout.split()]
 
     def wait_ready(self):
         return wait(lambda: os.path.exists(SOCKET) and self.rpc("updates.status").get("build"), 90)
@@ -810,7 +875,7 @@ def main():
         if to_item["deltas"].get(from_item["build"]):
             # Sparkle keeps the download in its cache until it installs.
             cache = f"{HOME}/Library/Caches/{BUNDLE_ID}"
-            files = [f for _, _, names in os.walk(cache) for f in names]
+            files = _scandir_filenames(cache)
             deltas = [f for f in files if f.endswith(".delta")]
             record("delta update used", bool(deltas), ", ".join(deltas) or f"no .delta in the Sparkle cache ({len(files)} files)")
         if opts.idle:
@@ -840,7 +905,10 @@ def main():
                    json.dumps(app.rpc("settings.get", {"path": "updates.installOnQuit"})))
             time.sleep(1)  # the updater follows the settings stream; let it apply the change
             for pid in app.pids():
-                env = run("ps", "eww", "-o", "command=", "-p", str(pid)).stdout.split()
+                if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+                    env = _linux_proc_env_list(int(pid))
+                else:
+                    env = run("ps", "eww", "-o", "command=", "-p", str(pid)).stdout.split()
                 print(f"app pid {pid} cmux env: {[e for e in env if e.startswith(('CMUX', 'MUX_'))]}")
             quit_started = time.strftime("%Y-%m-%d %H:%M:%S")
             still = app.pids()

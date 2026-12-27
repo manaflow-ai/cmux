@@ -22,7 +22,16 @@ import {
   notifyTargets,
   MAILBOX_MAX_HOLD_MS,
   MAILBOX_TTL_MS,
-} from "./push.ts";
+} from "./push.ts"
+import {
+  fcmAccessToken,
+  fcmConfig,
+  fcmPackages,
+  fcmTargets,
+  sealedFcmData,
+  sendFcm,
+  validFcmRegistration,
+} from "./fcm.ts"
 import {
   hasIcon,
   mergePrefs,
@@ -756,7 +765,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     return json({ deleted: { devices: gone.length } })
   }
 
-  const dev = path.match(/^\/v1\/devices\/([^/]+)(?:\/(push|notify|mailbox|standby|wake)(?:\/([^/]+))?)?$/)
+  const dev = path.match(/^\/v1\/devices\/([^/]+)(?:\/(push|fcm|notify|mailbox|standby|wake)(?:\/([^/]+))?)?$/)
   if (dev) {
     const deviceId = pathSegment(dev[1]!).toLowerCase()
     if (!UUID.test(deviceId)) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
@@ -895,6 +904,43 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       )
       return json({ push: { environment: r.environment, topic: r.topic, kinds: r.kinds, mutedMacs: r.mutedMacs, previews: r.previews, updatedAt: r.updatedAt } })
     }
+    if (sub === "fcm" && (method === "PUT" || method === "DELETE")) {
+      const device = await withStore(env, ctx, (s) => s.getDevice(space, deviceId))
+      if (!device) throw new HttpError(404, "not_found", "no such device")
+      if (device.ownerUserId !== me) throw new HttpError(403, "not_owner", "this device belongs to another user")
+      if (device.kind !== "phone") throw new HttpError(400, "bad_request", "only a phone takes push notifications")
+      if (method === "DELETE") {
+        await withStore(env, ctx, (s) => s.deleteFcm(space, deviceId))
+        return json({ deleted: true })
+      }
+      const config = fcmConfig(env)
+      if (!config) throw new HttpError(503, "fcm_disabled", "Android notifications are not configured")
+      const b = await readJson(req)
+      const token = typeof b.token === "string" ? b.token : ""
+      const projectId = typeof b.projectId === "string" ? b.projectId : ""
+      const packageName = typeof b.packageName === "string" ? b.packageName : ""
+      if (!validFcmRegistration(token, projectId, packageName, fcmPackages(env)) || projectId !== config.projectId)
+        throw new HttpError(400, "bad_request", "token, projectId or packageName is not allowed")
+      let kinds: Array<PushKind> = [...PUSH_KINDS]
+      if (b.kinds !== undefined) {
+        if (!Array.isArray(b.kinds) || b.kinds.some((k) => !(PUSH_KINDS as ReadonlyArray<unknown>).includes(k)))
+          throw new HttpError(400, "bad_request", `kinds must be a list of ${PUSH_KINDS.join(", ")}`)
+        kinds = [...new Set(b.kinds as Array<PushKind>)]
+      }
+      let mutedMacs: Array<string> = []
+      if (b.mutedMacs !== undefined && b.mutedMacs !== null) {
+        if (!Array.isArray(b.mutedMacs) || b.mutedMacs.length > 64 || b.mutedMacs.some((m) => typeof m !== "string" || !UUID.test(m.toLowerCase())))
+          throw new HttpError(400, "bad_request", "mutedMacs must be at most 64 Mac device ids")
+        mutedMacs = [...new Set((b.mutedMacs as Array<string>).map((m) => m.toLowerCase()))]
+      }
+      if (b.previews !== undefined && b.previews !== null && typeof b.previews !== "boolean")
+        throw new HttpError(400, "bad_request", "previews must be true or false")
+      const previews = b.previews !== false
+      const r = await withStore(env, ctx, (s) => s.setFcm({
+        deviceId, space, ownerUserId: me, token, projectId, packageName, kinds, mutedMacs, previews
+      }))
+      return json({ fcm: { projectId: r.projectId, packageName: r.packageName, kinds: r.kinds, mutedMacs: r.mutedMacs, previews: r.previews, updatedAt: r.updatedAt } })
+    }
     if (sub === "notify" && method === "POST") {
       const parsed = parseNotify(await readJson(req))
       if (typeof parsed === "string") throw new HttpError(400, "bad_request", parsed)
@@ -905,12 +951,34 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       const config = apnsConfig(env)
       const kind = parsed.kind
       const regs = await withStore(env, ctx, (s) => s.listOwnerPush(space, me))
-      // The kinds some phone that has not muted this Mac wants: the Mac skips the rest (terminal, say).
-      const wants = wantedKinds(regs, deviceId)
-      // Every phone that wants it, however many: a Mac with more than MAX_SEALED_PHONES boxes splits one
-      // event into a lead and batches, and each phone is a target of exactly one of them.
+      const fcm = fcmConfig(env)
+      const allowedPackages = fcmPackages(env)
+      const fcmRegs = fcm ? (await withStore(env, ctx, (s) => s.listOwnerFcm(space, me)))
+        .filter((r) => r.projectId === fcm.projectId && allowedPackages.has(r.packageName)) : []
+      const fcmWanting = fcm ? fcmTargets(fcmRegs, deviceId, kind, parsed) : []
+      const sendFcmResult = async () => {
+        if (!fcm || fcmWanting.length === 0) return undefined
+        const oauth = await fcmAccessToken(fcm, Date.now())
+        if (!oauth) return { configured: true, sent: 0, failed: fcmWanting.length, dropped: 0 }
+        const dataFor = (target: (typeof fcmWanting)[number]) => sealedFcmData(
+          { eventId: parsed.eventId, kind: parsed.kind, macId: deviceId },
+          parsed.sealed![target.deviceId.toLowerCase()]!, target.previews
+        )
+        const results = await Promise.all(fcmWanting.map((target) => sendFcm(fcm, target, oauth, dataFor(target), kind)))
+        const drop = results.filter((r) => r.outcome === "drop_target").map((r) => r.token)
+        if (drop.length) await withStore(env, ctx, (s) => s.dropFcmTokens(space, drop))
+        return {
+          configured: true,
+          sent: results.filter((r) => r.outcome === "sent").length,
+          failed: results.filter((r) => r.outcome === "failed").length,
+          dropped: drop.length
+        }
+      }
+      // Include both providers in the Mac's event-interest cache and turn deduplication.
+      const wants = wantedKinds([...regs, ...fcmRegs], deviceId)
       const wanting = config ? pushTargets(regs, deviceId, kind) : []
-      if (!config || wanting.length === 0) return json({ configured: !!config, sent: 0, failed: 0, dropped: 0, wants })
+      if (wanting.length === 0 && pushTargets(fcmRegs, deviceId, kind).length === 0)
+        return json({ configured: !!config || !!fcm, sent: 0, failed: 0, dropped: 0, wants })
       // A burst of turn ends from one session is one notification (a Mac on an older host sends every one).
       // Checked only once some phone wants this kind, so an unwanted kind never uses up the window; a batch
       // follows a lead that passed it (the Mac sends no batch after a coalesced lead).
@@ -920,8 +988,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       const targets = notifyTargets(wanting, parsed)
       // `batches`: this Worker sends each phone one push across a lead and its batches (API 0.16.0), so the Mac
       // may send the batches; an older Worker ignores `batch` and would push them to everyone again.
-      if (targets.length === 0) return json({ configured: true, sent: 0, failed: 0, dropped: 0, wants, batches: true })
-      const results = await sendApns(config, targets, { ...parsed, macId: deviceId, macName: clean(device.name, 40) }, Date.now())
+      const [fcmResult, results] = await Promise.all([
+        sendFcmResult(),
+        config && targets.length ? sendApns(config, targets, { ...parsed, macId: deviceId, macName: clean(device.name, 40) }, Date.now()) : []
+      ])
       const drop = results.filter((r) => r.outcome === "drop_target").map((r) => r.token)
       if (drop.length) await withStore(env, ctx, (s) => s.dropPushTokens(space, drop))
       const failed = results.filter((r) => r.outcome === "failed")
@@ -932,9 +1002,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       const skipped = results.filter((r) => r.outcome === "skipped").length
       return json({
         configured: true,
-        sent: results.filter((r) => r.outcome === "sent").length,
-        failed: failed.length,
-        dropped: drop.length,
+        sent: results.filter((r) => r.outcome === "sent").length + (fcmResult?.sent ?? 0),
+        failed: failed.length + (fcmResult?.failed ?? 0),
+        dropped: drop.length + (fcmResult?.dropped ?? 0),
+        ...(fcmResult ? { fcm: fcmResult } : {}),
         ...(skipped ? { skipped } : {}),
         wants,
         batches: true,

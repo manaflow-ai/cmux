@@ -26,7 +26,8 @@ use sha2::{Digest as _, Sha256};
 use crate::scopes::{SCOPE_CLASSES, ScopeClass, ScopeInfo};
 
 /// The op table: scope and class per op, and the ops apps never reach.
-pub const SCOPES_JSON: &str = include_str!("../../cmux-app-host/generated/scopes.json");
+pub static SCOPES_JSON: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../cmux-app-host/generated/scopes.json"));
 
 /// The typed `cmux` global apps code against (`cmux ext new` writes it into
 /// a new extension; `cmux ext dev` refreshes it from the daemon).
@@ -395,7 +396,7 @@ impl Capabilities {
 
 fn loaded() -> &'static (Capabilities, Option<String>) {
     static TABLE: OnceLock<(Capabilities, Option<String>)> = OnceLock::new();
-    TABLE.get_or_init(|| match Capabilities::parse(SCOPES_JSON) {
+    TABLE.get_or_init(|| match Capabilities::parse(&SCOPES_JSON.inflate()) {
         Ok(table) => (table, None),
         Err(e) => (Capabilities::default(), Some(e)),
     })

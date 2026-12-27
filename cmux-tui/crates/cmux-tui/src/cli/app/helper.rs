@@ -56,9 +56,15 @@ shown in a tab of a pane. Opening or adding one that is not added yet shows
 cmux's approval card, and the command waits for the answer (up to 3 minutes).
 <helper> is an added helper's id, name or path (`cmux helper list`); <tab> is a
 helper tab's key, as `helper open` and `helper state` print it. `open-named`
-opens the sample helper cmux carries (`cmux.sample`) or an added helper by its
-id, name or path, as Settings > Extensions > Helper Apps does. `open` leaves
-your focus alone unless --focus. `remove` asks nothing; the helper's tabs stop
+opens the sample helper cmux carries (`cmux.sample`), an added helper by its
+id, name or path, or one put in the helpers folder (Application Support's
+cmux-next/helpers) by its name, as Settings > Extensions > Helper Apps does;
+being in the folder grants nothing, it asks as a path does. `open` leaves
+your focus alone unless --focus; into a pane of a workspace no window shows it
+opens the tab unselected and says `parked` (--focus then moves nothing).
+`state` prints each tab's `link`, which shows that tab again and reopens it once
+closed.
+`remove` asks nothing; the helper's tabs stop
 showing it. `reload` restarts a helper's tabs on the build you just made on
 this Mac (it grants nothing: a new build shows in Preview, which none of your
 input reaches, until you choose Use This Build). `access` prints what an added
@@ -212,8 +218,8 @@ fn open(tail: &[String]) -> Result<AppCommand, UsageError> {
     Ok(call("remoteLayer.open", params, None))
 }
 
-/// `helper open-named`: the sample helper (`cmux.sample`) or an added one by its id, name or
-/// path, the pane, and whether the new tab takes the focus. The app starts it through the same
+/// `helper open-named`: the sample helper (`cmux.sample`), an added one by its id, name or
+/// path, or one in the helpers folder by its name, the pane, and whether the new tab takes the focus. The app starts it through the same
 /// admission as its path, so it waits as `open` does.
 fn open_named(tail: &[String]) -> Result<AppCommand, UsageError> {
     let verb = "open-named";
@@ -293,6 +299,17 @@ fn access_line(result: &Value) -> Option<String> {
     };
     let same = if changed == Some(false) { " (unchanged)" } else { "" };
     Some(format!("{may}{same}.\n"))
+}
+
+/// The note after `helper open`'s reply when the app parked the tab (`parked: true`): the pane is
+/// in a workspace no window shows, so the tab opened unselected and a `--focus` moved nothing.
+pub(super) fn parked_note(method: &str, result: &Value) -> Option<String> {
+    let parked = result.get("parked").and_then(Value::as_bool) == Some(true);
+    (method == "remoteLayer.open" && parked).then(|| {
+        "Parked: the pane's workspace is in no window, so the tab opened unselected and no focus \
+         moved. It shows when that workspace does."
+            .to_owned()
+    })
 }
 
 /// Keep the report on stdout even on failure, including in machine modes.

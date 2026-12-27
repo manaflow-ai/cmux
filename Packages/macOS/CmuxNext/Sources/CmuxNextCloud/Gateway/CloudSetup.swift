@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import os
 
 /// Cloud first use (cmux-tui/docs/model-connections.md, "Cloud first use"): which model connection

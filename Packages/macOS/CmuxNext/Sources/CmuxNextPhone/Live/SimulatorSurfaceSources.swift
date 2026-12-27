@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import os
 
 /// The phone's streamed simulator tabs (cmux-next-ios/verify/simulator-surface.md): one

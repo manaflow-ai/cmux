@@ -1,6 +1,7 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
-package import CmuxNextScreenshots
+import CmuxNextScreenshots
 import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire
@@ -19,6 +20,8 @@ public final class RemoteLayerPaneView: NSView {
     /// What the helper's first responder is (does it take text, where is its caret).
     var textState = RemoteLayerMessage.TextState(accepts: false)
     let accessibility = RemoteLayerAccessibilityMirror()
+    /// The helper's own element for its view (``ownElement`` says when assistive apps get it).
+    var helperElement: RemoteLayerRemoteElement? { didSet { followPlace() } }
     /// The helper's cursor over the pane.
     var cursor: NSCursor = .arrow
     var cursorName = RemoteLayerCursorName.arrow.rawValue
@@ -32,7 +35,9 @@ public final class RemoteLayerPaneView: NSView {
     private let root = CALayer()
     private var remote: CALayer?
     /// Commits cmux's window after each of the helper's commits, so the window server shows the helper's new picture.
-    private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self)
+    private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self, trace: { [weak self] in
+        RemoteLayerLatencyTrace(pane: self?.contextID ?? 0)
+    })
     /// Sends the pane's new sizes to the helper: at once, or with pacing on (`debug.remote_layer`), at most once a
     /// refresh in a live resize of the window.
     private(set) lazy var sizePacer = RemoteLayerLiveSizePacer(view: self) { [weak self] geometry in self?.sendGeometry(geometry) }
@@ -51,7 +56,7 @@ public final class RemoteLayerPaneView: NSView {
     var pinsPictureTop = true {
         didSet { placePicture() }
     }
-    private let status = RemoteLayerStatusView()
+    let status = RemoteLayerStatusView()
     /// The geometry the helper was last sent, and the newest one the view had (newer while the pacer holds one).
     private var lastGeometry: RemoteLayerMessage.Geometry?
     private var seenGeometry: RemoteLayerMessage.Geometry?
@@ -59,6 +64,8 @@ public final class RemoteLayerPaneView: NSView {
     private var lastActive: Bool?
     /// The window whose key look the pane follows (``KeyFamilyFollowing``).
     private weak var followedWindow: NSWindow?
+    /// Reads where the pane is on screen, while the helper has an element in cmux's tree (``followPlace()``).
+    var placePass: MainRunLoopObserver?
     private var tracking: NSTrackingArea?
 
     public override init(frame: NSRect) {
@@ -113,6 +120,7 @@ public final class RemoteLayerPaneView: NSView {
         CATransaction.commit()
         // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
         if id == 0 {
+            helperElement = nil
             accessibility.update([], in: self)
             pictureSize = nil
             awaitedFence = nil
@@ -192,8 +200,8 @@ public final class RemoteLayerPaneView: NSView {
     }
 
     /// The Preview strip over a build the person has not chosen to use, or none.
-    func showPreview(_ shown: Bool) {
-        status.showPreview(shown)
+    func showPreview(_ shown: Bool, notSealed: Bool = false) {
+        status.showPreview(shown, notSealed: notSealed)
     }
 
     // MARK: Geometry, look and window state
@@ -235,6 +243,7 @@ public final class RemoteLayerPaneView: NSView {
 
     /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
+    /// An assistive app reads the helper's own elements with no input: ``followPlace()`` is for that.
     func pauseDrawing(_ hidden: Bool) {
         frameNudge.host(hidden ? nil : remote)
         sizePacer.discard()
@@ -263,6 +272,14 @@ public final class RemoteLayerPaneView: NSView {
                                                            period: screen?.displayUpdateGranularity ?? 0)
         session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: inLiveResize,
                               fenceSource: RemoteLayerCoreAnimationContext(layer: root))
+    }
+
+    /// An assistive app is about to read the elements of a pane that is not seen, which gets no geometry as it moves:
+    /// they answer with their places on screen.
+    func placeWhileHidden() {
+        guard session?.surfaceHidden == true, let geometry = currentGeometry(), geometry != lastGeometry else { return }
+        lastGeometry = geometry
+        session?.sendState(.geometry(geometry))
     }
 
     func reportActivation() {
@@ -307,6 +324,7 @@ public final class RemoteLayerPaneView: NSView {
         reportGeometry()
         reportActivation()
         session?.sendHelloIfReady()
+        session?.offerAccessibilityHost()
     }
 
     /// The window moved to a screen of another scale.
@@ -371,16 +389,6 @@ public final class RemoteLayerPaneView: NSView {
     var pixelSize: (width: Int, height: Int) {
         let scale = max(window?.backingScaleFactor ?? 1, 1)
         return (Int((bounds.width * scale).rounded(.up)), Int((bounds.height * scale).rounded(.up)))
-    }
-
-    // MARK: Accessibility
-
-    public override func accessibilityChildren() -> [Any]? {
-        accessibility.children(of: self)
-    }
-
-    public override func accessibilityLabel() -> String? {
-        session?.tabTitle
     }
 
     static let noActions: [String: any CAAction] = [

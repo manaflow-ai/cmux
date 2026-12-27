@@ -109,7 +109,13 @@ fn a_resumed_chat_names_the_configured_model_provider() {
 
 #[test]
 fn a_fast_pick_during_pagination_settles_after_the_last_page_or_close() {
-    for close in [false, true] {
+    for (option, value, offered, close) in [
+        ("fast-mode", "priority", "priority", false),
+        ("fast-mode", "priority", "fast", false),
+        ("fast-mode", "priority", "priority", true),
+        ("service_tier", "fast", "priority", false),
+        ("service_tier", "fast", "priority", true),
+    ] {
         let tr = translator_with(false);
         #[cfg(unix)]
         {
@@ -127,12 +133,12 @@ fn a_fast_pick_during_pagination_settles_after_the_last_page_or_close() {
         let start =
             out.server.iter().find(|m| m["method"] == "thread/start").unwrap()["id"].clone();
         tr.from_server(&json!({"id":start,"result":{"thread":{"id":"t"},"model":"live-model"}}));
-        let pick = json!({"id":"pick","method":"session/set_config_option","params":{"sessionId":"t","configId":"fast-mode","value":"priority"}});
+        let pick = json!({"id":"pick","method":"session/set_config_option","params":{"sessionId":"t","configId":option,"value":value}});
         assert!(tr.from_client(&pick).is_empty());
         let out = if close {
             tr.server_closed("catalog connection closed")
         } else {
-            tr.from_server(&json!({"id":page,"result":{"data":[{"model":"live-model","serviceTiers":["priority"]}]}}))
+            tr.from_server(&json!({"id":page,"result":{"data":[{"model":"live-model","serviceTiers":[offered]}]}}))
         };
         let reply =
             split(out).hub.into_iter().map(|m| m.into_value()).find(|m| m["id"] == "pick").unwrap();
@@ -144,8 +150,14 @@ fn a_fast_pick_during_pagination_settles_after_the_last_page_or_close() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|v| v["id"] == "fast-mode" && v["currentValue"] == "priority")
+                    .any(|v| v["id"] == "fast-mode" && v["currentValue"] == offered)
             );
+            let prompt = split(tr.from_client(&json!({
+                "id":2,"method":"session/prompt",
+                "params":{"sessionId":"t","prompt":[{"type":"text","text":"go"}]}
+            })));
+            let turn = prompt.server.iter().find(|m| m["method"] == "turn/start").unwrap();
+            assert_eq!(turn["params"]["serviceTier"], offered);
         }
     }
 }

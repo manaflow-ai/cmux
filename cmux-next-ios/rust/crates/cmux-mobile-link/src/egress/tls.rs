@@ -79,6 +79,11 @@ fn system_verifier(extra: &[CertificateDer<'static>]) -> Result<Arc<dyn ServerCe
     let built = if extra.is_empty() {
         rustls_platform_verifier::Verifier::new(provider())
     } else {
+        // The Android verifier uses TrustManager and cannot add test roots
+        // to the OS store. Never substitute another set of trust anchors.
+        #[cfg(target_os = "android")]
+        return Err("Android cannot add roots to the system verifier".into());
+        #[cfg(not(target_os = "android"))]
         rustls_platform_verifier::Verifier::new_with_extra_roots(extra.iter().cloned(), provider())
     };
     match built {

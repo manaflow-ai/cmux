@@ -1,5 +1,5 @@
-public import AppKit
-public import Foundation
+import AppKit
+import Foundation
 
 /// Where a page's developer tools show (the dock side).
 public nonisolated enum BrowserDevToolsDock: String, Hashable, Sendable, CaseIterable {

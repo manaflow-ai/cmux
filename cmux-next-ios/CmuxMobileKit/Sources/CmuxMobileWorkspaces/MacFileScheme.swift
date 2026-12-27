@@ -178,6 +178,9 @@ public enum MacFileScheme {
 
     // MARK: localhost
 
+    /// The longest address ``loopbackPorts(in:)`` reads (`https://127.0.0.1:65535`, `[::1]` is shorter).
+    static let longestLoopbackAddress = "https://127.0.0.1:65535".utf8.count
+
     /// The Mac `localhost` ports a page names (`http://localhost:8000/x.png`, `127.0.0.1:5173`): the
     /// phone forwards them before the page asks, so its pictures and calls to a dev server load.
     public static func loopbackPorts(in data: Data) -> Set<UInt16> {

@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Where a theme comes from, broadest first (plans/cmux-next/data-model.md 6).
 public nonisolated enum ThemeLevel: Int, Sendable, Comparable, CaseIterable {

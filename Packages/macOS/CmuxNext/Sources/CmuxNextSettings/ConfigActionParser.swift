@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Parses cmux.json `actions` into command actions cmux-next can run.
 /// Types the new app cannot run yet (`workspaceCommand`, `workspace`) are

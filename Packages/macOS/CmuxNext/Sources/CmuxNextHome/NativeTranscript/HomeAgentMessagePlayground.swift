@@ -1,6 +1,6 @@
 #if DEBUG
 public import AppKit
-public import MessagesLabHome
+import MessagesLabHome
 import CmuxNextDesign
 
 /// DEBUG ONLY: Debug > Agent Messages Playground (user 2026-11-02, msg 19613: "i want playground in swift,

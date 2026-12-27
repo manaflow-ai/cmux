@@ -48,7 +48,7 @@ SWITCH_WRITER = "Packages/macOS/CmuxNext/CEFShim/src/command_line_apply.h"
 RBH_SWITCH_WRITER = "cmux-tui/crates/cmux-remote-browser-host/csrc/command_line_apply.h"
 SWITCH_WRITERS = (SWITCH_WRITER, RBH_SWITCH_WRITER)
 SUFFIXES = (".mm", ".cc", ".cpp", ".h", ".m", ".c")
-CEF_INCLUDE = re.compile(r'#\s*include\s+"include/(cef_|wrapper/cef_|internal/cef_)')
+CEF_INCLUDE = re.compile(r'#\s*include\s+"include/(cef_|capi/cef_|wrapper/cef_|internal/cef_)')
 
 
 def strip_comments(text):
@@ -113,7 +113,7 @@ def problems(path, text):
     for m in re.finditer(r"\bCefInitialize\s*\(", code):
         if not re.search(r"\bno_sandbox\s*=\s*(false|0)\s*;", code[: m.start()]):
             out.append(f"{path}:{line_of(code, m.start())}: CefInitialize without settings.no_sandbox = false set before it")
-    for m in re.finditer(r"\bCefExecuteProcess\s*\(", code):
+    for m in re.finditer(r"\b(?:CefExecuteProcess|cef_execute_process)\s*\(", code):
         before = code[: m.start()]
         init = [i.start() for i in re.finditer(r"\b\w+\s*\.\s*Initialize\s*\(\s*\w+\s*,\s*\w+\s*\)", before)]
         context = re.search(r"\bCefScopedSandboxContext\s+(\w+)\s*;", before)
@@ -182,8 +182,10 @@ class CefSandboxGuardTest(unittest.TestCase):
             "no_sandbox 1": "CefSettings s; s.no_sandbox = 1; CefInitialize(a, s, app, nullptr);",
             "no explicit false": "CefSettings s; CefInitialize(a, s, app, nullptr);",
             "helper without context": "CefScopedLibraryLoader l; l.LoadInHelper(); return CefExecuteProcess(a, nullptr, nullptr);",
+            "c api helper without context": "CefScopedLibraryLoader l; l.LoadInHelper(); return cef_execute_process(&a, nullptr, nullptr);",
             "context never entered": "CefScopedSandboxContext c; l.LoadInHelper(); return CefExecuteProcess(a, nullptr, nullptr);",
             "framework first": "CefScopedLibraryLoader l; l.LoadInHelper(); CefScopedSandboxContext c; c.Initialize(argc, argv); return CefExecuteProcess(a, nullptr, nullptr);",
+            "c api framework first": "CefScopedLibraryLoader l; l.LoadInHelper(); CefScopedSandboxContext c; c.Initialize(argc, argv); return cef_execute_process(&a, nullptr, nullptr);",
             "raw switch": 'void F(CefRefPtr<CefCommandLine> c) { c->AppendSwitch("no-sandbox"); }',
         }
         for name, code in cases.items():
@@ -204,6 +206,14 @@ class CefSandboxGuardTest(unittest.TestCase):
             "ApplySwitches(command_line, {\"no-first-run\"});\n"
         )
         self.assertEqual(problems("x/helper.mm", helper), [])
+        capi_helper = (
+            "int main(int argc, char* argv[]) {\n"
+            "  CefScopedSandboxContext sandbox_context;\n"
+            "  if (!sandbox_context.Initialize(argc, argv)) return 1;\n"
+            "  CefScopedLibraryLoader l;\n  if (!l.LoadInHelper()) return 1;\n"
+            "  return cef_execute_process(&a, nullptr, nullptr);\n}\n"
+        )
+        self.assertEqual(problems("x/capi_helper.mm", capi_helper), [])
         # String/char literals mentioning forbidden identifiers must not false-positive.
         literals = (
             "char q = '\"';\n"

@@ -1333,6 +1333,10 @@ impl Brain {
         let Some(speed) = engine.speed.as_deref() else {
             return false;
         };
+        // A custom adapter's model-specific pick is validated on the live session.
+        if family == crate::acpmux::Family::Other && crate::engine::is_fast(Some(speed)) {
+            return true;
+        }
         match crate::engine::check_speed(speed, family) {
             Ok(()) => crate::engine::is_fast(Some(speed)),
             Err(reason) => {

@@ -10,6 +10,7 @@
 //!
 //! [`race`]: crate::race
 
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -47,7 +48,7 @@ struct Held<K, P, T> {
 
 /// Standbys per peer `K` and path kind `P` (module docs).
 pub struct Standby<K, P, T> {
-    held: Mutex<Vec<Held<K, P, T>>>,
+    held: Mutex<VecDeque<Held<K, P, T>>>,
     max_held: usize,
     ttl: Duration,
     enabled: bool,
@@ -56,7 +57,7 @@ pub struct Standby<K, P, T> {
 impl<K: PartialEq, P: PartialEq, T> Standby<K, P, T> {
     #[must_use]
     pub fn new(max_held: usize, ttl: Duration) -> Self {
-        Self { held: Mutex::new(Vec::new()), max_held, ttl, enabled: max_held > 0 }
+        Self { held: Mutex::new(VecDeque::new()), max_held, ttl, enabled: max_held > 0 }
     }
 
     /// [`DEFAULT_MAX_HELD`] and [`DEFAULT_TTL`], off when `CMUX_BRAID_STANDBY=0`.
@@ -104,9 +105,9 @@ impl<K: PartialEq, P: PartialEq, T> Standby<K, P, T> {
         self.prune(&mut held);
         held.retain(|h| !(h.key == key && h.kind == kind));
         while held.len() >= self.max_held && !held.is_empty() {
-            held.remove(0);
+            held.pop_front();
         }
-        held.push(Held { key, kind, value, at: Instant::now() });
+        held.push_back(Held { key, kind, value, at: Instant::now() });
     }
 
     /// Take `key`'s newest standby that `usable` accepts (a liveness check, the address still
@@ -118,7 +119,7 @@ impl<K: PartialEq, P: PartialEq, T> Standby<K, P, T> {
         let mut held = self.lock();
         self.prune(&mut held);
         while let Some(index) = held.iter().rposition(|h| h.key == *key) {
-            let h = held.remove(index);
+            let Some(h) = held.remove(index) else { continue };
             if usable(&h.kind, &h.value) {
                 return Some((h.kind, h.value));
             }
@@ -126,12 +127,12 @@ impl<K: PartialEq, P: PartialEq, T> Standby<K, P, T> {
         None
     }
 
-    fn prune(&self, held: &mut Vec<Held<K, P, T>>) {
+    fn prune(&self, held: &mut VecDeque<Held<K, P, T>>) {
         let ttl = self.ttl;
         held.retain(|h| h.at.elapsed() < ttl);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Held<K, P, T>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Held<K, P, T>>> {
         self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }

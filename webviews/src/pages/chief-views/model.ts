@@ -6,6 +6,7 @@
 // minute draws no row.
 import type { AgentState, ChiefAgent, FleetMachine, FleetPR, LandingPR, LandingReply } from "./types";
 import { intl } from "../../ui/intl";
+import { sameJson } from "../../sameJson";
 
 export const LOCAL_MACHINE = "local";
 /** The label that marks a pull request as handed to the autolander. */
@@ -149,7 +150,7 @@ const itemKey = (item: unknown) => {
  * changes one pull request then draws that card alone.
  */
 export function keptReply<T>(previous: T, next: T): T {
-  if (previous === next || sameJsonValue(previous, next)) return previous;
+  if (previous === next || sameJson(previous, next)) return previous;
   if (Array.isArray(previous) && Array.isArray(next)) {
     const byKey = new Map<unknown, unknown>();
     for (let i = 0; i < previous.length; i += 1) {
@@ -209,20 +210,83 @@ export function branchPRs(prs: readonly FleetPR[] | undefined): Map<string, numb
  * the repo's name alone says nothing ("work-needsyou/cmux" for ~/Projects/work-needsyou/cmux). */
 export function folderName(folder: string | null | undefined): string | undefined {
   if (!folder) return undefined;
-  const parts = folder.replace(/\/+$/, "").split("/").filter(Boolean);
-  return parts.slice(-2).join("/") || folder;
+  let part2End = folder.length;
+  while (part2End > 0 && folder.charCodeAt(part2End - 1) === 47) part2End -= 1;
+  if (part2End === 0) return folder;
+  const slash2 = folder.lastIndexOf("/", part2End - 1);
+  const part2Start = slash2 + 1;
+  let part1End = slash2;
+  while (part1End > 0 && folder.charCodeAt(part1End - 1) === 47) part1End -= 1;
+  if (part1End <= 0) {
+    return part2Start === 0 && part2End === folder.length ? folder : folder.slice(part2Start, part2End);
+  }
+  const part1Start = folder.lastIndexOf("/", part1End - 1) + 1;
+  if (part1End + 1 === part2Start) {
+    return part1Start === 0 && part2End === folder.length ? folder : folder.slice(part1Start, part2End);
+  }
+  return `${folder.slice(part1Start, part1End)}/${folder.slice(part2Start, part2End)}`;
 }
 
 export type MachineGroup = { id: string; name?: string; agents: ChiefAgent[]; attention: number };
 
+type AgentSearchFields = {
+  title: string;
+  name: string;
+  task: string | null | undefined;
+  folder: string | null | undefined;
+  machineText: string;
+  error: string | null | undefined;
+  titleLower: string;
+  nameLower: string;
+  taskLower: string;
+  folderLower: string;
+  machineLower: string;
+  errorLower: string;
+};
+
+const agentSearchCache = new WeakMap<ChiefAgent, AgentSearchFields>();
+
+function agentSearchFields(agent: ChiefAgent): AgentSearchFields {
+  const machineText = agent.machineName ?? agent.machine;
+  const cached = agentSearchCache.get(agent);
+  if (
+    cached &&
+    cached.title === agent.title &&
+    cached.name === agent.name &&
+    cached.task === agent.task &&
+    cached.folder === agent.folder &&
+    cached.machineText === machineText &&
+    cached.error === agent.error
+  ) {
+    return cached;
+  }
+  const entry: AgentSearchFields = {
+    title: agent.title,
+    name: agent.name,
+    task: agent.task,
+    folder: agent.folder,
+    machineText,
+    error: agent.error,
+    titleLower: agent.title.toLocaleLowerCase(),
+    nameLower: agent.name.toLocaleLowerCase(),
+    taskLower: agent.task ? agent.task.toLocaleLowerCase() : "",
+    folderLower: agent.folder ? agent.folder.toLocaleLowerCase() : "",
+    machineLower: machineText.toLocaleLowerCase(),
+    errorLower: agent.error ? agent.error.toLocaleLowerCase() : "",
+  };
+  agentSearchCache.set(agent, entry);
+  return entry;
+}
+
 function matches(agent: ChiefAgent, needle: string): boolean {
+  const fields = agentSearchFields(agent);
   return (
-    agent.title.toLocaleLowerCase().includes(needle) ||
-    agent.name.toLocaleLowerCase().includes(needle) ||
-    (agent.task ? agent.task.toLocaleLowerCase().includes(needle) : false) ||
-    (agent.folder ? agent.folder.toLocaleLowerCase().includes(needle) : false) ||
-    (agent.machineName ?? agent.machine).toLocaleLowerCase().includes(needle) ||
-    (agent.error ? agent.error.toLocaleLowerCase().includes(needle) : false)
+    fields.titleLower.includes(needle) ||
+    fields.nameLower.includes(needle) ||
+    (fields.taskLower !== "" && fields.taskLower.includes(needle)) ||
+    (fields.folderLower !== "" && fields.folderLower.includes(needle)) ||
+    fields.machineLower.includes(needle) ||
+    (fields.errorLower !== "" && fields.errorLower.includes(needle))
   );
 }
 
@@ -230,28 +294,38 @@ function matches(agent: ChiefAgent, needle: string): boolean {
 export function byMachine(agents: readonly ChiefAgent[], filter = ""): MachineGroup[] {
   const needle = filter.trim().toLocaleLowerCase();
   const groups = new Map<string, MachineGroup>();
-  for (const agent of agents) {
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
     if (needle && !matches(agent, needle)) continue;
-    const group = groups.get(agent.machine) ?? {
-      id: agent.machine,
-      name: agent.machineName ?? undefined,
-      agents: [],
-      attention: 0,
-    };
+    let group = groups.get(agent.machine);
+    if (!group) {
+      group = {
+        id: agent.machine,
+        name: agent.machineName ?? undefined,
+        agents: [],
+        attention: 0,
+      };
+      groups.set(agent.machine, group);
+    }
     group.agents.push(agent);
     if (needsYou(agent)) group.attention += 1;
-    groups.set(agent.machine, group);
   }
-  const collator = intl.Collator();
   const list: MachineGroup[] = [];
+  let collator: Intl.Collator | undefined;
   for (const group of groups.values()) {
-    if (group.agents.length > 1) group.agents.sort((a, b) => compareAgents(a, b, collator));
+    if (group.agents.length > 1) {
+      collator ??= intl.Collator();
+      const cmp = collator;
+      group.agents.sort((a, b) => compareAgents(a, b, cmp));
+    }
     list.push(group);
   }
   if (list.length > 1) {
+    collator ??= intl.Collator();
+    const cmp = collator;
     list.sort((a, b) => {
       if ((a.id === LOCAL_MACHINE) !== (b.id === LOCAL_MACHINE)) return a.id === LOCAL_MACHINE ? -1 : 1;
-      return collator.compare(a.name ?? a.id, b.name ?? b.id);
+      return cmp.compare(a.name ?? a.id, b.name ?? b.id);
     });
   }
   return list;
@@ -504,95 +578,4 @@ export function fleetTotals(machines: readonly FleetMachine[]) {
 export function startOfDay(now: number): number {
   const day = new Date(now);
   return new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-}
-
-function isOmittedJsonProp(value: unknown): boolean {
-  return value === undefined || typeof value === "function" || typeof value === "symbol";
-}
-
-function normalizeJsonValue(value: unknown, key: string): unknown {
-  if (value === null) return null;
-  const t = typeof value;
-  if (t !== "object" && t !== "bigint") return value;
-  let current = value;
-  const toJSON = (current as { toJSON?: unknown }).toJSON;
-  if (typeof toJSON === "function") current = toJSON.call(current, key);
-  if (typeof current === "object" && current !== null) {
-    if (current instanceof Number) return Number(current);
-    if (current instanceof String) return String(current);
-    if (current instanceof Boolean) return current.valueOf();
-  }
-  return current;
-}
-
-function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
-  if (typeof a === "bigint" || typeof b === "bigint") {
-    throw new TypeError("Do not know how to serialize a BigInt");
-  }
-  if (a === b) return true;
-  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
-    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
-  }
-  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
-  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
-  if (aNullish || bNullish) return aNullish && bNullish;
-  if (typeof a !== "object" || typeof b !== "object") return false;
-  const aIsArr = Array.isArray(a);
-  if (aIsArr !== Array.isArray(b)) return false;
-  if (aIsArr) {
-    const arrA = a as readonly unknown[];
-    const arrB = b as readonly unknown[];
-    if (arrA.length !== arrB.length) return false;
-    for (let i = 0; i < arrA.length; i += 1) {
-      const rawA = arrA[i];
-      const rawB = arrB[i];
-      if (rawA === rawB && (rawA === null || (typeof rawA !== "object" && typeof rawA !== "bigint"))) continue;
-      if (!sameNormalizedJsonValue(normalizeJsonValue(rawA, String(i)), normalizeJsonValue(rawB, String(i)), true)) {
-        return false;
-      }
-    }
-    return true;
-  }
-  const objA = a as Record<string, unknown>;
-  const objB = b as Record<string, unknown>;
-  let aCount = 0;
-  for (const key in objA) {
-    if (!Object.hasOwn(objA, key)) continue;
-    const rawA = objA[key];
-    const tA = typeof rawA;
-    if (rawA === null || tA === "string" || tA === "number" || tA === "boolean") {
-      aCount += 1;
-      if (!Object.hasOwn(objB, key)) return false;
-      const rawB = objB[key];
-      if (rawA === rawB) continue;
-      const vb = normalizeJsonValue(rawB, key);
-      if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(rawA, vb, false)) return false;
-      continue;
-    }
-    const va = normalizeJsonValue(rawA, key);
-    if (isOmittedJsonProp(va)) continue;
-    aCount += 1;
-    if (!Object.hasOwn(objB, key)) return false;
-    const vb = normalizeJsonValue(objB[key], key);
-    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
-  }
-  let bCount = 0;
-  for (const key in objB) {
-    if (!Object.hasOwn(objB, key)) continue;
-    const rawB = objB[key];
-    const tB = typeof rawB;
-    if (rawB === null || tB === "string" || tB === "number" || tB === "boolean") {
-      bCount += 1;
-    } else {
-      const vb = normalizeJsonValue(rawB, key);
-      if (typeof vb === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
-      if (!isOmittedJsonProp(vb)) bCount += 1;
-    }
-  }
-  return aCount === bCount;
-}
-
-function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
-  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
-  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

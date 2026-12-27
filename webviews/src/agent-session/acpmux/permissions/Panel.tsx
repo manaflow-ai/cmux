@@ -220,9 +220,8 @@ function GroupAsk({
     lastSignal.current = expandSignal;
     if (overflow) expand();
   }, [expandSignal, expand, overflow]);
-  // whole-list-ok: a group's requests are this card's own entry; it draws every one of them
-  const asks = group.items.map((item) => ({ item, ask: askOf(item, t("permission.toolRequest")) }));
-  const single = asks.length === 1 ? asks[0] : undefined;
+  const grouped = group.items.map((item) => ({ item, ask: askOf(item, t("permission.toolRequest")) }));
+  const single = grouped.length === 1 ? grouped[0] : undefined;
   const singleTool = single?.ask.tool;
   const diffs = useMemo(() => (singleTool ? permissionDiffs(singleTool) : undefined), [singleTool]);
   const files = useProposedFiles(single?.item.permissionId ?? group.groupId, diffs);
@@ -265,17 +264,16 @@ function GroupAsk({
         <AskTitle text={ask.subject} full={ask.scope} />
       );
     }
-  } else if (asks.length === 0) {
+  } else if (grouped.length === 0) {
     title = <AskTitle text={t("permission.title")} />;
   } else {
-    title = <AskTitle text={t("permission.actions", { n: asks.length })} />;
-    // whole-list-ok: a group's requests are this card's own entry; a diff in any of them sizes its well
-    const edits = asks.some(({ ask }) => (permissionDiffs(ask.tool)?.length ?? 0) > 0);
+    title = <AskTitle text={t("permission.actions", { n: grouped.length })} />;
+    const edits = grouped.some(({ ask }) => (permissionDiffs(ask.tool)?.length ?? 0) > 0);
     wellKind = edits ? "diff" : "list";
     wellBody = (
       <>
         <AskList
-          rows={asks.map(({ item, ask }) => ({
+          rows={grouped.map(({ item, ask }) => ({
             key: item.permissionId,
             icon: toolIcon(ask.kind),
             code: Boolean(ask.command) && ask.summary === undefined,
@@ -293,13 +291,13 @@ function GroupAsk({
             ),
           }))}
         />
-        {asks.map(({ item, ask }) => (
+        {grouped.map(({ item, ask }) => (
           <ItemEdits key={item.permissionId} item={item} tool={ask.tool} />
         ))}
       </>
     );
   }
-  const icon = toolIcon(asks[0]?.ask.kind ?? (single?.ask.command ? "execute" : undefined));
+  const icon = toolIcon(grouped[0]?.ask.kind ?? (single?.ask.command ? "execute" : undefined));
   return (
     <PermissionCardFrame className="acpmux-permission-ask acpmux-ask-group" ariaLabel={t("permission.title")}>
       <Surface.Header

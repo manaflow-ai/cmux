@@ -2,9 +2,8 @@ import AppKit
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
-import CmuxNextBrowser
 import CmuxNextWakeups
-public import CmuxNextSidebar
+public import CmuxNextCompat
 public import Foundation
 public import Observation
 
@@ -44,14 +43,6 @@ public final class SystemNowPlaying: NowPlayingSource {
         var mediaKey: String
     }
 
-    /// A source over `adapter` that leaves out reports from `ignored` (cmux's bundle
-    /// identifiers), with the browser media controls' titles.
-    public convenience init(adapter: (any SystemNowPlayingAdapter)?, ignoring ignored: Set<String>) {
-        self.init(adapter: adapter, ignoring: ignored,
-                  labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause,
-                                                   previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next))
-    }
-
     public init(adapter: (any SystemNowPlayingAdapter)?, ignoring ignored: Set<String>, labels: SidebarNowPlaying.Labels,
                 pendingWait: Duration = .seconds(3)) {
         self.adapter = adapter
@@ -77,8 +68,8 @@ public final class SystemNowPlaying: NowPlayingSource {
     }
 
     /// cmux's source for other apps: the bundled adapter, leaving out this app's own entries.
-    public static func bundled() -> SystemNowPlaying {
-        SystemNowPlaying(adapter: MediaRemoteAdapterProcess.bundled(), ignoring: Set([Bundle.main.bundleIdentifier].compactMap { $0 }))
+    public static func bundled(labels: SidebarNowPlaying.Labels) -> SystemNowPlaying {
+        SystemNowPlaying(adapter: MediaRemoteAdapterProcess.bundled(), ignoring: Set([Bundle.main.bundleIdentifier].compactMap { $0 }), labels: labels)
     }
 
     /// What another app plays, nil while nothing does or cmux itself plays.
@@ -195,11 +186,11 @@ public final class SystemNowPlaying: NowPlayingSource {
         }
     }
 
-    /// The image drawn into a `side`-pixel square, as PNG. ImageIO and Core Graphics, so it runs
-    /// on any thread.
+    /// The image drawn into a `side`-pixel square, as PNG. Downsamples oversized artwork through
+    /// ImageIO before drawing so large album covers never allocate full-resolution bitmaps.
     nonisolated static func png(_ data: Data, side: Int) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+        guard side > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = decodedArtwork(from: source, targetSide: side),
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -210,5 +201,23 @@ public final class SystemNowPlaying: NowPlayingSource {
         guard let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, scaled, nil)
         return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+
+    private nonisolated static func decodedArtwork(from source: CGImageSource, targetSide: Int) -> CGImage? {
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int,
+           width > targetSide, height > targetSide {
+            let maxSide = Int(ceil(Double(targetSide) * Double(max(width, height)) / Double(min(width, height))))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxSide,
+            ]
+            if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return thumbnail
+            }
+        }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }

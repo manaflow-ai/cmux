@@ -142,7 +142,8 @@ impl SettingsStore {
         let mut index = HandoffIndex::new();
         let mut kept = Vec::new();
         for b in std::mem::take(&mut self.bindings).into_iter().take(MAX_BINDINGS) {
-            if index.bind(b.slack.clone(), b.thread.clone()).is_ok() && !kept.contains(&b) {
+            let already = index.slack_for(&b.thread) == Some(&b.slack);
+            if !already && index.bind(b.slack.clone(), b.thread.clone()).is_ok() {
                 kept.push(b);
             }
         }

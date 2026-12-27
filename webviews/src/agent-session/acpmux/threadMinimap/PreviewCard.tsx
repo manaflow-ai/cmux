@@ -21,6 +21,11 @@ import { CARD_LOOK, threadMinimapCard } from "./card.experiment";
 import { cardOffset, EDGE_MARGIN, type MinimapTurnMetadata, type ReplyBlock } from "./model";
 import { experimentArm } from "../../../experiments/experiment";
 import { Button } from "../../../ui/Button";
+import {
+  createSharedResizeBatchObserver,
+  hasDeliveredInitialResize,
+  hasResizeObserver,
+} from "../../../ui/sharedResizeObserver";
 import { sliceWhole, sliceWholeEnd } from "../../../ui/wholeChars";
 import { type CoveredCandidates, useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
 import { hostGlassCover } from "../chatUnderGlass";
@@ -28,7 +33,7 @@ import { useSenderIdentity } from "../subagents/subsessions";
 import { SenderIdentityLabel } from "../SenderIdentityLabel";
 import { PromptMarksSession } from "./promptMarks";
 import { timeLabel } from "./previewCardTime";
-import { writeScrollBy } from "../conversation/scrollController";
+import { writeBoxScrollTop, writeScrollBy } from "../conversation/scrollController";
 
 const GITHUB_PR_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/;
 const LONG_TOKEN_RE = /(\S{40,})/;
@@ -136,8 +141,7 @@ function scrollCardReply(card: HTMLElement, target: EventTarget | null, event: W
   if (target instanceof Element && target.closest(".acpmux-minimap__reply")) return;
   const reply = card.querySelector<HTMLElement>(".acpmux-minimap__reply");
   if (!reply || reply.scrollHeight <= reply.clientHeight) return;
-  // scroll-writer-ok: the preview card's own reply box, not the transcript.
-  reply.scrollTop += wheelPixels(event, reply.clientHeight);
+  writeBoxScrollTop(reply, reply.scrollTop + wheelPixels(event, reply.clientHeight));
 }
 
 type PlacedContent = {
@@ -461,12 +465,12 @@ export const PreviewCard = React.forwardRef<
   // after `move()` wrote `node.style.transform`.
   useLayoutEffect(() => {
     const node = self.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node || !hasResizeObserver(node)) return;
     const rail = anchor.current?.parentElement;
     // Reuse the containing block already resolved during the placement layout effect above.
     const base = layer ? (originAt.current?.layer === layer ? originAt.current.base : layer) : null;
     const seen = new WeakSet<Element>();
-    const observer = new ResizeObserver((entries) => {
+    const observer = createSharedResizeBatchObserver((entries) => {
       let originChanged = false;
       let nextHeight: number | undefined;
       for (const entry of entries) {
@@ -492,7 +496,10 @@ export const PreviewCard = React.forwardRef<
     }
     const doc = layer.ownerDocument;
     for (const target of new Set([layer, scroller, rail, base])) {
-      if (target instanceof Element && target !== node) observer.observe(target);
+      if (target instanceof Element && target !== node) {
+        if (hasDeliveredInitialResize(target)) seen.add(target);
+        observer.observe(target);
+      }
     }
     const scrolled = (event: Event) => {
       const target = event.target;

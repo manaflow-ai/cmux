@@ -126,6 +126,6 @@ extension DaemonEvent {
     /// One subscribe-stream line as the daemon sent it (`.unknown` with its whole object): what a
     /// page relay connection reports, so the relay forwards events without a Swift type for each.
     static func raw(name: String, line: Data) -> DaemonEvent {
-        .unknown(name: name, payload: (try? WireCoding.decoder().decode(JSONValue.self, from: line)) ?? .null)
+        .unknown(name: name, payload: (try? JSONCoders.decode(JSONValue.self, from: line)) ?? .null)
     }
 }

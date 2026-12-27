@@ -1,5 +1,5 @@
 import CmuxNextCompat
-package import CmuxNextWakeups
+import CmuxNextWakeups
 
 /// The off-main half of hover preload (plans/cmux-next/hover-preload-DESIGN.md). The pointer's handler
 /// (main thread, per row or tab change) only writes the target and the time under a lock and arms the

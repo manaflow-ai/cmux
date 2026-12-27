@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Bookmarks in the home session (`bookmarks-v1`). Each wrapper throws
 /// `missingCapabilities` on a daemon without it. Every write takes a

@@ -98,7 +98,9 @@ import Testing
         #expect(driven.primaryPlace == .cloud)
     }
 
-    @Test func pressureStreamsRepliesAndBurstsUntilTheConnectionCloses() async throws {
+    /// No deadline of its own: counted from the start, 20 s ran out on a busy Mac while the reply waited in the stream
+    /// behind the bursts. A hang is the time limit's to catch.
+    @Test(.timeLimit(.minutes(3))) func pressureStreamsRepliesAndBurstsUntilTheConnectionCloses() async throws {
         let config = try #require(ChiefBenchConfig("history=40,streams=1,words=6,wps=4000,restMs=20,burst=3,burstEveryMs=50"))
         let backend = ChiefBenchBackend(config: config)
         let events = backend.events()
@@ -106,12 +108,10 @@ import Testing
         // Messages past the seeded history: bursts (their seeded ids) and streamed replies.
         var burst = 0
         var replies = 0
-        let deadline = ContinuousClock.now + .seconds(20)
         for await event in events {
             guard case let .message(message, _) = event, let seq = message.seq, seq > 40 else { continue }
             if message.clientMessageID?.contains("chief-reply") == true { replies += 1 } else { burst += 1 }
             if burst >= 6, replies >= 1 { break }
-            if ContinuousClock.now > deadline { break }
         }
         #expect(burst >= 6)
         #expect(replies >= 1)

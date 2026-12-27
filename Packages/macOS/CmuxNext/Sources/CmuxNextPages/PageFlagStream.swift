@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// A yes-or-no a native host tells its page as a stream: each subscription hears the value now,
 /// then every change, as `{<key>: Bool}`. The sidebar's Updated card tells its page whether the

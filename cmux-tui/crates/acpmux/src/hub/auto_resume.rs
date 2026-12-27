@@ -87,7 +87,7 @@ use crate::rpc::RpcError;
 use crate::store::EventRecord;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -475,7 +475,7 @@ fn stopping_bound() -> std::time::Duration {
 
 /// The retry state of one session instance; returning imports have their own mark.
 pub(crate) struct Pending {
-    mark: Mutex<Option<Mark>>,
+    mark: crate::fast_mutex::FastMutex<Option<Mark>>,
     /// Moves on, under `mark`, at each fire and at each Stop of a fired continuation. A fired
     /// task carries the value its fire set (`PromptOptions::fired`), and its turn starts only
     /// while that is still the current one (`start_turn`): a Stop, or a later fire, fences it
@@ -484,17 +484,17 @@ pub(crate) struct Pending {
     /// Loaded once from the journal; checked under `mark` before a prompt gets a turn. Its
     /// first load scans the chat's records, so callers load it before they take `mark`
     /// ([`Hub::warm_prompt_stops`]), never under it.
-    stopped_prompts: Mutex<Option<HashSet<String>>>,
+    stopped_prompts: crate::fast_mutex::FastMutex<Option<HashSet<String>>>,
     /// The compaction an attempt runs before its continuation ([`compact_first`]). Taken
     /// after `mark` when both are, never before it.
-    compacting: Mutex<Option<compact_first::Compaction>>,
+    compacting: crate::fast_mutex::FastMutex<Option<compact_first::Compaction>>,
     #[cfg(test)]
-    stop_locked: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    stop_locked: crate::fast_mutex::FastMutex<Option<std::sync::mpsc::Sender<()>>>,
     #[cfg(test)]
-    take_entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    take_entered: crate::fast_mutex::FastMutex<Option<std::sync::mpsc::Sender<()>>>,
     /// Tests: told, as the stop set's first load scans, whether `mark` was free then.
     #[cfg(test)]
-    stop_scan_saw_mark_free: Mutex<Option<std::sync::mpsc::Sender<bool>>>,
+    stop_scan_saw_mark_free: crate::fast_mutex::FastMutex<Option<std::sync::mpsc::Sender<bool>>>,
     /// Counts the times a continuation stopped being pending (`continuation_pending`): the
     /// inbox's timer, put off while one was, looks again then (`inbox.rs`).
     released: tokio::sync::watch::Sender<u64>,
@@ -503,17 +503,17 @@ pub(crate) struct Pending {
 impl Default for Pending {
     fn default() -> Self {
         Self {
-            mark: Mutex::default(),
+            mark: crate::fast_mutex::FastMutex::default(),
             generation: std::sync::atomic::AtomicU64::new(0),
-            stopped_prompts: Mutex::default(),
-            compacting: Mutex::default(),
+            stopped_prompts: crate::fast_mutex::FastMutex::default(),
+            compacting: crate::fast_mutex::FastMutex::default(),
             released: tokio::sync::watch::channel(0).0,
             #[cfg(test)]
-            stop_locked: Mutex::default(),
+            stop_locked: crate::fast_mutex::FastMutex::default(),
             #[cfg(test)]
-            take_entered: Mutex::default(),
+            take_entered: crate::fast_mutex::FastMutex::default(),
             #[cfg(test)]
-            stop_scan_saw_mark_free: Mutex::default(),
+            stop_scan_saw_mark_free: crate::fast_mutex::FastMutex::default(),
         }
     }
 }
@@ -581,7 +581,7 @@ impl Pending {
 
 /// The mark, locked; letting go of a pending continuation is announced as the lock is.
 struct PendingGuard<'a> {
-    mark: std::sync::MutexGuard<'a, Option<Mark>>,
+    mark: parking_lot::MutexGuard<'a, Option<Mark>>,
     was: bool,
     released: &'a tokio::sync::watch::Sender<u64>,
 }
@@ -1342,7 +1342,7 @@ impl Hub {
     fn prompt_stop_set<'a>(
         &self,
         session: &'a Session,
-    ) -> Result<std::sync::MutexGuard<'a, Option<HashSet<String>>>, RpcError> {
+    ) -> Result<parking_lot::MutexGuard<'a, Option<HashSet<String>>>, RpcError> {
         let mut stopped = session
             .auto_resume
             .stopped_prompts

@@ -1,4 +1,4 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import Foundation
 
 /// A JSON value of the driver protocol (plans/cmux-next/browser-repl/driver-protocol.md).

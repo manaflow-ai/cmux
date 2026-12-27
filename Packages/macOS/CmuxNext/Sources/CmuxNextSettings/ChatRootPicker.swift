@@ -1,5 +1,5 @@
 import AppKit
-public import Foundation
+import Foundation
 
 /// The user-initiated chat root picker. Validation still runs at the shared settings writer.
 @MainActor

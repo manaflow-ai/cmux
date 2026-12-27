@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 
 extension DaemonService {
     /// A theme file's `slots`, read and checked by the daemon (`theme.slots.resolve`): slot id to

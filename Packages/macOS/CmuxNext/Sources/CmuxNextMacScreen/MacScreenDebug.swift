@@ -1,5 +1,5 @@
 public import CmuxNextControl
-public import Foundation
+import Foundation
 #if DEBUG
 import AppKit
 import CmuxNextRemoteView

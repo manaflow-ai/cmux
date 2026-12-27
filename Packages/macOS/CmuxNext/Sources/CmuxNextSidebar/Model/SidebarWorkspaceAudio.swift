@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The sound of a workspace's tabs, as its sidebar row shows it: a small
 /// speaker while any tab plays sound, crossed out while its tabs are muted.

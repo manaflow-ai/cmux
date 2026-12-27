@@ -11,6 +11,7 @@
 // lands in the block standing in for the lines below the window, copies the whole diff. The lines a
 // selection starts and ends on stay mounted, however it was made (a drag, Shift-click, Shift and the
 // arrows), so a scroll keeps both of its ends; no other line a press once touched stays mounted.
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -100,13 +101,13 @@ export function DiffLines({ lines, tone }: { lines: readonly string[]; tone: (li
   useLayoutEffect(() => {
     measureMargin();
     const scroller = findViewport();
-    if (!scroller || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measureMargin);
+    if (!scroller) return;
+    const targets: Element[] = [];
     for (let node: HTMLElement | null = body.current; node; node = node.parentElement) {
-      observer.observe(node);
+      targets.push(node);
       if (node === scroller) break;
     }
-    return () => observer.disconnect();
+    return observeElementsResize(targets, measureMargin);
   }, [findViewport, measureMargin]);
 
   // The lines a selection starts and ends on stay mounted: removing one would move that end of the

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// Bounded, demand-driven buffer between an attachment pump and the terminal

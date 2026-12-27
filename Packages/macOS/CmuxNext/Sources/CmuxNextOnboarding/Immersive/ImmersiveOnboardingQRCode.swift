@@ -21,6 +21,7 @@ final class ImmersiveOnboardingQRCode {
     }
 
     private lazy var context = CIContext(options: [.useSoftwareRenderer: true])
+    private static let maxEntries = 32
     private var cache: [String: String] = [:]
 
     func dataURI(for payload: String) -> String? {
@@ -49,6 +50,7 @@ final class ImmersiveOnboardingQRCode {
         guard let image = bitmap.makeImage(),
               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return nil }
         let uri = "data:image/png;base64," + png.base64EncodedString()
+        if cache.count >= Self.maxEntries { cache.removeAll(keepingCapacity: true) }
         cache[payload] = uri
         return uri
     }

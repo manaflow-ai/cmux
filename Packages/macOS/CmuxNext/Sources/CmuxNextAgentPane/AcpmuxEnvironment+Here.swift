@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension AcpmuxEnvironment {
     /// Reads machine-wide presence and peer acknowledgements without starting a daemon.

@@ -51,15 +51,76 @@ pub fn parse_psi_some_avg10(text: &str) -> Option<f64> {
     line.split_whitespace().find_map(|w| w.strip_prefix("avg10=")?.parse().ok())
 }
 
-/// `/proc/meminfo`: MemAvailable / MemTotal.
+#[inline]
+fn parse_meminfo_kb_f64(rest: &str) -> Option<f64> {
+    rest.trim().trim_end_matches("kB").trim().parse::<f64>().ok()
+}
+
+#[inline]
+fn parse_meminfo_kb_u64(rest: &str) -> Option<u64> {
+    rest.trim().trim_end_matches("kB").trim().parse::<u64>().ok()
+}
+
+/// `/proc/meminfo`: MemAvailable / MemTotal (single-pass with early exit).
 pub fn parse_meminfo_available(text: &str) -> Option<f64> {
-    let kb = |key: &str| {
-        text.lines().find_map(|l| {
-            l.strip_prefix(key)?.trim().trim_end_matches("kB").trim().parse::<f64>().ok()
-        })
-    };
-    let total = kb("MemTotal:").filter(|t| *t > 0.0)?;
-    Some(kb("MemAvailable:")? / total)
+    let mut total: Option<f64> = None;
+    let mut avail: Option<f64> = None;
+    for l in text.lines() {
+        if total.is_none()
+            && let Some(rest) = l.strip_prefix("MemTotal:")
+        {
+            total = parse_meminfo_kb_f64(rest);
+        } else if avail.is_none()
+            && let Some(rest) = l.strip_prefix("MemAvailable:")
+        {
+            avail = parse_meminfo_kb_f64(rest);
+        }
+        if total.is_some() && avail.is_some() {
+            break;
+        }
+    }
+    let total = total.filter(|t| *t > 0.0)?;
+    Some(avail? / total)
+}
+
+/// Single-pass parse of both `available_ram_fraction` and `swap_used_bytes` from one `/proc/meminfo` read.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_meminfo_ram_and_swap(text: &str) -> (Option<f64>, Option<u64>) {
+    let mut mem_total: Option<f64> = None;
+    let mut mem_avail: Option<f64> = None;
+    let mut swap_total: Option<u64> = None;
+    let mut swap_free: Option<u64> = None;
+    for l in text.lines() {
+        let first = l.as_bytes().first().copied();
+        if first == Some(b'M') {
+            if mem_total.is_none()
+                && let Some(rest) = l.strip_prefix("MemTotal:")
+            {
+                mem_total = parse_meminfo_kb_f64(rest);
+            } else if mem_avail.is_none()
+                && let Some(rest) = l.strip_prefix("MemAvailable:")
+            {
+                mem_avail = parse_meminfo_kb_f64(rest);
+            }
+        } else if first == Some(b'S') {
+            if swap_total.is_none()
+                && let Some(rest) = l.strip_prefix("SwapTotal:")
+            {
+                swap_total = parse_meminfo_kb_u64(rest);
+            } else if swap_free.is_none()
+                && let Some(rest) = l.strip_prefix("SwapFree:")
+            {
+                swap_free = parse_meminfo_kb_u64(rest);
+            }
+        }
+        if mem_total.is_some() && mem_avail.is_some() && swap_total.is_some() && swap_free.is_some()
+        {
+            break;
+        }
+    }
+    let avail = mem_total.filter(|t| *t > 0.0).and_then(|t| mem_avail.map(|a| a / t));
+    let swap = swap_total.zip(swap_free).map(|(t, f)| t.saturating_sub(f).saturating_mul(1024));
+    (avail, swap)
 }
 
 /// `/proc/vmstat`: pages swapped out since boot (`pswpout`).
@@ -98,52 +159,107 @@ pub fn parse_vmstat_reclaim(text: &str) -> Option<Reclaim> {
     let mut r = Reclaim::default();
     let mut seen = false;
     for line in text.lines() {
-        let Some((key, value)) = line.split_once(' ') else { continue };
-        let Ok(n) = value.trim().parse::<u64>() else { continue };
-        if key.starts_with("allocstall") {
-            r.alloc_stalls = r.alloc_stalls.saturating_add(n);
-            seen = true;
-        } else if key == "pgscan_direct" {
-            r.direct_scanned = n;
-        } else if matches!(
-            key,
-            "workingset_refault" | "workingset_refault_anon" | "workingset_refault_file"
-        ) {
-            r.refaults = r.refaults.saturating_add(n);
+        let Some(&first) = line.as_bytes().first() else { continue };
+        match first {
+            b'a' => {
+                if let Some((key, value)) = line.split_once(' ')
+                    && key.starts_with("allocstall")
+                    && let Ok(n) = value.trim().parse::<u64>()
+                {
+                    r.alloc_stalls = r.alloc_stalls.saturating_add(n);
+                    seen = true;
+                }
+            }
+            b'p' => {
+                if let Some(value) = line.strip_prefix("pgscan_direct ")
+                    && let Ok(n) = value.trim().parse::<u64>()
+                {
+                    r.direct_scanned = n;
+                }
+            }
+            b'w' => {
+                if let Some((key, value)) = line.split_once(' ')
+                    && matches!(
+                        key,
+                        "workingset_refault"
+                            | "workingset_refault_anon"
+                            | "workingset_refault_file"
+                    )
+                    && let Ok(n) = value.trim().parse::<u64>()
+                {
+                    r.refaults = r.refaults.saturating_add(n);
+                }
+            }
+            _ => {}
         }
     }
     seen.then_some(r)
 }
 
-/// `/proc/meminfo`: (SwapTotal - SwapFree) / SwapTotal; none without swap.
+/// `/proc/meminfo`: (SwapTotal - SwapFree) / SwapTotal; none without swap (single-pass).
 pub fn parse_meminfo_swap_used(text: &str) -> Option<f64> {
-    let kb = |key: &str| {
-        text.lines().find_map(|l| {
-            l.strip_prefix(key)?.trim().trim_end_matches("kB").trim().parse::<f64>().ok()
-        })
-    };
-    let total = kb("SwapTotal:").filter(|t| *t > 0.0)?;
-    Some(((total - kb("SwapFree:")?) / total).clamp(0.0, 1.0))
+    let mut total: Option<f64> = None;
+    let mut free: Option<f64> = None;
+    for l in text.lines() {
+        if total.is_none()
+            && let Some(rest) = l.strip_prefix("SwapTotal:")
+        {
+            total = parse_meminfo_kb_f64(rest);
+        } else if free.is_none()
+            && let Some(rest) = l.strip_prefix("SwapFree:")
+        {
+            free = parse_meminfo_kb_f64(rest);
+        }
+        if total.is_some() && free.is_some() {
+            break;
+        }
+    }
+    let total = total.filter(|t| *t > 0.0)?;
+    Some(((total - free?) / total).clamp(0.0, 1.0))
 }
 
-/// `/proc/meminfo`: swap in use, SwapTotal - SwapFree, in bytes; none when either is missing.
+/// `/proc/meminfo`: swap in use, SwapTotal - SwapFree, in bytes; none when either is missing (single-pass).
 pub fn parse_meminfo_swap_used_bytes(text: &str) -> Option<u64> {
-    let kb = |key: &str| {
-        text.lines().find_map(|l| {
-            l.strip_prefix(key)?.trim().trim_end_matches("kB").trim().parse::<u64>().ok()
-        })
-    };
-    Some(kb("SwapTotal:")?.saturating_sub(kb("SwapFree:")?).saturating_mul(1024))
+    let mut total: Option<u64> = None;
+    let mut free: Option<u64> = None;
+    for l in text.lines() {
+        if total.is_none()
+            && let Some(rest) = l.strip_prefix("SwapTotal:")
+        {
+            total = parse_meminfo_kb_u64(rest);
+        } else if free.is_none()
+            && let Some(rest) = l.strip_prefix("SwapFree:")
+        {
+            free = parse_meminfo_kb_u64(rest);
+        }
+        if total.is_some() && free.is_some() {
+            break;
+        }
+    }
+    Some(total?.saturating_sub(free?).saturating_mul(1024))
 }
 
 /// `/proc/stat`'s aggregate `cpu` line as (all jiffies, idle jiffies). Idle counts
 /// `idle` and `iowait`; `guest` and `guest_nice` are already inside `user` and `nice`.
 pub fn parse_proc_stat_cpu(text: &str) -> Option<(u64, u64)> {
     let line = text.lines().find(|l| l.split_whitespace().next() == Some("cpu"))?;
-    let n: Vec<u64> = line.split_whitespace().skip(1).map_while(|w| w.parse().ok()).collect();
-    let idle = n.get(3)?.saturating_add(n.get(4).copied().unwrap_or(0));
-    let total = n.iter().take(8).fold(0u64, |sum, j| sum.saturating_add(*j));
-    Some((total, idle))
+    let mut total = 0u64;
+    let mut idle = 0u64;
+    let mut count = 0usize;
+    for w in line.split_whitespace().skip(1) {
+        let Ok(v) = w.parse::<u64>() else { break };
+        if count < 8 {
+            total = total.saturating_add(v);
+        }
+        if count == 3 || count == 4 {
+            idle = idle.saturating_add(v);
+        }
+        count += 1;
+        if count >= 8 {
+            break;
+        }
+    }
+    (count >= 4).then_some((total, idle))
 }
 
 /// The share of all CPUs busy between two [`parse_proc_stat_cpu`] readings (0..1).
@@ -158,10 +274,13 @@ pub fn cpu_busy(before: (u64, u64), after: (u64, u64)) -> Option<f64> {
 /// differences wrap too. None when no tick passed.
 #[cfg(any(target_os = "macos", test))]
 pub fn cpu_busy_ticks(before: [u32; 4], after: [u32; 4]) -> Option<f64> {
-    let d: Vec<u64> =
-        before.iter().zip(&after).map(|(b, a)| u64::from(a.wrapping_sub(*b))).collect();
-    let total: u64 = d.iter().sum();
-    let idle = *d.get(2)?;
+    let [b0, b1, b2, b3] = before;
+    let [a0, a1, a2, a3] = after;
+    let d0 = u64::from(a0.wrapping_sub(b0));
+    let d1 = u64::from(a1.wrapping_sub(b1));
+    let idle = u64::from(a2.wrapping_sub(b2));
+    let d3 = u64::from(a3.wrapping_sub(b3));
+    let total = d0 + d1 + idle + d3;
     (total > 0).then(|| (total - idle) as f64 / total as f64)
 }
 
@@ -465,30 +584,98 @@ mod platform {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::Sample;
+    use std::io::Read as _;
+
+    /// Reads a small `/proc` or `/sys` file into a stack buffer with a single `read()`
+    /// syscall (avoiding `std::fs::read_to_string`'s `statx` + 32B-doubling growth loop on
+    /// `st_size == 0` virtual files). Falls back to full read only if `buf` filled completely.
+    fn read_small_proc<const N: usize, T>(
+        path: &str,
+        buf: &mut [u8; N],
+        parse: impl FnOnce(&str) -> Option<T>,
+    ) -> Option<T> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let n = file.read(buf).ok()?;
+        if n < N {
+            let text = std::str::from_utf8(buf.get(..n)?).ok()?;
+            return parse(text);
+        }
+        let mut rest = Vec::with_capacity(N * 2);
+        rest.extend_from_slice(buf);
+        file.read_to_end(&mut rest).ok()?;
+        let text = std::str::from_utf8(&rest).ok()?;
+        parse(text)
+    }
+
+    /// Reads the first line of `/proc/stat` into a 512-byte stack buffer (avoids reading
+    /// 15-30 KB of per-CPU and interrupt lines on multi-core hosts).
+    fn read_proc_stat_head() -> Option<(u64, u64)> {
+        let mut file = std::fs::File::open("/proc/stat").ok()?;
+        let mut buf = [0u8; 512];
+        let n = file.read(&mut buf).ok()?;
+        if let Some(slice) = buf.get(..n)
+            && slice.contains(&b'\n')
+            && let Ok(text) = std::str::from_utf8(slice)
+            && let Some(parsed) = super::parse_proc_stat_cpu(text)
+        {
+            return Some(parsed);
+        }
+        let mut full = Vec::with_capacity(4096);
+        if let Some(slice) = buf.get(..n) {
+            full.extend_from_slice(slice);
+        }
+        file.read_to_end(&mut full).ok()?;
+        let text = std::str::from_utf8(&full).ok()?;
+        super::parse_proc_stat_cpu(text)
+    }
+
+    /// Reads `/proc/vmstat` into a pre-sized buffer (typically 12-18 KB) in 1-2 `read()` calls.
+    pub(crate) fn read_proc_into(path: &str, buf: &mut Vec<u8>) -> Option<()> {
+        let mut file = std::fs::File::open(path).ok()?;
+        buf.clear();
+        let cap = buf.capacity().max(24 * 1024);
+        if buf.capacity() < cap {
+            buf.reserve(cap - buf.capacity());
+        }
+        file.read_to_end(buf).ok()?;
+        Some(())
+    }
 
     pub(super) fn sample(logical_cpus: u32) -> Sample {
-        let read = |path: &str| std::fs::read_to_string(path).ok();
+        // Page size never changes while the process runs.
+        static PAGE_SIZE: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
         // SAFETY: sysconf has no preconditions.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        let swapout_bytes = read("/proc/vmstat")
-            .and_then(|s| super::parse_vmstat_pswpout(&s))
+        let page = *PAGE_SIZE.get_or_init(|| unsafe { libc::sysconf(libc::_SC_PAGESIZE) });
+
+        let mut vmstat_buf = Vec::with_capacity(24 * 1024);
+        let swapout_bytes = read_proc_into("/proc/vmstat", &mut vmstat_buf)
+            .and_then(|()| std::str::from_utf8(&vmstat_buf).ok())
+            .and_then(super::parse_vmstat_pswpout)
             .filter(|_| page > 0)
             .map(|pages| pages.saturating_mul(page as u64));
+
+        let mut psi_buf = [0u8; 512];
+        let psi_some_avg10 =
+            read_small_proc("/proc/pressure/memory", &mut psi_buf, super::parse_psi_some_avg10);
+
+        // Single open+read+parse of `/proc/meminfo` for both RAM and swap readings.
+        let mut mem_buf = [0u8; 4096];
+        let (available_ram_fraction, swap_used_bytes) =
+            read_small_proc("/proc/meminfo", &mut mem_buf, |s| {
+                Some(super::parse_meminfo_ram_and_swap(s))
+            })
+            .unwrap_or((None, None));
+
         Sample {
             performance_cores: None,
             physical_cores: None,
             logical_cpus,
             vm_pressure_level: None,
-            psi_some_avg10: read("/proc/pressure/memory")
-                .and_then(|s| super::parse_psi_some_avg10(&s)),
-            available_ram_fraction: read("/proc/meminfo")
-                .and_then(|s| super::parse_meminfo_available(&s)),
+            psi_some_avg10,
+            available_ram_fraction,
             swapout_bytes,
-            swap_used_bytes: read("/proc/meminfo")
-                .and_then(|s| super::parse_meminfo_swap_used_bytes(&s)),
-            cpu_busy: read("/proc/stat")
-                .and_then(|s| super::parse_proc_stat_cpu(&s))
-                .and_then(busy_since_last),
+            swap_used_bytes,
+            cpu_busy: read_proc_stat_head().and_then(busy_since_last),
             thermal_max_c: thermal_max_c(),
             ..Sample::default()
         }
@@ -503,15 +690,41 @@ mod platform {
         busy
     }
 
-    /// The hottest `/sys/class/thermal` zone, in degrees C.
+    /// The hottest `/sys/class/thermal` zone, in degrees C. Hardware thermal zone paths
+    /// under `/sys/class/thermal` are discovered once and read into a 64-byte stack buffer
+    /// (zero repeated `read_dir`/`getdents64` walks, zero heap `String` per zone).
     fn thermal_max_c() -> Option<f64> {
-        let zones = std::fs::read_dir("/sys/class/thermal").ok()?;
-        let texts: Vec<String> = zones
-            .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with("thermal_zone"))
-            .filter_map(|e| std::fs::read_to_string(e.path().join("temp")).ok())
-            .collect();
-        super::parse_thermal_millic_max(texts.iter().map(String::as_str))
+        static ZONE_PATHS: std::sync::OnceLock<Vec<std::path::PathBuf>> =
+            std::sync::OnceLock::new();
+        let paths = ZONE_PATHS.get_or_init(|| {
+            let Ok(zones) = std::fs::read_dir("/sys/class/thermal") else {
+                return Vec::new();
+            };
+            zones
+                .flatten()
+                .filter(|e| e.file_name().as_encoded_bytes().starts_with(b"thermal_zone"))
+                .map(|e| e.path().join("temp"))
+                .collect()
+        });
+        if paths.is_empty() {
+            return None;
+        }
+        let mut max_millic: Option<i64> = None;
+        let mut buf = [0u8; 64];
+        for path in paths {
+            let Ok(mut file) = std::fs::File::open(path) else {
+                continue;
+            };
+            let Ok(n) = file.read(&mut buf) else { continue };
+            let Some(slice) = buf.get(..n) else { continue };
+            let Ok(text) = std::str::from_utf8(slice) else { continue };
+            if let Ok(m) = text.trim().parse::<i64>()
+                && (1..=200_000).contains(&m)
+            {
+                max_millic = Some(max_millic.map_or(m, |cur| cur.max(m)));
+            }
+        }
+        max_millic.map(|m| m as f64 / 1000.0)
     }
 }
 

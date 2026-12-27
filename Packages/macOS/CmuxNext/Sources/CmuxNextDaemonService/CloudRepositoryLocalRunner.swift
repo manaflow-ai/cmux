@@ -1,5 +1,6 @@
-public import CmuxNextAgentPane
-public import CmuxNextDaemon
+import CmuxNextAgentPane
+import CmuxNextCompat
+import CmuxNextDaemon
 public import Foundation
 
 /// The app's local repository catalog bridge. Keeping the daemon request here leaves the app
@@ -10,6 +11,6 @@ extension DaemonService {
         let value = try await perform("cloud.repo.local") { connection in
             try await connection.request(AgentPaneCloudRepositoryLocalRequest(), timeout: .seconds(30))
         }
-        return try JSONEncoder().encode(value)
+        return try JSONCoders.encode(value)
     }
 }

@@ -135,6 +135,30 @@ cmux_next_cas_settings() {
   fi
 }
 
+# Probe the host's managed fleet-cas daemon and print its plugin settings
+# (COMPILATION_CACHE_CAS_PATH, COMPILATION_CACHE_ENABLE_PLUGIN,
+# COMPILATION_CACHE_REMOTE_SERVICE_PATH) when live and not opted out.
+# Prints nothing when unavailable or disabled so callers keep local CAS.
+cmux_next_fleet_cas_plugin_settings() {
+  [[ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 && "${CMUX_CI_FLEET_CACHE_OFF:-}" != 1 ]] || return 0
+  local fleet_root="${FLEET_CAS_ROOT:-${CMUX_FLEET_CAS_ROOT:-/Users/Shared/cmux-build-fleet/xcode}}"
+  local settings_helper="${CMUX_FLEET_CAS_SETTINGS:-$fleet_root/bin/fleet-cas-settings.sh}"
+  local socket="${CMUX_FLEET_CAS_SOCKET:-$fleet_root/fleet-cas.sock}"
+  [[ -x "$settings_helper" && -S "$socket" ]] || return 0
+  local helper_output="" setting plugin_ok=0 remote_ok=0
+  local plugin_lines=()
+  helper_output="$("$settings_helper" "$socket" 2>/dev/null | head -n 8)" || helper_output=""
+  while IFS= read -r setting; do
+    case "$setting" in
+      COMPILATION_CACHE_ENABLE_PLUGIN=YES) plugin_ok=1; plugin_lines+=("$setting") ;;
+      COMPILATION_CACHE_REMOTE_SERVICE_PATH=/*) remote_ok=1; plugin_lines+=("$setting") ;;
+    esac
+  done < <(printf '%s\n' "$helper_output")
+  if (( plugin_ok && remote_ok )); then
+    printf '%s\n' "COMPILATION_CACHE_CAS_PATH=$fleet_root/cas" "${plugin_lines[@]}"
+  fi
+}
+
 # Whether a failed build's log shows the cache itself failing (not the code).
 # Usage: cmux_next_cas_failed <log>
 cmux_next_cas_failed() {

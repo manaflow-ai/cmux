@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_swift_test_compile_handoff.py"
+lane = "manual"
+reason = "Step-table unit test for [step.swift-test-compile] --handoff in ci/steps.toml. Run it yourself: python3 -I tests/test_ci_swift_test_compile_handoff.py"

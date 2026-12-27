@@ -1,6 +1,7 @@
 // Unified draggable Add a Device & Pair Another Machine React sheet (`cmux-page://cmux.add-device/`).
 // Uses real cmux UI primitives (Button, Input, Switch, Icon) inside AddDeviceSheetPanel's 20px
 // continuous glass shell, mirroring CloudPricingSheetPage.tsx.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
 import { ADD_DEVICE_ICONS } from "./addDeviceIcons";
@@ -8,6 +9,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Switch } from "../../ui/Switch";
 import { focusRoute } from "../../ui/focusRoute";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 import { AddDeviceOps, type AddDevicePlatformId, type AddDeviceSnapshot, type PairInvitePhase } from "./types";
 
@@ -110,11 +112,10 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       if (height > 0) void client.call(AddDeviceOps.ready, { height }).catch(() => undefined);
     };
     const frame = requestAnimationFrame(reportSize);
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(reportSize) : null;
-    if (rootRef.current) observer?.observe(rootRef.current);
+    const stopResize = rootRef.current ? observeElementResize(rootRef.current, reportSize) : undefined;
     return () => {
       cancelAnimationFrame(frame);
-      observer?.disconnect();
+      stopResize?.();
     };
   }, [client, snapshot?.screen, snapshot?.invite?.kind, showQr, installMode]);
 
@@ -125,13 +126,11 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
   useEffect(() => {
     if (showingExpiry === null) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
+    return startVisibleInterval(() => {
       const now = Date.now();
       setNowMs(now);
       if (now >= showingExpiry) void refresh();
     }, 1000);
-    return () => window.clearInterval(id);
   }, [showingExpiry, refresh]);
 
   // Focus pairing code input when navigating to Enter a pairing code.

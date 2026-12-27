@@ -17,6 +17,30 @@ impl Hub {
         "inbox_removed",
     ];
 
+    /// Warms an open, non-cold chat's inbox in the background after log load; re-checks cold
+    /// and closed state inside the blocking task so a chat archived meanwhile is never unpacked.
+    pub(in crate::hub) fn warm_inbox_in_background(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.hub_ref.get().is_none()
+            || session.read_meta(|m| m.status == SessionStatus::Closed || m.cold.is_some())
+            || session.inbox_loaded.load(Ordering::Acquire)
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let hub = self.clone();
+        let session = session.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::qos::background(|| {
+                if !hub.shutting_down()
+                    && session.read_meta(|m| m.status != SessionStatus::Closed && m.cold.is_none())
+                    && !hub.store.is_cold(&session.id)
+                {
+                    drop(session.inbox());
+                }
+            });
+        });
+    }
+
     /// The inbox from the session's log (`restore_queue`): every message, read and noticed as
     /// the log says. Run again, it adds only what it does not hold.
     ///
@@ -58,7 +82,8 @@ impl Hub {
         > = Default::default();
         // The senders read so far, each held once: a chat's messages come from a few senders,
         // and a copy per message held 169 MB of a 709 MB start (heap sample, 2,020 chats).
-        let mut senders: Vec<std::sync::Arc<Value>> = Vec::new();
+        let mut senders: std::collections::VecDeque<std::sync::Arc<Value>> =
+            std::collections::VecDeque::new();
         let kinds = Self::INBOX_KINDS;
         let mut visit = |e: EventRecord| {
             counts.restore(&e);
@@ -405,9 +430,27 @@ impl Hub {
                 }
             }
         } else {
-            // Keep the keyed store path as a recovery fallback if the one-time index load fails.
+            // Keep the keyed store path as an exact fallback when historical records may
+            // participate or when the index load fails. Track noticePromptId from matching
+            // inbox_noticed rows so inbox_returned/inbox_answered rows without promptIds join too.
+            let mut keep_notices: HashSet<String> = HashSet::new();
+            let mut any_unread = false;
             let keep = &mut |h: &crate::store::KindHead<'_>| -> bool {
-                h.unread || h.prompt_id == Some(prompt_id) || h.names(|p| p == prompt_id)
+                if h.unread {
+                    any_unread = true;
+                    return true;
+                }
+                let matched = h.prompt_id == Some(prompt_id)
+                    || h.names(|p| p == prompt_id)
+                    || h.notice_prompt_id.is_some_and(|id| keep_notices.contains(id))
+                    || (any_unread && matches!(h.kind, "inbox_returned" | "inbox_answered"));
+                if matched
+                    && h.kind == "inbox_noticed"
+                    && let Some(id) = h.notice_prompt_id
+                {
+                    keep_notices.insert(id.to_owned());
+                }
+                matched
             };
             let _ = self.scan_for_rebuild_keyed(session, kinds, keep, &mut visit);
         }
@@ -600,19 +643,20 @@ const SENDERS_SHARED: usize = 32;
 /// `sender` held once across a restore's messages: the one already read when it is equal, else
 /// a new one kept for the messages after it.
 fn intern_sender(
-    senders: &mut Vec<std::sync::Arc<Value>>,
+    senders: &mut std::collections::VecDeque<std::sync::Arc<Value>>,
     sender: &Value,
 ) -> std::sync::Arc<Value> {
-    if let Some(at) = senders.iter().position(|s| **s == *sender) {
-        let shared = senders.remove(at);
-        senders.push(shared.clone());
+    if let Some(at) = senders.iter().position(|s| **s == *sender)
+        && let Some(shared) = senders.remove(at)
+    {
+        senders.push_back(shared.clone());
         return shared;
     }
     if senders.len() == SENDERS_SHARED {
-        senders.remove(0);
+        senders.pop_front();
     }
     let shared = std::sync::Arc::new(sender.clone());
-    senders.push(shared.clone());
+    senders.push_back(shared.clone());
     shared
 }
 
@@ -622,7 +666,7 @@ mod intern_sender_tests {
 
     #[test]
     fn equal_senders_share_one_value() {
-        let mut senders = Vec::new();
+        let mut senders = std::collections::VecDeque::new();
         let a = json!({"label": "lane-1", "relay": {"by": "mesh-hub"}});
         let b = json!({"label": "lane-2"});
         let first = intern_sender(&mut senders, &a);

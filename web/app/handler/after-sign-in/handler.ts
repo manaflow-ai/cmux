@@ -25,6 +25,7 @@ import {
 } from "../native-handoff-cookie";
 import { requestOrigin } from "../../lib/request-origin";
 import { hasAuthRateLimitSignal } from "../../../services/vms/authErrors";
+import { NATIVE_SESSION_EXPIRES_IN_MILLIS } from "../../lib/native-session";
 
 const ANONYMOUS_IF_EXISTS = "anonymous-if-exists[deprecated]" as const;
 
@@ -319,9 +320,6 @@ function switchAccountHref(request: NextRequest): string | null {
   signOut.searchParams.set("after_auth_return_to", `${nativeSignIn.pathname}${nativeSignIn.search}`);
   return `${signOut.pathname}${signOut.search}`;
 }
-
-/** Lifetime of a session minted for the native app. */
-const NATIVE_SESSION_EXPIRES_IN_MILLIS = 30 * 24 * 60 * 60 * 1000;
 
 type ResolvedUser =
   | { readonly kind: "user"; readonly user: StackAuthUserLike | null; readonly lookupFailed?: boolean }

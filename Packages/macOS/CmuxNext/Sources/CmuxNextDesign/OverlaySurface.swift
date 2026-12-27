@@ -28,8 +28,7 @@ public final class OverlaySurfaceView: NSView {
     /// fill and rim over its glass or blur. Overlays without text (the drop
     /// target, dock backdrop) are not cards and stay see-through.
     public let isCard: Bool
-    private var materialView: NSView?
-    private var tintView: NSView?
+    private var materialView: NSView?; private var tintView: NSView?; private var shadowPathCache = ShadowPathCache()
     /// How the glass is tinted: the theme's tint, or the shared neutral glass
     /// (``FloatingGlassStyle``) with its rim.
     public let tone: OverlayTone
@@ -72,10 +71,8 @@ public final class OverlaySurfaceView: NSView {
         didSet { if castShadow != oldValue { applyShadow() } }
     }
 
-    public override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        if castShadow != nil { applyShadow() }
-    }
+    public override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); if castShadow != nil { applyShadow() } }
+    public override func layout() { super.layout(); if castShadow != nil { applyShadow() } }
 
     /// The vibrancy fallback blurs what is behind the window instead of the window's own
     /// content: set it for a surface that is the whole content of a clear window of its own
@@ -307,7 +304,7 @@ public final class OverlaySurfaceView: NSView {
         guard let layer else { return }
         guard let shadow = castShadow else {
             layer.shadowOpacity = 0
-            layer.shadowPath = nil
+            shadowPathCache.update(layer: layer, active: false, cornerRadius: 0)
             return
         }
         layer.masksToBounds = false
@@ -315,7 +312,7 @@ public final class OverlaySurfaceView: NSView {
         layer.shadowOpacity = Float(shadow.alpha)
         layer.shadowRadius = shadow.layerRadius
         layer.shadowOffset = shadow.layerOffset(flipped: isFlipped)
-        layer.shadowPath = CGPath(roundedRect: bounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+        shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: cornerRadius)
     }
 
     private func applyShape() {

@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 extension BinaryFloatingPoint {
     /// Rounded and clamped to Int32 for C APIs: NaN is 0 and infinities

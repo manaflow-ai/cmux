@@ -184,20 +184,34 @@ def scan(root):
     work = []
     for tree in TREES:
         base = os.path.join(root, tree)
-        for directory, dirs, files in os.walk(base):
-            rel_dir = os.path.relpath(directory, root)
-            prefix = "" if rel_dir == "." else rel_dir + "/"
-            dirs[:] = [
-                d for d in dirs
-                if d not in _SKIP_DIR_NAMES and not (prefix + d + "/").startswith(SKIP)
-            ]
-            for name in files:
-                if not name.endswith(EXTENSIONS) or ".gallery." in name or ".test." in name:
-                    continue
-                rel = prefix + name
-                if rel.startswith(SKIP):
-                    continue
-                work.append((rel, os.path.join(directory, name), name))
+        if not os.path.isdir(base):
+            continue
+        tree_clean = tree.strip("/")
+        init_prefix = "" if not tree_clean or tree_clean == "." else f"{tree_clean}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in _SKIP_DIR_NAMES:
+                                    sub_prefix = f"{prefix}{name}/"
+                                    if not sub_prefix.startswith(SKIP):
+                                        stack.append((entry.path, sub_prefix))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(EXTENSIONS) or ".gallery." in name or ".test." in name:
+                            continue
+                        rel = f"{prefix}{name}"
+                        if rel.startswith(SKIP):
+                            continue
+                        work.append((rel, entry.path, name))
+            except OSError:
+                pass
     global _SB_SCAN_WORK
     prev_work = _SB_SCAN_WORK
     _SB_SCAN_WORK = work

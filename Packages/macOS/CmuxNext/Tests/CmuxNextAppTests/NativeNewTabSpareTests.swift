@@ -1,3 +1,4 @@
+import CmuxNextAgentLanes
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextAgentPane

@@ -71,7 +71,7 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
 
     /// The files, with the brain's offered models and efforts when its
     /// daemon answers.
-    public func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+    @concurrent public func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         let snapshot = files.snapshot()
         guard let connection = await connection() else { return snapshot }
         guard let report = try? await ChiefControlClient(connection).chiefEngine(chief: chief) else {
@@ -92,7 +92,7 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
         return try await HomeChiefAutomationCalls.update(id, action, on: connection, chief: chief)
     }
 
-    public func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+    @concurrent public func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         // The daemon's operation catalog has no `computer` field yet: this one goes to the brain's tools socket,
         // the same line the daemon would forward (chief_control.rs tool_line).
         if fields.count == 1, let computer = fields["computer"] {
@@ -190,7 +190,7 @@ public nonisolated struct HomeChiefRemoteEngine: HomeChiefEngineSource {
         self.files = files
     }
 
-    public func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+    @concurrent public func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         guard let connection = await connection() else { throw .unreachable }
         do {
             return snapshot(try await ChiefControlClient(connection).chiefEngine())
@@ -201,7 +201,7 @@ public nonisolated struct HomeChiefRemoteEngine: HomeChiefEngineSource {
         }
     }
 
-    public func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+    @concurrent public func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         guard let connection = await connection() else { throw .unreachable }
         return snapshot(try await HomeChiefEngineSet.send(fields, on: connection))
     }

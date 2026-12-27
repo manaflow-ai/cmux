@@ -1,5 +1,5 @@
-public import AppKit
-public import CmuxNextWakeups
+import AppKit
+import CmuxNextWakeups
 
 /// Holds the launch's New Tab spare (CmuxNextApp's `NewTabSparePool`) until the restored chat pages on screen
 /// drew their first frame, or ``deadline``. Made beside them, the spare's page loaded in WebKit at the same time,

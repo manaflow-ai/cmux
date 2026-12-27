@@ -1,4 +1,5 @@
-public import Foundation
+import Foundation
+import CmuxNextCompat
 
 /// Screen Sharing's machine picker, as Rust decides (`cloud_identity_screen_picker`, cmux-cloud-config
 /// `screen_picker`): the new tab ⌄ menu's Screen Sharing ▸ lists every machine this Mac has a viewer
@@ -54,9 +55,9 @@ public struct ScreenPicker: Sendable, Equatable {
     /// Screen Sharing row (the Screen Sharing page), as before the picker.
     public static func make(_ machines: [Machine]) -> ScreenPicker {
         struct Request: Encodable { var machines: [Machine] }
-        guard let data = try? JSONEncoder().encode(Request(machines: machines)),
+        guard let data = try? JSONCoders.encode(Request(machines: machines)),
               let answer = AppRules.call("cloud_identity_screen_picker", data),
-              let rows = try? JSONDecoder().decode([Row].self, from: answer) else { return ScreenPicker(rows: []) }
+              let rows = try? JSONCoders.decode([Row].self, from: answer) else { return ScreenPicker(rows: []) }
         return ScreenPicker(rows: rows)
     }
 }

@@ -22,6 +22,7 @@ struct NoWebViewDialogsTests {
         "CmuxNextApp/IconPicker/IconPickerService.swift": "the icon picker, a picker popover, no dialog",
         "CmuxNextServer/ServerPage/ServerPanelPopover.swift": "the menu bar item's server panel, a status popover, no dialog",
         "CmuxNextOnboarding/Immersive/ImmersiveOnboardingController.swift": "the immersive onboarding's stage windows (#75091), windows with pages, no dialog",
+        "CmuxNextOnboarding/SetupModal/SetupModalController.swift": "the first run's setup page (#86725), the onboarding page over the first workspace's whole window, no dialog",
         "CmuxNextPages/GlassParity/GlassParityPlayground.swift": "Debug: Liquid Glass Parity, a DEV and NIGHTLY playground window laying native and web glass side by side, no dialog",
     ].merging(reactSheets) { listed, _ in listed }
 

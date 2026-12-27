@@ -124,12 +124,15 @@ impl Brief {
 /// surface, another device) is refused busy instead of starting the helper twice.
 #[derive(Default)]
 pub(crate) struct Resumes(
-    Mutex<HashMap<String, Vec<(String, Brief)>>>,
+    Mutex<HashMap<String, std::collections::VecDeque<(String, Brief)>>>,
     Mutex<HashSet<(String, String)>>,
 );
 
 impl Resumes {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<(String, Brief)>>> {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, std::collections::VecDeque<(String, Brief)>>>
+    {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
@@ -140,9 +143,9 @@ impl Resumes {
         let before = subs.iter().find(|(i, _)| i == id).map(|(_, b)| b.clone());
         if before.is_none() {
             if subs.len() >= MAX_BRIEFS {
-                subs.remove(0);
+                subs.pop_front();
             }
-            subs.push((id.to_owned(), Brief::default()));
+            subs.push_back((id.to_owned(), Brief::default()));
         }
         let mut now = Brief::default();
         if let Some((_, brief)) = subs.iter_mut().find(|(i, _)| i == id) {

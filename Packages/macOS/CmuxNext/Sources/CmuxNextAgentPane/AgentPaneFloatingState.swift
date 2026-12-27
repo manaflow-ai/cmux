@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 
 /// What Start Agent's floating chat (cx-b9qi) draws around its chat, pushed
 /// as the `floatingState` event whenever it changes (the page's

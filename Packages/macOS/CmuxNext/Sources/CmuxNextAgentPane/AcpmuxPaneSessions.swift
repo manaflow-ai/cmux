@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// The sessions this pane started or shows (b, ad349): `_acpmux/kill`, `permission_respond` and

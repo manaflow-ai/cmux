@@ -4,7 +4,7 @@
 use super::*;
 
 /// Clears `slot` when it names `turn_id`; whether it did.
-fn take_if_turn(slot: &StdMutex<Option<String>>, turn_id: &str) -> bool {
+fn take_if_turn(slot: &crate::fast_mutex::FastMutex<Option<String>>, turn_id: &str) -> bool {
     let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
     if slot.as_deref() == Some(turn_id) {
         *slot = None;
@@ -688,6 +688,7 @@ impl Hub {
         // Where the next daemon's adoption of its host reads the log from (`hosts/checkpoint.rs`).
         self.checkpoint_at_turn_end(session, child);
         self.advance_restore_point_at_turn_end(session);
+        self.check_antigravity_rss_recycle(session, child);
         self.send_offer_result(session);
         self.lane_turn_ended(session, true, turn);
         self.inbox_turn_ended(session, true);
@@ -928,6 +929,8 @@ impl Hub {
     /// summary), so `wait` can report a failed turn after it resolves.
     pub(in crate::hub) fn record_last_turn(&self, session: &Session, turn_result: &Value) {
         let last = last_turn_of(turn_result, now_ms());
+        // What a staged rollout reads of this build (`turn_ends.rs`).
+        self.count_turn_end(session, turn_result);
         // Its next gap starts (`residency.rs`).
         self.rhythm_turn_ended(session);
         self.lane_report_record_result(&session.id, turn_result);

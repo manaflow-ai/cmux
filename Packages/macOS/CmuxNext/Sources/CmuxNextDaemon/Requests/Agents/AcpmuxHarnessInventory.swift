@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The cached, non-secret harness facts reported by one machine's acpmux owner.
 ///

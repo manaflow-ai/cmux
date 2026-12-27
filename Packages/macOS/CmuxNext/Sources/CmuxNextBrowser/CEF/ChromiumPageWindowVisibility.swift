@@ -95,11 +95,7 @@ nonisolated enum ChromiumPageWindowVisibility {
     }
 
     /// Whether `window` is an embedded page window (its class answers the fork's getter, and it says yes).
-    static func isEmbeddedPage(_ window: NSWindow) -> Bool {
-        let sel = ChromiumPageWindowOcclusion.embeddedSelector
-        guard let method = class_getInstanceMethod(object_getClass(window), sel) else { return false }
-        return unsafeBitCast(method_getImplementation(method), to: Query.self)(window, sel)
-    }
+    static func isEmbeddedPage(_ window: NSWindow) -> Bool { ChromiumPageWindowMissionControl.isEmbeddedPage(window) }
 
     /// Posts an occlusion change for each embedded page window of `parent`, whose own occlusion changed: the page
     /// windows answer from it (``followParentWindow(_:)``), and Chromium reads a window's state only on that

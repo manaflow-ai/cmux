@@ -8,7 +8,7 @@
 //! `mail`, ...) is kept in `extra` and written back as it came.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Number, Value};
 
 /// Lifecycle (feed.md 3.6). Answered, cancelled and expired are final.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -124,13 +124,13 @@ impl Poster {
 
     fn to_value(&self) -> Value {
         let mut object = self.extra.clone();
-        object.insert("kind".into(), json!(self.kind));
-        object.insert("label".into(), json!(self.label));
+        object.insert("kind".to_owned(), Value::String(self.kind.clone()));
+        object.insert("label".to_owned(), Value::String(self.label.clone()));
         if let Some(harness) = &self.harness {
-            object.insert("harness".into(), json!(harness));
+            object.insert("harness".to_owned(), Value::String(harness.clone()));
         }
         if let Some(scope) = &self.scope {
-            object.insert("scope".into(), json!(scope));
+            object.insert("scope".to_owned(), Value::String(scope.clone()));
         }
         Value::Object(object)
     }
@@ -202,7 +202,7 @@ fn string(value: Option<Value>) -> Option<String> {
 }
 
 fn opt(value: Option<i64>) -> Value {
-    value.map_or(Value::Null, |n| json!(n))
+    value.map_or(Value::Null, |n| Value::Number(Number::from(n)))
 }
 
 impl FeedItem {
@@ -327,32 +327,38 @@ impl FeedItem {
         let mut put = |key: &str, value: Value| {
             object.insert(key.to_owned(), value);
         };
-        put("id", json!(self.id));
-        put("home", json!(self.home));
-        put("type", json!(if self.is_request() { "request" } else { "notice" }));
-        put("kind", json!(self.kind));
-        put("title", json!(self.title));
-        put("body", json!(self.body));
+        put("id", Value::String(self.id.clone()));
+        put("home", Value::String(self.home.clone()));
+        put("type", Value::String(if self.is_request() { "request" } else { "notice" }.to_owned()));
+        put("kind", Value::String(self.kind.clone()));
+        put("title", Value::String(self.title.clone()));
+        put("body", Value::String(self.body.clone()));
         put("prompt", self.prompt.clone());
-        put("priority", json!(self.priority.as_str()));
-        put("dedupe_key", self.dedupe_key.as_ref().map_or(Value::Null, |key| json!(key)));
-        put("thread", self.thread.as_ref().map_or(Value::Null, |thread| json!(thread)));
+        put("priority", Value::String(self.priority.as_str().to_owned()));
+        put(
+            "dedupe_key",
+            self.dedupe_key.as_ref().map_or(Value::Null, |key| Value::String(key.clone())),
+        );
+        put(
+            "thread",
+            self.thread.as_ref().map_or(Value::Null, |thread| Value::String(thread.clone())),
+        );
         put("context", Value::Object(self.context.clone()));
         put("attachments", Value::Array(self.attachments.clone()));
         put("actions", Value::Array(self.actions.clone()));
         put("expires_at", opt(self.expires_at));
         put("poster", self.poster.to_value());
-        put("state", json!(self.state.as_str()));
+        put("state", Value::String(self.state.as_str().to_owned()));
         put("answer", self.answer.clone().unwrap_or(Value::Null));
         put("cancel", self.cancel.clone().unwrap_or(Value::Null));
         put("read_at", opt(self.read_at));
         put("seen_at", opt(self.seen_at));
         put("archived_at", opt(self.archived_at));
         put("snoozed_until", opt(self.snoozed_until));
-        put("count", json!(self.count));
-        put("revision", json!(self.revision));
-        put("created_at", json!(self.created_at));
-        put("updated_at", json!(self.updated_at));
+        put("count", Value::Number(Number::from(self.count)));
+        put("revision", Value::Number(Number::from(self.revision)));
+        put("created_at", Value::Number(Number::from(self.created_at)));
+        put("updated_at", Value::Number(Number::from(self.updated_at)));
         put("closed_at", opt(self.closed_at));
         Value::Object(object)
     }

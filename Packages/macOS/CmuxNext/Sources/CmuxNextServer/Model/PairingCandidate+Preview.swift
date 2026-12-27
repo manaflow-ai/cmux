@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension PairingCandidate {
     /// The pairing capability of a server that runs a user's Chief (`optchat-chief cloud pair`).

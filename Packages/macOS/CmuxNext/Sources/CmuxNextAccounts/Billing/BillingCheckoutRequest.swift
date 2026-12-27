@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// The body of `POST /api/billing/checkout` (web, native checkout): the plan,
 /// the team for a Team plan, and the app's callback scheme, so the success page's "Open cmux"

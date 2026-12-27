@@ -579,3 +579,7 @@ fn look_ahead(events: &[Event], lookahead_us: u64) -> Vec<Event> {
     moved.sort_by_key(|(intent, event)| (event.t_us, *intent));
     moved.into_iter().map(|(_, event)| event).collect()
 }
+
+#[cfg(test)]
+#[path = "bench_tests.rs"]
+mod bench_tests;

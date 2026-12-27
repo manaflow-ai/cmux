@@ -83,7 +83,7 @@ struct LegacyChannelSession: Sendable {
               Self.workspaces(at: legacy, touchedOnly: false) > 0,
               isUntouched(session: session, in: stateDirectory) else { return false }
         let record = ["session": Self.session, "state_root": legacyRoot.path,
-                      "adopted_at": ISO8601DateFormatter().string(from: Date())]
+                      "adopted_at": Date().formatted(.iso8601)]
         guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) else { return false }
         do {
             try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)

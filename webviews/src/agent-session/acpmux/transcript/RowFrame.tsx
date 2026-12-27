@@ -235,7 +235,7 @@ export const RowFrame = React.memo(function RowFrame({
   compositedTop?: boolean;
   rowWidth: number;
   expanded: boolean;
-  observer: ResizeObserver | undefined;
+  observer: Pick<ResizeObserver, "observe" | "unobserve" | "disconnect"> | undefined;
   queueDrawn: QueueDrawn;
   /// This thinking row belongs to a prompt that entered on the current send. It may be separated
   /// from that prompt by finished activity rows, so the style cannot rely on adjacent siblings.

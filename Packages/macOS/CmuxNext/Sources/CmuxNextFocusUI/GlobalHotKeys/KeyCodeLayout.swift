@@ -1,6 +1,6 @@
-package import AppKit
-package import Carbon.HIToolbox
-package import CmuxNextActions
+import AppKit
+import Carbon.HIToolbox
+import CmuxNextActions
 
 /// Maps a `Shortcut` key character to the virtual key code that types it.
 /// Carbon hot keys name physical keys, while shortcuts name characters, so

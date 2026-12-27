@@ -1,5 +1,5 @@
 public import CmuxNextBrowserImport
-public import Foundation
+import Foundation
 
 /// A kind of thing on this Mac that cmux can bring over.
 public nonisolated enum ImportSourceKind: String, Codable, Sendable, CaseIterable, Hashable {

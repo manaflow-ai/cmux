@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A chat that opened without its folder (cx-nn3e.1): acpmux's `_acpmux/chat_open` said the
 /// person must pick one (the recorded folder was deleted or moved, or the chat recorded none).

@@ -52,12 +52,14 @@ pub enum TerminalDeviceKind {
     Windows,
     #[default]
     Unknown,
+    /// An Android phone or tablet.
+    Android,
 }
 
 impl TerminalDeviceKind {
     /// Phones and tablets defer to a desktop of the same user.
     pub fn is_handheld(self) -> bool {
-        matches!(self, Self::Iphone | Self::Ipad)
+        matches!(self, Self::Iphone | Self::Ipad | Self::Android)
     }
 
     /// A Mac, a TUI, or the desktop app on Linux or Windows: a handheld of
@@ -76,6 +78,7 @@ impl TerminalDeviceKind {
             Self::Linux => "linux",
             Self::Windows => "windows",
             Self::Unknown => "unknown",
+            Self::Android => "android",
         }
     }
 
@@ -84,7 +87,7 @@ impl TerminalDeviceKind {
     /// release, so later kinds read as [`Self::Unknown`].
     pub fn for_closed_clients(self) -> Self {
         match self {
-            Self::Linux | Self::Windows => Self::Unknown,
+            Self::Linux | Self::Windows | Self::Android => Self::Unknown,
             kind => kind,
         }
     }
@@ -99,6 +102,7 @@ impl TerminalDeviceKind {
             "browser" => Self::Browser,
             "linux" => Self::Linux,
             "windows" => Self::Windows,
+            "android" => Self::Android,
             _ => Self::Unknown,
         }
     }

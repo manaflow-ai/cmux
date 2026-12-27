@@ -3,7 +3,11 @@ public import CmuxNextDesign
 
 extension RemoteLayerPaneView: KeyFamilyFollowing {
     /// The window gained or lost the keyboard (another window, another app): the helper draws active or inactive.
-    public func keyFamilyChanged(inactive: Bool) { reportActivation() }
+    /// The window the person works in is never covered, so the pane says again whether it shows.
+    public func keyFamilyChanged(inactive: Bool) {
+        reportActivation()
+        session?.reportVisibility()
+    }
 }
 
 extension RemoteLayerPaneView: PanePointerFollowing {

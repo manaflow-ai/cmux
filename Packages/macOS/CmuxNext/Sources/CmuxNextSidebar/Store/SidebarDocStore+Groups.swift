@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 import Foundation
 
 /// Group edits and adopt-then-move on the sidebar document

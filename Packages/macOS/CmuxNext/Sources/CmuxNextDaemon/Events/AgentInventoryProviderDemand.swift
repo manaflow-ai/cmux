@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// Permissioned demand for cache invalidations on one registered provider transport.
 public nonisolated struct AgentInventoryProviderDemand: Codable, Sendable, Equatable {
@@ -23,7 +24,7 @@ public nonisolated struct AgentInventoryProviderDemand: Codable, Sendable, Equat
     }
 
     static func payload(line: Data) -> JSONValue {
-        guard let demand = try? WireCoding.decoder().decode(Self.self, from: line) else { return .null }
+        guard let demand = try? JSONCoders.decode(Self.self, from: line) else { return .null }
         return .object(["sequence": .string(String(demand.sequence)), "enabled": .bool(demand.enabled)])
     }
 }

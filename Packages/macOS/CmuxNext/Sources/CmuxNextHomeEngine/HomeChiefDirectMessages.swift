@@ -1,6 +1,6 @@
 public import CmuxHomeCore
 public import CmuxNextDaemon
-public import Foundation
+import Foundation
 
 /// The person's direct message with each of this Mac's Chiefs, so every Chief is in the Home list
 /// (its rows are conversations) from the moment it is made, not only after its first message.

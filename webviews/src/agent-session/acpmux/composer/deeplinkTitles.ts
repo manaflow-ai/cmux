@@ -205,6 +205,8 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
   /// True once any chip DOM element carries `data-selected`, so typing with an empty selection or
   /// a draft with no chips skips the `querySelectorAll` walk on every keystroke.
   let hasMarked = false;
+  /// Cleanup for an in-flight pointer selection drag across chips, cancelled on plugin destroy.
+  let activeDragStop: (() => void) | undefined;
 
   /// Marks each chip's title end a selection covers (markdownField.css draws it as selected text).
   const markSelected = (view: EditorView) => {
@@ -240,10 +242,14 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
     const chip = decorate(view.state).chips.find((each) => (front ? each.from : each.to) === at);
     if (!chip) return undefined;
     // Its two parts, drawn as one chip: the front (the icon) and the title end (the wash and title).
-    const rects: DOMRect[] = [];
-    for (const each of view.dom.querySelectorAll(`.${TITLED_START_CLASS}, .${TITLED_CLASS}`)) {
-      const edge = each.classList.contains(TITLED_START_CLASS) ? chip.from : chip.to;
-      if (view.posAtDOM(each, 0) === edge) rects.push(...each.getClientRects());
+    const rects: DOMRect[] = [...part.getClientRects()];
+    const otherClass = front ? TITLED_CLASS : TITLED_START_CLASS;
+    const otherEdge = front ? chip.to : chip.from;
+    for (const each of view.dom.querySelectorAll(`.${otherClass}`)) {
+      if (view.posAtDOM(each, 0) === otherEdge) {
+        rects.push(...each.getClientRects());
+        break;
+      }
     }
     return rects.length ? { chip, rects } : undefined;
   };
@@ -251,10 +257,20 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
   /// The end of a chip a pointer at `x`, `y` stands at: before it on its left half, after it on its
   /// right. A title that wraps is halved on the pointer's line alone.
   const sideOf = (hit: { chip: Chip; rects: DOMRect[] }, x: number, y: number) => {
-    const line = hit.rects.filter((rect) => y >= rect.top && y <= rect.bottom);
-    const rects = line.length ? line : hit.rects;
-    const left = Math.min(...rects.map((rect) => rect.left));
-    const right = Math.max(...rects.map((rect) => rect.right));
+    let lineLeft = Infinity;
+    let lineRight = -Infinity;
+    let allLeft = Infinity;
+    let allRight = -Infinity;
+    for (const rect of hit.rects) {
+      if (rect.left < allLeft) allLeft = rect.left;
+      if (rect.right > allRight) allRight = rect.right;
+      if (y >= rect.top && y <= rect.bottom) {
+        if (rect.left < lineLeft) lineLeft = rect.left;
+        if (rect.right > lineRight) lineRight = rect.right;
+      }
+    }
+    const left = lineLeft <= lineRight ? lineLeft : allLeft;
+    const right = lineLeft <= lineRight ? lineRight : allRight;
     return x < (left + right) / 2 ? hit.chip.from : hit.chip.to;
   };
 
@@ -262,12 +278,16 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
   /// Past the field's edge it is the field's nearest point (as a drag of selected text goes on outside
   /// it), and that point is tested for a chip too: the field's first chip starts at its left edge, so
   /// a drag out past it to the left ended after it and dropped it from the selection.
-  const posAtPointer = (view: EditorView, event: MouseEvent): number | undefined => {
+  const posAtPoint = (
+    view: EditorView,
+    clientX: number,
+    clientY: number,
+    target: EventTarget | null,
+  ): number | undefined => {
     const box = view.dom.getBoundingClientRect();
-    const left = Math.min(Math.max(event.clientX, box.left + 1), box.right - 1);
-    const top = Math.min(Math.max(event.clientY, box.top + 1), box.bottom - 1);
-    const under =
-      left === event.clientX && top === event.clientY ? event.target : view.root.elementFromPoint(left, top);
+    const left = Math.min(Math.max(clientX, box.left + 1), box.right - 1);
+    const top = Math.min(Math.max(clientY, box.top + 1), box.bottom - 1);
+    const under = left === clientX && top === clientY ? target : view.root.elementFromPoint(left, top);
     const hit = chipUnder(view, under);
     if (hit) return sideOf(hit, left, top);
     const pos = view.posAtCoords({ left, top })?.pos;
@@ -291,7 +311,9 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
       const target = event.target instanceof Element ? event.target : null;
       if (!target || target.closest('[contenteditable="false"]')) return false;
     }
-    const at = hit ? sideOf(hit, event.clientX, event.clientY) : posAtPointer(view, event);
+    const at = hit
+      ? sideOf(hit, event.clientX, event.clientY)
+      : posAtPoint(view, event.clientX, event.clientY, event.target);
     if (at === undefined) return false;
     event.preventDefault();
     // The press's own focus went with its default (prevented, so WebKit draws no selection of its own).
@@ -310,20 +332,58 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
     };
     select(at);
     // The positions are this draft's: a key pressed with the button down ends the drag.
+    activeDragStop?.();
     const doc = view.state.doc;
     const page = view.dom.ownerDocument;
+    let moveFrame = 0;
+    let pendingMove: { clientX: number; clientY: number; target: EventTarget | null } | undefined;
+    const cancelMoveFrame = () => {
+      if (moveFrame) {
+        cancelAnimationFrame(moveFrame);
+        moveFrame = 0;
+      }
+      pendingMove = undefined;
+    };
+    const applyMove = () => {
+      moveFrame = 0;
+      const next = pendingMove;
+      pendingMove = undefined;
+      if (!next) return;
+      if (view.isDestroyed || view.state.doc !== doc) return stop();
+      const head = posAtPoint(view, next.clientX, next.clientY, next.target);
+      if (head !== undefined) select(head);
+    };
     const stop = () => {
+      cancelMoveFrame();
       page.removeEventListener("mousemove", move, true);
-      page.removeEventListener("mouseup", stop, true);
+      page.removeEventListener("mouseup", up, true);
+      if (activeDragStop === stop) activeDragStop = undefined;
+    };
+    const up = (ended: MouseEvent) => {
+      if (pendingMove || moveFrame) {
+        const last = pendingMove ?? { clientX: ended.clientX, clientY: ended.clientY, target: ended.target };
+        stop();
+        if (!view.isDestroyed && view.state.doc === doc) {
+          const head = posAtPoint(view, last.clientX, last.clientY, last.target);
+          if (head !== undefined) select(head);
+        }
+        return;
+      }
+      stop();
     };
     const move = (moved: MouseEvent) => {
       // A release outside the window never reached the page: no button down is the drag's end too.
       if (view.isDestroyed || moved.buttons === 0 || view.state.doc !== doc) return stop();
-      const head = posAtPointer(view, moved);
-      if (head !== undefined) select(head);
+      pendingMove = { clientX: moved.clientX, clientY: moved.clientY, target: moved.target };
+      if (typeof requestAnimationFrame !== "function") {
+        applyMove();
+        return;
+      }
+      if (!moveFrame) moveFrame = requestAnimationFrame(applyMove);
     };
-    page.addEventListener("mousemove", move, true);
-    page.addEventListener("mouseup", stop, true);
+    activeDragStop = stop;
+    page.addEventListener("mousemove", move, { capture: true, passive: true });
+    page.addEventListener("mouseup", up, { capture: true, passive: true });
     return true;
   };
 
@@ -453,6 +513,7 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
       return {
         update: (next) => markSelected(next),
         destroy: () => {
+          activeDragStop?.();
           stop?.();
           clearTimeout(settling);
           view.dom.removeEventListener("compositionend", ended);

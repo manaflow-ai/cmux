@@ -1,6 +1,6 @@
 import CmuxNextActions
-public import CmuxNextDesign
-public import CoreGraphics
+import CmuxNextDesign
+import CoreGraphics
 
 /// Every cmux.json setting the Settings window edits, in display order. A
 /// new setting is one descriptor here (plus its parser): the window, write

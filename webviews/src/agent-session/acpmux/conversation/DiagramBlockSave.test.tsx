@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture chart source, not shipped UI.
 // A drawn chart or diagram offers Save: its SVG goes to the host's save panel (`pane.saveFile`, kind svg),
 // and is copied instead where the host has none. Nothing is offered before the chart is drawn.
-import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, jest, mock, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -40,6 +40,7 @@ await mock.module("../../../pages/markdown/diagrams", () => ({
 const copied: string[] = [];
 await mock.module("./clipboard", () => ({ ...clipboard, copyText: async (text: string) => void copied.push(text) }));
 const { DiagramBlock } = await import("./DiagramBlock");
+const { COPIED_MS } = await import("./copyButtonModel");
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -116,4 +117,21 @@ test("nothing is offered before the chart is drawn", async () => {
   release();
   await settle();
   expect(saveButton()).not.toBeNull();
+});
+
+test("Saved confirmation resets back to Save after COPIED_MS instead of staying stuck", async () => {
+  await act(async () => root!.render(<DiagramBlock lang="mermaid" code="graph TD; A-->B" />));
+  await settle();
+  jest.useFakeTimers();
+  try {
+    await act(async () => saveButton()!.click());
+    expect(container.querySelector('button[aria-label="Saved"]')).not.toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(COPIED_MS);
+    });
+    expect(container.querySelector('button[aria-label="Saved"]')).toBeNull();
+    expect(saveButton()).not.toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
 });

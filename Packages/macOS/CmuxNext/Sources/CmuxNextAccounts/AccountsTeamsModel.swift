@@ -1,5 +1,5 @@
 public import CMUXAuthCore
-public import Foundation
+import Foundation
 public import Observation
 
 /// The Teams part of the Accounts screen: the person's role in each team,

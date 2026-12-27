@@ -1,6 +1,5 @@
 public import CmuxNextAgentPane
-public import CmuxNextPages
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 /// Who writes a diff tab's hunk sentences (Plain English, webviews/src/diff-viewer/hunkSummaries.ts):

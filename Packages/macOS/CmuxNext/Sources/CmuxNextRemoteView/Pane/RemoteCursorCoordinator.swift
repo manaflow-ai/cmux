@@ -1,4 +1,4 @@
-package import AppKit
+import AppKit
 
 /// Applies `RemoteCursorPresentation` to one pane's views: the overlay on the video and
 /// the cursor the local pointer wears on the input surface. The pane feeds it the remote

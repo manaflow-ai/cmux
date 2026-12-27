@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Bytes that must not outlive their use: an imported password or the key
 /// that decrypts it (plans/cmux-next/browser.md, "Password import").

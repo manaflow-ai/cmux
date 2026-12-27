@@ -69,6 +69,11 @@ import UIKit
     /// after it runs (a busy main thread: a live Mac publishing, a terminal streaming). The old
     /// two-step open started the pop, pushed during it, and the stack ended with a page over the
     /// list while the shell's path was empty: the blank page of t13 L1.
+    ///
+    /// Every wait is for a state, with a generous deadline: every kit suite shares this process's
+    /// main thread, and under CI load the shell took longer than the fixed 1 s and 3 s it was given
+    /// to build its tabs and push the page (2026-12-15: no navigation stack yet). The blank page
+    /// stays, so waiting for the right screen still fails on it.
     @Test func theStackShowsTheLinkedPageWhenSwiftUIAppliesEachChangeAtOnce() throws {
         let store = AppStore.mock()
         let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: "dev.cmux.mobile.tests",
@@ -95,13 +100,15 @@ import UIKit
             let deadline = Date().addingTimeInterval(seconds)
             while Date() < deadline, !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         }
-        drain(1)
+        drain(30) { kept.current != nil }
         let shell = try #require(kept.current)
         shell.tab = .workspaces
         shell.workspacesPath = [try #require(store.workspace(id: "ws-cmux"))]
         apply()
-        drain(3) { Self.workspacesStack(window)?.viewControllers.count == 2 }
-        drain(1)
+        drain(30) {
+            guard let stack = Self.workspacesStack(window) else { return false }
+            return stack.viewControllers.count == 2 && stack.transitionCoordinator == nil
+        }
         let stack = try #require(Self.workspacesStack(window), "no navigation stack on Workspaces")
         #expect(stack.viewControllers.count == 2, "ws-cmux's page never came up")
 
@@ -109,7 +116,10 @@ import UIKit
         apply()
         drain(3)
         apply()
-        drain(0.5)
+        // Then the screen at rest for the shell's path: the page the link opened, no transition running.
+        drain(30) {
+            stack.transitionCoordinator == nil && shell.workspacesPath.map(\.id) == ["ws-web"] && stack.viewControllers.count == 2
+        }
         let ids = shell.workspacesPath.map(\.id)
         let pages = stack.viewControllers.count - 1
         print("CMUX_LINK_OVER_PAGE hosted: path=\(ids) pages=\(pages) tabBarHidden=\(stack.tabBarController?.isTabBarHidden ?? false)")

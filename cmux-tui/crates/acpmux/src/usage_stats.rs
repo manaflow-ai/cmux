@@ -1082,82 +1082,12 @@ fn locate(source: &Source, ext: &str, now: u64) -> Option<PathBuf> {
     }
 }
 
-/// How long one listing of a harness home answers [`locate`]'s "any folder" lookups. Well under
-/// [`LOOK_AGAIN_MS`]: a transcript that appears in another folder is found on the tracker's next
-/// look, as before, at most this much later.
-const INDEX_TTL_MS: u64 = MINUTE_MS;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum IndexKind {
-    Claude,
-    Codex,
-}
-
-/// One listing of a harness home, shared by every tracker ([`locate`]).
-#[derive(Default)]
-struct TranscriptIndex {
-    built_at: u64,
-    /// Claude: `<sid>.jsonl` / `<sid>.jsonl.zst` file name to its path, from every project folder.
-    claude: HashMap<String, PathBuf>,
-    /// Codex: every `rollout-*` file name and path, newest day first.
-    codex: Vec<(String, PathBuf)>,
-}
-
-static TRANSCRIPT_INDEX: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, TranscriptIndex>>> =
-    std::sync::LazyLock::new(Default::default);
-
-impl TranscriptIndex {
-    /// `find` over `root`'s listing, made again when older than [`INDEX_TTL_MS`] at `now` (or
-    /// made at a later `now`, a clock that went back).
-    fn lookup<T>(root: &Path, now: u64, kind: IndexKind, find: impl FnOnce(&Self) -> T) -> T {
-        let mut all = TRANSCRIPT_INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let fresh = all
-            .get(root)
-            .is_some_and(|i| i.built_at <= now && now < i.built_at.saturating_add(INDEX_TTL_MS));
-        if !fresh {
-            all.insert(root.to_path_buf(), Self::build(root, now, kind));
-        }
-        find(&all[root])
-    }
-
-    /// One `read_dir` per folder, no `stat`: [`locate`] checks the one path it takes.
-    fn build(root: &Path, now: u64, kind: IndexKind) -> Self {
-        let mut index = Self { built_at: now, ..Self::default() };
-        let list = |dir: &Path| -> Vec<std::fs::DirEntry> {
-            std::fs::read_dir(dir).map(|d| d.flatten().collect()).unwrap_or_default()
-        };
-        match kind {
-            IndexKind::Claude => {
-                for project in list(root) {
-                    for entry in list(&project.path()) {
-                        let Ok(name) = entry.file_name().into_string() else { continue };
-                        if name.ends_with(".jsonl") || name.ends_with(".jsonl.zst") {
-                            index.claude.entry(name).or_insert_with(|| entry.path());
-                        }
-                    }
-                }
-            }
-            IndexKind::Codex => {
-                let mut days = Vec::new();
-                for y in list(root) {
-                    for m in list(&y.path()) {
-                        days.extend(list(&m.path()).into_iter().map(|d| d.path()));
-                    }
-                }
-                days.sort_by(|a, b| b.cmp(a));
-                for day in days {
-                    for entry in list(&day) {
-                        let Ok(name) = entry.file_name().into_string() else { continue };
-                        if name.starts_with("rollout-") {
-                            index.codex.push((name, entry.path()));
-                        }
-                    }
-                }
-            }
-        }
-        index
-    }
-}
+#[path = "usage_stats_index.rs"]
+mod transcript_index;
+#[cfg(all(test, acpmux_tests_rest))]
+use transcript_index::INDEX_TTL_MS;
+pub(crate) use transcript_index::prune_transcript_index;
+use transcript_index::{IndexKind, TranscriptIndex};
 
 /// Claude Code's project folder name for a cwd: every character other than an
 /// ASCII letter or digit becomes `-`.

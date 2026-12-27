@@ -1,3 +1,6 @@
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef } from "react";
 import { sceneMotionEnv } from "./motionProps";
 import { drawParticles, ParticleField, particlePreset } from "./particleField";
@@ -112,14 +115,12 @@ export function SceneParticles({ node }: { node: SceneNode }) {
       context?.setTransform(scale, 0, 0, scale, 0, 0);
     };
     resize();
-    const resizer = typeof view.ResizeObserver === "function" ? new view.ResizeObserver(resize) : undefined;
-    resizer?.observe(canvas);
-    const visibility = new view.IntersectionObserver((entries) => {
-      onScreen = entries.some((entry) => entry.isIntersecting);
+    const stopResize = observeElementResize(canvas, resize);
+    const stopVisibility = observeElementIntersection(canvas, (entry) => {
+      onScreen = entry.isIntersecting;
       if (onScreen) start();
       else stop();
     });
-    visibility.observe(canvas);
     // The app's motion switch and Reduce Motion can change while the field runs.
     const recheck = () => {
       env = sceneMotionEnv(doc, canvas);
@@ -130,19 +131,15 @@ export function SceneParticles({ node }: { node: SceneNode }) {
         current.particles.length = 0;
       }
     };
-    const switches = new view.MutationObserver(recheck);
-    switches.observe(doc.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-cmux-motion", "data-agent-motion"],
-    });
+    const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion"], recheck);
     const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
     reduced?.addEventListener?.("change", recheck);
     doc.addEventListener("visibilitychange", recheck);
     return () => {
       stop();
-      resizer?.disconnect();
-      visibility.disconnect();
-      switches.disconnect();
+      stopResize();
+      stopVisibility();
+      stopSwitches();
       reduced?.removeEventListener?.("change", recheck);
       doc.removeEventListener("visibilitychange", recheck);
       kick.current = () => {};

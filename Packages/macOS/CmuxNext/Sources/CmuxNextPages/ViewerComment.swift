@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One comment the user left on a viewer file's lines (Comment… on selected text,
 /// viewer-comments-DESIGN.md "Comments in the viewer"): kept with the file and shown as a margin

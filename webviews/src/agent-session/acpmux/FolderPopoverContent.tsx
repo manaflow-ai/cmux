@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
 import { Tooltip } from "../../ui/Tooltip";
@@ -11,7 +11,7 @@ import { useLocationShortcut } from "./composerControls";
 import { MenuFolderIcon, PlusIcon } from "./ComposerPickers";
 import { ExtraFolderList } from "./ExtraFolderList";
 import type { ExtraFolderRows } from "./extraFolders";
-import { widestLines, type FitLine } from "./folderFit";
+import { pushWidestLine, type FitLine } from "./folderFit";
 import { LockIcon, GitHubGlyph } from "./GitHubIcons";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
 import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
@@ -27,15 +27,64 @@ import {
   shownRepoRows,
   worktreeName,
   type ProjectRepo,
+  type RepoGroup,
   belowCheckout,
 } from "./projectRepos";
 import { SourcePicker, type SourcePickerOptions } from "./SourcePicker";
 import { matchesSourceQuery, menuCloudFolders } from "./sourcePickerModel";
 
-const NO_FOLDERS: FolderChoice[] = [];
 const NO_REPOS: readonly AddedRepo[] = [];
+const EMPTY_STRINGS: ReadonlySet<string> = new Set();
+const EMPTY_SECTIONS: ReadonlyMap<string, string> = new Map();
+const EMPTY_FIT: FitLine[] = [];
+const EMPTY_ROW_BLOCKS: RowBlock[] = [];
+const STATIC_VIRTUAL_ROWS = { estimate: 28 };
 /// A folder named by a bare UUID (a chat's or a workspace's private folder): never a project to pick (cmux#53226).
 const UUID_FOLDER = /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/*$/i;
+const ROOT_ONLY = /^\/+$/;
+const PATH_PREFIX = /^(?:\/|~\/)/;
+
+type PreparedFolderGroups = {
+  current: string | undefined;
+  groups: RepoGroup<FolderChoice>[];
+  suffixes: Map<string, string>;
+  cloned: ReadonlySet<string>;
+  groupByMember: Map<string, RepoGroup<FolderChoice>>;
+};
+const EMPTY_PREPARED: PreparedFolderGroups = {
+  current: undefined,
+  groups: [],
+  suffixes: new Map(),
+  cloned: EMPTY_STRINGS,
+  groupByMember: new Map(),
+};
+const preparedFolderGroupsCache = new WeakMap<readonly FolderChoice[], PreparedFolderGroups>();
+
+function prepareFolderGroups(folders: readonly FolderChoice[], current: string | undefined): PreparedFolderGroups {
+  const cached = preparedFolderGroupsCache.get(folders);
+  if (cached && cached.current === current) return cached;
+  const offered: FolderChoice[] = [];
+  const cloned = new Set<string>();
+  for (let i = 0; i < folders.length; i += 1) {
+    const folder = folders[i]!;
+    if (ROOT_ONLY.test(folder.id) || UUID_FOLDER.test(folder.id)) continue;
+    offered.push(folder);
+    const gh = folder.repo?.github;
+    if (gh) cloned.add(gh.toLowerCase());
+  }
+  const groups = groupByRepo(offered, current, "main");
+  const suffixes = projectSuffixes(groups.map((group) => ({ cwd: group.lead.id, label: group.name })));
+  const groupByMember = new Map<string, RepoGroup<FolderChoice>>();
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    for (let m = 0; m < group.members.length; m += 1) {
+      groupByMember.set(group.members[m]!.id, group);
+    }
+  }
+  const prepared: PreparedFolderGroups = { current, groups, suffixes, cloned, groupByMember };
+  preparedFolderGroupsCache.set(folders, prepared);
+  return prepared;
+}
 
 export type FolderChoice = { id: string; label: string; repo?: ProjectRepo };
 
@@ -153,25 +202,23 @@ export function FolderPopoverContent({
     flip,
   } = useLocationPopover({ listCap: FOLDER_MENU_LIST_CAP });
   // The filesystem root is no project; typing / still offers it as a path. A closed menu offers none: grouping thousands of folders by repo on every change cost about 7 ms a second per page at 10K chats (bench/session-scale-typing.bench.ts).
-  const offered = useMemo(
-    () => (open ? folders.filter((folder) => !/^\/+$/.test(folder.id) && !UUID_FOLDER.test(folder.id)) : NO_FOLDERS),
-    [open, folders],
+  // Cached per `folders` array identity so opening does not group twice and reopening stays O(1).
+  const prepared = useMemo(
+    () => (open ? prepareFolderGroups(folders, current) : EMPTY_PREPARED),
+    [open, folders, current],
   );
-  const groups = useMemo(() => groupByRepo(offered, current, "main"), [offered, current]);
-  const currentGroup = useMemo(
-    () => groups.find((group) => group.members.some((member) => member.id === current)),
-    [groups, current],
-  );
+  const { groups, suffixes, cloned, groupByMember } = prepared;
+  const currentGroup = current !== undefined ? groupByMember.get(current) : undefined;
   const worktreeActionGroup = !cloud && onNewWorktree ? currentGroup?.key : undefined;
-  // Repos sharing a name (two clones called "cmux") are told apart by path.
-  const suffixes = useMemo(
-    () => projectSuffixes(groups.map((group) => ({ cwd: group.lead.id, label: group.name }))),
-    [groups],
-  );
-  const openKeys = useMemo(
-    () => new Set(groups.filter((group) => group.members.some((member) => expanded.has(member.id))).map((g) => g.key)),
-    [groups, expanded],
-  );
+  const openKeys = useMemo(() => {
+    if (expanded.size === 0) return EMPTY_STRINGS;
+    const keys = new Set<string>();
+    expanded.forEach((id) => {
+      const group = groupByMember.get(id);
+      if (group) keys.add(group.key);
+    });
+    return keys;
+  }, [groupByMember, expanded]);
   const rows = useMemo(() => shownRepoRows(groups, query, openKeys), [groups, query, openKeys]);
   // Each shown folder's row: a repo's (`group` only) or a worktree's under it.
   const shown = useMemo(() => {
@@ -179,50 +226,61 @@ export function FolderPopoverContent({
       string,
       { group: (typeof groups)[number]; worktree?: FolderChoice; disclosure?: { count: number; open: boolean } }
     >();
-    for (const { group, worktrees } of rows) {
+    const hasSearchCollapsed = searchCollapsed.size > 0;
+    const hasOpenKeys = openKeys.size > 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      const { group, worktrees } = rows[i]!;
       const count = typed ? worktrees.length : group.members.length - 1;
-      const open = typed ? count > 0 && !searchCollapsed.has(group.key) : openKeys.has(group.key);
+      const isOpen = typed
+        ? count > 0 && (!hasSearchCollapsed || !searchCollapsed.has(group.key))
+        : hasOpenKeys && openKeys.has(group.key);
       const hasAction = !typed && group.key === worktreeActionGroup;
-      byValue.set(group.lead.id, { group, disclosure: count > 0 || hasAction ? { count, open } : undefined });
-      if (hasAction && open) {
+      byValue.set(group.lead.id, { group, disclosure: count > 0 || hasAction ? { count, open: isOpen } : undefined });
+      if (hasAction && isOpen) {
         byValue.set(ACTION_WORKTREE, { group });
       }
-      if (open) for (const worktree of worktrees) byValue.set(worktree.id, { group, worktree });
+      if (isOpen) {
+        for (let w = 0; w < worktrees.length; w += 1) {
+          const worktree = worktrees[w]!;
+          byValue.set(worktree.id, { group, worktree });
+        }
+      }
     }
     return byValue;
   }, [openKeys, rows, searchCollapsed, typed, worktreeActionGroup]);
-  const disclosureLabel = ({ count, open }: { count: number; open: boolean }) =>
-    open ? t("project.hideWorktrees") : count ? t("project.showWorktrees", { n: count }) : t("project.newWorktree");
-  const toggle = (group: (typeof groups)[number], open: boolean) => {
-    if (typed) {
-      setSearchCollapsed((before) => {
-        if (before.has(group.key) === !open) return before;
+  const disclosureLabel = useCallback(
+    ({ count, open: isOpen }: { count: number; open: boolean }) =>
+      isOpen ? t("project.hideWorktrees") : count ? t("project.showWorktrees", { n: count }) : t("project.newWorktree"),
+    [t],
+  );
+  const toggle = useCallback(
+    (group: RepoGroup<FolderChoice>, nextOpen: boolean) => {
+      if (typed) {
+        setSearchCollapsed((before) => {
+          if (before.has(group.key) === !nextOpen) return before;
+          const next = new Set(before);
+          if (nextOpen) next.delete(group.key);
+          else next.add(group.key);
+          return next;
+        });
+        return;
+      }
+      setExpanded((before) => {
+        const ids = group.members.map((member) => member.id);
+        if (ids.some((id) => before.has(id)) === nextOpen) return before;
         const next = new Set(before);
-        if (open) next.delete(group.key);
-        else next.add(group.key);
+        for (const id of ids) {
+          if (nextOpen) next.add(id);
+          else next.delete(id);
+        }
         return next;
       });
-      return;
-    }
-    setExpanded((before) => {
-      const ids = group.members.map((member) => member.id);
-      if (ids.some((id) => before.has(id)) === open) return before;
-      const next = new Set(before);
-      for (const id of ids) {
-        if (open) next.add(id);
-        else next.delete(id);
-      }
-      return next;
-    });
-  };
-  const typedPath = (!cloud || macPaths) && /^(?:\/|~\/)/.test(typed) && !shown.has(typed) ? typed : undefined;
+    },
+    [typed],
+  );
+  const typedPath = (!cloud || macPaths) && PATH_PREFIX.test(typed) && !shown.has(typed) ? typed : undefined;
   // GitHub repos added as projects, read as the menu opens.
   const [added, setAdded] = useState<readonly AddedRepo[]>(NO_REPOS);
-  // Repos a listed folder is a clone of: that folder is their row. Listing account repos beside folders drew a local clone twice.
-  const cloned = useMemo(
-    () => new Set(offered.flatMap((folder) => (folder.repo?.github ? [folder.repo.github.toLowerCase()] : []))),
-    [offered],
-  );
   const githubRows = useMemo(
     () =>
       new Map(
@@ -243,9 +301,15 @@ export function FolderPopoverContent({
   );
   // Actions stay under the folders; arrows reach them after the last folder.
   // Add project… and No folder (always there; checked while nothing is picked and no new project is chosen).
-  const pinned = sources ? [ACTION_ADD, ...(onNoProject ? [ACTION_NONE] : [])] : onBrowse ? [ACTION_BROWSE] : [];
+  const hasSources = Boolean(sources);
+  const hasNoProject = Boolean(onNoProject);
+  const hasBrowse = Boolean(onBrowse);
+  const pinned = useMemo(
+    () => (hasSources ? [ACTION_ADD, ...(hasNoProject ? [ACTION_NONE] : [])] : hasBrowse ? [ACTION_BROWSE] : []),
+    [hasSources, hasNoProject, hasBrowse],
+  );
   const rowBlocks = useMemo(
-    () => orderedRows({ cloud, cloudRows, githubRows, shown, typed, typedPath }),
+    () => (typed ? EMPTY_ROW_BLOCKS : orderedRows({ cloud, cloudRows, githubRows, shown, typed, typedPath })),
     [cloud, cloudRows, githubRows, shown, typed, typedPath],
   );
   // The rows first shown, kept while the menu stays open with nothing typed (keptRows). Typing, or opening/closing a repo's worktrees, deliberately restarts from the current list.
@@ -255,16 +319,28 @@ export function FolderPopoverContent({
   let keptNow = keeping ? kept : undefined;
   if (keeping && (!keptNow || keptNow.folds !== folds)) keptNow = shownRows(rowBlocks, folds);
   if (keptNow !== kept) setKept(keptNow);
-  const listValues = useMemo(
-    () => (keptNow ? keptRows(keptNow, rowBlocks, current) : rowBlocks.flatMap((block) => block.rows)),
-    [keptNow, rowBlocks, current],
-  );
+  const listValues = useMemo(() => {
+    if (typed) {
+      const values: string[] = [];
+      shown.forEach((_place, value) => values.push(value));
+      if (typedPath) values.push(typedPath);
+      githubRows.forEach((_repo, value) => values.push(value));
+      if (cloud) cloudRows.forEach((_folder, value) => values.push(value));
+      return values;
+    }
+    return keptNow ? keptRows(keptNow, rowBlocks, current) : rowBlocks.flatMap((block) => block.rows);
+  }, [typed, shown, typedPath, githubRows, cloud, cloudRows, keptNow, rowBlocks, current]);
   // Each machine's heading sits on its first folder as shown: the kept order, not the live one, so a folder arriving first for its machine while open never takes the heading off shown rows.
-  const recentCloud = useMemo(() => (typed ? NO_VALUES : recentCloudRows(cloudRows)), [cloudRows, typed]);
+  const recentCloud = useMemo(
+    () => (typed || cloudRows.size === 0 ? NO_VALUES : recentCloudRows(cloudRows)),
+    [cloudRows, typed],
+  );
   const sections = useMemo(() => {
+    if (cloudRows.size === 0) return EMPTY_SECTIONS;
     const headings = new Map<string, string>();
     let previousPeer: string | undefined;
-    for (const value of listValues) {
+    for (let i = 0; i < listValues.length; i += 1) {
+      const value = listValues[i]!;
       const folder = cloudRows.get(value);
       // A recent Cloud folder sits among the recents, named with its machine on its own line: no heading.
       if (!folder || recentCloud.has(value)) continue;
@@ -273,48 +349,70 @@ export function FolderPopoverContent({
     }
     return headings;
   }, [cloudRows, listValues, recentCloud]);
-  // A heading under other rows opens with a hairline; the list's first row has the field's line over it.
-  const dividerOf = (value: string) => (sections.has(value) && value !== listValues[0] ? "" : undefined);
-  const suggestions = [...pinned, ...listValues];
+  const firstListValue = listValues[0];
+  const suggestions = useMemo(
+    () => (pinned.length > 0 ? [...pinned, ...listValues] : listValues),
+    [pinned, listValues],
+  );
   const actionCount = pinned.length + (!cloud ? (extra?.folders.length ?? 0) : 0);
   // A worktree or subfolder leading its row is named by branch or path; the main checkout needs none.
-  const leadSuffix = (folder: FolderChoice) =>
-    folderRepo(folder) && !isMainCheckout(folder) ? worktreeName(folder) : suffixes.get(folder.id);
+  const leadSuffix = useCallback(
+    (folder: FolderChoice) =>
+      folderRepo(folder) && !isMainCheckout(folder) ? worktreeName(folder) : suffixes.get(folder.id),
+    [suffixes],
+  );
   // The menu is as wide as its fullest row needs (composerLocation.css `.acpmux-folder-fit`).
   // The list mounts only visible rows, so they give the popup no width: the longest rows' words are listed again, unseen, and measured.
   // Only while open. Every worktree a repo can open counts, open or not, in one order expanding never changes: the widest lines are picked by estimate, so a different order measured a different line and moved the width a few px.
-  const listed = new Set(listValues);
-  const worktreeLines: FitLine[] = open
-    ? rows
-        .filter(({ group }) => listed.has(group.lead.id))
-        .flatMap(({ group, worktrees }) =>
-          (typed ? worktrees : group.members.filter((member) => member !== group.lead)).map((member): FitLine => ({
-            text: worktreeLabel(member),
-            kind: "worktree",
-          })),
-        )
-    : [];
-  if (open && !typed && worktreeActionGroup !== undefined)
-    worktreeLines.push({ text: t("project.newWorktree"), kind: "worktree" });
-  const fit = widestLines([
-    ...(open ? listValues : [])
-      .filter((value) => value !== ACTION_WORKTREE && !shown.get(value)?.worktree)
-      .map((value): FitLine => {
-        if (value === ACTION_NONE) return { text: t("project.noFolder"), kind: "row" };
-        const repo = githubRows.get(value);
-        if (repo) return { text: repo.fullName, kind: repo.private ? "lock" : "row" };
-        const folder = cloudRows.get(value);
-        if (folder) return { text: folder.label, kind: "row" };
-        const place = shown.get(value);
-        if (!place) return { text: t("project.usePath", { path: value }), kind: "row" };
-        const suffix = leadSuffix(place.group.lead);
-        const name = suffix ? `${place.group.name} · ${suffix}` : place.group.name;
-        return place.disclosure
-          ? { text: place.disclosure.count ? `${name} ${place.disclosure.count}` : name, kind: "count" }
-          : { text: name, kind: "row" };
-      }),
-    ...worktreeLines,
-  ]);
+  const allRowsListed = Boolean(typed) || keptNow?.source === rowBlocks;
+  const fit = useMemo(() => {
+    if (!open) return EMPTY_FIT;
+    const widest: FitLine[] = [];
+    for (let i = 0; i < listValues.length; i += 1) {
+      const value = listValues[i]!;
+      if (value === ACTION_WORKTREE) continue;
+      const place = shown.get(value);
+      if (place?.worktree) continue;
+      if (value === ACTION_NONE) {
+        pushWidestLine(widest, t("project.noFolder"), "row");
+        continue;
+      }
+      const repo = githubRows.get(value);
+      if (repo) {
+        pushWidestLine(widest, repo.fullName, repo.private ? "lock" : "row");
+        continue;
+      }
+      const folder = cloudRows.get(value);
+      if (folder) {
+        pushWidestLine(widest, folder.label, "row");
+        continue;
+      }
+      if (!place) {
+        pushWidestLine(widest, t("project.usePath", { path: value }), "row");
+        continue;
+      }
+      const suffix = leadSuffix(place.group.lead);
+      const name = suffix ? `${place.group.name} · ${suffix}` : place.group.name;
+      if (place.disclosure) {
+        pushWidestLine(widest, place.disclosure.count ? `${name} ${place.disclosure.count}` : name, "count");
+      } else {
+        pushWidestLine(widest, name, "row");
+      }
+    }
+    const listed = allRowsListed ? null : new Set(listValues);
+    for (let i = 0; i < rows.length; i += 1) {
+      const { group, worktrees } = rows[i]!;
+      if (listed && !listed.has(group.lead.id)) continue;
+      const members = typed ? worktrees : group.members;
+      for (let m = 0; m < members.length; m += 1) {
+        const member = members[m]!;
+        if (!typed && member === group.lead) continue;
+        pushWidestLine(widest, worktreeLabel(member), "worktree");
+      }
+    }
+    if (!typed && worktreeActionGroup !== undefined) pushWidestLine(widest, t("project.newWorktree"), "worktree");
+    return widest;
+  }, [open, listValues, shown, githubRows, cloudRows, leadSuffix, allRowsListed, rows, typed, worktreeActionGroup, t]);
   const setOpen = (next: boolean) => {
     if (next && sourcesOpen) return;
     if (next) {
@@ -334,17 +432,15 @@ export function FolderPopoverContent({
           });
           setAdded(readAddedRepos());
         } else setAdded(known);
-        // The closed menu grouped nothing: find the current folder's repo once, at open.
-        const opening = groupByRepo(
-          folders.filter((folder) => !/^\/+$/.test(folder.id)),
-          current,
-          "main",
-        ).find((group) => group.members.some((member) => member.id === current));
+        // Prime the cached grouping once at open so the opening render reuses it in O(1).
+        const opening =
+          current !== undefined ? prepareFolderGroups(folders, current).groupByMember.get(current) : undefined;
         if (opening && opening.lead.id !== current) setExpanded(new Set(opening.members.map((member) => member.id)));
       }
     }
     if (!next) {
       setQuery("");
+      setKept(undefined);
       setExpanded(new Set());
       setSearchCollapsed(new Set());
       setHeldHeight(undefined);
@@ -355,7 +451,9 @@ export function FolderPopoverContent({
   useLocationOpener(menu, () => setOpen(true));
   const didInitialOpen = useRef(false);
   const openNowRef = useRef(() => setOpen(true));
-  openNowRef.current = () => setOpen(true);
+  useLayoutEffect(() => {
+    openNowRef.current = () => setOpen(true);
+  });
   useLayoutEffect(() => {
     if (!initialOpen || didInitialOpen.current) return;
     didInitialOpen.current = true;
@@ -398,180 +496,228 @@ export function FolderPopoverContent({
       if (folder !== current) onPick(folder);
     } else if (value && value !== current && (shown.has(value) || value === typedPath)) onPick(value);
   };
-  const row = (value: string) => {
-    if (value === ACTION_ADD || value === ACTION_BROWSE)
-      return (
-        <span className="acpmux-location-action" data-choose={value === ACTION_BROWSE ? "" : undefined}>
-          <span className="acpmux-location-action-icon" aria-hidden="true">
-            <PlusIcon />
-          </span>
-          <span className="acpmux-menu-label">{t(value === ACTION_ADD ? "project.add" : "composer.addFolder")}</span>
-        </span>
-      );
-    if (value === ACTION_NONE)
-      return (
-        <span className="acpmux-location-row" data-no-folder="">
-          <span className="acpmux-location-action-icon" aria-hidden="true">
-            <MenuFolderIcon />
-          </span>
-          <span className="acpmux-menu-label">{t("project.noFolder")}</span>
-          {!current && !newProject && <CheckIcon />}
-        </span>
-      );
-    if (value === ACTION_WORKTREE)
-      return (
-        <span className="acpmux-location-row" data-worktree="">
-          <span className="acpmux-location-branch-icon" aria-hidden="true">
-            <BranchIcon />
-          </span>
-          <span className="acpmux-menu-label">{t("project.newWorktree")}</span>
-        </span>
-      );
-    const githubRepo = githubRows.get(value);
-    const cloudFolder = cloudRows.get(value);
-    if (githubRepo || cloudFolder) {
-      const checked = githubRepo
-        ? githubFolder(githubRepo.fullName) === current
-        : cloudFolder?.id === current && cloudFolder?.peer === currentPeer;
-      return (
-        <Tooltip label={cloudFolder?.id ?? ""} disabled={!cloudFolder?.id}>
-          <span
-            className="acpmux-location-row"
-            data-path={cloudFolder?.id}
-            data-section={sections.get(value)}
-            data-divider={dividerOf(value)}
-            data-github={githubRepo ? "" : undefined}
-            data-current={checked ? "" : undefined}
-          >
-            <LocationIcon location={githubRepo ? githubFolder(githubRepo.fullName) : cloudFolder?.id} />
-            <span className="acpmux-menu-text acpmux-location-name">
-              <span className="acpmux-menu-label">{githubRepo?.fullName ?? cloudFolder?.label}</span>
-              {cloudFolder && (
-                <span className="acpmux-menu-description">
-                  {recentCloud.has(value) ? cloudFolder.machine : cloudFolder.id}
-                </span>
-              )}
+  const row = useCallback(
+    (value: string) => {
+      if (value === ACTION_ADD || value === ACTION_BROWSE)
+        return (
+          <span className="acpmux-location-action" data-choose={value === ACTION_BROWSE ? "" : undefined}>
+            <span className="acpmux-location-action-icon" aria-hidden="true">
+              <PlusIcon />
             </span>
-            {githubRepo?.private && (
-              <span className="acpmux-location-lock">
-                <LockIcon />
-                <span className="acpmux-env-status-text">{t("composer.githubPrivate")}</span>
-              </span>
-            )}
-            {cloudFolder?.stage && <span className="acpmux-source-status">{cloudFolder.stage}</span>}
-            <span className="acpmux-location-check" aria-hidden="true">
-              {checked && <CheckIcon />}
+            <span className="acpmux-menu-label">{t(value === ACTION_ADD ? "project.add" : "composer.addFolder")}</span>
+          </span>
+        );
+      if (value === ACTION_NONE)
+        return (
+          <span className="acpmux-location-row" data-no-folder="">
+            <span className="acpmux-location-action-icon" aria-hidden="true">
+              <MenuFolderIcon />
             </span>
+            <span className="acpmux-menu-label">{t("project.noFolder")}</span>
+            {!current && !newProject && <CheckIcon />}
           </span>
-        </Tooltip>
-      );
-    }
-    const place = shown.get(value);
-    if (!place)
-      return (
-        <span className="acpmux-location-row" data-use-path="">
-          <span className="acpmux-location-action-icon" aria-hidden="true">
-            <MenuFolderIcon />
-          </span>
-          <span className="acpmux-menu-label">{t("project.usePath", { path: value })}</span>
-        </span>
-      );
-    const { group, worktree } = place;
-    if (worktree)
-      return (
-        <Tooltip label={worktree.id}>
-          <span
-            className="acpmux-location-row"
-            data-path={worktree.id}
-            data-worktree=""
-            data-current={worktree.id === current ? "" : undefined}
-          >
+        );
+      if (value === ACTION_WORKTREE)
+        return (
+          <span className="acpmux-location-row" data-worktree="">
             <span className="acpmux-location-branch-icon" aria-hidden="true">
               <BranchIcon />
             </span>
-            <span className="acpmux-menu-text acpmux-location-name">
-              <span className="acpmux-menu-label">{worktreeLabel(worktree)}</span>
+            <span className="acpmux-menu-label">{t("project.newWorktree")}</span>
+          </span>
+        );
+      const githubRepo = githubRows.get(value);
+      const cloudFolder = cloudRows.get(value);
+      if (githubRepo || cloudFolder) {
+        const checked = githubRepo
+          ? githubFolder(githubRepo.fullName) === current
+          : cloudFolder?.id === current && cloudFolder?.peer === currentPeer;
+        return (
+          <Tooltip label={cloudFolder?.id ?? ""} disabled={!cloudFolder?.id}>
+            <span
+              className="acpmux-location-row"
+              data-path={cloudFolder?.id}
+              data-section={sections.get(value)}
+              data-divider={sections.has(value) && value !== firstListValue ? "" : undefined}
+              data-github={githubRepo ? "" : undefined}
+              data-current={checked ? "" : undefined}
+            >
+              <LocationIcon location={githubRepo ? githubFolder(githubRepo.fullName) : cloudFolder?.id} />
+              <span className="acpmux-menu-text acpmux-location-name">
+                <span className="acpmux-menu-label">{githubRepo?.fullName ?? cloudFolder?.label}</span>
+                {cloudFolder && (
+                  <span className="acpmux-menu-description">
+                    {recentCloud.has(value) ? cloudFolder.machine : cloudFolder.id}
+                  </span>
+                )}
+              </span>
+              {githubRepo?.private && (
+                <span className="acpmux-location-lock">
+                  <LockIcon />
+                  <span className="acpmux-env-status-text">{t("composer.githubPrivate")}</span>
+                </span>
+              )}
+              {cloudFolder?.stage && <span className="acpmux-source-status">{cloudFolder.stage}</span>}
+              <span className="acpmux-location-check" aria-hidden="true">
+                {checked && <CheckIcon />}
+              </span>
             </span>
+          </Tooltip>
+        );
+      }
+      const place = shown.get(value);
+      if (!place)
+        return (
+          <span className="acpmux-location-row" data-use-path="">
+            <span className="acpmux-location-action-icon" aria-hidden="true">
+              <MenuFolderIcon />
+            </span>
+            <span className="acpmux-menu-label">{t("project.usePath", { path: value })}</span>
+          </span>
+        );
+      const { group, worktree } = place;
+      if (worktree)
+        return (
+          <Tooltip label={worktree.id}>
+            <span
+              className="acpmux-location-row"
+              data-path={worktree.id}
+              data-worktree=""
+              data-current={worktree.id === current ? "" : undefined}
+            >
+              <span className="acpmux-location-branch-icon" aria-hidden="true">
+                <BranchIcon />
+              </span>
+              <span className="acpmux-menu-text acpmux-location-name">
+                <span className="acpmux-menu-label">{worktreeLabel(worktree)}</span>
+              </span>
+              <span className="acpmux-location-check" aria-hidden="true">
+                {worktree.id === current && <CheckIcon />}
+              </span>
+            </span>
+          </Tooltip>
+        );
+      const folder = group.lead;
+      const suffix = leadSuffix(folder);
+      const { disclosure } = place;
+      const repo = folderRepo(folder);
+      // With Cloud picked the chip names a clone of a GitHub repo by that repo.
+      const leadCurrent =
+        folder.id === current ||
+        (repo?.github !== undefined && githubFolderRepo(current)?.toLowerCase() === repo.github.toLowerCase());
+      return (
+        <Tooltip label={folder.id}>
+          <span
+            className="acpmux-location-row"
+            data-path={folder.id}
+            data-current={leadCurrent ? "" : undefined}
+            data-expanded={disclosure ? String(disclosure.open) : undefined}
+          >
+            {/* The project's own icon, as the chip draws it (ProjectBadge): a GitHub mark only for a repository
+            from the GitHub connection, which is no folder here, and a plain folder for another machine's. */}
+            {remote || isGitHubLocation(folder.id) ? (
+              <LocationIcon location={folder.id} />
+            ) : (
+              <ProjectBadge project={{ cwd: folder.id, label: folder.label, ...(repo ? { repo } : {}) }} />
+            )}
+            <span className="acpmux-menu-text acpmux-location-name">
+              <span className="acpmux-menu-label">{group.name}</span>
+              {suffix && (
+                <>
+                  {" "}
+                  <span className="acpmux-location-suffix-dot" aria-hidden="true">
+                    ·
+                  </span>{" "}
+                  <span className="acpmux-location-suffix">{suffix}</span>
+                </>
+              )}
+            </span>
+            {disclosure && (
+              // The count opens or closes the repo's other worktrees; pressing it never picks the row (arrows do the same from the field).
+              <Button
+                bare
+                className="acpmux-location-worktrees"
+                type="button"
+                tabIndex={-1}
+                aria-label={disclosureLabel(disclosure)}
+                aria-expanded={disclosure.open}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onPointerUp={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                onMouseUp={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const menuBox = event.currentTarget.closest<HTMLElement>(".acpmux-folder-popover");
+                  if (menuBox) {
+                    const nextHeight = Math.round(menuBox.getBoundingClientRect().height);
+                    setHeldHeight((prev) => (prev === undefined ? nextHeight : prev));
+                    if (!menuBox.dataset.holdBound) {
+                      menuBox.dataset.holdBound = "1";
+                      menuBox.addEventListener(
+                        "pointerleave",
+                        () => {
+                          delete menuBox.dataset.holdBound;
+                          setHeldHeight(undefined);
+                        },
+                        { once: true },
+                      );
+                    }
+                  }
+                  toggle(group, !disclosure.open);
+                }}
+              >
+                <BranchIcon />
+                {disclosure.count || undefined}
+                <ChevronRightIcon />
+              </Button>
+            )}
             <span className="acpmux-location-check" aria-hidden="true">
-              {worktree.id === current && <CheckIcon />}
+              {leadCurrent && <CheckIcon />}
             </span>
           </span>
         </Tooltip>
       );
-    const folder = group.lead;
-    const suffix = leadSuffix(folder);
-    const { disclosure } = place;
-    const repo = folderRepo(folder);
-    // With Cloud picked the chip names a clone of a GitHub repo by that repo.
-    const leadCurrent =
-      folder.id === current ||
-      (repo?.github !== undefined && githubFolderRepo(current)?.toLowerCase() === repo.github.toLowerCase());
-    return (
-      <Tooltip label={folder.id}>
-        <span
-          className="acpmux-location-row"
-          data-path={folder.id}
-          data-current={leadCurrent ? "" : undefined}
-          data-expanded={disclosure ? String(disclosure.open) : undefined}
-        >
-          {/* The project's own icon, as the chip draws it (ProjectBadge): a GitHub mark only for a repository
-            from the GitHub connection, which is no folder here, and a plain folder for another machine's. */}
-          {remote || isGitHubLocation(folder.id) ? (
-            <LocationIcon location={folder.id} />
-          ) : (
-            <ProjectBadge project={{ cwd: folder.id, label: folder.label, ...(repo ? { repo } : {}) }} />
-          )}
-          <span className="acpmux-menu-text acpmux-location-name">
-            <span className="acpmux-menu-label">{group.name}</span>
-            {suffix && (
-              <>
-                {" "}
-                <span className="acpmux-location-suffix-dot" aria-hidden="true">
-                  ·
-                </span>{" "}
-                <span className="acpmux-location-suffix">{suffix}</span>
-              </>
-            )}
-          </span>
-          {disclosure && (
-            // The count opens or closes the repo's other worktrees; pressing it never picks the row (arrows do the same from the field).
-            <Button
-              bare
-              className="acpmux-location-worktrees"
-              type="button"
-              tabIndex={-1}
-              aria-label={disclosureLabel(disclosure)}
-              aria-expanded={disclosure.open}
-              onPointerDown={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-              }}
-              onPointerUp={(event) => event.stopPropagation()}
-              onMouseDown={(event) => event.stopPropagation()}
-              onMouseUp={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                const menuBox = event.currentTarget.closest<HTMLElement>(".acpmux-folder-popover");
-                if (menuBox && heldHeight === undefined) {
-                  setHeldHeight(Math.round(menuBox.getBoundingClientRect().height));
-                  menuBox.addEventListener("pointerleave", () => setHeldHeight(undefined), { once: true });
-                }
-                toggle(group, !disclosure.open);
-              }}
-            >
-              <BranchIcon />
-              {disclosure.count || undefined}
-              <ChevronRightIcon />
-            </Button>
-          )}
-          <span className="acpmux-location-check" aria-hidden="true">
-            {leadCurrent && <CheckIcon />}
-          </span>
-        </span>
-      </Tooltip>
-    );
-  };
+    },
+    [
+      t,
+      current,
+      newProject,
+      githubRows,
+      cloudRows,
+      currentPeer,
+      sections,
+      firstListValue,
+      recentCloud,
+      shown,
+      leadSuffix,
+      remote,
+      disclosureLabel,
+      toggle,
+    ],
+  );
+  const isItemCurrent = useCallback((value: string) => shown.has(value) && value === current, [shown, current]);
+  const itemLabel = useCallback(
+    (value: string) => {
+      const place = shown.get(value);
+      if (!place?.disclosure) return undefined;
+      return [place.group.name, leadSuffix(place.group.lead), disclosureLabel(place.disclosure)]
+        .filter(Boolean)
+        .join(" · ");
+    },
+    [shown, leadSuffix, disclosureLabel],
+  );
+  const virtualRows = useMemo(() => {
+    if (sections.size === 0) return STATIC_VIRTUAL_ROWS;
+    return {
+      estimate: 28,
+      sizeKey: (value: string) =>
+        (sections.get(value) ?? "") + (sections.has(value) && value !== firstListValue ? "" : "\u0000"),
+    };
+  }, [sections, firstListValue]);
   // While searching, horizontal arrows edit text until the person navigates to a row.
   const arrow = (key: string) => {
     if ((typed && highlightBy !== "keyboard") || (key !== "ArrowRight" && key !== "ArrowLeft")) return false;
@@ -653,8 +799,10 @@ export function FolderPopoverContent({
           cancelOnBlur={false}
           inputRef={focusFolderField}
           onQuery={(next) => {
+            const nextTyped = next.trim();
             setQuery(next);
-            if (next.trim() !== typed && searchCollapsed.size) setSearchCollapsed(new Set());
+            if (nextTyped !== "") setKept(undefined);
+            if (nextTyped !== typed && searchCollapsed.size) setSearchCollapsed(new Set());
           }}
           onSubmit={submit}
           onCancel={close}
@@ -683,23 +831,14 @@ export function FolderPopoverContent({
           inputClassName="acpmux-location-search"
           listClassName="acpmux-location-folders"
           itemClassName="acpmux-menu-item"
-          isItemCurrent={(value) => shown.has(value) && value === current}
-          itemLabel={(value) => {
-            const place = shown.get(value);
-            if (!place?.disclosure) return undefined;
-            return [place.group.name, leadSuffix(place.group.lead), disclosureLabel(place.disclosure)]
-              .filter(Boolean)
-              .join(" · ");
-          }}
+          isItemCurrent={isItemCurrent}
+          itemLabel={itemLabel}
           renderItem={row}
           autoHighlight
           inline
           // Thousands of projects (Leo 2026-11-04): only visible rows mount.
           // A heading changes a row's margin, not its box, and a hairline makes it taller: either change remeasures.
-          virtualRows={{
-            estimate: 28,
-            sizeKey: (value) => (sections.get(value) ?? "") + (dividerOf(value) ?? "\u0000"),
-          }}
+          virtualRows={virtualRows}
           // The empty line sits in the list's place, over the actions.
           listEnd={
             listValues.length === 0 ? (
@@ -768,14 +907,18 @@ function orderedRows({
     });
     repos.sort((a, b) => b.repo.at - a.repo.at);
   }
+  const needUseTime = !typed && repos.length > 0;
   const blocks: { block: RowBlock; at: number | undefined }[] = [];
   let previous: string | undefined;
   shown.forEach((place, value) => {
     const group = place.group;
     if (group.key !== previous) {
+      const members = group.members;
+      const ids: string[] = [];
+      for (let i = 0; i < members.length; i += 1) ids.push(members[i]!.id);
       blocks.push({
-        block: { key: "\u0000repo:" + group.key, rows: [], ids: group.members.map((member) => member.id) },
-        at: newestUse(group.members),
+        block: { key: "\u0000repo:" + group.key, rows: [], ids },
+        at: needUseTime ? newestUse(members) : undefined,
       });
       previous = group.key;
     }
@@ -789,6 +932,7 @@ function orderedRows({
         .map((value) => ({ key: value, rows: [value], ids: [value] }))
     : [];
   if (typed) return [...blocks.map(({ block }) => block), ...path, ...repos.map(({ block }) => block), ...machines];
+  if (repos.length === 0 && path.length === 0 && machines.length === 0) return blocks.map(({ block }) => block);
   return [...mergeByRecentUse(blocks, repos), ...path, ...machines];
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// One peer's row of `acpmux --json host update NAME --binary-dir DIR --keep-newer [--if-idle]` (`outcome`,
 /// `target`, `build`, `error`, `migratedFrom`, `reason`): the only place the app reads that JSON. Unknown
@@ -173,12 +174,12 @@ nonisolated struct AcpmuxPeerUpdateReply: Decodable, Sendable, Equatable {
         let texts = [output] + output.split(whereSeparator: \.isNewline).reversed().map(String.init)
         for text in texts {
             let data = Data(text.utf8)
-            if let reply = try? JSONDecoder().decode(Self.self, from: data) { return reply }
+            if let reply = try? JSONCoders.decode(Self.self, from: data) { return reply }
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rows = object["updated"] as? [[String: Any]] else { continue }
             guard let row = rows.first(where: { $0["peer"] as? String == peer }) ?? (rows.count == 1 ? rows.first : nil),
                   let rowData = try? JSONSerialization.data(withJSONObject: row) else { continue }
-            if let reply = try? JSONDecoder().decode(Self.self, from: rowData) { return reply }
+            if let reply = try? JSONCoders.decode(Self.self, from: rowData) { return reply }
         }
         return nil
     }

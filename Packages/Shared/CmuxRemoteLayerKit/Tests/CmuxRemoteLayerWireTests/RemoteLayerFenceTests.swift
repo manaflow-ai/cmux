@@ -155,11 +155,14 @@ struct RemoteLayerFenceTests {
         let releases = Releases()
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
         let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
+        let started = DispatchTime.now().uptimeNanoseconds
         inbox.drawStarted()
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(500))
         inbox.drawEnded()
-        // Estimate 50 ms; the main thread is idle: a fence 80 ms out is kept for it.
-        #expect(outbox.send(Self.fencePort(), number: 1, deadline: Self.deadline(in: 80)))
+        // The estimate is half of what the draw took (the sleep may run long, so it is measured); the main thread is
+        // idle: a fence due in 80% of that is kept for it. The rest, 150 ms or more, is slack for a busy machine.
+        let drew = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+        #expect(outbox.send(Self.fencePort(), number: 1, deadline: Self.deadline(in: drew * 8 / 10)))
         try await Task.sleep(for: .milliseconds(20))
         let taken = inbox.take(through: 1)
         #expect(taken.map(\.number) == [1])

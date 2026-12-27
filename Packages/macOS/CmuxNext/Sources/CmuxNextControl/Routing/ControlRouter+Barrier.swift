@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 
 /// The read barrier every method accepts (plans/cmux-next/state-ownership.md 4.3).
 ///

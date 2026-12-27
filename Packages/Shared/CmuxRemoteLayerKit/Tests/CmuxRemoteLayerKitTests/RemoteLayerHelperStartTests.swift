@@ -64,6 +64,55 @@ struct RemoteLayerHelperStartTests {
         #expect(lines.contains { $0["t"] as? String == "title" && $0["text"] as? String == "Draft Bug Report" })
     }
 
+    /// A badge set before any pane connects reaches the first one, right after `ready`, like a title.
+    @Test func aBadgeSetBeforeAPaneConnectsReachesIt() async {
+        guard !NSScreen.screens.isEmpty else { return }
+        let path = "/tmp/rlp-badge-\(getpid()).sock"
+        defer { unlink(path) }
+        let helper = RemoteLayerHelper(name: "badge-test", view: NSView())
+        helper.setBadge(3)
+        #expect(helper.badge == 3)
+        #expect(helper.start(listen: path))
+        let lines = await Self.firstLines(from: path, until: "badge")
+        #expect(lines.first?["t"] as? String == "ready")
+        #expect(lines.contains { $0["t"] as? String == "badge" && $0["count"] as? Int == 3 })
+    }
+
+    /// A cleared badge (or a negative count) is 0, and 0 is not sent to a pane that connects later: it shows none.
+    @Test func aClearedBadgeIsZeroAndNotResent() async {
+        guard !NSScreen.screens.isEmpty else { return }
+        let path = "/tmp/rlp-badge0-\(getpid()).sock"
+        defer { unlink(path) }
+        let helper = RemoteLayerHelper(name: "badge-test", view: NSView())
+        helper.setBadge(-4)
+        #expect(helper.badge == 0)
+        helper.setBadge(2)
+        helper.clearBadge()
+        #expect(helper.badge == 0)
+        helper.setTitle("t")
+        #expect(helper.start(listen: path))
+        let lines = await Self.firstLines(from: path, until: "title")
+        #expect(!lines.contains { $0["t"] as? String == "badge" })
+    }
+
+    /// A notification goes to the connected pane; with none connected nothing is sent or kept.
+    @Test func aNotificationReachesTheConnectedPaneOnly() async {
+        guard !NSScreen.screens.isEmpty else { return }
+        let path = "/tmp/rlp-notify-\(getpid()).sock"
+        defer { unlink(path) }
+        let helper = RemoteLayerHelper(name: "notify-test", view: NSView())
+        #expect(!helper.notify(title: "too early"))
+        var sent: Bool?
+        helper.onConnection = { connected in if connected { sent = helper.notify(title: "Build finished", body: "3 warnings") } }
+        #expect(helper.start(listen: path))
+        let lines = await Self.firstLines(from: path, until: "notify")
+        #expect(sent == true)
+        let notes = lines.filter { $0["t"] as? String == "notify" }
+        #expect(notes.count == 1)
+        #expect(notes.first?["title"] as? String == "Build finished")
+        #expect(notes.first?["body"] as? String == "3 warnings")
+    }
+
     /// Connects to a helper listening at `path` and reads its lines (as JSON objects) until one of type `stop` arrives
     /// or 5 seconds pass, letting the main queue run between reads (the helper accepts and writes on it).
     static func firstLines(from path: String, until stop: String) async -> [[String: Any]] {

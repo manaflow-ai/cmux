@@ -13,12 +13,11 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
-const { attachSeeThroughBlur, KEEPS_UNDERLAY_ATTRIBUTE, OVER_ATTRIBUTE, UNDER_ATTRIBUTE } = await importWithDom(
-  () => import("../src/ui/glass/seeThroughBlur"),
-);
+const { attachSeeThroughBlur, KEEPS_UNDERLAY_ATTRIBUTE, OVER_ATTRIBUTE, UNDER_ATTRIBUTE, seeThroughBlurApplies } =
+  await importWithDom(() => import("../src/ui/glass/seeThroughBlur"));
 
 const dom = new JSDOM(
-  "<!doctype html><div id=layer><div id=rows></div><div id=card></div><div id=positioner><div id=popup></div></div></div>",
+  "<!doctype html><html data-cmux-see-through><div id=layer><div id=rows></div><div id=card></div><div id=positioner><div id=popup></div></div></div></html>",
   {
     pretendToBeVisual: true,
   },
@@ -226,5 +225,138 @@ test("a resize measures in its notification, and asks for no frames", async () =
     expect(readsIn.frame).toBe(0);
   } finally {
     detach();
+  }
+});
+
+test("when data-cmux-see-through is off, non-hover-card surfaces stay dormant with zero layout reads or MessageChannel wakeups", async () => {
+  let channelConstructs = 0;
+  class CountingChannel extends PostedChannel {
+    constructor() {
+      super();
+      channelConstructs += 1;
+    }
+  }
+  document.documentElement.removeAttribute("data-cmux-see-through");
+  Object.assign(win, { MessageChannel: CountingChannel });
+  resizeCallbacks.length = 0;
+  measures = 0;
+  readsIn.frame = readsIn.after = readsIn.other = 0;
+  const detach = attachSeeThroughBlur(card, () => [rows]);
+  try {
+    expect(seeThroughBlurApplies(document, win, "")).toBe(false);
+    expect(document.querySelectorAll("svg").length).toBe(0);
+    expect(rows.hasAttribute(UNDER_ATTRIBUTE)).toBe(false);
+    expect(card.hasAttribute(OVER_ATTRIBUTE)).toBe(false);
+    expect(resizeCallbacks.length).toBe(0);
+    expect(measures).toBe(0);
+    expect(channelConstructs).toBe(0);
+
+    // Moving the surface, firing transitions, and draining frames must perform zero reads or work.
+    for (const y of [40, 80, 120]) {
+      card.style.transform = `translate3d(40px, ${y}px, 0)`;
+      card.dispatchEvent(new dom.window.Event("transitionrun"));
+      await frames();
+    }
+    expect(measures).toBe(0);
+    expect(channelConstructs).toBe(0);
+    expect(rows.hasAttribute(UNDER_ATTRIBUTE)).toBe(false);
+
+    // Toggling data-cmux-see-through ON activates immediately and follows moves via one reused MessageChannel.
+    document.documentElement.setAttribute("data-cmux-see-through", "");
+    await frames();
+    expect(seeThroughBlurApplies(document, win, "")).toBe(true);
+    expect(rows.hasAttribute(UNDER_ATTRIBUTE)).toBe(true);
+    expect(card.hasAttribute(OVER_ATTRIBUTE)).toBe(true);
+    expect(holeTop()).toBe(120);
+
+    for (const y of [160, 200, 240]) {
+      readsIn.frame = readsIn.after = 0;
+      card.style.transform = `translate3d(40px, ${y}px, 0)`;
+      await frames();
+      expect(readsIn).toMatchObject({ frame: 0, after: 1 });
+      expect(holeTop()).toBe(y);
+    }
+    // Single MessageChannel reused across all moves.
+    expect(channelConstructs).toBe(1);
+
+    // Toggling data-cmux-see-through OFF tears down cleanly (no SVG, no attributes, no further reads).
+    document.documentElement.removeAttribute("data-cmux-see-through");
+    await frames();
+    expect(document.querySelectorAll("svg").length).toBe(0);
+    expect(rows.hasAttribute(UNDER_ATTRIBUTE)).toBe(false);
+    expect(card.hasAttribute(OVER_ATTRIBUTE)).toBe(false);
+    measures = 0;
+    card.style.transform = "translate3d(40px, 280px, 0)";
+    await frames();
+    expect(measures).toBe(0);
+  } finally {
+    detach();
+    document.documentElement.setAttribute("data-cmux-see-through", "");
+    Reflect.deleteProperty(win, "MessageChannel");
+    card.style.transform = "translate3d(40px, 0px, 0)";
+    await frames();
+  }
+});
+
+test("hover-card owner stays active without data-cmux-see-through, but goes dormant under lens or glass=off", async () => {
+  document.documentElement.removeAttribute("data-cmux-see-through");
+  const detach = attachSeeThroughBlur(card, () => [rows], { owner: "hover-card" });
+  try {
+    await frames();
+    expect(seeThroughBlurApplies(document, win, "hover-card")).toBe(true);
+    expect(rows.getAttribute(UNDER_ATTRIBUTE)).toBe("hover-card");
+
+    // Lens active -> dormant.
+    document.documentElement.setAttribute("data-glass-lens", "");
+    await frames();
+    expect(rows.hasAttribute(UNDER_ATTRIBUTE)).toBe(false);
+    expect(document.querySelectorAll("svg").length).toBe(0);
+
+    // Lens cleared -> active again.
+    document.documentElement.removeAttribute("data-glass-lens");
+    await frames();
+    expect(rows.getAttribute(UNDER_ATTRIBUTE)).toBe("hover-card");
+
+    // Liquid Glass off -> dormant.
+    document.documentElement.setAttribute("data-glass", "off");
+    await frames();
+    expect(rows.hasAttribute(UNDER_ATTRIBUTE)).toBe(false);
+  } finally {
+    detach();
+    document.documentElement.removeAttribute("data-glass-lens");
+    document.documentElement.removeAttribute("data-glass");
+    document.documentElement.setAttribute("data-cmux-see-through", "");
+    await frames();
+  }
+});
+
+test("vertical position-only moves skip redundant href/size filter attribute writes", async () => {
+  const detach = attachSeeThroughBlur(card, () => [rows]);
+  try {
+    await frames();
+    const feImage = document.querySelector("filter feImage[result=hole]")!;
+    let hrefWrites = 0;
+    let yWrites = 0;
+    const origSetAttr = feImage.setAttribute.bind(feImage);
+    feImage.setAttribute = (name: string, value: string) => {
+      if (name === "href") hrefWrites += 1;
+      if (name === "y") yWrites += 1;
+      return origSetAttr(name, value);
+    };
+    try {
+      for (const y of [40, 80, 120]) {
+        card.style.transform = `translate3d(40px, ${y}px, 0)`;
+        await frames();
+      }
+      expect(hrefWrites).toBe(0);
+      expect(yWrites).toBe(3);
+      expect(holeTop()).toBe(120);
+    } finally {
+      feImage.setAttribute = origSetAttr;
+    }
+  } finally {
+    detach();
+    card.style.transform = "translate3d(40px, 0px, 0)";
+    await frames();
   }
 });

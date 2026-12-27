@@ -2,6 +2,7 @@ import AppKit
 
 /// Tinted SF Symbol images, cached per name, tint, and scale.
 final class TabSymbolCache {
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     static let shared = TabSymbolCache()
     private var cache: [String: CGImage] = [:]
 
@@ -17,7 +18,7 @@ final class TabSymbolCache {
         let pixels = Int((size * scale).rounded())
         guard let context = CGContext(
             data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            space: Self.srgbSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         context.scaleBy(x: scale, y: scale)
         let graphics = NSGraphicsContext(cgContext: context, flipped: false)

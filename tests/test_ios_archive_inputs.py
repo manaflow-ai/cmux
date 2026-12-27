@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every repo file an iPhone package plugin reads is in the INTERNAL archive's source.
+"""Every repo file an iPhone package plugin reads is in the Demo and INTERNAL sources.
 
 testflight-build.sh copies only the paths in its `paths=(...)` list into the archive's source
 tree, and ios-internal-nightly.yml's ARCHIVE_PATHS decides what its sparse checkout fetches.
@@ -10,7 +10,7 @@ failed from 2026-11-29 06:43Z (run 46235967832).
 
 This walks the local packages the iPhone app builds (project.yml's packages, then each
 Package.swift's `.package(path:)`, transitively), reads every plugin source's repo inputs, and
-checks both lists cover them.
+checks the source lists for both builds and the INTERNAL sparse checkout.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "cmux-next-ios/scripts/testflight-build.sh"
+DEMO_SCRIPT = ROOT / "cmux-next-ios/scripts/demo-build.sh"
 WORKFLOW = ROOT / ".github/workflows/ios-internal-nightly.yml"
 PROJECT_YML = ROOT / "cmux-next-ios/project.yml"
 
@@ -28,9 +29,9 @@ PACKAGE_PATH = re.compile(r'\.package\(\s*path:\s*"([^"]+)"')
 REPO_VAR = re.compile(r'let\s+(\w+)\s*=\s*\w+\.appending\((?:path:\s*)?"((?:\.\./)+)"\)')
 
 
-def script_paths() -> list[str]:
-    m = re.search(r"^paths=\((.*?)\)", SCRIPT.read_text(), re.S | re.M)
-    assert m, f"paths=(...) not found in {SCRIPT}"
+def script_paths(script: Path = SCRIPT) -> list[str]:
+    m = re.search(r"^paths=\((.*?)\)", script.read_text(), re.S | re.M)
+    assert m, f"paths=(...) not found in {script}"
     body = "\n".join(line.split("#", 1)[0] for line in m.group(1).splitlines())
     return body.split()
 
@@ -100,7 +101,7 @@ class ArchiveInputsTests(unittest.TestCase):
         self.assertIn("scripts/cmux-next/gen-device-glyph-swift.py", inputs)
 
     def test_every_plugin_input_is_archived(self) -> None:
-        script, archive = script_paths(), archive_paths()
+        script, demo, archive = script_paths(), script_paths(DEMO_SCRIPT), archive_paths()
         missing = []
         for pkg in ios_packages():
             for src, rel in plugin_inputs(pkg):
@@ -110,6 +111,8 @@ class ArchiveInputsTests(unittest.TestCase):
                     continue
                 if not in_script(rel, script):
                     missing.append(f"{where}: reads {rel}; add it to paths=(...) in {SCRIPT.relative_to(ROOT)}")
+                if not in_script(rel, demo):
+                    missing.append(f"{where}: reads {rel}; add it to paths=(...) in {DEMO_SCRIPT.relative_to(ROOT)}")
                 if not in_archive(rel, archive):
                     missing.append(f"{where}: reads {rel}; add /{rel} to ARCHIVE_PATHS in {WORKFLOW.relative_to(ROOT)}")
         self.assertEqual(missing, [], "\n" + "\n".join(missing))

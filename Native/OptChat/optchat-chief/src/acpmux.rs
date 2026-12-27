@@ -38,8 +38,8 @@ pub struct SessionSpec {
     /// Per-session env (acpmux `_meta.acpmux.env`, unix socket only, an
     /// allowlist: CMUX_WORKSPACE_ID); empty for none.
     pub env: BTreeMap<String, String>,
-    /// The fast service tier (codex-acp's `fast-mode` config option, set
-    /// right after session/new); false: the harness's default speed.
+    /// Request the model's Fast option right after session/new.
+    /// False leaves the harness's default speed alone.
     pub fast: bool,
     /// The acpmux peer (`acpmux host ls`) the session is created on
     /// (`_meta.acpmux.peer`; a cloud subagent); None: this machine.
@@ -1673,12 +1673,11 @@ pub fn new_session_watching(
         let _ = client.request("_acpmux/kill", json!({"sessionId": id, "purge": true}));
         return Err(format!("tagging session {}: {e}", spec.name));
     }
-    // The fast service tier: codex-acp's `fast-mode` config option (the
-    // priority tier); a session that cannot take it does not stay.
-    if spec.fast
+    // Apply the running model's speed before the first prompt.
+    if let Some((option, value)) = spec.fast.then(|| models::fast_pick(&result))
         && let Err(e) = client.request(
             "session/set_config_option",
-            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": models::fast_value(&result)}),
+            json!({"sessionId": id, "configId": option, "value": value}),
         )
     {
         let _ = client.request("_acpmux/kill", json!({"sessionId": id, "purge": true}));

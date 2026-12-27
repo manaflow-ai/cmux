@@ -75,14 +75,15 @@ pub fn matches(
     display: &str,
     args: &[String],
 ) -> Result<clap::ArgMatches, clap::Error> {
-    let full = |words: &[String]| -> Vec<String> {
-        std::iter::once(display.to_owned()).chain(words.iter().cloned()).collect()
-    };
     let mut first = cmd.clone();
-    match first.try_get_matches_from_mut(full(args)) {
+    match first
+        .try_get_matches_from_mut(std::iter::once(display).chain(args.iter().map(String::as_str)))
+    {
         Ok(m) => Ok(m),
         Err(err) => match recover(cmd, key, display, args, &err) {
-            Some(fixed) => cmd.clone().try_get_matches_from(full(&fixed)),
+            Some(fixed) => cmd.clone().try_get_matches_from(
+                std::iter::once(display).chain(fixed.iter().map(String::as_str)),
+            ),
             None => Err(err),
         },
     }

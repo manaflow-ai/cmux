@@ -340,14 +340,14 @@ final class CookieSyncHandle {
     let reports: AsyncStream<CookieSyncReport>
 
     init?(config: CookieSyncConfig, scopes: [URL]) {
-        guard let json = try? JSONEncoder().encode(config) else { return nil }
+        guard let json = try? JSONCoders.encode(config) else { return nil }
         let (reports, sink) = AsyncStream.makeStream(of: CookieSyncReport.self, bufferingPolicy: .bufferingNewest(64))
         let scoped = scopes.filter { $0.startAccessingSecurityScopedResource() }
         let inbox = Unmanaged.passRetained(Inbox(sink))
         let made = json.withUnsafeBytes { bytes in
             cmux_cookie_sync_new(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count, { context, report, length in
                 guard let context, let report,
-                      let decoded = try? JSONDecoder().decode(CookieSyncReport.self, from: Data(bytes: report, count: length)) else { return }
+                      let decoded = try? JSONCoders.decode(CookieSyncReport.self, from: Data(bytes: report, count: length)) else { return }
                 Unmanaged<Inbox>.fromOpaque(context).takeUnretainedValue().sink.yield(decoded)
             }, inbox.toOpaque())
         }

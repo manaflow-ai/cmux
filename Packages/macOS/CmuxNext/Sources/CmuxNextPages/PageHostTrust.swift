@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The trust rule of every engine: only the page's own top-level document may talk to the host.
 public nonisolated struct PageHostTrust {

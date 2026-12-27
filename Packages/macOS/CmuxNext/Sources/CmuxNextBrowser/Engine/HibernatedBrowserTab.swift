@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextWakeups
 public import Foundation
 public import Observation
 
@@ -172,4 +172,8 @@ private final class HibernatedSnapshotView: NSView {
         imageView.image = nil
         imageView.isHidden = true
     }
+}
+
+extension HibernatedBrowserTab {
+    public func fetchFavicon(_ url: URL) async -> NSImage? { await BrowserFaviconLoader.shared.favicon(at: url, profile: profileID) }
 }

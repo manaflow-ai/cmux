@@ -77,12 +77,17 @@ function setupDom() {
     }
     observe(target: Element) {
       roCallbacks.push(() => {
+        // Only the viewport scroller has a synthetic 900x800 box in happy-dom; row articles have no
+        // DOM layout and must report 0x0 so `drawnHeightFromEntry` falls back to row estimates.
+        const isRow = target.classList?.contains("acpmux-row");
+        const w = isRow ? 0 : 900;
+        const h = isRow ? 0 : 800;
         const entry = {
           target,
-          contentRect: { width: 900, height: 800, top: 0, left: 0, right: 900, bottom: 800, x: 0, y: 0 },
-          borderBoxSize: [{ inlineSize: 900, blockSize: 800 }],
-          contentBoxSize: [{ inlineSize: 900, blockSize: 800 }],
-          devicePixelContentBoxSize: [{ inlineSize: 900, blockSize: 800 }],
+          contentRect: { width: w, height: h, top: 0, left: 0, right: w, bottom: h, x: 0, y: 0 },
+          borderBoxSize: [{ inlineSize: w, blockSize: h }],
+          contentBoxSize: [{ inlineSize: w, blockSize: h }],
+          devicePixelContentBoxSize: [{ inlineSize: w, blockSize: h }],
         } as unknown as ResizeObserverEntry;
         this.cb([entry], this as unknown as ResizeObserver);
       });

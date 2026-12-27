@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextPages
-import CmuxNextWakeups
+public import CmuxNextWakeups
 
 /// Renders a parked New Tab page at exact split sizes on its one renderer. The App supplies
 /// geometry and ownership checks; this target owns the frame scheduling and cancellation.

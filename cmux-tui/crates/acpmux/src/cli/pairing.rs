@@ -176,15 +176,17 @@ fn install_command(ticket: &str) -> String {
 /// fresh `mktemp -d` directory (only this user opens it, so the file checked
 /// is the file run), checked against `sha256` (`sha256sum`, or `shasum -a 256`
 /// on a Mac), and run only when it matches; the join runs only after the
-/// install succeeded. The ticket goes to `cmux host join`, not to the script:
+/// install succeeded. A Mac asks for the current cmux app's build
+/// (`--nightly`): the script's default there is the classic build of `main`,
+/// which has no `cmux host join`. The ticket goes to `cmux host join`, not to the script:
 /// a script that does not join (cmux.com served one on 2026-10-22) would
 /// install and stop, and a script that does join would spend the single-use
 /// ticket before a second join.
 fn install_line(url: &str, sha256: &str, ticket: &str) -> String {
     format!(
         "(d=\"$(mktemp -d)\" && curl -fsSL {url} -o \"$d/install.sh\" \\
-         && echo \"{sha256}  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c \\
-         && sh \"$d/install.sh\"; s=$?; rm -rf \"$d\"; exit \"$s\") && {}",
+         && echo \"{sha256}  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c - \\
+         && sh \"$d/install.sh\" $([ \"$(uname)\" = Darwin ] && echo --nightly); s=$?; rm -rf \"$d\"; exit \"$s\") && {}",
         join_line("\"$HOME/.cmux/bin/cmux\"", " --serve", ticket)
     )
 }

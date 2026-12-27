@@ -125,6 +125,14 @@ public struct MacFolderListing: Decodable, Equatable, Sendable {
     }
 
     /// The child's full path.
+    /// The items whose name holds `query` (case and diacritics ignored), in listing order; all of
+    /// them for a blank query.
+    public func matching(_ query: String) -> [Entry] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return entries }
+        return entries.filter { $0.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+
     public func path(of entry: Entry) -> String {
         path == "/" ? "/" + entry.name : path + "/" + entry.name
     }

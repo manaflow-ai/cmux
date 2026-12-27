@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_check_cloud_action_handlers.py"
+lane = "linux-guard"

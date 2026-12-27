@@ -27,6 +27,19 @@ nonisolated struct MachineStorageStrings {
         String(localized: "machineStorage.reclaimable", defaultValue: "Reclaimable", table: "MachineStorage", bundle: .module)
     }
 
+    static var store: String {
+        String(localized: "machineStorage.store", defaultValue: "Worktree store", table: "MachineStorage", bundle: .module)
+    }
+
+    static func storeUsage(_ used: String, of cap: String) -> String {
+        String(format: String(localized: "machineStorage.storeUsage", defaultValue: "%1$@ used of %2$@",
+                              table: "MachineStorage", bundle: .module), used, cap)
+    }
+
+    static var refused: String {
+        String(localized: "machineStorage.refused", defaultValue: "Worktrees refused", table: "MachineStorage", bundle: .module)
+    }
+
     static var kept: String {
         String(localized: "machineStorage.kept", defaultValue: "Worktrees kept", table: "MachineStorage", bundle: .module)
     }

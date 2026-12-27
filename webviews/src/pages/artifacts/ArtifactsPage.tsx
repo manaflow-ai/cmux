@@ -12,6 +12,8 @@ import { SplitEdge } from "../../ui/SplitEdge";
 import { Tree, useTreeLineCache, type TreeLine } from "../../ui/Tree";
 import type { Strings } from "../shared/i18n";
 import { DiffLines, diffModel } from "./DiffLines";
+import { TextPreview } from "./TextPreview";
+import { splitTextLines, TEXT_WINDOW_LINES } from "./virtualCopy";
 import { lineHunks } from "./lineDiff";
 import { textOf, type ArtifactsFailure, type ArtifactsSnapshot, type ArtifactsStore } from "./store";
 import { SIGNED_OUT, type ArtifactCommit, type ArtifactFile } from "./types";
@@ -250,7 +252,14 @@ export function FileBody({ file, strings }: { file: ArtifactFile; strings: Strin
         referrerPolicy="no-referrer"
       />
     );
-  return <pre className="artifacts-preview artifacts-text selectable">{text}</pre>;
+  return <FileText key={`${file.path}@${file.commit}`} text={text} />;
+}
+
+function FileText({ text }: { text: string }) {
+  const { lines, trailingNewline } = useMemo(() => splitTextLines(text), [text]);
+  if (lines.length <= TEXT_WINDOW_LINES)
+    return <pre className="artifacts-preview artifacts-text selectable">{text}</pre>;
+  return <TextPreview lines={lines} trailingNewline={trailingNewline} />;
 }
 
 function isHtml(file: ArtifactFile): boolean {

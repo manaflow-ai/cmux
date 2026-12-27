@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A page of the bubble.
 public nonisolated enum PageInfoPage: Hashable, Sendable {

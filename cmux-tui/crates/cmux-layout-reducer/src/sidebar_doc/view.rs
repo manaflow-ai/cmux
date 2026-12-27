@@ -243,7 +243,18 @@ impl<'a> Context<'a> {
     }
 
     pub(super) fn matches(&self, text: &str) -> bool {
-        self.needle.as_ref().is_none_or(|needle| text.to_lowercase().contains(needle))
+        self.needle.as_ref().is_none_or(|needle| {
+            if needle.is_empty() {
+                return true;
+            }
+            if text.is_ascii() && needle.is_ascii() {
+                return text
+                    .as_bytes()
+                    .windows(needle.len())
+                    .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()));
+            }
+            text.to_lowercase().contains(needle)
+        })
     }
 
     /// Whether `item` passes the text filter. With no filter (every view

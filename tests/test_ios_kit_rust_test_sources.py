@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_steps  # noqa: E402
+import ios_app_package_paths as pkg_paths  # noqa: E402
 import ios_fast_verdict as fv  # noqa: E402
 
 REACH = re.compile(r"""(#\[path\s*=|include(?:_str|_bytes)?!\s*\()[^\n]*\b(tests|benches|examples)/""")
@@ -70,6 +71,32 @@ class RustTestSources(unittest.TestCase):
                          "cmux-next-ios/rust/Cargo.lock",
                          "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkTests/X.swift"):
                 self.assertTrue(fv.routes_ios(step, path), (name, path))
+
+    def test_ios_kit_and_macos_inputs_cover_swift_rust_and_helper_closures(self) -> None:
+        """Both ios-kit and ios-kit-macos must cover the full Swift package, Rust FFI Cargo, and helper script closures."""
+        table = ci_steps.load()
+        want_swift = {f"{pkg}/**" for pkg in pkg_paths.app_packages(ROOT)}
+        packages, roots = pkg_paths.ffi_closure(ROOT)
+        want_rust = set(pkg_paths.rust_inputs(packages, roots))
+        shared_helpers = {
+            "scripts/ci/ios-sim-runtime-pin.txt",
+            "scripts/ci/deadline_http.py",
+        }
+        per_step_helpers = {
+            "ios-kit": {"scripts/ci/github_refusal.py"},
+            "ios-kit-macos": {"scripts/ci/hung_test_watchdog.py"},
+        }
+        for name in ("ios-kit", "ios-kit-macos"):
+            raw = list(table.steps[name].inputs)
+            self.assertEqual(len(raw), len(set(raw)), f"{name} has duplicate inputs")
+            have = set(raw)
+            self.assertEqual(sorted(want_swift - have), [], f"{name} misses Swift package inputs")
+            self.assertEqual(sorted(want_rust - have), [], f"{name} misses Rust FFI closure inputs")
+            self.assertEqual(
+                sorted((shared_helpers | per_step_helpers[name]) - have),
+                [],
+                f"{name} misses transitive helper/pin inputs",
+            )
 
 
 if __name__ == "__main__":

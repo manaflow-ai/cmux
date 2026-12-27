@@ -11,6 +11,7 @@
 //
 // While the host says a read is running, the page asks it again every ``WAIT_MS`` — a local call
 // to the app, never to GitHub — so a card opened before the first read lands fills in by itself.
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { LinkedPullRequest, PullRequestFile } from "./pullRequestTypes";
 import { callChipHost } from "./host";
@@ -189,8 +190,7 @@ export function usePullRequestAnswer(given: string | undefined, open: boolean): 
   // which answers from its cache; neither is a call to GitHub.
   useEffect(() => {
     if (!url || !open || !waiting) return;
-    const timer = setInterval(() => ask(url), WAIT_MS);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => ask(url), WAIT_MS);
   }, [open, url, waiting]);
   return answer;
 }

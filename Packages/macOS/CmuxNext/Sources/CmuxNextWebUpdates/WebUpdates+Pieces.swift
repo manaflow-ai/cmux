@@ -66,7 +66,7 @@ nonisolated struct WebPiecesAnswer: Decodable, Equatable, Sendable {
     /// The last non-empty line of a `cmux app web-pieces` output as `T`, nil when it is none.
     static func lastLine<T: Decodable>(_ output: Data, as type: T.Type) -> T? {
         guard let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }) else { return nil }
-        return try? JSONDecoder().decode(type, from: Data(line))
+        return try? JSONCoders.decode(type, from: Data(line))
     }
 
     /// For `updates.web.status`.
@@ -266,7 +266,7 @@ extension WebUpdates {
     /// The kept pointers in `folder` (the CLI's state folder).
     @concurrent nonisolated static func kept(in folder: URL) async -> [WebUpdatePointer] {
         guard let data = try? Data(blockingContentsOf: folder.appending(path: keptFile)) else { return [] }
-        return (try? JSONDecoder().decode(Kept.self, from: data))?.pointers ?? []
+        return (try? JSONCoders.decode(Kept.self, from: data))?.pointers ?? []
     }
 
     /// Keeps `pointers` in `folder` (the CLI's state folder) while a piece is switched out; with
@@ -278,6 +278,6 @@ extension WebUpdates {
             return
         }
         try? FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Kept(pointers: pointers)).blockingWrite(to: file, options: .atomic)
+        try? JSONCoders.encode(Kept(pointers: pointers)).blockingWrite(to: file, options: .atomic)
     }
 }

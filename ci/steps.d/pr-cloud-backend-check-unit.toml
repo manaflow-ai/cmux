@@ -1,0 +1,30 @@
+# ci-guards.yml PR cloud-backend body check unit suite:
+# runs tests/test_pr_cloud_backend_check.py directly in the step-table linux job.
+[step.pr-cloud-backend-check-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite over scripts/ci/pr_cloud_backend_check.py, .github/cloud-backend-paths.json, and pr-body-checks.yml; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "PR cloud-backend path check unit tests"
+about = "run tests/test_pr_cloud_backend_check.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/pr-cloud-backend-check-unit.toml",
+  ".github/cloud-backend-paths.json",
+  ".github/workflows/pr-body-checks.yml",
+  "ci/steps.toml",
+  "scripts/ci/_vendor/**",
+  "scripts/ci/pr_cloud_backend_check.py",
+  "tests/test_pr_cloud_backend_check.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+PYTHONPATH="scripts/ci/_vendor${PYTHONPATH:+:$PYTHONPATH}" python3 tests/test_pr_cloud_backend_check.py
+"""

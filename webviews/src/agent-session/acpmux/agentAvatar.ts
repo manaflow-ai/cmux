@@ -12,11 +12,16 @@ import { useTranscriptReadOnly } from "./conversation/readOnly";
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 let call: Call = postNative;
 
+/// Bound retained base64 data URLs across long multi-session runs while keeping drawn sessions pinned.
+export const MAX_AVATARS = 256;
 /// Each session's avatar: a data URL, or null for none.
 const avatars = new Map<string, string | null>();
 const pending = new Map<string, Promise<string | null>>();
-/// Each session's change count: a read that started before a Set or Remove keeps nothing.
+/// Unsettled requests per session (including superseded ones): protects `changes` from eviction until settled.
+const inFlight = new Map<string, number>();
+/// Each session's monotonic change version: a read that started before a Set or Remove keeps nothing.
 const changes = new Map<string, number>();
+let changeSeq = 0;
 const listeners = new Set<() => void>();
 /// How many cards draw each session now: a change re-asks for a drawn session even after a failed read.
 const drawn = new Map<string, number>();
@@ -26,8 +31,26 @@ export function setAgentAvatarHost(next: Call | undefined): void {
   call = next ?? postNative;
   avatars.clear();
   pending.clear();
+  inFlight.clear();
   changes.clear();
+  changeSeq = 0;
   drawn.clear();
+}
+
+function trimAvatars(keep?: string): void {
+  if (avatars.size <= MAX_AVATARS) return;
+  for (const key of avatars.keys()) {
+    if (avatars.size <= MAX_AVATARS) break;
+    if (key === keep || drawn.has(key) || pending.has(key) || inFlight.has(key)) continue;
+    avatars.delete(key);
+    changes.delete(key);
+  }
+}
+
+function rememberAvatar(sessionId: string, value: string | null): void {
+  avatars.delete(sessionId);
+  avatars.set(sessionId, value);
+  trimAvatars(sessionId);
 }
 
 /// Tells every card and chip that an answer changed.
@@ -48,7 +71,10 @@ export function drawAgentAvatar(sessionId: string): () => void {
   return () => {
     const left = (drawn.get(sessionId) ?? 1) - 1;
     if (left > 0) drawn.set(sessionId, left);
-    else drawn.delete(sessionId);
+    else {
+      drawn.delete(sessionId);
+      trimAvatars();
+    }
   };
 }
 
@@ -62,13 +88,14 @@ export function loadAgentAvatar(sessionId: string): Promise<string | null> {
   const started = pending.get(sessionId);
   if (started) return started;
   const asked = changes.get(sessionId) ?? 0;
+  inFlight.set(sessionId, (inFlight.get(sessionId) ?? 0) + 1);
   const request: Promise<string | null> = Promise.resolve()
     .then(() => call("agent.avatar", { sessionId }))
     .then(
       (reply) => {
         if ((changes.get(sessionId) ?? 0) !== asked) return avatars.get(sessionId) ?? null;
         const value = src(reply);
-        avatars.set(sessionId, value);
+        rememberAvatar(sessionId, value);
         notify();
         return value;
       },
@@ -81,6 +108,10 @@ export function loadAgentAvatar(sessionId: string): Promise<string | null> {
     )
     .finally(() => {
       if (pending.get(sessionId) === request) pending.delete(sessionId);
+      const remaining = (inFlight.get(sessionId) ?? 1) - 1;
+      if (remaining > 0) inFlight.set(sessionId, remaining);
+      else inFlight.delete(sessionId);
+      trimAvatars();
     });
   pending.set(sessionId, request);
   return request;
@@ -91,7 +122,7 @@ export function loadAgentAvatar(sessionId: string): Promise<string | null> {
 /// picture stays until the answer comes, so nothing flashes.
 function refresh(sessionId: string, always: boolean): Promise<unknown> {
   const asked = always || drawn.has(sessionId) || avatars.has(sessionId) || pending.has(sessionId);
-  changes.set(sessionId, (changes.get(sessionId) ?? 0) + 1);
+  changes.set(sessionId, ++changeSeq);
   pending.delete(sessionId);
   if (!asked) return Promise.resolve();
   return loadAgentAvatar(sessionId);

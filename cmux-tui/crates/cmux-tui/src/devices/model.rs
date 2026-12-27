@@ -311,7 +311,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
         let url = text(peer, "url").unwrap_or_default();
         // A peer joined over the mesh has no URL: its name is the only key to its node.
         let node = match url_host(&url) {
-            Some(host) => nodes.iter().find(|n| n.answers_to(&host)),
+            Some(host) => nodes.iter().find(|n| n.answers_to(host)),
             None => node_named(nodes, &name),
         };
         let error = text(peer, "error").filter(|e| !e.is_empty());
@@ -483,9 +483,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
         d.screen = screen_of(d);
     }
     devices.sort_by(|a, b| {
-        rank(a.state)
-            .cmp(&rank(b.state))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        rank(a.state).cmp(&rank(b.state)).then_with(|| cmp_case_insensitive(&a.name, &b.name))
     });
 
     let taken = |n: &NetworkNode| {
@@ -511,22 +509,25 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
     let (mut available, pools) = fold_pools(available);
     available.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
     let known = |host: &str| {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = host.trim_end_matches('.');
         let by_peer = array(&sources.peers, "peers").iter().any(|p| {
-            let url = text(p, "url").unwrap_or_default();
-            text(p, "name").is_some_and(|n| n.eq_ignore_ascii_case(&host))
-                || url_host(&url).is_some_and(|h| h == host)
+            p["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(host))
+                || p["url"]
+                    .as_str()
+                    .and_then(url_host)
+                    .is_some_and(|h| h.eq_ignore_ascii_case(host))
         });
         let by_device = devices.iter().any(|d| {
-            d.name.eq_ignore_ascii_case(&host)
-                || d.reach
-                    .as_ref()
-                    .is_some_and(|r| r.address.eq_ignore_ascii_case(&host) || r.ips.contains(&host))
+            d.name.eq_ignore_ascii_case(host)
+                || d.reach.as_ref().is_some_and(|r| {
+                    r.address.eq_ignore_ascii_case(host)
+                        || r.ips.iter().any(|ip| ip.eq_ignore_ascii_case(host))
+                })
         });
         by_peer
             || by_device
-            || nodes.iter().any(|n| n.answers_to(&host))
-            || NOT_COMPUTERS.contains(&host.as_str())
+            || nodes.iter().any(|n| n.answers_to(host))
+            || NOT_COMPUTERS.iter().any(|nc| nc.eq_ignore_ascii_case(host))
     };
     // An alias whose HostName is a device, a peer, a tailnet node or a forge is that machine.
     let mut ssh: Vec<Available> = sources
@@ -542,7 +543,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             ssh: None,
         })
         .collect();
-    ssh.sort_by_key(|a| a.name.to_ascii_lowercase());
+    ssh.sort_by(|a, b| cmp_ascii_case_insensitive(&a.name, &b.name));
 
     let invites = array(&sources.pairing, "tickets")
         .iter()
@@ -755,10 +756,27 @@ fn reach_of(n: &NetworkNode, network: &'static str) -> Reach {
     }
 }
 
+fn cmp_ascii_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+}
+
+fn cmp_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        cmp_ascii_case_insensitive(a, b)
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
 fn kind_of(os: Option<&str>) -> Kind {
-    match os.map(str::to_ascii_lowercase).as_deref() {
-        Some("ios" | "android" | "ipados") => Kind::Phone,
-        _ => Kind::Computer,
+    if os.is_some_and(|s| {
+        s.eq_ignore_ascii_case("ios")
+            || s.eq_ignore_ascii_case("android")
+            || s.eq_ignore_ascii_case("ipados")
+    }) {
+        Kind::Phone
+    } else {
+        Kind::Computer
     }
 }
 
@@ -770,8 +788,8 @@ fn text(v: &Value, key: &str) -> Option<String> {
     v[key].as_str().map(str::to_owned)
 }
 
-/// The host of a peer URL (`ssh://[user@]host[:port]`, `ws://host:port/…`), lowercased.
-fn url_host(url: &str) -> Option<String> {
+/// The host of a peer URL (`ssh://[user@]host[:port]`, `ws://host:port/…`), without trailing dots.
+fn url_host(url: &str) -> Option<&str> {
     let (_, rest) = url.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     let hostport = authority.rsplit('@').next()?;
@@ -779,25 +797,27 @@ fn url_host(url: &str) -> Option<String> {
         Some(v6) => v6.split(']').next()?,
         None => hostport.split(':').next()?,
     };
-    (!host.is_empty()).then(|| host.trim_end_matches('.').to_ascii_lowercase())
+    let host = host.trim_end_matches('.');
+    (!host.is_empty()).then_some(host)
 }
 
 /// The device `key` names: its id, its name, or its network address, case-insensitive.
 pub(crate) fn find<'a>(listing: &'a Listing, key: &str) -> Option<&'a Device> {
     let key = key.trim();
-    let lower = key.to_ascii_lowercase();
     listing
         .devices
         .iter()
         .find(|d| d.id == key)
-        .or_else(|| listing.devices.iter().find(|d| d.name.to_ascii_lowercase() == lower))
+        .or_else(|| listing.devices.iter().find(|d| d.name.eq_ignore_ascii_case(key)))
         .or_else(|| {
             listing.devices.iter().find(|d| {
                 d.reach.as_ref().is_some_and(|r| {
-                    let addr = r.address.to_ascii_lowercase();
-                    addr == lower
-                        || addr.split('.').next() == Some(lower.as_str())
-                        || r.ips.contains(&lower)
+                    r.address.eq_ignore_ascii_case(key)
+                        || r.address
+                            .split('.')
+                            .next()
+                            .is_some_and(|label| label.eq_ignore_ascii_case(key))
+                        || r.ips.iter().any(|ip| ip.eq_ignore_ascii_case(key))
                 })
             })
         })

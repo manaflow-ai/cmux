@@ -1,5 +1,5 @@
-public import CmuxUpdater
-public import Foundation
+import CmuxUpdater
+import Foundation
 @preconcurrency import Sparkle
 
 /// The rail's update circle over this service: what it shows, what a

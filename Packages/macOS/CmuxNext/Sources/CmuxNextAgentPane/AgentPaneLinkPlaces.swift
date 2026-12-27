@@ -1,7 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
-public import CmuxNextSettings
-public import Foundation
+import CmuxNextSettings
+import Foundation
 
 /// The workspaces, panes and tabs a pasted cmux link can name (`cmux-nightly://workspace/ws_…`, Copy
 /// Link to Workspace), by their resource ids, for every agent page's link chips (webviews

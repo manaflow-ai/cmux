@@ -37,6 +37,7 @@ pub(crate) mod closed_history;
 pub(crate) mod closed_history_delete;
 pub(crate) mod closed_history_privacy;
 pub(crate) mod closed_history_query;
+mod closed_history_route;
 #[cfg(test)]
 mod closed_history_scrub_tests;
 pub(crate) mod closed_history_store;
@@ -44,6 +45,8 @@ pub(crate) mod closed_history_store;
 mod closed_history_tests;
 #[cfg(test)]
 mod closed_layout_tests;
+#[cfg(test)]
+mod closed_lookup_tests;
 pub(crate) mod closed_pane_chain;
 #[cfg(test)]
 mod closed_pane_chain_tests;

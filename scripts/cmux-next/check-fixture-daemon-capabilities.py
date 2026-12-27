@@ -95,15 +95,24 @@ def findings(repo: Path) -> list[str]:
     tests_dir = repo / TESTS
     work: list[tuple[str, str]] = []
     if tests_dir.is_dir():
-        repo_str = str(repo)
-        repo_prefix = repo_str.rstrip(os.sep) + os.sep
-        prefix_len = len(repo_prefix)
-        for dirpath, _, filenames in os.walk(str(tests_dir)):
-            for name in filenames:
-                if name.endswith(".swift"):
-                    full = os.path.join(dirpath, name)
-                    rel = full[prefix_len:] if full.startswith(repo_prefix) else os.path.relpath(full, repo_str)
-                    work.append((full, rel))
+        td_rel = os.path.relpath(str(tests_dir), str(repo)).strip(os.sep)
+        init_prefix = "" if not td_rel or td_rel == "." else f"{td_rel}{os.sep}"
+        stack = [(os.fspath(tests_dir), init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{rel_prefix}{name}{os.sep}"))
+                            elif name.endswith(".swift"):
+                                work.append((entry.path, f"{rel_prefix}{name}"))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
         work.sort(key=lambda item: item[1].split(os.sep))
     workers = min(os.cpu_count() or 1, 8)
     _GATED_COMMANDS = gated

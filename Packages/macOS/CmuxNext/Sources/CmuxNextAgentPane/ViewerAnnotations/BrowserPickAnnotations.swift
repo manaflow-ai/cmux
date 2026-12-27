@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 /// Browser design mode picks as agent chat annotations (Lucas, 2026-12-04: each pin goes in as an

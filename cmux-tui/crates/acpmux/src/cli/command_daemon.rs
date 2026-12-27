@@ -108,7 +108,7 @@ pub enum DaemonCmd {
     HandoffCheck,
     /// Daemon status, hosts, and the web URL (without its token).
     Status {
-        /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
+        /// Print the web URL with its bearer token, with `--json` too (`webUrl`).
         #[arg(long)]
         show_token: bool,
     },
@@ -120,7 +120,7 @@ pub enum DaemonCmd {
         /// or VM provisioning passes it; refused while a daemon runs.
         #[arg(long)]
         person_key_fd: Option<i32>,
-        /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
+        /// Print the web URL with its bearer token, with `--json` too (`webUrl`).
         #[arg(long)]
         show_token: bool,
     },
@@ -235,7 +235,7 @@ pub enum DaemonCmd {
     },
     /// Print the config path and contents (without its tokens).
     Config {
-        /// Print the bearer tokens too (`--json` always has them).
+        /// Print the bearer tokens too, with `--json` as well.
         #[arg(long)]
         show_token: bool,
         /// Set a host-wide session resource setting as KEY=VALUE.

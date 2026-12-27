@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { KeyboardScope } from "../../../ui/KeyboardScope";
 import { KeyHint } from "../../../ui/KeyHint";
 import { Listbox } from "../../../ui/Listbox";
@@ -66,9 +66,18 @@ export function SteerQueue({
   const [step, setStep] = useState<Step>();
   // The field as last drawn: a step that lands reads what the person typed while it was on its way.
   const textNow = useRef(text);
-  useEffect(() => {
+  const itemsRef = useRef(items);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
     textNow.current = text;
-  }, [text]);
+    itemsRef.current = items;
+  }, [text, items]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const found = items.findIndex((item) => item.sessionId === focusId);
   const index = Math.max(0, found);
   // Focus never moves to another chat on its own: when the focused chat leaves the list, nothing is
@@ -102,22 +111,30 @@ export function SteerQueue({
     if (step?.state === "sending") return;
     // The field as it was when the step went (the person may type on meanwhile).
     const sent = text;
+    const oldIndex = Math.max(0, items.indexOf(item));
     setStep({ sessionId: item.sessionId, act, state: "sending" });
     work().then(
       () => {
+        if (!mounted.current) return;
         onAct?.(item, act, typed);
         setStep({ sessionId: item.sessionId, act, state: "done" });
         // Only the line that went leaves the field: words typed while it was on its way stay.
         const unsent = (current: string) =>
           typed !== undefined && current.startsWith(sent) ? current.slice(sent.length).trimStart() : current;
         if (typed !== undefined) setText(unsent);
-        // On down the list: the next chat that may need the person. A line still in the field (one a
-        // stop did not send, or words typed while the step was on its way) stays with the chat it
-        // was typed for, so the next Return cannot send it to another agent.
-        const next = items[nextFocus(items.length, items.indexOf(item))];
+        // On down the live list: the next chat that may need the person. Read `itemsRef.current` so
+        // focus never lands on a chat that already left the list while `work()` was in flight.
+        const live = itemsRef.current;
+        const at = live.findIndex((candidate) => candidate.sessionId === item.sessionId);
+        const next =
+          live.length > 0
+            ? live[at >= 0 ? nextFocus(live.length, at) : Math.min(oldIndex, live.length - 1)]
+            : undefined;
         if (next && act !== "fork" && !unsent(textNow.current).trim()) setFocusId(next.sessionId);
       },
-      () => setStep({ sessionId: item.sessionId, act, state: "failed" }),
+      () => {
+        if (mounted.current) setStep({ sessionId: item.sessionId, act, state: "failed" });
+      },
     );
   };
 
@@ -127,11 +144,14 @@ export function SteerQueue({
     const command = event.metaKey || event.ctrlKey;
     const typed = text.trim();
     let used = true;
+    const lower = event.key.toLowerCase();
     if (event.key === "Escape") {
       if (text) setText("");
       else onClose();
-    } else if (event.key === "ArrowDown" || (event.ctrlKey && event.key === "n")) move(index + 1);
-    else if (event.key === "ArrowUp" || (event.ctrlKey && event.key === "p")) move(index - 1);
+    } else if (event.key === "ArrowDown" || (event.ctrlKey && !event.metaKey && !event.altKey && lower === "n"))
+      move(index + 1);
+    else if (event.key === "ArrowUp" || (event.ctrlKey && !event.metaKey && !event.altKey && lower === "p"))
+      move(index - 1);
     else if (!text && !command && !event.altKey && /^[1-9]$/.test(event.key)) move(Number(event.key) - 1);
     else if (!focused) used = false;
     else if (command && event.key === ".") {
@@ -145,12 +165,20 @@ export function SteerQueue({
         if (step?.state === "sending") return;
         const item = focused;
         setStep({ sessionId: item.sessionId, act: "open", state: "sending" });
-        actions
-          .open(item, typed || undefined)
-          .catch(() => setStep({ sessionId: item.sessionId, act: "open", state: "failed" }));
+        actions.open(item, typed || undefined).then(
+          () => {
+            if (mounted.current) setStep(undefined);
+          },
+          () => {
+            if (mounted.current) setStep({ sessionId: item.sessionId, act: "open", state: "failed" });
+          },
+        );
       } else run(focused, focused.running ? "steer" : "reply", () => actions.steer(focused, typed), typed);
     } else used = false;
-    if (used) event.preventDefault();
+    if (used) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   };
 
   const placeholder = !focused

@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 
 /// `debug.live_probe` (a debug build only: ControlRouter drops `debug.*` elsewhere): the result of `liveCodeProbe()`,
 /// the function scripts/measure/live-probe.py patches with a live code patch and reads back from the running app, so

@@ -78,20 +78,38 @@ public struct LaunchShellPaths {
         imagePath = plan.reason == 0 && !path.isEmpty ? path : nil
     }
 
+    init(frame: CGRect, look: LaunchShellLook, imagePath: String?, reason: UInt8 = 0,
+         usesDefaultFrame: Bool = false, usesSavedFrame: Bool = true) {
+        self.frame = frame; self.look = look; self.reason = reason
+        self.usesDefaultFrame = usesDefaultFrame; self.usesSavedFrame = usesSavedFrame; self.imagePath = imagePath
+    }
+
     func decode(_ path: String, mark: @escaping @Sendable (String) -> Void) {
-        decoded.state.withLock { $0.pending = true }
+        let shouldStart = decoded.state.withLock { state -> Bool in
+            guard !state.discarded else { return false }
+            state.pending = true
+            return true
+        }
+        guard shouldStart else { return }
         // The first frame uses it at once if ready, or picks it up asynchronously before the real window opens.
         DispatchQueue.global(qos: .userInitiated).async { [weak self, decoded] in
+            if decoded.state.withLock({ $0.discarded }) {
+                decoded.state.withLock { $0.pending = false }
+                return
+            }
             let image: CGImage?
             if let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) {
                 image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
             } else {
                 image = nil
             }
-            decoded.state.withLock {
-                $0.image = image
-                $0.pending = false
+            let kept = decoded.state.withLock { state -> Bool in
+                state.pending = false
+                if state.discarded { state.image = nil; return false }
+                state.image = image
+                return true
             }
+            guard kept else { return }
             if image != nil { mark("launch_shell.image_decoded") }
             MainDelivery().run { [weak self] in
                 self?.deliverDecoded(image)
@@ -112,7 +130,14 @@ public struct LaunchShellPaths {
         }
     }
 
-    func cancelWaiter() { decodeWaiter = nil }
+    /// Cancels any pending waiter and releases the decoded full-window CGImage so it is not retained after stage 0 closes or is skipped.
+    func releaseImage() {
+        decodeWaiter = nil
+        decoded.state.withLock {
+            $0.discarded = true
+            $0.image = nil
+        }
+    }
 
     private func deliverDecoded(_ image: CGImage?) {
         guard let waiter = decodeWaiter else { return }
@@ -128,6 +153,7 @@ public struct LaunchShellPaths {
         struct State: Sendable {
             var image: CGImage?
             var pending = false
+            var discarded = false
         }
         let state = Mutex(State())
     }

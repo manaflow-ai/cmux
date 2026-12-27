@@ -91,7 +91,7 @@ public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
         let open = await cli(["pr", "view", "--json", "url,number,state"])
         if open.status == 0, let opened = opened(fromView: open.text) { return opened }
         // Create only when gh found no pull request, or only a merged or closed one.
-        guard open.status == 0 || open.text.contains("no pull requests found") else { return .refused(message(open)) }
+        guard open.status == 0 || open.everything.contains("no pull requests found") else { return .refused(message(open)) }
         let target = await recordedBase(of: branch, git: git)
         let repo = await cli(["repo", "view", "--json", "url,defaultBranchRef"])
         guard repo.status == 0, let formURL = await formURL(branch: branch, base: target, repo: repo.text, git: git) else {
@@ -129,8 +129,9 @@ public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
               !head.contains(where: \.isWhitespace),
               let encodedBase = base.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let encodedHead = head.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
-        return "\(baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/compare/\(encodedBase)...\(encodedHead)?expand=1"
+        return "\(baseURL.trimmingCharacters(in: Self.slashSet))/compare/\(encodedBase)...\(encodedHead)?expand=1"
     }
+    private nonisolated static let slashSet = CharacterSet(charactersIn: "/")
 
     /// The remote Rust's `git.push` selects, in the same order, for the compare URL.
     static func configuredPushRemote(branch: String,
@@ -181,8 +182,8 @@ public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
     /// reason last, after warnings such as uncommitted changes).
     static func message(_ outcome: AgentPaneGitProcess.Outcome) -> String {
         // gh is installed but signed out: say so, instead of gh's own "To get started with GitHub CLI" text.
-        if isSignedOut(outcome.text) { return gitHubSignedOutMessage }
-        let lines = outcome.text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        if isSignedOut(outcome.everything) { return gitHubSignedOutMessage }
+        let lines = outcome.everything.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         return lines.last { !$0.isEmpty && !$0.hasPrefix("Warning:") && !isPullRequestURL($0) } ?? outcome.message
     }
 

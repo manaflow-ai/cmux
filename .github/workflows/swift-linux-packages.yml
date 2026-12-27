@@ -372,7 +372,9 @@ jobs:
           # in a temporary HOME, so every later git call here is refused ("dubious ownership"). The client then
           # fetched the commit anonymously from GitHub once per suite, and when that was refused ("could not read
           # Username", base run 47558305845 at f6515bdc) it sent no suite at all: the run tested nothing.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Export safe.directory via GIT_CONFIG_* env vars instead of `git config --global` to avoid
+          # /home/runner/.gitconfig.lock contention across packed elastic workers.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
           git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null \
             || echo "::warning title=display list::$HEAD_SHA is not in this checkout; the fleet client reads it from GitHub"
           # Every suite's wait fits what is left of the job, with 300 s kept for the logs, the
@@ -576,7 +578,7 @@ jobs:
               if [[ ! -s "$passed_file" ]] || ! grep -qxF -- "$pkg" "$passed_file"; then
                 rm -rf -- "$build_dir"
               fi
-            done < <(find "${roots[@]}" -maxdepth 4 -type d -name .build -prune -print0)
+            done < <(find ${roots[@]+"${roots[@]}"} -maxdepth 4 -type d -name .build -prune -print0)
           fi
           clean=0
           if [[ -s "$passed_file" ]]; then

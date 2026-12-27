@@ -158,7 +158,12 @@ final class HomeChiefComputerScreenView: NSView, TypedKeysOwner {
 
     /// Types `pasteboard`'s text on the computer while the person drives.
     func paste(from pasteboard: NSPasteboard) {
-        guard let input, let text = Self.pasteText(pasteboard.string(forType: .string)) else { return }
+        paste(text: pasteboard.string(forType: .string))
+    }
+
+    /// Types `text`, a clipboard's, on the computer; nothing while the Chief drives or for no text.
+    func paste(text: String?) {
+        guard let input, let text = Self.pasteText(text) else { return }
         input(.type(text))
     }
 

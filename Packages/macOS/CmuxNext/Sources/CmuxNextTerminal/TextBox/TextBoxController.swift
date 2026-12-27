@@ -1,4 +1,4 @@
-package import AppKit
+import AppKit
 
 /// One terminal's TextBox: its model and view, installed under the terminal
 /// (``TerminalHostView/bottomAccessory``) the first time it shows. A submit sends the draft

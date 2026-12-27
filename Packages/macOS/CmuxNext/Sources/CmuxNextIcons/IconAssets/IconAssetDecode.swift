@@ -1,6 +1,6 @@
 package import Foundation
 package import ImageIO
-package import UniformTypeIdentifiers
+import UniformTypeIdentifiers
 
 /// The one way the app decodes icon asset bytes it did not draw itself (a download, a daemon's
 /// blob): only the named formats, only up to a sane pixel count, never cached by ImageIO.

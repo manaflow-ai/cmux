@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextHomeEngine
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -8,7 +9,7 @@ import Testing
 /// the expanded computer page. The V3 popover is settings only: a pinned header, the Controls section and a
 /// pinned footer, every control of the card in exactly one place. The expanded page carries Details · Computer,
 /// the Computer tab's gates, and the control bar that hands the computer between the Chief and the person.
-@MainActor @Suite(.serialized) struct HomeChiefProfileTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct HomeChiefProfileTests {
     private static func card(sample: NSSwitch = NSSwitch()) -> HomeChiefSettingsView {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("chief-profile-\(UUID().uuidString)")
         let card = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))

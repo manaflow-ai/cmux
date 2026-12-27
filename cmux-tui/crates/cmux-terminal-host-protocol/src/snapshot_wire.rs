@@ -1,7 +1,6 @@
 //! Pure wire codecs for terminal-host snapshots, Kitty replay state, and
 //! length-prefixed payload framing.
 
-use std::collections::HashSet;
 use std::mem::size_of;
 
 use ghostty_vt::{
@@ -55,18 +54,47 @@ pub fn normalize_terminal_geometry(cols: u16, rows: u16) -> anyhow::Result<(u16,
 }
 
 pub fn validate_kitty_image_aliases(aliases: &[KittyImageAlias]) -> anyhow::Result<()> {
+    if aliases.is_empty() {
+        return Ok(());
+    }
     if aliases.len() > MAX_KITTY_IMAGE_ALIASES {
         anyhow::bail!("terminal-host Kitty image alias count is too large");
     }
     // Repeated image numbers preserve Kitty's assignment history. Image IDs
     // remain unique identities within a snapshot.
-    let mut image_ids = HashSet::with_capacity(aliases.len());
+    if aliases.len() <= 16 {
+        for (idx, alias) in aliases.iter().enumerate() {
+            if alias.image_id == 0 || alias.image_number == 0 {
+                anyhow::bail!("terminal-host Kitty image aliases must be nonzero");
+            }
+            if aliases.iter().take(idx).any(|prev| prev.image_id == alias.image_id) {
+                anyhow::bail!("duplicate terminal-host Kitty image alias ID");
+            }
+        }
+        return Ok(());
+    }
+    // Image IDs are strictly nonzero, so 0 serves as an empty sentinel in a compact
+    // open-addressed table (faster than SipHash HashSet while preserving exact error order).
+    let cap = aliases.len().saturating_mul(2).next_power_of_two();
+    let mask = cap - 1;
+    let mut table = vec![0u32; cap];
     for alias in aliases {
         if alias.image_id == 0 || alias.image_number == 0 {
             anyhow::bail!("terminal-host Kitty image aliases must be nonzero");
         }
-        if !image_ids.insert(alias.image_id) {
-            anyhow::bail!("duplicate terminal-host Kitty image alias ID");
+        let mut slot = (alias.image_id.wrapping_mul(0x9E37_79B9) as usize) & mask;
+        for _ in 0..cap {
+            let Some(cell) = table.get_mut(slot) else {
+                break;
+            };
+            if *cell == 0 {
+                *cell = alias.image_id;
+                break;
+            }
+            if *cell == alias.image_id {
+                anyhow::bail!("duplicate terminal-host Kitty image alias ID");
+            }
+            slot = (slot + 1) & mask;
         }
     }
     Ok(())
@@ -214,9 +242,19 @@ pub fn decode_kitty_image_aliases(
     if count > MAX_KITTY_IMAGE_ALIASES {
         anyhow::bail!("terminal-host Kitty image alias count is too large");
     }
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let raw = decoder.take(count.saturating_mul(8))?;
     let mut aliases = Vec::with_capacity(count);
-    for _ in 0..count {
-        aliases.push(KittyImageAlias { image_id: decoder.u32()?, image_number: decoder.u32()? });
+    for chunk in raw.chunks_exact(8) {
+        let [a0, a1, a2, a3, b0, b1, b2, b3] = *chunk else {
+            anyhow::bail!("truncated terminal-host payload");
+        };
+        aliases.push(KittyImageAlias {
+            image_id: u32::from_le_bytes([a0, a1, a2, a3]),
+            image_number: u32::from_le_bytes([b0, b1, b2, b3]),
+        });
     }
     validate_kitty_image_aliases(&aliases)?;
     Ok(aliases)
@@ -314,6 +352,22 @@ pub fn encode_base_snapshot_into(
         .kitty_state
         .validate_for_replay(snapshot.replay.len())
         .map_err(|_| anyhow::anyhow!("terminal-host Kitty replay offset is invalid"))?;
+    let cwd_bytes = match snapshot.cwd {
+        Some(cwd) => 5usize.saturating_add(cwd.len()),
+        None => 1,
+    };
+    let cmd_bytes: usize =
+        snapshot.command.iter().map(|arg| 4usize.saturating_add(arg.len())).sum();
+    let total_len = 12usize
+        .saturating_add(snapshot.replay.len())
+        .saturating_add(cwd_bytes)
+        .saturating_add(2)
+        .saturating_add(cmd_bytes)
+        .saturating_add(2)
+        .saturating_add(snapshot.kitty_image_aliases.len().saturating_mul(8))
+        .saturating_add(CELL_PIXEL_SIZE_ENCODED_LEN)
+        .saturating_add(KITTY_REPLAY_STATE_ENCODED_LEN);
+    output.reserve(total_len.min(MAX_FRAME_PAYLOAD));
     output.extend_from_slice(&cols.to_le_bytes());
     output.extend_from_slice(&rows.to_le_bytes());
     output.extend_from_slice(&snapshot.pid.unwrap_or(0).to_le_bytes());

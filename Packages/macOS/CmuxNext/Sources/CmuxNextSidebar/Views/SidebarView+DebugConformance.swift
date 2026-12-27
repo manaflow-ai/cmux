@@ -1,5 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
-public import AppKit
+import AppKit
 public import CmuxNextSettings
 
 /// The list half of `debug.sidebar_conformance` (scripts/cmux-next/sidebar_conformance.py): what the list shows now

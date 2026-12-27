@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Reads a Files & Folders grant without prompting: TCC's `TCCAccessPreflight` answers for this
 /// process (0 granted, 1 denied, 2 not decided yet, verified on macOS 27). The symbol lives in a

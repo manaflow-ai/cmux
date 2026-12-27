@@ -14,13 +14,12 @@ import Testing
 @MainActor @Suite(.serialized) struct TerminalConnectedDevicesTests {
     /// This Mac's view (v1, Studio, 100×20), another window of it (v3), and a phone (v2, 50×30)
     /// that narrows the grid to 50 columns under Fit the Smallest Viewer while the Mac sets the rows.
-    static let state = TerminalSizeState(
-        generation: 7, cols: 50, rows: 20, owners: ["v1", "v2"], policy: TerminalSizePolicy(mode: "smallest"),
+    static let state = TerminalSharingState(
+        cols: 50, rows: 20, owners: ["v1", "v2"], policyMode: "smallest",
         reason: "smallest", participants: [
-            TerminalSizeParticipant(id: "v1", deviceKind: "mac", deviceName: "Studio", viewport: CellSize(cols: 100, rows: 20)),
-            TerminalSizeParticipant(id: "v2", deviceKind: "iphone", deviceName: "Maya's iPhone",
-                                    viewport: CellSize(cols: 50, rows: 30), deviceID: "PHONE-1"),
-            TerminalSizeParticipant(id: "v3", deviceKind: "mac", deviceName: "Studio"),
+            .init(id: "v1", deviceKind: "mac", deviceName: "Studio", cols: 100, rows: 20),
+            .init(id: "v2", deviceKind: "iphone", deviceName: "Maya's iPhone", deviceID: "PHONE-1", cols: 50, rows: 30),
+            .init(id: "v3", deviceKind: "mac", deviceName: "Studio"),
         ])
 
     // MARK: The model
@@ -47,8 +46,8 @@ import Testing
     }
 
     @Test func aTerminalOnlyThisViewShowsIsNotShared() {
-        let alone = TerminalSizeState(generation: 1, cols: 100, rows: 20, owners: ["v1"], policy: TerminalSizePolicy(mode: "latest"),
-                                      reason: "latest", participants: [Self.state.participants[0]])
+        let alone = TerminalSharingState(cols: 100, rows: 20, owners: ["v1"], policyMode: "latest",
+                                         reason: "latest", participants: [Self.state.participants[0]])
         let sharing = TerminalSharingMap.sharing(alone, participant: "v1")
         #expect(!sharing.isSharedElsewhere)
         #expect(!sharing.anotherViewSetsSize)
@@ -56,7 +55,7 @@ import Testing
     }
 
     @Test func theChipLeadsWithTheGlyphOfWhoSetsTheGrid() {
-        func symbol(_ notice: TerminalSizeNotice) -> String { TerminalSharingMap.sizedFor(notice).symbol }
+        func symbol(_ notice: TerminalSizeNotice) -> String { TerminalSharingMap.sizedFor(.init(ownerName: notice.ownerName, ownerKind: notice.ownerKind, sameDevice: notice.sameDevice, cols: notice.cols, rows: notice.rows, fixedSize: notice.fixedSize, takeOverSetsLatest: notice.takeOverSetsLatest)).symbol }
         #expect(symbol(TerminalSizeNotice(ownerName: "Pocket", ownerKind: "iphone", sameDevice: false, cols: 50, rows: 20, mode: "smallest")) == "iphone")
         #expect(symbol(TerminalSizeNotice(ownerName: "Tab", ownerKind: "ipad", sameDevice: false, cols: 50, rows: 20, mode: "latest")) == "ipad")
         #expect(symbol(TerminalSizeNotice(ownerName: "devbox", ownerKind: "tui", sameDevice: false, cols: 80, rows: 20, mode: "latest"))
@@ -110,9 +109,9 @@ import Testing
         let one = ActionInvocation(target: ActionTargetRef(kind: .tab, id: "tab_1"))
         let several = ActionInvocation(target: ActionTargetRef(kind: .tab, id: "tab_1"), arguments: ActionInvocation.tabSelectionArguments)
         let shared = TerminalSharingMap.sharing(Self.state, participant: "v1")
-        let alone = TerminalSharingMap.sharing(TerminalSizeState(generation: 1, cols: 100, rows: 20, owners: ["v1"],
-                                                                 policy: TerminalSizePolicy(mode: "smallest"), reason: "smallest",
-                                                                 participants: [Self.state.participants[0]]), participant: "v1")
+        let alone = TerminalSharingMap.sharing(TerminalSharingState(cols: 100, rows: 20, owners: ["v1"],
+                                                                    policyMode: "smallest", reason: "smallest",
+                                                                    participants: [Self.state.participants[0]]), participant: "v1")
         #expect(!ConnectedDevicesAction.hidesRow(one, sharing: shared))
         #expect(ConnectedDevicesAction.hidesRow(one, sharing: alone))
         #expect(ConnectedDevicesAction.hidesRow(one, sharing: nil), "a tab with no terminal view is not shared")

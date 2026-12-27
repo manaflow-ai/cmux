@@ -21,6 +21,7 @@
 /// <reference types="bun" />
 import fs from "node:fs";
 import path from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { chromium } from "./browsers";
 import { requireProductionReact } from "./support/benchPage";
 
@@ -57,14 +58,17 @@ function serve(dir: string) {
     fetch(request) {
       const rel = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, "");
       const file = path.resolve(dir, rel);
-      if (!file.startsWith(dir) || !fs.existsSync(file) || !fs.statSync(file).isFile())
-        return new Response("not found", { status: 404 });
-      return new Response(Bun.file(file), {
-        headers: {
-          "content-type": TYPES[path.extname(file)] ?? "application/octet-stream",
-          "cache-control": "no-store",
-        },
-      });
+      if (file !== dir && !file.startsWith(`${dir}${path.sep}`)) return new Response("not found", { status: 404 });
+      const headers = {
+        "content-type": TYPES[path.extname(file)] ?? "application/octet-stream",
+        "cache-control": "no-store",
+      };
+      if (fs.existsSync(file) && fs.statSync(file).isFile()) return new Response(Bun.file(file), { headers });
+      const packed = `${file}.deflate`;
+      if (fs.existsSync(packed) && fs.statSync(packed).isFile()) {
+        return new Response(inflateRawSync(fs.readFileSync(packed)), { headers });
+      }
+      return new Response("not found", { status: 404 });
     },
   });
 }

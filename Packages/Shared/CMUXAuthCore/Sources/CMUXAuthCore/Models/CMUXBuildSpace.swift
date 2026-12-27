@@ -1,6 +1,8 @@
-public import Foundation
 #if canImport(FoundationNetworking)
+import Foundation
 public import FoundationNetworking
+#else
+public import Foundation
 #endif
 
 /// The cloud data space a dev build's requests ask for: `X-Cmux-Build-Space: dev:<slug>`.

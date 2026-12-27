@@ -1,5 +1,6 @@
 public import Foundation
 import CmuxNextDaemon
+import CmuxNextCompat
 
 /// Move to…'s rules, asked of Rust (cmux-cloud-start-core `moves::targets`, with its tests): where a
 /// started chat can move, which action takes it there, and the `acpmux session move` call of a move
@@ -50,7 +51,7 @@ public nonisolated struct CloudMoveTargetRules: Sendable {
     /// Decodes the daemon-owned target rows away from the UI actor.
     public func paletteReply(_ data: Data) async -> PaletteReply? {
         await Task.detached(priority: .high) {
-            try? JSONDecoder().decode(PaletteReply.self, from: data)
+            try? JSONCoders.decode(PaletteReply.self, from: data)
         }.value
     }
 

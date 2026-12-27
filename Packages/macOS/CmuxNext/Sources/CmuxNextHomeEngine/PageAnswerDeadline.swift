@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A host-to-page call that must not hold its caller: the page's answer when it comes within
 /// `deadline`, else nil (also when the call fails). The work is cancelled at the deadline

@@ -148,14 +148,15 @@ final class VerificationSuggestionController {
     }
 
     /// The person's own keys and scrolls over this tab's page; anything else passes untouched.
-    private func handle(_ event: NSEvent) -> NSEvent? {
-        guard let card, popup?.isShown == true, let chrome, let window = chrome.window,
-              event.window === window || event.window?.parent === window else { return event }
+    func handle(_ event: NSEvent) -> NSEvent? {
+        guard let card, popup?.isShown == true, let chrome, let window = chrome.window else { return event }
         if event.type == .scrollWheel {
+            guard event.window === window || Self.isPageChildWindow(event.window, of: window, tab: chrome.tab) else { return event }
             remeasure()
             return event
         }
-        guard chrome.boundState?.hasKeyboard ?? true, !chrome.tab.isAgentDriven,
+        guard Self.ownsKeyboardEvent(event, in: window, tab: chrome.tab),
+              chrome.boundState?.hasKeyboard ?? true, !chrome.tab.isAgentDriven,
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
         switch event.keyCode {
         case 125: // Down Arrow
@@ -176,6 +177,23 @@ final class VerificationSuggestionController {
             remeasure()
             return event
         }
+    }
+
+    /// True only when `event` is targeted at this tab's page content (never the Command Palette,
+    /// Omnibar, Find Bar, popup panels, or another pane's page window).
+    static func ownsKeyboardEvent(_ event: NSEvent, in window: NSWindow, tab: any BrowserTab) -> Bool {
+        guard let eventWindow = event.window else { return false }
+        if eventWindow === window {
+            guard let responder = window.firstResponder as? NSView else { return false }
+            return responder.isDescendant(of: tab.contentView)
+        }
+        return isPageChildWindow(eventWindow, of: window, tab: tab)
+    }
+
+    private static func isPageChildWindow(_ eventWindow: NSWindow?, of window: NSWindow, tab: any BrowserTab) -> Bool {
+        guard let eventWindow, eventWindow.parent === window, tab.presentation == .childWindow else { return false }
+        if let cef = tab as? CEFTab { return cef.isPageWindow(eventWindow) }
+        return WindowOverlayHost.isPageWindow(eventWindow)
     }
 }
 

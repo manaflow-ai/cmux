@@ -4,6 +4,7 @@ import CmuxNextDesign
 import CmuxNextPages
 @testable import CmuxNextSettings
 @testable import CmuxNextOnboarding
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -12,7 +13,7 @@ import Testing
 /// every density Settings has, a background with Settings' Opacity and Material, refuses what it does
 /// not offer, takes its picks only from the page's own ops on its own step, and Skip puts back what
 /// was set when it opened.
-@MainActor @Suite(.serialized) struct OnboardingMakeItYoursStepTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct OnboardingMakeItYoursStepTests {
     @MainActor final class Source: FirstRunChoicesSource {
         var current: FirstRunChoices
         var applied: [(new: FirstRunChoices, old: FirstRunChoices)] = []

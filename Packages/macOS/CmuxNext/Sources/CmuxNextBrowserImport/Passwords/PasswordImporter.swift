@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One source profile's password import, as the user sees it: "412
 /// imported, 9 skipped".

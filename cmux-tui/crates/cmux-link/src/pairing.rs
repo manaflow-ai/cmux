@@ -36,7 +36,11 @@ pub struct PairingRecord {
 impl PairingRecord {
     /// The decoded public key, if it is 32 bytes of valid base64.
     pub fn key(&self) -> Option<[u8; 32]> {
-        STANDARD.decode(&self.public_key).ok()?.try_into().ok()
+        if self.public_key.len() != 44 {
+            return None;
+        }
+        let mut out = [0u8; 32];
+        (STANDARD.decode_slice(&self.public_key, &mut out) == Ok(32)).then_some(out)
     }
 
     pub fn overlay_address(&self) -> Ipv6Addr {
@@ -175,7 +179,11 @@ impl Pairings {
         let current = self
             .by_install(&from.install)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not_paired"))?;
-        if current.key().as_ref() != Some(from_key) || current.peer() != *from {
+        if current.key().as_ref() != Some(from_key)
+            || current.install != from.install
+            || current.user != from.user
+            || current.team != from.team
+        {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "pairing_changed"));
         }
         self.rekey(&from.install, public_key)
@@ -209,7 +217,11 @@ impl Pairings {
     }
 
     pub fn by_key(&self, key: &[u8; 32]) -> Option<&PairingRecord> {
-        self.peers.iter().find(|record| record.key().as_ref() == Some(key))
+        let mut encoded = [0u8; 44];
+        if STANDARD.encode_slice(key, &mut encoded) != Ok(44) {
+            return None;
+        }
+        self.peers.iter().find(|record| record.public_key.as_bytes() == encoded)
     }
 }
 

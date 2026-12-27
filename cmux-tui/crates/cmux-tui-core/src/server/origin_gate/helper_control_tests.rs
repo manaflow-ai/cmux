@@ -705,7 +705,10 @@ fn a_bound_connection_stays_its_helpers() {
     }
 
     // The connection ends: its id is nobody's.
+    #[cfg(unix)]
     crate::server::takeover::forget(&mux, helper.client);
+    #[cfg(not(unix))]
+    mux.forget_helper_connection(helper.client);
     assert_eq!(mux.helper_connection(helper.client), None);
     mux.shutdown();
 }

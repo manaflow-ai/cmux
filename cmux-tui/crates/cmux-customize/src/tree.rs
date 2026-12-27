@@ -8,8 +8,8 @@
 //! watcher and no timer.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -132,11 +132,17 @@ pub struct Scan {
     pub mtimes: BTreeMap<String, u64>,
 }
 
+#[inline]
+fn hex_nibble(nibble: u8) -> u8 {
+    if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) }
+}
+
 pub fn sha256(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
     for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
+        out.push(hex_nibble(byte >> 4) as char);
+        out.push(hex_nibble(byte & 0x0f) as char);
     }
     out
 }
@@ -315,9 +321,10 @@ pub fn scan(roots: &Roots) -> io::Result<Scan> {
         )?;
     }
     add_file(&mut scan, AGENT_PANE_LAYOUT, &roots.config_dir.join(AGENT_PANE_LAYOUT))?;
-    let automations = roots.automations_dir.clone();
-    for name in sorted_names(&automations)? {
-        if name.starts_with('.') {
+    let automations = &roots.automations_dir;
+    for (name, file_type) in sorted_dir_entries(automations, |name| !name.starts_with('.'))? {
+        // A regular file directly under `automations/` cannot contain `automation.json`.
+        if file_type.is_some_and(|kind| kind.is_file()) {
             continue;
         }
         add_file(
@@ -401,7 +408,10 @@ fn is_exec(_metadata: &fs::Metadata) -> bool {
     false
 }
 
-fn sorted_names(dir: &Path) -> io::Result<Vec<String>> {
+fn sorted_dir_entries(
+    dir: &Path,
+    include: impl Fn(&str) -> bool,
+) -> io::Result<Vec<(String, Option<fs::FileType>)>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error)
@@ -411,27 +421,40 @@ fn sorted_names(dir: &Path) -> io::Result<Vec<String>> {
         }
         Err(error) => return Err(error),
     };
-    let mut names = Vec::new();
+    let mut out = Vec::new();
     for entry in entries {
-        if let Some(name) = entry?.file_name().to_str() {
-            names.push(name.to_owned());
+        let entry = entry?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else { continue };
+        if !include(name) {
+            continue;
         }
+        out.push((name.to_owned(), entry.file_type().ok()));
     }
-    names.sort();
-    Ok(names)
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
 }
 
-fn add_file(scan: &mut Scan, logical: &str, file: &Path) -> io::Result<()> {
-    // `metadata` follows a link: a linked settings file is its target's text.
-    let metadata = match fs::metadata(file) {
-        Ok(metadata) => metadata,
-        Err(error)
-            if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
-        {
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
+fn record_file(scan: &mut Scan, logical: &str, metadata: &fs::Metadata, bytes: &[u8]) {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_millis() as u64);
+    scan.newest_ms = scan.newest_ms.max(modified);
+    scan.mtimes.insert(logical.to_owned(), modified);
+    scan.tree.insert(
+        logical.to_owned(),
+        Entry { sha: sha256(bytes), size: bytes.len() as u64, exec: is_exec(metadata) },
+    );
+}
+
+fn read_open_file(
+    scan: &mut Scan,
+    logical: &str,
+    mut handle: File,
+    metadata: &fs::Metadata,
+) -> io::Result<()> {
     if !metadata.is_file() {
         return Ok(());
     }
@@ -442,19 +465,83 @@ fn add_file(scan: &mut Scan, logical: &str, file: &Path) -> io::Result<()> {
         });
         return Ok(());
     }
-    let bytes = fs::read(file)?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |since| since.as_millis() as u64);
-    scan.newest_ms = scan.newest_ms.max(modified);
-    scan.mtimes.insert(logical.to_owned(), modified);
-    scan.tree.insert(
-        logical.to_owned(),
-        Entry { sha: sha256(&bytes), size: bytes.len() as u64, exec: is_exec(&metadata) },
-    );
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    handle.read_to_end(&mut bytes)?;
+    record_file(scan, logical, metadata, &bytes);
     Ok(())
+}
+
+/// Opens `file` once and inspects `fstat` metadata on the open handle, avoiding
+/// separate path `stat`/`lstat` syscalls before reading.
+fn add_opened_file(scan: &mut Scan, logical: &str, file: &Path) -> io::Result<()> {
+    let handle = match File::open(file) {
+        Ok(handle) => handle,
+        Err(error)
+            if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let metadata = handle.metadata()?;
+    read_open_file(scan, logical, handle, &metadata)
+}
+
+fn add_file_with_metadata(
+    scan: &mut Scan,
+    logical: &str,
+    file: &Path,
+    metadata: &fs::Metadata,
+) -> io::Result<()> {
+    if !metadata.is_file() {
+        return Ok(());
+    }
+    if metadata.len() > MAX_FILE_BYTES {
+        scan.skipped.push(Skipped {
+            path: logical.to_owned(),
+            reason: format!("larger than {} MiB", MAX_FILE_BYTES / 1024 / 1024),
+        });
+        return Ok(());
+    }
+    let mut handle = match File::open(file) {
+        Ok(handle) => handle,
+        Err(error)
+            if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    handle.read_to_end(&mut bytes)?;
+    record_file(scan, logical, metadata, &bytes);
+    Ok(())
+}
+
+fn add_file(scan: &mut Scan, logical: &str, file: &Path) -> io::Result<()> {
+    // On Unix, `File::open` on a directory succeeds and `fstat` reports
+    // `!is_file()`, so a single open + fstat replaces `stat` + `open` + `fstat`.
+    #[cfg(unix)]
+    {
+        add_opened_file(scan, logical, file)
+    }
+    #[cfg(not(unix))]
+    {
+        // `metadata` follows a link: a linked settings file is its target's text.
+        let metadata = match fs::metadata(file) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        add_file_with_metadata(scan, logical, file, &metadata)
+    }
 }
 
 /// Every file under `dir` that `keep` takes, as `<prefix>/<relative path>`.
@@ -469,16 +556,21 @@ fn add_dir(
     let mut pending = vec![(prefix.to_owned(), dir.to_path_buf())];
     let mut count = 0usize;
     while let Some((logical_dir, folder)) = pending.pop() {
-        for name in sorted_names(&folder)? {
-            if hidden_name(&name) {
-                continue;
-            }
-            let path = folder.join(&name);
-            let logical = format!("{logical_dir}/{name}");
-            let Ok(link) = fs::symlink_metadata(&path) else { continue };
-            if link.is_dir() {
-                pending.push((logical, path));
-            } else if fs::metadata(&path).is_ok_and(|target| target.is_file()) && keep(&name) {
+        for (name, file_type) in sorted_dir_entries(&folder, |name| !hidden_name(name))? {
+            let kind = match file_type {
+                Some(kind) => kind,
+                None => {
+                    let Ok(link) = fs::symlink_metadata(folder.join(&name)) else { continue };
+                    link.file_type()
+                }
+            };
+            if kind.is_dir() {
+                pending.push((format!("{logical_dir}/{name}"), folder.join(&name)));
+            } else if kind.is_file() {
+                if !keep(&name) {
+                    continue;
+                }
+                let logical = format!("{logical_dir}/{name}");
                 count += 1;
                 if count > MAX_FILES_PER_PART {
                     scan.skipped.push(Skipped {
@@ -487,7 +579,27 @@ fn add_dir(
                     });
                     continue;
                 }
-                add_file(scan, &logical, &path)?;
+                add_opened_file(scan, &logical, &folder.join(&name))?;
+            } else if kind.is_symlink() {
+                // Linked folders are left out; linked files are read only when `keep` accepts them.
+                if !keep(&name) {
+                    continue;
+                }
+                let path = folder.join(&name);
+                let Ok(target) = fs::metadata(&path) else { continue };
+                if !target.is_file() {
+                    continue;
+                }
+                let logical = format!("{logical_dir}/{name}");
+                count += 1;
+                if count > MAX_FILES_PER_PART {
+                    scan.skipped.push(Skipped {
+                        path: logical,
+                        reason: format!("more than {MAX_FILES_PER_PART} files in {prefix}"),
+                    });
+                    continue;
+                }
+                add_file_with_metadata(scan, &logical, &path, &target)?;
             }
         }
     }

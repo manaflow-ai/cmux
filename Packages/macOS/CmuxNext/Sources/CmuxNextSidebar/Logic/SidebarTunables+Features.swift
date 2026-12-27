@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// The sidebar prototypes Leo asked for as first-class toggles (2026-10-21: "not even, like,
 /// plugins. They're just toggles in the app store area"): each is on when its cmux-next.json key

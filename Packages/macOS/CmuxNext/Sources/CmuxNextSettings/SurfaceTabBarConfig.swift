@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One button of the trailing group in every pane's tab strip
 /// (`ui.surfaceTabBar.buttons`). Every button runs a registry action.

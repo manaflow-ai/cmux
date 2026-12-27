@@ -55,8 +55,7 @@ pub(crate) fn internal_url_with_scheme(text: &str, scheme: &str) -> Option<Strin
         "chrome" | "chrome-extension" => scheme,
         "about" => {
             let (page, _) = split_before(rest, |c| matches!(c, '?' | '#'));
-            let page = page.to_lowercase();
-            if page == "blank" || page == "srcdoc" {
+            if page.eq_ignore_ascii_case("blank") || page.eq_ignore_ascii_case("srcdoc") {
                 return None;
             }
             "chrome"
@@ -64,15 +63,31 @@ pub(crate) fn internal_url_with_scheme(text: &str, scheme: &str) -> Option<Strin
         _ => return None,
     };
     rest = rest.trim_start_matches('/');
-    let (host, tail) = split_before(rest, |c| matches!(c, '/' | '?' | '#'));
-    let host = host.to_lowercase();
-    if host.is_empty() || !host.chars().all(is_host_character) {
+    let (raw_host, tail) = split_before(rest, |c| matches!(c, '/' | '?' | '#'));
+    if raw_host.is_empty() || !raw_host.chars().all(is_host_character) {
         return None;
     }
     let slash = if tail.starts_with('/') { "" } else { "/" };
-    let url = format!("{canonical_scheme}://{host}{slash}{tail}");
+    let mut url = String::with_capacity(
+        canonical_scheme
+            .len()
+            .saturating_add(3)
+            .saturating_add(raw_host.len())
+            .saturating_add(slash.len())
+            .saturating_add(tail.len()),
+    );
+    url.push_str(canonical_scheme);
+    url.push_str("://");
+    let host_start = url.len();
+    for b in raw_host.bytes() {
+        url.push(char::from(b.to_ascii_lowercase()));
+    }
+    let host_end = url.len();
+    url.push_str(slash);
+    url.push_str(tail);
+    let expected_host = url.get(host_start..host_end)?;
     let parts = parse_strict(&url)?;
-    (parts.host == Some(host.as_str())).then_some(url)
+    (parts.host == Some(expected_host)).then_some(url)
 }
 
 /// `ChromiumInternalURL(typed:)`: typed text that names a Chromium internal
@@ -80,23 +95,57 @@ pub(crate) fn internal_url_with_scheme(text: &str, scheme: &str) -> Option<Strin
 /// every engine has it).
 pub fn chromium_internal_url(text: &str) -> Option<String> {
     let (scheme, _) = text.split_once(':')?;
-    let scheme = scheme.to_lowercase();
-    if !matches!(scheme.as_str(), "chrome" | "chrome-extension" | "about") {
+    let canonical = if scheme.eq_ignore_ascii_case("chrome") {
+        "chrome"
+    } else if scheme.eq_ignore_ascii_case("chrome-extension") {
+        "chrome-extension"
+    } else if scheme.eq_ignore_ascii_case("about") {
+        "about"
+    } else {
         return None;
-    }
-    internal_url_with_scheme(text, &scheme)
+    };
+    internal_url_with_scheme(text, canonical)
 }
 
 /// `ChromiumPageRoute(url)`: the route of a URL string, `None` when it is not
 /// a `chrome://` page. Any spelling works: `CHROME://History`, `about:history`
 /// and `chrome://history` route alike.
 pub fn chromium_page_route(url: &str) -> Option<ChromiumPageRoute> {
-    let page = chromium_internal_url(url)?;
-    let parts = parse_strict(&page)?;
-    if parts.scheme != "chrome" {
+    let (scheme, mut rest) = url.split_once(':')?;
+    if scheme.eq_ignore_ascii_case("about") {
+        let (page, _) = split_before(rest, |c| matches!(c, '?' | '#'));
+        if page.eq_ignore_ascii_case("blank") || page.eq_ignore_ascii_case("srcdoc") {
+            return None;
+        }
+    } else if !scheme.eq_ignore_ascii_case("chrome") {
         return None;
     }
-    let host = parts.host?;
+    rest = rest.trim_start_matches('/');
+    let (raw_host, tail) = split_before(rest, |c| matches!(c, '/' | '?' | '#'));
+    if raw_host.is_empty() || !raw_host.chars().all(is_host_character) {
+        return None;
+    }
+    let slash = if tail.starts_with('/') { "" } else { "/" };
+    let mut page = String::with_capacity(
+        9usize
+            .saturating_add(raw_host.len())
+            .saturating_add(slash.len())
+            .saturating_add(tail.len()),
+    );
+    page.push_str("chrome://");
+    let host_start = page.len();
+    for b in raw_host.bytes() {
+        page.push(char::from(b.to_ascii_lowercase()));
+    }
+    let host_end = page.len();
+    page.push_str(slash);
+    page.push_str(tail);
+    let expected_host = page.get(host_start..host_end)?;
+    let parts = parse_strict(&page)?;
+    if parts.host != Some(expected_host) {
+        return None;
+    }
+    let host = expected_host;
     let path = parts.path;
     if let Some((_, address)) = CMUX_PAGES.iter().find(|(page_host, _)| *page_host == host) {
         return Some(ChromiumPageRoute::CmuxPage(address));

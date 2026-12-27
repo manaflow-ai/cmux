@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextDesign
 public import CmuxNextTabs
@@ -306,4 +307,25 @@ public struct StatusMapping {
         case .done: .success
         }
     }
+
+    /// Per-tab relaunch-blocker activity derived from `reports(_:)`.
+    public func relaunchTabActivity(_ tab: TabModel) -> RelaunchTabActivity {
+        Self.relaunchTabActivity(from: reports(tab))
+    }
+
+    static func relaunchTabActivity(from reports: [StatusReport]) -> RelaunchTabActivity {
+        var busyAgent = false, runningCommand = false
+        for report in reports {
+            switch report.source {
+            case .agent:
+                if report.state.isWorking { busyAgent = true }
+            case .command, .run, .program, .terminalProgress:
+                if report.state.isLoading || report.state.isWorking { runningCommand = true }
+            default:
+                break
+            }
+        }
+        return RelaunchTabActivity(busyAgent: busyAgent, runningCommand: runningCommand)
+    }
+
 }

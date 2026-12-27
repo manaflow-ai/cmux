@@ -13,6 +13,8 @@ base64.workspace = true
 bytes.workspace = true
 cmux-build-space.workspace = true
 cmux-cloud-client.workspace = true
+# Only which addresses are development or staging; no HTTP fetch needed here.
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 cmux-cloud-machine.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 rustls.workspace = true
@@ -23,8 +25,8 @@ sha2.workspace = true
 tempfile = "3"
 tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }
 unicode-segmentation.workspace = true
-uuid.workspace = true
-zeroize.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 # Paused time: the preview deadline tests run in no wall time.

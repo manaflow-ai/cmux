@@ -225,5 +225,47 @@ void cmux_layout_bytes_free(char *bytes);
         self.assertIn("cmux_layout_reducer_json", lines[0][1])
 
 
+    def test_parallel_summary_pool_matches_serial_and_skips_dir_symlinks(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sources = root / check.PACKAGE / "Sources" / "App"
+            sources.mkdir(parents=True)
+            ext_dir = root / "ext_dir"
+            ext_dir.mkdir()
+            os.symlink(ext_dir, sources / "FakeDir.swift")
+            (sources / "WelcomeRule.swift").write_text(RULE, encoding="utf-8")
+            (sources / "ChiefMascotPicks.swift").write_text(PICKS_BEFORE, encoding="utf-8")
+            (sources / "AppServices.swift").write_text(SERVICES, encoding="utf-8")
+            (sources / "SidebarBridge.swift").write_text(SIDEBAR_BEFORE, encoding="utf-8")
+            for idx in range(260):
+                (sources / f"Filler{idx:03d}.swift").write_text(
+                    f"struct Filler{idx:03d} {{ let v = {idx} }}\n", encoding="utf-8"
+                )
+            import sys
+
+            prev_mod = sys.modules.get(check.__name__)
+            sys.modules[check.__name__] = check
+            try:
+                self.assertIs(getattr(sys.modules.get(check.__name__), "_summarize_chunk", None), check._summarize_chunk)
+                par = check.collect(str(root))
+                orig_cpus = check._usable_cpus
+                try:
+                    check._usable_cpus = lambda: 1
+                    ser = check.collect(str(root))
+                finally:
+                    check._usable_cpus = orig_cpus
+            finally:
+                if prev_mod is None:
+                    sys.modules.pop(check.__name__, None)
+                else:
+                    sys.modules[check.__name__] = prev_mod
+            self.assertEqual(par, ser)
+            by_name = {Path(f).name: rules for f, rules in par.items()}
+            self.assertIn(check.FILE_RULE, by_name["AppServices.swift"])
+            self.assertIn(check.ROW_RULE, by_name["SidebarBridge.swift"])
+
+
 if __name__ == "__main__":
     unittest.main()

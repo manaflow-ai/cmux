@@ -1,5 +1,5 @@
 import CmuxUpdater
-public import Foundation
+import Foundation
 
 /// The channels view's data (Settings > Updates): every ring's recent builds with their canary
 /// verdicts and pulls, which one this Mac runs, and which it kept for rollback. Read on demand,

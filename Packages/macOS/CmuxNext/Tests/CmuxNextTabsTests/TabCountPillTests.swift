@@ -90,4 +90,38 @@ import Testing
         // A tab that is no agent chat reserves nothing with the experiment on.
         #expect(try Self.titleEnd(Self.cell(count: nil, experiment: .pills)) == plain)
     }
+
+    /// A helper app's badge (`contentBadgeCount`) draws the same pill whether the agent experiment is on or off, and
+    /// only while above 0: a tab with none keeps the shipped look.
+    @Test(arguments: [AgentBadgesExperiment.off, .pills])
+    func aHelperBadgeDrawsThePill(experiment: AgentBadgesExperiment) throws {
+        var item = TabItem(id: TabID("helper-badge"), title: "A helper app", icon: .icon(.browser))
+        item.contentBadgeCount = 3
+        let cell = TabCell(item: item)
+        var metrics = cell.metrics
+        metrics.agentBadges = experiment
+        cell.metrics = metrics
+        cell.scale = 2
+        cell.frame = CGRect(x: 0, y: 0, width: 200, height: 32)
+        cell.layoutLayers()
+        let pill = try #require(cell.countPillLayer, "a tab with a helper badge has no pill")
+        #expect(pill.opacity == 1)
+        #expect((pill.sublayers?.first as? ChromeTextLayer)?.string == "3")
+        item.contentBadgeCount = 0
+        cell.update(item: item)
+        cell.layoutLayers()
+        #expect(cell.countPillLayer == nil, "a cleared helper badge left its pill")
+    }
+
+    @Test func theCountPrefersAnAgentChatsAndSkipsZeroBadges() {
+        var item = TabItem(id: TabID("count"), title: "t", icon: .icon(.browser))
+        #expect(TabCountPill.count(of: item, agentPills: true) == nil)
+        item.contentBadgeCount = 0
+        #expect(TabCountPill.count(of: item, agentPills: false) == nil)
+        item.contentBadgeCount = 7
+        #expect(TabCountPill.count(of: item, agentPills: false) == 7)
+        item.agentBadgeCount = 0
+        #expect(TabCountPill.count(of: item, agentPills: true) == 0)
+        #expect(TabCountPill.count(of: item, agentPills: false) == 7)
+    }
 }

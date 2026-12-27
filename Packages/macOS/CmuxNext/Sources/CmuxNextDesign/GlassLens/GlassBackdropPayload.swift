@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// What a page's glass lenses (the `cmuxTheme.backdrop` payload, plans/cmux-next/glass-lens-DESIGN.md),

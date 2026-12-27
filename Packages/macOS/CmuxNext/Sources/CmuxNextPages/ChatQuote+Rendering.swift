@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 nonisolated extension ChatQuote {
     /// The card's title: the source's last path component and the line range, `README.md · L12–18`.

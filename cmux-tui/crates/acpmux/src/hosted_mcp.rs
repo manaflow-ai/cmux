@@ -553,7 +553,7 @@ impl Bridge {
                 != Some(owner)
                 || owner.space()? != self.space)
         {
-            return Err("Chief changed apps or build spaces. Reconnect the hosted tools.".into());
+            return Err("Chief changed apps or build spaces. These hosted tools belong to the earlier one, so the call did not run.".into());
         }
         Ok(())
     }

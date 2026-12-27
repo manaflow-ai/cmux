@@ -1,4 +1,4 @@
-public import CmuxNextActions
+import CmuxNextActions
 
 /// Which typed command `palette.run` runs (palette-scopes.md 6.10): the
 /// ref whose action is `action`, else the row's first (primary) one. A row

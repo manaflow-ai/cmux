@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A source profile's default search engine: its name, keyword and address
 /// templates (`{searchTerms}` marks the typed text), as the daemon's

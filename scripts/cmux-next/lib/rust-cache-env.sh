@@ -16,18 +16,18 @@
 # Cargo incremental across all profiles.
 cmux_next_rust_cache_disable_incremental() {
   export CARGO_INCREMENTAL=0
-  if [[ "${CARGO_PROFILE_DEV_INCREMENTAL:-}" != "false" && "${CARGO_PROFILE_DEV_INCREMENTAL:-}" != "0" ]]; then
-    export CARGO_PROFILE_DEV_INCREMENTAL=false
-  fi
-  if [[ "${CARGO_PROFILE_RELEASE_INCREMENTAL:-}" != "false" && "${CARGO_PROFILE_RELEASE_INCREMENTAL:-}" != "0" ]]; then
-    export CARGO_PROFILE_RELEASE_INCREMENTAL=false
-  fi
-  if [[ "${CARGO_PROFILE_TEST_INCREMENTAL:-}" != "false" && "${CARGO_PROFILE_TEST_INCREMENTAL:-}" != "0" ]]; then
-    export CARGO_PROFILE_TEST_INCREMENTAL=false
-  fi
-  if [[ "${CARGO_PROFILE_BENCH_INCREMENTAL:-}" != "false" && "${CARGO_PROFILE_BENCH_INCREMENTAL:-}" != "0" ]]; then
-    export CARGO_PROFILE_BENCH_INCREMENTAL=false
-  fi
+  local var
+  for var in CARGO_PROFILE_DEV_INCREMENTAL CARGO_PROFILE_RELEASE_INCREMENTAL CARGO_PROFILE_TEST_INCREMENTAL CARGO_PROFILE_BENCH_INCREMENTAL; do
+    if [[ "${!var:-}" != "false" && "${!var:-}" != "0" ]]; then
+      export "$var=false"
+    fi
+  done
+  while IFS= read -r var; do
+    [[ "$var" == *_INCREMENTAL ]] || continue
+    if [[ "${!var:-}" != "false" && "${!var:-}" != "0" ]]; then
+      export "$var=false"
+    fi
+  done < <(compgen -v CARGO_PROFILE_ || true)
 }
 
 cmux_next_rust_cache_is_cache_wrapper() {

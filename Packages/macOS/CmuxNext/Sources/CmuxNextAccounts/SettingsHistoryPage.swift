@@ -1,5 +1,4 @@
 public import CmuxNextActions
-public import CmuxNextDaemonService
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
@@ -41,14 +40,6 @@ public final class SettingsHistoryPage: PageProvider {
     }
 
     /// The page part over this daemon's settings owner (the home daemon's, as the app's writes go).
-    public convenience init(daemon service: DaemonService, settings: SettingsController,
-                            writer: @escaping @MainActor (PageCallContext) -> SettingWriter, personOnly: PageError) {
-        let daemon = service.settingsFile
-        self.init(read: { try await daemon.history() },
-                  write: { try await daemon.historyWrite($0, params: $1, idempotencyKey: $2) },
-                  settings: settings, writer: writer, personOnly: personOnly)
-    }
-
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard Self.ops.contains(op) else { throw PageError.unknownOp(op) }
         if op == "cmux.settings.history" {
@@ -99,15 +90,13 @@ extension SettingsHistoryPage {
     /// The palette's Undo Settings Change (`settings.undo` in the action catalog): the settings
     /// history's undo of the newest change of any writer, as the action's origin (the person's run
     /// writes as `app`, so it takes back a user-only row; an agent's run, as itself, may not).
-    public static func bindUndo(into registry: ActionRegistry, daemon service: DaemonService) {
+    public static func bindUndo(into registry: ActionRegistry, write: @escaping @Sendable (String, Data, String, String) async throws -> Data?) {
         registry.bindEffect("settings.undo", effect: { invocation in
-            let daemon = service.settingsFile
             let origin = invocation.origin == .user ? "app" : invocation.origin.rawValue
             // action-wait-allow: the settings file is the daemon's; an undo shows only once its owner wrote the earlier text back
             return .waiting(.daemonEcho) {
                 do {
-                    let written = try await daemon.historyWrite("settings.undo", params: Data("{}".utf8),
-                                                                idempotencyKey: UUID().uuidString, origin: origin)
+                    let written = try await write("settings.undo", Data("{}".utf8), UUID().uuidString, origin)
                     return written == nil ? ActionWorkFailure(SettingsWriterDisconnected().description) : nil
                 } catch {
                     return ActionWorkFailure(log: String(describing: error))

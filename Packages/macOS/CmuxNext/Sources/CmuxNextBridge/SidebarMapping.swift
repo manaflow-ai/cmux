@@ -1,7 +1,7 @@
 public import CmuxNextDaemon
 public import CmuxNextSidebar
 public import CmuxNextDesign
-public import CmuxNextIcons
+public import CmuxNextCompat
 import Foundation
 
 /// Maps the daemon store's sidebar flattening into sidebar rows: one machine

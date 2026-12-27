@@ -174,7 +174,7 @@ struct JoystickThumbOverlay: View {
                     .overlay {
                         if look.leadsWithArrow, let heading = engine.direction?.heading {
                             Chevron()
-                                .stroke(Color.black.opacity(0.6), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                                .stroke(Color(uiColor: JoystickInk.onThumb), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
                                 .frame(width: 3, height: 5.6)
                                 .offset(x: 0.6)
                                 .rotationEffect(.radians(heading.angle))
@@ -216,7 +216,7 @@ struct Joystick: View {
             // over its glass: a tint on the glass itself showed on the keyboard
             // key's rim beside it (the row's glass is drawn together, see
             // `KeyCapStyle`).
-            .background(Circle().fill(Color.white.opacity(0.15)).opacity(engine.gear > 0 ? 1 : 0))
+            .background(Circle().fill(Color(uiColor: JoystickInk.driveWash)).opacity(engine.gear > 0 ? 1 : 0))
             .cmuxMobileGlassEffect(.regular, in: .circle)
         .onGeometryChange(for: CGPoint.self) { proxy in
             let frame = proxy.frame(in: .global)

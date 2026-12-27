@@ -17,7 +17,7 @@ use crate::rpc::method;
 use serde_json::json;
 use std::sync::{Arc, OnceLock};
 
-fn key() -> &'static str {
+pub(super) fn key() -> &'static str {
     static KEY: OnceLock<String> = OnceLock::new();
     KEY.get_or_init(|| {
         let mut raw = [0u8; 32];

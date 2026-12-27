@@ -1,5 +1,5 @@
 #if DEBUG
-public import AppKit
+import AppKit
 
 /// DEBUG ONLY: the UI shell's AgentPane scene (Prototypes/UiLayerHost `cmux-ui-agentpane --shoot DIR --scene
 /// agentpane-native`, goal auto-ui-preview-under-60s): the pane's native AppKit parts with fixture data, the

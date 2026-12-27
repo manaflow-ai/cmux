@@ -128,7 +128,7 @@ import CmuxNextDesignTokens
 /// 4.00:1 (Terminal Find on the Great Wave, dark; fleet capture of 71726c94, text-inputs-glass/states.py,
 /// terminal-find-art). A pill holds a field, not a list: in dark its veil is at least 70 %, so the field
 /// stays under about 60/255 there; light keeps the transient veil (5.83:1).
-@MainActor @Suite struct FindPillVeilTests {
+@MainActor @Suite(.closesItsWindows) struct FindPillVeilTests {
     @Test func theFindPillsDarkVeilHoldsItsPlaceholder() {
         #expect(FloatingGlassStyle.findPill.darkVeilAlpha >= 0.7)
         #expect(FloatingGlassStyle.findPill.lightVeilAlpha == FloatingGlassStyle.transient.lightVeilAlpha)

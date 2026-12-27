@@ -1,5 +1,5 @@
 package import AppKit
-package import CmuxNextDesign
+import CmuxNextDesign
 
 /// One Find result: the matching line, and the file and line number under it.
 package final class FindResultCell: NSTableCellView {

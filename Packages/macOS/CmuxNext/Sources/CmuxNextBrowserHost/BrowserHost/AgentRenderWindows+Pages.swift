@@ -1,4 +1,4 @@
-package import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextBrowserAutomation
 package import WebKit
 
@@ -19,14 +19,14 @@ extension AgentRenderWindows {
     /// - Returns: the WebKit page's web view when it moved (the caller waits for WebKit's activity
     ///   state before input), else nil.
     @discardableResult
-    package func keepRendering(tabID: String, entry: BrowserEntry, needsAScreen: Bool = false) -> WKWebView? {
-        let view = entry.chrome ?? entry.tab.contentView
+    package func keepRendering(tabID: String, entry: any BrowserLiveTabEntry, needsAScreen: Bool = false) -> WKWebView? {
+        let view = entry.renderChromeView ?? entry.tab.contentView
         // A wheel stays in a shown window on a screen (`BrowserPageOperation.needsAScreen`).
         if needsAScreen, view.window?.screen != nil, !view.isHiddenOrHasHiddenAncestor { return nil }
         switch entry.tab {
-        case let page as WebKitTab:
+        case let page as any BrowserAutomationWebKitTab:
             return keepRendering(tabID: tabID, chrome: view, webView: page.webView) ? page.webView : nil
-        case let page as CEFTab where page.agentRelay.needsRenderWindow:
+        case let page where page.needsAgentRenderWindow:
             _ = keepRendering(tabID: tabID, chrome: view, webView: nil)
             return nil
         default:
@@ -37,7 +37,7 @@ extension AgentRenderWindows {
     /// ``keepRendering(tabID:entry:)``, then, for a WebKit page that moved, the wait until WebKit
     /// sent the page its window, visibility and focus state.
     /// - Parameter needsAScreen: The call is a wheel: a page in a covered window on a screen stays there.
-    package func render(tabID: String, entry: BrowserEntry, needsAScreen: Bool = false) async {
+    package func render(tabID: String, entry: any BrowserLiveTabEntry, needsAScreen: Bool = false) async {
         guard let webView = keepRendering(tabID: tabID, entry: entry, needsAScreen: needsAScreen) else { return }
         await privateCalls.afterActivityStateUpdate(webView)
     }

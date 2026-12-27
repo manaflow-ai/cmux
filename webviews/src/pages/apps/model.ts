@@ -141,40 +141,36 @@ export function parseRoute(hash: string): StoreRoute {
  * Every whitespace-separated word must appear in id, name, description, publisher, categories or
  * keywords (Swift `AppStoreListing.matches`), case insensitive.
  */
+const SEARCH_SPLIT_RE = /\s+/;
+const appSearchBlobCache = new WeakMap<CatalogApp, string>();
+
 function parseQueryWords(query: string): string[] {
   const trimmed = query.trim();
   if (!trimmed) return [];
-  return trimmed.toLowerCase().split(/\s+/);
+  return trimmed.toLowerCase().split(SEARCH_SPLIT_RE);
 }
 
-function appContainsWord(app: CatalogApp, word: string): boolean {
-  if (
-    app.id.toLowerCase().includes(word) ||
-    app.name.toLowerCase().includes(word) ||
-    app.description.toLowerCase().includes(word) ||
-    app.publisher.toLowerCase().includes(word)
-  ) {
-    return true;
-  }
+function appSearchBlob(app: CatalogApp): string {
+  let blob = appSearchBlobCache.get(app);
+  if (blob !== undefined) return blob;
+  const parts: string[] = [app.id, app.name, app.description, app.publisher];
   const cats = app.categories;
-  for (let i = 0; i < cats.length; i += 1) {
-    if (cats[i]!.toLowerCase().includes(word)) return true;
-  }
+  for (let i = 0; i < cats.length; i += 1) parts.push(cats[i]!);
   const kws = app.keywords;
   if (kws) {
-    for (let i = 0; i < kws.length; i += 1) {
-      if (kws[i]!.toLowerCase().includes(word)) return true;
-    }
+    for (let i = 0; i < kws.length; i += 1) parts.push(kws[i]!);
   }
-  return false;
+  // Query words contain no whitespace, so joining with "\n" never creates cross-field matches.
+  blob = parts.join("\n").toLowerCase();
+  appSearchBlobCache.set(app, blob);
+  return blob;
 }
 
 function matchesWords(app: CatalogApp, words: readonly string[]): boolean {
   if (words.length === 0) return true;
-  if (words.length === 1) return appContainsWord(app, words[0]!);
-  // Words contain no whitespace, so no word can straddle the " " separator between fields.
+  const blob = appSearchBlob(app);
   for (let i = 0; i < words.length; i += 1) {
-    if (!appContainsWord(app, words[i]!)) return false;
+    if (!blob.includes(words[i]!)) return false;
   }
   return true;
 }

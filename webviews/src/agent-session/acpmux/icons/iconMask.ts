@@ -15,7 +15,18 @@ import type { IconLayer, IconPack } from "./types";
 // sent message's chip. A mask reads only alpha, so every layer draws opaque black; a clear layer
 // erases through an SVG mask as iconLayers.tsx does.
 
+/** Most rendered SVG CSS mask URLs kept in LRU order across icon packs and versions. */
+export const MAX_ICON_MASK_CACHE = 512;
+
 const cache = new Map<string, string>();
+
+export function iconMaskCacheStats(): { entries: number } {
+  return { entries: cache.size };
+}
+
+export function resetIconMaskCacheForTest(): void {
+  cache.clear();
+}
 
 const attr = (value: string | number) => String(value).replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -83,10 +94,17 @@ function pagePack(): IconPack {
 export function iconMaskUrl(name: string, pack: IconPack = pagePack()): string {
   const key = `${packCacheId(pack)}:${pack.id}:${pack.version}:${name}`;
   const hit = cache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
   const layers = resolveIcon(pack, name, "line", "none") ?? resolveIcon(pack, MISSING_ICON, "line", "none") ?? [];
   // <Icon>'s stroke (Icon.tsx): ICON_STROKE per 16 px, in the 24-unit viewBox.
   const url = `url("data:image/svg+xml,${encodeURIComponent(iconSvg(layers, (ICON_STROKE * 24) / 16))}")`;
   cache.set(key, url);
+  while (cache.size > MAX_ICON_MASK_CACHE) {
+    cache.delete(cache.keys().next().value!);
+  }
   return url;
 }

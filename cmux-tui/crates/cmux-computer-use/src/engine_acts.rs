@@ -146,7 +146,7 @@ impl Engine {
             self.glide(ctx, *point);
         }
         let out = self
-            .desktop
+            .hands()?
             .click(
                 &target,
                 &ClickSpec {
@@ -197,7 +197,6 @@ impl Engine {
     /// confirmed only when every character was.
     pub(super) fn type_paced(
         &self,
-        session: &str,
         window_id: &str,
         element: Option<&str>,
         text: &str,
@@ -213,9 +212,12 @@ impl Engine {
                     (self.sleep)(ANTHROPIC_TYPING_DELAY);
                 }
                 // Checkpoint: the person's Stop ends the typing between two keys.
-                self.stops.check(session)?;
+                stop::checkpoint(sent > 0).map_err(|e| ToolOutput::desktop(&e))?;
                 last = match self.desktop.type_text(window_id, element, &c.to_string(), delivery) {
                     Ok(out) => out,
+                    Err(e @ DesktopError::Stopped { .. }) => {
+                        return Err(ToolOutput::desktop(&e.after(sent)));
+                    }
                     Err(e) if sent > 0 => {
                         let mut out = ToolOutput::desktop(&e);
                         set_key(&mut out.body, "typed_before_refusal", Value::from(sent as u64));
@@ -284,7 +286,7 @@ impl Engine {
                 None
             }
         };
-        (self.sleep)(waited);
+        self.pause(waited)?;
         let mut out = ToolOutput::ok(json!({"waited_ms": waited.as_millis() as u64}));
         match target {
             Some((id, app)) => {

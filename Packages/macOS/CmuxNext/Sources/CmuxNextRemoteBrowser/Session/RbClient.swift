@@ -1,6 +1,7 @@
 import CCmuxRdFFI
-public import CmuxNextRemoteView
-public import Foundation
+import CmuxNextCompat
+import CmuxNextRemoteView
+import Foundation
 
 #if DEBUG
 /// Why the client reducer refused a call.
@@ -40,7 +41,7 @@ public nonisolated final class RbClient {
     /// Applies one input and returns its outcome. A refused input
     /// (`outcome.reject`) leaves the state unchanged.
     public func apply(_ input: RbClientInput) throws(RbClientError) -> RbClientOutcome {
-        guard let json = try? JSONEncoder().encode(input.json) else { throw .invalid }
+        guard let json = try? JSONCoders.encode(input.json) else { throw .invalid }
         var outcome: UnsafePointer<UInt8>?
         var length = 0
         let code = json.withUnsafeBytes { raw in

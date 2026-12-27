@@ -59,16 +59,17 @@ struct OmnibarFocusLayoutShiftTests {
         let (bar, window) = bar()
         defer { window.closeAfterTest() }
         // At rest the compact URL drops the scheme; editing shows the full
-        // address. Write the same text both ways so only the drawing differs.
-        bar.field.write("github.com/manaflow-ai/cmuxterm-hq", style: .plain)
+        // address. Write the full address at rest too, so only the drawing differs.
+        bar.field.write(address, style: .plain)
         let rest = try #require(inkBox(bar.field))
         let restFrames = frames(bar)
 
         bar.focus()
         let editor = try #require(bar.field.currentEditor() as? NSTextView)
         #expect(bar.isEditing)
-        // The same text, no selection highlight and no caret, so only the glyphs count.
-        editor.string = "github.com/manaflow-ai/cmuxterm-hq"
+        // The same text, no selection highlight and no caret, so only the glyphs count. The bar's state owns the
+        // editing text: another text set on the editor here is put back at once.
+        try #require(editor.string == address)
         editor.selectedTextAttributes = [:]
         editor.insertionPointColor = .clear
         editor.setSelectedRange(NSRange(location: 0, length: 0))

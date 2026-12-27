@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The calculator row's arithmetic (plans/cmux-next/omnibar-suggestions.md,
 /// "Sources"): `+ - * / % ^`, `×` and `÷`, parentheses, unary minus and
@@ -7,8 +7,24 @@ public import Foundation
 public nonisolated struct OmniboxCalculator {
     public init() {}
 
+    /// Rejects non-arithmetic text without allocating `Parser.characters`.
+    private static func couldBeExpression(_ text: String) -> Bool {
+        var hasDigit = false, hasOp = false, hasNonASCII = false
+        for b in text.utf8 {
+            if b >= 0x80 { hasNonASCII = true; continue }
+            if (b &- 0x30) < 10 { hasDigit = true; continue }
+            switch b {
+            case 0x2B, 0x2D, 0x2A, 0x2F, 0x25, 0x5E: hasOp = true
+            case 0x2E, 0x28, 0x29, 0x20, 0x09...0x0D: break
+            default: return false
+            }
+        }
+        return hasDigit && (hasOp || hasNonASCII)
+    }
+
     /// The value of `text`, or nil.
     public static func evaluate(_ text: String) -> Double? {
+        guard couldBeExpression(text) else { return nil }
         var parser = Parser(text)
         guard let value = parser.parse(), value.isFinite else { return nil }
         return value
@@ -16,20 +32,22 @@ public nonisolated struct OmniboxCalculator {
 
     /// The answer as shown and copied: an integer without a fraction, else
     /// up to 10 significant digits ("0.3333333333").
+    private static let makeNumberFormatter: @Sendable () -> NumberFormatter = {
+        let f = NumberFormatter(); f.numberStyle = .decimal; f.usesGroupingSeparator = false
+        f.locale = Locale(identifier: "en_US_POSIX"); f.usesSignificantDigits = true; f.maximumSignificantDigits = 10; return f
+    }
+
     public static func format(_ value: Double) -> String {
         if value == value.rounded(), abs(value) < 1e15 { return String(Int64(value)) }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.usesSignificantDigits = true
-        formatter.maximumSignificantDigits = 10
+        let dict = Thread.current.threadDictionary, key = "cmux.OmniboxCalculator.numberFormatter"
+        let formatter = (dict[key] as? NumberFormatter) ?? { let f = makeNumberFormatter(); dict[key] = f; return f }()
         return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 
     /// The answer row for `text`, or nil when it is not arithmetic. Enter
     /// on it copies the answer; it never navigates or completes inline.
     public static func row(for text: String) -> BrowserSuggestion? {
+        guard couldBeExpression(text) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf16.count <= 256, let value = evaluate(trimmed) else { return nil }
         let answer = format(value)

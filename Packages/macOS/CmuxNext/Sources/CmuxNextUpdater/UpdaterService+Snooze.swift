@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// UPDATE-CARD-CLOSE: the update cards' "Hide" button (the staged "Update Ready" card and the
 /// found-update notice; one click hides this version until a newer one, Lawrence 2026-10-14) and
@@ -112,7 +112,7 @@ extension UpdaterService {
         }
         var state = ["readyCard": String(readyCard != nil), "noticeCard": card?.kind ?? "none"]
         state["closedVersion"] = updateSnooze.closedVersion
-        state["remindAfter"] = updateSnooze.remindAfter.map { ISO8601DateFormatter().string(from: $0) }
+        state["remindAfter"] = updateSnooze.remindAfter.map { $0.formatted(.iso8601) }
         return state
     }
 }

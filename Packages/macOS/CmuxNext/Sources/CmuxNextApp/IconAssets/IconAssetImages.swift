@@ -1,102 +1,98 @@
 import AppKit
+import CmuxNextBrowserCore
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextIcons
 import CmuxNextSidebar
 import CmuxNextTabs
 import Foundation
 import ImageIO
 import Observation
-import CmuxNextIcons
 
 /// Stored icon assets (`image:` / `svg:sha256-<hex>`) as images to draw. Each asset is read from
-/// its owner once (`get-blob`), decoded off the main actor and kept; a reader observing
-/// ``image(_:owner:)`` redraws when it arrives. An SVG is drawn as an isolated image, never
-/// put into a page. Content addressed, so one decoded image serves every owner that names it.
+/// its owner once (`get-blob`), decoded off the main actor and kept in a bounded LRU cache; a reader
+/// observing ``image(_:owner:)`` redraws when that icon arrives. Content addressed, so one decoded
+/// image serves every owner that names it.
 @MainActor @Observable
 final class IconAssetImages {
     static let shared = IconAssetImages()
+    nonisolated static let defaultCapacity = 256
+    nonisolated static let side: CGFloat = 32, scale: CGFloat = 2
 
-    /// Point size an asset is drawn for (sidebar and tab icons), rendered at ``scale``.
-    nonisolated static let side: CGFloat = 32
-    nonisolated static let scale: CGFloat = 2
-
-    private var images: [String: SidebarFavicon] = [:]
-    /// Assets being read, or answered but not drawable (a refused read, bytes that do not
-    /// decode; never retried). A read whose transport failed (no connection yet, a timeout) is
-    /// forgotten, so the next rebuild, such as the one a reconnect causes, reads it again.
-    @ObservationIgnored private var requested: Set<String> = []
+    /// Per-icon change counter: storing an icon wakes only readers of that icon (matching `TabFaviconStore`).
+    @ObservationIgnored private let changes = ObservedMap<String, UInt64>()
+    @ObservationIgnored var images: LRUCache<String, SidebarFavicon>
+    /// Reads currently in flight (removed when each Task ends so active fetches are never forgotten).
+    @ObservationIgnored var inFlight: Set<String> = []
+    /// Refused or undecodable assets (bounded LRU so long sessions never grow unboundedly).
+    @ObservationIgnored var failed: LRUCache<String, Bool>
     /// The tab strip's wrapper of each image, kept: a strip compares tab images by identity.
-    @ObservationIgnored private var tabImages: [String: TabImage] = [:]
+    @ObservationIgnored var tabImages: LRUCache<String, TabImage>
+
+    init(capacity: Int = defaultCapacity) {
+        let cap = max(1, capacity)
+        images = LRUCache(capacity: cap); failed = LRUCache(capacity: cap); tabImages = LRUCache(capacity: cap)
+    }
 
     /// The image of asset icon `icon` (nil for an emoji or symbol, or until it is read).
     func image(_ icon: String, owner: DaemonService?) -> SidebarFavicon? {
         guard let value = IconValue(wire: icon), Self.isAsset(value) else { return nil }
-        if let image = images[icon] { return image }
-        guard !requested.contains(icon), let owner, owner.supports(DaemonCapability.iconAssets.rawValue),
-              let connection = owner.connection else { return nil }
-        requested.insert(icon)
+        _ = changes[icon]
+        if let image = images.value(for: icon) { return image }
+        guard !inFlight.contains(icon), failed.value(for: icon) == nil, let owner,
+              owner.supports(DaemonCapability.iconAssets.rawValue), let connection = owner.connection else { return nil }
+        inFlight.insert(icon)
         Task { [weak self] in
+            defer { self?.inFlight.remove(icon) }
             let blob: (data: Data, mediaType: String)
-            do {
-                blob = try await IconAssetClient(connection).get(icon)
-            } catch {
-                // The owner's answer (no such asset) stands; a failed transport is retried.
-                if case DaemonError.command? = error as? DaemonError { return }
-                self?.requested.remove(icon)
+            do { blob = try await IconAssetClient(connection).get(icon) } catch {
+                if case DaemonError.command? = error as? DaemonError { self?.failed.set(true, for: icon) }
                 return
             }
-            guard let image = await Self.decoded(blob.data, mediaType: blob.mediaType) else { return }
-            self?.images[icon] = image
+            guard let image = await Self.decoded(blob.data, mediaType: blob.mediaType) else { self?.failed.set(true, for: icon); return }
+            self?.store(image, for: icon)
         }
         return nil
     }
 
-    /// ``image(_:owner:)`` of `owner`'s assets as the sidebar mapping draws them.
-    func sidebarIcon(owner: DaemonService) -> (String) -> SidebarFavicon? {
-        { [weak owner] icon in self.image(icon, owner: owner) }
-    }
-
-    /// ``image(_:owner:)`` of `owner`'s assets as the tab and screen strips draw them.
-    func tabIcon(owner: DaemonService) -> (String) -> TabImage? {
-        { [weak owner] icon in
-            guard let image = self.image(icon, owner: owner) else { return nil }
-            if let cached = self.tabImages[icon], cached.cgImage === image.image { return cached }
-            let tabImage = TabImage(image.image)
-            self.tabImages[icon] = tabImage
-            return tabImage
+    func store(_ image: SidebarFavicon, for icon: String) {
+        images.set(image, for: icon); failed.removeValue(forKey: icon)
+        changes[icon] = (changes[icon] ?? 0) &+ 1
+        if changes.storedKeyCount > 2 * images.capacity {
+            changes.discard { [images, inFlight, failed] in images.peek($0) != nil || inFlight.contains($0) || failed.peek($0) != nil }
         }
     }
 
-    /// ``image(_:owner:)`` of `owner`'s assets as an `NSImage` of `side` points (menus).
+    func sidebarIcon(owner: DaemonService) -> (String) -> SidebarFavicon? { { [weak owner] in self.image($0, owner: owner) } }
+    func tabIcon(owner: DaemonService) -> (String) -> TabImage? { { [weak owner] in self.tabImage(for: $0, owner: owner) } }
+
+    func tabImage(for icon: String, owner: DaemonService?) -> TabImage? {
+        guard let image = image(icon, owner: owner) else { return nil }
+        if let cached = tabImages.value(for: icon), cached.cgImage === image.image { return cached }
+        let tabImage = TabImage(image.image); tabImages.set(tabImage, for: icon); return tabImage
+    }
+
     func menuImage(_ icon: String?, owner: DaemonService?, side: CGFloat) -> NSImage? {
         guard let icon, let image = image(icon, owner: owner) else { return nil }
         return NSImage(cgImage: image.image, size: NSSize(width: side, height: side))
     }
 
     private static func isAsset(_ value: IconValue) -> Bool {
-        switch value {
-        case .image, .svg: true
-        case .emoji, .symbol: false
-        }
+        switch value { case .image, .svg: true case .emoji, .symbol: false }
     }
 
-    /// ``decode(_:mediaType:)`` off the main actor (`SidebarFavicon` carries the image back).
     @concurrent nonisolated static func decoded(_ data: Data, mediaType: String) async -> SidebarFavicon? {
         decode(data, mediaType: mediaType).map(SidebarFavicon.init)
     }
 
-    /// One stored asset as an image of at most ``side`` points at ``scale``: an SVG (SVG text
-    /// only) through `NSImage`, no page and no script, square with its aspect kept and centered;
-    /// a raster only of the type its media type names, through ``IconAssetDecode``. A daemon on
-    /// another computer is less trusted, so the bytes must be what the label says.
+    /// One stored asset as an image of at most ``side`` points at ``scale``.
     nonisolated static func decode(_ data: Data, mediaType: String) -> CGImage? {
         let pixels = Int(side * scale)
         if mediaType == "image/svg+xml" {
             guard IconAssetDecode.isSVGText(data), let svg = NSImage(data: data),
                   svg.size.width > 0, svg.size.height > 0 else { return nil }
-            return draw(pixels: pixels, size: svg.size) { rect in
-                svg.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-            }
+            return draw(pixels: pixels, size: svg.size) { svg.draw(in: $0, from: .zero, operation: .sourceOver, fraction: 1) }
         }
         guard let type = IconAssetDecode.storedTypes[mediaType] else { return nil }
         return IconAssetDecode.thumbnail(data, types: [type], maxPixelSize: pixels)

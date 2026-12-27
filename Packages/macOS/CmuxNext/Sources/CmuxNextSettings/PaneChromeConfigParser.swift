@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 import CoreGraphics
 
 /// Parses the pane chrome keys under `layout` in cmux.json:

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A workspace's shape without its processes: screens, columns, the split
 /// tree, and per pane the tabs (a terminal's directory, a page's URL).

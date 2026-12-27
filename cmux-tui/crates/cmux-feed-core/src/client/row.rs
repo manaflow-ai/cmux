@@ -2,10 +2,11 @@
 //! `FeedPlace`): what happened, one line of detail, who did it, where, its
 //! icon and marks. The page renders these; it never re-derives them.
 
+use cmux_json::JsonGet as _;
 use serde::Serialize;
+use serde_json::{Map, Value};
 
 use super::item::{FeedItem, Priority, State};
-use super::prompt::{ApproveType, Prompt};
 
 /// Where an item happened, in the person's words: the agent, the
 /// workspace and the tab, by name. Items carry only ids, so the daemon
@@ -80,21 +81,55 @@ fn first_line(text: &str) -> &str {
 
 /// Without Markdown's emphasis and code marks, so a one-line detail reads as text.
 fn plain(text: &str) -> String {
-    let mut text = text.replace("**", "").replace("__", "").replace('`', "");
-    if text.starts_with('#') {
-        text = text.trim_start_matches('#').trim().to_owned();
+    if !text.as_bytes().iter().any(|&b| matches!(b, b'*' | b'_' | b'`')) {
+        return if text.starts_with('#') {
+            text.trim_start_matches('#').trim().to_owned()
+        } else {
+            text.to_owned()
+        };
     }
-    text
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '`' => {}
+            '*' if chars.peek() == Some(&'*') => {
+                chars.next();
+            }
+            '_' if chars.peek() == Some(&'_') => {
+                chars.next();
+            }
+            other => out.push(other),
+        }
+    }
+    if out.starts_with('#') {
+        return out.trim_start_matches('#').trim().to_owned();
+    }
+    out
+}
+
+fn strip_https(text: &str) -> String {
+    if text.contains("https://") { text.replace("https://", "") } else { text.to_owned() }
 }
 
 fn contains_folded(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle.as_bytes();
+        if n.len() > h.len() {
+            return false;
+        }
+        return h.windows(n.len()).any(|window| window.eq_ignore_ascii_case(n));
+    }
     haystack.to_lowercase().contains(&needle.to_lowercase())
 }
 
 impl Row {
     pub fn of(item: &FeedItem, place: Option<&Place>) -> Self {
-        let prompt = Prompt::parse(&item.kind, &item.prompt);
-        let (headline, detail, detail_is_code) = lines(item, &prompt);
+        let (headline, detail, detail_is_code) = lines_raw(item);
         let who = who(item, place);
         let place = place_text(item, place, &who);
         Self {
@@ -103,23 +138,49 @@ impl Row {
             detail_is_code,
             who: (!who.is_empty()).then_some(who),
             place: (!place.is_empty()).then_some(place),
-            icon: icon(item, &prompt),
+            icon: icon_raw(item),
             urgent: item.is_open_request() && item.priority >= Priority::High,
             dimmed: matches!(item.state, State::Expired | State::Cancelled),
             local: item.is_local(),
         }
     }
+
+    /// Direct `serde_json::Value` construction matching [`Serialize`] without intermediate
+    /// serializer overhead on the hot `feed.view.read` path.
+    pub(crate) fn into_value(self) -> Value {
+        let mut map = Map::new();
+        map.insert("headline".to_owned(), Value::String(self.headline));
+        if let Some(detail) = self.detail {
+            map.insert("detail".to_owned(), Value::String(detail));
+        }
+        map.insert("detail_is_code".to_owned(), Value::Bool(self.detail_is_code));
+        if let Some(who) = self.who {
+            map.insert("who".to_owned(), Value::String(who));
+        }
+        if let Some(place) = self.place {
+            map.insert("where".to_owned(), Value::String(place));
+        }
+        map.insert("icon".to_owned(), Value::String(self.icon.to_owned()));
+        map.insert("urgent".to_owned(), Value::Bool(self.urgent));
+        map.insert("dimmed".to_owned(), Value::Bool(self.dimmed));
+        map.insert("local".to_owned(), Value::Bool(self.local));
+        Value::Object(map)
+    }
 }
 
-/// What happened and its one line of detail, from the item alone.
-fn lines(item: &FeedItem, prompt: &Prompt) -> (String, String, bool) {
-    let (detail, is_code) = detail(item, prompt);
+/// What happened and its one line of detail, from the item alone, borrowing directly from
+/// `item.prompt` instead of materializing an owned [`Prompt`].
+fn lines_raw(item: &FeedItem) -> (String, String, bool) {
+    let (detail, is_code) = detail_raw(item);
     let title = item.title.trim();
     // A title that only names its poster ("GitHub", "Agent") says nothing: the detail leads.
     let generic = title.is_empty()
         || title == item.poster.label
         || item.poster.harness.as_deref() == Some(title);
-    let headline = if generic && !detail.is_empty() { detail.clone() } else { title.to_owned() };
+    if generic && !detail.is_empty() {
+        return (detail, String::new(), false);
+    }
+    let headline = title.to_owned();
     // A detail the headline already says ("Asked: Which branch…" over "Which branch…") is left out.
     let shown = if generic || detail.is_empty() || contains_folded(title, &detail) {
         String::new()
@@ -129,30 +190,74 @@ fn lines(item: &FeedItem, prompt: &Prompt) -> (String, String, bool) {
     (headline, shown, !generic && is_code)
 }
 
-fn detail(item: &FeedItem, prompt: &Prompt) -> (String, bool) {
+fn detail_raw(item: &FeedItem) -> (String, bool) {
     let body = || plain(first_line(&item.body));
-    match prompt {
-        Prompt::Approve { command, summary, .. } => {
-            if let Some(command) = command.as_deref().and_then(|c| non_empty(first_line(c))) {
+    let prompt = &item.prompt;
+    match item.kind.as_str() {
+        "approve" => {
+            let action = prompt.get("action");
+            if let Some(command) =
+                action.and_then(|a| a.get_str("command")).and_then(|c| non_empty(first_line(c)))
+            {
                 return (command.to_owned(), true);
             }
-            let summary = first_line(summary);
+            let summary = first_line(action.and_then(|a| a.get_str("summary")).unwrap_or_default());
             (if summary.is_empty() { body() } else { summary.to_owned() }, false)
         }
-        Prompt::Question { question } => (plain(first_line(question)), false),
-        Prompt::Choice { questions } => {
-            (plain(first_line(questions.first().map_or("", |q| q.question.as_str()))), false)
+        "question" => (plain(first_line(prompt.get_str("question").unwrap_or_default())), false),
+        "choice" => {
+            let question = prompt
+                .get_array("questions")
+                .first()
+                .and_then(|q| q.get_str("question"))
+                .unwrap_or_default();
+            (plain(first_line(question)), false)
         }
-        Prompt::Confirm { statement } => (plain(first_line(statement)), false),
-        Prompt::SignIn { origin } => (origin.replace("https://", ""), false),
-        Prompt::Passkey { origin, rp_id } => {
-            (rp_id.as_deref().unwrap_or(origin).replace("https://", ""), false)
+        "confirm" => (plain(first_line(prompt.get_str("statement").unwrap_or_default())), false),
+        "sign-in" => (strip_https(prompt.get_str("origin").unwrap_or_default()), false),
+        "passkey" => {
+            let text =
+                prompt.get_str("rp_id").or_else(|| prompt.get_str("origin")).unwrap_or_default();
+            (strip_https(text), false)
         }
-        Prompt::File { purpose } => (plain(first_line(purpose)), false),
-        Prompt::Handoff { reason, resume_hint } => {
-            (plain(first_line(resume_hint.as_deref().unwrap_or(reason))), false)
+        "file" => (plain(first_line(prompt.get_str("purpose").unwrap_or_default())), false),
+        "handoff" => {
+            let text = prompt
+                .get_str("resume_hint")
+                .or_else(|| prompt.get_str("reason"))
+                .unwrap_or_default();
+            (plain(first_line(text)), false)
         }
-        Prompt::Notice | Prompt::Review { .. } | Prompt::Input | Prompt::Custom => (body(), false),
+        _ => (body(), false),
+    }
+}
+
+fn icon_raw(item: &FeedItem) -> &'static str {
+    match item.kind.as_str() {
+        "notice" => match item.poster.kind.as_str() {
+            "integration" => "integration",
+            "server" | "vm" => "machine.remote",
+            "automation" => "automation",
+            "system" if item.context_str("terminal").is_some() => "terminal",
+            _ => "notification",
+        },
+        "approve" => match item.prompt.get("action").and_then(|a| a.get_str("type")) {
+            Some("command") => "terminal",
+            Some("edit") => "action.edit",
+            Some("network") => "network",
+            Some("install") => "package",
+            _ => "tools",
+        },
+        "question" => "agent.question",
+        "choice" => "feed.choice",
+        "confirm" => "action.confirm",
+        "sign-in" => "account.signin",
+        "passkey" => "account.passkey",
+        "review" => "action.review",
+        "input" => "feed.input",
+        "file" => "file.new",
+        "handoff" => "agent.handoff",
+        _ => "feed.custom",
     }
 }
 
@@ -174,15 +279,21 @@ fn who(item: &FeedItem, place: Option<&Place>) -> String {
 /// The resolved workspace and tab; else what the poster declared (a hook
 /// posts its folder as its label), never an opaque id.
 fn place_text(item: &FeedItem, place: Option<&Place>, who: &str) -> String {
-    let parts: Vec<&str> = place
-        .map(|p| [p.workspace.as_deref(), p.tab.as_deref()])
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(non_empty)
-        .collect();
-    if !parts.is_empty() {
-        return parts.join(" › ");
+    if let Some(place) = place {
+        match (
+            place.workspace.as_deref().and_then(non_empty),
+            place.tab.as_deref().and_then(non_empty),
+        ) {
+            (Some(ws), Some(tab)) => {
+                let mut out = String::with_capacity(ws.len() + tab.len() + 5);
+                out.push_str(ws);
+                out.push_str(" › ");
+                out.push_str(tab);
+                return out;
+            }
+            (Some(only), None) | (None, Some(only)) => return only.to_owned(),
+            (None, None) => {}
+        }
     }
     let label = item.poster.label.trim();
     let harness = item.poster.harness.as_deref().and_then(non_empty);
@@ -191,35 +302,4 @@ fn place_text(item: &FeedItem, place: Option<&Place>, who: &str) -> String {
         return String::new();
     }
     label.to_owned()
-}
-
-/// The icon registry name of an item (the dotted names `webviews` draws, as the Swift `IconName`
-/// cases did: `agent.question`, `feed.choice`).
-pub fn icon(item: &FeedItem, prompt: &Prompt) -> &'static str {
-    match prompt {
-        Prompt::Notice => match item.poster.kind.as_str() {
-            "integration" => "integration",
-            "server" | "vm" => "machine.remote",
-            "automation" => "automation",
-            "system" if item.context_str("terminal").is_some() => "terminal",
-            _ => "notification",
-        },
-        Prompt::Approve { action, .. } => match action {
-            ApproveType::Command => "terminal",
-            ApproveType::Edit => "action.edit",
-            ApproveType::Network => "network",
-            ApproveType::Install => "package",
-            ApproveType::Tool | ApproveType::Custom => "tools",
-        },
-        Prompt::Question { .. } => "agent.question",
-        Prompt::Choice { .. } => "feed.choice",
-        Prompt::Confirm { .. } => "action.confirm",
-        Prompt::SignIn { .. } => "account.signin",
-        Prompt::Passkey { .. } => "account.passkey",
-        Prompt::Review { .. } => "action.review",
-        Prompt::Input => "feed.input",
-        Prompt::File { .. } => "file.new",
-        Prompt::Handoff { .. } => "agent.handoff",
-        Prompt::Custom => "feed.custom",
-    }
 }

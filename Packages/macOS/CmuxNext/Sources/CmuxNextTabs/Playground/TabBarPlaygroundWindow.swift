@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// The tab bar playground's window (`debug.tabBarPlayground`, Debug menu > Tab Bar Playground, DEV
 /// and NIGHTLY): ``show()`` opens ``TabBarPlaygroundView`` in its own window, or raises it when open.

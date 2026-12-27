@@ -1,0 +1,30 @@
+# cmux-tui-build-package.yml (package-windows-msi) security parity unit suite:
+# runs scripts/ci/tests/test_windows_security_parity.py directly in the step-table
+# linux job and land gates so Windows browser GA security invariants and protect.rs
+# DPAPI checks are verified on PRs before merge.
+[step.windows-security-parity-unit]
+job = "linux"
+# reads_diff = false: pure-tree unittest suite over check-windows-security-parity.py, protect.rs, and cef-manifest.json; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "Windows security parity gate unit tests"
+about = "run scripts/ci/tests/test_windows_security_parity.py from cmux-tui-build-package.yml"
+needs = []
+inputs = [
+  "ci/steps.d/windows-security-parity-unit.toml",
+  "scripts/ci/check-windows-security-parity.py",
+  "scripts/ci/tests/test_windows_security_parity.py",
+  "cmux-tui/crates/cmux-server/src/pairing/protect.rs",
+  "scripts/cmux-next/cef-manifest.json",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 scripts/ci/tests/test_windows_security_parity.py
+'''

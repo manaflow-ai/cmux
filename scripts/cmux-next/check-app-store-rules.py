@@ -344,11 +344,23 @@ def _walk_files(root: Path, base: str, suffix: str, skip_dirs: set[str]) -> list
     if not base_dir.is_dir():
         return []
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(base_dir):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for filename in filenames:
-            if filename.endswith(suffix):
-                found.append(Path(dirpath, filename))
+    stack = [os.fspath(base_dir)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in skip_dirs:
+                                stack.append(entry.path)
+                        elif name.endswith(suffix):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     found.sort()
     return found
 

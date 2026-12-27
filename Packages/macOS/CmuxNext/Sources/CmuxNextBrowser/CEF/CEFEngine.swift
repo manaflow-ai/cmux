@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextWakeups
 public import CmuxNextCompat
 public import CmuxNextDesign
 public import Foundation
@@ -233,7 +233,6 @@ public final class CEFEngine: BrowserEngine {
         if let window = marks.first(where: { $0.name == "first_window" }) { out.append(("cef.step.first_window", at(window))) }
         return out
     }
-
 
     /// The framework read before CefInitialize (`CEFFrameworkPrefetch`), `debug.cef`'s
     /// `prefetch` fields: bytes, files and milliseconds; nil before one ran. `map_ms` is the time

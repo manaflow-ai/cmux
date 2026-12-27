@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The OS processes that render a page, for the resource hover cards.
 /// Engines that cannot tell report nothing.

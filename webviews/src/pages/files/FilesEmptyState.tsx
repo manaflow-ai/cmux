@@ -64,7 +64,7 @@ export const FilesEmptyState = memo(function FilesEmptyState({
       onStartDragFolder(folderPath);
     };
     dragCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", cleanup);
     window.addEventListener("pointercancel", cleanup);
   };

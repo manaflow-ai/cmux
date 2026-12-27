@@ -145,5 +145,6 @@ struct TerminalSizingFixtureTests {
         #expect(try terminalSizingStateFromJson(json: json) == engine.state())
         #expect(throws: TerminalSizingWireError.self) { try terminalSizingStateFromJson(json: "{") }
         #expect(terminalDeviceKindFromWire(raw: "quantum") == .unknown)
+        #expect(terminalDeviceKindFromWire(raw: "android") == .android)
     }
 }

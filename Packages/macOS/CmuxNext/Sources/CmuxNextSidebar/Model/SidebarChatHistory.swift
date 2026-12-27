@@ -1,5 +1,5 @@
 public import AppKit
-public import CoreGraphics
+import CoreGraphics
 public import Foundation
 public import Observation
 

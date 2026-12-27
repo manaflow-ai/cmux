@@ -234,7 +234,7 @@ pub(crate) type Replayed = std::collections::VecDeque<(String, Value)>;
 /// replays without end holds no more memory than this.
 const HELD_RECORDS: usize = 100_000;
 
-fn held(session: &Session) -> std::sync::MutexGuard<'_, Option<Replayed>> {
+fn held(session: &Session) -> parking_lot::MutexGuard<'_, Option<Replayed>> {
     session.loaded_replay.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 

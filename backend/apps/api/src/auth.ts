@@ -18,6 +18,12 @@ import type { BuildSpace, Env } from "./env.ts"
 import { LinkKeysUnreachable, linkedVerifierFor, type VerifyWith } from "./front-link.ts"
 
 const STACK_API = "https://api.stack-auth.com"
+/**
+ * The two names of Stack's one hosted API. A token's `iss` names the host that served the sign-in or refresh, so
+ * cmux.com's SDK (api.hexclave.com) and the apps (api.stack-auth.com) get different issuers for one session. Both
+ * serve the same keys; Stack's own verifier accepts both.
+ */
+const STACK_ISSUER_HOSTS = [STACK_API, "https://api.hexclave.com"]
 export const ACCESS_TOKEN_TTL_SECONDS = 600
 
 /**
@@ -112,7 +118,7 @@ const sessionPrincipal = async (env: Env, token: string): Promise<Principal | "u
   try {
     const { payload } = await jwtVerify(token, stackKeys(env), {
       algorithms: ["ES256"],
-      issuer: `${STACK_API}/api/v1/projects/${env.STACK_PROJECT_ID}`,
+      issuer: STACK_ISSUER_HOSTS.map((host) => `${host}/api/v1/projects/${env.STACK_PROJECT_ID}`),
       audience: env.STACK_PROJECT_ID,
       clockTolerance: 60
     })

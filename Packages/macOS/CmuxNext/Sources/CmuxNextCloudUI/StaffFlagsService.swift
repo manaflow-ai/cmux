@@ -2,6 +2,7 @@ import CmuxEgress
 public import CmuxNextCloud
 public import Foundation
 import Observation
+import CmuxNextCompat
 /// JSON scalar value for `/v1/me/flags` (boolean or enum string).
 public nonisolated enum StaffFlagValue: Sendable, Hashable, Codable {
     case bool(Bool), string(String)
@@ -75,14 +76,14 @@ public final class StaffFlagsService {
         } catch { if saveGen == sGen { errorMessage = Self.redact(error.localizedDescription, bearer: token) } }
     }
     nonisolated private static func redact(_ text: String, bearer: String) -> String { bearer.isEmpty ? text : text.replacingOccurrences(of: bearer, with: "[redacted]") }
-    nonisolated private static func perform(method: String, creds: Credentials, overrides: [String: StaffFlagValue?]?, transport: Transport) async throws -> WireOutcome {
+    @concurrent nonisolated private static func perform(method: String, creds: Credentials, overrides: [String: StaffFlagValue?]?, transport: Transport) async throws -> WireOutcome {
         let raw = creds.baseURL.absoluteString
         guard !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }), let p = URLComponents(url: creds.baseURL, resolvingAgainstBaseURL: false), let host = p.host?.lowercased(), !host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).isEmpty, p.user == nil, p.password == nil, p.query == nil, p.fragment == nil, (p.path.isEmpty || p.path == "/"), let sch = p.scheme?.lowercased(), (sch == "https" || (sch == "http" && ["127.0.0.1", "localhost", "::1"].contains(host))) else { throw URLError(.badURL) }
         var req = URLRequest(url: creds.baseURL.appending(path: "v1/me/flags")); req.httpMethod = method; req.setValue("Bearer \(creds.bearer)", forHTTPHeaderField: "Authorization"); req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let t = creds.team?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { req.setValue(t, forHTTPHeaderField: "x-cmux-team") }; for (k, v) in creds.extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
-        if let overrides { req.httpBody = try JSONEncoder().encode(PatchBody(overrides: overrides)); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let overrides { req.httpBody = try JSONCoders.encode(PatchBody(overrides: overrides)); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, http) = try await transport(req)
-        guard (200..<300).contains(http.statusCode) else { return .refused(http.statusCode, redact((try? JSONDecoder().decode(APIErr.self, from: data))?.message ?? String(localized: "staffFlags.error.http", defaultValue: "Request failed (HTTP \(http.statusCode))", table: "Cloud", bundle: .localizedModule), bearer: creds.bearer)) }
-        return .ok(try JSONDecoder().decode(StaffFlagsSnapshot.self, from: data).normalized())
+        guard (200..<300).contains(http.statusCode) else { return .refused(http.statusCode, redact((try? JSONCoders.decode(APIErr.self, from: data))?.message ?? String(localized: "staffFlags.error.http", defaultValue: "Request failed (HTTP \(http.statusCode))", table: "Cloud", bundle: .localizedModule), bearer: creds.bearer)) }
+        return .ok(try JSONCoders.decode(StaffFlagsSnapshot.self, from: data).normalized())
     }
 }

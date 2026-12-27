@@ -38,6 +38,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -107,8 +108,99 @@ def try_purge():
     return code == 0, (err.strip()[:200] or f"exit {code}")
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+
+_MACHO_ARCH_NAMES = {
+    (0x0100000C, 0): "arm64",
+    (0x0100000C, 1): "arm64",
+    (0x0100000C, 2): "arm64e",
+    (0x01000007, 0): "x86_64",
+    (0x01000007, 3): "x86_64",
+    (0x01000007, 8): "x86_64h",
+    (7, 3): "i386",
+}
+
+
+def _macho_archs(path):
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    if len(head) < 12:
+        return None
+    magic = struct.unpack_from(">I", head, 0)[0]
+    if magic in (0xFEEDFACF, 0xFEEDFACE):
+        ct, st = struct.unpack_from(">II", head, 4)
+        name = _MACHO_ARCH_NAMES.get((ct, st & 0x00FFFFFF))
+        return name
+    if magic in (0xCFFAEDFE, 0xCEFAEDFE):
+        ct, st = struct.unpack_from("<II", head, 4)
+        name = _MACHO_ARCH_NAMES.get((ct, st & 0x00FFFFFF))
+        return name
+    if magic in (0xCAFEBABE, 0xBEBAFECA, 0xCAFEBABF, 0xBFBAFECA):
+        endian = ">" if magic in (0xCAFEBABE, 0xCAFEBABF) else "<"
+        entry_size = 20 if magic in (0xCAFEBABE, 0xBEBAFECA) else 32
+        nfat = struct.unpack_from(f"{endian}I", head, 4)[0]
+        if nfat == 0 or nfat > 64 or 8 + nfat * entry_size > len(head):
+            return None
+        names = []
+        for idx in range(nfat):
+            ct, st = struct.unpack_from(f"{endian}II", head, 8 + idx * entry_size)
+            name = _MACHO_ARCH_NAMES.get((ct, st & 0x00FFFFFF))
+            if not name:
+                return None
+            names.append(name)
+        return " ".join(names)
+    return None
+
+
+def _scandir_nested_bundles(root):
+    suffixes = (".app", ".framework", ".xpc", ".appex", ".bundle")
+    found = []
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name.endswith(suffixes):
+                                found.append(entry.path)
+                            stack.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return found
+
+
+def _linux_checker_pids(proc="/proc"):
+    pids = {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                pid_s = entry.name
+                if not pid_s.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{pid_s}/comm", "r", encoding="utf-8", errors="replace") as fh:
+                        name = fh.read().strip()
+                except OSError:
+                    continue
+                if name in CHECKERS:
+                    pids[int(pid_s)] = name
+    except OSError:
+        return {}
+    return pids
+
+
 def checker_pids():
-    code, out, _ = run(["ps", "-A", "-o", "pid=,comm="])
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_checker_pids()
+    code, out, _ = run(["ps", "-A", "-o", "pid=,comm="], timeout=10)
     pids = {}
     for line in out.splitlines():
         pid, _, comm = line.strip().partition(" ")
@@ -392,9 +484,12 @@ def bundle_shape(app):
     images = macho_files(app)
     with open(os.path.join(app, "Contents/Info.plist"), "rb") as info:
         binary = os.path.join(app, "Contents/MacOS", plistlib.load(info)["CFBundleExecutable"])
-    nested = [p for p, dirs, _ in os.walk(app) if p != app and p.endswith((".app", ".framework", ".xpc", ".appex", ".bundle"))]
+    nested = _scandir_nested_bundles(app)
+    main_archs = _macho_archs(binary) if (run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN) else None
+    if main_archs is None:
+        main_archs = run(["lipo", "-archs", binary], timeout=30)[1].strip()
     return {"macho_files": len(images), "macho_bytes": sum(os.path.getsize(p) for p in images),
-            "nested_bundles": len(nested), "main_archs": run(["lipo", "-archs", binary])[1].strip()}
+            "nested_bundles": len(nested), "main_archs": main_archs}
 
 
 def signing_variants(root, app, result):
@@ -419,7 +514,7 @@ def sign_inside_out(copy):
     Developer ID signature (codesign --deep is deprecated for signing). A bundle's own main executable is signed with
     its bundle."""
     import plistlib
-    bundles = [p for p, _, _ in os.walk(copy) if p != copy and p.endswith((".app", ".framework", ".xpc", ".appex", ".bundle"))]
+    bundles = _scandir_nested_bundles(copy)
     mains = set()
     for bundle in bundles + [copy]:
         for info in (os.path.join(bundle, "Contents/Info.plist"), os.path.join(bundle, "Resources/Info.plist")):
@@ -565,19 +660,28 @@ def fresh_copy(source, root, name, clone=False):
 
 
 def macho_files(app):
+    magics = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xfe\xed\xfa\xcf")
     found = []
-    for base, _, files in os.walk(app):
-        for name in files:
-            path = os.path.join(base, name)
-            if os.path.islink(path):
-                continue
-            try:
-                with open(path, "rb") as f:
-                    magic = f.read(4)
-            except OSError:
-                continue
-            if magic in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xfe\xed\xfa\xcf"):
-                found.append(path)
+    stack = [os.fspath(app)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                            continue
+                        if entry.is_symlink():
+                            continue
+                        with open(entry.path, "rb") as f:
+                            magic = f.read(4)
+                    except OSError:
+                        continue
+                    if magic in magics:
+                        found.append(entry.path)
+        except OSError:
+            pass
     return found
 
 

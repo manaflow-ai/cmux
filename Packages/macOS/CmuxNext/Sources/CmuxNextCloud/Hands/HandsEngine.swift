@@ -1,7 +1,7 @@
 import CmuxNextCompat
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import Darwin
-public import Foundation
+import Foundation
 
 /// The bundled `cmux cloud hands` engine (cmux-tui `cli/cloud_hands.rs`, rules in
 /// `cmux_cloud_wire::hands`): it follows the owner's user socket, reads the waiting requests,
@@ -64,7 +64,7 @@ final class HandsEngine {
         }
         switch answer {
         case let .success(data):
-            do { return try JSONDecoder().decode(Reply.self, from: data) } catch { throw Refusal(kind: "decoding", message: "\(op): \(error)") }
+            do { return try JSONCoders.decode(Reply.self, from: data) } catch { throw Refusal(kind: "decoding", message: "\(op): \(error)") }
         case let .failure(refusal):
             throw refusal
         }

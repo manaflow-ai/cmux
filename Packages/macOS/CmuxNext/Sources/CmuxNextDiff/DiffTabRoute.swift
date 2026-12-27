@@ -1,5 +1,5 @@
-public import CmuxNextSettings
-public import Foundation
+import CmuxNextSettings
+import Foundation
 
 /// What a diff tab shows, kept as its store tab's route (`page-tab-route-v1`) so a relaunched,
 /// reopened or reloaded tab shows it again (#76283). The daemon keeps the route the tab was made

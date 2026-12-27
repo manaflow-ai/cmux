@@ -232,15 +232,18 @@ pub fn remove(homes: &Homes, agent: Target, name: &str) -> Result<PathBuf, Comma
 
 /// One command file, or `None` when it cannot be read or is not a command name.
 pub fn read(agent: Target, path: &Path) -> Option<SavedCommand> {
+    use std::io::Read as _;
     let name = path.file_name()?.to_str()?.strip_suffix(".md")?.to_owned();
     if !valid_name(&name) {
         return None;
     }
-    let meta = fs::metadata(path).ok()?;
+    let mut handle = fs::File::open(path).ok()?;
+    let meta = handle.metadata().ok()?;
     if !meta.is_file() || meta.len() > (MAX_PROMPT_BYTES as u64) * 2 {
         return None;
     }
-    let text = fs::read_to_string(path).ok()?;
+    let mut text = String::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    handle.read_to_string(&mut text).ok()?;
     let front = frontmatter::parse(&text).unwrap_or_default();
     let prompt = frontmatter::body(&text).trim_end().to_owned();
     Some(SavedCommand {
@@ -256,8 +259,14 @@ pub fn read(agent: Target, path: &Path) -> Option<SavedCommand> {
 /// The commands directly in `agent`'s folder (cmux makes no subfolders), in name order.
 pub fn list_in(agent: Target, dir: &Path) -> Vec<SavedCommand> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
-    let mut out: Vec<SavedCommand> =
-        entries.flatten().filter_map(|entry| read(agent, &entry.path())).collect();
+    let mut out: Vec<SavedCommand> = entries
+        .flatten()
+        .filter(|entry| {
+            !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry.file_name().to_str().is_some_and(|name| name.ends_with(".md"))
+        })
+        .filter_map(|entry| read(agent, &entry.path()))
+        .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }

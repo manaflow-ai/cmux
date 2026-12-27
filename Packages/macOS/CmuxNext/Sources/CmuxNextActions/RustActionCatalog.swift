@@ -1,5 +1,5 @@
 #if canImport(AppKit)
-public import AppKit
+import AppKit
 #endif
 import CCmuxActionCatalogFFI
 import Foundation

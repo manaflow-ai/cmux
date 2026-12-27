@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave21.py"
+lane = "manual"
+reason = "Verifies Step-Results Wave 21 fail-closed ignore closures on high-write ratchet steps."

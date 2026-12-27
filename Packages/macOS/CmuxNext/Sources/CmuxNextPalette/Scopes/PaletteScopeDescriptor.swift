@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Stable public id of a palette scope: `tabs`, `workspaces`, `actions`,
 /// app scopes `app:<appId>#<scope>`. The root scope is the full palette.

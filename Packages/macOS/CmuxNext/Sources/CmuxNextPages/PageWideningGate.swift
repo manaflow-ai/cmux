@@ -1,5 +1,5 @@
-public import Foundation
-public import CmuxNextCompat
+public import Foundation; public import CmuxNextSettings
+import CmuxNextCompat
 
 /// The confirm and write order of a page's switches that widen what another machine may do on this Mac
 /// (Settings' Full access and Dedicated agent machine). The page's provider checks the person's click

@@ -43,7 +43,7 @@ extension WebKitTab: BrowserFreezeReporting {
     /// hibernation replaces the page (``onFrozenPageChange``). A page that runs again tells the host (`.woke`), which
     /// may freeze it again later.
     @discardableResult
-    package func resumeIfSuspended() -> Bool {
+    public func resumeIfSuspended() -> Bool {
         guard let view = webView as? WebKitWebView, view.pageSuspended else { return true }
         guard hasContentProcess, view.responds(to: Self.resumeSelector) else { return false }
         view.pageSuspended = false

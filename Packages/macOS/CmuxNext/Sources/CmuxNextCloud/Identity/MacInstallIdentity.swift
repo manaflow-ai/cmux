@@ -1,6 +1,6 @@
 public import CMUXAuthCore
 import CryptoKit
-public import Foundation
+import Foundation
 import os
 
 /// The Mac app's Cloud install principal (bead cx-wb5.64; identity spec D5):

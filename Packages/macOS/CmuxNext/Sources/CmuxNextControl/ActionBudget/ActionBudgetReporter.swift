@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextSettings
+import CmuxNextSettings
 import os
 
 /// The off-main half of the per-action budget: folds every run an ``ActionBudgetMonitor`` hands

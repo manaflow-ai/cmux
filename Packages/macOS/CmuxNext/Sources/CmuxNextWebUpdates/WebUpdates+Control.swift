@@ -90,7 +90,7 @@ extension WebUpdates {
             "pieces_drill": .bool(web.piecesDrill),
             "app_abi": JSONValue(updater.app.abi),
             "app_web_built_at": JSONValue(updater.app.webBuiltAt),
-            "last_check": updater.lastCheck.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null,
+            "last_check": updater.lastCheck.map { .string($0.formatted(.iso8601)) } ?? .null,
             "last_refusal": updater.lastRefusal.map { .string(String(describing: $0)) } ?? .null,
             // How the last update's tree came (RFD 0166): `cas` with what it read, or `archive`
             // with why cas missed (nil: `updates.webCas` off or the pointer named no cas).

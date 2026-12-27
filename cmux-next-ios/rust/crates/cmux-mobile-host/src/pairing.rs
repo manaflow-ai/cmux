@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use cmux_mobile_link::ChannelEvent;
+use cmux_mobile_link::approval::joined;
 pub use cmux_mobile_link::dial::TunnelKeys;
 use cmux_mobile_link::link::{ChannelReceiver, ChannelSender};
 use futures_util::future::BoxFuture;
@@ -562,16 +563,6 @@ pub async fn trust_watch_requires_reauthentication(
             changed = trust.changed() => if changed.is_err() { return true; },
         }
     }
-}
-
-/// `domain`, then each part after a NUL.
-fn joined(domain: &str, parts: &[&str]) -> Vec<u8> {
-    let mut out = domain.as_bytes().to_vec();
-    for part in parts {
-        out.push(0);
-        out.extend_from_slice(part.as_bytes());
-    }
-    out
 }
 
 /// The bytes the phone's identity key signs (v1: no tunnel keys).

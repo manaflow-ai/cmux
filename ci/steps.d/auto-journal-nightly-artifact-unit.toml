@@ -1,0 +1,20 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 30).
+[step.auto-journal-nightly-artifact-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Auto-journal nightly artifact unit tests"
+about = "unit tests for scripts/cmux-next/auto-journal-nightly-artifact.py"
+needs = []
+inputs = [
+  "ci/steps.d/auto-journal-nightly-artifact-unit.toml",
+  "tests/test_auto_journal_nightly_artifact.py",
+  "scripts/cmux-next/auto-journal-nightly-artifact.py",
+  "scripts/ci/nightly_next_artifact_check.py",
+  "scripts/ci/nightly_next_fix_forward.py",
+  "tests/git_fixture_env.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_auto_journal_nightly_artifact.py"

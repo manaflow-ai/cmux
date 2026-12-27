@@ -1,5 +1,5 @@
-public import CmuxNextDaemon
-public import Foundation
+import CmuxNextDaemon
+import Foundation
 
 /// Where the Channels page reaches this build's Chief conversations: the
 /// loopback page listener of this build's Chief home's conversation owner

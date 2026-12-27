@@ -1,5 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
-public import AppKit
+import AppKit
 import CmuxNextWakeups
 
 extension TabStripDebug {

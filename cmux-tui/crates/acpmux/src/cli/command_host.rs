@@ -15,6 +15,9 @@ pub enum PeerCmd {
         url: Option<String>,
         #[arg(long)]
         token: Option<String>,
+        /// Dedicated VM whose isolation boundary is the VM itself (sets `vmBoundary: true`).
+        #[arg(long)]
+        vm_boundary: bool,
     },
     /// List your machines and their connection state.
     Ls,
@@ -843,4 +846,20 @@ pub enum TicketCmd {
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
+}
+
+pub(super) fn peer_add_params(
+    name: &str,
+    url: &str,
+    token: Option<&str>,
+    vm_boundary: bool,
+) -> serde_json::Value {
+    let mut params = serde_json::json!({"name": name, "url": url, "wait": false});
+    if let Some(t) = token {
+        cmux_json::JsonSet::set(&mut params, "token", serde_json::json!(t));
+    }
+    if vm_boundary {
+        cmux_json::JsonSet::set(&mut params, "vmBoundary", serde_json::json!(true));
+    }
+    params
 }

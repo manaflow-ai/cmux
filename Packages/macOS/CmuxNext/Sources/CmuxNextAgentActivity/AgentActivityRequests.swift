@@ -1,5 +1,5 @@
-public import AppKit
-public import Foundation
+import AppKit
+import Foundation
 
 /// The Activity page's requests and state, for whichever host shows the page: the page asks
 /// `ready`, `select`, `filter`, `scrub`, `open`, `layout`, `follow`, `perform` and `frame` (a `data:` URL of

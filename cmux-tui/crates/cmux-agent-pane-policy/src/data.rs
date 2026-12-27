@@ -4,11 +4,25 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-/// The policy file's text.
-pub const POLICY_JSON: &str = include_str!("../policy.json");
+#[cfg(feature = "packed")]
+static POLICY_JSON_PACKED: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../policy.json"));
+
+/// The policy file's text (inflated on demand when the `packed` feature is enabled).
+pub fn policy_json() -> Cow<'static, str> {
+    #[cfg(feature = "packed")]
+    {
+        Cow::Owned(POLICY_JSON_PACKED.inflate())
+    }
+    #[cfg(not(feature = "packed"))]
+    {
+        Cow::Borrowed(include_str!("../policy.json"))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -205,7 +219,7 @@ pub fn policy() -> &'static Policy {
         // policy.json is built in; tests/parity.rs fails on a file that does
         // not parse. Should it not, the policy denies everything (no method,
         // every frame too large) instead of ending the host.
-        let raw: Raw = serde_json::from_str(POLICY_JSON).unwrap_or_default();
+        let raw: Raw = serde_json::from_str(&policy_json()).unwrap_or_default();
         // A shape that does not parse filters everything out (an empty
         // result), never lets its replies through unfiltered.
         let reply_shapes = raw

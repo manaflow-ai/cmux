@@ -231,6 +231,22 @@ pub const LOCAL_DEPLOYMENT: Deployment = Deployment {
     ..DEVELOPMENT_DEPLOYMENT
 };
 
+/// Whether `value` is an address of a development or staging backend: an environment
+/// [`Environment::parse`] accepts by its address, other than production, or the machine or platform
+/// service of the development and staging deployments. An address not known here is not one, so a
+/// new production address needs no entry anywhere to be left alone.
+pub fn is_development_or_staging_origin(value: &str) -> bool {
+    let Ok(origin) = client_config::bare_origin(value) else {
+        return false;
+    };
+    let service = [DEVELOPMENT_DEPLOYMENT, STAGING_DEPLOYMENT]
+        .iter()
+        .any(|deployment| [deployment.vm_origin, deployment.platform_origin].contains(&&*origin));
+    service
+        || Environment::from_origin(&origin)
+            .is_ok_and(|environment| environment != Environment::Prod)
+}
+
 /// All non-secret origins and Stack project credentials for one environment.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -358,17 +374,22 @@ impl Resolver {
     }
 
     fn resolve_from(&self, seed: Option<&str>, tag_file: bool) -> Result<Selection, String> {
+        // Release, RC and NIGHTLY are production artifacts. Their launch
+        // environment may contain values left over from a developer shell or
+        // a CI runner, and their command line can be edited by the caller.
+        // Neither can select a different auth origin. Resolve production
+        // before consulting any launch or tag override so sign-in always goes
+        // to cmux.com and the production Stack project.
+        if !self.mutable() {
+            return self.selection(Environment::Prod, 0);
+        }
         // Launch overrides are authoritative for this launch only. Never
-        // overwrite a persisted picker choice. Release accepts only the same
-        // origin allowlist enforced by Environment::parse.
+        // overwrite a persisted picker choice.
         if let Some(seed) = seed.filter(|value| !value.trim().is_empty()) {
             return self.override_selection(seed, "launch");
         }
         if tag_file && let Some(backend) = self.tag_backend()? {
             return self.override_selection(&backend, "tag_file");
-        }
-        if !self.mutable() {
-            return self.selection(Environment::Prod, 0);
         }
         let path = self.state_path();
         let persisted = match fs::read_to_string(&path) {

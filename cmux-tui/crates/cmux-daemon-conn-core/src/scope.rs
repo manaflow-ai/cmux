@@ -81,10 +81,15 @@ impl Scope {
 
     /// The stage log, with the open tickets last.
     pub fn stage_log(&self) -> Vec<String> {
-        let mut log = self.stages.clone();
+        let mut log = Vec::with_capacity(self.stages.len() + usize::from(!self.open.is_empty()));
+        log.extend(self.stages.iter().cloned());
         if !self.open.is_empty() {
-            let open: Vec<String> = self.open.iter().map(|t| format!("#{t}")).collect();
-            log.push(format!("open now: {}", open.join(" ")));
+            let mut line = String::with_capacity(10 + self.open.len().saturating_mul(4));
+            line.push_str("open now:");
+            for t in &self.open {
+                let _ = write!(line, " #{t}");
+            }
+            log.push(line);
         }
         log
     }
@@ -101,7 +106,7 @@ impl Scope {
         self.next_ticket = self.next_ticket.wrapping_add(1);
         let ticket = self.next_ticket;
         self.open.insert(ticket);
-        self.note(&labeled(&format!("open#{ticket}"), label), at_ms);
+        append_keeping_head(&mut self.stages, format_ticket_stage("open", ticket, label, at_ms));
         Some(ticket)
     }
 
@@ -117,7 +122,7 @@ impl Scope {
         if !self.open.remove(&ticket) {
             return false;
         }
-        self.note(&labeled(&format!("close#{ticket}"), label), at_ms);
+        append_keeping_head(&mut self.stages, format_ticket_stage("close", ticket, label, at_ms));
         if let Some(failure) = failure {
             self.failures.push(failure);
         }
@@ -129,8 +134,11 @@ impl Scope {
         if self.closed {
             return;
         }
-        let barrier = self.barriers.entry(machine.to_string()).or_insert(0);
-        *barrier = (*barrier).max(sequence);
+        if let Some(barrier) = self.barriers.get_mut(machine) {
+            *barrier = (*barrier).max(sequence);
+        } else {
+            self.barriers.insert(machine.to_owned(), sequence);
+        }
     }
 
     pub fn note_created(&mut self, objects: Vec<Created>) {
@@ -175,38 +183,68 @@ impl Scope {
     /// The next `mutation_id`: derived from the key and the mutation's
     /// ordinal, or `None` (a fresh id) without a key or once closed.
     pub fn next_mutation_id(&mut self) -> Option<String> {
-        let key = self.idempotency_key.clone()?;
         if self.closed {
             return None;
         }
+        let key = self.idempotency_key.as_deref()?;
         self.mutations = self.mutations.saturating_add(1);
-        Some(derived_uuid(&key, "mutation", self.mutations))
+        Some(derived_uuid(key, "mutation", self.mutations))
     }
 
     /// The next generated id of `kind` (a workspace key, a terminal id).
     pub fn next_derived(&mut self, kind: &str) -> Option<String> {
-        let key = self.idempotency_key.clone()?;
         if self.closed {
             return None;
         }
-        let ordinal = self.derived.entry(kind.to_string()).or_insert(0);
-        *ordinal = ordinal.saturating_add(1);
-        Some(derived_uuid(&key, kind, *ordinal))
+        let key = self.idempotency_key.as_deref()?;
+        let ordinal = if let Some(slot) = self.derived.get_mut(kind) {
+            *slot = slot.saturating_add(1);
+            *slot
+        } else {
+            self.derived.insert(kind.to_owned(), 1);
+            1
+        };
+        Some(derived_uuid(key, kind, ordinal))
     }
 }
 
-fn labeled(stage: &str, label: Option<&str>) -> String {
-    match label {
-        Some(label) => format!("{stage} {label}"),
-        None => stage.to_string(),
-    }
+fn format_ticket_stage(verb: &str, ticket: u64, label: Option<&str>, at_ms: u64) -> String {
+    let mut out = String::with_capacity(verb.len() + label.map_or(0, |l| l.len() + 1) + 24);
+    let _ = match label {
+        Some(label) => write!(out, "{verb}#{ticket} {label}@{at_ms}"),
+        None => write!(out, "{verb}#{ticket}@{at_ms}"),
+    };
+    out
 }
 
 /// A UUID from SHA-256 of `cmux-next/<kind>/<ordinal>/<key>`, in the version
 /// 4 layout (cmux-tui accepts caller-chosen terminal ids only as UUIDv4),
 /// lowercase and hyphenated.
 pub fn derived_uuid(key: &str, kind: &str, ordinal: u64) -> String {
-    let digest = Sha256::digest(format!("cmux-next/{kind}/{ordinal}/{key}").as_bytes());
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hasher = Sha256::new();
+    hasher.update(b"cmux-next/");
+    hasher.update(kind.as_bytes());
+    hasher.update(b"/");
+    let mut num_buf = [0u8; 20];
+    let mut n = ordinal;
+    let mut start = num_buf.len();
+    loop {
+        start = start.saturating_sub(1);
+        if let Some(slot) = num_buf.get_mut(start) {
+            *slot = b'0' + (n % 10) as u8;
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Some(digits) = num_buf.get(start..) {
+        hasher.update(digits);
+    }
+    hasher.update(b"/");
+    hasher.update(key.as_bytes());
+    let digest = hasher.finalize();
     let mut text = String::with_capacity(36);
     for (index, byte) in digest.iter().take(16).enumerate() {
         let byte = match index {
@@ -217,7 +255,12 @@ pub fn derived_uuid(key: &str, kind: &str, ordinal: u64) -> String {
         if matches!(index, 4 | 6 | 8 | 10) {
             text.push('-');
         }
-        let _ = write!(text, "{byte:02x}");
+        if let (Some(&hi), Some(&lo)) =
+            (HEX.get(usize::from(byte >> 4)), HEX.get(usize::from(byte & 0x0f)))
+        {
+            text.push(char::from(hi));
+            text.push(char::from(lo));
+        }
     }
     text
 }

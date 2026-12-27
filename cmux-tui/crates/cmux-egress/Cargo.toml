@@ -23,7 +23,7 @@ blocking = ["http", "reqwest/blocking"]
 capture = ["http", "dep:bytes", "dep:cmux-scope", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:rcgen", "dep:tokio-rustls", "tokio/rt", "tokio/time"]
 
 [dependencies]
-reqwest = { workspace = true, optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
 rustls = { workspace = true, optional = true }
 tokio = { version = "1", default-features = false, features = ["net"], optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
@@ -38,7 +38,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt"] }
 # The seeded-secret tests (tests/seeded_secret.rs) run with capture on.
-cmux-egress = { path = ".", features = ["capture"] }
+cmux-egress = { path = ".", default-features = false, features = ["capture"] }
 
 [lints]
 workspace = true

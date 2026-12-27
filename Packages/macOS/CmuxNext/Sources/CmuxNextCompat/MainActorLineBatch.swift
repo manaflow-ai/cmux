@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What one main-actor drain of a ``MainActorLineBatch`` delivers.
 public nonisolated struct MainActorLineDrain<Value: Sendable>: Sendable {

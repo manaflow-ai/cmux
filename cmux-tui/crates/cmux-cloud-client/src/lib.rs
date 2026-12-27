@@ -54,6 +54,8 @@ pub mod transcript;
 
 pub use error::ApiError;
 #[cfg(feature = "http")]
+pub use error::FailedCall;
+#[cfg(feature = "http")]
 pub use generated::*;
 
 /// The header that names the team a person's session acts for. Install and

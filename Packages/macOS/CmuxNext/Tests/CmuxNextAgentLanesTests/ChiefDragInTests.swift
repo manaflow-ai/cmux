@@ -3,12 +3,13 @@ import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// The Chief dragged in from Home (`ChiefDragIn`, Leo 2026-10-21: "DRAG IN a Chief"): a release over a window's
 /// sidebar adds it once; a release elsewhere, Escape, a lost release or the app going inactive add nothing; a
 /// Chief already placed is not added again; another drag in flight keeps it from starting.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct ChiefDragInTests {
     final class Harness {
         /// What the App's side saw: drops, and whether another drag runs.
@@ -75,6 +76,7 @@ struct ChiefDragInTests {
     @Test(arguments: [false, true])
     func aDragOutlivesItsOwnerUntilItEnds(release: Bool) throws {
         let h = Harness()
+        defer { h.window.closeAfterTest() }
         defer { h.end() }
         weak var weakDrag: ChiefDragIn?
         do {
@@ -91,6 +93,7 @@ struct ChiefDragInTests {
 
     @Test func aReleaseOverTheSidebarAddsTheChiefOnce() throws {
         let h = Harness()
+        defer { h.window.closeAfterTest() }
         defer { h.end() }
         #expect(h.drag.begin(at: h.outside()))
         #expect(h.drag.handle(try h.mouse(.leftMouseDragged, at: h.over())) == nil, "the drag let its move through")
@@ -101,6 +104,7 @@ struct ChiefDragInTests {
 
     @Test func aReleaseBesideTheSidebarAddsNothing() throws {
         let h = Harness()
+        defer { h.window.closeAfterTest() }
         defer { h.end() }
         #expect(h.drag.begin(at: h.over()))
         _ = h.drag.handle(try h.mouse(.leftMouseDragged, at: h.over()))
@@ -114,6 +118,7 @@ struct ChiefDragInTests {
     @Test(arguments: ["escape", "deactivated", "press"])
     func anEndThatIsNoReleaseAddsNothing(end: String) throws {
         let h = Harness()
+        defer { h.window.closeAfterTest() }
         defer { h.end() }
         #expect(h.drag.begin(at: h.over()))
         let event = switch end {
@@ -129,6 +134,7 @@ struct ChiefDragInTests {
 
     @Test func aPlacedChiefIsNotAddedAgain() throws {
         let h = Harness()
+        defer { h.window.closeAfterTest() }
         defer { h.end() }
         h.chief.isPlaced = true
         #expect(h.drag.begin(at: h.over()))
@@ -140,6 +146,7 @@ struct ChiefDragInTests {
     /// out (#25420 takes it off, so it is no longer placed), drags in again and is added again.
     @Test func aChiefDraggedBackOutDragsInAgain() throws {
         let h = Harness()
+        defer { h.window.closeAfterTest() }
         defer { h.end() }
         #expect(h.drag.begin(at: h.outside()))
         _ = h.drag.handle(try h.mouse(.leftMouseUp, at: h.over()))
@@ -156,6 +163,7 @@ struct ChiefDragInTests {
 
     @Test func anotherDragInFlightKeepsItFromStarting() throws {
         let h = Harness()
+        defer { h.window.closeAfterTest() }
         defer { h.end() }
         h.probe.busy = true
         #expect(!h.drag.begin(at: h.over()))

@@ -567,6 +567,97 @@ async fn hello_run_id_matches_status_on_a_second_connection() {
     .unwrap();
 }
 
+/// A daemon's model catalog, new on each fetch.
+#[cfg(unix)]
+struct NewCatalogEachFetch(std::sync::atomic::AtomicU32);
+
+#[cfg(unix)]
+impl crate::catalog::fetch::Fetcher for NewCatalogEachFetch {
+    fn fetch<'a>(
+        &'a self,
+        _: Option<&'a str>,
+    ) -> futures::future::BoxFuture<'a, Result<crate::catalog::fetch::FetchOutcome, String>> {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let body = json!({
+            "schemaVersion": 1,
+            "generatedAt": format!("2026-11-19T00:00:00.{:03}Z", n % 1000),
+            "source": "snapshot",
+            "harnesses": [
+                {"id": "pi", "name": "Pi", "brand": "pi", "families": ["pi"], "modelSource": "probe", "models": []}
+            ],
+            "models": {},
+            "providers": {}
+        });
+        Box::pin(async move {
+            Ok(crate::catalog::fetch::FetchOutcome::Body {
+                body: serde_json::to_vec(&body).unwrap(),
+                etag: None,
+            })
+        })
+    }
+}
+
+/// The catalog changes between a connection's accept and its first line (a daemon that just
+/// started fetches it). Nothing is sent to it: that line may be an upgrade, a pipe or a phone's
+/// lane, whose client reads the next line as its answer. A connection that asked anything hears it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_catalog_change_is_not_sent_to_a_connection_that_asked_nothing() {
+    use std::sync::Arc;
+    use tokio::io::AsyncBufReadExt;
+    tokio::time::timeout(WAIT, async {
+        let mut config = crate::config::Config::default();
+        config.store.mode = crate::config::StoreMode::Memory;
+        let store =
+            crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+        let hub = crate::hub::Hub::new(config, store);
+        let dir = tempfile::tempdir().unwrap();
+        hub.catalog.attach(
+            dir.path().to_path_buf(),
+            Some(Arc::new(NewCatalogEachFetch(Default::default()))),
+        );
+        let (list, writer) = acpmux_core::hub::Hub::new(SummaryIndex::new());
+        let v2 = Arc::new(V2::new(list, writer));
+        let serve = || {
+            let (client, server) = tokio::net::UnixStream::pair().unwrap();
+            let peer = crate::sender_harness::SocketPeer::Unknown;
+            let task =
+                super::serve_stream(hub.clone(), server, None, false, peer, Some(v2.clone()));
+            (client, tokio::spawn(task))
+        };
+        let (fresh, fresh_served) = serve();
+        let (mut asked, asked_served) = serve();
+        let status = crate::rpc::Message::request(1, crate::rpc::method::MUX_STATUS, json!({}));
+        asked.write_all(status.to_line().as_bytes()).await.unwrap();
+        let mut asked = tokio::io::BufReader::new(asked).lines();
+        let mut heard = 0;
+        while heard < 3 {
+            let line = asked.next_line().await.unwrap().unwrap();
+            let line: serde_json::Value = serde_json::from_str(&line).unwrap();
+            heard += usize::from(line["method"] == crate::catalog::EVENT_CHANGED);
+            hub.catalog.refresh(true).await;
+        }
+        let mut early = vec![0; 4096];
+        match fresh.try_read(&mut early) {
+            Ok(read) => early.truncate(read),
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+                early.clear();
+            }
+        }
+        let early = String::from_utf8_lossy(&early);
+        assert_eq!(early, "", "sent before the connection asked anything");
+        let (reader, writer) = fresh.into_split();
+        let opened = acpmux_client::tokio_list::open(reader, writer).await.unwrap();
+        assert!(matches!(opened, acpmux_client::tokio_list::Opened::List(_)));
+        drop((opened, asked));
+        fresh_served.await.unwrap();
+        asked_served.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn client_falls_back_when_v2_is_disabled_on_the_daemon() {
@@ -637,7 +728,7 @@ async fn client_rejects_a_daemon_result_that_is_not_an_upgrade() {
     tokio::time::timeout(WAIT, socket.read_line(&mut line)).await.unwrap().unwrap();
     assert_eq!(client.received(line.as_bytes()), line.len());
     assert!(
-        matches!(client.next_change(), Some(Change::Error { method, code, .. }) if method == "frame" && code == "invalid upgrade reply")
+        matches!(client.next_change(), Some(Change::Error { method, code, .. }) if method == "frame" && code == "invalid upgrade reply: a result without the upgrade")
     );
 
     drop(socket);

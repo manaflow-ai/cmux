@@ -49,7 +49,7 @@ fn the_selection_names_every_origin_and_scopes_auth() {
             ("CMUX_AUTH_CALLBACK_SCHEME", "cmux-test-callback"),
             ("CMUX_STACK_PROJECT_ID", "wrong-project"),
         ],
-        false,
+        true,
     );
     assert_eq!(config.backend, Backend::Development(selected.api_origin.clone()));
     assert_eq!(config.api_base_url, selected.api_origin);
@@ -175,7 +175,32 @@ fn the_callback_scheme_follows_the_build() {
     assert_eq!(scheme("com.cmuxterm.app.debug.x", &[("CMUX_TAG", "---")], true), "cmux-dev");
     assert_eq!(scheme("com.cmuxterm.app.nightly", &[], false), "cmux-nightly");
     assert_eq!(scheme("com.cmuxterm.app.rc", &[], false), "cmux-rc");
+    assert_eq!(scheme(NEXT_STABLE_BUNDLE_ID, &[], false), "cmux-next-stable");
     assert_eq!(scheme("com.cmuxterm.app", &[], false), "cmux");
+    // A tagged dev build in the Release configuration registers its own scheme, so it signs in through it.
+    let tagged = [("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev-x")];
+    assert_eq!(scheme("com.cmuxterm.app.debug.x", &tagged, false), "cmux-dev-x");
+    // It takes only its bundle's scheme, never the launching shell's.
+    let inherited =
+        configure(selection("dev", "com.cmuxterm.app.debug.x", "n", true, None), &[], false);
+    assert_eq!(inherited.callback_scheme, "cmux");
+    // A valid inherited callback scheme is still ignored by shipped channels.
+    assert_eq!(
+        scheme("com.cmuxterm.app.nightly", &[("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev")], false),
+        "cmux-nightly"
+    );
+    assert_eq!(
+        scheme("com.cmuxterm.app.rc", &[("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev")], false),
+        "cmux-rc"
+    );
+    assert_eq!(
+        scheme(NEXT_STABLE_BUNDLE_ID, &[("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev")], false),
+        "cmux-next-stable"
+    );
+    assert_eq!(
+        scheme("com.cmuxterm.app", &[("CMUX_AUTH_CALLBACK_SCHEME", "cmux-dev")], false),
+        "cmux"
+    );
     // A scheme that cannot form a URL is ignored.
     assert_eq!(
         scheme("com.cmuxterm.app", &[("CMUX_AUTH_CALLBACK_SCHEME", "1 bad")], false),

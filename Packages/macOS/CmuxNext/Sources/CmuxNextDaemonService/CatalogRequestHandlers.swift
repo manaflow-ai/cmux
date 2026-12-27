@@ -1,4 +1,5 @@
 public import CmuxNextActions
+import CmuxNextCompat
 public import CmuxNextAgentPane
 public import CmuxNextControl
 import CmuxNextDaemon
@@ -166,13 +167,13 @@ public struct CatalogRequestHandlers {
             rows = {
                 guard let value = try? await daemon.perform(operation, { try await $0.catalogOperation(operation, params: [:], mutation: false) })
                 else { return nil }
-                return try? JSONEncoder().encode(value)
+                return try? JSONCoders.encode(value)
             }
         case .app:
             guard let router = host.catalogControlRouter else { return nil }
             rows = {
                 guard case .success(let value) = await router.handle(ControlRequest(method: operation)) else { return nil }
-                return try? JSONEncoder().encode(value)
+                return try? JSONCoders.encode(value)
             }
         case .acpmux:
             rows = {
@@ -219,8 +220,8 @@ public struct CatalogRequestHandlers {
     /// this service layer does not depend on.
     nonisolated static func controlRequest(_ operation: String, _ values: [String: ActionCatalogRequest.Value]) -> ControlRequest? {
         var request = ControlRequest(method: operation)
-        guard let data = try? JSONEncoder().encode(values.mapValues(daemonJSON)),
-              let params = try? JSONDecoder().decode(type(of: request.params), from: data) else { return nil }
+        guard let data = try? JSONCoders.encode(values.mapValues(daemonJSON)),
+              let params = try? JSONCoders.decode(type(of: request.params), from: data) else { return nil }
         request.params = params
         return request
     }

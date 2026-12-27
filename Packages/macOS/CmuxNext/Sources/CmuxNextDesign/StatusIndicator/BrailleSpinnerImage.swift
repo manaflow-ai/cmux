@@ -7,6 +7,7 @@ import CoreText
 /// them in the render server (no text layout per frame, no timer).
 @MainActor
 enum BrailleSpinnerImage {
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
     /// The frames in order. Static (Reduce Motion, loops off, occluded), the
     /// indicator keeps the first.
     static let frames: [Character] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -60,7 +61,7 @@ enum BrailleSpinnerImage {
                              y: ((CGFloat(pixels) - bounds.height) / 2 - bounds.minY).rounded())
         return frames.compactMap { frame in
             guard let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels,
-                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
+                                          space: Self.deviceGraySpace, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
             else { return nil }
             context.setShouldAntialias(true)
             context.textPosition = origin

@@ -1,10 +1,11 @@
+import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
+
 /// Rows from a page of older history that came late (readerAtLoadedTop) fade on their first mounted copy, including warm copies
 /// outside the view. Eligibility is consumed before paint; an intersection only releases the
 /// observation and never starts a second fade. Opacity only, so nothing measured moves.
 export class OlderRowFade {
   private readonly pending = new Set<string>();
   private readonly waiting = new Map<Element, () => void>();
-  private intersections: IntersectionObserver | undefined;
   constructor(private readonly root: () => HTMLElement | null) {}
   add(id: string) {
     this.pending.add(id);
@@ -20,33 +21,34 @@ export class OlderRowFade {
   }
   /// Releases the first copy's observation when it intersects; returns the unwatch.
   watch(node: HTMLElement, shown: () => void): () => void {
-    if (typeof IntersectionObserver === "undefined") {
+    this.waiting.get(node)?.();
+    this.waiting.delete(node);
+    if (!hasIntersectionObserver(node)) {
       shown();
       return () => {};
     }
-    this.intersections ??= new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const target = entry.target as HTMLElement;
-          target.dataset.olderShown = "true";
-          this.intersections?.unobserve(target);
-          this.waiting.get(target)?.();
-          this.waiting.delete(target);
-        }
+    let settled = false;
+    const stop = observeElementIntersection(
+      node,
+      (entry, unobserve) => {
+        if (!entry.isIntersecting || settled) return;
+        settled = true;
+        node.dataset.olderShown = "true";
+        if (this.waiting.get(node) === unobserve) this.waiting.delete(node);
+        unobserve();
+        shown();
       },
       { root: this.root() },
     );
-    this.waiting.set(node, shown);
-    this.intersections.observe(node);
+    if (settled) return () => {};
+    this.waiting.set(node, stop);
     return () => {
-      this.waiting.delete(node);
-      this.intersections?.unobserve(node);
+      if (this.waiting.get(node) === stop) this.waiting.delete(node);
+      stop();
     };
   }
   disconnect() {
-    this.intersections?.disconnect();
-    this.intersections = undefined;
+    for (const stop of this.waiting.values()) stop();
     this.waiting.clear();
   }
 }

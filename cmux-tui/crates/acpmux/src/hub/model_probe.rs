@@ -56,7 +56,7 @@ impl Hub {
         let report = self.remember_models_from_with(
             agent,
             meta.config_options.as_deref(),
-            meta.models.as_ref(),
+            meta.models.as_deref(),
             fingerprint,
             now,
         );
@@ -645,6 +645,9 @@ impl Hub {
                 resolved.env = updated;
             }
         }
+        if probed_family == crate::ollama::PROFILE {
+            resolved.env.insert(crate::ollama::PROBE_ENV.into(), "1".into());
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
@@ -809,7 +812,7 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        let failed = self.probe_failures_to_reprobe();
+        let failed = self.probe_reprobe_ages();
         let max_age = super::probe_retry::reprobe_age(&failed);
         self.acp_ages
             .lock()

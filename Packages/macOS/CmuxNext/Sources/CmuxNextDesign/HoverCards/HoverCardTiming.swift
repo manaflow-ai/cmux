@@ -1,4 +1,4 @@
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 public import Foundation
 
 /// Hover card timing for the sidebar's workspace cards, the tab cards and every other native hover

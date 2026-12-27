@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextTestSupport
 import struct CmuxNextBridge.TourSidebar
 import CmuxNextDesign
 @testable import CmuxNextOnboarding
@@ -9,7 +10,7 @@ import Testing
 
 /// Verifies Theater Window geometry, collection behavior, and child surface locking.
 @MainActor
-@Suite struct ImmersiveWindowLockTests {
+@Suite(.closesItsWindows) struct ImmersiveWindowLockTests {
     @Test func notificationRaisesOnlyTheDemoWorkspaceAndKeepsTheOtherRowsInOrder() {
         let ids = ["dark-mode", "webapp", "checkout-api", "docs-site"]
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)

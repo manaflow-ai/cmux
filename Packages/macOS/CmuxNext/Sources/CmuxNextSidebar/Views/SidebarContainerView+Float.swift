@@ -78,11 +78,10 @@ extension SidebarContainerView {
         }
         let rect = panel.frame
         guard rect.width > 0, rect.height > 0 else { return }
-        let radius = min(floatCornerRadius, min(rect.width, rect.height) / 2)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        shadow.frame = clipLayer.bounds
-        shadow.shadowPath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        if shadow.frame != clipLayer.bounds { shadow.frame = clipLayer.bounds }
+        floatShadowCache.update(layer: shadow, active: true, rect: rect, cornerRadius: floatCornerRadius)
         CATransaction.commit()
     }
 }

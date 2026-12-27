@@ -107,7 +107,7 @@ pub(super) async fn run(
                 }
                 hub.finish_clone_boot(&home());
                 // Once every log is read: a pass reads only chats whose log is loaded.
-                let _worker = hub.retention_worker();
+                let _worker = hub.retention_worker_for_daemon();
                 // A chat's sealed segments go cold as they seal (`cold_segments.rs`).
                 let _cold_segments = hub.cold_segments_worker();
                 // A chat's pack seals a segment as its log grows (`pack_as_it_grows.rs`).

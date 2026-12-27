@@ -25,6 +25,8 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case edit(Edit)
     case drag(Drag)
     case accessibilityAction(AccessibilityAction)
+    /// Where the helper's own elements stand in cmux's tree (RemoteLayerAccessibilityHostMessages.swift).
+    case accessibilityHost(AccessibilityHost)
     case ping(Ping)
     case snapshot(SnapshotRequest)
     /// The helper's access to cmux changed (RemoteLayerAccessMessages.swift).
@@ -41,6 +43,10 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case textState(TextState)
     case dragReply(DragReply)
     case accessibilityTree(AccessibilityTree)
+    /// The helper's view as an element for cmux's tree, answering ``accessibilityHost(_:)``.
+    case accessibilityElement(AccessibilityElement)
+    /// An assistive app focused one of the helper's own elements: cmux gives the pane its keyboard.
+    case accessibilityFocus
     case title(Title)
     case error(ErrorReport)
     case picture(Picture)
@@ -48,6 +54,13 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case frame
     /// Asks cmux to show the person its card for an access level (RemoteLayerAccessRequestMessage.swift).
     case accessRequest(AccessRequest)
+    /// The count on the helper's tab and its Settings row; 0 clears it. Pane-scoped (v2: in a `surface.message`).
+    case badge(Badge)
+    /// A notification from the helper, posted as cmux posts its own (marks the tab unread, follows the person's
+    /// notification settings). Pane-scoped in a v2 `surface.message`; a bare one from a v2 helper goes on its first tab.
+    case notify(Notify)
+    /// Asks cmux to open a web link the way a link clicked in cmux opens (RemoteLayerOpenLinkMessage.swift).
+    case openLink(OpenLink)
 
     // MARK: v2 helper runtime
     /// A message addressed to one surface of a shared helper process. The
@@ -65,6 +78,9 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case surfaceRequest(SurfaceRequest)
     /// App-level lifecycle notification shared by all surfaces.
     case lifecycle(Lifecycle)
+    /// Asks cmux where the tabs behind some links are, and its answer (RemoteLayerTabMessages.swift).
+    case tabsCheck(TabsCheck)
+    case tabsStatus(TabsStatus)
 
     case unknown(String)
 }
@@ -86,6 +102,7 @@ extension RemoteLayerMessage {
         case .edit: "edit"
         case .drag: "drag"
         case .accessibilityAction: "axAction"
+        case .accessibilityHost: "axHost"
         case .ping: "ping"
         case .snapshot: "snapshot"
         case .access: "access"
@@ -99,17 +116,24 @@ extension RemoteLayerMessage {
         case .textState: "textState"
         case .dragReply: "dragReply"
         case .accessibilityTree: "axTree"
+        case .accessibilityElement: "axElement"
+        case .accessibilityFocus: "axFocus"
         case .title: "title"
         case .error: "error"
         case .picture: "picture"
         case .frame: "frame"
         case .accessRequest: "accessRequest"
+        case .badge: "badge"
+        case .notify: "notify"
+        case .openLink: "link.open"
         case .surface: "surface.message"
         case .surfaceOpen: "surface.open"
         case .surfaceClose: "surface.close"
         case .surfaceState: "surface"
         case .surfaceRequest: "surface.request"
         case .lifecycle: "lifecycle"
+        case .tabsCheck: "tabs.check"
+        case .tabsStatus: "tabs.status"
         case .unknown(let type): type
         }
     }
@@ -150,6 +174,11 @@ extension RemoteLayerMessage {
         public var active: Bool
         public var canvas: Bool?
         public var cmux: CmuxAccess?
+        /// True when this cmux opens a helper's web links (``OpenLink``); an older cmux leaves it out, and a helper then
+        /// opens them itself.
+        public var links: Bool?
+        /// True when this cmux answers ``TabsCheck``; an older cmux leaves it out and never answers.
+        public var tabs: Bool?
         public init(version: Int = remoteLayerProtocolVersion, geometry: Geometry, appearance: Appearance, focused: Bool, active: Bool,
                     canvas: Bool? = nil, cmux: CmuxAccess? = nil) {
             self.version = version

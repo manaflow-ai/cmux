@@ -144,6 +144,11 @@ pub(super) fn note_began(session: &Session, turn_id: &str) {
     began.insert(session.id.clone(), turn_id.to_owned());
 }
 
+/// Drops `session`'s [`BEGAN`] entry when the session closes or is evicted.
+pub(super) fn forget(session: &str) {
+    BEGAN.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+}
+
 /// Who holds a running turn past its stalled deadline.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hold {
@@ -337,6 +342,7 @@ impl Hub {
     /// tool call of it is open.
     pub(super) fn hold_stalled_count(&self, session: &Session) {
         *session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        forget(&session.id);
         session.open_tools.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.reset_loop_detector(session);
         self.reset_claim_runs(session);

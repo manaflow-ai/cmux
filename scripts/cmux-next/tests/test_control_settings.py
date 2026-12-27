@@ -206,6 +206,26 @@ class SettingsSetTests(unittest.TestCase):
         self.assertEqual(sent, [{"path": ["labs", "liveCode"], "value": True, "confirm": True}])
 
 
+class RecordedSteps(unittest.TestCase):
+    """`send`: a flow's step names its method as data, so hot-verify cannot call `settings_set` by name."""
+
+    def test_a_settings_set_step_is_sent_again_until_the_writer_connects(self):
+        clock, replies, sent = Clock(), [UNAVAILABLE, UNAVAILABLE, {"value": "Dark"}], []
+
+        def call(method, params):
+            sent.append((method, params))
+            return replies.pop(0)
+        got = control_settings.send(call, "settings.set", {"path": "appearance.theme", "value": "Dark"},
+                                    sleep=clock.sleep, clock=clock)
+        self.assertNotIn("error", got)
+        self.assertEqual(sent, [("settings.set", {"path": "appearance.theme", "value": "Dark"})] * 3)
+
+    def test_any_other_step_is_sent_once(self):
+        sent = []
+        got = control_settings.send(lambda m, p: sent.append((m, p)) or dict(UNAVAILABLE), "tab.focus", {"tab": "t"})
+        self.assertEqual((got, sent), (UNAVAILABLE, [("tab.focus", {"tab": "t"})]))
+
+
 class RawSettingsSetIsRetried(unittest.TestCase):
     def senders(self) -> set[str]:
         files = subprocess.run(["git", "ls-files", "scripts/*.py"], cwd=ROOT, capture_output=True, text=True,

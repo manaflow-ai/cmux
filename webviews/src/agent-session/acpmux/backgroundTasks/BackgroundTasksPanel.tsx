@@ -232,7 +232,10 @@ export function BackgroundTasksPanel({
     if (stack.length > 0) setStack([]);
     setCommandDrill({ taskId: task.id, toolCallId: task.toolCallId, processId: task.processId });
   };
-  const closeCommand = () => setCommandDrill(undefined);
+  const closeCommand = () => {
+    setCommandDrill(undefined);
+    setTarget(undefined);
+  };
   const back = () => {
     if (showingCommand) return closeCommand();
     setStack((now) => now.slice(0, -1));
@@ -603,23 +606,33 @@ function VirtualizedFinishedRows({
     return { scrollTop, viewport, offsetTop };
   }, [listRef]);
 
-  const [windowRange, setWindowRange] = useState(() => {
-    const { scrollTop, viewport, offsetTop } = readMetrics();
-    return finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
-  });
+  const [windowRange, setWindowRange] = useState(() =>
+    finishedWindowRange(
+      entries.length,
+      0,
+      (typeof window !== "undefined" ? window.innerHeight : 640) || 640,
+      0,
+      focusIndex,
+    ),
+  );
+
+  // Once the user scrolls, stop re-clamping the virtualized window back to `focusIndex` for this target.
+  const releasedFocusRef = useRef<typeof target>(undefined);
 
   // Keep the mounted window synced with scroll at 120Hz via rAF coalescing and passive listener.
   useEffect(() => {
     const scroller = listRef.current;
     const update = () => {
       const { scrollTop, viewport, offsetTop } = readMetrics();
-      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
+      const activeFocus = target !== undefined && releasedFocusRef.current === target ? undefined : focusIndex;
+      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, activeFocus);
       setWindowRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
     };
     update();
     if (!scroller) return;
     let raf = 0;
     const onScroll = () => {
+      if (target !== undefined) releasedFocusRef.current = target;
       if (raf !== 0) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
@@ -631,7 +644,7 @@ function VirtualizedFinishedRows({
       scroller.removeEventListener("scroll", onScroll);
       if (raf !== 0) window.cancelAnimationFrame(raf);
     };
-  }, [listRef, entries.length, focusIndex, readMetrics]);
+  }, [listRef, entries.length, focusIndex, target, readMetrics]);
 
   // Clamp window if entries shrank (e.g. Clear finished).
   const start = Math.min(windowRange.start, entries.length);

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextWakeups
+import CmuxRemoteLayerWire
 import QuartzCore
 
 /// Puts each frame a helper commits on screen (PROTOCOL.md, "Showing each frame"). The window server shows a helper's
@@ -49,22 +50,28 @@ final class RemoteLayerFrameNudge {
     private let inLiveResize: @MainActor () -> Bool
     /// The pane is on screen, read at each `frame` and refresh.
     private let isShown: @MainActor () -> Bool
+    /// The pane's latency trace (``RemoteLayerLatencyTrace``), read at each mark.
+    private let trace: @MainActor () -> RemoteLayerLatencyTrace
     private lazy var frames = FrameClient(owner: "remoteLayer.frame", isAnimation: false, scheduler: { [weak self] in
         self?.view.map(FrameScheduler.forView) ?? .app
     }) { [weak self] _ in self?.refreshed() ?? false }
 
     /// `inLiveResize`: the view's window is in a live resize (``NSView/inLiveResize``, the default). `isShown`: the
-    /// pane is on screen (``isShown(_:)``, the default).
-    init(view: NSView, inLiveResize: (@MainActor () -> Bool)? = nil, isShown: (@MainActor () -> Bool)? = nil) {
+    /// pane is on screen (``isShown(_:)``, the default). `trace`: the pane's latency trace.
+    init(view: NSView, inLiveResize: (@MainActor () -> Bool)? = nil, isShown: (@MainActor () -> Bool)? = nil,
+         trace: @escaping @MainActor () -> RemoteLayerLatencyTrace = { RemoteLayerLatencyTrace(pane: 0) }) {
         self.view = view
         self.inLiveResize = inLiveResize ?? { [weak view] in view?.inLiveResize ?? false }
         self.isShown = isShown ?? { [weak view] in view.map(Self.isShown) ?? false }
+        self.trace = trace
     }
 
-    /// `view` is in a window that is on screen, and neither it nor a view around it is hidden.
+    /// `view` is in a window, neither it nor a view around it is hidden, and its helper was told it shows
+    /// (``RemoteLayerPaneSession/reportVisibility(focused:)``): one answer for both, so a helper that draws is also put on
+    /// screen, and no `frame` asks the window server.
     static func isShown(_ view: NSView) -> Bool {
-        guard let window = view.window, window.occlusionState.contains(.visible) else { return false }
-        return !view.isHiddenOrHasHiddenAncestor
+        guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return false }
+        return (view as? RemoteLayerPaneView)?.session?.surfaceHidden != true
     }
 
     /// The layer showing the helper's context (nil: none). A new one starts opaque, with nothing due.
@@ -111,6 +118,7 @@ final class RemoteLayerFrameNudge {
     /// while `frame`s do (a drag sends one a refresh); the first refresh with none since lets the client idle, so an
     /// idle helper costs cmux nothing.
     func refreshed() -> Bool {
+        trace().mark("cmux.refresh")
         steppedSinceRefresh = false
         guard trailingDue, layer != nil, isShown() else {
             trailingDue = false
@@ -128,5 +136,6 @@ final class RemoteLayerFrameNudge {
         // explicit one here would only nest in it). The host layer's actions leave opacity out, so it never animates.
         layer.opacity = Self.opacities[index]
         steps += 1
+        trace().mark("cmux.step")
     }
 }

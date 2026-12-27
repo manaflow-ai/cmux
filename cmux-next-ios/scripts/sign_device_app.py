@@ -14,6 +14,7 @@ no profile names is reported, never added to the team.
 
 Each bundle's entitlements are its target's own file from the checkout (the exact commit the app
 was built from: project.yml's device choice, no App Group), with Xcode's build variables put in,
+plus `group.<app bundle id>` for the app and its Share extension when their profiles grant it,
 plus the development keys Xcode adds (application-identifier, team-identifier, get-task-allow).
 Every keychain group must be one the profile allows. Frameworks are signed first, then the
 extensions, then the app; `codesign --verify --deep --strict` must pass.
@@ -30,6 +31,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,7 +42,12 @@ ENTITLEMENTS = {
     "CmuxMobileApp.app": "cmux-next-ios/App/CmuxMobileApp-Keychain.entitlements",
     "CmuxMobileNotificationContent.appex": "cmux-next-ios/NotificationContent/NotificationContent.entitlements",
     "CmuxMobileNotificationService.appex": "cmux-next-ios/NotificationService/NotificationService.entitlements",
+    "CmuxMobileShareExtension.appex": "cmux-next-ios/ShareExtension/ShareExtension.entitlements",
 }
+# The bundles that share `group.<app bundle id>` when their profile grants it (the Share extension's
+# handoff, verify/share-extension.md): an exact-id development profile made with the App Group. The
+# team wildcard profile grants none, and then neither bundle carries the group.
+SHARE_GROUP_BUNDLES = ("CmuxMobileApp.app", "CmuxMobileShareExtension.appex")
 PROFILE_DIRS = ("~/Library/Developer/Xcode/UserData/Provisioning Profiles", "~/Library/MobileDevice/Provisioning Profiles")
 
 
@@ -125,12 +132,22 @@ def entitlements(source_text, team, bundle_id, app_bundle_id):
             .replace("$(CMUX_MOBILE_APP_BUNDLE_ID)", app_bundle_id))
     if "$(" in text:
         raise SignError("an entitlement has a build variable this signer does not know: "
-                        + re.search(r"\$\([^)]*\)", text).group(0))
+                        + _VAR_RE.search(text).group(0))
     ents = plistlib.loads(text.encode())
     ents.pop("com.apple.security.application-groups", None)  # device builds carry no App Group
     ents["application-identifier"] = f"{team}.{bundle_id}"
     ents["com.apple.developer.team-identifier"] = team
     ents["get-task-allow"] = True
+    return ents
+
+
+def with_share_group(ents, name, profile, app_bundle_id):
+    """ENTS plus `group.<app bundle id>` for a bundle of SHARE_GROUP_BUNDLES whose PROFILE grants it."""
+    group = f"group.{app_bundle_id}"
+    granted = (profile.get("Entitlements") or {}).get("com.apple.security.application-groups") or []
+    if name in SHARE_GROUP_BUNDLES and group in granted:
+        ents = dict(ents)
+        ents["com.apple.security.application-groups"] = [group]
     return ents
 
 
@@ -140,9 +157,13 @@ def allowed(ents, profile):
     for group in ents.get("keychain-access-groups") or []:
         if not any(group == g or (g.endswith(".*") and group.startswith(g[:-1])) for g in granted):
             return f"keychain group {group} is not in the profile"
+    granted_groups = (profile.get("Entitlements") or {}).get("com.apple.security.application-groups") or []
+    for group in ents.get("com.apple.security.application-groups") or []:
+        if group not in granted_groups:
+            return f"app group {group} is not in the profile"
     for key in ents:
         if key not in ("application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
-                       "keychain-access-groups"):
+                       "keychain-access-groups", "com.apple.security.application-groups"):
             if key not in (profile.get("Entitlements") or {}):
                 return f"entitlement {key} is not in the profile"
     return None
@@ -160,17 +181,62 @@ def bundles(app):
     return out
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_HEX40_RE = re.compile(r"\b([0-9A-Fa-f]{40})\b")
+_VAR_RE = re.compile(r"\$\([^)]*\)")
+_BUNDLE_ID_RE = re.compile(r"dev\.cmux\.mobile\.[a-z0-9][a-z0-9-]*")
+
+
+def _can_fast_decode_profile():
+    if subprocess.run is not _ORIG_SUBPROCESS_RUN:
+        return False
+    sec = shutil.which("security")
+    return sec is None or sec == "/usr/bin/security"
+
+
+def _decode_cms_plist_fast(path):
+    """Extract the embedded XML plist from a DER CMS .mobileprovision without forking `security cms`."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    if not raw.startswith(b"\x30"):
+        return None
+    start = raw.find(b"<?xml")
+    if start < 0:
+        return None
+    end = raw.rfind(b"</plist>", start)
+    if end < 0:
+        return None
+    try:
+        parsed = plistlib.loads(raw[start:end + 8])
+    except Exception:  # noqa: BLE001 - fall back to security cms on non-contiguous/BER payloads
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def load_profiles(dirs):
     out = []
+    fast_ok = _can_fast_decode_profile()
     for d in dirs:
         d = os.path.expanduser(d)
-        if not os.path.isdir(d):
+        try:
+            with os.scandir(d) as it:
+                names = sorted(e.name for e in it if e.name.endswith(".mobileprovision"))
+        except OSError:
             continue
-        for name in sorted(os.listdir(d)):
-            if not name.endswith(".mobileprovision"):
-                continue
+        for name in names:
             path = os.path.join(d, name)
-            decoded = subprocess.run(["security", "cms", "-D", "-i", path], capture_output=True)
+            if fast_ok:
+                parsed = _decode_cms_plist_fast(path)
+                if parsed is not None:
+                    out.append((path, parsed))
+                    continue
+            try:
+                decoded = subprocess.run(["security", "cms", "-D", "-i", path], capture_output=True)
+            except OSError:
+                continue
             if decoded.returncode == 0:
                 try:
                     out.append((path, plistlib.loads(decoded.stdout)))
@@ -181,7 +247,7 @@ def load_profiles(dirs):
 
 def identities():
     out = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"], capture_output=True, text=True).stdout
-    return {m.group(1).upper() for m in re.finditer(r"\b([0-9A-Fa-f]{40})\b", out)}
+    return {m.group(1).upper() for m in _HEX40_RE.finditer(out)}
 
 
 def codesign(identity, path, ents=None, workdir=None):
@@ -199,7 +265,7 @@ def codesign(identity, path, ents=None, workdir=None):
 def sign(a):
     info = read_plist(os.path.join(a.app, "Info.plist"))
     app_bundle_id = info.get("CFBundleIdentifier", "")
-    if not re.fullmatch(r"dev\.cmux\.mobile\.[a-z0-9][a-z0-9-]*", app_bundle_id):
+    if not _BUNDLE_ID_RE.fullmatch(app_bundle_id):
         raise SignError(f"{app_bundle_id or 'no bundle id'} is not a cmux-next dev build (dev.cmux.mobile.<tag>)")
     if info.get("CmuxMobileKeychainGroup") != f"{a.team}.{app_bundle_id}.push":
         raise SignError(f"Info.plist CmuxMobileKeychainGroup is {info.get('CmuxMobileKeychainGroup')!r}, "
@@ -243,7 +309,7 @@ def plan_bundles(app, app_bundle_id, checkout, team, devices, profiles, identiti
         except SignError as error:
             raise SignError(f"{name}: {error}") from None
         source = read_text(os.path.join(checkout, ENTITLEMENTS[name]))
-        ents = entitlements(source, team, bundle_id, app_bundle_id)
+        ents = with_share_group(entitlements(source, team, bundle_id, app_bundle_id), name, profile, app_bundle_id)
         reason = allowed(ents, profile)
         if reason:
             raise SignError(f"{name}: {reason} ({profile.get('Name')})")

@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave19.py"
+lane = "manual"
+reason = "Guards Step-Results Wave 19 reuse=false dead-write cleanup and cdn/vm ignore closures."

@@ -2,7 +2,7 @@
 import { name, type Named } from "@gdp-ts/core";
 import { Effect } from "effect";
 import { scopedCreationKey, type CreationKey } from "../auth/idempotency-key.ts";
-import type { Principal } from "../domain/principal.ts";
+import { isCloudCreatorRuleEnabled, type Principal } from "../domain/principal.ts";
 import { unavailable } from "../errors.ts";
 import type { VmId } from "../lib/ids.ts";
 import type { ForkCaptureProgress } from "../limits/ledger.ts";
@@ -50,7 +50,7 @@ export const reconcileForkCapture = <C>(caller: Named<C, Principal>, scope: KeyH
     if (p.cancelRequested) {
       const fenced = yield* limits.snapshotCapture(tenant, { op: "fence", key: p.captureKey,
         expectedId: child.state === "absent" || child.state === "fenced" ? null : p.snapshotId,
-        createdBy: p.createdBy, labels: p.receipt.labels }).pipe(Effect.mapError(unavailable));
+        createdBy: p.createdBy, labels: p.receipt.labels, cloudCreatorRule: isCloudCreatorRuleEnabled() }).pipe(Effect.mapError(unavailable));
       if (fenced.state === "fenced" && fenced.granted) {
         yield* limits.settleCancellation(tenant, key, p.vmId).pipe(Effect.mapError(unavailable));
         return;

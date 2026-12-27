@@ -9,6 +9,14 @@ import sys
 import unittest
 from pathlib import Path
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): it drops inherited
+# GIT_DIR / GIT_INDEX_FILE / GIT_CONFIG redirects and turns off git's background maintenance in temp repos.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), '..', '..', '..', 'tests', "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 _spec = importlib.util.spec_from_file_location(
     "appkit_nil_arguments", Path(__file__).resolve().parents[1] / "check-appkit-nil-arguments.py"
@@ -70,6 +78,40 @@ final class W: NSWindow {
         with mock.patch.object(checker.traps, "strip_comments_and_strings") as strip:
             self.assertEqual(checker.hits_in_source("override func unrelated() {}\n", REL), [])
         strip.assert_not_called()
+
+
+
+    def test_git_grep_fast_path_handles_deleted_symlink_and_color_config(self) -> None:
+        import os
+        import subprocess
+        import tempfile
+
+        bad = 'final class W: NSWindow { override func addChildWindow(_ c: NSWindow, ordered: NSWindow.OrderingMode) {} }\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', '-C', str(root), 'init', '-q'], check=True)
+            mod = root / 'Packages/macOS/CmuxNext/Sources/M'
+            mod.mkdir(parents=True)
+            (mod / 'Real.swift').write_text(bad)
+            (mod / 'Deleted.swift').write_text(bad)
+            ext = root / 'ext_nil.swift'
+            ext.write_text(bad.replace('addChildWindow', 'removeChildWindow'))
+            (mod / 'Sym.swift').symlink_to(ext)
+            subprocess.run(['git', '-C', str(root), 'add', 'Packages'], check=True)
+            (mod / 'Deleted.swift').unlink()
+
+            prev_cfg = os.environ.get('GIT_CONFIG_PARAMETERS')
+            os.environ['GIT_CONFIG_PARAMETERS'] = "'color.ui=always' 'color.grep=always'"
+            try:
+                hits = checker.check_root(root, [])
+            finally:
+                if prev_cfg is None:
+                    os.environ.pop('GIT_CONFIG_PARAMETERS', None)
+                else:
+                    os.environ['GIT_CONFIG_PARAMETERS'] = prev_cfg
+            self.assertEqual(len(hits), 2, hits)
+            self.assertTrue(any('Real.swift' in h for h in hits), hits)
+            self.assertTrue(any('Sym.swift' in h for h in hits), hits)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import Security
 
 /// Proxy credentials: one random user name per route, one secret per launch.

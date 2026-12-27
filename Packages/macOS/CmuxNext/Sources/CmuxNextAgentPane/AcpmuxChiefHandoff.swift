@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import os
 import CmuxNextCompat
 

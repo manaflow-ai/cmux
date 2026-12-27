@@ -34,7 +34,7 @@
 //! daemon runs this sibling only when it is the daemon's own build.
 
 fn main() -> std::process::ExitCode {
-    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
     #[cfg(unix)]
     if args.first().map(String::as_str) == Some("--version") {
         println!("cmux-tui-host {}", cmux_build_identity::BUILD_IDENTITY);
@@ -51,10 +51,11 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
-    if args.first().map(String::as_str) == Some("__terminal-host") {
-        args.remove(0);
-    }
-    match run(&args) {
+    let args = match args.split_first() {
+        Some((first, rest)) if first == "__terminal-host" => rest,
+        _ => args.as_slice(),
+    };
+    match run(args) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("cmux-tui-host: {error}");

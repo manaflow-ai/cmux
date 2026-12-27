@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Darwin
 public import Foundation
 

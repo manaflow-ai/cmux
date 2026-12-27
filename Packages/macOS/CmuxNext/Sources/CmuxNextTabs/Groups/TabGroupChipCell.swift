@@ -27,6 +27,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
             pill.shadowOffset = elevation.layerOffset(flipped: true)
             pill.shadowOpacity = isLifted ? Float(elevation.alpha) : 0
             layer.zPosition = isLifted ? 11 : 1
+            if isLifted { updateShadowPath() }
         }
     }
     var metrics = TabStripMetrics.standard { didSet { if oldValue != metrics { contentChanged() } } }
@@ -60,6 +61,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
     /// The count an expanding chip still draws while its pill shrinks over
     /// it (cx-f6i7), and that count's width.
     private var leavingCount: (text: String, width: CGFloat)?
+    private var shadowPathKey: (size: CGSize, corner: CGFloat)?
 
     init(group: TabGroupItem, memberCount: Int) {
         self.group = group
@@ -73,7 +75,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         for sublayer in [layer, pill, nameLayer, countLayer, nameMask, iconLayer, rim, rimStroke] { sublayer.actions = none }
         iconLayer.contentsGravity = .resizeAspect
         pill.actions = ["backgroundColor": Self.fade, "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "shadowOpacity": Self.fade,
-                        "borderWidth": NSNull(), "borderColor": NSNull()]
+                        "shadowPath": NSNull(), "borderWidth": NSNull(), "borderColor": NSNull()]
         rim.startPoint = CGPoint(x: 0.5, y: 0)
         rim.endPoint = CGPoint(x: 0.5, y: 1)
         rimStroke.fillColor = nil
@@ -181,6 +183,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         pill.cornerRadius = isDot ? TabStripMetrics.groupSquareCornerRadius(side: side) : m.nestedCornerRadius(pill.frame, in: tabRow)
         pill.opacity = width > 0 ? 1 : 0
         layoutRim(radius: pill.cornerRadius)
+        updateShadowPath()
 
         let lineHeight = ceil(font.ascender - font.descender + font.leading)
         let textY = pixel((side - lineHeight) / 2)
@@ -225,6 +228,22 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         let corner = min(max(radius - hairline / 2, 0), max(min(inset.width, inset.height) / 2, 0))
         rimStroke.path = inset.width > 0 && inset.height > 0
             ? CGPath(roundedRect: inset, cornerWidth: corner, cornerHeight: corner, transform: nil) : nil
+    }
+
+    private func updateShadowPath() {
+        guard isLifted || pill.shadowPath != nil else { return }
+        let bounds = pill.bounds
+        guard bounds.width > 0, bounds.height > 0 else {
+            pill.shadowPath = nil
+            shadowPathKey = nil
+            return
+        }
+        let corner = min(max(pill.cornerRadius, 0), min(bounds.width, bounds.height) / 2)
+        if let key = shadowPathKey, key.size == bounds.size, key.corner == corner, pill.shadowPath != nil {
+            return
+        }
+        shadowPathKey = (bounds.size, corner)
+        pill.shadowPath = CGPath(roundedRect: bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
     }
 
     /// The pane goes opaque or back to glass with Reduce Transparency, which is a notification, not an observed setting.

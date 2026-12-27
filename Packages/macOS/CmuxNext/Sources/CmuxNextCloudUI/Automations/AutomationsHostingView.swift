@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 import SwiftUI
 
 /// The Automations page's AppKit view: a container around the SwiftUI page. `ThemeScope` tells the

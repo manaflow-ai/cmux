@@ -434,6 +434,11 @@ public enum SavedTabGroupAction: String, Hashable, Sendable, Identifiable {
 public protocol WorkspaceCreationBackend: AnyObject {
     /// Whether this backend can create on `macID` right now (online, linked).
     func canCreate(on macID: String) -> Bool
+    /// Whether the phone has a way to `macID`: its link is up, or dialing or redialing (back from
+    /// the background, a bind still under way). A create waits for a link coming back
+    /// (``create(_:placeholder:)``), so such a Mac still takes work; only a Mac with no way to it
+    /// (no link of its own, signed out) does not. Defaults to ``canCreate(on:)``.
+    func canReach(on macID: String) -> Bool
     /// What the long-press menu may offer on `macID`.
     func options(on macID: String) -> WorkspaceCreationOptions
     /// Creates the workspace. `placeholder` is the optimistic row already in
@@ -508,6 +513,12 @@ public protocol WorkspaceCreationBackend: AnyObject {
     /// `turn_result` is record `seq` (acpmux `acp.session.fork {throughSeq}`), in a new tab
     /// beside it, returned once the Mac lists it.
     func forkAgentChat(_ tab: WorkspaceTab, through seq: Int, in workspace: Workspace) async throws -> WorkspaceTab
+    /// A started chat's next message on another agent or model, as the Mac's composer sends one: the
+    /// chat as it is now is forked onto `start` and `tab` shows the fork from then on. Returns the
+    /// fork's session id once the phone's list has the tab on it; the chat it left stays on the Mac.
+    /// `source` is the session the message was written in: a tab on another by now is refused.
+    /// `request` is one held pick's: sending it again after a lost answer finds the fork already made.
+    func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String
     /// The chat menu's Archive: the chat is archived on the Mac and its tab closes.
     func archiveAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws
     /// The tab groups saved on `macID` (`list-saved-tab-groups`), each marked open when a live
@@ -545,6 +556,8 @@ public protocol WorkspaceCreationBackend: AnyObject {
 }
 
 extension WorkspaceCreationBackend {
+    public func canReach(on macID: String) -> Bool { canCreate(on: macID) }
+
     public func sendTask(_ task: AgentTask, in workspace: Workspace, failed: @escaping @MainActor (TaskDeliveryFailure) -> Void) throws {
         throw WorkspaceCreationError("This Mac can't take a task from here.", isForPerson: true)
     }
@@ -611,6 +624,9 @@ extension WorkspaceCreationBackend {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
     public func forkAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
+        throw WorkspaceCreationError("Not connected to this Mac")
+    }
+    public func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
     public func archiveAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
@@ -681,6 +697,9 @@ public final class WorkspaceCreator {
         case created(String)
         case failed(String)
     }
+
+    /// A workspace in the list now (a made one: `phases`' `.created` id).
+    public func workspace(id: String) -> Workspace? { store.workspace(id: id) }
 
     /// By placeholder id.
     public private(set) var phases: [String: Phase] = [:]
@@ -805,9 +824,24 @@ public final class WorkspaceCreator {
         restoreTaskSetup()
     }
 
-    /// The active team's Macs this backend can create on, in team order.
+    /// The active team's Macs that take new work, in team order: what the composer names and New
+    /// Workspace creates on. Unknown is not offline (T134, Aziz 2026-12-22: back from the
+    /// background the composer flipped between "No Mac is online" and the Mac while the link
+    /// redialed). A Mac takes work when the phone has a way to it (``WorkspaceCreationBackend/canReach(on:)``:
+    /// up, or coming back; a create waits for it) and it is there or not known to be gone:
+    /// online, or quiet without a word while its link still serves it (``MacDevice/following(link:)``),
+    /// or quiet without a word for less than ``AppStore/presenceSettle``. A Mac that said it went
+    /// (asleep, quit) is gone at once, and one that comes back is used at once.
     public var availableMacs: [MacDevice] {
-        (store.activeTeam?.listedMacs ?? []).filter { $0.isOnline && backend.canCreate(on: $0.id) }
+        (store.activeTeam?.listedMacs ?? []).filter(takesWork)
+    }
+
+    private func takesWork(_ mac: MacDevice) -> Bool {
+        guard backend.canReach(on: mac.id) else { return false }
+        if mac.isOnline { return true }
+        guard mac.offlineReason == nil else { return false }
+        // Its link to this phone is up: it answers (presence is only the Mac's signaling socket).
+        return store.macConnection[mac.id] == .connected || store.isPresenceUnsettled(macID: mac.id)
     }
 
     /// The preferred Mac when available, else the first available one.
@@ -1530,6 +1564,22 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
         return WorkspaceTab(id: "t-\(UUID().uuidString.prefix(8).lowercased())", kind: .agent, title: tab.title, subtitle: "Fork",
                             harness: tab.harness)
+    }
+
+    /// The agent and model each tab's chat was switched to, by tab id: what the mock chat then runs.
+    public private(set) var switched: [String: AgentChatStart] = [:]
+    /// Puts the switched tab on its new agent, as the Mac's next list does.
+    public var onSwitched: (@MainActor (WorkspaceTab, AgentChatStart, Workspace) -> Void)?
+
+    public func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
+        try await settle()
+        if let message = failNextFork {
+            failNextFork = nil
+            throw WorkspaceCreationError(message, isForPerson: true)
+        }
+        switched[tab.id] = start
+        onSwitched?(tab, start, workspace)
+        return "fork-\(tab.id)"
     }
 
     public private(set) var archived: [String] = []

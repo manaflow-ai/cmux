@@ -2389,6 +2389,13 @@ impl Underlay for HybridUnderlay {
         true
     }
 
+    /// The confirmed route is a direct one inside a local network (the phone on the Mac's
+    /// Wi-Fi): bulk transfers are not held to the delay window there, which read Wi-Fi's own
+    /// jitter as a queue and carried 3.3 Mbit/s of file data on a LAN.
+    fn on_direct_lan(&self) -> bool {
+        self.confirmed && self.direct.is_some_and(|route| self.paths.is_direct_lan(route))
+    }
+
     fn has_peer(&self) -> bool {
         true
     }

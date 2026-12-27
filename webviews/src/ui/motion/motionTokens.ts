@@ -12,6 +12,19 @@
 // Reduce Motion setting change. `warmMotionTokens` reads a node's tokens at a quiet moment (an idle
 // callback, after a frame), so the first send after a load or a theme change reads none either.
 
+const MOTION_ROOT_ATTRIBUTES = [
+  "style",
+  "class",
+  "data-agent-motion",
+  "data-cmux-motion",
+  "data-chat-motion",
+  "data-reduced-motion",
+  "data-send-pop",
+  "data-send-rise",
+  "data-send-entrance",
+  "data-theme",
+];
+
 type Kept = { epoch: number; key: string; value: string };
 
 const epochs = new WeakMap<Document, { epoch: number }>();
@@ -33,8 +46,44 @@ function epochOf(doc: Document): { epoch: number } | undefined {
     state.epoch += 1;
     scheduleRewarm(view);
   };
-  const observer = new Observer(bump);
-  observer.observe(doc.documentElement, { attributes: true });
+  const isSheetNode = (node: Node | null): boolean => {
+    const el = node && node.nodeType === 1 ? (node as Element) : node?.parentElement;
+    if (!el) return false;
+    const tag = el.tagName;
+    if (tag === "STYLE") return true;
+    if (tag === "LINK") return (el.getAttribute("rel") ?? "").toLowerCase().includes("stylesheet");
+    return false;
+  };
+  const onMutation = (records?: MutationRecord[]) => {
+    if (!records || records.length === 0) {
+      bump();
+      return;
+    }
+    for (const r of records) {
+      if (r.target === doc.documentElement || isSheetNode(r.target)) {
+        bump();
+        return;
+      }
+      if (r.addedNodes) {
+        for (const n of r.addedNodes) {
+          if (isSheetNode(n)) {
+            bump();
+            return;
+          }
+        }
+      }
+      if (r.removedNodes) {
+        for (const n of r.removedNodes) {
+          if (isSheetNode(n)) {
+            bump();
+            return;
+          }
+        }
+      }
+    }
+  };
+  const observer = new Observer(onMutation);
+  observer.observe(doc.documentElement, { attributes: true, attributeFilter: MOTION_ROOT_ATTRIBUTES });
   if (doc.head) observer.observe(doc.head, { childList: true, subtree: true, characterData: true, attributes: true });
   view.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener?.("change", bump);
   epochs.set(doc, state);

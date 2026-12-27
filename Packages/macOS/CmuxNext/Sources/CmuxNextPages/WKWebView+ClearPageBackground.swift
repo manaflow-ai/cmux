@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import WebKit
+import WebKit
 
 extension WKWebView {
     /// Makes the view transparent: WebKit's opaque backing would hide the window's backdrop.

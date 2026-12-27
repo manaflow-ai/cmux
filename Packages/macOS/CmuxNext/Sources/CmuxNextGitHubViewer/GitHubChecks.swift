@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextSettings
 import CmuxNextAgentPane
 
@@ -154,8 +154,9 @@ public nonisolated struct GitHubChecks: Equatable, Sendable {
 
     /// Seconds from `start` to `end` (ISO 8601), nil unless both parse.
     static func duration(_ start: Any?, _ end: Any?) -> Double? {
-        let format = ISO8601DateFormatter()
-        guard let start = (start as? String).flatMap(format.date(from:)), let end = (end as? String).flatMap(format.date(from:)),
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+        guard let start = (start as? String).flatMap({ try? style.parse($0) }),
+              let end = (end as? String).flatMap({ try? style.parse($0) }),
               end >= start else { return nil }
         return end.timeIntervalSince(start)
     }

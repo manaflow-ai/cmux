@@ -74,11 +74,15 @@ extension TerminalPasteboard {
 nonisolated enum TerminalPastedImageFile {
     static let filenamePrefix = "clipboard-"
 
+    private static let makeStampFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .autoupdatingCurrent; return f
+    }
+
     /// Writes `data` to a new file under `directory`: nil when the write fails.
     static func write(_ data: Data, fileExtension: String, directory: URL) -> URL? {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let dict = Thread.current.threadDictionary, key = "cmux.TerminalPastedImageFile.write"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeStampFormatter(); dict[key] = f; return f }()
         let name = "\(filenamePrefix)\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8)).\(fileExtension)"
         let url = directory.appendingPathComponent(name)
         do {

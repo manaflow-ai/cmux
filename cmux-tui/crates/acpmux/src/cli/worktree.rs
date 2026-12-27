@@ -157,6 +157,8 @@ fn sweep(scope: &Scope, apply: bool, store: &Store, json_out: bool) -> Result<()
         }),
         only: scope.only.clone(),
         measure: !apply,
+        // Asked for by name: every worktree under the roots is considered.
+        made: None,
     };
     // Acting takes the machine's pass (`schedule`), which a daemon's pass
     // may hold: two passes over the same worktrees would archive one twice.

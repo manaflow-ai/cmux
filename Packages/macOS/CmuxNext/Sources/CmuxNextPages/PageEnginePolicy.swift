@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// Picks the engine of a cmux page: the one rule behind every web view the page host makes.
 ///

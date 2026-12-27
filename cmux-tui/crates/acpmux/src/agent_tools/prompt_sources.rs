@@ -133,8 +133,9 @@ impl AgentTools {
                 }
                 // Store only the exact name/description frontmatter. The harness
                 // supplies its own catalog wrapper, hence this is an estimate.
+                let text = body.inflate();
                 let Some(frontmatter) =
-                    body.strip_prefix("---\n").and_then(|s| s.split_once("\n---").map(|p| p.0))
+                    text.strip_prefix("---\n").and_then(|s| s.split_once("\n---").map(|p| p.0))
                 else {
                     continue;
                 };

@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxTheme
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// Subtle Tone's frame in the theme's ink (``FrameTone``): what the shade around the card, the flush corner's
 /// wedges, a lower strip's toned row and every tab state on the frame draw.

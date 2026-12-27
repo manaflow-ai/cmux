@@ -1,5 +1,5 @@
 public import CmuxNextCloud
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 import Observation
 

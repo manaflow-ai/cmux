@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import CoreGraphics
 
 /// A session keyboard event tap that takes system chords (Cmd-Tab,

@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import ApplicationServices
 public import CmuxNextWakeups
 import CmuxNextCompat

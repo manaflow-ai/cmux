@@ -1,3 +1,4 @@
+import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextSettings
@@ -153,6 +154,45 @@ struct NotificationBannerContentTests {
         #expect(!tab.hasUnread)
     }
 
+    // MARK: The tab a banner names
+
+    private final class HelperPage: InternalPageProvider {
+        let page = InternalPageID(rawValue: "remote-layer")
+        let title = "Sample Helper"
+        let symbol = "square.on.square.dashed"
+        func makeView(for key: String, in window: WindowController?) -> NSView { NSView() }
+    }
+
+    /// A conversation-kind tab in workspace "workspace-1" with `ref` (a store page tab's page, or a Home conversation).
+    private static func conversationTab(_ ref: ConversationTabRef) throws -> TabModel {
+        let store = DaemonStore()
+        var tab = TabSnapshot(surface: 13, kind: .conversation, title: "about:blank")
+        tab.conversation = ref
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [tab])])
+        store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "workspace-1", screens: [screen])]))
+        return try #require(store.tab(surface: 13))
+    }
+
+    /// A helper app's tab is a conversation-kind store page tab: its banner names it as its strip does
+    /// ("Sample Helper"), not as a Home conversation ("Chief"), which every such tab read as before.
+    @Test func aHelperAppsBannerNamesItsOwnTabNotChief() throws {
+        let pages = InternalPageTabStore(), provider = HelperPage()
+        pages.register(provider)
+        var titles = TabTitleResolver(pages: pages)
+        titles.conversationTitle = { _ in "Chief" }
+        let tab = try Self.conversationTab(ConversationTabRef(page: provider.page.rawValue, route: nil))
+        #expect(BannerTabName.of(tab, titles: titles) == "Sample Helper")
+        let content = format.content(headline: "Sample Helper", posterSubtitle: nil, body: "hi", workspace: "workspace-1",
+                                     tab: BannerTabName.of(tab, titles: titles), host: nil)
+        #expect(content.title == "workspace-1 › Sample Helper")
+    }
+
+    @Test func aHomeConversationsBannerStillNamesItsChief() throws {
+        var titles = TabTitleResolver(pages: InternalPageTabStore())
+        titles.conversationTitle = { _ in "Chief" }
+        #expect(BannerTabName.of(try Self.conversationTab(ConversationTabRef(conversation: "c1", owner: "home")), titles: titles) == "Chief")
+    }
+
     // MARK: Show Previews setting
 
     @Test func showPreviewsLoadsFromCmuxJSON() {
@@ -170,5 +210,14 @@ struct NotificationBannerContentTests {
             service.preferences = prefs
         }.0)
         #expect(posted.body == "")
+    }
+
+    @Test func plainTextPreservesUnicodeEmojiCombiningMarksAndDollarBackrefs() {
+        let markdown = """
+        ### > - **Costs $5 \\1** in [café e\u{0301} 🎉](https://example.com) and ![ok](img.png)
+        Math 2*3*4 stays, *italic* and ~~old~~ and `code` strip cleanly.
+        """
+        let expected = "• Costs $5 \\1 in café e\u{0301} 🎉 and ok\nMath 2*3*4 stays, italic and old and code strip cleanly."
+        #expect(format.plainText(markdown) == expected)
     }
 }

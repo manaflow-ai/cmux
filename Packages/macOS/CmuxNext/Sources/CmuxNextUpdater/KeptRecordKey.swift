@@ -1,4 +1,4 @@
-public import CryptoKit
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import os

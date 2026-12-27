@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The New and Edit form of the Automations page (docs/automations-desktop-parity.md): the few
 /// fields a person fills, turned into the `cmux automation create` or `edit` words the CLI, the

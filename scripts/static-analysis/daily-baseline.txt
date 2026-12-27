@@ -6,7 +6,6 @@ cargo-machete:cmux-next-ios/rust/crates/cmux-mobile-link:anyhow
 cargo-machete:cmux-tui/crates/cmux-cloud-client:bytes
 cargo-machete:cmux-tui/crates/cmux-cloud-client:progenitor-client
 cargo-machete:cmux-tui/crates/cmux-cloud-client:regress
-cargo-machete:cmux-tui/relays/cloudflare-do:wasm-bindgen
 cargo-machete:scripts/cmux-next/rust-change-class:proc-macro2
 cargo-machete:workers/cmux-vm/cli/crates/cmux-vm-client:bytes
 cargo-machete:workers/cmux-vm/cli/crates/cmux-vm-client:futures

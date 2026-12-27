@@ -74,7 +74,7 @@ public struct CloudAccountAPI: Sendable {
     /// backend sent it. Throws when signed out, when the build has no usable data space, for a route Rust does not
     /// send, on a transport failure and past the deadline (``CloudAPIError``), and when ``Team`` throws (before
     /// anything is sent); an HTTP refusal is an answer, not a throw.
-    public func send(_ method: String, _ path: String, body: Data? = nil) async throws -> (status: Int, body: Data) {
+    @concurrent public func send(_ method: String, _ path: String, body: Data? = nil) async throws -> (status: Int, body: Data) {
         try buildSpace.check()
         var args: [String: any Sendable] = ["method": method, "path": path, "timeout_ms": Int(timeout / .milliseconds(1))]
         if let body { args["body_json"] = String(decoding: body, as: UTF8.self) }
