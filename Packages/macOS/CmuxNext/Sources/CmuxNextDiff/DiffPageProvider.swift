@@ -83,16 +83,16 @@ public final class DiffPageProvider: PageProvider {
         let files: [JSONValue]
     }
 
-    private static let remoteHandshake: JSONValue = [
-        "type": "handshake", "value": ["protocolVersion": 1, "capabilities": ["session.fileContents"]],
-    ]
+    private static let remoteHandshake: JSONValue = ["type": "handshake", "value": ["protocolVersion": 1, "capabilities": ["session.fileContents"]]]
     private static let remoteFullFileContextLines = 100_000
 
     public init(ready: Task<DiffTabReady, any Error>?, sidecar: (any DiffSidecarRunning)?, languages: DiffLanguageFeed?,
          host: (any DiffTabHosting)? = nil, stores: DiffPageStores? = nil, git: (any DiffGitRunning)? = nil,
-         machine: String? = nil, chatPatch: Bool = false, lost: DiffTabLost? = nil) {
+         machine: String? = nil, chatPatch: Bool = false, lost: DiffTabLost? = nil,
+         onPullRequestOpened: ((URL) -> Void)? = nil) {
         self.chatPatch = chatPatch
         self.lost = lost
+        self.onPullRequestOpened = onPullRequestOpened
         self.ready = ready
         self.machine = machine
         self.stores = stores

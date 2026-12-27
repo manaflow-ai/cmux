@@ -39,7 +39,7 @@ struct DiffColorsSettingTests {
 
         let pages = AgentPanePageSettings()
         pages.follow(settings) {}
-        let prefs = SettingsDiffPrefs { settings }
+        let prefs = SettingsDiffPrefs { SettingsDiffAccess(settings) }
         var streamed: [JSONValue] = []
         let stop = prefs.listen { streamed.append($0["colors"] ?? .null) }
         defer { stop() }

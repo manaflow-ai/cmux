@@ -39,8 +39,10 @@ public nonisolated final class FileVnodeWatcher: Sendable {
             rearm(&current)
         }
         if reportInitialChange {
-            let notify = onChange
-            queue.async { notify() }
+            queue.async { [weak self] in
+                guard let self, !self.state.withLock({ $0.isStopped }) else { return }
+                self.onChange()
+            }
         }
     }
 
@@ -84,6 +86,7 @@ public nonisolated final class FileVnodeWatcher: Sendable {
 
     private func directoryChanged() {
         let changed = state.withLock { current -> Bool in
+            guard !current.isStopped else { return false }
             let before = current.fileIdentity
             rearm(&current)
             let after = current.fileIdentity
@@ -93,15 +96,17 @@ public nonisolated final class FileVnodeWatcher: Sendable {
     }
 
     private func fileChanged(_ events: DispatchSource.FileSystemEvent) {
-        if !events.isDisjoint(with: [.delete, .rename, .revoke]) {
-            state.withLock { current in
+        let shouldNotify = state.withLock { current -> Bool in
+            guard !current.isStopped else { return false }
+            if !events.isDisjoint(with: [.delete, .rename, .revoke]) {
                 current.fileSource?.cancel()
                 current.fileSource = nil
                 current.fileIdentity = nil
                 rearm(&current)
             }
+            return true
         }
-        onChange()
+        if shouldNotify { onChange() }
     }
 
     private func makeSource(
