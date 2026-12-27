@@ -151,7 +151,10 @@ struct Repair {
     probe_until: Option<u64>,
     /// The person asked for this episode's repair (`repairNow`): no probe, no busy wait.
     asked: bool,
-    /// The end-of-hold probe was already sent before the reload.
+    /// The last probe before a reload was sent: once the busy hold ends, the page is asked again, and
+    /// only that probe going unanswered reloads it. A page at rest beats no more, so a minute with no
+    /// beat says nothing about it; its answer does (Leo's NIGHTLY 1cec498, 2026-12-01: two visible
+    /// chat reloads by app health in 2.9 h after #69211).
     reprobed: bool,
     /// Actions sent for this part, never reset (matched against `repairResult.token`).
     sent: u64,
@@ -588,6 +591,16 @@ impl Health {
     }
 
     /// Runs every expired deadline; the actions for the host.
+    ///
+    /// Moves every silence clock forward by `late` (never past `now`): the time the observer stalled
+    /// is not charged to the parts it watches. Leo's Mac, 2026-11-27 13:30:57 and 13:31:32 (load 187
+    /// on 15 cores): two agent chats were reloaded for "Not answering for 65 s" and "Has not handled
+    /// your clicks or typing for 10 s" while the app's own main thread, which delivers their beats and
+    /// runs this timer, was stalled (the app relaunched 37 s later). Leo, 2026-11-22: "we need to make
+    /// sure any solutions that reloading would help with, we never encounter those classes of bugs in
+    /// the first place." A page that really hangs stays silent after the stall and is judged from
+    /// there, at most [`policy::PAGE_STUCK_MS`] later. The same shape as the daemon's admission lease
+    /// (cmux#62394): wall time the runtime gave no task is not the task's fault.
     pub fn tick(&mut self, now: u64) -> Vec<Action> {
         if let Some(due) = self.next_tick_ms() {
             let late = now.saturating_sub(due);
@@ -712,6 +725,9 @@ impl Health {
             (State::Stuck, Mode::Ladder(ladder)) => {
                 r.started_at.get_or_insert(now);
                 if r.failed {
+                    // The cap is MAX_REPAIRS in the window, not for good: once the oldest attempt leaves
+                    // it, the part tries again by itself from step 1, with no click (David Beyer,
+                    // 2026-11-20: "Agent chat needs a repair" asked for what the app can do itself).
                     prune(&mut r.history, policy::REPAIR_WINDOW_MS, now);
                     if r.history.len() < policy::MAX_REPAIRS as usize {
                         (r.failed, r.attempt, r.next_at) = (false, 0, None);
