@@ -48,11 +48,11 @@ extension ClassicCloudPaneView {
         case .failed(let error): .failed(host.errorText(error))
         }
         let shown = inventory.sessions.map(\.machineID), limits = inventory.limits ?? .init(), order = inventory.order
-        let current = host.currentWorkspace(), team = host.team()
+        let current = host.currentWorkspace(), team = host.team(), usage = inventory.usageLines
         let machines = inventory.sessions.map { session in
             var machine = machine(session, tabs: tabs, host: host, current: current)
             machine.limits = limits
-            machine.usage = inventory.usageLines[machine.id]
+            machine.usage = usage[machine.id]
             if machine.tabs.open == .resources {
                 machine.tabs.gauges.append(.init(title: ClassicCloudStrings.usageTitle, value: machine.usage ?? ClassicCloudStrings.usageUnavailable))
             }

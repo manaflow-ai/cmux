@@ -20,9 +20,10 @@ public final class CloudClassicAppWiring {
     /// The plan's sizes, ceilings and use, as Classic lists them.
     public private(set) var limits: ClassicCloudLimits?
     /// What the machines' agents used; nil while there is no reading.
-    private(set) var usage: ClassicCloudUsage? { didSet { usageLines = usage?.lines ?? [:] } }
+    private(set) var usage: ClassicCloudUsage?
     /// `usage` as the rows say it.
-    private(set) var usageLines: [String: String] = [:]
+    var usageLines: [String: String] { usageWording.words(of: usage) { $0?.lines ?? [:] } }
+    @ObservationIgnored private let usageWording = ClassicCloudWording<ClassicCloudUsage?, [String: String]>()
     /// Machines on their way, and those that failed, until retried or dismissed.
     var creates: [ClassicCloudCreate] = []
     /// The person's pins and order of the machines.
