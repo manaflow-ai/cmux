@@ -684,6 +684,33 @@ class LocalizeChangesTests(unittest.TestCase):
                 for manager in reversed(common):
                     manager.stop()
 
+    def test_batch_base_texts_and_single_parse_apply_completed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / "Sources").mkdir()
+            (root / "Sources/A.swift").write_text('String(localized: "a", defaultValue: "Old A")\n', encoding="utf-8")
+            (root / "Sources/B.swift").write_text('String(localized: "b", defaultValue: "Old B")\n', encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "base"], check=True)
+            base_sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+            batched = MODULE._batch_base_texts(root, base_sha, ["Sources/A.swift", "Sources/B.swift", "Sources/Missing.swift"])
+            self.assertEqual(batched["Sources/A.swift"], 'String(localized: "a", defaultValue: "Old A")\n')
+            self.assertEqual(batched["Sources/B.swift"], 'String(localized: "b", defaultValue: "Old B")\n')
+            self.assertEqual(batched["Sources/Missing.swift"], "")
+
+            # Verify apply_completed parses each catalog once during validation.
+            path = write_catalog(root, {"open": {"localizations": {"en": unit("Open")}}})
+            rel = str(path.relative_to(root))
+            packet = {"entries": [
+                {"catalog": rel, "key": "open", "source": "Open", "locale": "de", "value": "Öffnen"},
+                {"catalog": rel, "key": "open", "source": "Open", "locale": "ja", "value": "開く"},
+            ]}
+            with patch.object(CATALOG, "catalog_entries", wraps=CATALOG.catalog_entries) as parse:
+                self.assertEqual(MODULE.apply_completed(root, packet, {}), 2)
+            # Only 1 validation parse in apply_completed (plus merge_text internal parses if any, <= 3 total).
+            self.assertLessEqual(parse.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

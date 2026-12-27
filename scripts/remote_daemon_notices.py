@@ -37,7 +37,9 @@ cmuxd-remote-THIRD_PARTY_LICENSES[-<suffix>].txt beside the binaries. Python
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -79,6 +81,21 @@ NAME_WORDS = 10
 EXCEPTIONS = {"LLVM-exception"}
 PLATFORMS = (("linux", "amd64"), ("linux", "arm64"), ("darwin", "amd64"), ("darwin", "arm64"))
 
+_DASH_RE = re.compile("[\u2010-\u2015]")
+_COMMENT_PREFIX_RE = re.compile(r"(?m)^[ \t]*(?://+|#+|\*+|>+)")
+_WS_COLLAPSE_RE = re.compile(r"\s+")
+_ATTR_RE = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
+_BOUND_RE = re.compile(r"\.\{0,(\d+)\}")
+_FREE_DOT_RE = re.compile(r"(?<!\\)\.[+*]")
+_FREE_CAPTURE_RE = re.compile(r"(?<!\\)\.([+*])")
+_ALNUM_RE = re.compile(r"[a-z0-9]")
+_YEAR_NUM_RE = re.compile(r"[0-9 ,-]*")
+_LICENSE_ID_RE = re.compile(r"[A-Za-z0-9.+-]+")
+_GO_MINOR_RE = re.compile(r"go[0-9]+\.[0-9]+")
+_QUOTE_TRANS = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'})
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+_JSON_DECODER = json.JSONDecoder()
+
 
 class NoticeError(RuntimeError):
     pass
@@ -102,19 +119,31 @@ def _text(data: bytes, label: str) -> str:
         raise NoticeError(f"{label} is not UTF-8") from None
 
 
+def _sha256_file(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as fh:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def license_digests(directory: Path) -> dict:
     """The sha256 of every license file in a directory (a module, or GOROOT)."""
-    names = sorted(p.name for p in directory.iterdir() if p.is_file() and LICENSE_NAME.match(p.name))
-    return {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in names}
+    entries = []
+    with os.scandir(directory) as it:
+        for entry in it:
+            if LICENSE_NAME.match(entry.name) and entry.is_file():
+                entries.append(entry.name)
+    entries.sort()
+    return {name: _sha256_file(directory / name) for name in entries}
 
 
 def normalize(text: str) -> str:
     """SPDX matching: case, quotes, dashes, comment markers and whitespace do not count."""
-    text = text.lower().replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
-    text = re.sub("[\u2010-\u2015]", "-", text)
-    text = re.sub(r"(?m)^[ \t]*(?://+|#+|\*+|>+)", " ", text)
+    text = text.lower().translate(_QUOTE_TRANS)
+    text = _DASH_RE.sub("-", text)
+    text = _COMMENT_PREFIX_RE.sub(" ", text)
     # Lines stay: a copyright part is checked line by line.
-    lines = (re.sub(r"\s+", " ", line).strip() for line in text.splitlines())
+    lines = (_WS_COLLAPSE_RE.sub(" ", line).strip() for line in text.splitlines())
     return "\n".join(line for line in lines if line)
 
 
@@ -144,18 +173,29 @@ def parse_template(template: str) -> list:
         elif match.group(1) == "endOptional":
             stack.pop()
         else:
-            attrs = dict(re.findall(r'(\w+)="((?:[^"\\]|\\.)*)"', match.group(2)))
+            attrs = dict(_ATTR_RE.findall(match.group(2)))
             pattern = attrs.get("match", ".{0,5000}")
-            bound = re.fullmatch(r"\.\{0,(\d+)\}", pattern)
+            bound = _BOUND_RE.fullmatch(pattern)
             limit = int(bound.group(1)) if bound else VAR_CHARS
             stack[-1].append(("var", attrs.get("name", ""), re.compile(pattern, re.I | re.S), limit))
     stack[-1].extend(("word", w) for w, _, _ in words(normalize(template[pos:])))
     return root
 
 
+@lru_cache(maxsize=256)
+def _compile_free_pattern(pattern_str: str) -> re.Pattern | None:
+    if not _FREE_DOT_RE.search(pattern_str):
+        return None
+    count = iter(range(1000))
+    return re.compile(
+        _FREE_CAPTURE_RE.sub(lambda m: f"(?P<free{next(count)}>.{m.group(1)}?)", pattern_str),
+        re.I | re.S,
+    )
+
+
 def free_part(name: str, pattern: re.Pattern) -> bool:
     """A variable whose text a person may want to see: the copyright part or a free `.+`/`.*` one."""
-    return name == "copyright" or bool(re.search(r"(?<!\\)\.[+*]", pattern.pattern))
+    return name == "copyright" or _compile_free_pattern(pattern.pattern) is not None
 
 
 def template_matches(nodes: list, normalized: str) -> tuple | None:
@@ -164,9 +204,7 @@ def template_matches(nodes: list, normalized: str) -> tuple | None:
     so it never backtracks: a regex of Apache-2.0's template took minutes on a text with
     an added clause."""
     tokens = words(normalized)
-
-    def span(start: int, end: int) -> str:
-        return normalized[tokens[start][1]:tokens[end - 1][2]] if end > start else ""
+    n_tokens = len(tokens)
 
     def advance(seq: list, positions: dict) -> dict:
         previous = None
@@ -175,41 +213,60 @@ def template_matches(nodes: list, normalized: str) -> tuple | None:
             after_copyright, previous = previous == ("word", "copyright"), node
             if not positions:
                 break
-            if node[0] == "word":
-                positions = {p + 1: spans for p, spans in positions.items() if p < len(tokens) and tokens[p][0] == node[1]}
-            elif node[0] == "optional":
+            kind = node[0]
+            if kind == "word":
+                target = node[1]
+                positions = {p + 1: spans for p, spans in positions.items() if p < n_tokens and tokens[p][0] == target}
+            elif kind == "optional":
                 positions = {**advance(node[1], positions), **positions}
             else:
                 _, name, pattern, limit = node
+                is_free = free_part(name, pattern)
                 reached: dict = {}
                 for start, spans in positions.items():
-                    for end in range(start, len(tokens) + 1):
-                        text = span(start, end)
+                    start_char = tokens[start][1] if start < n_tokens else 0
+                    prev_char = tokens[start - 1][1] if after_copyright and start > 0 else start_char
+                    for end in range(start, n_tokens + 1):
+                        if end > start:
+                            end_char = tokens[end - 1][2]
+                            text = normalized[start_char:end_char]
+                        else:
+                            end_char = start_char
+                            text = ""
                         if len(text) > limit:
                             break
-                        if end not in reached and variable_holds(name, pattern, span(start - 1, end) if after_copyright else text):
-                            reached[end] = spans + ((name, text),) if free_part(name, pattern) and text else spans
+                        if end not in reached:
+                            check_text = normalized[prev_char:end_char] if (after_copyright and end > start - 1) else text
+                            if variable_holds(name, pattern, check_text):
+                                reached[end] = spans + ((name, text),) if is_free and text else spans
                 positions = reached
         return positions
 
-    return advance(nodes, {0: ()}).get(len(tokens))
+    return advance(nodes, {0: ()}).get(n_tokens)
 
 
 _TEMPLATES: dict = {}
+_TEMPLATES_ALLOWED_KEY: object = None
+_TEMPLATES_ALLOWED_CACHE: dict = {}
 
 
 def templates() -> dict:
+    global _TEMPLATES_ALLOWED_KEY, _TEMPLATES_ALLOWED_CACHE
     if not _TEMPLATES:
         for path in sorted(SPDX_TEMPLATES.glob("*.template.txt")):
             _TEMPLATES[path.name[: -len(".template.txt")]] = parse_template(path.read_text(encoding="utf-8"))
-    return {spdx: nodes for spdx, nodes in _TEMPLATES.items() if spdx in ALLOWED}
+    if _TEMPLATES_ALLOWED_KEY is ALLOWED:
+        return _TEMPLATES_ALLOWED_CACHE
+    _TEMPLATES_ALLOWED_CACHE = {spdx: nodes for spdx, nodes in _TEMPLATES.items() if spdx in ALLOWED}
+    _TEMPLATES_ALLOWED_KEY = ALLOWED
+    return _TEMPLATES_ALLOWED_CACHE
 
 
 def a_name(text: str, words: int = NAME_WORDS) -> bool:
     """A holder's name, a year list or an address: no sentence, no clause, at most a few words."""
     text = text.strip(" .")
     return (len(text.split()) <= words and not SENTENCE_BREAK.search(text) and not CLAUSE_WORD.search(text)
-            and "," not in CORPORATE_COMMA.sub("", text) or bool(re.fullmatch(r"[0-9 ,-]*", text)))
+            and "," not in CORPORATE_COMMA.sub("", text) or bool(_YEAR_NUM_RE.fullmatch(text)))
 
 
 def copyright_block(span: str) -> bool:
@@ -217,7 +274,7 @@ def copyright_block(span: str) -> bool:
     years and names, and "All rights reserved"; nothing else, on any line."""
     for line in span.split("\n"):
         line = line.strip()
-        if not re.search(r"[a-z0-9]", line) or TITLE_LINE.fullmatch(line) or RESERVED.fullmatch(line):
+        if not _ALNUM_RE.search(line) or TITLE_LINE.fullmatch(line) or RESERVED.fullmatch(line):
             continue
         match = COPYRIGHT_LINE.fullmatch(line)
         if not match:
@@ -232,33 +289,46 @@ def variable_holds(name: str, pattern: re.Pattern, text: str) -> bool:
     """Whether a template variable's span is its SPDX pattern and only the part it stands for."""
     flat = text.replace("\n", " ")
     # Whitespace at a variable's edge does not count: BSD's theme is "( of the theme)".
-    if not any(pattern.fullmatch(variant) for variant in (flat, " " + flat, flat + " ", " " + flat + " ")):
+    fullmatch = pattern.fullmatch
+    if not (
+        fullmatch(flat)
+        or fullmatch(" " + flat)
+        or fullmatch(flat + " ")
+        or fullmatch(" " + flat + " ")
+    ):
         return False
     if name == "bullet":
         return bool(BULLET.fullmatch(flat))
     if name == "copyright":
         return copyright_block(text)
-    if re.search(r"(?<!\\)\.[+*]", pattern.pattern):
+    free = _compile_free_pattern(pattern.pattern)
+    if free is not None:
         # A free part (a holder, an author, the organization of BSD's third clause, a contact): only
         # the words its pattern leaves free must be a name.
-        count = iter(range(1000))
-        free = re.compile(re.sub(r"(?<!\\)\.([+*])", lambda m: f"(?P<free{next(count)}>.{m.group(1)}?)", pattern.pattern), re.I | re.S)
+        free_match = free.fullmatch
         for variant in (flat, " " + flat, flat + " ", " " + flat + " "):
-            match = free.fullmatch(variant)
+            match = free_match(variant)
             if match:
                 return all(a_name(part) for part in match.groupdict().values() if part)
         return False
     return True
 
 
-def match_license(text: str) -> tuple:
-    """(the allowed SPDX id this text wholly is, or None; the free spans it matched with)."""
+@lru_cache(maxsize=128)
+def _match_license_cached(text: str, allowed_key: frozenset) -> tuple:
     normalized = normalize(text)
     for spdx, nodes in templates().items():
+        if spdx not in allowed_key:
+            continue
         spans = template_matches(nodes, normalized)
         if spans is not None:
             return spdx, spans
     return None, ()
+
+
+def match_license(text: str) -> tuple:
+    """(the allowed SPDX id this text wholly is, or None; the free spans it matched with)."""
+    return _match_license_cached(text, frozenset(ALLOWED))
 
 
 def allowed_license(text: str) -> str | None:
@@ -266,7 +336,7 @@ def allowed_license(text: str) -> str | None:
 
 
 def license_ids(expression: str) -> set:
-    return set(re.findall(r"[A-Za-z0-9.+-]+", expression)) - {"AND", "OR", "WITH"}
+    return set(_LICENSE_ID_RE.findall(expression)) - {"AND", "OR", "WITH"}
 
 
 def recorded_allowed(entry: dict) -> bool:
@@ -347,7 +417,7 @@ def go_entry(go_version: str, review: dict, go_root: Path | None) -> tuple[bool,
     go = review["go"]
     check_recorded(f"Go {go_version}", go)
     same_minor = bool(re.fullmatch(re.escape(go["minor"]) + r"(\.[0-9]+)?", go_version))
-    minor = re.match(r"go[0-9]+\.[0-9]+", go_version)
+    minor = _GO_MINOR_RE.match(go_version)
     if go_root is None:
         if same_minor:
             return True, go, TEXTS / "go"
@@ -456,17 +526,46 @@ def _go(daemon_root: Path, *args: str, env: dict | None = None) -> str:
     return result.stdout
 
 
+def _parse_json_stream(raw: str) -> list[dict]:
+    items: list[dict] = []
+    idx = 0
+    length = len(raw)
+    while idx < length:
+        while idx < length and raw[idx] in " \t\r\n":
+            idx += 1
+        if idx >= length:
+            break
+        obj, idx = _JSON_DECODER.raw_decode(raw, idx)
+        items.append(obj)
+    return items
+
+
 def linked_modules(daemon_root: Path) -> List[Module]:
-    keys = set()
-    for goos, goarch in PLATFORMS:
+    def _list_platform(goos: str, goarch: str) -> str:
         env = {**os.environ, "GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"}
-        listing = _go(daemon_root, "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}", "./cmd/cmuxd-remote", env=env)
-        keys.update(line for line in listing.split() if line)
-    modules = []
-    for key in sorted(keys):
-        info = json.loads(_go(daemon_root, "mod", "download", "-json", key))
-        modules.append(Module(info["Path"], info["Version"], Path(info["Dir"])))
-    return modules
+        return _go(
+            daemon_root,
+            "list",
+            "-deps",
+            "-f",
+            "{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}",
+            "./cmd/cmuxd-remote",
+            env=env,
+        )
+
+    keys: set[str] = set()
+    with ThreadPoolExecutor(max_workers=len(PLATFORMS)) as pool:
+        futs = [pool.submit(_list_platform, goos, goarch) for goos, goarch in PLATFORMS]
+        for fut in futs:
+            keys.update(line for line in fut.result().split() if line)
+
+    sorted_keys = sorted(keys)
+    if not sorted_keys:
+        return []
+    raw = _go(daemon_root, "mod", "download", "-json", *sorted_keys)
+    infos = _parse_json_stream(raw)
+    by_key = {f"{info['Path']}@{info['Version']}": info for info in infos}
+    return [Module(by_key[key]["Path"], by_key[key]["Version"], Path(by_key[key]["Dir"])) for key in sorted_keys]
 
 
 def main(argv: List[str]) -> int:
@@ -483,8 +582,9 @@ def main(argv: List[str]) -> int:
     annotate = os.environ.get("GITHUB_ACTIONS") == "true"
     notes: list = []
     try:
-        go_version = _go(args.daemon_root, "env", "GOVERSION").strip()
-        go_root = Path(_go(args.daemon_root, "env", "GOROOT").strip())
+        go_env = json.loads(_go(args.daemon_root, "env", "-json", "GOVERSION", "GOROOT"))
+        go_version = go_env["GOVERSION"].strip()
+        go_root = Path(go_env["GOROOT"].strip())
         modules = linked_modules(args.daemon_root)
         review = load_review()
         text = compose(modules, go_version, review, go_root=go_root, notes=notes)
