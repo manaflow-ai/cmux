@@ -200,6 +200,8 @@ LINT = ["--all-targets", "--message-format=json", *SHARED]
 PANIC = ["--message-format=json", *SHARED]
 # A dependent the change does not touch: its production code and examples, not its tests or benches (split_targets).
 DEPENDENT = ["--lib", "--bins", "--examples", "--message-format=json", *SHARED]
+# Changed members' test and bench targets, run after the unified production pass in split_targets.
+OWN_TESTS = ["--tests", "--benches", "--message-format=json", *SHARED]
 
 
 _FORK_CLASSES = {}
@@ -734,11 +736,12 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
                                                                  "CARGO_TARGET_DIR": str(target)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # pkg-a (changed) keeps every target; pkg-c only depends on it: its lib, bins and examples.
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
-                                         *LINT],
-                                        ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack",
-                                         *DEPENDENT]])
+        # Part 0 checks all selected members' production code (+ examples) in one unified resolve; Part 1 checks
+        # only the changed member's tests and benches (pkg-c's tests stay skipped).
+        self.assertEqual(self.calls(), [
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "cmux-workspace-hack",
+             *DEPENDENT],
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack", *OWN_TESTS]])
         # The panic ratchet after it lints the same resolve (#69780's handoff), not `--workspace`.
         self.assertEqual((target / ".cmux-clippy-workspace-scope").read_text(), "hack\n")
 
@@ -757,29 +760,32 @@ class ClippyChangedTests(unittest.TestCase):
     @_fork_case("ClippyChangedTests")
     def test_seeded_dependents_the_change_does_not_touch_skip_their_tests(self) -> None:
         # Job 142203384937 changed acpmux and checked its 10 dependents' tests and benches too (cmux-tui's 12 test
-        # targets: 5.2 of 15.5 min). A changed member keeps --all-targets; an untouched dependent gets lib, bins and
-        # examples, each run with the hack so both keep the seed's resolve.
+        # targets: 5.2 of 15.5 min). Part 0 checks all selected members' lib/bins/examples in one unified resolve
+        # (matching the panic ratchet's exact resolve), and Part 1 checks only the changed members' tests/benches.
         target = self.seed_hack()
         self.change("cmux-tui/crates/a/src/lib.rs")
         self.change("cmux-tui/crates/d/src/lib.rs")
         result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
-            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", "-p", "cmux-workspace-hack", *LINT],
-            ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack", *DEPENDENT]])
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
+             "-p", "cmux-workspace-hack", *DEPENDENT],
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", "-p", "cmux-workspace-hack",
+             *OWN_TESTS]])
 
     @_fork_case("ClippyChangedTests")
     def test_a_changed_member_that_fails_to_compile_stops_before_its_dependents(self) -> None:
-        # Cargo caches no failed unit: the dependents' run would compile pkg-a again only to fail on it.
+        # Cargo caches no failed unit: when production compilation fails, skip Part 1 (--tests --benches).
         target = self.seed_hack()
         self.change("cmux-tui/crates/a/src/lib.rs")
         result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target),
                                                                  "FAIL_PACKAGE": "pkg-a"})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p",
-                                         "cmux-workspace-hack", *LINT]])
-        self.assertIn("their dependents' check is not run", result.stdout)
-        self.assertIn("-p pkg-c -p pkg-d -p cmux-workspace-hack --lib --bins --examples", result.stdout)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c",
+                                         "-p", "pkg-d", "-p", "cmux-workspace-hack", *DEPENDENT]])
+        self.assertIn("production targets fail to compile; test/bench check is not run", result.stdout)
+        self.assertIn("-p pkg-a -p cmux-workspace-hack --tests --benches", result.stdout)
+        self.assertFalse((target / MODULE.RATCHET_HANDOFF_META).exists())
 
     @_fork_case("ClippyChangedTests")
     def test_a_dependent_that_fails_to_compile_fails_the_step(self) -> None:
@@ -788,7 +794,8 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target),
                                                                  "FAIL_PACKAGE": "pkg-c"})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(len(self.calls()), 2, self.calls())
+        self.assertEqual(len(self.calls()), 1, self.calls())
+        self.assertFalse((target / MODULE.RATCHET_HANDOFF_META).exists())
 
     @_fork_case("ClippyChangedTests")
     def test_an_unseeded_run_keeps_one_command_with_every_target(self) -> None:
@@ -803,14 +810,17 @@ class ClippyChangedTests(unittest.TestCase):
     def test_split_targets(self) -> None:
         hack, lint = "cmux-workspace-hack", ["--all-targets", "--", "-W", "x"]
         dep = ["--lib", "--bins", "--examples", "--", "-W", "x"]
+        own_tests = ["--tests", "--benches", "--", "-W", "x"]
         cargo = ["cargo", "clippy"]
         command = [*cargo, "-p", "a", "-p", "c", "-p", hack, *lint]
         self.assertEqual(MODULE.split_targets(command, {"a"}),
-                         [[*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
+                         [[*cargo, "-p", "a", "-p", "c", "-p", hack, *dep],
+                          [*cargo, "-p", "a", "-p", hack, *own_tests]])
         # The hack itself changed: it is a changed member, named once.
         self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {hack}),
-                         [[*cargo, "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
-        # Every changed member left out (ci-oops dropped it): only the dependents' run.
+                         [[*cargo, "-p", "c", "-p", hack, *dep],
+                          [*cargo, "-p", hack, *own_tests]])
+        # Every changed member left out (ci-oops dropped it): only the production run.
         self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {"a"}),
                          [[*cargo, "-p", "c", "-p", hack, *dep]])
         for whole in ([*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "a", "-p", "c", *lint],
@@ -1588,33 +1598,124 @@ class ClippyChangedTests(unittest.TestCase):
 
     @_fork_case("ClippyChangedTests")
     def test_a_hack_seeded_clippy_step_hands_the_ratchet_the_selection_plus_the_hack(self) -> None:
-        # With the workspace-hack the clippy step lints `-p SELECTION -p HACK` over the seed; the ratchet after it
-        # lints that same resolve, never `--workspace` (it would check every member, what #69312 removes).
-        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
-        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "hack")
-        self.base = self.git("rev-parse", "HEAD").strip()
-        self.members["crates/hack"] = "cmux-workspace-hack"
-        target = self.tmp / "target"
-        target.mkdir()
+        # With the workspace-hack the clippy step's Part 0 lints `-p SELECTION -p HACK --lib --bins --examples`
+        # (matching the ratchet's exact resolve), and Part 1 lints changed members' `--tests --benches`. The ratchet
+        # after it reuses Part 0's exact production JSONL with 0 cargo invocations, keeping only ratchet_reach().
+        target = self.seed_hack()
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        artifacts = "\n".join(json.dumps({"reason": "compiler-artifact", "target": {"kind": ["lib"]},
+                                         "package_id": f"path+file:///w/cmux-tui/crates/{d}#{name}@0.1.0"})
+                              for d, name in (("a", "pkg-a"), ("c", "pkg-c"), ("d", "pkg-d"),
+                                              ("hack", "cmux-workspace-hack")))
+        env = {"CARGO_TARGET_DIR": str(target), "ARTIFACTS": artifacts}
+        r1 = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        self.assertTrue((target / MODULE.RATCHET_HANDOFF_META).is_file())
+        out = self.tmp / "out" / "panic-clippy.jsonl"
+        r2 = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", r2.stdout)
+        calls = self.calls()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
+                                    "-p", "cmux-workspace-hack", *DEPENDENT])
+        self.assertEqual(calls[1], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
+                                    *OWN_TESTS])
+        # keep_packages dropped cmux-workspace-hack, keeping the exact ratchet_reach packages.
+        self.assertEqual(self.ratchet_packages(out), ["pkg-a", "pkg-c", "pkg-d"])
+        self.assertIn('"build-finished"', out.read_text())
+        self.assertEqual(self.ratchet_calls(), [self.judged(out)])
+        self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
+        self.assertFalse((target / MODULE.RATCHET_HANDOFF_META).exists())
+
+    @_fork_case("ClippyChangedTests")
+    def test_fused_ratchet_handoff_preserves_hidden_ratchet_diagnostics_and_compare_base(self) -> None:
+        # Pass 1 suppresses ratchet warnings from its own stderr/annotations, but MUST preserve them verbatim in the
+        # handoff JSONL so --panic-ratchet (including --compare-base base-lint fallback) sees identical diagnostics.
+        target = self.seed_hack()
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        env = {"CARGO_TARGET_DIR": str(target), "CLIPPY_JSON": "ratchet"}
+        r1 = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        self.assertNotIn("unwrap_used", "\n".join(line for line in r1.stdout.splitlines() if line.startswith("::")))
+        self.assertNotIn("unwrap()", r1.stderr)
+        out = self.tmp / "out" / "panic-clippy.jsonl"
+        r2 = self.run_check("--base", self.base, "--panic-ratchet", str(out), "--compare-base", env_extra=env)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", r2.stdout)
+        self.assertIn("clippy::unwrap_used", out.read_text())
+        self.assertEqual(len(self.calls()), 2, self.calls())
+
+        # When --compare-base finds HEAD over baseline in a touched file, Pass 2 reuses HEAD JSONL (0 cargo) and
+        # still runs cargo at the base commit cleanly.
+        self.log.unlink()
         (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        env2 = {"CARGO_TARGET_DIR": str(target), "ARTIFACTS": PKG_A_ARTIFACTS}
+        self.assertEqual(self.run_check("--base", self.base, env_extra=env2).returncode, 0)
+        out2 = self.tmp / "out" / "panic-compare.jsonl"
+        r3 = self.run_check("--base", self.base, "--panic-ratchet", str(out2), "--compare-base",
+                            env_extra={**env2, "RATCHET_RC": "1",
+                                       "RATCHET_UNTOUCHED_OUT": "  pkg-a: clippy::unwrap_used 2 > baseline 1\n"})
+        self.assertEqual(r3.returncode, 1, r3.stdout + r3.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", r3.stdout)
+        # 2 calls from Pass 1 + 1 base-commit call (0 HEAD calls in Pass 2).
+        self.assertEqual(len(self.calls()), 3, self.calls())
+        self.assertIn("--no-default-features", self.calls()[2])
+
+    @_fork_case("ClippyChangedTests")
+    def test_fused_ratchet_handoff_fails_closed_on_mismatches_and_disable_flag(self) -> None:
+        # Any mismatch (dirty tree, moved HEAD, altered flags/packages, or CMUX_CLIPPY_FUSE_RATCHET=0) must fail
+        # closed to running cargo clippy in --panic-ratchet.
+        target = self.seed_hack()
         self.change("cmux-tui/crates/a/src/lib.rs")
         env = {"CARGO_TARGET_DIR": str(target)}
-        self.run_check("--base", self.base, env_extra=env)
-        out = self.tmp / "out" / "panic-clippy.jsonl"
-        self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
-        calls = self.calls()
-        self.assertEqual(len(calls), 3, calls)
-        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
-                                    *LINT])
-        self.assertEqual(calls[1], ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "pkg-d",
-                                    "-p", "cmux-workspace-hack", *DEPENDENT])
-        # The ratchet's targets are the dependents' own: every unit it builds is Fresh after the two runs.
-        self.assertNotIn("--workspace", calls[2])
-        self.assertEqual(calls[2][calls[2].index("-p"):calls[2].index("--lib")],
-                         ["-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", "-p", "cmux-workspace-hack"])
-        self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
+
+        # 1) Dirty cmux-tui working tree between Pass 1 and Pass 2.
+        self.assertEqual(self.run_check("--base", self.base, env_extra=env).returncode, 0)
+        self.write("cmux-tui/crates/a/src/lib.rs", "pub fn dirty_uncommitted() {}\n")
+        out = self.tmp / "out" / "dirty.jsonl"
+        r = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("reusing production clippy JSON", r.stdout)
+        self.assertEqual(len(self.calls()), 3, self.calls())
+        self.git("checkout", "--", "cmux-tui")
+
+        # 2) HEAD moved between Pass 1 and Pass 2.
+        self.log.unlink()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.assertEqual(self.run_check("--base", self.base, env_extra=env).returncode, 0)
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn moved_head() {}\n")
+        out2 = self.tmp / "out" / "head-moved.jsonl"
+        r2 = self.run_check("--base", self.base, "--panic-ratchet", str(out2), env_extra=env)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertNotIn("reusing production clippy JSON", r2.stdout)
+        self.assertEqual(len(self.calls()), 3, self.calls())
+
+        # 3) Tampered meta flags mismatch.
+        self.log.unlink()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.assertEqual(self.run_check("--base", self.base, env_extra=env).returncode, 0)
+        meta_path = target / MODULE.RATCHET_HANDOFF_META
+        meta = json.loads(meta_path.read_text())
+        meta["flags"] = ["-W", "clippy::different"]
+        meta_path.write_text(json.dumps(meta))
+        out3 = self.tmp / "out" / "flags-mismatch.jsonl"
+        r3 = self.run_check("--base", self.base, "--panic-ratchet", str(out3), env_extra=env)
+        self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+        self.assertNotIn("reusing production clippy JSON", r3.stdout)
+        self.assertEqual(len(self.calls()), 3, self.calls())
+
+        # 4) CMUX_CLIPPY_FUSE_RATCHET=0 disables both writing and reusing handoff.
+        self.log.unlink()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        off = {**env, "CMUX_CLIPPY_FUSE_RATCHET": "0"}
+        self.assertEqual(self.run_check("--base", self.base, env_extra=off).returncode, 0)
+        self.assertFalse((target / MODULE.RATCHET_HANDOFF_META).exists())
+        out4 = self.tmp / "out" / "disabled.jsonl"
+        r4 = self.run_check("--base", self.base, "--panic-ratchet", str(out4), env_extra=off)
+        self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+        self.assertNotIn("reusing production clippy JSON", r4.stdout)
+        self.assertEqual(len(self.calls()), 3, self.calls())
 
     @_fork_case("ClippyChangedTests")
     def test_a_stale_lockfile_is_named_instead_of_a_lint(self) -> None:
