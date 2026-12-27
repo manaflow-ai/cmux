@@ -241,7 +241,8 @@ describe("Runtime perf: useBesideStack, scrollers, and spinnerClock", () => {
       await Promise.resolve();
       expect(rafScheduled).toBe(0);
 
-      // Visible page: scroll fade-in only animates ink (near stays 0), so --cmux-shown-scroller-near is never written.
+      // Visible page: scroll fade-in pins both channels once at fade start (so stylesheet resting rules
+      // cannot bleed through on the non-animating channel), then only animates ink across rAF frames.
       doc.documentElement.removeAttribute(PAGE_HIDDEN_ATTRIBUTE);
       writes.length = 0;
       scroller.setAttribute(SCROLLING_ATTRIBUTE, "");
@@ -252,8 +253,8 @@ describe("Runtime perf: useBesideStack, scrollers, and spinnerClock", () => {
       rafQueue.shift()!(140);
       rafQueue.shift()!(180);
       rafQueue.shift()!(250);
-      expect(writes.filter((p) => p === "--cmux-shown-scroller-ink").length).toBeGreaterThan(0);
-      expect(writes.filter((p) => p === "--cmux-shown-scroller-near").length).toBe(0);
+      expect(writes.filter((p) => p === "--cmux-shown-scroller-ink").length).toBeGreaterThan(1);
+      expect(writes.filter((p) => p === "--cmux-shown-scroller-near").length).toBe(1);
 
       stop();
     } finally {

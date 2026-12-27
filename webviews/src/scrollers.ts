@@ -177,16 +177,11 @@ export function followShownScrollerFade(
     // The fade's first frame draws where it starts. Left to the stylesheet, the frame the mark came in (or
     // went) painted the end look, then the first step drew the start again: full ink, none, then rising.
     // Leo, 2026-12-08: "the scroll thumb flickers intermittently".
-    if (animatesInk) writeInk(from.ink);
-    else if (lastInkText !== "") {
-      lastInkText = "";
-      element.style.removeProperty(INK_PROPERTY);
-    }
-    if (animatesNear) writeNear(from.near);
-    else if (lastNearText !== "") {
-      lastNearText = "";
-      element.style.removeProperty(NEAR_PROPERTY);
-    }
+    // Pin both starting values inline once before rAF steps begin so stylesheet resting rules
+    // cannot bleed through on the non-animating channel during a fade (e.g. near-fade / near-thin),
+    // while `step()` only updates whichever channel actually animates.
+    writeInk(from.ink);
+    writeNear(from.near);
     // Use the frames' own clock: frame time can differ from performance.now (inspector-slowed animations), which left the fade stuck at its first step.
     let start: number | undefined;
     const step = (now: number) => {
