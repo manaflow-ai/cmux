@@ -465,16 +465,7 @@ public final class CloudAuth {
     @ObservationIgnored public var openSignInInApp: (@MainActor (URL) -> Bool)?
 
     /// The hosted page of the last sign-in opened in a cmux tab.
-    @ObservationIgnored private var signInPage: URL?
-
-    /// Whether a cmux tab's `url` may finish the sign-in in progress: only this build's exact callback, from the tab
-    /// opened for it (`pages`: the flow pages that tab began at) and with its state. Nil: a link in another scheme. For
-    /// a build that does not register its sign-in scheme, whose links macOS would give to another app.
-    public func acceptsTabCallback(_ url: URL, from pages: [URL]) -> Bool? {
-        guard url.scheme?.lowercased() == configuration.callbackScheme.lowercased() else { return nil }
-        guard configuration.isExactCallback(url), let signInPage, pages.contains(signInPage) else { return false }
-        return browserSignIn.awaitsCallback(url)
-    }
+    @ObservationIgnored var signInPage: URL?
 
     /// Hosted browser sign-in; returns whether the app ended signed in.
     /// Every entry point (Settings, the palette, the sidebar, the Cloud page)
@@ -489,10 +480,7 @@ public final class CloudAuth {
     @discardableResult
     public func beginSignIn(selectAccount: Bool = false) -> Task<Bool, Never> {
         guard !captureCleanupActive else { return Task { false } }
-        var inApp: (@MainActor (URL) -> Bool)?
-        if !usesCaptureFixture, let open = openSignInInApp {
-            inApp = { [weak self] url in self?.signInPage = url; return open(url) }
-        }
+        let inApp = usesCaptureFixture ? nil : tabSignInOpener
         switch signInWindow().place(defaultBrowser: CloudSignInWindow.currentDefaultBrowser(), inApp: inApp != nil) {
         case .inApp:
             // The page's `<scheme>://auth-callback` comes back from the tab through the app's open-URL route
@@ -509,13 +497,9 @@ public final class CloudAuth {
     /// way on when the popup shows nothing); false when none is in progress.
     @discardableResult
     public func continueSignInInBrowser() -> Bool {
-        guard !captureCleanupActive, !usesCaptureFixture, configuration.callbackComesBack(),
-              let url = browserSignIn.activeAttemptSignInURL else { return false }
+        guard !captureCleanupActive, !usesCaptureFixture, let url = signInURLForBrowser else { return false }
         return NSWorkspace.shared.openInForeground(url)
     }
-
-    /// Ends the sign-in in progress.
-    public func cancelSignIn() { browserSignIn.cancelSignIn() }
 
     /// ``signIn(selectAccount:)`` for a waiter that may give up: cancelling the task that awaits it
     /// ends the sign-in in progress, so the next sign-in opens a fresh one instead of reusing it.
