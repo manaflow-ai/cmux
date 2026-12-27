@@ -264,11 +264,11 @@ export function useBesideStack(
     const sizes = createSharedResizeObserver(paint);
     const observedParts = new Set<Element>();
     // A new surface (a tray that opens) is sized from its first frame; a ghost tray removed frees
-    // the room it held. Coalesce the mask paint onto the animation frame so streaming DOM bursts
-    // never force synchronous style+layout reflows inside the MutationObserver microtask.
+    // the room it held. Paint synchronously when visible so the floating mask stays lock-step with
+    // dock DOM changes (zero 1-frame mask lag), while still short-circuiting when hidden.
     const children = new MutationObserver(() => {
       observeParts();
-      nextFrame();
+      paint();
     });
     // The asks stack's parts come and go inside it (an ask answered or dismissed), so its subtree's
     // children are watched as well, and each of its parts is sized.
@@ -301,16 +301,17 @@ export function useBesideStack(
         }
       }
     };
-    // Consolidated attribute observer for both dock `data-card` changes and ancestor attribute
-    // shifts, rAF-coalesced via nextFrame so bursts never trigger multiple forced layouts per frame.
+    // Consolidated attribute observer: dock `data-card` changes paint synchronously when visible
+    // (keeping the mask lock-step with the card), while ancestor attribute shifts skip non-layout
+    // scrollbar/aria attrs and coalesce onto the next animation frame.
     const attrObserver = new MutationObserver((records) => {
       let shouldRepaint = false;
       for (let i = 0; i < records.length; i += 1) {
         const record = records[i]!;
         const target = record.target;
         if (target === dock || dock.contains(target)) {
-          shouldRepaint = true;
-          break;
+          paint();
+          return;
         }
         const attr = record.attributeName;
         if (attr === PAGE_HIDDEN_ATTRIBUTE) {
@@ -337,7 +338,7 @@ export function useBesideStack(
     attrObserver.observe(dock, { attributes: true, attributeFilter: ["data-card"], subtree: true });
     // Only a surface's own motion moves it; the composer's hovers and the tray's count rolls do not.
     const settled = (event: Event) => {
-      if (event.target instanceof Element && event.target.matches(SURFACE)) nextFrame();
+      if (event.target instanceof Element && event.target.matches(SURFACE)) paint();
     };
     dock.addEventListener("animationend", settled);
     dock.addEventListener("transitionend", settled);

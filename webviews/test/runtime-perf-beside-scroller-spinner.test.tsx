@@ -43,7 +43,7 @@ afterAll(async () => {
 });
 
 describe("Runtime perf: useBesideStack, scrollers, and spinnerClock", () => {
-  test("useBesideStack coalesces streaming dock mutations to 1 rAF, ignores non-layout ancestor attrs, and pauses while hidden", async () => {
+  test("useBesideStack coalesces ancestor layout mutations to 1 rAF, ignores non-layout ancestor attrs, and pauses while hidden", async () => {
     const rafQueue = new Map<number, FrameRequestCallback>();
     let nextRafId = 1;
     let rafCalls = 0;
@@ -124,18 +124,12 @@ describe("Runtime perf: useBesideStack, scrollers, and spinnerClock", () => {
       computedStyleCalls = 0;
       rafCalls = 0;
 
-      // Burst of 20 streaming dock child mutations + data-card mutations + transitionend events.
+      // Burst of 20 layout-affecting ancestor attribute mutations coalesces to 1 rAF (0 sync reads).
       for (let i = 0; i < 20; i += 1) {
-        const badge = dom.window.document.createElement("div");
-        badge.className = "acpmux-notice";
-        dock.append(badge);
-        badge.remove();
-        tray.setAttribute("data-card", i % 2 === 0 ? "1" : "0");
-        tray.dispatchEvent(new dom.window.Event("transitionend", { bubbles: true }));
+        shell.setAttribute("data-layout-density", i % 2 === 0 ? "compact" : "default");
       }
       await Promise.resolve();
 
-      // Zero synchronous forced style reads inside MutationObserver microtasks; all coalesced to 1 rAF!
       expect(computedStyleCalls).toBe(0);
       expect(rafCalls).toBe(1);
       flushRaf();
