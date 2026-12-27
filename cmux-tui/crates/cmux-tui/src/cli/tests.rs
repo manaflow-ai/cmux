@@ -32,6 +32,8 @@ fn agent_session_commands_share_engine_arguments_and_preserve_app_commands() {
         "new",
         "guide",
         "stop",
+        "accounts",
+        "switch-account",
     ] {
         let args = strings(&["agent", "--json", verb, "--", "--literal"]);
         assert!(agent_engine_requested(&args), "{verb}");
@@ -433,6 +435,8 @@ mod remote_cli_docs {
         assert!(app::parse(&args).is_ok());
         assert!(cloud_help::overview(false).contains("vm <action>"));
         assert!(AGENT_HELP.contains("agent open-tab"));
+        assert!(AGENT_HELP.contains("agent accounts"));
+        assert!(AGENT_HELP.contains("agent switch-account"));
         assert!(AGENT_HELP.contains("agent open <session id> [--name NAME] [--key UUID] [--cwd DIR] [--host HOST] [--group GROUP] [--placement top] [--focus]"));
     }
 

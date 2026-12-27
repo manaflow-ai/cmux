@@ -223,6 +223,8 @@ pub fn owns_word(word: &str) -> bool {
             | "gh-write"
             | "pr-wait"
             | "ci"
+            | "accounts"
+            | "switch-account"
     ) || aliases::GROUPS.iter().any(|group| group.contains(&word))
     {
         return true;
@@ -990,6 +992,13 @@ pub enum Command {
     /// switch the default, remove, list, and which providers are ready.
     #[command(subcommand)]
     Account(crate::cli::account::AccountCmd),
+    /// List configured accounts across Claude, Codex/ChatGPT, and Antigravity/Gemini with
+    /// route IDs, status, live chat counts, and optional 5h + weekly usage (`--usage`).
+    Accounts(crate::cli::accounts::AccountsArgs),
+    /// Manually switch or baton-pass agent chat(s) onto another account route across Claude,
+    /// Codex/ChatGPT, Antigravity/Gemini, and owner-connected peer / Cloud V3 chats.
+    #[command(name = "switch-account")]
+    SwitchAccount(crate::cli::switch_account::SwitchAccountArgs),
     /// Everything else about one session: info, cancel, stop, rename, fork, set, allow, deny, answer, export, import, tail, queue.
     #[command(subcommand, aliases = aliases::SESSION)]
     Session(SessionCmd),

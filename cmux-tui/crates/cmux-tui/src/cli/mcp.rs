@@ -17,6 +17,7 @@
 use cmux_json::JsonSet as _;
 
 mod action_tools;
+mod agent_account_tools;
 mod agent_dispatch_tools;
 mod agent_events_tool;
 mod agent_tools;
@@ -1477,6 +1478,9 @@ impl<B: Backend> Server<B> {
             return Ok(result);
         }
         if let Some(result) = usage_insights_tool::call(name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = agent_account_tools::call(&self.backend, name, &arguments) {
             return Ok(result);
         }
         if let Some(result) = token_tools::call(name, &arguments) {
