@@ -11,15 +11,15 @@ enum UserOnlySettingConfirmation {
     static func install(_ settings: SettingsController, services: AppServices) {
         settings.userOnlyConfirmation = { [weak services] key, value in
             guard let services else { return false }
-            let prompt = DestructiveConfirmation.Prompt(
-                title: ConfirmationStrings.userOnlySettingTitle(key), body: Self.body(key: key, value: value),
-                button: ConfirmationStrings.userOnlySettingButton)
             // SECURITY: a security setting's confirm counts only from the person's own input (``SettingsSchema/needsPersonHere(_:)``).
-            let confirmed = await ask(prompt, services: services), personOnly = SettingsSchema.needsPersonHere(CmuxConfigFile.keyPath(from: key))
+            let confirmed = await ask(prompt(key: key, value: value), services: services), personOnly = SettingsSchema.needsPersonHere(CmuxConfigFile.keyPath(from: key))
             return confirmed && personOnly ? await personHere(SettingsSchema.protectedChangeReason([key]), services) : confirmed
         }
         settings.personGate.ask = { [weak services] reason in if let services { await personHere(reason, services) } else { false } }
     }
+
+    static func spec(key: String, value: JSONValue?) -> CmuxDialogSpec { DestructiveConfirmation.spec(prompt(key: key, value: value)) }
+    static func prompt(key: String, value: JSONValue?) -> DestructiveConfirmation.Prompt { .init(title: ConfirmationStrings.userOnlySettingTitle(key), body: body(key: key, value: value), button: ConfirmationStrings.userOnlySettingButton) }
 
     /// SECURITY: the person's own click or key makes this choice, else Touch ID or the login password (assistive technology).
     private static func personHere(_ reason: String, _ services: AppServices) async -> Bool {

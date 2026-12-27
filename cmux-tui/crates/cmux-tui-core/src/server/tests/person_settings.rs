@@ -262,6 +262,47 @@ fn an_undo_shows_each_change_it_makes() {
     assert_eq!(rig.file(), json!({}));
 }
 
+/// The app writes as `app` once it saw the person. Its `user` is a claim like any other: so an undo it
+/// has not asked about yet tells it that a security setting is in there.
+#[test]
+fn the_app_that_did_not_see_the_person_changes_no_security_setting() {
+    let rig = rig("unseen", true);
+    let app = rig.app();
+    let on = |origin: &str| json!({"key": PAIRING, "value": true, "origin": origin});
+    refused(&rig.send(&app, "settings.set", on("user")));
+    assert_eq!(rig.send(&app, "settings.set", on("app"))["ok"], true);
+    refused(&rig.send(&app, "settings.undo", json!({"origin": "user"})));
+    assert_eq!(rig.send(&app, "settings.undo", json!({"origin": "app"}))["ok"], true);
+    let free = json!({"key": FREE, "value": ["a"], "origin": "user"});
+    assert_eq!(rig.send(&app, "settings.set", free)["ok"], true);
+    assert_eq!(rig.send(&app, "settings.undo", json!({"origin": "user"}))["ok"], true);
+}
+
+/// A file from before a security setting got its name still counts by the old one: whoever takes the
+/// old name away turns Computer Use on again.
+#[test]
+fn an_old_name_of_a_security_setting_is_that_setting() {
+    let old = r#"{"computerUse": {"enabled": false}}"#;
+    let path = json!(["computerUse", "enabled"]);
+    for origin in ["cli", "mcp", "user"] {
+        for (operation, mut params) in [
+            ("settings.reset", json!({"key": "computerUse.enabled"})),
+            ("settings.edit", json!({"edits": [{"op": "reset", "path": path.clone()}]})),
+            ("settings.reset", json!({"key": "computerUse"})),
+            ("settings.reset_all", json!({})),
+        ] {
+            let rig = rig_with("oldname", true, Some(old));
+            params["origin"] = json!(origin);
+            let reply = rig.send(&rig.unproved(), operation, params);
+            assert_eq!(reply["ok"], false, "{operation} {origin}: {reply}");
+            assert_eq!(rig.file(), json!({"computerUse": {"enabled": false}}));
+        }
+    }
+    let rig = rig_with("oldapp", true, Some(old));
+    let params = json!({"key": "computerUse.enabled", "origin": "app"});
+    assert_eq!(rig.send(&rig.app(), "settings.reset", params)["ok"], true);
+}
+
 /// A server has no cmux app to prove the person: its terminal keeps the setting.
 #[test]
 fn a_machine_with_no_app_keeps_its_terminal() {

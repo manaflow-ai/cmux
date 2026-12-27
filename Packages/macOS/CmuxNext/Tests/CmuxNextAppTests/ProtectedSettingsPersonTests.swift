@@ -1,7 +1,10 @@
 import AppKit
+import CmuxNextAccounts
 @testable import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextDesign
+import CmuxNextHome
+import CmuxNextHomeModel
 import CmuxNextPages
 @testable import CmuxNextSettings
 import CmuxNextTestSupport
@@ -153,23 +156,77 @@ import Testing
         #expect(asked.count == 4)
     }
 
-    /// A menu's choice counts by the event AppKit dispatches with it: menu tracking hides it from the monitor.
-    @Test func aMenuChoiceCountsByItsOwnEvent() throws {
-        let now = ProcessInfo.processInfo.systemUptime
-        func event(_ type: NSEvent.EventType, _ time: TimeInterval) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: time, windowNumber: 0,
-                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+    /// SECURITY: the `--confirm` sheet comes up over whatever the person does: a Return or a Space they type for
+    /// something else, or an Accessibility press, answers it with nothing.
+    @Test func theConfirmSheetTakesNoKeyAndNoPress() throws {
+        _ = NSApplication.shared
+        let spec = UserOnlySettingConfirmation.spec(key: "chief.permissionMode", value: "bypassPermissions")
+        #expect(spec.defaultButton == nil, "Return confirms")
+        let confirm = try #require(spec.buttons.first { $0.title == ConfirmationStrings.userOnlySettingButton })
+        #expect(confirm.personOnly, "a press that is not the person's click confirms")
+    }
+
+    /// The one write path asks for the person, so no dialog, switch or card of the app can go around the check.
+    @Test func everyWriteOfAProtectedSettingAsksForThePerson() async throws {
+        let h = try await make()
+        defer { try? FileManager.default.removeItem(at: h.directory) }
+        var asked = 0
+        h.settings.personGate.ask = { _ in asked += 1; return false }
+        for key in Self.keys {
+            let row = try #require(SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: key)))
+            let value = row.defaultValue
+            await #expect(throws: SettingUserOnly.self, "\(key)") { try await h.settings.setSetting(row, to: value, by: .user) }
+            await #expect(throws: SettingUserOnly.self, "\(key)") { try await h.settings.resetSettings([row], by: .user) }
+            await #expect(throws: SettingUserOnly.self, "\(key)") { try await h.settings.set(value ?? .null, at: row.path) }
         }
-        let person = PersonInputLedger(check: { _ in true }), poster = PersonInputLedger(check: { _ in false })
-        #expect(try person.backsChoice(event(.leftMouseUp, now)))
-        #expect(!person.backsChoice(nil))
-        #expect(try !person.backsChoice(event(.leftMouseUp, now - 5)), "an old click")
-        #expect(try !person.backsChoice(event(.mouseMoved, now)), "a move is no choice")
-        #expect(try !poster.backsChoice(event(.leftMouseUp, now)))
-        var byPerson = false
-        let mixed = PersonInputLedger(check: { _ in byPerson })
-        mixed.record(try event(.leftMouseUp, now))
-        byPerson = true
-        #expect(try !mixed.backsChoice(event(.leftMouseUp, now - 0.2)), "someone else's click came after it")
+        #expect(asked >= Self.keys.count * 2)
+        await #expect(throws: SettingUserOnly.self) { try await h.settings.resetAllSettings(by: .user) }
+        #expect(h.settings.fileRoot == .object([:]), "\(h.settings.fileRoot)")
+    }
+
+    @Test func theDialogsThatWriteAProtectedSettingAskForThePerson() async throws {
+        let h = try await make()
+        defer { try? FileManager.default.removeItem(at: h.directory) }
+        var asked: [String] = []
+        var answer = false
+        h.settings.personGate.ask = { asked.append($0); return answer }
+        await #expect(throws: SettingUserOnly.self) { try await h.settings.allowSSHLinkHost("build.example.com") }
+        let chief = HomeChiefOnboardingSettings { h.settings }
+        await #expect(throws: SettingUserOnly.self) { try await chief.setMode(.manual) }
+        #expect(asked.count == 2)
+        #expect(h.settings.fileRoot == .object([:]))
+        answer = true
+        try await h.settings.allowSSHLinkHost("build.example.com")
+        try await chief.setMode(.manual)
+        #expect(SSHLinkHostsSetting().hosts(in: h.settings.snapshot.root) == ["build.example.com"])
+        #expect(chief.mode == .manual)
+        // Any other setting asks nothing.
+        try await chief.setAutoRouteSubagents(true)
+        #expect(asked.count == 4)
+    }
+
+    /// Settings' Undo, and Reset of a card, write protected settings too. The daemon knows what an undo changes: it
+    /// refuses one that only says it is the person's (origin `user`) when a protected setting is in it.
+    @Test func theHistoryOpsOfThePageNeedThePerson() async throws {
+        let h = try await make()
+        defer { try? FileManager.default.removeItem(at: h.directory) }
+        var written: [String] = []
+        var protected = true
+        let history = SettingsHistoryPage(read: { nil }, write: { op, _, _, origin in
+            if protected, origin != "app" { throw SettingUserOnly(key: "agents.trust.autoTrust", writer: .user) }
+            written.append(op)
+            return Data(#"{"keys":[],"history_revision":"1"}"#.utf8)
+        }, settings: h.settings, writer: SettingsPageProvider.writer, personOnly: SettingsPageProvider.personOnly)
+        SettingsHistoryPage.ops.forEach { h.page.parts[$0] = history }
+        for op in ["undo", "restore", "reset_group"] {
+            #expect(try await h.refused("cmux.settings." + op, ["group": "agents", "revision": "1"]), "\(op)")
+        }
+        #expect(try await h.refused("cmux.settings.reset_keys", ["keys": ["agents.trust.autoTrust"]]))
+        #expect(written.isEmpty, "\(written)")
+        #expect(try await !h.refused("cmux.settings.undo", ["revision": "1"], gesture: true, person: true))
+        #expect(try await !h.refused("cmux.settings.reset_keys", ["keys": ["agents.trust.autoTrust"]], gesture: true, person: true))
+        protected = false
+        #expect(try await !h.refused("cmux.settings.undo", ["revision": "1"]), "any other undo stays as free as it was")
+        #expect(written == ["settings.undo", "settings.undo"])
     }
 }

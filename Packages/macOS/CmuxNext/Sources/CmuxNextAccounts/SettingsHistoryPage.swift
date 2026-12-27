@@ -21,7 +21,7 @@ public final class SettingsHistoryPage: PageProvider {
     /// `settings.history` as JSON, nil when the daemon cannot answer (``DaemonSettingsFile/history()``).
     private let read: @MainActor () async throws -> Data?
     /// A history write as the person (``DaemonSettingsFile/historyWrite(_:params:idempotencyKey:)``).
-    private let write: @MainActor (_ operation: String, _ params: Data, _ idempotencyKey: String) async throws -> Data?
+    private let write: @MainActor (_ operation: String, _ params: Data, _ idempotencyKey: String, _ origin: String) async throws -> Data?
     private let settings: SettingsController
     /// Who the call writes for (the Settings page is the person, ``SettingWriter/user``).
     private let writer: @MainActor (PageCallContext) -> SettingWriter
@@ -29,7 +29,7 @@ public final class SettingsHistoryPage: PageProvider {
     private let personOnly: PageError
 
     public init(read: @escaping @MainActor () async throws -> Data?,
-                write: @escaping @MainActor (_ operation: String, _ params: Data, _ idempotencyKey: String) async throws -> Data?,
+                write: @escaping @MainActor (_ operation: String, _ params: Data, _ idempotencyKey: String, _ origin: String) async throws -> Data?,
                 settings: SettingsController,
                 writer: @escaping @MainActor (PageCallContext) -> SettingWriter, personOnly: PageError) {
         self.read = read
@@ -68,7 +68,7 @@ public final class SettingsHistoryPage: PageProvider {
         let answer: Data?
         do {
             answer = try await write("settings." + op.dropFirst("cmux.settings.".count),
-                                    JSONEncoder().encode(JSONValue.object(fields)), key)
+                                    JSONEncoder().encode(JSONValue.object(fields)), key, "app")
         } catch {
             throw PageError.failed(error, code: "cmux.settings.history_refused")
         }
