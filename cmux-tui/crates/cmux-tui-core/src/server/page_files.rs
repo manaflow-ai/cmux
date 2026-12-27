@@ -207,10 +207,11 @@ fn lookup_archive_file(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8
     }
     let mut header = [0u8; 12];
     file.read_exact(&mut header).ok()?;
-    if &header[..8] != PACKED_ARCHIVE_MAGIC {
+    let [m0, m1, m2, m3, m4, m5, m6, m7, c0, c1, c2, c3] = header;
+    if &[m0, m1, m2, m3, m4, m5, m6, m7] != PACKED_ARCHIVE_MAGIC {
         return None;
     }
-    let count = u64::from(u32::from_le_bytes(header[8..12].try_into().ok()?));
+    let count = u64::from(u32::from_le_bytes([c0, c1, c2, c3]));
     let table_end =
         PACKED_ARCHIVE_HEADER_BYTES.checked_add(count.checked_mul(PACKED_ARCHIVE_ENTRY_BYTES)?)?;
     if count == 0 || table_end > file_len {
@@ -226,8 +227,9 @@ fn lookup_archive_file(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8
         let rec_off = PACKED_ARCHIVE_HEADER_BYTES + mid * PACKED_ARCHIVE_ENTRY_BYTES;
         file.seek(SeekFrom::Start(rec_off)).ok()?;
         file.read_exact(&mut rec).ok()?;
-        let name_off = u64::from(u32::from_le_bytes(rec[0..4].try_into().ok()?));
-        let name_len = u64::from(u32::from_le_bytes(rec[4..8].try_into().ok()?));
+        let [n0, n1, n2, n3, nl0, nl1, nl2, nl3, d0, d1, d2, d3, dl0, dl1, dl2, dl3] = rec;
+        let name_off = u64::from(u32::from_le_bytes([n0, n1, n2, n3]));
+        let name_len = u64::from(u32::from_le_bytes([nl0, nl1, nl2, nl3]));
         if name_off < table_end
             || name_len > PACKED_ARCHIVE_MAX_NAME_BYTES
             || name_off.checked_add(name_len)? > file_len
@@ -239,8 +241,8 @@ fn lookup_archive_file(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8
         file.read_exact(&mut name_buf).ok()?;
         match name_buf.as_slice().cmp(target_name) {
             Ordering::Equal => {
-                let data_off = u64::from(u32::from_le_bytes(rec[8..12].try_into().ok()?));
-                let data_len = u64::from(u32::from_le_bytes(rec[12..16].try_into().ok()?));
+                let data_off = u64::from(u32::from_le_bytes([d0, d1, d2, d3]));
+                let data_len = u64::from(u32::from_le_bytes([dl0, dl1, dl2, dl3]));
                 if data_off < table_end
                     || data_len > PAGE_FILE_MAX_BYTES
                     || data_off.checked_add(data_len)? > file_len

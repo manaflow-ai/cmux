@@ -66,18 +66,19 @@ fn make_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
-fn deflate_raw(bytes: &[u8]) -> Vec<u8> {
+fn deflate_raw(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
-    encoder.write_all(bytes).unwrap();
-    encoder.finish().unwrap()
+    encoder.write_all(bytes)?;
+    encoder.finish()
 }
 
 #[test]
-fn archived_shared_chunks_are_served_inflated_and_archive_itself_is_refused() {
+fn archived_shared_chunks_are_served_inflated_and_archive_itself_is_refused()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = packed_tree("archive");
-    let js = deflate_raw(b"export const chunk = 'from-archive';");
-    let css = deflate_raw(b".card{color:red}");
-    let stale = deflate_raw(b"stale");
+    let js = deflate_raw(b"export const chunk = 'from-archive';")?;
+    let css = deflate_raw(b".card{color:red}")?;
+    let stale = deflate_raw(b"stale")?;
     let archive = make_archive(&[
         ("chunk-aaa.js", &js),
         ("page-settings.css", &css),
@@ -85,33 +86,42 @@ fn archived_shared_chunks_are_served_inflated_and_archive_itself_is_refused() {
         ("kept.js", &stale),
         ("corrupt.js", &[0xff, 0xff, 0xff, 0xff]),
     ]);
-    std::fs::write(root.join("__shared/chunks.pack"), archive).unwrap();
+    std::fs::write(root.join("__shared/chunks.pack"), archive)?;
 
-    let (js_file, js_body) = page_file(&root, "/pages/__shared/chunk-aaa.js?v=2").unwrap();
+    let (js_file, js_body) =
+        page_file(&root, "/pages/__shared/chunk-aaa.js?v=2").ok_or("missing chunk-aaa.js")?;
     assert_eq!(js_body, b"export const chunk = 'from-archive';");
     assert_eq!(content_type(&js_file), "text/javascript; charset=utf-8");
 
-    let (css_file, css_body) = page_file(&root, "/pages/__shared/page-settings.css").unwrap();
+    let (css_file, css_body) =
+        page_file(&root, "/pages/__shared/page-settings.css").ok_or("missing page-settings.css")?;
     assert_eq!(css_body, b".card{color:red}");
     assert_eq!(content_type(&css_file), "text/css; charset=utf-8");
 
     // Precedence: raw file and sibling .deflate win over chunks.pack.
-    let (_, kept) = page_file(&root, "/pages/__shared/kept.js").unwrap();
+    let (_, kept) = page_file(&root, "/pages/__shared/kept.js").ok_or("missing kept.js")?;
     assert_eq!(kept, b"export const kept = 1;");
-    let (_, from_deflate) = page_file(&root, "/pages/__shared/page-settings.js").unwrap();
+    let (_, from_deflate) =
+        page_file(&root, "/pages/__shared/page-settings.js").ok_or("missing page-settings.js")?;
     assert_eq!(from_deflate, b"export const settings = 'packed';");
 
     // Direct requests for chunks.pack, missing entries, and corrupt payloads are refused.
     assert!(page_file(&root, "/pages/__shared/chunks.pack").is_none());
     assert!(page_file(&root, "/pages/__shared/missing.js").is_none());
     assert!(page_file(&root, "/pages/__shared/corrupt.js").is_none());
-    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    if let Some(parent) = root.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+    Ok(())
 }
 
 #[test]
-fn corrupt_chunks_pack_header_is_rejected_cleanly() {
+fn corrupt_chunks_pack_header_is_rejected_cleanly() -> Result<(), Box<dyn std::error::Error>> {
     let root = packed_tree("bad-archive");
-    std::fs::write(root.join("__shared/chunks.pack"), b"BADMAGIC1234").unwrap();
+    std::fs::write(root.join("__shared/chunks.pack"), b"BADMAGIC1234")?;
     assert!(page_file(&root, "/pages/__shared/chunk-aaa.js").is_none());
-    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    if let Some(parent) = root.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+    Ok(())
 }
