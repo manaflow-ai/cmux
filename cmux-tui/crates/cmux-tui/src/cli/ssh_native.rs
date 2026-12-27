@@ -266,12 +266,13 @@ pub(super) fn rpc_params(request: &NativeSshRequest) -> Value {
     Value::Object(params)
 }
 
-/// Names the workspace the command ran in, so the new one goes right below that one.
-pub(super) fn name_caller(params: &mut Value, workspace: Option<String>) {
-    if let Some(workspace) = workspace.filter(|id| !id.trim().is_empty())
+/// Names where the command ran (`params.caller`), so the app puts the new
+/// workspace where Cmd-N in that workspace would.
+pub(super) fn name_caller(params: &mut Value, env: impl Fn(&str) -> Option<String>) {
+    if let Some(caller) = app::caller_from(env)
         && let Some(params) = params.as_object_mut()
     {
-        params.insert("workspace".into(), json!(workspace));
+        params.insert("caller".into(), caller);
     }
 }
 
@@ -308,9 +309,7 @@ fn open_native(global: &GlobalArgs, request: &NativeSshRequest) -> i32 {
         Err(error) => return wire::print_local_error(&error, global.output, 3),
     };
     let mut params = rpc_params(request);
-    if matches!(pane_context::innermost(), pane_context::Innermost::AppPane) {
-        name_caller(&mut params, std::env::var("CMUX_WORKSPACE_ID").ok());
-    }
+    name_caller(&mut params, |key| std::env::var(key).ok());
     match app::exchange(&mut stream, "remote.ssh", params, app::WAITING_RUN_TIMEOUT) {
         Ok(Ok(result)) => print_success(global.output, request, &result),
         Ok(Err(error)) if is_method_not_found(&error) => {

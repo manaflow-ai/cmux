@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import type { FromMachine, StoredEvent, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
 import { MODEL_LOGIN_EVENT, MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { Control } from "../server/control/src/control.ts";
@@ -53,6 +53,55 @@ function fakeLink(c: Control, machineId: string) {
 }
 
 const errors = (c: Control, id: string) => c.events(id).filter((e) => e.ev.t === "error") as (StoredEvent & { ev: { t: "error"; message: string; code?: string; details?: Record<string, unknown> } })[];
+
+test("prompt delivery across overlapping links uses the same ID and expires after two minutes", async () => {
+  const dataDir = tempDir("prompt-overlap");
+  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver: idle });
+  try {
+    const c = app.control;
+    const { id, sessionId } = c.createThread({ agent: "echo" });
+    const machineId = await until(() => c.getThread(id)?.machineId);
+    const dial = () => {
+      const socket = fakeLink(c, machineId);
+      socket.say({ op: "hello", machineId, version: 1, warm: {}, takesOnce: true });
+      return { ...socket, prompts: () => socket.got.flatMap((m) => m.op === "session.prompt" ? [m.mid] : []) };
+    };
+    const old = dial();
+    await until(() => old.starts().length === 1);
+    old.say({ op: "session.ready", sessionId, warmHit: false, ms: 1, seq: ["boot", 1] });
+    const now = Date.now();
+    setSystemTime(now);
+    const first = await c.prompt(id, "first");
+    expect(old.prompts()).toEqual([first]);
+    // Lost confirmation. At the inclusive boundary a new socket gets the same
+    // delivery. An acknowledgement arriving late makes subsequent dials quiet.
+    setSystemTime(now + 120_000);
+    const current = dial();
+    expect(current.prompts()).toEqual([first]);
+    old.say({ op: "session.got", mid: first });
+    const began: FromMachine = { op: "session.event", sessionId, seq: ["boot", 2], ev: { t: "turn_start", id: first } };
+    current.say(began);
+    current.say({ op: "session.event", sessionId, seq: ["boot", 3], ev: { t: "text", text: "one" } });
+    old.say(began);
+    expect(c.events(id).filter(({ ev }) => ev.t === "turn_start")).toHaveLength(1);
+    current.say({ op: "session.event", sessionId, seq: ["boot", 4], ev: { t: "turn_end", stop: "end_turn" } });
+    old.close();
+    const next = dial();
+    expect(next.prompts()).toEqual([]);
+    current.close();
+    const last = await c.prompt(id, "last");
+    expect(last).not.toBe(first);
+    expect(next.prompts()).toEqual([last]);
+    setSystemTime(now + 240_001);
+    const back = dial();
+    expect(back.prompts()).toEqual([]);
+    expect(c.events(id).flatMap(({ ev }) => ev.t === "user" ? [ev.id] : [])).toEqual([first, last]);
+  } finally {
+    setSystemTime();
+    await app.stop();
+    removeDir(dataDir);
+  }
+});
 
 test("a session start sent into a link that died goes again when the machine links again, and never after the session is ready", async () => {
   const dataDir = tempDir("relink-start");
