@@ -40,7 +40,6 @@ public struct UnderageView: View {
                            isLoading: isChecking, action: checkAgain)
                 .accessibilityIdentifier("age.check-again")
         }
-        .accessibilityIdentifier("age.underage")
     }
 
     private var message: AttributedString {
