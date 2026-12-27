@@ -82,6 +82,24 @@ impl Rpc {
         r["result"]["_meta"]["acpmux"]["personChallenge"].clone()
     }
 
+    /// A `_acpmux/person_prove` whose proof this daemon's key does not answer: its id. The daemon
+    /// holds it with no answer until the connection closes (a key it answers may still come,
+    /// `PersonGate::proves_when_keyed`), so nothing waits for one. It was checked, in order,
+    /// before the next request on this connection.
+    async fn wrong_proof(&mut self, proof: &str) -> i64 {
+        self.send("_acpmux/person_prove", json!({"proof": proof})).await
+    }
+
+    /// `prove` ([`Rpc::wrong_proof`]) made this connection nothing: a request after it is
+    /// answered and refused as anybody's, and `prove` itself was not answered as proven.
+    async fn still_nobody(&mut self, prove: i64, session: &str) {
+        let wide = json!({"sessionId": session, "policy": "approve-all"});
+        let r = self.call("_acpmux/set_policy", wide).await;
+        assert_eq!(reason(&r), REASON, "{r}");
+        let answered = self.notes.iter().find(|v| v.get("id") == Some(&json!(prove)));
+        assert!(answered.is_none(), "a wrong proof was answered: {answered:?}");
+    }
+
     async fn line(&mut self) -> Value {
         let line = tokio::time::timeout(Duration::from_secs(30), self.lines.next_line())
             .await
@@ -105,13 +123,17 @@ impl Rpc {
     }
 
     async fn reply(&mut self, id: i64) -> Value {
-        loop {
-            let v = self.line().await;
-            if v.get("id") == Some(&json!(id)) {
-                return v;
+        // `line` waits 30 s for each line: a daemon that keeps sending notes must not renew it.
+        let answer = async {
+            loop {
+                let v = self.line().await;
+                if v.get("id") == Some(&json!(id)) {
+                    return v;
+                }
+                self.notes.push(v);
             }
-            self.notes.push(v);
-        }
+        };
+        tokio::time::timeout(Duration::from_secs(60), answer).await.expect("the call was answered")
     }
 
     async fn ok(&mut self, method: &str, params: Value) -> Value {
@@ -174,22 +196,27 @@ impl Daemon {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
-        let mut fds = [-1i32; 2];
+        // The daemon reads its key to the end of the pipe. A daemon that another test starts in
+        // between must not get the write end too: this one would then never be ready. So one
+        // start at a time, and both ends close at exec.
+        static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut read_end = None;
         if let Some(key) = key {
+            use std::io::Write as _;
+            use std::os::fd::AsRawFd as _;
             cmd.args(["--person-key-fd", "3"]);
-            // SAFETY: a fresh pipe; both ends are owned here.
-            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-            let line = format!("{key}\n");
-            // SAFETY: the write end is open; the line fits the pipe buffer.
-            let n = unsafe { libc::write(fds[1], line.as_ptr().cast(), line.len()) };
-            assert_eq!(n as usize, line.len());
-            // SAFETY: closing our own write end.
-            unsafe { libc::close(fds[1]) };
-            let read_end = fds[0];
-            // SAFETY: only dup2 between fork and exec (async-signal-safe).
+            let (read, mut write) = std::io::pipe().unwrap();
+            // The line fits the pipe buffer.
+            write.write_all(format!("{key}\n").as_bytes()).unwrap();
+            drop(write);
+            let fd = read.as_raw_fd();
+            read_end = Some(read);
+            // SAFETY: only dup2 and fcntl between fork and exec (async-signal-safe).
             unsafe {
                 cmd.pre_exec(move || {
-                    if libc::dup2(read_end, 3) < 0 {
+                    // The copy stays open at exec; the same number needs it said.
+                    if libc::dup2(fd, 3) < 0 || (fd == 3 && libc::fcntl(3, libc::F_SETFD, 0) < 0) {
                         return Err(std::io::Error::last_os_error());
                     }
                     Ok(())
@@ -197,16 +224,23 @@ impl Daemon {
             }
         }
         let mut child = cmd.spawn().unwrap();
-        if fds[0] >= 0 {
-            // SAFETY: the child has its own copy on fd 3.
-            unsafe { libc::close(fds[0]) };
-        }
+        drop((read_end, starting));
         let stdout = child.stdout.take().unwrap();
-        let ready = BufReader::new(stdout)
-            .lines()
-            .map_while(Result::ok)
-            .any(|line| serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true));
-        assert!(ready, "the daemon exited before its ready line");
+        // Read on a thread of its own: a daemon that neither gets ready nor exits ends the test.
+        let (said, ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ready = BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+                .any(|line| serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true));
+            let _ = said.send(ready);
+        });
+        let ready = ready.recv_timeout(Duration::from_secs(60));
+        if ready != Ok(true) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the daemon exited before its ready line, or took over 60 s: {ready:?}");
+        }
         Daemon { child, socket, dir }
     }
 }
@@ -215,6 +249,12 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         // SAFETY: the pid of the child this test spawned and still owns.
         unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        // It ends its chats first; one that never exits must not hold the whole run.
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while matches!(self.child.try_wait(), Ok(None)) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -402,9 +442,18 @@ async fn the_connection_that_presented_the_person_key_allows_and_grants() {
     let d = Daemon::start("person", Some(KEY));
     let mut agent = Rpc::connect(&d.socket).await;
     // A wrong key makes no person connection.
-    let mut wrong = Rpc::person(&d.socket, &"0".repeat(64)).await;
+    let mut wrong = Rpc::connect(&d.socket).await;
+    let challenge = wrong.initialize().await;
+    let proof = person_proof(
+        &"0".repeat(64),
+        challenge["nonce"].as_str().unwrap(),
+        challenge["connection"].as_str().unwrap(),
+    )
+    .unwrap();
+    let tried = wrong.wrong_proof(&proof).await;
     let mut app = Rpc::person(&d.socket, KEY).await;
     let id = new_session(&mut agent, &d).await;
+    wrong.still_nobody(tried, &id).await;
 
     let rid = agent.send("session/prompt", prompt(&id, "ask: write")).await;
     let pending = agent.note("_acpmux/permission_pending", |_| true).await;
@@ -643,17 +692,15 @@ async fn a_squatter_on_the_socket_path_learns_nothing_that_makes_it_the_person()
     // Against the real daemon, the captured proof proves nothing.
     let mut agent = Rpc::connect(&d.socket).await;
     agent.initialize().await;
-    let r = agent.call("_acpmux/person_prove", json!({"proof": captured[0]})).await;
-    assert_eq!(reason(&r), "person.proof_refused", "{r}");
+    let tried = agent.wrong_proof(&captured[0]).await;
     let id = new_session(&mut agent, &d).await;
-    let r =
-        agent.call("_acpmux/set_policy", json!({"sessionId": id, "policy": "approve-all"})).await;
-    assert_eq!(reason(&r), REASON, "{r}");
+    agent.still_nobody(tried, &id).await;
 }
 
 /// cx-fcaq: a proof answers one connection's challenge only. Replayed on
-/// another connection it is refused, and so is a valid proof that is not
-/// the second request.
+/// another connection, or made for another transport, it proves nothing.
+/// A connection's own proof counts at any later request (#51064), and only
+/// from that request on.
 #[tokio::test]
 async fn a_person_proof_replayed_on_another_connection_is_refused() {
     let d = Daemon::start("replay", Some(KEY));
@@ -669,8 +716,7 @@ async fn a_person_proof_replayed_on_another_connection_is_refused() {
     let mut other = Rpc::connect(&d.socket).await;
     let theirs = other.initialize().await;
     assert_ne!(theirs["nonce"], challenge["nonce"]);
-    let r = other.call("_acpmux/person_prove", json!({"proof": proof})).await;
-    assert_eq!(reason(&r), "person.proof_refused", "{r}");
+    let replayed = other.wrong_proof(&proof).await;
 
     // A relay that hands this unix connection's challenge to the app's
     // WebSocket gets a proof for the `app` transport: refused here.
@@ -683,27 +729,24 @@ async fn a_person_proof_replayed_on_another_connection_is_refused() {
         unix_challenge["connection"].as_str().unwrap(),
     )
     .unwrap();
-    let r = relayed.call("_acpmux/person_prove", json!({"proof": for_app})).await;
-    assert_eq!(reason(&r), "person.proof_refused", "{r}");
+    let for_other_transport = relayed.wrong_proof(&for_app).await;
 
-    // The right proof, but not as the second request: refused.
+    // Only a connection that proved itself may widen, and only once it did.
+    let id = new_session(&mut other, &d).await;
+    other.still_nobody(replayed, &id).await;
+    relayed.still_nobody(for_other_transport, &id).await;
+    let widen = json!({"sessionId": id, "policy": "approve-all"});
     let mut late = Rpc::connect(&d.socket).await;
     let mine = late.initialize().await;
-    late.ok("_acpmux/status", json!({})).await;
+    let r = late.call("_acpmux/set_policy", widen.clone()).await;
+    assert_eq!(reason(&r), REASON, "{r}");
     let own =
         person_proof(KEY, mine["nonce"].as_str().unwrap(), mine["connection"].as_str().unwrap())
             .unwrap();
-    let r = late.call("_acpmux/person_prove", json!({"proof": own})).await;
-    assert_eq!(reason(&r), "person.proof_refused", "{r}");
-
-    // Only the connection that proved may widen.
-    let id = new_session(&mut other, &d).await;
-    for c in [&mut other, &mut late] {
-        let r =
-            c.call("_acpmux/set_policy", json!({"sessionId": id, "policy": "approve-all"})).await;
-        assert_eq!(reason(&r), REASON, "{r}");
-    }
-    app.ok("_acpmux/set_policy", json!({"sessionId": id, "policy": "approve-all"})).await;
+    let proven = late.ok("_acpmux/person_prove", json!({"proof": own})).await;
+    assert_eq!(proven["person"], json!(true), "{proven}");
+    late.ok("_acpmux/set_policy", widen.clone()).await;
+    app.ok("_acpmux/set_policy", widen).await;
 }
 
 /// Starts the real daemon with `args` in `dir` (with its config.json): its
