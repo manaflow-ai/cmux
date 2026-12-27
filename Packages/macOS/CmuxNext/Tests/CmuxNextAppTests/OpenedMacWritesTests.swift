@@ -138,7 +138,7 @@ struct OpenedMacWritesTests {
         let entry = try #require(world.services.cache.browser(for: tab)), page = try #require(entry.tab as? MachineBrowserPageTab)
         for click in 1...2 {
             let load = try #require(entry.state.notice?.action?.run, "the page offers no Load Page")
-            load()
+            load(); if click == 1 { page.reload() } // Reload during the start is part of it
             try await World.until { if case .failed = page.phase { true } else { false } }
             guard case .failed = page.phase else {
                 Issue.record("the stand-in's start did not fail: click \(click), \(String(describing: page.phase)), link \(world.machine.connection != nil), sent \(world.wire.count("browser-runtime-start"))")
