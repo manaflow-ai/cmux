@@ -67,8 +67,13 @@ extension MetalListView {
     /// Metal preview was the row's image from the menu's start, and the pin clip at 68255119 showed the row without its
     /// pin for 0.75 s after the dismissal ended, where the UIKit list's showed it as the dismissal ended. Drawn again
     /// only when the row's display changed or its parts are moving (a badge fading in), while a preview shows.
+    ///
+    /// The menu's lifted preview and its dismissal preview are both in the window as the dismissal starts: one image a
+    /// row each frame serves both (the pin clips to 0cccd639 drew the row twice a frame, 1.5 to 2.7 ms each, for the
+    /// 0.58 s of the flight).
     func refreshMenuPreviews() {
         guard !menuPreviewsShown.isEmpty else { return }
+        var drawnNow: [String: CGImage] = [:]
         for view in menuPreviewViews.allObjects where view.window != nil {
             guard let row = engine.lastFrame.rows.first(where: { $0.id == view.rowID && $0.index != nil }),
                   let display = previewDisplay(view.rowID) else { continue }
@@ -79,7 +84,8 @@ extension MetalListView {
             // Mid-motion each frame draws anew (the dismissal's flight, after the menu). A still row (a press let go)
             // takes its kept image, or shows it once drawn (`rowImagesDrawn`): the menu's preview while the finger is
             // down never waits for the GPU.
-            if moving, let image = surface.renderRow(view.rowID, display: display) {
+            if moving, let image = drawnNow[view.rowID] ?? surface.renderRow(view.rowID, display: display) {
+                drawnNow[view.rowID] = image
                 fill(view, image: image, row: row)
             } else if let image = cachedRowImage(view.rowID, display.key) {
                 fill(view, image: image, row: row)
