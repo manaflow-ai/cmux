@@ -131,7 +131,8 @@ export function setAccountLabel(id: string, label: string | null): void {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
       if (serialized === null) window.localStorage.removeItem(ACCOUNT_LABELS_KEY);
-      else window.localStorage.setItem(ACCOUNT_LABELS_KEY, serialized);
+      else if (window.localStorage.getItem(ACCOUNT_LABELS_KEY) !== serialized)
+        window.localStorage.setItem(ACCOUNT_LABELS_KEY, serialized);
     }
   } catch {
     // Keep the in-memory snapshot when storage is restricted.
@@ -187,7 +188,8 @@ export function rememberAccountEmails(entries: Readonly<Record<string, string | 
   try {
     if (typeof window !== "undefined" && window.localStorage) {
       if (serialized === null) window.localStorage.removeItem(ACCOUNT_EMAILS_KEY);
-      else window.localStorage.setItem(ACCOUNT_EMAILS_KEY, serialized);
+      else if (window.localStorage.getItem(ACCOUNT_EMAILS_KEY) !== serialized)
+        window.localStorage.setItem(ACCOUNT_EMAILS_KEY, serialized);
     }
   } catch {
     // Keep the in-memory snapshot when storage is restricted.

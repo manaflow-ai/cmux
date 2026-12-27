@@ -28,7 +28,6 @@ const PROFILES_KEY = "cmux.acpmux.harnessProfiles.v1";
 
 export class HarnessProfiles {
   private profiles: Map<string, HarnessProfile> | undefined;
-  private saved = "";
   constructor(private readonly storage: () => Storage | undefined = defaultStorage) {}
 
   get(harness: string | undefined): HarnessProfile | undefined {
@@ -74,10 +73,9 @@ export class HarnessProfiles {
 
   private save(): void {
     const text = JSON.stringify([...this.load().values()]);
-    if (text === this.saved) return;
-    this.saved = text;
     try {
-      this.storage()?.setItem(PROFILES_KEY, text);
+      const store = this.storage();
+      if (store && store.getItem(PROFILES_KEY) !== text) store.setItem(PROFILES_KEY, text);
     } catch {
       // Private windows and blocked storage keep the profiles for this page only.
     }

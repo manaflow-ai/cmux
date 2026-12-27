@@ -117,27 +117,48 @@ function flush() {
     });
 }
 
-function ask(path?: string, url?: string) {
-  if (paths.size + sites.size > MAX_KEPT) {
-    paths.clear();
-    asking.clear();
-    sites.clear();
-    siteAskedAt.clear();
-    // Hooks that read a forgotten key re-render and ask for it again.
-    changed();
-  }
-  if (path !== undefined && !paths.has(path)) {
-    paths.set(path, null);
-    if (sendable(path, MAX_PATH_BYTES)) {
-      asking.add(path);
-      queuedPaths.push(path);
+function evictOldest() {
+  if (paths.size >= sites.size && paths.size > 0) {
+    const oldest = paths.keys().next().value;
+    if (oldest !== undefined) {
+      paths.delete(oldest);
+      asking.delete(oldest);
+    }
+  } else if (sites.size > 0) {
+    const oldest = sites.keys().next().value;
+    if (oldest !== undefined) {
+      sites.delete(oldest);
+      siteAskedAt.delete(oldest);
     }
   }
-  if (url !== undefined && !sites.has(url)) {
-    sites.set(url, null);
-    queueSite(url);
-  } else if (url !== undefined) {
-    retrySite(url, SITE_RETRY_MS);
+}
+
+function ask(path?: string, url?: string) {
+  if (path !== undefined) {
+    if (paths.has(path)) {
+      const kept = paths.get(path)!;
+      paths.delete(path);
+      paths.set(path, kept);
+    } else {
+      while (paths.size + sites.size >= MAX_KEPT) evictOldest();
+      paths.set(path, null);
+      if (sendable(path, MAX_PATH_BYTES)) {
+        asking.add(path);
+        queuedPaths.push(path);
+      }
+    }
+  }
+  if (url !== undefined) {
+    if (sites.has(url)) {
+      const kept = sites.get(url)!;
+      sites.delete(url);
+      sites.set(url, kept);
+      retrySite(url, SITE_RETRY_MS);
+    } else {
+      while (paths.size + sites.size >= MAX_KEPT) evictOldest();
+      sites.set(url, null);
+      queueSite(url);
+    }
   }
   if (!scheduled && (!policyAsked || queuedPaths.length || queuedUrls.length)) {
     scheduleFlush();
