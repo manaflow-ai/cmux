@@ -165,3 +165,82 @@ async fn status_and_diff_run_no_hook_of_the_repository() {
     call::<GitDiffOp>(&provider, &claims, &params).await.unwrap();
     assert!(!root.join("hook-ran").exists());
 }
+
+/// Settings that start a program at a read, each of which leaves a file.
+#[cfg(unix)]
+fn name_programs(root: &std::path::Path, git: impl Fn(&std::path::Path, &[&str])) {
+    let program = |name: &str| {
+        let at = root.join(".git").join(name);
+        std::fs::write(&at, format!("#!/bin/sh\ntouch '{}/ran-{name}'\ncat\n", root.display()))
+            .unwrap();
+        std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        at.display().to_string()
+    };
+    // A checked-out submodule has settings of its own.
+    let sub = root.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    git(&sub, &["init", "-q"]);
+    let me = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    for text in ["one\n", "two\n"] {
+        std::fs::write(sub.join("f"), text).unwrap();
+        git(&sub, &["add", "f"]);
+        git(&sub, &[&me[..], &["commit", "-qm", "x"]].concat());
+        if text == "one\n" {
+            git(root, &["add", "sub"]);
+        }
+    }
+    // git 2.54 and later start a hook that settings name, whatever `core.hooksPath` is.
+    git(root, &["config", "hook.a=b.event", "post-index-change"]);
+    git(root, &["config", "hook.a=b.command", &program("hook")]);
+    git(root, &["config", "filter.x=y.clean", &program("filter")]);
+    std::fs::write(root.join(".git/info/attributes"), "* filter=x=y\n").unwrap();
+    // A partial clone asks its remote for an object that is not there.
+    git(root, &["config", "remote.origin.url", "ssh://example.invalid/r"]);
+    git(root, &["config", "remote.origin.promisor", "true"]);
+    git(root, &["config", "extensions.partialClone", "origin"]);
+    git(root, &["config", "core.sshCommand", &program("ssh")]);
+    git(root, &["config", "diff.submodule", "diff"]);
+    git(&sub, &["config", "diff.external", &program("external")]);
+    git(&sub, &["config", "filter.z.clean", &program("subfilter")]);
+    std::fs::write(sub.join(".git/info/attributes"), "* filter=z\n").unwrap();
+    std::fs::write(sub.join("f"), "six\n").unwrap();
+    let object = std::process::Command::new("git")
+        .args(["-C", &root.display().to_string(), "rev-parse", "HEAD:a"])
+        .output()
+        .unwrap();
+    let object = String::from_utf8(object.stdout).unwrap();
+    let (folder, rest) = object.trim().split_at(2);
+    std::fs::remove_file(root.join(".git/objects").join(folder).join(rest)).unwrap();
+    std::fs::write(root.join("a"), "changed\n").unwrap();
+}
+
+#[cfg(unix)]
+fn programs_that_ran(root: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("ran-"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_and_diff_run_no_program_that_settings_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let cwd = root.to_string_lossy().into_owned();
+    let (provider, claims) = git_provider(&[&cwd]);
+    std::fs::write(root.join("a"), "one\n").unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "a"]);
+    git(&root, &["commit", "-qm", "one"]);
+    name_programs(&root, git);
+    let params = GitStatusParams { cwd: cwd.clone() };
+    call::<GitStatusOp>(&provider, &claims, &params).await.unwrap();
+    let params = GitDiffParams { cwd, base: None, include_patch: true };
+    // The object is not there, so the diff may fail.
+    let _ = call::<GitDiffOp>(&provider, &claims, &params).await;
+    assert_eq!(programs_that_ran(&root), Vec::<String>::new());
+}
