@@ -1,6 +1,5 @@
 import CmuxNextCompat
-import Foundation
-import Observation
+public import Observation
 
 /// The chat the store records for a page's tab (``AgentPaneTabFollower/record``).
 public struct AgentPaneTabRecord: Equatable, Sendable {
