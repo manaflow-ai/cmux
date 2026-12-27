@@ -10,26 +10,7 @@ use super::NotificationLevel;
 use crate::SurfaceId;
 use crate::resource::TerminalPublicId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentState {
-    Working,
-    Blocked,
-    Idle,
-    Done,
-    Unknown,
-}
-
-impl AgentState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AgentState::Working => "working",
-            AgentState::Blocked => "blocked",
-            AgentState::Idle => "idle",
-            AgentState::Done => "done",
-            AgentState::Unknown => "unknown",
-        }
-    }
-}
+pub use cmux_agent_status::AgentState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentSource {

@@ -18,7 +18,7 @@ mod agent_hooks;
 pub mod agent_launch;
 pub mod agent_message_prompt;
 pub mod agent_start_launch;
-mod agent_status;
+use cmux_agent_status as agent_status;
 #[cfg(unix)]
 mod agent_transfer_state;
 pub mod agent_view;
