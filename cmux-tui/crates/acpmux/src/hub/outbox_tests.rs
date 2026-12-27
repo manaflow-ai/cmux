@@ -959,3 +959,43 @@ fn proof_records_compress_in_memory_and_preserve_exact_json_disk_format() {
     assert_eq!(loaded.proof.as_ref().unwrap().records.to_vec(), records);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pretty_printed_multiline_proof_compacts_to_single_line_for_outbox_journal() {
+    let pretty_proof = r#"{
+        "records": [
+            {
+                "seq": 21,
+                "kind": "queued",
+                "msg": { "promptId": "p-ml", "text": "hello\nworld" }
+            }
+        ],
+        "link": [1, 2],
+        "since": 21
+    }"#;
+    let proof: Proof = serde_json::from_str(pretty_proof).unwrap();
+    let encoded = serde_json::to_string(&proof).unwrap();
+    assert!(
+        !encoded.as_bytes().iter().any(|&b| b == b'\n' || b == b'\r'),
+        "serialized proof must be single-line for JSONL outbox.journal: {encoded}"
+    );
+
+    let (dir, path) = temp_outbox();
+    let outbox = Outbox::default();
+    outbox.open(&path);
+    // Seed a snapshot first so subsequent additions write to `outbox.journal` (JSONL).
+    outbox.add(delivery(1)).unwrap();
+    let mut open = delivery(2);
+    open.state = State::Delivered;
+    open.open_on_peer = true;
+    open.proof = Some(proof.clone());
+    outbox.add(open).unwrap();
+
+    // Reopen reads snapshot + JSONL journal cleanly without splitting the journal line.
+    let reopened = Outbox::default();
+    reopened.open(&path);
+    let loaded = reopened.get("d-2").unwrap();
+    assert_eq!(loaded.proof.as_ref(), Some(&proof));
+    assert_eq!(loaded.proof.as_ref().unwrap().records.to_vec().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

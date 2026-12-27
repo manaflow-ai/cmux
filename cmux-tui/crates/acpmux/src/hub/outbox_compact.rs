@@ -154,6 +154,13 @@ impl<'de> Deserialize<'de> for ProofRecords {
         if trimmed[1..trimmed.len() - 1].trim().is_empty() {
             return Ok(Self::default());
         }
+        // `outbox.journal` is newline-delimited JSONL: compact multi-line input so a pretty-printed
+        // snapshot can never emit raw LF/CR bytes into a journal entry.
+        if trimmed.as_bytes().iter().any(|&b| b == b'\n' || b == b'\r') {
+            let parsed: Vec<Value> =
+                serde_json::from_str(trimmed).map_err(serde::de::Error::custom)?;
+            return Ok(Self::from_vec(parsed));
+        }
         Ok(Self::from_raw_array(trimmed.as_bytes()))
     }
 }
