@@ -9,11 +9,18 @@ public final class ListFontRegistry: @unchecked Sendable {
     private var ids: [String: UInt16] = [:]
     private var fonts: [CTFont] = []
 
+    /// Draws a font's first glyphs off the main thread the first time a line lays out in it (`ListFontWarmer`); nil
+    /// warms nothing.
+    public var warmer: ListFontWarmer? = .shared
+
     public init() {}
 
     /// The id of `font`, registering it the first time. A font is its PostScript name, size and the variation
     /// axes it carries (a weight made by `CTFontCreateCopyWithAttributes` keeps the family's name).
-    public func id(of font: CTFont) -> UInt16 {
+    public func id(of font: CTFont) -> UInt16 { register(font).id }
+
+    /// `id(of:)`, and whether this call registered the font.
+    public func register(_ font: CTFont) -> (id: UInt16, isNew: Bool) {
         var key = (CTFontCopyPostScriptName(font) as String) + "@" + String(Double(CTFontGetSize(font)))
         if let variation = CTFontCopyVariation(font) as? [NSNumber: NSNumber], !variation.isEmpty {
             key += variation.sorted { $0.key.intValue < $1.key.intValue }.map { "|\($0.key)=\($0.value)" }.joined()
@@ -22,11 +29,11 @@ public final class ListFontRegistry: @unchecked Sendable {
         if matrix != .identity { key += "|m\(matrix.a),\(matrix.b),\(matrix.c),\(matrix.d)" }
         lock.lock()
         defer { lock.unlock() }
-        if let id = ids[key] { return id }
+        if let id = ids[key] { return (id, false) }
         let id = UInt16(truncatingIfNeeded: fonts.count)
         fonts.append(font)
         ids[key] = id
-        return id
+        return (id, true)
     }
 
     public func font(_ id: UInt16) -> CTFont {
@@ -137,10 +144,12 @@ public struct ListTextLine: Sendable {
             let attributes = CTRunGetAttributes(run) as NSDictionary
             guard let fontValue = attributes[kCTFontAttributeName as String] else { continue }
             let font = fontValue as! CTFont // swiftlint:disable:this force_cast (CoreText always gives a CTFont)
-            let fontID = fonts.id(of: font)
+            let (fontID, isNewFont) = fonts.register(font)
             var glyphIDs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
             CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphIDs)
+            // A font met for the first time opens off the main thread, before the atlas rasterizes its glyphs.
+            if isNewFont { fonts.warmer?.warm(font, glyphs: glyphIDs) }
             CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
             var glyphs: [ListGlyph] = []
             glyphs.reserveCapacity(count)
