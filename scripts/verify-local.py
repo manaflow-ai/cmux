@@ -195,6 +195,72 @@ def stop_active_processes():
         stop_process(proc)
 
 
+
+_PRISM_DISABLED_VALUES = frozenset({"0", "off", "false", "no"})
+
+
+def _prism_probe_socket(path, timeout_s=0.5):
+    import socket
+    import stat
+    if not path:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _prism_daemon_env(base_env=None, *, candidates=None):
+    """Return an env mapping with PRISM_DAEMON_SOCKET iff unset and a live local prismd responds.
+
+    Honors Rule #0 (Yield-If-Set): if PRISM_DAEMON_SOCKET is already present in
+    the environment (even as empty string "") or CMUX_PRISMD_DISABLE=1 /
+    CMUX_PRISM_DAEMON=0|off|false|no, returns None so subprocess inherits env unchanged.
+    """
+    env = os.environ if base_env is None else base_env
+    if env.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return None
+    if env.get("CMUX_PRISM_DAEMON", "").strip().lower() in _PRISM_DISABLED_VALUES:
+        return None
+    if "PRISM_DAEMON_SOCKET" in env:
+        return None
+    search = []
+    explicit = env.get("CMUX_PRISMD_SOCKET", "").strip()
+    if explicit:
+        search.append(explicit)
+    if candidates is not None:
+        search.extend(candidates)
+    else:
+        try:
+            import pwd
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except (ImportError, KeyError):
+            real_home = str(Path.home())
+        if real_home:
+            search.append(os.path.join(real_home, "Library/Caches/cmux-prismd/prismd.sock"))
+        home = env.get("HOME", "")
+        if home and home != real_home:
+            search.append(os.path.join(home, "Library/Caches/cmux-prismd/prismd.sock"))
+        search.append("/run/cmux-prismd/prismd.sock")
+    for sock in search:
+        if _prism_probe_socket(sock):
+            merged = dict(env)
+            merged["PRISM_DAEMON_SOCKET"] = sock
+            return merged
+    return None
+
+
 def execute(repo, item, timeout):
     name, phase, label, argv = item
     started = time.monotonic()
@@ -217,8 +283,10 @@ def execute(repo, item, timeout):
                     result["cancelled"] = True
                     output = "Interrupted before this check started."
                 else:
+                    child_env = _prism_daemon_env()
                     proc = subprocess.Popen(argv, cwd=repo, stdout=log, stderr=subprocess.STDOUT,
-                                            start_new_session=True)
+                                            start_new_session=True,
+                                            **({"env": child_env} if child_env is not None else {}))
                     _ACTIVE_PROCESSES.add(proc)
             if proc is None:
                 result["elapsed_seconds"] = round(time.monotonic() - started, 3)
