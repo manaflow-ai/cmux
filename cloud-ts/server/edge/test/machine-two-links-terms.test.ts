@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { until } from "../../../test/control-suite.ts";
-import { api, holder, instance, lastLink, printsOnLost, stack, times } from "./two-links.ts";
+import { api, holder, instance, lastLink, printsOnLost, secondDial, stack, times } from "./two-links.ts";
 
 // Two links of one machine (two-links.ts): what the cmux app's terminals printed on the one that was lost.
 
@@ -12,8 +12,10 @@ for (const dropped of [true, false])
     const t = open(`lost-${dropped}`);
     t.type("echo one-$((1+1))\n");
     await until(() => t.out().includes("one-2"), 15_000);
+    // A busy computer takes longer to leave the object idle: until its memory was dropped, not one wait and hope.
     const before = await instance();
-    if (dropped) await Bun.sleep(13_000);
+    if (dropped) do await Bun.sleep(13_000);
+    while ((await instance()) === before);
     const link = lastLink;
     link.lost = "toPlane";
     await printsOnLost(t, `lost-${dropped}`, "two-$((2+2))");
@@ -22,8 +24,37 @@ for (const dropped of [true, false])
     await until(() => t.out().includes("two-4"), 15_000);
     t.type("echo three-$((3+3))\n");
     await until(() => t.out().includes("three-6"), 15_000);
-    if (dropped) expect(await instance()).not.toBe(before);
     expect(times(t.out(), ["one-2", "two-4", "three-6"])).toEqual([["one-2", 1], ["two-4", 1], ["three-6", 1]]);
+    live.close();
+  }, 60_000);
+
+// A second dial of the agent can come after its first one was answered, and be given up by it: the control plane has closed
+// the first link by then. The order is fixed here: closed, typed, and only then does the agent hear of it and dial again.
+for (const numbered of [false, true])
+  test(`what is typed after a second dial ended the link, and before the next one says hello, arrives, once${numbered ? ", from a client that numbers it" : ""}`, async () => {
+    const { live, open, openNumbered } = await holder();
+    const t = numbered ? openNumbered("between-numbered") : open("between");
+    t.type("echo one-$((1+1))\n");
+    await until(() => t.out().includes("one-2"), 15_000);
+    const link = lastLink;
+    link.lost = "toAgent";
+    const second = secondDial();
+    await new Promise((res, rej) => ((second.onopen = res), (second.onerror = rej)));
+    t.type("echo three-$((3+3))\n");
+    // Its answer comes after what was typed before it was taken.
+    live.send({ op: "sub", threadId: "none" });
+    await until(() => live.got.some((m) => m.op === "error" && m.message === "no thread none"));
+    link.socket.destroy();
+    await until(() => lastLink !== link);
+    // Typed after it, until it is here: what is missing of "three" then is lost, not late.
+    await until(async () => {
+      t.type("echo four-$((4+4))\n");
+      await Bun.sleep(200);
+      return t.out().includes("four-8");
+    }, 20_000);
+    if (numbered) await until(() => t.out().includes("three-6"));
+    expect(times(t.out(), ["one-2", "three-6"])).toEqual([["one-2", 1], ["three-6", 1]]);
+    second.close();
     live.close();
   }, 60_000);
 
