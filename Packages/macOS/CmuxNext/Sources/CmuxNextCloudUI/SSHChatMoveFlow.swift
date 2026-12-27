@@ -7,7 +7,8 @@ import Foundation
 /// user-initiated moves, showing progress toasts, presenting turn/dirty confirmations, and
 /// formatting actionable auth refusals.
 @MainActor
-public enum SSHChatMoveFlow {
+public struct SSHChatMoveFlow {
+    public init() {}
     public struct SingleResult: Sendable, Equatable {
         public var movedSession: String?
         public var errorMessage: String?
