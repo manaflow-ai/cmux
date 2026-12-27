@@ -496,6 +496,7 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-scripts
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -812,6 +813,16 @@ jobs:
           backend: r2
           path: ${{ steps.pane-compiler-cache.outputs.dir }}
           key: ${{ steps.pane-compiler-cache.outputs.key }}
+
+      # The checkout's older overlap test times out when the published runner serializes
+      # groups on low disk. Keep the checkout pair if the scripts overlay was unavailable.
+      - name: Lay ci-stable copied tests
+        if: ${{ runner.os == 'Linux' && steps.stored.outputs.hit != 'true' && steps.ci-scripts.outputs.ref != '' }}
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
+          pin: ${{ steps.ci-scripts.outputs.ref }}
 
       - name: Test the cargo groups runner
         if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
