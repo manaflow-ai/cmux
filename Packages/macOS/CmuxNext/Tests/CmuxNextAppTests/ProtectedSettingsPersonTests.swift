@@ -100,8 +100,9 @@ import Testing
         #expect(owner.reasons.count == 1)
         #expect(owner.reasons.first?.contains(row.title) == true, "the question does not name the setting: \(owner.reasons)")
         #expect(row.storedValue(in: h.settings.snapshot.root) != .bool(true))
-        owner.answer = true
-        #expect(try await !h.refused("cmux.settings.set", on))
+        // Any program can press again: a cancelled question does not come back at once.
+        for _ in 0..<5 { #expect(try await h.refused("cmux.settings.set", on)) }
+        #expect(owner.reasons.count == 1, "\(owner.reasons.count) questions, one after the other")
         #expect(row.storedValue(in: h.settings.snapshot.root) == .bool(true))
         // The person's own click asks nothing more.
         #expect(try await !h.refused("cmux.settings.reset", ["key": .string(row.id)], gesture: true, person: true))

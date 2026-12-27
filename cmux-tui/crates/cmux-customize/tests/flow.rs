@@ -844,6 +844,28 @@ fn a_restore_leaves_each_security_setting_as_it_is() {
     assert_eq!(live["sessions"]["lockdown"], true, "{live}");
 }
 
+/// An earlier settings file can hold a security setting in a copy that a later member replaces. A rollback that cannot
+/// take it out changes nothing and names that key, not the ones that would have stayed as they are.
+#[test]
+fn a_refused_rollback_names_the_hidden_copy() {
+    let hidden = r#"{"computerUse":{"mode":"fullAccess"},"appearance":{"density":"cozy"},"computerUse":{"other":1}}"#;
+    for own in [
+        r#"{"appearance":{"density":"compact"}}"#,
+        r#"{"appearance":{"density":"compact"},"sessions":{"lockdown":true}}"#,
+    ] {
+        let home = Home::new();
+        let customize = home.customize();
+        home.write("cmux-next.json", hidden);
+        customize.ensure_baseline(1).unwrap();
+        home.write("cmux-next.json", own);
+        customize.apply(None, "cli", 2).unwrap();
+        let refused = customize.rollback(Some(1), "cli", 3).unwrap_err();
+        let Error::Protected(keys) = &refused else { panic!("{refused}") };
+        assert_eq!(keys, &["computerUse.mode"], "{own}: {refused}");
+        assert_eq!(home.read("cmux-next.json").unwrap(), own);
+    }
+}
+
 /// A script's credentials are hidden however the script quotes them:
 /// in every diff, and in what a saved profile carries.
 #[test]
