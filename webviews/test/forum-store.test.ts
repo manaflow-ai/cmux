@@ -70,3 +70,104 @@ test("the daemon's signed-out answer shows the gate", async () => {
   await store.reload();
   expect(store.getState().snapshot.status).toBe("signed-out");
 });
+
+test("a delayed openThread started before a reply cannot overwrite the newly posted comment", async () => {
+  const mock = new MockForumProvider();
+  let holdFirstThread = true;
+  let releaseFirstThread: (() => void) | undefined;
+  const baseCall = mock.call.bind(mock);
+  mock.call = (async <R>(op: string, params: unknown): Promise<R> => {
+    if (op === ForumOps.thread && holdFirstThread) {
+      holdFirstThread = false;
+      const stale = await baseCall<R>(op, params);
+      await new Promise<void>((resolve) => {
+        releaseFirstThread = resolve;
+      });
+      return stale;
+    }
+    return baseCall<R>(op, params);
+  }) as typeof mock.call;
+
+  const store = new ForumStore(mock, { newKey: keys() });
+  await store.reload();
+  const number = store.getState().snapshot.threads[0]!.number;
+
+  // Start an openThread read that captures pre-reply comments, then post a reply before it resolves.
+  const staleOpen = store.openThread(number);
+  await store.reply(number, "Fresh reply");
+  const afterReply = store.getState().snapshot.comments[number] ?? [];
+  expect(afterReply.some((c) => c.body === "Fresh reply")).toBe(true);
+
+  // Stale openThread resolves afterwards and must be ignored.
+  releaseFirstThread?.();
+  await staleOpen;
+  expect((store.getState().snapshot.comments[number] ?? []).some((c) => c.body === "Fresh reply")).toBe(true);
+});
+
+test("an in-flight openThread does not re-insert thread data after reload transitions to signed-out", async () => {
+  const mock = new MockForumProvider();
+  let releaseThread: (() => void) | undefined;
+  let signedOut = false;
+  const baseCall = mock.call.bind(mock);
+  mock.call = (async <R>(op: string, params: unknown): Promise<R> => {
+    if (op === ForumOps.snapshot && signedOut) {
+      return { status: "signed-out", team: "", feed: "offline", spaces: [], threads: [], comments: {} } as R;
+    }
+    if (op === ForumOps.thread) {
+      const result = await baseCall<R>(op, params);
+      await new Promise<void>((resolve) => {
+        releaseThread = resolve;
+      });
+      return result;
+    }
+    return baseCall<R>(op, params);
+  }) as typeof mock.call;
+
+  const store = new ForumStore(mock, { newKey: keys() });
+  await store.reload();
+  const number = store.getState().snapshot.threads[0]!.number;
+
+  const inflight = store.openThread(number);
+  signedOut = true;
+  await store.reload();
+  expect(store.getState().snapshot.status).toBe("signed-out");
+  expect(store.getState().snapshot.threads).toEqual([]);
+
+  releaseThread?.();
+  await inflight;
+  expect(store.getState().snapshot.status).toBe("signed-out");
+  expect(store.getState().snapshot.threads).toEqual([]);
+  expect(store.getState().snapshot.comments).toEqual({});
+});
+
+test("a failed reply while openThread is in flight still lets the initial thread comments load", async () => {
+  const mock = new MockForumProvider();
+  let releaseThread: (() => void) | undefined;
+  const baseCall = mock.call.bind(mock);
+  mock.call = (async <R>(op: string, params: unknown): Promise<R> => {
+    if (op === ForumOps.thread) {
+      const result = await baseCall<R>(op, params);
+      await new Promise<void>((resolve) => {
+        releaseThread = resolve;
+      });
+      return result;
+    }
+    if (op === ForumOps.reply) {
+      throw pageError("cmux.operation.failed", "Reply failed");
+    }
+    return baseCall<R>(op, params);
+  }) as typeof mock.call;
+
+  const store = new ForumStore(mock, { newKey: keys() });
+  await store.reload();
+  const thread = store.getState().snapshot.threads.find((t) => t.comments > 0) ?? store.getState().snapshot.threads[0]!;
+
+  const pendingOpen = store.openThread(thread.number);
+  await store.reply(thread.number, "Will fail");
+  expect(store.getState().error).toBeTruthy();
+
+  releaseThread?.();
+  await pendingOpen;
+  expect(store.getState().snapshot.comments[thread.number]).toBeDefined();
+  expect(store.getState().error).toBeTruthy();
+});

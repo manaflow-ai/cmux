@@ -97,6 +97,7 @@ export class GitHubStore {
     const target = routedPullRequest(hash);
     if (target?.url !== this.snapshot.target?.url) {
       this.generation += 1;
+      this.patchAsks.clear();
       clearTimeout(this.checksTimer);
       this.set({ target, reading: false, answered: false, ...EMPTY });
     }
@@ -196,7 +197,11 @@ export class GitHubStore {
     if (!target || !this.client) return;
     const generation = this.generation;
     const fresh = this.snapshot.detailsFor !== undefined;
-    this.set({ ...this.snapshot, detailsFor: updatedAt, ...(fresh ? { patches: this.reloadPatches() } : {}) });
+    this.set({
+      ...this.snapshot,
+      detailsFor: updatedAt,
+      ...(fresh ? { patches: this.reloadPatches(generation) } : {}),
+    });
     let details: PullRequestDetails | undefined;
     try {
       const reply = await this.client.call<{ details?: PullRequestDetails | null }>(GitHubOps.details, {
@@ -222,9 +227,21 @@ export class GitHubStore {
   }
 
   /** The open files read again from the new head; closed ones are forgotten. */
-  private reloadPatches(): Record<string, FilePatch> {
+  private reloadPatches(generation: number): Record<string, FilePatch> {
     const open = Object.keys(this.snapshot.patches);
-    queueMicrotask(() => open.forEach((file) => void this.loadPatch(file, true)));
+    const queued = open.map((file) => {
+      const ask = (this.patchAsks.get(file) ?? 0) + 1;
+      this.patchAsks.set(file, ask);
+      return [file, ask] as const;
+    });
+    queueMicrotask(() => {
+      if (generation !== this.generation) return;
+      for (const [file, ask] of queued) {
+        if (this.snapshot.patches[file] && this.patchAsks.get(file) === ask) {
+          void this.loadPatch(file, true, ask);
+        }
+      }
+    });
     return Object.fromEntries(open.map((file) => [file, { state: "loading" } as const]));
   }
 
@@ -238,14 +255,14 @@ export class GitHubStore {
     void this.loadPatch(file);
   }
 
-  private async loadPatch(file: string, again = false): Promise<void> {
+  private async loadPatch(file: string, again = false, queuedAsk?: number): Promise<void> {
     const target = this.snapshot.target;
     if (!target || !this.client) return;
     if (!again && this.snapshot.patches[file]) return;
     const generation = this.generation;
     // Only the newest ask for a file lands: a reload after a push outruns the older head's answer.
-    const ask = (this.patchAsks.get(file) ?? 0) + 1;
-    this.patchAsks.set(file, ask);
+    const ask = queuedAsk ?? (this.patchAsks.get(file) ?? 0) + 1;
+    if (queuedAsk === undefined) this.patchAsks.set(file, ask);
     this.setPatch(file, { state: "loading" });
     let next: FilePatch;
     try {

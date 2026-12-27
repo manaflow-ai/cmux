@@ -457,3 +457,56 @@ test("a thread write names its thread; an approval with no login says so; an unc
   expect(await store.submitReview("REQUEST_CHANGES", "Please split this.")).toBe(false);
   expect(store.getSnapshot().write).toEqual({ phase: "failed", what: "review", message: GENERIC, personOnly: true });
 });
+
+test("switching pull requests or folding a file before reloadPatches runs does not fetch stale files into the new view", async () => {
+  const host = new RichHost();
+  const store = new GitHubStore(host, () => true);
+  await store.route(route(MOCK_URL));
+  await settle();
+
+  // Expand a file on PR #1.
+  store.toggleFile("src/app.ts");
+  await settle();
+  expect(store.getSnapshot().patches["src/app.ts"]?.state).toBe("ready");
+
+  // Trigger a refresh with a newer updatedAt (which queues reloadPatches in a microtask),
+  // and synchronously fold the file the moment reloadPatches sets it to loading (before the microtask runs).
+  const callsBeforeFold = host.calls.filter((c) => c.op === GitHubOps.diffFile).length;
+  let folded = false;
+  const unsubFold = store.subscribe(() => {
+    if (!folded && store.getSnapshot().patches["src/app.ts"]?.state === "loading") {
+      folded = true;
+      store.toggleFile("src/app.ts");
+    }
+  });
+  host.replies.push({ pullRequest: { ...mockPullRequest, updatedAt: "2026-11-06T00:00:00Z" }, fetchedAt: 2 });
+  await store.ask();
+  await settle();
+  unsubFold();
+  expect(folded).toBe(true);
+  expect(store.getSnapshot().patches["src/app.ts"]).toBeUndefined();
+  expect(host.calls.filter((c) => c.op === GitHubOps.diffFile).length).toBe(callsBeforeFold);
+
+  // Re-expand on PR #1, trigger another refresh, and route to PR #2 synchronously before the microtask runs.
+  store.toggleFile("src/app.ts");
+  await settle();
+  const other = "https://github.com/example/app/pull/483";
+  let switched = false;
+  const unsubSwitch = store.subscribe(() => {
+    if (!switched && store.getSnapshot().patches["src/app.ts"]?.state === "loading") {
+      switched = true;
+      void store.route(route(other));
+    }
+  });
+  host.replies.push({ pullRequest: { ...mockPullRequest, updatedAt: "2026-11-07T00:00:00Z" }, fetchedAt: 3 });
+  host.replies.push({ pullRequest: { ...mockPullRequest, number: 483, url: other }, fetchedAt: 4 });
+  await store.ask();
+  await settle();
+  unsubSwitch();
+  expect(switched).toBe(true);
+  expect(store.getSnapshot().target?.url).toBe(other);
+  expect(store.getSnapshot().patches).toEqual({});
+  expect(host.calls.some((c) => c.op === GitHubOps.diffFile && (c.params as { url?: string }).url === other)).toBe(
+    false,
+  );
+});

@@ -41,10 +41,17 @@ export function useFindKeyboard(
         return;
       }
       if (event.key === "Escape") {
+        if (event.defaultPrevented || event.isComposing) {
+          return;
+        }
         // Only close when the key belongs to the viewer or the find bar;
-        // other overlays (file search, options menu) own their own Escape.
+        // other overlays (file search, options menu, inline comment composer) own their own Escape.
         const target = event.target;
-        if (target instanceof Element && target.closest("#viewer, #diff-find-bar") != null) {
+        if (
+          target instanceof Element &&
+          target.closest(".comment-composer") == null &&
+          target.closest("#viewer, #diff-find-bar") != null
+        ) {
           bridge.controller.closeFind();
         }
       }

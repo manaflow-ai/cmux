@@ -199,6 +199,7 @@ export function GitHubPage({
   const files = pr && <Files pr={pr} store={store} strings={strings} />;
   const conversation = pr && (
     <Conversation
+      key={target.url}
       details={details}
       prState={pr.state}
       store={store}
