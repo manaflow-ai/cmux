@@ -39,7 +39,7 @@ type Link = ReturnType<Control["onMachineOpen"]>;
 type Warm = Partial<Record<AgentKind, number>>;
 
 // What a socket remembers across hibernation (the platform stores it with the socket).
-type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean };
+type MachineAtt = { k: "m"; id: string; epoch?: string; hello?: boolean; warm?: Warm; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean };
 type LiveAtt = {
   k: "c";
   /** The socket's name: what features store their per-socket state under (stream channels, standing registrations). */
@@ -246,6 +246,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         },
       );
       this.links.set(ws, link);
+      link.epoch = att.epoch;
       if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {}, att.takesOnce, att.typesOnce, att.build, att.makesRoom);
       return link;
     }
@@ -371,7 +372,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         const link = this.linkOf(ws, att);
         const msg = parse<FromMachine>(raw);
         if (msg.op === "hello" || msg.op === "warm")
-          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build, makesRoom: msg.makesRoom === true && speaksProtocol(msg.version) } : {}) } satisfies MachineAtt);
+          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { epoch: msg.epoch, takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build, makesRoom: msg.makesRoom === true && speaksProtocol(msg.version) } : {}) } satisfies MachineAtt);
         this.control.onMachineMessage(att.id, link, msg);
         if (msg.op === "term.data" && msg.seq) this.rememberOut(msg.termId);
       } else {

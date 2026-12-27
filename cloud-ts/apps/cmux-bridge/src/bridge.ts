@@ -1181,7 +1181,26 @@ export class Bridge {
         const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
         if (seen) this.subscribe(s, await seen);
         await delivered;
-        const { promptId } = await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+        const submissionId = obj(obj(p._meta)?.acpmux)?.promptId;
+        if (submissionId !== undefined && typeof submissionId !== "string") throw new Error("invalid prompt ID");
+        const { promptId, replayFrom } = await this.within(
+          this.client.prompt(s.threadId, text, { content: content.length ? content : undefined, submissionId }),
+          this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine",
+        );
+        if (replayFrom !== undefined) {
+          // A completed turn may be entirely behind the live cursor after a reload.
+          // Never infer success from idle or from the next prompt's end.
+          const history = await this.within(this.client.events(s.threadId, replayFrom), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's history");
+          let ours = false;
+          for (const { ev } of history) {
+            if (ev.t === "turn_start") ours = ev.id === promptId;
+            if (ev.t === "turn_end" && ours) {
+              turn.ends.set(promptId, ev.stop);
+              break;
+            }
+          }
+          if (!turn.ends.has(promptId)) throw new Error("Cloud already accepted this prompt. Reload the chat to check its outcome.");
+        }
         turn.asking = false;
         if (!turn.steered) turn.promptId = promptId;
         turn.sent = true;
