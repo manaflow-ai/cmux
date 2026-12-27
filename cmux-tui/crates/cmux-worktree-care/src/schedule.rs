@@ -153,7 +153,7 @@ fn claim_on(
         // A stamp from the future (the clock was ahead) does not hold
         // cleanup back on every daemon until the clock gets there.
         && stamp.last_ms() <= now_ms
-        && now_ms - stamp.last_ms() < stamp.spacing(spacing)
+        && now_ms.saturating_sub(stamp.last_ms()) < stamp.spacing(spacing)
     {
         return Err(Refused::NotDue);
     }

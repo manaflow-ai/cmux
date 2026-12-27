@@ -9,7 +9,7 @@ import { agentsOnHost, fleetTotals, loadPerCore } from "../model";
 import { agentsOf, Loaded } from "../parts";
 import type { ChiefViewProps } from "../registry";
 import type { FleetMachine } from "../types";
-import { intl } from "../../../ui/intl";
+import { formatDate, intl } from "../../../ui/intl";
 
 const percent = (value: number | null | undefined, language: string) =>
   value == null ? "–" : intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(value / 100);
@@ -57,7 +57,10 @@ export function FleetView({ data, strings, placement, onSetFleetURL }: ChiefView
         </ul>
         {reply?.updated && (
           <p className="cv-caption">
-            {strings.format("chiefViews.fleet.updated", new Date(reply.updated).toLocaleTimeString(strings.language))}
+            {strings.format(
+              "chiefViews.fleet.updated",
+              formatDate(Date.parse(reply.updated), strings.language, { timeStyle: "medium" }),
+            )}
           </p>
         )}
         <table className="cv-table" data-compact={compact ? "" : undefined}>

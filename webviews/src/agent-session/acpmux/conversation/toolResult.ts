@@ -9,6 +9,8 @@
 // lines (a JSON file it read) stays as it was printed.
 
 /// What the opened call draws.
+import { createTwoGenCache } from "./hiddenStringCache";
+
 export type ToolResult = {
   /// The text to show: the result's text, or JSON.
   text: string;
@@ -981,10 +983,8 @@ function hasAltLineBreak(text: string): boolean {
   return text.includes("\r") || text.includes("\u2028") || text.includes("\u2029");
 }
 
-const MD_CACHE_GEN_LIMIT = 256;
 // Cached value: 0 = not markdown even with web=true; 1 = markdown only when web=true; 2 = markdown always.
-let mdCacheCurrent = new Map<string, number>();
-let mdCachePrevious = new Map<string, number>();
+const mdCache = createTwoGenCache<number>(256);
 
 function classifyMarkdown(text: string): number {
   if (isBlankRange(text, 0, text.length)) return 0;
@@ -998,26 +998,12 @@ function classifyMarkdown(text: string): number {
   return hasMd ? 2 : 1;
 }
 
-function setMdCache(text: string, state: number): void {
-  if (mdCacheCurrent.size >= MD_CACHE_GEN_LIMIT) {
-    mdCachePrevious = mdCacheCurrent;
-    mdCacheCurrent = new Map<string, number>();
-  }
-  mdCacheCurrent.set(text, state);
-}
-
 function isMarkdownText(text: string, web = false): boolean {
   if (text.length > MAX_MARKDOWN_CHARS) return false;
-  let state = mdCacheCurrent.get(text);
+  let state = mdCache.get(text);
   if (state === undefined) {
-    const prev = mdCachePrevious.get(text);
-    if (prev !== undefined) {
-      state = prev;
-      setMdCache(text, state);
-    } else {
-      state = classifyMarkdown(text);
-      setMdCache(text, state);
-    }
+    state = classifyMarkdown(text);
+    mdCache.set(text, state);
   }
   return web ? state >= 1 : state === 2;
 }
@@ -1182,28 +1168,7 @@ function fromJSON(
   };
 }
 
-const IMAGES_CACHE_GEN_LIMIT = 256;
-let imagesCacheCurrent = new Map<string, string[]>();
-let imagesCachePrevious = new Map<string, string[]>();
-
-function getCachedImages(output: string): string[] | undefined {
-  const cur = imagesCacheCurrent.get(output);
-  if (cur !== undefined) return cur;
-  const prev = imagesCachePrevious.get(output);
-  if (prev !== undefined) {
-    setCachedImages(output, prev);
-    return prev;
-  }
-  return undefined;
-}
-
-function setCachedImages(output: string, images: string[]): void {
-  if (imagesCacheCurrent.size >= IMAGES_CACHE_GEN_LIMIT) {
-    imagesCachePrevious = imagesCacheCurrent;
-    imagesCacheCurrent = new Map<string, string[]>();
-  }
-  imagesCacheCurrent.set(output, images);
-}
+const imagesCache = createTwoGenCache<string[]>(256);
 
 /// The images the call's strip shows from its output's envelope, the ones `toolResult(output, …,
 /// true)` leaves out of its text (which `clean` never changes). Kept for the last few outputs, so a
@@ -1220,7 +1185,7 @@ export function envelopeImages(output: string | undefined): string[] {
   ) {
     return [];
   }
-  const known = getCachedImages(output);
+  const known = imagesCache.get(output);
   if (known !== undefined) return known;
   const parsed = parseJSONValue(output);
   let images: string[];
@@ -1230,6 +1195,6 @@ export function envelopeImages(output: string | undefined): string[] {
     const allowed = imageStrip(parsed);
     images = allowed.size === 0 ? [] : fromJSON(parsed, output, 0, identity, allowed).images;
   }
-  setCachedImages(output, images);
+  imagesCache.set(output, images);
   return images;
 }

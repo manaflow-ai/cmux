@@ -57,11 +57,7 @@ nonisolated struct DiffFileOpenRequest: Equatable, Sendable {
     /// git's own folder: not empty, not absolute or `~`, no empty, `.`, `..` or `.git` part, no NUL.
     /// The diff never lists a file under `.git`, so no click needs one (its hooks and config stay out).
     static func isRepositoryPath(_ path: String) -> Bool {
-        guard !path.isEmpty, path.utf8.count <= maximumPathBytes, !path.hasPrefix("/"), !path.hasPrefix("~"),
-              !path.contains("\u{0}") else { return false }
-        return !path.split(separator: "/", omittingEmptySubsequences: false).contains {
-            $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git"
-        }
+        DiffPathValidator().isRepositoryPath(path, maximumBytes: maximumPathBytes, rejectTildeAndDotGit: true)
     }
 }
 

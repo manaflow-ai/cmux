@@ -1,4 +1,6 @@
 // The session-list document receiver uses the shared frame-paced pump from B0.
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import type { Lanes } from "../schedule";
 import { createDocumentPump, type DocumentPumpPost } from "../documentPump";
 import type { SessionListHost, SessionListPost } from "./host";
@@ -48,10 +50,10 @@ export function listenForSessionList(lanes?: Lanes): void {
   pump.listen(lanes);
   if (stopVisibility || typeof document === "undefined") return;
   const onVisibility = () => {
-    for (const host of visibilityHosts) void host.visible(!document.hidden);
+    const shown = !isPageHidden(document);
+    for (const host of visibilityHosts) void host.visible(shown);
   };
-  document.addEventListener("visibilitychange", onVisibility);
-  stopVisibility = () => document.removeEventListener("visibilitychange", onVisibility);
+  stopVisibility = subscribePageVisibilityWake(onVisibility);
 }
 
 export function resetSessionListReceiver(): void {

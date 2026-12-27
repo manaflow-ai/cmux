@@ -52,6 +52,10 @@ public final class ShortcutHintChipView: NSView {
     private let label = ChromeLabel(labelWithString: "")
     private let reduceTransparency: ReduceTransparency
     private var shadowPathCache = ShadowPathCache()
+    private var cachedFittingSize: (text: String, size: Size, font: NSFont, result: NSSize)?
+    var measureTextSize: @MainActor (String, NSFont) -> NSSize = { text, font in
+        (text as NSString).size(withAttributes: [.font: font])
+    }
 
     public init(reduceTransparency: ReduceTransparency = .shared) {
         self.reduceTransparency = reduceTransparency
@@ -96,9 +100,16 @@ public final class ShortcutHintChipView: NSView {
 
     /// The text in the chip's font plus padding, like classic's pill.
     public override var fittingSize: NSSize {
-        let text = (label.stringValue as NSString).size(withAttributes: [.font: size.font])
-        return NSSize(width: (text.width + size.horizontalPadding * 2).rounded(.up),
-                      height: max((text.height + Self.verticalPadding * 2).rounded(.up), size.minimumHeight))
+        let currentText = label.stringValue
+        let font = size.font
+        if let cached = cachedFittingSize, cached.text == currentText, cached.size == size, cached.font == font {
+            return cached.result
+        }
+        let text = measureTextSize(currentText, font)
+        let result = NSSize(width: (text.width + size.horizontalPadding * 2).rounded(.up),
+                            height: max((text.height + Self.verticalPadding * 2).rounded(.up), size.minimumHeight))
+        cachedFittingSize = (currentText, size, font, result)
+        return result
     }
 
     public override func setFrameSize(_ newSize: NSSize) {

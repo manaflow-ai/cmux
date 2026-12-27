@@ -21,6 +21,9 @@ export class Store {
     sql.exec(`
       CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS prompt_submissions (
+        thread_id TEXT NOT NULL, submission_id TEXT NOT NULL, seq INTEGER NOT NULL,
+        PRIMARY KEY (thread_id, submission_id)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS events (thread_id TEXT NOT NULL, seq INTEGER NOT NULL, ts INTEGER NOT NULL, ev TEXT NOT NULL,
         PRIMARY KEY (thread_id, seq)) WITHOUT ROWID;
     `);
@@ -58,13 +61,32 @@ export class Store {
   deleteThread(id: string) {
     this.pendingEvents = this.pendingEvents.filter((p) => p.threadId !== id);
     this.sql.transaction(() => {
+      this.sql.run("DELETE FROM prompt_submissions WHERE thread_id = ?", id);
       this.sql.run("DELETE FROM events WHERE thread_id = ?", id);
       this.sql.run("DELETE FROM threads WHERE id = ?", id);
     });
   }
 
+  submission(threadId: string, submissionId: string): StoredEvent | undefined {
+    const row = this.sql.get<{ seq: number; ts: number; ev: string }>(
+      `SELECT e.seq, e.ts, e.ev FROM prompt_submissions p JOIN events e
+       ON e.thread_id = p.thread_id AND e.seq = p.seq WHERE p.thread_id = ? AND p.submission_id = ?`,
+      threadId, submissionId,
+    );
+    return row && { seq: row.seq, ts: row.ts, ev: JSON.parse(row.ev) as ChatEvent };
+  }
+
   /** Appends are batched into one transaction per tick: a token stream is many tiny writes. */
-  appendEvent(threadId: string, e: StoredEvent) {
+  appendEvent(threadId: string, e: StoredEvent, submissionId?: string) {
+    if (submissionId) {
+      // Commit the receipt with its user event before notifying subscribers or dispatching.
+      this.flush();
+      this.sql.transaction(() => {
+        this.sql.run("INSERT INTO events (thread_id, seq, ts, ev) VALUES (?, ?, ?, ?)", threadId, e.seq, e.ts, JSON.stringify(e.ev));
+        this.sql.run("INSERT INTO prompt_submissions VALUES (?, ?, ?)", threadId, submissionId, e.seq);
+      });
+      return;
+    }
     this.pendingEvents.push({ threadId, e });
     if (this.o.syncAppend) return this.flush();
     if (!this.flushScheduled) {

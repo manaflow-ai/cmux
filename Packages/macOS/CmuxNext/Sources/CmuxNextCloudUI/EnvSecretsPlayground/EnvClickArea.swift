@@ -43,11 +43,20 @@ final class EnvClickArea: NSView {
         frame.contains(point) ? self : nil
     }
 
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
+        pressed = true
+    }
 
     override func mouseUp(with event: NSEvent) {
+        guard pressed else { return }
         pressed = false
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress(self) }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { pressed = false }
     }
 }
 #endif

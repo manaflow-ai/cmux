@@ -226,6 +226,50 @@ class ReleaseToolchainPreflightTests(unittest.TestCase):
         self.assertLess(preflight_idx, notices_idx)
         self.assertLess(preflight_idx, notary_idx)
 
+    def test_parallel_real_subprocess_preflight_preserves_check_order(self) -> None:
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = _write_fake_repo(base / "repo", alias_mode=False)
+            shims = base / "shims"
+            shims.mkdir()
+            scripts = {
+                "create-dmg": 'echo "8.0.0"',
+                "rustc": 'echo "rustc 1.95.0 (deadbeef 2026-04-01)"',
+                "cargo": 'echo "cargo 1.95.0"',
+                "rustup": 'printf "aarch64-apple-darwin\\nx86_64-apple-darwin\\n"',
+                "go": 'echo "go version go1.25.0 darwin/arm64"',
+                "node": 'echo "v22.23.4"',
+                "zig": 'echo "0.16.0"',
+                "xcode-select": 'echo "/Applications/Xcode.app/Contents/Developer"',
+                "xcrun": (
+                    'if [ "$1" = "--find" ]; then echo "/Applications/Xcode.app/Contents/Developer/usr/bin/$2"; exit 0; fi\n'
+                    'if [ "$1" = "notarytool" ]; then echo "notarytool 1.0.0"; exit 0; fi\n'
+                    'if [ "$1" = "stapler" ]; then echo "Usage: stapler staple path" >&2; exit 64; fi\n'
+                    'exit 1'
+                ),
+                "hdiutil": "exit 0",
+                "spctl": "exit 0",
+                "codesign": "exit 0",
+            }
+            for name, body in scripts.items():
+                p = shims / name
+                p.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+                p.chmod(0o755)
+
+            env_path = f"{shims}:/usr/bin:/bin"
+            with mock.patch.dict(os.environ, {"PATH": env_path}):
+                report = preflight.run_preflight(repo_root=repo, env={"PATH": env_path}, zig_policy="require")
+            self.assertEqual(report.status, "PASS", preflight.format_report(report))
+            self.assertEqual(report.exit_code, 0)
+            self.assertEqual(
+                [c.name for c in report.checks],
+                ["create-dmg", "rust", "go", "node", "zig", "xcode_notary_stapler"],
+            )
+            self.assertEqual([c.status for c in report.checks], ["PASS"] * 6)
+
 
 if __name__ == "__main__":
     unittest.main()

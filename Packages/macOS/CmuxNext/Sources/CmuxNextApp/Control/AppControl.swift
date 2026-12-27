@@ -345,9 +345,9 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugHomeNativeFixture.drive(call.params, services: services))
             },
-            .mainActor("debug.window_record") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(services.windowRecord.start(call.params, services: services))
+            .async("debug.window_record") { [weak services] call in
+                guard let services else { return .null }
+                return await services.windowRecord.start(call.params, services: services)
             },
             .async("debug.shortcut_hints") { [weak services] call in
                 await DebugShortcutHintControl().handle(call.params, services: services)

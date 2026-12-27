@@ -2,6 +2,7 @@
 //! `cmux-mobile-link`'s `class_queue`) and latest-wins for class 1 (R5).
 
 use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::time::{Duration, Instant};
 
 use super::{HopClass, Record, StreamTag, seq_newer};
@@ -14,6 +15,36 @@ pub(crate) const CLASS_BYTES: [usize; 5] =
 pub(crate) const MEDIA_MAX_AGE: Duration = Duration::from_millis(250);
 /// Streams whose last sent `key_seq` the queue remembers.
 const MAX_KEYS: usize = 4096;
+
+/// Fast non-cryptographic hasher for integer stream keys and sequence numbers.
+#[derive(Default)]
+pub(crate) struct FastIntHasher(u64);
+
+impl Hasher for FastIntHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.wrapping_mul(0x517c_c1b7_2722_0a95).wrapping_add(u64::from(b));
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = u64::from(i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i.wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+pub(crate) type FastIntBuildHasher = BuildHasherDefault<FastIntHasher>;
 
 struct Queued {
     record: Record,
@@ -36,7 +67,11 @@ pub(crate) struct EgressQueue {
     /// Bytes sent from bulk and media, for their byte share.
     shared_sent: [u64; 2],
     /// Highest `key_seq` sent per stream key.
-    sent_tags: HashMap<u32, u32>,
+    sent_tags: HashMap<u32, u32, FastIntBuildHasher>,
+    /// O(1) index of queued class-1 stream keys -> monotonic slot id in `lanes[1]`.
+    queued_tags: HashMap<u32, u64, FastIntBuildHasher>,
+    interactive_head_id: u64,
+    interactive_tail_id: u64,
     pub(crate) media_expired: u64,
 }
 
@@ -47,7 +82,10 @@ impl EgressQueue {
             bytes: [0; 5],
             latest_wins,
             shared_sent: [0; 2],
-            sent_tags: HashMap::new(),
+            sent_tags: HashMap::with_hasher(FastIntBuildHasher::default()),
+            queued_tags: HashMap::with_hasher(FastIntBuildHasher::default()),
+            interactive_head_id: 0,
+            interactive_tail_id: 0,
             media_expired: 0,
         }
     }
@@ -63,26 +101,31 @@ impl EgressQueue {
     pub(crate) fn push(&mut self, record: Record, now: Instant) -> PushOutcome {
         let mut outcome = PushOutcome::default();
         let index = record.class.index();
-        if self.latest_wins
-            && record.class == HopClass::Interactive
-            && let Some(tag) = record.tag
-        {
+        let interactive_tag = if self.latest_wins && record.class == HopClass::Interactive {
+            record.tag
+        } else {
+            None
+        };
+        if let Some(tag) = interactive_tag {
             if self.superseded(tag) {
-                outcome.superseded += 1;
+                outcome.superseded = outcome.superseded.saturating_add(1);
                 return outcome;
             }
-            let Some(lane) = self.lanes.get_mut(index) else { return outcome };
-            if let Some(queued) =
-                lane.iter_mut().find(|q| q.record.tag.is_some_and(|t| t.key == tag.key))
+            if let Some(&slot_id) = self.queued_tags.get(&tag.key)
+                && let Some(offset) = slot_id
+                    .checked_sub(self.interactive_head_id)
+                    .and_then(|d| usize::try_from(d).ok())
+                && let Some(queued) = self.lanes.get_mut(index).and_then(|l| l.get_mut(offset))
             {
                 let queued_seq = queued.record.tag.map_or(tag.seq, |t| t.seq);
-                outcome.superseded += 1;
+                outcome.superseded = outcome.superseded.saturating_add(1);
                 if seq_newer(tag.seq, queued_seq) {
                     // Replace in place: the newest state goes out in the
                     // oldest one's slot.
                     if let Some(bytes) = self.bytes.get_mut(index) {
-                        *bytes =
-                            bytes.saturating_sub(queued.record.bytes.len()) + record.bytes.len();
+                        *bytes = bytes
+                            .saturating_sub(queued.record.bytes.len())
+                            .saturating_add(record.bytes.len());
                     }
                     queued.record = record;
                 }
@@ -96,11 +139,28 @@ impl EgressQueue {
             return outcome;
         };
         lane.push_back(Queued { record, at: now });
-        *bytes += len;
+        if index == HopClass::Interactive.index() {
+            let slot_id = self.interactive_tail_id;
+            self.interactive_tail_id = self.interactive_tail_id.wrapping_add(1);
+            if let Some(tag) = interactive_tag {
+                self.queued_tags.insert(tag.key, slot_id);
+            }
+        }
+        *bytes = bytes.saturating_add(len);
         while *bytes > limit && lane.len() > 1 {
             let Some(oldest) = lane.pop_front() else { break };
             *bytes = bytes.saturating_sub(oldest.record.bytes.len());
-            outcome.overflow += 1;
+            if index == HopClass::Interactive.index() {
+                let popped_id = self.interactive_head_id;
+                self.interactive_head_id = self.interactive_head_id.wrapping_add(1);
+                if self.latest_wins
+                    && let Some(tag) = oldest.record.tag
+                    && self.queued_tags.get(&tag.key).copied() == Some(popped_id)
+                {
+                    self.queued_tags.remove(&tag.key);
+                }
+            }
+            outcome.overflow = outcome.overflow.saturating_add(1);
         }
         outcome
     }
@@ -115,7 +175,7 @@ impl EgressQueue {
         while lane.front().is_some_and(|q| now.saturating_duration_since(q.at) > MEDIA_MAX_AGE) {
             if let Some(old) = lane.pop_front() {
                 *bytes = bytes.saturating_sub(old.record.bytes.len());
-                self.media_expired += 1;
+                self.media_expired = self.media_expired.saturating_add(1);
             }
         }
     }
@@ -147,18 +207,29 @@ impl EgressQueue {
     pub(crate) fn pop(&mut self) -> Option<Record> {
         let index = self.next_lane()?;
         let queued = self.lanes.get_mut(index)?.pop_front()?;
+        if index == HopClass::Interactive.index() {
+            let popped_id = self.interactive_head_id;
+            self.interactive_head_id = self.interactive_head_id.wrapping_add(1);
+            if self.latest_wins
+                && let Some(tag) = queued.record.tag
+                && self.queued_tags.get(&tag.key).copied() == Some(popped_id)
+            {
+                self.queued_tags.remove(&tag.key);
+            }
+        }
         if let Some(bytes) = self.bytes.get_mut(index) {
             *bytes = bytes.saturating_sub(queued.record.bytes.len());
         }
         let len = queued.record.bytes.len() as u64;
         match index {
-            3 => self.shared_sent[0] += len,
-            4 => self.shared_sent[1] += len,
+            3 => self.shared_sent[0] = self.shared_sent[0].saturating_add(len),
+            4 => self.shared_sent[1] = self.shared_sent[1].saturating_add(len),
             _ => {}
         }
         // Keep the share relative so neither counter grows without bound.
         let floor = self.shared_sent[0].min(self.shared_sent[1]);
-        self.shared_sent = [self.shared_sent[0] - floor, self.shared_sent[1] - floor];
+        self.shared_sent =
+            [self.shared_sent[0].saturating_sub(floor), self.shared_sent[1].saturating_sub(floor)];
         if let (HopClass::Interactive, Some(tag)) = (queued.record.class, queued.record.tag) {
             self.note_sent(tag);
         }

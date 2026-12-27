@@ -110,11 +110,10 @@ export function rememberMentionPath(scope: string | undefined, item: MentionItem
   );
   const serialized = JSON.stringify(next);
   try {
-    localStorage.setItem(recentKey(scope), serialized);
+    const key = recentKey(scope);
+    if (localStorage.getItem(key) !== serialized) localStorage.setItem(key, serialized);
     cacheRecentMentions(scope, serialized, next);
-  } catch {
-    // Private windows and blocked storage keep the picker functional without recents.
-  }
+  } catch {}
 }
 
 /// `text` lowercased a character at a time, with the string index in `text` of the character each

@@ -203,6 +203,8 @@ export function EnvironmentSection({
   const [pendingRepos, setPendingRepos] = useState<PendingCloudRepo[]>([]);
   const addRepositoryButton = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
+  const mounted = useRef(true);
+  const saveGeneration = useRef(0);
   const cloudSession = machine.kind === "cloud" ? summary?.sessionId : undefined;
   // The Cloud chat's environment and repositories are cmux Cloud's: none while it is off by release flag.
   const cloudOn = useReleaseFlag("cloudRelease");
@@ -246,15 +248,35 @@ export function EnvironmentSection({
       : undefined;
   // Save keeps a project: a chat in a scratch folder has nothing worth keeping.
   const canSave = Boolean(onSave && project);
+  const projectPath = project?.path;
+  const sessionId = summary?.sessionId;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      saveGeneration.current += 1;
+      pending.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    saveGeneration.current += 1;
+    pending.current = false;
+    setSaved(false);
+    setSaving(false);
+    setFailed(false);
+  }, [sessionId, projectPath, onSave]);
   const handleSave = () => {
     if (!onSave || pending.current || saved) return;
     pending.current = true;
+    const id = ++saveGeneration.current;
     setSaving(true);
     setFailed(false);
     void runSaveEnvironment(onSave).then((ok) => {
+      if (saveGeneration.current !== id) return;
+      pending.current = false;
+      if (!mounted.current) return;
       if (ok) setSaved(true);
       else setFailed(true);
-      pending.current = false;
       setSaving(false);
     });
   };

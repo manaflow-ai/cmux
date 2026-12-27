@@ -6493,7 +6493,7 @@ function TranscriptView({
     const here = anchorHere();
     if (!here) return;
     const { anchor } = here;
-    const key = JSON.stringify(anchor);
+    const key = anchor === null ? "" : `${anchor.rowId.length}:${anchor.rowId}:${anchor.offset}:${anchor.seq ?? ""}`;
     if (key === reportedAnchor.current) return;
     reportedAnchor.current = key;
     onAnchor(anchor);

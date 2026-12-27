@@ -22,7 +22,9 @@ pub(super) fn kept_checkout(options: &Options, family: &Family, path: &Path) -> 
     let kept = options.automatic
         && match family.source {
             Source::Clones { .. } => true,
-            Source::TmpEntries => may_hold_checkout(path, Instant::now() + MEASURE),
+            Source::TmpEntries => {
+                may_hold_checkout(path, crate::inventory_fs::deadline_after(MEASURE))
+            }
             _ => false,
         };
     kept.then(|| verdict(Action::Keep, "a git checkout not known to be made by cmux"))

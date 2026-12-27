@@ -98,7 +98,11 @@ export function rimMap(doc: Document, width: number, height: number, radius: num
   const r = Math.min(Math.round(radius), w / 2, h / 2);
   const key = `${w}x${h}r${r}b${refraction.band}`;
   const hit = cache.get(key);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
   const scale = Math.min(MAP_SCALE, MAP_MAX / Math.max(w, h));
   const mw = Math.max(2, Math.round(w * scale));
   const mh = Math.max(2, Math.round(h * scale));
