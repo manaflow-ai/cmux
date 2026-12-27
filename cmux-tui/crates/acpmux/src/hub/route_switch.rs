@@ -6,6 +6,9 @@
 
 use super::*;
 
+/// Feature listed in initialize when _acpmux/chat/route.set accepts stopWork: true.
+pub const STOP_WORK_FEATURE: &str = "chatRouteStopWork";
+
 #[path = "route_restart.rs"]
 mod restart;
 

@@ -238,6 +238,7 @@ const FEATURES: &[&str] = &[
     crate::hub::require_asking::FEATURE,
     crate::hub::session_auth::FEATURE,
     crate::hub::session_hold::FEATURE,
+    crate::hub::ROUTE_STOP_WORK_FEATURE,
     crate::hub::stop_if_idle::FEATURE,
     crate::peer::HANDSHAKE_PIPELINE_FEATURE,
     crate::peer_states::STATE_EVENTS_FEATURE,
