@@ -321,3 +321,33 @@ async fn dispatch_answers_the_wire_shape_and_gates_trust() {
     assert_eq!(refused["code"], "trust_refused");
     assert!(root.join("file.txt").exists());
 }
+
+/// A changed index starts `post-index-change`, and git may write the index for a file whose time
+/// alone changed.
+#[cfg(unix)]
+#[tokio::test]
+async fn git_status_and_diff_run_no_hook_of_the_repository() {
+    let (root, scope) = seeded_repo("git-hook");
+    let hook = root.join(".git/hooks/post-index-change");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\ntouch hook-ran\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(root.join("README.md"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let cancellation = CancellationToken::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    run_git_status_with_cancel_until(&scope, &cancellation, deadline).await.unwrap();
+    let op = wire::GitDiffOp {
+        op: wire::TagGitDiff::GitDiff,
+        base: None,
+        paths: None,
+        context_lines: None,
+    };
+    run_git_diff_with_cancel_until(&scope, &op, &cancellation, deadline).await.unwrap();
+    assert!(!root.join("hook-ran").exists());
+}

@@ -139,3 +139,29 @@ async fn status_and_diff_of_a_real_repository() {
     .await;
     assert_eq!(missing, Err(git::BAD_REF.to_owned()));
 }
+
+/// A changed index starts `post-index-change`, and git may write the index for a file whose time
+/// alone changed.
+#[cfg(unix)]
+#[tokio::test]
+async fn status_and_diff_run_no_hook_of_the_repository() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let cwd = root.to_string_lossy().into_owned();
+    let (provider, claims) = git_provider(&[&cwd]);
+    std::fs::write(root.join("a"), "one\n").unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "a"]);
+    git(&root, &["commit", "-qm", "one"]);
+    let hook = root.join(".git/hooks/post-index-change");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\ntouch hook-ran\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(root.join("a")).unwrap().set_modified(later).unwrap();
+    let params = GitStatusParams { cwd: cwd.clone() };
+    call::<GitStatusOp>(&provider, &claims, &params).await.unwrap();
+    let params = GitDiffParams { cwd, base: None, include_patch: true };
+    call::<GitDiffOp>(&provider, &claims, &params).await.unwrap();
+    assert!(!root.join("hook-ran").exists());
+}

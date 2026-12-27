@@ -244,3 +244,25 @@ async fn structured_diff_decodes_renamed_git_paths() {
         assert!(file.hunks.is_empty());
     }
 }
+
+/// A changed index starts `post-index-change`, and git may write the index for a file whose time
+/// alone changed.
+#[cfg(unix)]
+#[tokio::test]
+async fn status_and_diff_run_no_hook_of_the_repository() {
+    let (directory, root) = git_root().await;
+    let hook = directory.path().join(".git/hooks/post-index-change");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\ntouch hook-ran\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(directory.path().join("tracked.txt"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    status(&root).await.unwrap();
+    structured_diff(&root, false).await;
+    assert!(!directory.path().join("hook-ran").exists());
+}
