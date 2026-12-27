@@ -187,29 +187,13 @@ export function subsessionInfo(entry: AcpmuxSessionEntry): SubsessionInfo {
   };
 }
 
+const nf = (v: string | undefined) => (v === undefined ? "" : `=${v}`);
 /// What SubsessionStore's name index reads of a listed chat, as one string: an unchanged string leaves the index alone.
 function nameFields(entry: AcpmuxSessionEntry): string {
-  return JSON.stringify([
-    entry.name,
-    entry.displayName,
-    entry.formerNames,
-    iconKey(entry.icon),
-    entry.shortName,
-    entry.peer,
-    entry.harness,
-    entry.host,
-    entry.hostKind,
-    entry.startedBy,
-    entry.spawnedBy,
-    entry.archived ?? false,
-    entry.model,
-    entry.effort,
-    entry.cwd,
-    // Used only as another machine's chat name in its machine menu, when unnamed.
-    cloudHost(entry) && !entry.name?.trim() ? entry.displayTitle : undefined,
-    cloudHost(entry) ?? "",
-    listed(entry),
-  ]);
+  const host = cloudHost(entry);
+  const former = entry.formerNames ? `=${entry.formerNames.join("\x1e")}` : "";
+  const title = host && !entry.name?.trim() ? entry.displayTitle : undefined;
+  return `${nf(entry.name)}\x1f${nf(entry.displayName)}\x1f${former}\x1f${nf(iconKey(entry.icon))}\x1f${nf(entry.shortName)}\x1f${nf(entry.peer)}\x1f${nf(entry.harness)}\x1f${nf(entry.host)}\x1f${nf(entry.hostKind)}\x1f${nf(entry.startedBy)}\x1f${nf(entry.spawnedBy)}\x1f${entry.archived ? 1 : 0}\x1f${nf(entry.model)}\x1f${nf(entry.effort)}\x1f${nf(entry.cwd)}\x1f${nf(title)}\x1f${host ?? ""}\x1f${listed(entry) ? 1 : 0}`;
 }
 
 /// What tells chat icons apart (an image is keyed by length and tail, not its base64).

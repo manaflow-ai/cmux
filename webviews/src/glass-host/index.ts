@@ -376,7 +376,7 @@ class Host implements GlassHost {
     // (no transition) changes no size and fires no event, so only the attribute change says it moved.
     removal.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
     view.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    view.addEventListener("resize", kick);
+    view.addEventListener("resize", kick, { passive: true });
     for (const type of FOLLOW_EVENTS) doc.addEventListener(type, kick, true);
     this.stopFollowing = () => {
       removal.disconnect();

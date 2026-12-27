@@ -119,12 +119,12 @@ export function rowHeightCacheKey(
   return `row:${roundedWidth}:${roundedScale}:${lookKey}:${kind}:${hash ?? contentHash(text)}`;
 }
 
-function estimateBytes(value: unknown): number {
-  try {
-    return JSON.stringify(value).length * 2;
-  } catch {
-    return 1024;
-  }
+function mdBytes(parsed: CachedMarkdownParse, sourceLen?: number): number {
+  if (sourceLen !== undefined) return 96 + sourceLen * 3 + (parsed.closed.length + parsed.tail.length) * 96;
+  let bytes = 96 + parsed.closedEnd * 3 + (parsed.closed.length + parsed.tail.length) * 96;
+  for (const { block } of parsed.tail)
+    bytes += "text" in block ? block.text.length * 3 : block.type === "code" ? block.code.length * 3 : 128;
+  return bytes;
 }
 
 function isValidMarkdownParse(value: unknown): value is CachedMarkdownParse {
@@ -615,7 +615,7 @@ export class TurnRenderCache {
   putMarkdownParse(source: string, messageAt: number | undefined, parsed: CachedMarkdownParse): void {
     if (!source) return;
     const key = markdownCacheKey(source, messageAt);
-    const bytes = estimateBytes(parsed);
+    const bytes = mdBytes(parsed, source.length);
     this.setL1(key, { kind: "md", bytes, payload: parsed });
     this.enqueueDisk(key, "md", bytes, parsed);
   }
@@ -892,7 +892,7 @@ export class TurnRenderCache {
       for (const rec of records) {
         if (rec.schema !== RENDER_CACHE_SCHEMA) continue;
         if (rec.kind === "md" && isValidMarkdownParse(rec.payload)) {
-          this.setL1(rec.key, { kind: "md", bytes: rec.bytes || estimateBytes(rec.payload), payload: rec.payload });
+          this.setL1(rec.key, { kind: "md", bytes: rec.bytes || mdBytes(rec.payload), payload: rec.payload });
           usable.add(rec.key);
         } else if (rec.kind === "row" && isValidRowHeight(rec.payload)) {
           this.setL1(rec.key, { kind: "row", bytes: rec.bytes || 128, payload: rec.payload });
