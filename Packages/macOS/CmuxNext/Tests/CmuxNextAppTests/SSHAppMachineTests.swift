@@ -61,7 +61,7 @@ struct SSHAppMachineTests {
     }
 
     private static func connected(_ daemon: DaemonService) throws {
-        daemon.store.noteHandshake(try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s","generation":"g1","capabilities":["state-resources-v1","notification-ack-v1"]}"#.utf8)))
+        _ = DaemonConnectionChange.connected(try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s","generation":"g1","capabilities":["state-resources-v1","notification-ack-v1"]}"#.utf8)), nil).apply(to: daemon.store)
     }
 
     /// A pass sends Keep Awake again for a daemon that missed it; on another Mac the person may have turned it off.
