@@ -88,16 +88,16 @@ const characters = () => (segmenter ??= intl.Segmenter(undefined, { granularity:
 const encoder = new TextEncoder();
 
 /// Match AgentPaneTabRowTools.swift: non-empty, at most 64 graphemes and 256 UTF-8 bytes.
-/// The pane builds the native row's menus on every render (a tool call's output update too), from
-/// the same labels each time: each answer is kept, in a bounded cache.
 const boundedTexts = new Map<string, string>();
 
 export function boundedNativeText(value: string, fallback = "…"): string {
   const key = `${fallback}\u0000${value}`;
-  const kept = boundedTexts.get(key);
-  if (kept !== undefined) return kept;
-  const result = boundTextNow(String(value), fallback);
-  if (boundedTexts.size >= 2048) boundedTexts.delete(boundedTexts.keys().next().value!);
+  let result = boundedTexts.get(key);
+  if (result !== undefined) boundedTexts.delete(key);
+  else {
+    result = boundTextNow(String(value), fallback);
+    if (boundedTexts.size >= 2048) boundedTexts.delete(boundedTexts.keys().next().value!);
+  }
   boundedTexts.set(key, result);
   return result;
 }

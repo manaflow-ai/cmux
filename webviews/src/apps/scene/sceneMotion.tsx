@@ -5,6 +5,7 @@
 // last props, until it has left. CSS draws every movement (scene.css) behind the motion gate:
 // WebTheme's `data-cmux-motion` off draws the end state at once; reduced (Reduce Motion, calm
 // motion) turns each movement into a crossfade.
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { createContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MOTION_MS } from "../../motion/scale.generated";
 import { motionToken } from "../../ui/motion/motionTokens";
@@ -49,11 +50,7 @@ export function sceneMotion(): SceneMotion {
   const root = document.documentElement.dataset;
   if (root.cmuxMotion === "off" || root.agentMotion === "off") return "off";
   if (root.cmuxMotion === "reduced" || root.agentMotion === "reduced") return "reduced";
-  try {
-    if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) return "reduced";
-  } catch {
-    // No media queries: full motion.
-  }
+  if (prefersReducedMotion()) return "reduced";
   return "full";
 }
 

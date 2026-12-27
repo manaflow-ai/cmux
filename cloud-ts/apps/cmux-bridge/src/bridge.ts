@@ -1179,7 +1179,20 @@ export class Bridge {
         const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
         if (seen) this.subscribe(s, await seen);
         await delivered;
-        const { promptId } = await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+        const submissionId = obj(obj(p._meta)?.acpmux)?.promptId;
+        if (submissionId !== undefined && typeof submissionId !== "string") throw new Error("invalid prompt ID");
+        const { promptId, replayFrom } = await this.within(
+          this.client.prompt(s.threadId, text, { content: content.length ? content : undefined, submissionId }),
+          this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine",
+        );
+        if (replayFrom !== undefined) {
+          // Replay can lose both our end and the next turn's start. Adjacency
+          // (including the live cursor's inferred ends) cannot prove completion.
+          const history = await this.within(this.client.events(s.threadId, replayFrom), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's history");
+          const end = history.find(({ ev }) => ev.t === "turn_end" && ev.id === promptId)?.ev;
+          if (!promptId || end?.t !== "turn_end") throw new Error("Cloud already accepted this prompt. Reload the chat to check its outcome.");
+          turn.ends.set(promptId, end.stop);
+        }
         turn.asking = false;
         if (!turn.steered) turn.promptId = promptId;
         turn.sent = true;
@@ -1292,7 +1305,7 @@ export class Bridge {
     }
     // Stop during placement logs a cancelled end without a start. Only the bridge creating
     // the thread knows that end belongs to its first logged prompt, never a queued follow-up.
-    const ended = s.running ?? (turn?.starting && ev.stop === "cancelled" ? turn.promptId : undefined);
+    const ended = ev.id ?? s.running ?? (turn?.starting && ev.stop === "cancelled" ? turn.promptId : undefined);
     s.running = undefined;
     // An end in the history that names no prompt may be any turn's.
     if (!turn || (!live && !ended)) return;

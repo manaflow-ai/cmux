@@ -12,6 +12,12 @@ import { harnessIcon } from "../shared/harnessIcons";
 import { newestFirst } from "./modelRank";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 
+function allocArray<T>(length: number): T[] {
+  const arr: T[] = [];
+  arr.length = length;
+  return arr;
+}
+
 /// What the model button's menu lists (Leo 2026-10-20: every composer's one model control): the
 /// harness's top models, numbered, then Effort, More models and Account submenus, then Fast mode.
 export type QuickMenu = {
@@ -284,25 +290,55 @@ export type QuickTab = {
 
 /// The rail's tabs: one per model family, in the order its first route comes. A family's name is
 /// its first route's without a launch setup's "(suffix)".
+const TRAILING_PAREN = /\s*\([^)]*\)\s*$/;
+
 export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
   const tabs = new Map<string, QuickTab>();
-  for (const family of list) {
+  for (let i = 0; i < list.length; i += 1) {
+    const family = list[i]!;
     const key = groupKey(family);
     const tab = tabs.get(key);
     if (tab) tab.routes.push(family);
     else tabs.set(key, { key, name: family.name, routes: [family] });
   }
+  const out: QuickTab[] = [];
   for (const tab of tabs.values()) {
-    if (tab.routes.length > 1) {
-      const lead = tab.routes.find((route) => !route.launch) ?? tab.routes[0]!;
-      tab.name = lead.name.replace(/\s*\([^)]*\)\s*$/, "") || lead.name;
+    const routes = tab.routes;
+    const routeCount = routes.length;
+    if (routeCount > 1) {
+      let lead = routes[0]!;
+      for (let i = 0; i < routeCount; i += 1) {
+        if (!routes[i]!.launch) {
+          lead = routes[i]!;
+          break;
+        }
+      }
+      tab.name = lead.name.replace(TRAILING_PAREN, "") || lead.name;
     }
     // Routes of other products (Gemini CLI and Antigravity), or one product's routes in another
     // brand's tab (Antigravity alone), take the brand's name and mark, not one product's.
-    const brands = new Set(tab.routes.map((route) => agentBrand(route.mark ?? route.id)));
-    if ((brands.size > 1 || !brands.has(tab.key as never)) && Object.hasOwn(AGENT_BRANDS, tab.key)) {
-      tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
-      tab.mark = tab.key;
+    if (Object.hasOwn(AGENT_BRANDS, tab.key)) {
+      let mismatch = false;
+      if (routeCount === 1) {
+        const r0 = routes[0]!;
+        mismatch = agentBrand(r0.mark ?? r0.id) !== tab.key;
+      } else {
+        const firstBrand = agentBrand(routes[0]!.mark ?? routes[0]!.id);
+        let hasKey = firstBrand === tab.key;
+        for (let i = 1; i < routeCount; i += 1) {
+          const b = agentBrand(routes[i]!.mark ?? routes[i]!.id);
+          if (b !== firstBrand) {
+            mismatch = true;
+            break;
+          }
+          if (b === tab.key) hasKey = true;
+        }
+        if (!hasKey) mismatch = true;
+      }
+      if (mismatch) {
+        tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
+        tab.mark = tab.key;
+      }
     }
     // The Gemini/Antigravity family tab shows as Antigravity under the Antigravity mark, while
     // Gemini models themselves (chipFace.ts) and Gemini CLI keep the Gemini icon.
@@ -310,8 +346,9 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.name = "Antigravity";
       tab.mark = "antigravity";
     }
+    out.push(tab);
   }
-  return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));
+  return cmuxUnderAgents(geminiUnderCodex(out));
 }
 
 /// cmux's own models (the plan's included ones, on this Mac the "cmux models" endpoint): their tab's key is the
@@ -325,17 +362,32 @@ const CLAUDE_TAB = "claude";
 /// else under Codex or Claude; with none of them, where the rail put it. A person's own drag order
 /// (modelPickerOrder.ts) still wins over this.
 function cmuxUnderAgents(tabs: QuickTab[]): QuickTab[] {
-  const cmux = tabs.findIndex((tab) => tab.key === CMUX_TAB);
+  let cmux = -1;
+  let gemini = -1;
+  let opencode = -1;
+  let codex = -1;
+  let claude = -1;
+  for (let i = 0; i < tabs.length; i += 1) {
+    const key = tabs[i]!.key;
+    if (key === CMUX_TAB && cmux < 0) cmux = i;
+    else if (key === GEMINI_TAB && gemini < 0) gemini = i;
+    else if (key === OPENCODE_TAB && opencode < 0) opencode = i;
+    else if (key === CODEX_TAB && codex < 0) codex = i;
+    else if (key === CLAUDE_TAB && claude < 0) claude = i;
+  }
   if (cmux < 0) return tabs;
-  const has = (key: string) => tabs.some((tab) => tab.key === key);
-  const at = has(GEMINI_TAB)
-    ? { key: GEMINI_TAB, after: true }
-    : has(OPENCODE_TAB)
-      ? { key: OPENCODE_TAB, after: false }
-      : [CODEX_TAB, CLAUDE_TAB].filter(has).map((key) => ({ key, after: true }))[0];
-  if (!at) return tabs;
+  let targetIdx = -1;
+  let after = true;
+  if (gemini >= 0) targetIdx = gemini;
+  else if (opencode >= 0) {
+    targetIdx = opencode;
+    after = false;
+  } else if (codex >= 0) targetIdx = codex;
+  else if (claude >= 0) targetIdx = claude;
+  else return tabs;
   const [tab] = tabs.splice(cmux, 1);
-  tabs.splice(tabs.findIndex((other) => other.key === at.key) + (at.after ? 1 : 0), 0, tab!);
+  if (cmux < targetIdx) targetIdx -= 1;
+  tabs.splice(targetIdx + (after ? 1 : 0), 0, tab!);
   return tabs;
 }
 
@@ -348,10 +400,17 @@ const CODEX_TAB = "openai";
 /// move gemini above github copilot and on top of opencode as well.. under codex"). A person's own
 /// drag order (modelPickerOrder.ts) still wins over this.
 function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
-  const gemini = tabs.findIndex((tab) => tab.key === GEMINI_TAB);
-  if (gemini < 0 || !tabs.some((tab) => tab.key === CODEX_TAB)) return tabs;
+  let gemini = -1;
+  let codex = -1;
+  for (let i = 0; i < tabs.length; i += 1) {
+    const key = tabs[i]!.key;
+    if (key === GEMINI_TAB && gemini < 0) gemini = i;
+    else if (key === CODEX_TAB && codex < 0) codex = i;
+  }
+  if (gemini < 0 || codex < 0) return tabs;
   const [tab] = tabs.splice(gemini, 1);
-  tabs.splice(tabs.findIndex((other) => other.key === CODEX_TAB) + 1, 0, tab!);
+  if (gemini < codex) codex -= 1;
+  tabs.splice(codex + 1, 0, tab!);
   return tabs;
 }
 
@@ -361,55 +420,115 @@ function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
 /// fails), else the first preferred route that lists models, else the first route that lists models,
 /// else the route the tab is named for while the chat's own is missing here (Antigravity in the
 /// Antigravity tab when neither it nor Gemini CLI is installed), else the chat's own, else the first.
+function routeListsModels(route: QuickFamily): boolean {
+  if (route.launch || route.note || route.unavailable) return false;
+  const models = route.models;
+  for (let i = 0; i < models.length; i += 1) {
+    if (!models[i]!.disabled) return true;
+  }
+  const more = route.more;
+  for (let i = 0; i < more.length; i += 1) {
+    if (!more[i]!.disabled) return true;
+  }
+  return false;
+}
+
 export function leadRoute(tab: QuickTab, running: string | undefined): QuickFamily {
-  const listsModels = (route: QuickFamily) =>
-    !route.launch &&
-    !route.note &&
-    !route.unavailable &&
-    [...route.models, ...route.more].some((model) => !model.disabled);
-  const isLegacyGemini = (route: QuickFamily) => route.id === "gemini";
+  const routes = tab.routes;
+  const count = routes.length;
+  if (count === 1) return routes[0]!;
+
+  let runningRoute: QuickFamily | undefined;
+  let runningReady: QuickFamily | undefined;
+  for (let i = 0; i < count; i += 1) {
+    const route = routes[i]!;
+    if (route.id === running) {
+      runningRoute ??= route;
+      if (!runningReady && !route.unavailable && !route.notInstalled && !(route.id === "gemini" && route.note)) {
+        runningReady = route;
+      }
+    }
+  }
+  if (runningReady) return runningReady;
+
+  const isGeminiTab = tab.key === GEMINI_TAB;
+  const lists = allocArray<boolean>(count);
+  let hasWorkingAntigravity = false;
+  let firstListed: QuickFamily | undefined;
+  for (let i = 0; i < count; i += 1) {
+    const route = routes[i]!;
+    const ok = routeListsModels(route);
+    lists[i] = ok;
+    if (ok) {
+      firstListed ??= route;
+      if (isGeminiTab && route.id !== "gemini") hasWorkingAntigravity = true;
+    }
+  }
+
+  const recentCandidates: string[] = [];
+  let firstPreferredListed: QuickFamily | undefined;
+  for (let i = 0; i < count; i += 1) {
+    const route = routes[i]!;
+    if (hasWorkingAntigravity && route.id === "gemini") continue;
+    if (lists[i]) {
+      firstPreferredListed ??= route;
+      recentCandidates.push(route.id);
+    }
+  }
+
+  // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
+  // Claude Code route the person ran before, not the tab's first), while that route still lists models.
+  const recent = recentCandidates.length > 0 ? lastHarnessOf(recentCandidates) : undefined;
+  if (recent !== undefined) {
+    for (let i = 0; i < count; i += 1) {
+      const route = routes[i]!;
+      if (hasWorkingAntigravity && route.id === "gemini") continue;
+      if (route.id === recent) return route;
+    }
+  }
+  if (firstPreferredListed) return firstPreferredListed;
+  if (firstListed) return firstListed;
+
   // A tab that lists nothing says "<tab name> not installed" or "Signed out" over its shown route's
   // Install…/Log In, so that route must be the one the tab represents: in the Antigravity tab both
   // `gemini` and `antigravity` display the name "Antigravity", so matching by `route.name === tab.name`
   // falsely selected legacy `gemini` whenever Antigravity was signed out, checking, or uninstalled.
-  const runningRoute = tab.routes.find((route) => route.id === running);
-  const installedAntigravity =
-    tab.key === GEMINI_TAB
-      ? tab.routes.find((route) => !route.launch && !isLegacyGemini(route) && !route.notInstalled)
-      : undefined;
-  const named =
-    tab.key === GEMINI_TAB
-      ? !runningRoute || runningRoute.notInstalled
-        ? (installedAntigravity ?? tab.routes.find((route) => !route.launch && !isLegacyGemini(route)))
-        : isLegacyGemini(runningRoute) && (runningRoute.note || runningRoute.unavailable)
-          ? installedAntigravity
-          : undefined
-      : !runningRoute || runningRoute.notInstalled
-        ? tab.routes.find((route) => !route.launch && route.name === tab.name)
-        : undefined;
-  // In the Gemini/Antigravity tab, Antigravity is the preferred route over legacy Gemini CLI
-  // (`gemini`). Even before Gemini CLI's background probe finishes failing (while its bundled
-  // catalog models are still listed), a working Antigravity route takes precedence unless the
-  // current chat is already running on a working Gemini CLI.
-  const hasWorkingAntigravity =
-    tab.key === GEMINI_TAB && tab.routes.some((route) => !isLegacyGemini(route) && listsModels(route));
-  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => !isLegacyGemini(route)) : tab.routes;
-  // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
-  // Claude Code route the person ran before, not the tab's first), while that route still lists models.
-  const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
-  return (
-    tab.routes.find(
-      (route) =>
-        route.id === running && !route.unavailable && !route.notInstalled && !(isLegacyGemini(route) && route.note),
-    ) ??
-    (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
-    preferredRoutes.find(listsModels) ??
-    tab.routes.find(listsModels) ??
-    named ??
-    runningRoute ??
-    tab.routes.find((route) => !route.launch && !route.note) ??
-    tab.routes[0]!
-  );
+  let named: QuickFamily | undefined;
+  if (isGeminiTab) {
+    let installedAntigravity: QuickFamily | undefined;
+    let firstAntigravity: QuickFamily | undefined;
+    for (let i = 0; i < count; i += 1) {
+      const route = routes[i]!;
+      if (!route.launch && route.id !== "gemini") {
+        firstAntigravity ??= route;
+        if (!route.notInstalled) {
+          installedAntigravity = route;
+          break;
+        }
+      }
+    }
+    if (!runningRoute || runningRoute.notInstalled) {
+      named = installedAntigravity ?? firstAntigravity;
+    } else if (runningRoute.id === "gemini" && (runningRoute.note || runningRoute.unavailable)) {
+      named = installedAntigravity;
+    }
+  } else if (!runningRoute || runningRoute.notInstalled) {
+    for (let i = 0; i < count; i += 1) {
+      const route = routes[i]!;
+      if (!route.launch && route.name === tab.name) {
+        named = route;
+        break;
+      }
+    }
+  }
+
+  if (named) return named;
+  if (runningRoute) return runningRoute;
+  for (let i = 0; i < count; i += 1) {
+    const route = routes[i]!;
+    if (!route.launch && !route.note) return route;
+  }
+  return routes[0]!;
 }
 
 const INTERNAL_TRANSPORT_ROUTE = /(?:^|[-_])(?:acp|app-server|stdio)$|\((?:acp|app-server|stdio)\)\s*$/i;
@@ -481,12 +600,21 @@ export type QuickFamilies = {
 /// (`quickModelColumns.css`). Sorted, so a star on or off (a name in or out of Starred, the rail's
 /// first tab) never measures the menu again (Lucas 2026-11-28: an unstar changed the menu's size).
 export function menuSizeNames(list: readonly QuickFamily[]): string[] {
-  const names = list.flatMap((family) =>
-    [...family.models, ...family.more].map((model) =>
-      model.tag && !model.tagTitle && model.tag.length <= 8 ? `${model.name}  ${model.tag}` : model.name,
-    ),
-  );
-  return [...new Set(names)].sort();
+  const seen = new Set<string>();
+  for (let i = 0; i < list.length; i += 1) {
+    const family = list[i]!;
+    const models = family.models;
+    for (let j = 0; j < models.length; j += 1) {
+      const model = models[j]!;
+      seen.add(model.tag && !model.tagTitle && model.tag.length <= 8 ? `${model.name}  ${model.tag}` : model.name);
+    }
+    const more = family.more;
+    for (let j = 0; j < more.length; j += 1) {
+      const model = more[j]!;
+      seen.add(model.tag && !model.tagTitle && model.tag.length <= 8 ? `${model.name}  ${model.tag}` : model.name);
+    }
+  }
+  return Array.from(seen).sort();
 }
 
 /// The tab a held pick of another harness opens the menu on, when the rail lists it.
@@ -505,61 +633,118 @@ export function searchGroups(
   rail: readonly QuickFamily[],
   running?: string,
 ): QuickSearchGroup[] {
+  if (found.length === 0) return [];
   // A model family's routes share one heading, the tab's: a model several routes run is listed
   // once, from the route its tab opens on, so search shows no transport as a harness either.
-  const tabs = familyTabs(rail.filter((family) => !family.starred));
-  const tabOf = new Map(tabs.flatMap((tab) => tab.routes.map((route) => [route.id, tab] as const)));
-  const groups = new Map<string, QuickSearchGroup & { lead?: string; seen: Map<string, number> }>();
-  for (const tab of tabs)
+  const nonStarred: QuickFamily[] = [];
+  for (let i = 0; i < rail.length; i += 1) {
+    const family = rail[i]!;
+    if (!family.starred) nonStarred.push(family);
+  }
+  const tabs = familyTabs(nonStarred);
+  const tabKeyOf = new Map<string, string>();
+  type GroupBucket = {
+    id: string;
+    name: string;
+    tab?: QuickTab;
+    lead?: string;
+    leadResolved: boolean;
+    rows?: QuickModel[];
+    seen?: Map<string, number>;
+  };
+  const groups = new Map<string, GroupBucket>();
+  for (let i = 0; i < tabs.length; i += 1) {
+    const tab = tabs[i]!;
+    for (let j = 0; j < tab.routes.length; j += 1) {
+      tabKeyOf.set(tab.routes[j]!.id, tab.key);
+    }
     groups.set(tab.key, {
       id: tab.key,
       name: tab.name,
-      rows: [],
-      lead: leadRoute(tab, running).id,
-      seen: new Map(),
+      tab,
+      leadResolved: false,
     });
-  for (const row of found) {
-    const key = tabOf.get(row.family)?.key ?? row.family;
+  }
+  for (let i = 0; i < found.length; i += 1) {
+    const row = found[i]!;
+    const key = tabKeyOf.get(row.family) ?? row.family;
     let group = groups.get(key);
-    if (!group) groups.set(key, (group = { id: key, name: row.harness ?? row.family, rows: [], seen: new Map() }));
-    const at = group.seen.get(row.id);
+    if (!group) {
+      group = { id: key, name: row.harness ?? row.family, leadResolved: true };
+      groups.set(key, group);
+    }
+    if (!group.rows) {
+      group.rows = [row];
+      group.seen = new Map([[row.id, 0]]);
+      continue;
+    }
+    const at = group.seen!.get(row.id);
     if (at === undefined) {
-      group.seen.set(row.id, group.rows.length);
+      group.seen!.set(row.id, group.rows.length);
       group.rows.push(row);
-    } else if (row.family === group.lead && group.rows[at]!.family !== group.lead) group.rows[at] = row;
+    } else {
+      if (!group.leadResolved) {
+        group.lead = leadRoute(group.tab!, running).id;
+        group.leadResolved = true;
+      }
+      if (row.family === group.lead && group.rows[at]!.family !== group.lead) {
+        group.rows[at] = row;
+      }
+    }
   }
   // A family whose harness a pick must set up first comes after the ready ones (QuickModel `rank`);
   // among those, a family the query names or whose catalog lists what it named first (`tier`), each
   // in rail order.
-  const rank = (group: QuickSearchGroup) =>
-    Math.min(...group.rows.map((row) => row.rank ?? 0)) * 32 + Math.min(...group.rows.map((row) => row.tier ?? 0));
-  return [...groups.values()]
-    .filter((group) => group.rows.length > 0)
-    .map(({ id, name, rows }) => {
-      const note = rows.find((row) => row.setupNote)?.setupNote;
-      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts).
-      const ordered = [
-        ...newestFirst(
-          rows,
-          (row) => row.name,
-          (row) => row.match ?? 0,
-        ),
-      ];
-      return { id, name, ...(note ? { note } : {}), rows: ordered };
-    })
-    .map((group, index) => ({ group, index, rank: rank(group) }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map(({ group }) => group);
+  const ranked: Array<{ group: QuickSearchGroup; index: number; rank: number }> = [];
+  let index = 0;
+  for (const bucket of groups.values()) {
+    const rows = bucket.rows;
+    if (!rows || rows.length === 0) continue;
+    let note: string | undefined;
+    let minRank = Infinity;
+    let minTier = Infinity;
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (note === undefined && row.setupNote) note = row.setupNote;
+      const r = row.rank ?? 0;
+      if (r < minRank) minRank = r;
+      const t = row.tier ?? 0;
+      if (t < minTier) minTier = t;
+    }
+    // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts).
+    const ordered =
+      rows.length > 1
+        ? (newestFirst(
+            rows,
+            (row) => row.name,
+            (row) => row.match ?? 0,
+          ) as QuickModel[])
+        : rows;
+    const out: QuickSearchGroup = note
+      ? { id: bucket.id, name: bucket.name, note, rows: ordered }
+      : { id: bucket.id, name: bucket.name, rows: ordered };
+    ranked.push({ group: out, index, rank: minRank * 32 + minTier });
+    index += 1;
+  }
+  if (ranked.length > 1) {
+    ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  }
+  const result = allocArray<QuickSearchGroup>(ranked.length);
+  for (let i = 0; i < ranked.length; i += 1) result[i] = ranked[i]!.group;
+  return result;
 }
 
 /// The rows of a group that another row of it would read the same as (name and detail): they also
 /// show their model id, so "GPT-6.1 Sol · OpenRouter" twice is two tellable rows.
 export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
   const twins = new Set<QuickModel>();
-  for (const group of groups) {
+  for (let i = 0; i < groups.length; i += 1) {
+    const rows = groups[i]!.rows;
+    if (rows.length <= 1) continue;
     const seen = new Map<string, QuickModel>();
-    for (const row of group.rows) {
-      const key = [row.name, row.harness ?? row.family, row.hint ?? row.provider ?? ""].join("\u0000");
+    for (let j = 0; j < rows.length; j += 1) {
+      const row = rows[j]!;
+      const key = `${row.name}\u0000${row.harness ?? row.family}\u0000${row.hint ?? row.provider ?? ""}`;
       const first = seen.get(key);
       if (first) twins.add(first).add(row);
       else seen.set(key, row);

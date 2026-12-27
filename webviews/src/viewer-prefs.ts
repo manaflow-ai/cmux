@@ -156,9 +156,11 @@ export function readLocalViewerPrefs(): ViewerPrefs {
 function writeLocalViewerPrefs(prefs: ViewerPrefs): void {
   try {
     const storage = window.localStorage;
-    const merged = { ...readLocalViewerPrefs(), ...prefs };
+    const merged = sanitizeViewerPrefs({ ...readLocalViewerPrefs(), ...prefs });
     const serialized = JSON.stringify(merged);
-    storage.setItem(persistedOptionsKey, serialized);
+    if (storage.getItem(persistedOptionsKey) !== serialized) {
+      storage.setItem(persistedOptionsKey, serialized);
+    }
     cachedLocalPrefs = {
       raw: serialized,
       legacyRaw: merged.layout == null ? storage.getItem(legacyLayoutKey) : undefined,
