@@ -42,17 +42,6 @@ public struct HomeLinkPreview: Equatable {
         self.monospaced = monospaced
         self.thumbnail = thumbnail
     }
-}
-
-/// The app's side of link chip previews: what a chip's target is now. The App implements it over
-/// its models; tests pass a fake.
-@MainActor
-public protocol HomeLinkPreviewing: AnyObject {
-    /// The preview from what the app knows at once (titles, state), shown when the card opens.
-    func preview(for url: URL, kind: HomeLinkChipKind) -> HomeLinkPreview
-    /// `preview` with the slower facts added (a terminal's lines, a file's first lines, a
-    /// thumbnail); the card updates when it returns. Returns `preview` when there is nothing more.
-    func details(for url: URL, preview: HomeLinkPreview) async -> HomeLinkPreview
 
     /// Last `maxLines` non-empty lines of `text`, trimming trailing whitespace without splitting earlier scrollback.
     public nonisolated static func tailScreenLines(_ text: String, maxLines: Int) -> [String] {
@@ -69,4 +58,15 @@ public protocol HomeLinkPreviewing: AnyObject {
         }
         return out.reversed()
     }
+}
+
+/// The app's side of link chip previews: what a chip's target is now. The App implements it over
+/// its models; tests pass a fake.
+@MainActor
+public protocol HomeLinkPreviewing: AnyObject {
+    /// The preview from what the app knows at once (titles, state), shown when the card opens.
+    func preview(for url: URL, kind: HomeLinkChipKind) -> HomeLinkPreview
+    /// `preview` with the slower facts added (a terminal's lines, a file's first lines, a
+    /// thumbnail); the card updates when it returns. Returns `preview` when there is nothing more.
+    func details(for url: URL, preview: HomeLinkPreview) async -> HomeLinkPreview
 }

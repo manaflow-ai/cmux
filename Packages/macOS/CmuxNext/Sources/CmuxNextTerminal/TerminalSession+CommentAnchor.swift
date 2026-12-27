@@ -100,15 +100,19 @@ public nonisolated struct TerminalCommentAnchor {
         let width = max(columns, 1)
         var body = Substring(quote)
         while body.hasSuffix("\n") || body.hasSuffix("\r") { body.removeLast() }
-        var total = 0, index = 0, start = body.startIndex
-        while true {
+        var total = 0, index = 0, start = body.startIndex, done = false
+        while !done {
             let nl = body[start..<body.endIndex].firstIndex(of: "\n")
             var line = body[start..<(nl ?? body.endIndex)]
             if line.hasSuffix("\r") { line = line.dropLast() }
             let used = line.count + (index == 0 ? startColumn : 0)
             total += max(1, (used + width - 1) / width)
-            guard let nl else { break }
-            start = body.index(after: nl); index += 1
+            if let nl {
+                start = body.index(after: nl)
+                index += 1
+            } else {
+                done = true
+            }
         }
         return total
     }

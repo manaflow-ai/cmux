@@ -9,11 +9,12 @@ nonisolated struct AndroidScreenProcessFactory: Sendable {
     let serial: String
     let launcher: ProcessLauncher
 
-    func launch(
+    @concurrent
+    func start(
         onSamples: @escaping @Sendable ([AndroidFrameAssembler.Sample]) -> Void,
         onExit: @escaping @Sendable (Process, Int32) -> Void,
         onLaunchFailure: @escaping @Sendable (Process, String) -> Void
-    ) -> Process {
+    ) async -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: adb)
         process.arguments = ["-s", serial, "exec-out", "screenrecord", "--output-format=h264", "--bit-rate", "8000000", "-"]

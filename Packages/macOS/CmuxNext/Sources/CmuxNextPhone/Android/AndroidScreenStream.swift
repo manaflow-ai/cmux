@@ -15,6 +15,8 @@ final class AndroidScreenStream {
     private let launcher = ProcessLauncher(label: "com.cmuxterm.next.android-screen", priority: .userVisible)
     private let factory: AndroidScreenProcessFactory
     private var process: Process?
+    private var startTask: Task<Void, Never>?
+    private var launchGeneration: UInt64 = 0
     private var running = false
     /// Called on the main thread with each frame, ready to enqueue.
     var onSample: (@MainActor (CMSampleBuffer) -> Void)?
@@ -34,35 +36,55 @@ final class AndroidScreenStream {
     /// Ends the stream: no adb process, no frames.
     func stop() {
         running = false
+        launchGeneration &+= 1
+        startTask?.cancel()
+        startTask = nil
         if let process { launcher.terminate(process) }
         process = nil
     }
 
     private func launch() {
-        process = factory.launch(
-            onSamples: { [weak self] samples in
-                MainDelivery().run { [weak self] in
-                    guard let self else { return }
-                    for sample in samples { self.onSample?(sample.buffer) }
+        launchGeneration &+= 1
+        let generation = launchGeneration
+        let factory = self.factory
+        startTask?.cancel()
+        // task-owner: builds and launches adb screenrecord off main; cancelled in stop() or next launch().
+        startTask = Task { [weak self] in
+            let started = await factory.start(
+                onSamples: { [weak self] samples in
+                    MainDelivery().run { [weak self] in
+                        guard let self, self.running, self.launchGeneration == generation else { return }
+                        for sample in samples { self.onSample?(sample.buffer) }
+                    }
+                },
+                onExit: { [weak self] finished, status in
+                    // task-owner: restarts screenrecord after its time limit, or reports the failure; ends at once.
+                    Task { @MainActor [weak self] in self?.ended(finished, status: status, generation: generation) }
+                },
+                onLaunchFailure: { [weak self] failed, message in
+                    // task-owner: reports adb launch failure on main actor; ends at once.
+                    Task { @MainActor [weak self] in
+                        guard let self, self.launchGeneration == generation, self.process == nil || self.process === failed else { return }
+                        self.running = false
+                        self.process = nil
+                        self.onError?(.commandFailed(command: "adb screenrecord", status: -1, stderr: message))
+                    }
                 }
-            },
-            onExit: { [weak self] finished, status in
-                // task-owner: restarts screenrecord after its time limit, or reports the failure; ends at once.
-                Task { @MainActor [weak self] in self?.ended(finished, status: status) }
-            },
-            onLaunchFailure: { [weak self] failed, message in
-                Task { @MainActor [weak self] in
-                    guard let self, self.process === failed else { return }
-                    self.running = false
-                    self.process = nil
-                    self.onError?(.commandFailed(command: "adb screenrecord", status: -1, stderr: message))
-                }
+            )
+            guard let self else {
+                factory.launcher.terminate(started)
+                return
             }
-        )
+            guard self.running, self.launchGeneration == generation else {
+                self.launcher.terminate(started)
+                return
+            }
+            self.process = started
+        }
     }
 
-    private func ended(_ finished: Process, status: Int32) {
-        guard finished === process else { return }
+    private func ended(_ finished: Process, status: Int32, generation: UInt64) {
+        guard generation == launchGeneration, process == nil || finished === process else { return }
         process = nil
         guard running else { return }
         if status == 0 { launch() } else {
