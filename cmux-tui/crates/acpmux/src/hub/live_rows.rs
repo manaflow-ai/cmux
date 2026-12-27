@@ -12,7 +12,8 @@ use super::views::{RowInputs, render_row};
 use super::*;
 
 /// One rendered form of a live session's row and the inputs it was rendered from: shares a single
-/// [`RowInputs`] between its serialized list bytes (`text`) and its JSON value (`value`).
+/// [`RowInputs`] between its serialized list bytes (`text`) and its JSON value (`value`, used by
+/// `Hub::summary_with_tools`: an attach, an info, a watcher's change row).
 struct Form {
     inputs: RowInputs,
     text: Option<Arc<str>>,
