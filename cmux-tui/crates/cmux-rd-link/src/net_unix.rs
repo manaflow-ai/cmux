@@ -238,24 +238,28 @@ pub(super) fn grow_udp_buffers(socket: &UdpSocket) {
     }
 }
 
-/// Interactive video (`SO_NET_SERVICE_TYPE = NET_SERVICE_TYPE_VI`, macOS and iOS):
-/// Apple's Wi-Fi driver places the socket in the WMM Video access category and
-/// skips best-effort aggregation, cutting air latency under load. Best effort.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+/// Apple platforms: the socket's traffic is interactive video
+/// (`SO_NET_SERVICE_TYPE` = `NET_SERVICE_TYPE_VI`, the class video calls use),
+/// so Wi-Fi sends it in the video access category and the system treats the
+/// flow as latency sensitive. Best effort: a refusal changes nothing else.
 pub(super) fn mark_interactive_video(socket: &UdpSocket) {
-    let vi = libc::NET_SERVICE_TYPE_VI;
-    // SAFETY: the descriptor is open for the borrow of `socket`, and the
-    // option value points at a live integer of the length passed.
-    unsafe {
-        libc::setsockopt(
-            socket.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_NET_SERVICE_TYPE,
-            (&vi as *const i32).cast(),
-            libc::socklen_t::try_from(size_of_val(&vi)).unwrap_or(0),
-        );
+    #[cfg(target_vendor = "apple")]
+    {
+        // <sys/socket.h>; the libc crate does not export them.
+        const SO_NET_SERVICE_TYPE: libc::c_int = 0x1116;
+        const NET_SERVICE_TYPE_VI: libc::c_int = 3;
+        // SAFETY: the descriptor is open for the borrow of `socket`, and the
+        // option value points at a live integer of the length passed.
+        unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                SO_NET_SERVICE_TYPE,
+                (&NET_SERVICE_TYPE_VI as *const libc::c_int).cast(),
+                libc::socklen_t::try_from(size_of_val(&NET_SERVICE_TYPE_VI)).unwrap_or(0),
+            );
+        }
     }
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = socket;
 }
-
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-pub(super) fn mark_interactive_video(_socket: &UdpSocket) {}
