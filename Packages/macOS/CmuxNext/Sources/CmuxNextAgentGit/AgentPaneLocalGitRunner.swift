@@ -22,6 +22,7 @@ public nonisolated struct AgentPaneLocalGitRunner: Sendable {
         stage: { _, _ in "The app refused the staging request." },
         discard: { _, _ in .failed("The app refused the revert request.") },
         reapply: { _, _ in "The app refused the revert request." },
+        // retry-prompt-ok: opening a pull request is a user-initiated remote action with side effects
         pullRequest: { _, _ in .refused("The pull request could not be opened. Try again.") }
     )
 }
