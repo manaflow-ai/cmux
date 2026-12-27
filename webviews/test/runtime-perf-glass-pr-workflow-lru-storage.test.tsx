@@ -12,7 +12,7 @@ import { prIdentityKey } from "../src/agent-session/acpmux/header/pullRequestOps
 import { watchLaunchSettle } from "../src/agent-session/acpmux/launchSettle";
 import { addSessionListHost, removeSessionListHost } from "../src/agent-session/acpmux/session-list/receiver";
 import { workflowAgentKey } from "../src/agent-session/acpmux/summary/foldWorkflows";
-import { choreographyDocKey } from "../src/apps/scene/SceneChoreography";
+import { choreographyDocKey } from "../src/apps/scene/choreographyDocKey";
 import { resetDetails, setDetail } from "../src/pages/home-channels/presentation";
 import { setAccountLabel } from "../src/pages/shared/accountLabels";
 import { installPageHealth } from "../src/pages/shared/pageHealth";
