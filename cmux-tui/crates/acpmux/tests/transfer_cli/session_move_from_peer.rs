@@ -7,6 +7,11 @@ const PERSON: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789
 
 /// `acpmux --json session move ID --from target --machine local EXTRA` on `here`: its receipt.
 async fn move_here(here: &Daemon, id: &str, extra: &[&str]) -> Value {
+    move_here_said(here, id, extra).await.0
+}
+
+/// [`move_here`], with what it said to the person.
+async fn move_here_said(here: &Daemon, id: &str, extra: &[&str]) -> (Value, String) {
     let mut command = daemon_env::tokio_command(&here.home, daemon_env::Agents::Deny);
     command
         .args(["--json", "session", "move", id, "--from", "target", "--machine", "local"])
@@ -27,7 +32,7 @@ async fn move_here(here: &Daemon, id: &str, extra: &[&str]) -> Value {
     );
     let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(receipt["moves"][0]["moved"], true, "{receipt}");
-    receipt["moves"][0].clone()
+    (receipt["moves"][0].clone(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
 #[tokio::test]
@@ -148,7 +153,13 @@ async fn a_folder_from_another_machine_brings_no_repository() {
     let made = src.call("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
     let id = made["sessionId"].as_str().unwrap();
     src.call("session/prompt", prompt(id, "p-1", "hi")).await;
-    let row = move_here(&here, id, &[]).await;
+    let (row, said) = move_here_said(&here, id, &[]).await;
+    let told = format!(
+        "move: this is not a complete copy of {}. Its git history and settings did not come: \
+         . nested plainly. The original folder stays on the other machine.",
+        cwd.canonicalize().unwrap().display()
+    );
+    assert!(said.lines().any(|line| line == told), "{said}");
     let at = PathBuf::from(row["cwd"].as_str().unwrap());
     // The two machines share this disk: forget what ran in the other machine's own folder.
     let _ = std::fs::remove_file(&mark);

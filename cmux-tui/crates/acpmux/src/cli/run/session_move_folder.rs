@@ -418,7 +418,8 @@ async fn make(
                             files::unpack_folder(&host, cwd, packed.as_deref().unwrap_or_default())
                         }
                         (Folder::Bundle { top, branch, subdir, .. }, Some((commit, bytes))) => {
-                            unbundle_folder(&host, top, branch, subdir, &commit, &bytes)
+                            let theirs = only_in.is_some();
+                            unbundle_folder(&host, top, branch, subdir, &commit, &bytes, theirs)
                         }
                         _ => prepare_folder(
                             &host,

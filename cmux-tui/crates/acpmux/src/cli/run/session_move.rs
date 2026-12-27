@@ -1118,6 +1118,7 @@ fn parse_bundle(out: &crate::hosts::RemoteOut) -> Result<(String, Vec<u8>)> {
 
 /// Makes the bundled checkout `top` on `branch` at `commit` on the ssh host `host` (this machine
 /// when empty) through [`UNBUNDLE_SCRIPT`]; returns the chat's folder there (`subdir` inside).
+/// `theirs`: another machine made the bundle, so its checkout is measured first.
 fn unbundle_folder(
     host: &str,
     top: &str,
@@ -1125,6 +1126,7 @@ fn unbundle_folder(
     subdir: &str,
     commit: &str,
     bundle: &[u8],
+    theirs: bool,
 ) -> Result<String> {
     let mut input = format!("{top}\n{branch}\n{commit}\n{subdir}\n").into_bytes();
     input.extend_from_slice(bundle);

@@ -116,7 +116,7 @@ fn a_staged_folder_is_brought_up_to_date_in_place() {
     let branch = git_in(&bare, &["symbolic-ref", "--short", "HEAD"]);
     let (one, bundle) = read_bundle(None, &bare).expect("a bundle");
     let unbundled = root.join("unbundled");
-    let made = unbundle_folder("", unbundled.to_str().unwrap(), &branch, "", &one, &bundle)
+    let made = unbundle_folder("", unbundled.to_str().unwrap(), &branch, "", &one, &bundle, false)
         .expect("unbundled");
     std::fs::write(bare.join("a"), "2").unwrap();
     git_in(&bare, &["commit", "-q", "-am", "two"]);

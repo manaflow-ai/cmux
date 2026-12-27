@@ -147,7 +147,7 @@ fn detached_bundle_roundtrip_preserves_detached_commit_and_dirty_files() {
     let (commit, bundle) = read_bundle(None, &c.top).unwrap();
     assert_eq!(commit, head);
     let read = carry::snapshot_excluding(&|s, i| run_here(s, i), &c.top, true, &[]).unwrap();
-    let there = unbundle_folder("", top, branch, subdir, &commit, &bundle).unwrap();
+    let there = unbundle_folder("", top, branch, subdir, &commit, &bundle, false).unwrap();
     apply_carry("", &there, &read).unwrap();
 
     let dst = PathBuf::from(&there);
