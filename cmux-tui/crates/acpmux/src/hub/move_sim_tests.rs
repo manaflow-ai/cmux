@@ -1358,8 +1358,7 @@ impl World {
                             return;
                         }
                         od::Step::Check => {
-                            let records =
-                                d.proof.as_ref().map(|p| p.records.to_vec()).unwrap_or_default();
+                            let records = d.proof.as_ref().map_or(&[][..], |p| &p.records[..]);
                             let held = records.iter().all(|r| {
                                 let at = r["seq"].as_u64();
                                 let found = self.machine.journal.iter().find(|h| Some(h.seq) == at);

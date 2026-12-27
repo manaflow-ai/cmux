@@ -1683,7 +1683,7 @@ fn a_proof_outlives_the_copy_and_goes_back_whole_or_not_at_all() {
     }
     let proof = |id: &str| outbox.get(id).and_then(|d| d.proof);
     assert!(proof("d2").is_none(), "a record cut before its write proves nothing");
-    assert_eq!(proof("d1").map(|p| p.records.to_vec().len()), Some(1));
+    assert_eq!(proof("d1").map(|p| p.records.len()), Some(1));
     assert!(!seqs(&mut store, "m1").contains(&4), "the copy's bound cut it");
 
     // The machine comes back on a disk that ends at 3. The bound cut p2's record before a write
@@ -2068,16 +2068,8 @@ fn stop_then_bound(rules: u8) -> (Vec<u64>, u64) {
     for records in std::mem::take(&mut *told.lock().unwrap()) {
         od::take_written(&outbox, (PEER, "m1", 7), &records, ((1, 1), 0));
     }
-    let proof: Vec<u64> = outbox
-        .get("d1")
-        .unwrap()
-        .proof
-        .unwrap()
-        .records
-        .to_vec()
-        .iter()
-        .filter_map(seq_of)
-        .collect();
+    let proof: Vec<u64> =
+        outbox.get("d1").unwrap().proof.unwrap().records.iter().filter_map(seq_of).collect();
     // Another Stop's hold, cut by the bound before its write.
     let mut again = paused;
     again["seq"] = json!(6);
@@ -2617,8 +2609,7 @@ fn delivered_again_once(outbox: &crate::hub::outbox::Outbox, mux: &str) {
     }
     od::take_written(outbox, (PEER, mux, 7), &ran, ((1, 2), 0));
     let d = outbox.get("d1").unwrap();
-    let seqs: Vec<u64> =
-        d.proof.as_ref().unwrap().records.to_vec().iter().filter_map(seq_of).collect();
+    let seqs: Vec<u64> = d.proof.as_ref().unwrap().records.iter().filter_map(seq_of).collect();
     assert_eq!(seqs, vec![4, 5], "only the resend's records prove it");
     let ends = HashMap::from([(mux.to_owned(), (7, 5))]);
     let since = od::Since::new();
