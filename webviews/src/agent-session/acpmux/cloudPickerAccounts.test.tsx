@@ -558,11 +558,11 @@ test.each([
   }
 });
 
-test.each(["legacy", "missing", "cloud", "signed out", "off", "peer", "remote", "custom", "offline"])(
+test.each(["legacy", "missing", "cloud", "signed out", "off", "cloud off", "peer", "remote", "custom", "offline"])(
   "the cmux rail tab is independent of launch eligibility (%s)",
   async (scenario) => {
     root = createRoot(installDom());
-    const cloud = scenario === "cloud";
+    const cloud = scenario === "cloud" || scenario === "cloud off";
     const local = {
       id: "cmux",
       name: "cmux",
@@ -598,7 +598,8 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "peer", "remote", 
               : { state: "unavailable" },
         },
       });
-      if (scenario === "off") setExperimentSwitches({ particleInferenceRelease: false });
+      const disabled = scenario === "off" || scenario === "cloud off";
+      if (disabled) setExperimentSwitches({ particleInferenceRelease: false });
       cloudInference.connect({
         ticket: async () => {
           throw new Error("No consent from a rail action");
@@ -638,7 +639,7 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "peer", "remote", 
         [...document.querySelectorAll<HTMLElement>('[role="tab"]')].filter(
           (tab) => tab.querySelector('[data-agent="cmux"]') && tab.getAttribute("aria-label") === "cmux",
         );
-      if (["off", "peer", "remote", "custom"].includes(scenario)) {
+      if (disabled || ["peer", "remote", "custom"].includes(scenario)) {
         expect(document.querySelector('[role="tab"][title*="cmux · Unavailable"]')).toBeNull();
         if (scenario === "custom") {
           const own = document.querySelector<HTMLElement>('[data-tab-key="cmux"]');

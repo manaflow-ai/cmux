@@ -199,6 +199,7 @@ const SURFACES: Record<string, string> = {
   "pages/settings/components/AgentHarnesses.tsx": "Settings > Agents > Your agents: useReleaseFlag + isParticle",
   "pages/onboarding/AgentsStep.tsx": "onboarding's agents: useReleaseFlag + isParticle",
   "agent-session/acpmux/cloudV2Inference.ts": "included offers, consent and the local cmux entry: releaseFlagOn",
+  "agent-session/acpmux/cmuxPickerAccess.ts": "the cmux sign-in and refresh tab reads particleInferenceRelease",
   "agent-session/acpmux/inferenceConsent.ts": "consent copy, shown only from cloudV2Inference's gated store",
   "agent-session/acpmux/ComposerPickers.tsx": "the included entry, from cloudV2Inference's gated offers",
   "agent-session/acpmux/chipFace.ts": "a mark for a chip already gated upstream",
