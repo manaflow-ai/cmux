@@ -402,9 +402,9 @@ export function SetupModalApp({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (e.isComposing || e.defaultPrevented) return;
       if (e.key === "Escape") {
-        if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        if (e.repeat) return;
         e.preventDefault();
         if (state.isPeekingWorkspace) {
           call("cmux.onboarding.setup.togglePeek", { peeking: false });
@@ -413,7 +413,7 @@ export function SetupModalApp({
         }
         return;
       }
-      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (confirmingPasswords || state.switchingToClassic) return;
         // Return accepts the current choice. Keep keyboard activation on other
         // actions, including a different rail step, Back and permission buttons.
