@@ -16,9 +16,11 @@ import UIKit
 /// - the dismissal preview, after the menu, draws a missing image (no finger is down; `rowImage`).
 extension MetalListView {
     /// The menu's interaction asks for row `id`'s menu (a finger held past the touch delay): its images unpressed (the
-    /// lift) and pressed (the highlight, the host's press then showing) start drawing, before the press's frame.
+    /// lift) and pressed (the highlight, the host's press then showing) start drawing, before the press's frame. The
+    /// host's press is set by then (`onMenuHold` comes first), so the unpressed display is asked for without it.
     func startHoldImages(_ id: String) {
-        guard let plain = engine.display(id), let pressed = engine.display(id, with: .pressed) else { return }
+        guard let plain = engine.display(id, without: .pressed), let pressed = engine.display(id, with: .pressed)
+        else { return }
         drawRowImagesLater(id, [plain, pressed])
     }
 

@@ -15,8 +15,10 @@ extension WorkspacesMetalController {
         list.scrollView.addGestureRecognizer(holdPress)
     }
 
-    /// The hold's press on row `id` (nil: the hold lifted or ended, its press let go). A press already showing (a
-    /// group header's tap) and an open swipe are left as they are; only the hold's own press is let go.
+    /// The hold's press on row `id` (nil: the hold lifted or ended, its press let go). It comes before the row's menu
+    /// is built (`MetalListView.onMenuHold`): another press showing (a group header's tap fill) is let go as it takes
+    /// over, as the menu's building let it go before; the row's own press is kept. An open swipe and a drag are left as
+    /// they are; at the end only the hold's own press is let go.
     func menuHold(_ id: String?) {
         guard let id else {
             guard let held = holdPress.rowID else { return }
@@ -27,8 +29,8 @@ extension WorkspacesMetalController {
             #endif
             return
         }
-        guard pressedID == nil, swipe == nil, list?.engine.isDragging == false,
-              let item = items[id], case .row = item else { return }
+        guard swipe == nil, list?.engine.isDragging == false, let item = items[id], case .row = item else { return }
+        if pressedID != nil, pressedID != id { clearPress() }
         holdPress.rowID = id
         #if DEBUG
         WorkspacesMetalDragHoldProbe.shared.holding(true)

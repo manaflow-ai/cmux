@@ -105,6 +105,30 @@ import UIKit
         #expect(list.engine.pressedID == nil, "the menu showing lets the press go")
     }
 
+    /// The press is on before the menu is built: built first, the press showed 212 to 307 ms after the touch where the
+    /// UIKit row's showed at 172 to 180 ms (the parity run at cb11ff54). A header's tap fill still showing goes as the
+    /// hold's press takes over.
+    @Test func aHeldRowsPressComesBeforeItsMenuIsBuilt() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions)
+        let id = WorkspacesListModel.rowID("o")
+        let build = try #require(list.contextMenu)
+        var pressedAtBuild: String?? = .none
+        list.contextMenu = { [weak list] row in
+            pressedAtBuild = .some(list?.engine.pressedID)
+            return build(row)
+        }
+        // A header's tap fill, waiting for its fold.
+        controller.showTapPress("group.g")
+        #expect(list.engine.pressedID == "group.g")
+        let interaction = UIContextMenuInteraction(delegate: list)
+        try #require(try hold(list, interaction, on: id), "the row has its menu")
+        #expect(pressedAtBuild == .some(id), "the press is on as the menu is built")
+        #expect(list.engine.pressedID == id, "and stays on after it: the menu's building keeps the hold's press")
+        #expect(controller.holdPress.rowID == id)
+    }
+
     @Test func theLiftTakesTheRowUnpressedFromTheImageDrawnAsTheHoldBegan() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }

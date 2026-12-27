@@ -468,9 +468,12 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard !engine.isDragging, let row = engine.row(at: convert(location, from: scrollView)) else { return nil }
+        // The hold's press first, then the menu and the row's images: the press waited for the menu to be built and
+        // showed 212 to 307 ms after the touch, where the UIKit row's showed at 172 to 180 ms, a frame after the touch
+        // delay (the parity run at cb11ff54: the menu's ask came 6 to 113 ms after the touch delay's action).
+        onMenuHold?(row.id)
         let menu = contextMenu?(row.id)
         if menu != nil, onMenuHold != nil { startHoldImages(row.id) }
-        onMenuHold?(row.id)
         guard let menu else { return nil }
         return UIContextMenuConfiguration(identifier: row.id as NSString, previewProvider: nil) { _ in menu }
     }
