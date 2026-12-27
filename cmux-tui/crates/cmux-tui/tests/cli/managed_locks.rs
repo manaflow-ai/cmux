@@ -102,12 +102,12 @@ fn the_daemon_refuses_the_cloud_calls_that_copy_files_or_save_a_provider_key() {
     assert!(scp.iter().any(|s| s.contains("policy.file_transfer_disabled")), "{scp:?}");
     let set = json!({"op": "team.agent_key.set", "params": {"agent": "claude", "secret": "s"}});
     // The same call as the app sends it, as an object and as text.
-    for args in [json!({"body": set}), json!({"body_json": set.to_string()})] {
+    for args in [json!({"route": "ops", "body": set}), json!({"route": "ops", "body_json": set.to_string()})] {
         let said = [false, true].map(|mutation| call("cloud.owner.op", args.clone(), mutation));
         assert!(said.iter().any(|s| s.contains("policy.credential_upload_disabled")), "{said:?}");
     }
     let status = json!({"op": "team.agent_key.status", "params": {}});
-    let said = [false, true].map(|m| call("cloud.owner.op", json!({"body": status}), m));
+    let said = [false, true].map(|m| call("cloud.owner.op", json!({"route": "read", "body": status}), m));
     assert!(!said.iter().any(|s| s.contains("policy.")), "{said:?}");
 }
 
