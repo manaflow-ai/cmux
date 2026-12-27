@@ -1,5 +1,6 @@
 [package]
 name = "cmux-launch-image"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +12,7 @@ description = "Each cmux window's last committed frame for the launch's first fr
 workspace = true
 
 [dependencies]
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

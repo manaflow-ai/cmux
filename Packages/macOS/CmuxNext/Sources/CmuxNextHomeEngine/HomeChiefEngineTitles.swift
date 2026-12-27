@@ -1,6 +1,6 @@
 import CmuxNextDaemon
 import CmuxNextHomeModel
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// The pickers' items for one snapshot, and the rows that stand for what runs while a field is not
@@ -91,7 +91,7 @@ nonisolated struct HomeChiefEngineTitles {
     }
 
     /// `value` as the daemon's JSON type: the same cases, so no encode and decode.
-    nonisolated static func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
+    nonisolated static func daemonJSON(_ value: CmuxNextPageContract.JSONValue) -> CmuxNextDaemon.JSONValue {
         switch value {
         case .null: .null
         case .bool(let bool): .bool(bool)

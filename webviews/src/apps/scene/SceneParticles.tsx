@@ -1,4 +1,5 @@
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef } from "react";
@@ -72,7 +73,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     // Read when the loop starts and when a switch changes, never per frame.
     let env = sceneMotionEnv(doc, canvas);
 
-    const allowed = () => onScreen && doc.visibilityState !== "hidden" && env.mode === "full";
+    const allowed = () => onScreen && !isPageHidden(doc) && env.mode === "full";
     const clear = () => context?.clearRect(0, 0, current.width, current.height);
     const stop = () => {
       if (frame) view.cancelAnimationFrame(frame);
@@ -134,14 +135,14 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion"], recheck);
     const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
     reduced?.addEventListener?.("change", recheck);
-    doc.addEventListener("visibilitychange", recheck);
+    const stopPageVisibility = onPageVisibilityChange(recheck, doc);
     return () => {
       stop();
       stopResize();
       stopVisibility();
       stopSwitches();
       reduced?.removeEventListener?.("change", recheck);
-      doc.removeEventListener("visibilitychange", recheck);
+      stopPageVisibility();
       kick.current = () => {};
       field.current = null;
     };

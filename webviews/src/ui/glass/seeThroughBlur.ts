@@ -28,6 +28,7 @@
 // clean layout (zero forced synchronous layouts). Closing the surface removes all of it. A window
 // without those observers (a test DOM) gets nothing.
 import { type RefObject, useLayoutEffect } from "react";
+import { createSharedResizeObserver } from "../sharedResizeObserver";
 import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE } from "./glassState";
 import { REFRACTIONS, type Refraction, refractionNamed, rimMap } from "./rimRefraction";
 
@@ -534,8 +535,8 @@ function activateSeeThroughBlur(
     lookDirty = true;
     last = measure(true);
   };
-  const resize = new view.ResizeObserver(resized);
-  const mutations = new view.MutationObserver(kickSoon);
+  const resize = createSharedResizeObserver(resized),
+    mutations = new view.MutationObserver(kickSoon);
   const watched = new Set<Element>();
   const watch = (element: Element, children: boolean) => {
     if (watched.has(element)) return;

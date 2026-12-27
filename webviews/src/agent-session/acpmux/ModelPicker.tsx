@@ -1,4 +1,4 @@
-import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { createSharedResizeObserver, observeElementResize } from "../../ui/sharedResizeObserver";
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import {
   isAlternateLaunchTab,
@@ -1256,16 +1256,13 @@ export function ModelPicker(given: ModelPickerProps) {
     const list = rail?.querySelector<HTMLElement>(".acpmux-mp-rail-list");
     if (!rail || !container || !viewport || !list) return;
     const matchMedia = globalThis.matchMedia;
-    const ResizeObserverImpl = globalThis.ResizeObserver;
-    if (typeof matchMedia !== "function" || typeof ResizeObserverImpl !== "function") return;
-    const quantize = () => {
-      quantizePickerRail(rail, container, viewport, matchMedia.call(globalThis, "(max-width: 407px)").matches);
-    };
+    if (typeof matchMedia !== "function" || typeof globalThis.ResizeObserver !== "function") return;
+    const media = matchMedia.call(globalThis, "(max-width: 407px)");
+    const quantize = () => quantizePickerRail(rail, container, viewport, media.matches);
     quantize();
-    const observer = new ResizeObserverImpl(quantize);
+    const observer = createSharedResizeObserver(quantize);
     observer.observe(container);
     observer.observe(list);
-    const media = matchMedia.call(globalThis, "(max-width: 407px)");
     media.addEventListener?.("change", quantize);
     return () => {
       observer.disconnect();

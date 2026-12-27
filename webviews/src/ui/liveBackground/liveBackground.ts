@@ -14,6 +14,7 @@
 // releases the context.
 
 import { LIVE_BACKGROUND_ATTRIBUTE } from "../glass/glassState";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 
 export type LiveBackgroundStyle = "aurora" | "drift" | "grain";
 
@@ -138,16 +139,6 @@ function createGpu(canvas: HTMLCanvasElement): Gpu | null {
   return { gl, uniforms };
 }
 
-/** Whether the host or the system asks for no motion (a still frame instead of the loop). */
-function stillOnly(doc: Document): boolean {
-  const motion = doc.documentElement.dataset.cmuxMotion;
-  return (
-    motion === "off" ||
-    motion === "reduced" ||
-    doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
-  );
-}
-
 /** The accent as linear-ish 0..1 RGB, read through one probe; the theme's blue when unreadable. */
 function readAccent(doc: Document): [number, number, number] {
   const probe = doc.createElement("span");
@@ -224,7 +215,7 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
     frames++;
   };
   const allowed = () => {
-    if (lost || doc.hidden) return false;
+    if (lost || isPageHidden(doc)) return false;
     const motion = root.dataset.cmuxMotion;
     if (motion === "off" || motion === "reduced" || reducedMotionQuery?.matches === true) return false;
     return view.performance.now() - lastInput < IDLE_MS;
@@ -260,7 +251,7 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
     lastInput = view.performance.now();
     start();
   };
-  const onVisibility = () => (doc.hidden ? pause() : start());
+  const onVisibility = (hidden: boolean) => (hidden ? pause() : start());
   const applyResize = () => {
     resizeFrame = 0;
     resize();
@@ -280,7 +271,7 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
     pause();
   };
   for (const kind of INPUTS) view.addEventListener(kind, onInput, { passive: true, capture: true });
-  doc.addEventListener("visibilitychange", onVisibility);
+  const stopVisibility = onPageVisibilityChange(onVisibility, doc);
   view.addEventListener("resize", onResize, { passive: true });
   canvas.addEventListener("webglcontextlost", onLost);
   resize();
@@ -298,7 +289,7 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
       }
       pause();
       for (const kind of INPUTS) view.removeEventListener(kind, onInput, { capture: true });
-      doc.removeEventListener("visibilitychange", onVisibility);
+      stopVisibility();
       view.removeEventListener("resize", onResize);
       canvas.removeEventListener("webglcontextlost", onLost);
       gl.getExtension("WEBGL_lose_context")?.loseContext();

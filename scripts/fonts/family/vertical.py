@@ -25,11 +25,25 @@ Map = Callable[[float], float]
 NOT_ON_X_HEIGHT = (".sc", ".sups", ".subs", ".sinf", ".numr", ".dnom", "superior", "inferior")
 
 
+_VAR_MODEL_CACHE: dict[tuple, VariationModel] = {}
+
+
+def _variation_model(locations: list[dict], ax_order: tuple[str, ...]) -> VariationModel:
+    key = (ax_order, tuple(tuple(sorted(loc.items())) for loc in locations))
+    model = _VAR_MODEL_CACHE.get(key)
+    if model is None:
+        model = VariationModel(locations, axisOrder=list(ax_order))
+        if len(_VAR_MODEL_CACHE) < 512:
+            _VAR_MODEL_CACHE[key] = model
+    return model
+
+
 def axis_order(font: TTFont) -> list[str]:
     return [axis.axisTag for axis in font["fvar"].axes] if "fvar" in font else []
 
 
-def remap_glyph(font: TTFont, name: str, f_at: Callable[[dict], Map]) -> None:
+def remap_glyph(font: TTFont, name: str, f_at: Callable[[dict], Map],
+                _ax_order: tuple[str, ...] | None = None) -> None:
     """Maps the glyph's y coordinates with `f_at(location)` at the default and at every master location,
     then solves its deltas again. Phantom points keep their values."""
     glyf = font["glyf"]
@@ -40,37 +54,40 @@ def remap_glyph(font: TTFont, name: str, f_at: Callable[[dict], Map]) -> None:
     end_pts = controls[1]
     n_real = len(coords) - 4
     variations = font["gvar"].variations.get(name, []) if "gvar" in font else []
+    var_pairs: list[tuple[dict, GlyphCoordinates]] = []
+    locations: list[dict] = [{}]
+    seen_locs: set[tuple] = {()}
     for variation in variations:
         if None in variation.coordinates:
             variation.calcInferredDeltas(coords, end_pts)
-    locations: list[dict] = [{}]
-    for variation in variations:
+        var_pairs.append((variation.axes, GlyphCoordinates(variation.coordinates)))
         peak = {tag: values[1] for tag, values in variation.axes.items()}
-        if peak not in locations:
+        pkey = tuple(sorted(peak.items()))
+        if pkey not in seen_locs:
+            seen_locs.add(pkey)
             locations.append(peak)
-
-    def at(location: dict) -> GlyphCoordinates:
-        points = GlyphCoordinates(coords)
-        for variation in variations:
-            scalar = supportScalar(location, variation.axes)
-            if scalar:
-                points += GlyphCoordinates(variation.coordinates) * scalar
-        return points
 
     masters = []
     for location in locations:
-        points = at(location)
+        points = GlyphCoordinates(coords)
+        if location:
+            for axes, vcoords in var_pairs:
+                scalar = supportScalar(location, axes)
+                if scalar:
+                    points += vcoords * scalar
         f = f_at(location)
         for i in range(n_real):
             x, y = points[i]
             points[i] = (x, f(y))
         masters.append(points)
     default = masters[0]
-    glyph.coordinates = GlyphCoordinates([(otRound(x), otRound(y)) for x, y in list(default)[:n_real]])
+    rounded_all = [(otRound(x), otRound(y)) for x, y in default]
+    glyph.coordinates = GlyphCoordinates(rounded_all[:n_real])
     if variations:
-        model = VariationModel(locations, axisOrder=axis_order(font))
+        ax = _ax_order if _ax_order is not None else tuple(axis_order(font))
+        model = _variation_model(locations, ax)
         deltas = model.getDeltas(masters)
-        rounded = GlyphCoordinates([(otRound(x), otRound(y)) for x, y in default])
+        rounded = GlyphCoordinates(rounded_all)
         new = []
         for support, delta in zip(model.supports[1:], deltas[1:]):
             variation = TupleVariation(support, [(otRound(x), otRound(y)) for x, y in delta])
@@ -123,9 +140,13 @@ def scale_vertical(font: TTFont, s: float) -> None:
     """Every glyph, mark anchor and vertical metric times `s` in y only; advances and x stay (the Mono)."""
     if s == 1:
         return
+    ax = tuple(axis_order(font))
+    scale_fn = lambda y: y * s
+    f_at = lambda _location: scale_fn
+    glyf = font["glyf"]
     for name in font.getGlyphOrder():
-        remap_glyph(font, name, lambda _location: (lambda y: y * s))
-        glyph = font["glyf"][name]
+        remap_glyph(font, name, f_at, _ax_order=ax)
+        glyph = glyf[name]
         if glyph.isComposite():
             for component in glyph.components:
                 component.y = otRound(component.y * s)
@@ -142,10 +163,18 @@ def scale_vertical(font: TTFont, s: float) -> None:
 def lowercase_map(heights: Heights, x: float, asc: float, desc: float) -> Callable[[dict], Map]:
     """f_at(location): baseline..x-height to 0..x, x-height..ascender to x..asc, below the baseline scaled
     so the descender lands on desc, above the ascender shifted with it."""
+    fn_cache: dict[tuple, Map] = {}
 
     def f_at(location: dict) -> Map:
+        key = tuple(sorted(location.items()))
+        cached = fn_cache.get(key)
+        if cached is not None:
+            return cached
         h = heights.at(location)
         sx, sa, sd = h["x"], h["asc"], h["desc"]
+        asc_x = asc - x
+        sa_sx = sa - sx
+        asc_sa = asc - sa
 
         def f(y: float) -> float:
             if y < 0:
@@ -153,9 +182,10 @@ def lowercase_map(heights: Heights, x: float, asc: float, desc: float) -> Callab
             if y <= sx:
                 return y * x / sx
             if y <= sa:
-                return x + (y - sx) * (asc - x) / (sa - sx)
-            return y + (asc - sa)
+                return x + (y - sx) * asc_x / sa_sx
+            return y + asc_sa
 
+        fn_cache[key] = f
         return f
 
     return f_at
@@ -171,19 +201,25 @@ def set_lowercase(font: TTFont, x: float, asc: float, desc: float) -> None:
             for variation in font["gvar"].variations.get(name, []):
                 heights.at({tag: values[1] for tag, values in variation.axes.items()})
     f_at = lowercase_map(heights, x, asc, desc)
+    ax = tuple(axis_order(font))
     for name in sorted(lowercase):
-        remap_glyph(font, name, f_at)
+        remap_glyph(font, name, f_at, _ax_order=ax)
     shift = otRound(x - default["x"])
+    threshold = default["x"] * 0.6
     glyf = font["glyf"]
+    recalced_marks: set[str] = set()
     # Composites on a lowercase letter: marks over the x-height ride up with it (cmux Sans's rule).
     for name in glyf.keys():
         glyph = glyf[name]
         if not glyph.isComposite() or glyph.components[0].glyphName not in lowercase:
             continue
         for component in glyph.components[1:]:
-            mark = glyf[component.glyphName]
-            mark.recalcBounds(glyf)
-            if mark.numberOfContours and mark.yMin + component.y > default["x"] * 0.6:
+            mname = component.glyphName
+            mark = glyf[mname]
+            if mname not in recalced_marks:
+                mark.recalcBounds(glyf)
+                recalced_marks.add(mname)
+            if mark.numberOfContours and mark.yMin + component.y > threshold:
                 component.y += shift
         glyph.recalcBounds(glyf)
     f = f_at({})

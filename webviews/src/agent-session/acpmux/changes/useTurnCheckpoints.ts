@@ -21,6 +21,17 @@ function remember(sessionId: string, rowId: string, load: TurnCheckpointLoad) {
   while (answered.size > ANSWERED_CHATS) answered.delete(answered.keys().next().value!);
 }
 
+/// Releases remembered checkpoint diffs for off-chat sessions when a page hides, preserving `keepSessionId`.
+export function trimTurnCheckpointsForHidden(keepSessionId?: string): number {
+  let evicted = 0;
+  for (const id of Array.from(answered.keys())) {
+    if (id === keepSessionId) continue;
+    answered.delete(id);
+    evicted += 1;
+  }
+  return evicted;
+}
+
 /// The checkpoints known for `sessionId` before any read on this mount: its answered ones.
 const NONE: ReadonlyMap<string, TurnCheckpointLoad> = new Map();
 export function rememberedCheckpoints(sessionId: string | undefined): ReadonlyMap<string, TurnCheckpointLoad> {

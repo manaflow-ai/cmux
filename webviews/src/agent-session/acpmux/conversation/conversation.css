@@ -4307,11 +4307,12 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   display: inline;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-status-indicators="static"])[data-working-look="breathe"] .cv-spinner[data-working] {
+  :root:not([data-status-indicators="static"]):where(:not([data-cmux-page-hidden]))[data-working-look="breathe"]
+    .cv-spinner[data-working]:where(:not([data-spinner-offscreen])) {
     animation: cmux-breathe var(--cmux-breath-period, 2.4s) ease-in-out infinite;
   }
-  :root:not([data-status-indicators="static"])[data-working-look="shimmer"]
-    .cv-tool:has(> .cv-tool__icon .cv-spinner[data-working])
+  :root:not([data-status-indicators="static"]):where(:not([data-cmux-page-hidden]))[data-working-look="shimmer"]
+    .cv-tool:has(> .cv-tool__icon .cv-spinner[data-working]:where(:not([data-spinner-offscreen])))
     .cv-tool__text {
     background: linear-gradient(100deg, var(--cv-text-dim) 30%, var(--cv-text) 50%, var(--cv-text-dim) 70%) 0 0 / 250%
       100%;

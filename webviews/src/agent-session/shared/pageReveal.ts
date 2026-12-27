@@ -11,6 +11,8 @@
 // ask `entranceAllowed`. `installRevealSettle` finishes the page's finite animations when it hides
 // and when it shows, so nothing started while hidden plays on return.
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 type RevealState = {
   /// Set from the page showing again until its first frame has passed.
   settling: boolean;
@@ -58,10 +60,10 @@ function watch(doc: Document): RevealState {
   const created: RevealState = { settling: false, generation: 0 };
   state = created;
   states.set(doc, created);
-  doc.addEventListener("visibilitychange", () => {
+  onPageVisibilityChange((hidden) => {
     created.generation += 1;
     finishPageAnimations(doc);
-    if (doc.visibilityState === "hidden") {
+    if (hidden) {
       created.settling = false;
       return;
     }
@@ -74,7 +76,7 @@ function watch(doc: Document): RevealState {
         if (created.generation === generation) created.settling = false;
       }),
     );
-  });
+  }, doc);
   return created;
 }
 
@@ -98,5 +100,5 @@ export function entranceAllowed(doc: Document | undefined = defaultDocument()): 
 export function pageAway(doc: Document | undefined = defaultDocument()): boolean {
   if (!doc) return false;
   const state = watch(doc);
-  return doc.visibilityState === "hidden" || state.settling;
+  return isPageHidden(doc) || state.settling;
 }

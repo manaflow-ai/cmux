@@ -1,4 +1,4 @@
-package import CmuxNextSettings
+package import CmuxNextPageContract
 import Foundation
 
 /// Settings > Chief's Backend menu, for the popover's Harness row: the same rows, names, filter and

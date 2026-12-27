@@ -1,3 +1,4 @@
+public import CmuxNextPageContract
 public import CmuxNextDesign
 public import CmuxNextDictation
 public import CmuxNextSettings
