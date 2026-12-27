@@ -162,7 +162,11 @@ export function machineMenuEntries(
         run: () => actions.moveTo(localTarget.id),
       });
     }
-    const remoteTargets = otherMoveTargets(targets, effectiveWhere, shownLocal);
+    const remoteTargets = otherMoveTargets(
+      targets,
+      effectiveWhere,
+      effectiveWhere.kind === "local" ? shownLocal : undefined,
+    );
     const cloudTargets = remoteTargets.filter((target) => target.kind === "cloud");
     for (const target of remoteTargets) {
       const name = shownMachineName(target.label) ?? t("place.cloud");

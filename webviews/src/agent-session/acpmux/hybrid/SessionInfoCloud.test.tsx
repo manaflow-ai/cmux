@@ -403,6 +403,27 @@ test("machineMenuEntries surfaces bidirectional Move to <machine> and Move to Lo
   ]);
   fromRemote[0]!.run();
   expect(moved).toEqual(["peer:cloud-box", "local"]);
+
+  const remoteWithLocalNamedPeer = machineMenuEntries(
+    {
+      onCloud: false,
+      where: { kind: "ssh", name: "cloud-box" },
+      place: undefined,
+      offloads: [],
+      offloadReasons: {},
+      targets: [
+        { id: "local", label: "", kind: "local" },
+        { id: "peer:studio", label: "Studio Mac", kind: "ssh" },
+      ],
+      actions,
+      localName: "Studio Mac",
+    },
+    translate,
+  );
+  expect(remoteWithLocalNamedPeer.map((entry) => [entry.id, entry.label, entry.subtitle])).toEqual([
+    ["target:local", "Move to Local", "Studio Mac"],
+    ["target:peer:studio", "Move to Studio Mac", undefined],
+  ]);
 });
 
 test("EnvironmentSection does not render an empty machine dropdown for local-only or self-only moveTargets", () => {
