@@ -116,6 +116,9 @@ impl Hub {
         self.watch_transfers();
         // Every log is read: a person's prompt no longer resumes pairs ahead of their logs.
         self.logs_ready.send_replace(true);
+        // Wake the idle reaper immediately so startup-stale sessions leave memory now rather than
+        // waiting out a full idle period after boot (`hub/evict.rs`).
+        self.idle_wake.notify_one();
         self.forget_pair_peers();
         tracing::info!(
             "loaded the chat logs of {} sessions in {} ms",
