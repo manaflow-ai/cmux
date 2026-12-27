@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "build": "5207133509301",
+  "notes": "notes/5207133509301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89887,
+      "title": "fix(acpmux): the Ollama agent survives a malformed line",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89887/hv-b58ffcb5ea46-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
