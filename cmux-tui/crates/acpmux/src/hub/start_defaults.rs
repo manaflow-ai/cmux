@@ -213,10 +213,17 @@ impl Hub {
         )?;
         let activate_cloud = wire_mode
             .filter(|_| crate::session_env::inference::stored(&meta.session_env).is_none());
-        let runs = super::model_options::current_model(&meta).or_else(|| {
-            session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).model.clone()
-        });
-        if runs.as_deref() == Some(model) && activate_cloud.is_none() {
+        // The bridge's initial selection can come from a machine cache. Only suppress a
+        // pinned Cloud pick after this session has actually applied the same model.
+        let applied = || {
+            let state = session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.model.as_deref() == Some(model)
+        };
+        let runs = match super::model_options::current_model(&meta) {
+            Some(current) => current == model && (wire_mode.is_none() || applied()),
+            None => applied(),
+        };
+        if runs && activate_cloud.is_none() {
             return Ok(with_rewrite(json!({})));
         }
         let r = self.set_model_with_inference(session, model, wire_mode).await?;

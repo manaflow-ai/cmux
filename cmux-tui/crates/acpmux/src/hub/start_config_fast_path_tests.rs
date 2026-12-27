@@ -23,6 +23,22 @@ fn bare_meta() -> SessionMeta {
 }
 
 #[test]
+fn only_pinned_cloud_starts_reapply_a_matching_model() {
+    use crate::config::{CLOUD_V2_PROFILE, CMUX_MODELS_PROFILE};
+    use crate::session_env::inference;
+
+    let mut meta = bare_meta();
+    let model = "particle-ai/particle-1";
+    meta.models = Some(json!({"currentModelId": model}).into());
+    meta.harness = CLOUD_V2_PROFILE.into();
+    assert!(already_on_start_model(&meta, model));
+    meta.session_env = inference::for_harness("free", CLOUD_V2_PROFILE);
+    assert!(!already_on_start_model(&meta, model));
+    meta.harness = CMUX_MODELS_PROFILE.into();
+    assert!(already_on_start_model(&meta, model));
+}
+
+#[test]
 fn cold_start_uses_only_the_active_models_reported_levels() {
     let mut meta = bare_meta();
     meta.config_options = Some(

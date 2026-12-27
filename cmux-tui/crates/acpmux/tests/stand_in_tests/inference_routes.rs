@@ -49,6 +49,11 @@ for line in sys.stdin:
             print(json.dumps([method, params.get("modelId", params.get("value")), mode]), file=log)
         if method == "session/new":
             result = {"sessionId": str(os.getpid())}
+            # The bridge can report another chat's last model before this chat has a thread.
+            if mode:
+                cached = os.environ["CACHED_MODEL"]
+                result["models"] = {"currentModelId": cached,
+                    "availableModels": [{"modelId": cached, "name": "Cached"}]}
         elif method == "session/prompt":
             result = {"stopReason": "end_turn"}
     print(json.dumps({"jsonrpc":"2.0", "id":msg["id"], "result":result}), flush=True)
@@ -59,7 +64,8 @@ async fn connect(root: &Path, supported: bool) -> app_ws::AppWs {
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"cloud-v2": {
             "argv": ["python3", "-c", CLOUD], "models": [MODEL, SECOND],
-            "env": {"SEEN": root.join("cloud"), "FEATURES": features.to_string()}
+            "env": {"SEEN": root.join("cloud"), "FEATURES": features.to_string(),
+                "CACHED_MODEL": MODEL}
         }},
         "permissionPolicy": "approve-all"
     }))
@@ -137,13 +143,39 @@ async fn the_panes_inference_choice_reaches_local_and_cloud_processes() {
         assert_eq!(local[0][2]["apiKeyHelper"], "'/fixture/cmux' auth token --inference");
         assert!(local[0][3].is_null() && local[0][4].is_null());
         let cloud = observed(&root.join("cloud"));
-        assert!(cloud.contains(&json!(["session/new", null, mode])), "{cloud:?}");
-        assert!(cloud.contains(&json!(["session/prompt", null, null])), "{cloud:?}");
-        assert!(cloud.contains(&json!(["session/set_model", MODEL, mode])), "{cloud:?}");
+        assert!(
+            cloud.starts_with(&[
+                json!(["session/new", null, mode]),
+                json!(["session/set_model", MODEL, mode]),
+                json!(["session/prompt", null, null]),
+            ]),
+            "{cloud:?}"
+        );
         assert!(cloud.contains(&json!(["session/set_model", SECOND, mode])), "{cloud:?}");
         assert!(cloud.contains(&json!(["session/set_config_option", MODEL, mode])), "{cloud:?}");
         assert!(cloud.iter().all(|row| row[0] == "session/prompt" || row[2] == mode), "{cloud:?}");
     }
+}
+
+#[tokio::test]
+async fn a_cached_cloud_model_is_applied_once_when_picked_after_start() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let mut app = connect(root, true).await;
+    let params = json!({"cwd": root, "mcpServers": [], "_meta": {"acpmux": {
+        "harness": "cloud-v2", "inferenceMode": "free"
+    }}});
+    let reply = app.call(method::SESSION_NEW, params).await;
+    let id = reply["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{reply}"));
+    for _ in 0..2 {
+        let pick = json!({"sessionId": id, "modelId": MODEL});
+        let reply = app.call(method::SESSION_SET_MODEL, pick).await;
+        assert!(reply["error"].is_null(), "{reply}");
+    }
+    assert_eq!(
+        observed(&root.join("cloud")),
+        [json!(["session/new", null, "free"]), json!(["session/set_model", MODEL, "free"])]
+    );
 }
 
 #[tokio::test]
