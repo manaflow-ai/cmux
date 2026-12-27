@@ -692,7 +692,7 @@ class LocalizeChangesTests(unittest.TestCase):
             (root / "Sources/A.swift").write_text('String(localized: "a", defaultValue: "Old A")\n', encoding="utf-8")
             (root / "Sources/B.swift").write_text('String(localized: "b", defaultValue: "Old B")\n', encoding="utf-8")
             subprocess.run(["git", "-C", str(root), "add", "."], check=True)
-            subprocess.run(["git", "-C", str(root), "commit", "-qm", "base"], check=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "base"], check=True)
             base_sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
             batched = MODULE._batch_base_texts(root, base_sha, ["Sources/A.swift", "Sources/B.swift", "Sources/Missing.swift"])
             self.assertEqual(batched["Sources/A.swift"], 'String(localized: "a", defaultValue: "Old A")\n')
