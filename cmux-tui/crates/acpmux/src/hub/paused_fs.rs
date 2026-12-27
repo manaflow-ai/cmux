@@ -226,4 +226,17 @@ impl Hub {
         self.wake_paused_machine(machine).await.map_err(|e| io_rpc("resume the machine", e))?;
         self.journal_notices(session)
     }
+
+    /// `p.summary()` with `link` set to [`crate::protocol::peer_state::MachineLink::Paused`] while
+    /// `p` is down and tracked as paused in [`PausedFs`] (never overriding `authFailed`).
+    pub(super) fn peer_summary(&self, p: &crate::peer::Peer) -> Value {
+        let mut s = p.summary();
+        if !p.ready()
+            && s.get("link").and_then(Value::as_str) != Some("authFailed")
+            && self.paused_fs.as_ref().is_some_and(|fs| fs.is_paused(&p.name))
+        {
+            s.set("link", json!(crate::protocol::peer_state::MachineLink::Paused));
+        }
+        s
+    }
 }

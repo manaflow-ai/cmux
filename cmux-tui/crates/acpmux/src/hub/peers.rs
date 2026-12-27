@@ -644,13 +644,7 @@ impl Hub {
             let listed = peers
                 .values()
                 .map(|p| {
-                    let mut s = p.summary();
-                    if !p.ready()
-                        && s.get("link").and_then(Value::as_str) != Some("authFailed")
-                        && self.paused_fs.as_ref().is_some_and(|fs| fs.is_paused(&p.name))
-                    {
-                        s.set("link", json!(crate::protocol::peer_state::MachineLink::Paused));
-                    }
+                    let mut s = self.peer_summary(p);
                     if p.leased {
                         s.set("leased", Value::Bool(true));
                         if let Some(id) = self.listed_cloud_registry_id(p) {
