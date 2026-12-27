@@ -411,6 +411,8 @@ import { trimReplyImageCacheForHidden } from "./chips/replyImageModel";
 import { trimTextLinksCacheForHidden } from "./chips/paths";
 import { trimReplyFoldersCacheForHidden } from "./chips/replyFolders";
 import { trimTurnCheckpointsForHidden } from "./changes/useTurnCheckpoints";
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { ownQueue } from "./conversation/queuedMessages";
 import {
@@ -2252,7 +2254,12 @@ export class AcpmuxDirectClient {
     this.selectedSessionId = host.sessionId;
     this.stopWantAll = onWantAllSessions(() => this.readAllSessions());
     if (typeof document !== "undefined") {
-      this.stopVisibility = onPageVisibilityChange(() => this.showChanged(), document);
+      document.addEventListener("visibilitychange", this.showChanged);
+      const stopHiddenAttr = observeRootAttributes(document, [PAGE_HIDDEN_ATTRIBUTE], this.showChanged);
+      this.stopVisibility = () => {
+        document.removeEventListener("visibilitychange", this.showChanged);
+        stopHiddenAttr();
+      };
       if (!pageShown()) this.trimHiddenMemory();
     }
     // Early: only listening pages hear scrolls.
