@@ -663,9 +663,7 @@ async fn forward_inner(
         if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
             return Err(super::trust_gate::peer_unsupported(&peer.name));
         }
-        if m == method::SESSION_FORK {
-            super::fork_through::check_peer(&peer.name, |feature| peer.lists(feature), params)?;
-        }
+        super::fork_through::check_peer_forward(conn, &peer, m, params)?;
         // A conditional stop runs only where the session lives: an older peer would ignore the
         // condition and stop it anyway (`hub/stop_if_idle.rs`).
         if m == method::MUX_KILL && crate::hub::stop_if_idle::StopCondition::asked(params) {
@@ -1314,6 +1312,7 @@ fn peer_read_method(m: &str) -> bool {
             | method::MUX_SESSION_SEARCH
             | method::MUX_SESSION_RESOURCES
             | method::MUX_PERMISSION_GROUPS
+            | method::MUX_ROUTE_LIST
     )
 }
 

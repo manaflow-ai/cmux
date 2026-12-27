@@ -99,13 +99,58 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
 
 /// Whether a `session/fork` of a chat on `peer` may be sent there: refused here where that machine
 /// would drop part of it and answer with an ordinary fork.
+/// Checks peer capability and owner boundary for account-switch route calls and `session/fork`
+/// before forwarding them to `peer` (`peer_forward.rs`).
+pub(super) fn check_peer_forward(
+    conn: &Conn,
+    peer: &crate::peer::Peer,
+    m: &str,
+    params: &Value,
+) -> Result<(), RpcError> {
+    if matches!(m, method::MUX_ROUTE_LIST | method::MUX_CHAT_ROUTE_SET) {
+        if !super::routes::peer_switch_allowed(conn, params) {
+            return Err(super::routes::route_origin_refused());
+        }
+        if !peer.ready() {
+            return Err(peer.unreachable_error());
+        }
+        if !peer.supports_peer_account_switch() {
+            return Err(account_switch_unsupported(&peer.name));
+        }
+    }
+    if m == method::SESSION_FORK {
+        let owner_switch = super::routes::peer_switch_allowed(conn, params);
+        if asks_account(params) && !owner_switch {
+            return Err(super::routes::route_origin_refused());
+        }
+        if asks_account(params) && !peer.ready() {
+            return Err(peer.unreachable_error());
+        }
+        check_peer(
+            &peer.name,
+            |feature| peer.lists(feature),
+            peer.supports_peer_account_switch(),
+            owner_switch,
+            params,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn check_peer(
     peer: &str,
     lists: impl Fn(&str) -> bool,
+    supports_account_switch: bool,
+    owner_switch: bool,
     params: &Value,
 ) -> Result<(), RpcError> {
     if asks_account(params) {
-        return Err(account_switch_unsupported(peer));
+        if !owner_switch {
+            return Err(super::routes::route_origin_refused());
+        }
+        if !supports_account_switch {
+            return Err(account_switch_unsupported(peer));
+        }
     }
     // A switch onto another harness goes only to a peer that takes one: an older build forks
     // on the chat's own harness and the next message would reach the old provider (review of
@@ -135,9 +180,9 @@ pub(super) fn asks_account(params: &Value) -> bool {
         .is_some_and(|m| m.contains_key("routeId"))
 }
 
-/// Why an account switch of a peer's chat goes to no peer: a current build refuses one that does
-/// not come from its own computer (`retarget_for`), and a build from before `routeId` forks on the
-/// old account without a word.
+/// Why an account switch of a peer's chat cannot go to an older peer: a build without
+/// `capabilities::PEER_ACCOUNT_SWITCH` either refuses remote route changes or drops `routeId`
+/// and forks on the old account without a word.
 pub(super) fn account_switch_unsupported(peer: &str) -> RpcError {
     RpcError::invalid_params(format!(
         "this chat runs on {peer} and stays on its account: to switch it, open the chat on {peer} and pick the account there, or start a new chat here on the account you want"
@@ -152,12 +197,13 @@ pub(super) fn retarget_for(
     origin: Origin,
     remote: bool,
     is_person: bool,
+    owner_peer_route: bool,
 ) -> Result<Option<crate::hub::Retarget>, RpcError> {
     let out = retarget(params)?;
-    if out.as_ref().is_some_and(|r| r.route.is_some()) && origin.web_class() {
-        return Err(RpcError::invalid_params(
-            "routes are changed only from the local app or the unix socket, never from a remote WebSocket connection or a peer",
-        ));
+    if out.as_ref().is_some_and(|r| r.route.is_some())
+        && (origin == Origin::Web || (origin == Origin::Peer && !owner_peer_route))
+    {
+        return Err(super::routes::route_origin_refused());
     }
     Ok(out.map(|r| crate::hub::Retarget { remote, person: is_person && !origin.web_class(), ..r }))
 }

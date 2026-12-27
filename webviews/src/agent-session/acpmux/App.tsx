@@ -755,6 +755,7 @@ import {
 } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { buildPeerChatAccounts, canSwitchPeerChatAccounts } from "./peerAccountSwitch";
 import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, openAccountLogin } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
@@ -2558,8 +2559,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       openLogIn,
     ],
   );
-  // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
-  // connections), read when the menu opens.
+  // The composer's Account menu: local chats use this Mac's acpmux routes; owner-connected peer /
+  // Cloud V3 chats use a scoped handle that only lists and switches routes on that peer machine.
+  const peerAccountsAllowed = canSwitchPeerChatAccounts({
+    connected,
+    healthLocal,
+    origin: snapshot.origin,
+    sessionId: snapshot.sessionId,
+    summary: snapshot.summary,
+    peerConnected: snapshot.peerConnected,
+    daemonSupportsPeerAccountSwitch: snapshot.canSwitchPeerAccount === true,
+  });
   const chatAccounts = useMemo<ChatAccounts | undefined>(
     () =>
       connected && healthLocal
@@ -2611,8 +2621,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               );
             },
           }
-        : undefined,
-    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
+        : peerAccountsAllowed
+          ? buildPeerChatAccounts({
+              routes: (sessionId) => {
+                const client = directClient.current;
+                if (!client) throw new Error("acpmux.notConnected");
+                return client.routes(sessionId);
+              },
+              set: switchRoute,
+            })
+          : undefined,
+    [connected, healthLocal, peerAccountsAllowed, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
