@@ -393,8 +393,9 @@ export function ComposerPickers({
   const cloudSetup = useContext(CloudServedContext);
   const cloudOn = useReleaseFlag("cloudRelease");
   const cloudServed = cloudSetup?.served;
-  // cmux Cloud off by release flag: a pick never opens a new Cloud chat.
-  const cloudSwitch = cloudOn && (onCloud || v2Chat) && locked && !forks;
+  // An attached bridge session already belongs to one machine agent, even before its first turn
+  // or with Debug harness switching enabled. Another entry needs a fresh Cloud chat in both cases.
+  const cloudSwitch = cloudOn && (onCloud || v2Chat) && (locked || (v2Chat && !!sessionId)) && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
   // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
   const v2 = cloudV2On(snapshot.catalog);
