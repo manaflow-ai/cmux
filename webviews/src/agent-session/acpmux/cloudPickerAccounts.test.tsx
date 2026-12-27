@@ -688,6 +688,59 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "cloud off", "peer
   },
 );
 
+test("the local cmux rail exposes a live Particle model and lands the selected route", async () => {
+  root = createRoot(installDom());
+  const model = "particle-ai/particle-1";
+  const changed: string[] = [];
+  const snapshot: AcpmuxSnapshot = {
+    ...chat(false),
+    catalog: [
+      ...CATALOG,
+      {
+        id: "cmux",
+        name: "cmux",
+        endpoint: true,
+        requiresInferenceMode: true,
+        models: [{ id: "stale", name: "Stale discovery model" }],
+      },
+    ],
+    summary: { sessionId: "local-particle", harness: "cmux", model: "stale", inferenceMode: "free", turnCount: 1 },
+  };
+  try {
+    cloudInference.hear({ "cmux.cloud": { inference: sharedStatus(true) } });
+    await act(async () => {
+      root!.render(
+        <ComposerPickers
+          snapshot={snapshot}
+          harnessesListed
+          showPlan
+          onModel={(id) => changed.push(id)}
+          onMode={() => undefined}
+          onEffort={() => undefined}
+        />,
+      );
+    });
+
+    await act(async () => {
+      document.querySelector<HTMLElement>(".acpmux-model-name")!.click();
+    });
+    const tab = document.querySelector<HTMLElement>('[role="tab"][aria-label="cmux"]');
+    expect(tab?.querySelector('[data-agent="cmux"]')).toBeTruthy();
+    await act(async () => tab!.click());
+    const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (option) => option.textContent?.includes("Particle-1"),
+    );
+    expect(row).toBeTruthy();
+    await act(async () => row!.click());
+
+    expect(changed).toEqual([model]);
+    expect(cloudInference.modeFor("local", model)).toBe("free");
+  } finally {
+    await teardown();
+    setExperimentSwitches({});
+  }
+});
+
 test("a clean Mac with no default can discover cmux before installing an agent", async () => {
   root = createRoot(installDom());
   setCloudMachinesForTestAccount(false);
