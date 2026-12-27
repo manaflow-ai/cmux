@@ -117,23 +117,7 @@ impl RelayFrame {
     /// Packs datagrams into one `Datagrams` frame. Returns `TooLarge` when
     /// they do not fit; the caller sends the rest in the next frame.
     pub fn datagrams(peer: PeerId, datagrams: &[&[u8]]) -> Result<Self, RelayFrameError> {
-        let mut payload = Vec::new();
-        for datagram in datagrams {
-            let len = u16::try_from(datagram.len())
-                .map_err(|_| RelayFrameError::TooLarge(datagram.len()))?;
-            if len == 0 {
-                return Err(RelayFrameError::BadBatch);
-            }
-            payload.extend_from_slice(&len.to_be_bytes());
-            payload.extend_from_slice(datagram);
-        }
-        if payload.is_empty() {
-            return Err(RelayFrameError::BadBatch);
-        }
-        if payload.len() > RELAY_FRAME_MAX_PAYLOAD {
-            return Err(RelayFrameError::TooLarge(payload.len()));
-        }
-        Ok(Self { kind: FrameKind::Datagrams, peer, payload })
+        datagrams_from_iter(peer, datagrams.iter().copied())
     }
 
     /// Packs records into one `TaggedDatagrams` frame (`TooLarge` when they do not fit).
@@ -141,15 +125,25 @@ impl RelayFrame {
         peer: PeerId,
         records: &[TaggedRecord<'_>],
     ) -> Result<Self, RelayFrameError> {
-        let mut payload = Vec::new();
+        let mut total = 0usize;
         for record in records {
-            record.encode_into(&mut payload)?;
+            let len = u16::try_from(record.data.len())
+                .map_err(|_| RelayFrameError::TooLarge(record.data.len()))?;
+            if len == 0 {
+                return Err(RelayFrameError::BadBatch);
+            }
+            let head = if record.tag.is_some() { 12usize } else { 4usize };
+            total = total.saturating_add(head).saturating_add(usize::from(len));
         }
-        if payload.is_empty() {
+        if total == 0 {
             return Err(RelayFrameError::BadBatch);
         }
-        if payload.len() > RELAY_FRAME_MAX_PAYLOAD {
-            return Err(RelayFrameError::TooLarge(payload.len()));
+        if total > RELAY_FRAME_MAX_PAYLOAD {
+            return Err(RelayFrameError::TooLarge(total));
+        }
+        let mut payload = Vec::with_capacity(total);
+        for record in records {
+            record.encode_into(&mut payload)?;
         }
         Ok(Self { kind: FrameKind::TaggedDatagrams, peer, payload })
     }
@@ -165,10 +159,41 @@ impl RelayFrame {
     }
 }
 
+fn datagrams_from_iter<'a, I>(peer: PeerId, iter: I) -> Result<RelayFrame, RelayFrameError>
+where
+    I: IntoIterator<Item = &'a [u8]> + Clone,
+{
+    let mut total = 0usize;
+    for datagram in iter.clone() {
+        let len =
+            u16::try_from(datagram.len()).map_err(|_| RelayFrameError::TooLarge(datagram.len()))?;
+        if len == 0 {
+            return Err(RelayFrameError::BadBatch);
+        }
+        total = total.saturating_add(2).saturating_add(usize::from(len));
+    }
+    if total == 0 {
+        return Err(RelayFrameError::BadBatch);
+    }
+    if total > RELAY_FRAME_MAX_PAYLOAD {
+        return Err(RelayFrameError::TooLarge(total));
+    }
+    let mut payload = Vec::with_capacity(total);
+    for datagram in iter {
+        let len =
+            u16::try_from(datagram.len()).map_err(|_| RelayFrameError::TooLarge(datagram.len()))?;
+        payload.extend_from_slice(&len.to_be_bytes());
+        payload.extend_from_slice(datagram);
+    }
+    Ok(RelayFrame { kind: FrameKind::Datagrams, peer, payload })
+}
+
 fn check_payload(kind: FrameKind, payload: &[u8]) -> Result<(), RelayFrameError> {
     match kind {
-        FrameKind::Datagrams => split_batch(payload).map(|_| ()),
-        FrameKind::TaggedDatagrams => split_tagged(payload).map(|_| ()),
+        FrameKind::Datagrams => validate_batch(payload),
+        FrameKind::TaggedDatagrams => {
+            crate::hop::validate_records(payload).map(|_| ()).map_err(|_| RelayFrameError::BadBatch)
+        }
         FrameKind::Hub => {
             crate::hub::HubHeader::decode(payload).map(|_| ()).map_err(|_| RelayFrameError::BadHub)
         }
@@ -176,8 +201,32 @@ fn check_payload(kind: FrameKind, payload: &[u8]) -> Result<(), RelayFrameError>
     }
 }
 
+fn validate_batch(payload: &[u8]) -> Result<(), RelayFrameError> {
+    if payload.is_empty() {
+        return Err(RelayFrameError::BadBatch);
+    }
+    let mut rest = payload;
+    while !rest.is_empty() {
+        let Some((len_bytes, tail)) = rest.split_first_chunk::<2>() else {
+            return Err(RelayFrameError::BadBatch);
+        };
+        let len = usize::from(u16::from_be_bytes(*len_bytes));
+        if len == 0 {
+            return Err(RelayFrameError::BadBatch);
+        }
+        let Some((_, next)) = tail.split_at_checked(len) else {
+            return Err(RelayFrameError::BadBatch);
+        };
+        rest = next;
+    }
+    Ok(())
+}
+
 fn split_batch(payload: &[u8]) -> Result<Vec<&[u8]>, RelayFrameError> {
-    let mut records = Vec::new();
+    if payload.is_empty() {
+        return Err(RelayFrameError::BadBatch);
+    }
+    let mut records = Vec::with_capacity(if payload.len() < 128 { 4 } else { 16 });
     let mut rest = payload;
     while !rest.is_empty() {
         let Some((len_bytes, tail)) = rest.split_first_chunk::<2>() else {
@@ -192,9 +241,6 @@ fn split_batch(payload: &[u8]) -> Result<Vec<&[u8]>, RelayFrameError> {
         };
         records.push(record);
         rest = next;
-    }
-    if records.is_empty() {
-        return Err(RelayFrameError::BadBatch);
     }
     Ok(records)
 }
@@ -232,26 +278,22 @@ impl TaggedRecord<'_> {
 }
 
 fn split_tagged(payload: &[u8]) -> Result<Vec<TaggedRecord<'_>>, RelayFrameError> {
-    // hop's decoder is the one parser of the record layout; this only borrows the bytes it accepted.
-    let decoded = crate::decode_records(payload).map_err(|_| RelayFrameError::BadBatch)?;
-    let mut records = Vec::with_capacity(decoded.len());
-    let mut rest = payload;
-    for record in decoded {
-        let head = if record.tag.is_some() { 2 + 8 + 2 } else { 2 + 2 };
-        let (consumed, next) =
-            rest.split_at_checked(head + record.bytes.len()).ok_or(RelayFrameError::BadBatch)?;
+    // hop's borrowed decoder is the one parser of the record layout; no intermediate allocations.
+    let mut records = Vec::with_capacity(if payload.len() < 128 { 4 } else { 16 });
+    crate::hop::visit_records(payload, |record| {
         records.push(TaggedRecord {
             class: record.class as u8,
             tag: record.tag.map(|t| (t.key, t.seq)),
-            data: consumed.get(head..).ok_or(RelayFrameError::BadBatch)?,
+            data: record.bytes,
         });
-        rest = next;
-    }
+    })
+    .map_err(|_| RelayFrameError::BadBatch)?;
     Ok(records)
 }
 
 /// The notice an older `LinkRelay` answers a `TaggedDatagrams` frame with (it refuses every kind but `datagrams`).
 pub const OLD_RELAY_KIND_NOTICE: &str = "bad_frame:kind";
+const OLD_RELAY_KIND_NEEDLE: &str = "\"code\":\"bad_frame:kind\"";
 
 /// Which frame kind a sender puts its datagrams in for a `LinkRelay` socket. It starts with tagged records and
 /// falls back to plain `Datagrams` for the rest of the socket when the relay says it does not know the kind, so a
@@ -275,7 +317,7 @@ impl RelaySender {
     pub fn on_notice(&mut self, text: &str) -> bool {
         let refused = self.tagged
             && text.contains("\"type\":\"error\"")
-            && text.contains(&format!("\"code\":\"{OLD_RELAY_KIND_NOTICE}\""));
+            && text.contains(OLD_RELAY_KIND_NEEDLE);
         if refused {
             self.tagged = false;
         }
@@ -291,7 +333,6 @@ impl RelaySender {
         if self.tagged {
             return RelayFrame::tagged_datagrams(peer, records);
         }
-        let datagrams: Vec<&[u8]> = records.iter().map(|record| record.data).collect();
-        RelayFrame::datagrams(peer, &datagrams)
+        datagrams_from_iter(peer, records.iter().map(|record| record.data))
     }
 }
