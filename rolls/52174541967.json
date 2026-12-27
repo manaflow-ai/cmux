@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52174541967",
+  "recorded_at": "2026-12-27T21:41:14Z",
+  "reason": "cmux-tui b31699ebca97 changes the image's cmux-tui (pinned 1344e1f02f5e)",
+  "dry_run": false,
+  "cmux_tui": "b31699ebca97acdb1760cd3e8d1f1ac0f0fc2fc0",
+  "fixes": [
+    {
+      "sha": "b31699ebca97acdb1760cd3e8d1f1ac0f0fc2fc0",
+      "mergedAt": "2026-12-27T13:15:39-08:00",
+      "subject": "fix(acpmux-sandbox): support unsigned statfs::f_type on musl Linux (#90225)"
+    },
+    {
+      "sha": "9314e3dc8969ce0976a85fcf732d2519f91bc650",
+      "mergedAt": "2026-12-27T21:13:18Z",
+      "subject": "perf(acpmux): fast-path antigravity_homes_for via launch_env and route bg_env/legacy_stale through read_profile_for (#90191)"
+    },
+    {
+      "sha": "d75d3a5bdf725c2c606290934e2afc323a2f8e65",
+      "mergedAt": "2026-12-27T21:10:57Z",
+      "subject": "perf(cmux-remote): zero-copy WireFrameHeader/MuxLineAssembler, atomic IncomingBudget, pooled Noise send slab, and write coalescing (Wave 35) (#90193)"
+    },
+    {
+      "sha": "4cf71d392294d1a3c57ff65f9124c127ab83f788",
+      "mergedAt": "2026-12-27T13:02:17-08:00",
+      "subject": "fix(acpmux): stop repeated oversize cold-archive offload and re-archive loop (#90202)"
+    },
+    {
+      "sha": "36006947a592d7adfedf028f8152e50d8cabc8b4",
+      "mergedAt": "2026-12-27T20:33:41Z",
+      "subject": "perf(acpmux): keep --machine local ls on v2 list index without v1 sessions fallback (#90171)"
+    },
+    {
+      "sha": "694d76545aa684100996f2c164ca5619761a4ffd",
+      "mergedAt": "2026-12-27T12:21:45-08:00",
+      "subject": "build(rust): consolidate optchat-chief eval_*, cmux-palette-ranker, and cmux-rd-link test binaries from 41 to 32 (wave 60) (#90157)"
+    },
+    {
+      "sha": "1dba108425f48720f2a9dba5ac74501829df4eee",
+      "mergedAt": "2026-12-27T19:56:22Z",
+      "subject": "perf(cmux-rd-ffi): SWAR H.264/RBSP, zero-copy fMP4, zero-DOM UI/view FFI, O(1) HID & cursor b64 (Wave 26B) (#90164)"
+    },
+    {
+      "sha": "657c5cd4c0f4709937c1e60ef2a9b077bce4a958",
+      "mergedAt": "2026-12-27T19:42:05Z",
+      "subject": "perf(cmux-terminal-projection): 2.16x scroll diff, 1.98x capture, 1.91x 1-line diff, sync.rs godfile split (Wave 83) (#90149)"
+    },
+    {
+      "sha": "93815af990d9dd69e0d80b4ef59b4fb85a08f9df",
+      "mergedAt": "2026-12-27T11:39:06-08:00",
+      "subject": "perf(acpmux): move turns_file and cloud_activity off raw 8,192-slot Events.tx bus (#90090)"
+    },
+    {
+      "sha": "dfb8f4f93ce9168b0460057736b2dea161160149",
+      "mergedAt": "2026-12-27T19:26:58Z",
+      "subject": "acpmux: a placed relay only its own host reaches does not count (#78756)"
+    },
+    {
+      "sha": "51b24337323a5f77ec0858f7a59027861f1472ab",
+      "mergedAt": "2026-12-27T11:07:54-08:00",
+      "subject": "perf(acpmux): unify LiveRows cache and eliminate double serialization under ClosedRows lock (#90099)"
+    },
+    {
+      "sha": "cd82fd40bd0dc1ea44798e0718c21fcd43b67031",
+      "mergedAt": "2026-12-27T10:55:19-08:00",
+      "subject": "perf(acpmux): store peer_snapshot records as compact JSONL lines instead of Value trees plus duplicate line cache (#90125)"
+    },
+    {
+      "sha": "a71486b5147d0fff45ea71e0381e4c2cdac3f4d8",
+      "mergedAt": "2026-12-27T18:44:21Z",
+      "subject": "build(rust): consolidate 18 cmux-tui crate integration test suites from 52 to 24 binaries (wave 59) (#90123)"
+    },
+    {
+      "sha": "c6e1b9671970c14a250b892868fe37b540c566ef",
+      "mergedAt": "2026-12-27T10:36:14-08:00",
+      "subject": "Keep Cloud chat retries on the accepted prompt and ignore stale session events (#89907)"
+    },
+    {
+      "sha": "b6afed472f4d337a8a3be38e5580d6158f18d77e",
+      "mergedAt": "2026-12-27T18:03:12Z",
+      "subject": "perf(cmux-transport): zero-copy relay/hop framing, O(1) latest-wins queue, word-wide XOR FEC, single-alloc hub/STUN, and O(1) Selector::current (Wave 23B) (#89982)"
+    },
+    {
+      "sha": "e4052b79c184cdde2b45e081b1882655fc1dd085",
+      "mergedAt": "2026-12-27T18:02:33Z",
+      "subject": "perf(cmux-wg): SIMD GF(2^8) RS FEC, word-wide XOR, zero-alloc parity fast paths, and pooled Linux sendmmsg/recvmmsg (Wave 34) (#90093)"
+    },
+    {
+      "sha": "183fdcf2c2031d0042ea898bd81d7c0e93912778",
+      "mergedAt": "2026-12-27T17:40:36Z",
+      "subject": "perf(acpmux): store available_commands as interned CompactJson and skip parts payload in fingerprint check (#90117)"
+    },
+    {
+      "sha": "7d59054532fc32b1632fcc05c151f32ea7928a7b",
+      "mergedAt": "2026-12-27T09:12:11-08:00",
+      "subject": "perf(acpmux): cache read-only profile projections, gate read INFO log, and cap Tokio blocking pool (#89945)"
+    },
+    {
+      "sha": "5cf4ee3bc66f2585fcbc95de736aecd3b4f65bf7",
+      "mergedAt": "2026-12-27T17:03:05Z",
+      "subject": "perf(acpmux-sandbox): -86.6% proc-status reads, -46.7% fstatfs, 2.11x WritePolicy, supervisor.rs godfile split, 131->0 panic-ratchet (Wave 82) (#90112)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T21:41:14Z",
+    "snapshot_id": "sh-fb2e92c8cc684faca2caaa433665784f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52174541967): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "80d43b7df532480290be6168c4985ff57b8d2c83",
+    "image": "cloud-native-auto-b31699eb-52174541967-1",
+    "revision": "ci-52174541967-1",
+    "at": "2026-12-27T21:41:14Z"
+  },
+  "rolled_back": false
+}
