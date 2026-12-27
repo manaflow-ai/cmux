@@ -163,6 +163,38 @@ test("the updated card opens its page in the side panel with the earlier page as
   expect(count()).toBe("1/2");
 });
 
+test("render history distinguishes a restored page from its earlier identical revision", async () => {
+  const restored = call("toolu_restore", { id: FIRST_ID, html: FIRST, title: "Desk clamp, restored" });
+  const opened: { kind: "html"; lang: string; code: string; render?: string }[] = [];
+  await draw([original, update, restored], (artifact) => opened.push(artifact as (typeof opened)[number]));
+  act(() => button("Open preview")!.click());
+  expect(opened[0]?.code).toBe(FIRST);
+
+  const { renderPages, renderVersions } = await import("../src/agent-session/acpmux/conversation/renderCall");
+  const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
+  const artifact = opened[0]!;
+  const versions = renderVersions(renderPages([original, update, restored]), artifact);
+  expect(versions?.map((version) => version.code)).toEqual([FIRST, SECOND, FIRST]);
+  act(() => root!.render(<ArtifactPanel artifact={artifact} versions={versions} onClose={() => {}} />));
+  const count = () => host.querySelector(".acpmux-artifact-version")?.textContent;
+  expect(count()).toBe("3/3");
+  act(() => button("Previous version")!.click());
+  expect(count()).toBe("2/3");
+  act(() => button("Previous version")!.click());
+  expect(count()).toBe("1/3");
+
+  // A further rewrite and restore add two new positions without moving the selected first version.
+  const fourth = call("toolu_fourth", { id: FIRST_ID, html: SECOND });
+  const fifth = call("toolu_fifth", { id: FIRST_ID, html: FIRST });
+  const appended = renderVersions(renderPages([original, update, restored, fourth, fifth]), artifact);
+  act(() => root!.render(<ArtifactPanel artifact={artifact} versions={appended} onClose={() => {}} />));
+  expect(count()).toBe("1/5");
+  for (let i = 2; i <= 5; i += 1) {
+    act(() => button("Next version")!.click());
+    expect(count()).toBe(`${i}/5`);
+  }
+});
+
 const titles = () => cards().map((card) => card.querySelector(".acpmux-render-card-title")?.textContent);
 const THIRD = "<title>Desk clamp</title><p>Jaw 7°</p>";
 
