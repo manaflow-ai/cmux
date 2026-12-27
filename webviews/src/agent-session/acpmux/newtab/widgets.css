@@ -90,12 +90,12 @@
   background: color-mix(in srgb, var(--agent-text) 8%, var(--acpmux-base, var(--agent-page-bg, Canvas)));
 }
 .nt-widget-card > .cmux-app-scene-root,
-.nt-widget-card > * {
+.nt-widget-card > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span) {
   flex: 1 1 auto;
   min-height: 0;
 }
 /* Let it crash: the last scene stays, dimmed, while the daemon mounts the widget again. */
-.nt-widget-card[data-stale] > :not(.nt-widget-stale) {
+.nt-widget-card[data-stale] > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.nt-widget-stale) {
   opacity: 0.45;
 }
 .nt-widget-stale {

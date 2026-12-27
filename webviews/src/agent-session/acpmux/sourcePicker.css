@@ -81,7 +81,7 @@
   font-size: var(--text-caption);
 }
 
-.acpmux-add-project-scope > :first-child {
+.acpmux-add-project-scope > :where(span, svg):first-child {
   display: inline-flex;
   flex: none;
   color: var(--ds-color-muted);
