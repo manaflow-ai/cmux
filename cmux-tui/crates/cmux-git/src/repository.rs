@@ -560,14 +560,29 @@ pub(crate) fn remaining(deadline: Option<Instant>) -> Duration {
     deadline.map_or(DEADLINE, |deadline| deadline.saturating_duration_since(Instant::now()))
 }
 
+/// The git arguments that list what [`overrides_of`] needs, for a caller with
+/// a runner of its own, which gives the result to
+/// [`crate::run::confine_read`]. git exits 1 and says nothing when there are
+/// no such settings. A checked-out submodule's settings are not among them.
+pub const LISTING: [&str; 5] = [
+    "config",
+    "--null",
+    "--name-only",
+    "--get-regexp",
+    r"^(filter\..*\.(clean|smudge|process|required)|hook\..*\..*)$",
+];
+
+/// The overrides of [`filter_overrides`] for `listing`, the output of [`LISTING`].
+pub fn overrides_of(listing: &[u8]) -> Result<Vec<Override>, GitFailure> {
+    blanked(listing.split(|&byte| byte == 0))
+}
+
 fn filter_overrides_within(
     root: &Path,
     given: &[Override],
     deadline: Duration,
 ) -> Result<Vec<Override>, GitFailure> {
-    let pattern = r"^(filter\..*\.(clean|smudge|process|required)|hook\..*\..*)$";
-    let arguments = ["config", "--null", "--name-only", "--get-regexp", pattern];
-    let output = match run_git_within(root, given, &arguments, MAX_SMALL_OUTPUT_BYTES, deadline) {
+    let output = match run_git_within(root, given, &LISTING, MAX_SMALL_OUTPUT_BYTES, deadline) {
         Ok(output) if output.truncated => {
             return Err(GitFailure::Exit(
                 "too many filter drivers and hooks configured".to_string(),
@@ -578,7 +593,7 @@ fn filter_overrides_within(
         Err(GitFailure::Exit(stderr)) if stderr.is_empty() => return Ok(Vec::new()),
         Err(failure) => return Err(failure),
     };
-    blanked(output.stdout.split(|byte| *byte == 0).filter(|key| !key.is_empty()))
+    overrides_of(&output.stdout)
 }
 
 /// The most settings output [`Repository::open_with_diff_settings`] keeps.

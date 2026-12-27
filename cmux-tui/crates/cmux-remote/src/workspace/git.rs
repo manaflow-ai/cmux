@@ -34,6 +34,10 @@ const MAX_GIT_CHANGES: usize = 10_000;
 const MAX_GIT_DIFF_FILES: usize = 10_000;
 const MAX_GIT_STATUS_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
+/// No git runs in a checked-out submodule, whose own settings would name programs. A submodule at
+/// another commit is still a change; changed files in one are not.
+const NO_SUBMODULES: &str = "--ignore-submodules=dirty";
+
 #[derive(Clone)]
 pub(super) struct DiffContinuation {
     unified: Vec<u8>,
@@ -62,7 +66,7 @@ impl DiffContinuation {
 pub(crate) async fn status(root: &WorkspaceRoot) -> Result<WorkspaceResponse, RpcError> {
     let output = run_git(
         root,
-        &["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"],
+        &["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all", NO_SUBMODULES],
         MAX_GIT_STATUS_BYTES,
     )
     .await?;
@@ -123,6 +127,7 @@ pub(crate) async fn diff(
         "--relative".to_string(),
         "--no-ext-diff".to_string(),
         "--no-textconv".to_string(),
+        NO_SUBMODULES.to_string(),
         "--no-color".to_string(),
         format!("--unified={diff_context}"),
     ];
@@ -271,25 +276,37 @@ pub(crate) async fn diff(
     Ok(PreparedWorkspaceResponse::paginated(response, delivery))
 }
 
+/// A read that starts no program that the repository's settings name.
 async fn run_git(
     root: &WorkspaceRoot,
     arguments: &[&str],
     maximum_stdout: usize,
 ) -> Result<Vec<u8>, RpcError> {
+    let named = match run_git_with(root, &[], &cmux_git::LISTING, MAX_GIT_STDERR_BYTES).await {
+        Ok(listing) => cmux_git::overrides_of(&listing)
+            .map_err(|error| RpcError::new("git-command-failed", error.reason()))?,
+        // git says nothing when there are none.
+        Err(error) if error.code == "git-command-failed" && error.message.is_empty() => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    run_git_with(root, &named, arguments, maximum_stdout).await
+}
+
+async fn run_git_with(
+    root: &WorkspaceRoot,
+    overrides: &[cmux_git::run::Override],
+    arguments: &[&str],
+    maximum_stdout: usize,
+) -> Result<Vec<u8>, RpcError> {
     let mut command = tokio::process::Command::new("git");
-    // The daemon's launch environment must not redirect an RPC away from its pinned workspace.
-    for (name, _) in std::env::vars_os() {
-        if name.as_encoded_bytes().starts_with(b"GIT_") {
-            command.env_remove(name);
-        }
-    }
+    // It also drops the launch environment's `GIT_*`, which must not redirect an RPC away from its
+    // pinned workspace.
+    cmux_git::run::confine_read(command.as_std_mut(), overrides);
     command
-        .args(["-c", "core.fsmonitor=false"])
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_PAGER", "cat")
         // Client paths are file names, never pathspec magic such as `:(top)`,
@@ -361,6 +378,7 @@ async fn read_diff_path_metadata(
         "-z".to_string(),
         "--no-ext-diff".to_string(),
         "--no-textconv".to_string(),
+        NO_SUBMODULES.to_string(),
     ];
     if staged {
         arguments.push("--cached".into());

@@ -32,14 +32,48 @@ fn git_environment() -> std::collections::HashMap<String, String> {
     git_environment_from(&process_env_snapshot())
 }
 
-fn git_command(root: &Path, args: &[&str]) -> tokio::process::Command {
+/// `overrides` for each read of `root`, so it starts no program that the repository's settings name.
+async fn git_overrides(
+    root: &Path,
+    cancellation: &CancellationToken,
+    deadline: std::time::Instant,
+) -> Result<Vec<cmux_git::run::Override>, Refusal> {
+    let run = tokio::time::timeout_at(
+        deadline.into(),
+        // Dropped, it is killed.
+        git_command(root, &[], &cmux_git::LISTING).output(),
+    );
+    let output = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(Refusal::failed("git config cancelled")),
+        output = run => output
+            .map_err(|_| Refusal::failed("git config operation deadline exceeded"))?
+            .map_err(|error| Refusal::failed(format!("could not run git: {error}")))?,
+    };
+    // git exits 1 and says nothing when there are none.
+    if !output.status.success() && !(output.status.code() == Some(1) && output.stderr.is_empty()) {
+        return Err(git_refusal("git config", &output.stderr));
+    }
+    cmux_git::overrides_of(&output.stdout).map_err(|error| Refusal::failed(error.reason()))
+}
+
+/// No git runs in a checked-out submodule, whose own settings would name programs. A submodule at
+/// another commit is still a change; changed files in one are not.
+const NO_SUBMODULES: &str = "--ignore-submodules=dirty";
+
+fn git_command(
+    root: &Path,
+    overrides: &[cmux_git::run::Override],
+    args: &[&str],
+) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("git");
+    command.env_clear().envs(git_environment());
+    cmux_git::run::confine_read(command.as_std_mut(), overrides);
     command
         .arg("-C")
         .arg(root)
         .args(args)
-        .env_clear()
-        .envs(git_environment())
+        .env("GIT_PAGER", "cat")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
         .env("LC_ALL", "C")
@@ -401,12 +435,11 @@ pub(super) async fn run_git_status_with_cancel_until(
     deadline: std::time::Instant,
 ) -> Result<wire::WorkspaceResultBody, Refusal> {
     let root = scope.existing_workdir()?;
-    let mut child = git_command(
-        &root,
-        &["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "-z"],
-    )
-    .spawn()
-    .map_err(|error| Refusal::failed(format!("could not run git: {error}")))?;
+    let overrides = git_overrides(&root, cancellation, deadline).await?;
+    let args = ["status", "--porcelain=v2", "--branch", "-z", NO_SUBMODULES];
+    let mut child = git_command(&root, &overrides, &args)
+        .spawn()
+        .map_err(|error| Refusal::failed(format!("could not run git: {error}")))?;
     let mut process_guard = GitProcessGuard::new(&child);
     let Some(stdout) = child.stdout.take() else {
         stop_git(&mut child).await;
@@ -589,8 +622,7 @@ pub(super) async fn run_git_diff_with_cancel_until(
         return Err(Refusal::failed("invalid diff base"));
     }
     let context = op.context_lines.map(|lines| format!("-U{}", lines.clamp(0, 100)));
-    let mut args: Vec<&str> =
-        vec!["-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", base];
+    let mut args: Vec<&str> = vec!["diff", "--no-ext-diff", "--no-textconv", NO_SUBMODULES, base];
     if let Some(context) = context.as_deref() {
         args.push(context);
     }
@@ -602,7 +634,8 @@ pub(super) async fn run_git_diff_with_cancel_until(
             args.push(path);
         }
     }
-    let mut child = git_command(&root, &args)
+    let overrides = git_overrides(&root, cancellation, deadline).await?;
+    let mut child = git_command(&root, &overrides, &args)
         .spawn()
         .map_err(|error| Refusal::failed(format!("could not run git: {error}")))?;
     let mut process_guard = GitProcessGuard::new(&child);

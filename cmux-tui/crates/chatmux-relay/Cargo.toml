@@ -20,6 +20,7 @@ full = [
     "dep:base64",
     "dep:bytes",
     "dep:cmux-egress",
+    "dep:cmux-git",
     "dep:cmux-json",
     "dep:cmux-pty",
     "dep:cmux-unix-socket",
@@ -58,6 +59,7 @@ workspace = true
 
 [dependencies]
 cmux-egress = { workspace = true, optional = true }
+cmux-git = { workspace = true, optional = true }
 cmux-json = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }

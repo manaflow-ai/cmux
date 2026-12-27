@@ -244,3 +244,112 @@ async fn structured_diff_decodes_renamed_git_paths() {
         assert!(file.hunks.is_empty());
     }
 }
+
+/// Names a hook in the settings of `root`, whose `file` has a new time, and shows with the plain
+/// git that it starts. git before 2.54 does not know such hooks: then the test proves only the
+/// hook folder, and says so. With `CMUX_TEST_NEEDS_SETTINGS_HOOKS` set it fails instead.
+#[cfg(unix)]
+fn name_a_hook(root: &std::path::Path, file: &str, git: impl Fn(&std::path::Path, &[&str])) {
+    let stale = |seconds| {
+        let time = std::time::SystemTime::now() + std::time::Duration::from_secs(seconds);
+        let file = std::fs::File::options().write(true).open(root.join(file)).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    git(root, &["config", "hook.a=b.event", "post-index-change"]);
+    git(root, &["config", "hook.a=b.command", "touch named-hook-ran"]);
+    stale(120);
+    git(root, &["-c", "core.hooksPath=/dev/null", "diff"]);
+    if std::fs::remove_file(root.join("named-hook-ran")).is_err() {
+        let old = "NOT PROVED: this git starts no hook that settings name";
+        assert!(std::env::var_os("CMUX_TEST_NEEDS_SETTINGS_HOOKS").is_none(), "{old}");
+        eprintln!("{old}");
+    }
+    stale(60);
+}
+
+/// A changed index starts `post-index-change`, and git may write the index for a file whose time
+/// alone changed.
+#[cfg(unix)]
+#[tokio::test]
+async fn status_and_diff_run_no_hook_of_the_repository() {
+    let (directory, root) = git_root().await;
+    let hook = directory.path().join(".git/hooks/post-index-change");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\ntouch hook-ran\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    name_a_hook(directory.path(), "tracked.txt", git);
+    status(&root).await.unwrap();
+    structured_diff(&root, false).await;
+    assert!(!directory.path().join("hook-ran").exists());
+    assert!(!directory.path().join("named-hook-ran").exists());
+}
+
+/// Settings that start a program at a read, each of which leaves a file.
+#[cfg(unix)]
+fn name_programs(root: &std::path::Path, git: impl Fn(&std::path::Path, &[&str])) {
+    let program = |name: &str| {
+        let at = root.join(".git").join(name);
+        std::fs::write(&at, format!("#!/bin/sh\ntouch '{}/ran-{name}'\ncat\n", root.display()))
+            .unwrap();
+        std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        at.display().to_string()
+    };
+    // A checked-out submodule has settings of its own.
+    let sub = root.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    git(&sub, &["init", "-q"]);
+    let me = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    for text in ["one\n", "two\n"] {
+        std::fs::write(sub.join("f"), text).unwrap();
+        git(&sub, &["add", "f"]);
+        git(&sub, &[&me[..], &["commit", "-qm", "x"]].concat());
+        if text == "one\n" {
+            git(root, &["add", "sub"]);
+        }
+    }
+    git(root, &["config", "filter.x=y.clean", &program("filter")]);
+    std::fs::write(root.join(".git/info/attributes"), "* filter=x=y\n").unwrap();
+    // A partial clone asks its remote for an object that is not there.
+    git(root, &["config", "remote.origin.url", "ssh://example.invalid/r"]);
+    git(root, &["config", "remote.origin.promisor", "true"]);
+    git(root, &["config", "extensions.partialClone", "origin"]);
+    git(root, &["config", "core.sshCommand", &program("ssh")]);
+    git(root, &["config", "diff.submodule", "diff"]);
+    git(&sub, &["config", "diff.external", &program("external")]);
+    git(&sub, &["config", "filter.z.clean", &program("subfilter")]);
+    std::fs::write(sub.join(".git/info/attributes"), "* filter=z\n").unwrap();
+    std::fs::write(sub.join("f"), "six\n").unwrap();
+    let object = std::process::Command::new("git")
+        .args(["-C", &root.display().to_string(), "rev-parse", "HEAD:tracked.txt"])
+        .output()
+        .unwrap();
+    let object = String::from_utf8(object.stdout).unwrap();
+    let (folder, rest) = object.trim().split_at(2);
+    std::fs::remove_file(root.join(".git/objects").join(folder).join(rest)).unwrap();
+    std::fs::write(root.join("tracked.txt"), "changed\n").unwrap();
+}
+
+#[cfg(unix)]
+fn programs_that_ran(root: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("ran-"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_and_diff_run_no_program_that_settings_name() {
+    let (directory, root) = git_root().await;
+    name_programs(directory.path(), git);
+    status(&root).await.unwrap();
+    let queries = WorkspaceQueryService::default();
+    let owner = ClientScope::new("test", cmux_remote_protocol::SessionId([1; 16]));
+    let context = WorkspaceQueryContext::new(&queries, &owner, &root);
+    // The object is not there, so the diff may fail.
+    let _ = diff(&context, &[], false, 3, DiffFormat::StructuredV1, None, None).await;
+    assert_eq!(programs_that_ran(directory.path()), Vec::<String>::new());
+}

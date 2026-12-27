@@ -33,15 +33,35 @@ enum Failure {
     Other(String),
 }
 
+/// No git runs in a checked-out submodule, whose own settings would name programs. A submodule at
+/// another commit is still a change; changed files in one are not.
+const NO_SUBMODULES: &str = "--ignore-submodules=dirty";
+
+/// A read that starts no program that the repository's settings name.
 async fn run_git(cwd: &Path, arguments: &[&str], limit: usize) -> Result<Output, Failure> {
-    let mut command = Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.as_encoded_bytes().starts_with(b"GIT_") {
-            command.env_remove(name);
+    let named = match run_git_with(cwd, &[], &cmux_git::LISTING, MAX_LISTING).await {
+        Ok(listing) if listing.truncated => {
+            return Err(Failure::Other("too many filter drivers and hooks configured".into()));
         }
-    }
+        Ok(listing) => cmux_git::overrides_of(&listing.stdout)
+            .map_err(|error| Failure::Other(error.reason()))?,
+        // git says nothing when there are none.
+        Err(Failure::Exit(said)) if said.is_empty() => Vec::new(),
+        Err(failure) => return Err(failure),
+    };
+    run_git_with(cwd, &named, arguments, limit).await
+}
+
+async fn run_git_with(
+    cwd: &Path,
+    overrides: &[cmux_git::run::Override],
+    arguments: &[&str],
+    limit: usize,
+) -> Result<Output, Failure> {
+    let mut command = Command::new("git");
+    cmux_git::run::confine_read(command.as_std_mut(), overrides);
     command
-        .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "--no-optional-locks"])
+        .args(["-c", "core.quotePath=false", "--no-optional-locks"])
         .args(arguments)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -108,7 +128,7 @@ impl GitBackend for CommandGit {
         let cwd = checked_cwd(&params.cwd)?;
         let output = run_git(
             cwd,
-            &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"],
+            &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", NO_SUBMODULES],
             MAX_LISTING,
         )
         .await
@@ -129,7 +149,14 @@ impl GitBackend for CommandGit {
                 Err(_) => empty_tree(cwd).await?,
             },
         };
-        let common = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames"];
+        let common = [
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--find-renames",
+            NO_SUBMODULES,
+        ];
         let mut numstat_args = common.to_vec();
         numstat_args.extend(["--numstat", "-z", base.as_str(), "--"]);
         let numstat = run_git(cwd, &numstat_args, MAX_LISTING).await.map_err(failure)?;
