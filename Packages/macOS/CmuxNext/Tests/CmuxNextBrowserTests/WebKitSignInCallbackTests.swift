@@ -63,6 +63,19 @@ import Testing
             #expect(host.opened.count == opens && host.links == 0, "\(way) opened \(host.opened.count) pages")
         }
         host.closeOpened()
+        // With nowhere to show a new page, the app closes it at once: the script gets no window, so no link loads in it.
+        host.closesAtOnce = true
+        for (way, script) in [
+            ("window.open", "window.open('\(Self.right)') === null"),
+            ("a sized popup", "window.open('\(Self.right)', 'q', 'width=320,height=240') === null"),
+        ] {
+            judged = []
+            let blocked = try await page.evaluate(script, world: .page, gesture: .agent)
+            #expect(blocked == .bool(true), "\(way) got a page the app had closed")
+            #expect(host.opened.count == 1 && judged.isEmpty && routed.isEmpty && looked.isEmpty, "\(way): \(judged) \(routed) \(looked)")
+            host.closeOpened()
+        }
+        host.closesAtOnce = false
         // A frame of the page takes no part in the flow: its link is dropped before anyone is asked.
         judged = []
         await run("const f = document.createElement('iframe'); f.src = '\(Self.right)'; document.body.append(f)")
@@ -94,6 +107,7 @@ import Testing
     /// delegate to judge its link.
     final class Host: BrowserTabDelegate {
         private(set) var closes = 0, links = 0, opened: [any BrowserTab] = []
+        var closesAtOnce = false
         func closeOpened() {
             opened.forEach { $0.close() }
             opened = []
@@ -101,7 +115,9 @@ import Testing
         func browserTab(_ tab: any BrowserTab, didRequest intent: BrowserTabIntent) {
             switch intent {
             case .close: closes += 1
-            case .openPopup(let child, _), .adoptTab(let child, _): opened.append(child)
+            case .openPopup(let child, _), .adoptTab(let child, _):
+                opened.append(child)
+                if closesAtOnce { child.close() }
             case .openURL: links += 1
             default: break
             }

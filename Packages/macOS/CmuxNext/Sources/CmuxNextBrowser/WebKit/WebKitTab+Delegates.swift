@@ -267,7 +267,9 @@ extension WebKitTab: WKUIDelegate {
         } else {
             emit(.adoptTab(child, .foregroundTab))
         }
-        return child.webView
+        // A host with nowhere to show the page closes it at once. A closed page has no delegate to judge its link, and
+        // WebKit would hand an app's link (a sign-in callback) to macOS: block the popup instead.
+        return child.isClosed ? nil : child.webView
     }
 
     public func webViewDidClose(_ webView: WKWebView) {
