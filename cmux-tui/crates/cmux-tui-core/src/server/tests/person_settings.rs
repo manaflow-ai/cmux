@@ -293,9 +293,11 @@ fn an_old_name_of_a_security_setting_is_that_setting() {
         ] {
             let rig = rig_with("oldname", true, Some(old));
             params["origin"] = json!(origin);
+            // The daemon may have moved the old name to the new one as it started.
+            let before = rig.file();
             let reply = rig.send(&rig.unproved(), operation, params);
             assert_eq!(reply["ok"], false, "{operation} {origin}: {reply}");
-            assert_eq!(rig.file(), json!({"computerUse": {"enabled": false}}));
+            assert_eq!(rig.file(), before);
         }
     }
     let rig = rig_with("oldapp", true, Some(old));

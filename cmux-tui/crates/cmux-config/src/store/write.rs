@@ -15,8 +15,8 @@ use crate::jsonc::{self, JsoncError};
 use crate::keypath::{RESERVED_SHORTCUT_KEYS, dotted, spelled_parts, spells};
 use crate::refusal::Refusal;
 use crate::schema::{
-    Row, accepts, normalize_backdrop, recents_of, record_recent, replaced_by_row, retired_keys,
-    retired_reason,
+    Row, accepts, normalize_backdrop, recents_of, record_recent, replaced_by_row, replaced_keys,
+    retired_keys, retired_reason,
 };
 use crate::value::{canonical, is_empty_object, value_at};
 
@@ -308,7 +308,12 @@ fn check_agent(
                 || (!meta.origin.is_person() && !row.agent_settable && !row.path.starts_with(path))
         };
         let under = |row: &&Row| guarded(row) && spells(&spelled, &row.key);
-        if let Some(row) = state.schema.rows.iter().find(under) {
+        // A name a security row replaced is that row: a file of an earlier version still sets it there.
+        let replaced = || {
+            let mut olds = replaced_keys().iter().filter(|old| spells(&spelled, &dotted(&old.old)));
+            olds.find_map(|old| state.schema.row_at(&old.row).filter(|row| row.needs_person()))
+        };
+        if let Some(row) = state.schema.rows.iter().find(under).or_else(replaced) {
             return Err(Refusal::AgentRefused {
                 key: row.key.clone(),
                 reason: row.agent_refusal.clone(),
@@ -579,7 +584,9 @@ fn reset_all_text(state: &State, meta: &WriteMeta) -> Result<String, Refusal> {
         {
             continue;
         }
-        if value_at(&state.file_root, &row.path).is_some() {
+        if value_at(&state.file_root, &row.path).is_some()
+            || replaced_by_row(&row.path).any(|old| value_at(&state.file_root, &old.old).is_some())
+        {
             check_agent(state, Some(row), &row.path, meta)?;
         }
         text = remove_pruning(text, &row.path)?;

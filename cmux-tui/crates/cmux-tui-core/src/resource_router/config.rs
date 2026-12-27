@@ -325,7 +325,10 @@ fn meta(
     let declared = Origin::parse(fields.get("origin").and_then(Value::as_str));
     let origin = match actor {
         Actor::App { .. } | Actor::Peer { .. } | Actor::Helper { .. } => Origin::Mcp,
-        Actor::Frontend { .. } | Actor::Daemon => declared,
+        // The app writes as `app` once it saw the person: its `user` (an undo it asks about first)
+        // changes no security setting.
+        Actor::Frontend { .. } if declared == Origin::App => declared,
+        Actor::Daemon => declared,
         // Where a cmux app can prove itself, a caller that did not is a terminal, or another
         // machine's client through its circuit here: saying `user` makes neither the person.
         _ if mux.control_clients().app_trust_can_prove() => declared.unproved(),
