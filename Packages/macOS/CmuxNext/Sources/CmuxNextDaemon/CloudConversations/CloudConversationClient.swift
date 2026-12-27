@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextCompat
 
 /// The cloud conversation commands a Home source needs, so the source can be
 /// driven by a fake daemon in tests. `CloudConversationClient` is the real one.

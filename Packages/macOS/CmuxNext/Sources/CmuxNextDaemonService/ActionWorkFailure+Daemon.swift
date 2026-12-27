@@ -1,4 +1,4 @@
-public import CmuxNextActions
+public import CmuxNextActions; public import CmuxNextCompat
 public import CmuxNextDaemon
 
 extension ActionWorkFailure {

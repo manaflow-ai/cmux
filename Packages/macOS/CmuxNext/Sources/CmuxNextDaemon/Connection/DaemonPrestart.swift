@@ -1,4 +1,4 @@
-import CmuxNextWakeups
+import CmuxNextWakeups; public import CmuxNextCompat
 import Foundation
 
 /// The local daemon's first connect attempt, begun at the top of `main` so

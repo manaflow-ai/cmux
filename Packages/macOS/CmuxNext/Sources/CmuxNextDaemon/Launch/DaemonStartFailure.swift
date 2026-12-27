@@ -1,4 +1,4 @@
-import Darwin
+import Darwin; public import CmuxNextCompat
 import Foundation
 
 /// Why the launcher's last `server ensure` failed: what the person reads beside "Restart cmux-tui"

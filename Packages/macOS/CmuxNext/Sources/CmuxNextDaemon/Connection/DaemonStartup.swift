@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextCompat
 
 /// How the first connection to a daemon is going, for the window's
 /// connecting state and the control socket's errors.

@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextBrowserImport
-import CmuxNextDaemon
+import CmuxNextProcessEnvironment
 import CmuxNextDesign
 import CmuxNextImportSuggestions
 import Foundation

@@ -1,6 +1,6 @@
 import CmuxNextWakeups
 public import Foundation
-import CmuxNextCompat
+public import CmuxNextCompat
 import os
 
 /// The control-plane connection: one socket for `subscribe` and mutations.

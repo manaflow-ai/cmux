@@ -25,7 +25,7 @@ public final class PipeOutput: Sendable {
     /// How long a pipe whose child exited may stay silent before the drain stops.
     public static let exitGrace: Duration = .seconds(1)
     /// Longest line handed to `onLine`; a longer one is cut there (progress lines are short).
-    static let maxLine = 64 * 1024
+    package static let maxLine = 64 * 1024
 
     /// The child's end (`Process.standardOutput` / `standardError`); ours is closed at ``launched()``.
     public let writer: FileHandle

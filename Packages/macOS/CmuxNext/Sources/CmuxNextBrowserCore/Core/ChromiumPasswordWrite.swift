@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Rows for the shim's `cmux_shim_password_entry` array, written at the C
@@ -6,53 +7,72 @@ public import Foundation
 /// buffer, which must stay alive and unchanged until `importPasswords`
 /// returns (the shim copies everything before it returns). The row buffer is
 /// zeroed before it is freed.
-public nonisolated final class ChromiumPasswordRows: @unchecked Sendable {
-    static let stride = 72
-    let count: Int
-    let rows: UnsafeMutableRawPointer
-    private var strings: [UnsafeMutableBufferPointer<UInt8>] = []
-    private var afterCopy: (() -> Void)?
+public nonisolated final class ChromiumPasswordRows: Sendable {
+    private struct Storage {
+        let rows: UnsafeMutableRawPointer
+        var strings: [UnsafeMutableBufferPointer<UInt8>]
+        var afterCopy: (@Sendable () -> Void)?
+    }
+
+    package static let stride = 72
+    package let count: Int
+    private let storage: Mutex<Storage>
 
     /// `password` is a pointer and a length into memory the caller owns.
     public typealias Row = (url: String, signonRealm: String, username: String, password: UnsafeRawBufferPointer, created: Date?)
 
     /// `afterCopy` zeroes the caller's passwords; it runs once, as soon as the shim has copied them.
-    public init(_ entries: [Row], afterCopy: (() -> Void)? = nil) {
-        self.afterCopy = afterCopy
+    public init(_ entries: [Row], afterCopy: (@Sendable () -> Void)? = nil) {
         count = entries.count
-        rows = UnsafeMutableRawPointer.allocate(byteCount: max(count, 1) * Self.stride, alignment: 8)
-        rows.initializeMemory(as: UInt8.self, repeating: 0, count: max(count, 1) * Self.stride)
+        let rows = UnsafeMutableRawPointer.allocate(byteCount: max(entries.count, 1) * Self.stride, alignment: 8)
+        rows.initializeMemory(as: UInt8.self, repeating: 0, count: max(entries.count, 1) * Self.stride)
+        var strings: [UnsafeMutableBufferPointer<UInt8>] = []
+        strings.reserveCapacity(entries.count * 3)
         for (index, entry) in entries.enumerated() {
             let row = rows + index * Self.stride
-            store(entry.url, at: row, 0)
-            store(entry.signonRealm, at: row, 16)
-            store(entry.username, at: row, 32)
+            Self.store(entry.url, at: row, 0, into: &strings)
+            Self.store(entry.signonRealm, at: row, 16, into: &strings)
+            Self.store(entry.username, at: row, 32, into: &strings)
             row.storeBytes(of: entry.password.baseAddress, toByteOffset: 48, as: UnsafeRawPointer?.self)
             row.storeBytes(of: entry.password.count, toByteOffset: 56, as: Int.self)
             let created = entry.created.map(ChromiumCookieWrite.microseconds(since1601:)) ?? 0
             row.storeBytes(of: created, toByteOffset: 64, as: Int64.self)
         }
+        storage = Mutex(Storage(rows: rows, strings: strings, afterCopy: afterCopy))
     }
 
-    /// The shim has copied every row (or never will): zero the passwords and the copies here now.
-    func copied() {
-        afterCopy?()
-        afterCopy = nil
-        _ = memset_s(rows, max(count, 1) * Self.stride, 0, max(count, 1) * Self.stride)
-        for string in strings { _ = memset_s(string.baseAddress, string.count, 0, string.count) }
-    }
-
-    deinit {
-        copied()
-        _ = memset_s(rows, max(count, 1) * Self.stride, 0, max(count, 1) * Self.stride)
-        rows.deallocate()
-        for string in strings {
-            _ = memset_s(string.baseAddress, string.count, 0, string.count)
-            string.deallocate()
+    /// Passes the raw row buffer to the shim while holding the lock, then zeroes all copies once the shim has copied them.
+    package func withCopiedRows<Result: Sendable>(_ body: (UnsafeRawPointer, Int32) -> Result) -> Result {
+        storage.withLock { storage in
+            let result = body(UnsafeRawPointer(storage.rows), Int32(count))
+            Self.zero(&storage, count: count)
+            return result
         }
     }
 
-    private func store(_ text: String, at row: UnsafeMutableRawPointer, _ offset: Int) {
+    /// The shim has copied every row (or never will): zero the passwords and the copies here now.
+    package func copied() {
+        storage.withLock { Self.zero(&$0, count: count) }
+    }
+
+    deinit {
+        storage.withLock { storage in
+            Self.zero(&storage, count: count)
+            storage.rows.deallocate()
+            for string in storage.strings { string.deallocate() }
+            storage.strings.removeAll()
+        }
+    }
+
+    private static func zero(_ storage: inout Storage, count: Int) {
+        storage.afterCopy?()
+        storage.afterCopy = nil
+        _ = memset_s(storage.rows, max(count, 1) * Self.stride, 0, max(count, 1) * Self.stride)
+        for string in storage.strings { _ = memset_s(string.baseAddress, string.count, 0, string.count) }
+    }
+
+    private static func store(_ text: String, at row: UnsafeMutableRawPointer, _ offset: Int,
+                              into strings: inout [UnsafeMutableBufferPointer<UInt8>]) {
         let bytes = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: max(text.utf8.count, 1))
         _ = bytes.initialize(from: text.utf8)
         strings.append(bytes)
@@ -84,7 +104,7 @@ public nonisolated struct ChromiumPasswordWriteResult: Sendable, Equatable {
     public var storeFailed: Bool { min(added, duplicate, conflict, rejected) < 0 }
 
     /// Parses the shim's reply `{"added","duplicate","conflict","rejected","conflicts"?}`.
-    static func parse(_ json: String) -> ChromiumPasswordWriteResult? {
+    package static func parse(_ json: String) -> ChromiumPasswordWriteResult? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let added = object["added"] as? Int, let duplicate = object["duplicate"] as? Int,
               let conflict = object["conflict"] as? Int, let rejected = object["rejected"] as? Int else { return nil }
@@ -110,7 +130,7 @@ public nonisolated struct ChromiumPasswordReplaceResult: Sendable, Equatable {
     public var storeFailed: Bool { min(updated, missing, rejected) < 0 }
 
     /// Parses the shim's reply `{"updated","missing","rejected"}`.
-    static func parse(_ json: String) -> ChromiumPasswordReplaceResult? {
+    package static func parse(_ json: String) -> ChromiumPasswordReplaceResult? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let updated = object["updated"] as? Int, let missing = object["missing"] as? Int,
               let rejected = object["rejected"] as? Int else { return nil }

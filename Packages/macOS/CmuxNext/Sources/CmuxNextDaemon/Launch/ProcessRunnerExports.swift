@@ -1,0 +1,6 @@
+public import CmuxNextProcessEnvironment
+
+public typealias ProcessRunner = CmuxNextProcessEnvironment.ProcessRunner
+public typealias ProcessResult = CmuxNextProcessEnvironment.ProcessResult
+public typealias PipeOutput = CmuxNextProcessEnvironment.PipeOutput
+package typealias ProcessBox = CmuxNextProcessEnvironment.ProcessBox

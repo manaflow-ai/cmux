@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextCompat
 
 extension DaemonError {
     /// The daemon does not have the `cmux.protocol/2` operation: an older cmux-tui answers one

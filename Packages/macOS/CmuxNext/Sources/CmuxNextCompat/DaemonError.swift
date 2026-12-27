@@ -1,4 +1,3 @@
-public import CmuxNextCompat
 import Foundation
 
 public enum DaemonError: Error, Sendable, Equatable, CustomStringConvertible {

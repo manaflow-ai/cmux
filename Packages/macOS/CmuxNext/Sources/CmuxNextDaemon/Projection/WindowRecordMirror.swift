@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextCompat
 
 /// Where the mirror writes window records: the daemon (`StateResourceClient`), or a test's store.
 public protocol WindowRecordWriting: Sendable {

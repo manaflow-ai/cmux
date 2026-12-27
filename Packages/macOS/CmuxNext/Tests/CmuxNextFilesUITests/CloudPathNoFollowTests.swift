@@ -1,6 +1,6 @@
 import CmuxNextFiles
 import CmuxNextFilesUI
-import enum CmuxNextDaemon.DaemonError
+import typealias CmuxNextDaemon.DaemonError
 import struct CmuxNextDaemon.FileSystemReadRequest
 import struct CmuxNextDaemon.FileSystemReplaceRequest
 import struct CmuxNextDaemon.FileSystemStatRequest

@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+import CmuxNextProcessEnvironment
 public import Foundation
 
 // Apart from SettingsIntegrationsHub.swift: CmuxNextDaemon and CmuxNextSettings both name a `JSONValue`.

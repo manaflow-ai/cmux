@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+import CmuxNextProcessEnvironment
 public import CmuxNextSettings
 public import Foundation
 import os

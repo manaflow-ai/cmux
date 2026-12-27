@@ -4,7 +4,7 @@ import Foundation
 /// name a daemon tab.
 public struct ProvisionalTab: Sendable, Hashable {
     /// The tab id prefix (`TabModel.id`) of a provisional tab.
-    public static let idPrefix = "pending_tab_"
+    public static let idPrefix = ProvisionalTabID.prefix
     /// Daemon surfaces count up from 1; provisional ones live far above them.
     private static let surfaceBase: UInt64 = 1 << 62
     @MainActor private static var next: UInt64 = 0

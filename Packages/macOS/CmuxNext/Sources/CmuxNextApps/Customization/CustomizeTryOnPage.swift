@@ -2,7 +2,7 @@ public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 // Only the runner: CmuxNextDaemon has a JSONValue of its own, and this file speaks the page's.
-import struct CmuxNextDaemon.ProcessRunner
+import typealias CmuxNextDaemon.ProcessRunner
 import CmuxNextCompat
 
 /// Settings' try-on bar (webviews `TryOnBar.tsx`): `cmux.settings.customize.run {verb}` runs
