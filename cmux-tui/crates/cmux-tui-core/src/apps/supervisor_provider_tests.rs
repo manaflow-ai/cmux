@@ -2,12 +2,12 @@
 
 use super::*;
 
-const PROVIDER: u64 = 9;
+pub(super) const PROVIDER: u64 = 9;
 const APP: super::super::provider::ProviderClaim =
     super::super::provider::ProviderClaim { agent: false, verified_app: true };
 
 /// Registers a provider connection and returns its event stream.
-fn provider(f: &Fixture, families: &[&str]) -> Receiver<Value> {
+pub(super) fn provider(f: &Fixture, families: &[&str]) -> Receiver<Value> {
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     f.supervisor.register_client(
@@ -20,7 +20,7 @@ fn provider(f: &Fixture, families: &[&str]) -> Receiver<Value> {
     rx
 }
 
-fn next_request(rx: &Receiver<Value>) -> Value {
+pub(super) fn next_request(rx: &Receiver<Value>) -> Value {
     loop {
         let event = rx.recv_timeout(Duration::from_secs(10)).expect("provider request");
         if event["event"] == "apps-provider-request" {

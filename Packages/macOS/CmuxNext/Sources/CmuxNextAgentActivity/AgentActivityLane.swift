@@ -33,6 +33,15 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
     /// Chief turn tags pair its child-owner key with its participant identity. Never inferred from names.
     public let chiefChildren: String?
     public let chiefParticipant: String?
+    /// The Chief home id and role from ACPmux's structural tags. These are
+    /// opaque identifiers used to build the read-only app tree.
+    public let chiefID: String?
+    public let chiefRole: String?
+    public let chiefSlot: Int?
+    /// Durable owner of a chat started by a Chief. Used only to resolve a root.
+    public let chiefOwner: String?
+    /// Direct sub-session or lineage parent, distinct from the coordinator tag.
+    public let sessionParent: String?
     public let state: State
     /// Since when it has been in `state`.
     public let since: Date?
@@ -103,6 +112,8 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                 sidebarRequiresOpen: Bool = false,
                 turnPrompt: String? = nil, turnActivity: String? = nil,
                 chiefChildren: String? = nil, chiefParticipant: String? = nil,
+                chiefID: String? = nil, chiefRole: String? = nil, chiefSlot: Int? = nil,
+                chiefOwner: String? = nil, sessionParent: String? = nil,
                 agentSession: String? = nil, shortName: String? = nil, branch: String? = nil, workingBelow: Bool = false,
                 heldByTerminal: Bool = false, watches: Bool = false, inTurn: Bool = false) {
         self.id = id
@@ -120,6 +131,11 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
         self.parent = parent
         self.chiefChildren = chiefChildren
         self.chiefParticipant = chiefParticipant
+        self.chiefID = chiefID
+        self.chiefRole = chiefRole
+        self.chiefSlot = chiefSlot
+        self.chiefOwner = chiefOwner
+        self.sessionParent = sessionParent
         self.state = state
         self.since = since
         self.error = error
@@ -155,7 +171,9 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
         let name = summary["name"] as? String ?? id
         let since = (lane["since"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
         let error = (lane["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let parent = ((summary["tags"] as? [String: Any])?[parentTag] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let tags = summary["tags"] as? [String: Any]
+        let parent = nonEmpty(tags?[parentTag])
+        let slot = nonEmpty(tags?["cmux.chief.slot"]).flatMap(Int.init)
         let workspaceID = (summary["workspaceId"] as? String) ?? (summary["workspace_id"] as? String)
         let harness = (summary["harness"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // The masked step may still be a folded/truncated prompt. Keep its provenance
@@ -177,8 +195,13 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                                  sidebarRequiresOpen: (lane["requiresOpen"] as? Bool) ?? false,
                                  turnPrompt: turn?["prompt"] as? String,
                                  turnActivity: nonEmpty(turn?["activity"]),
-                                 chiefChildren: nonEmpty((summary["tags"] as? [String: Any])?["mux.children"]),
-                                 chiefParticipant: nonEmpty((summary["tags"] as? [String: Any])?["cmux.chief.participant"]),
+                                 chiefChildren: nonEmpty(tags?["mux.children"]),
+                                 chiefParticipant: nonEmpty(tags?["cmux.chief.participant"]),
+                                 chiefID: nonEmpty(tags?["cmux.chief"]),
+                                 chiefRole: nonEmpty(tags?["cmux.chief.role"]),
+                                 chiefSlot: slot.flatMap { (0...63).contains($0) ? $0 : nil },
+                                 chiefOwner: nonEmpty(tags?["cmux.chief.owner"]),
+                                 sessionParent: nonEmpty(summary["startedBy"]) ?? nonEmpty(summary["parent"]),
                                  agentSession: nonEmpty(summary["agentSessionId"]), shortName: nonEmpty(summary["shortName"]),
                                  branch: nonEmpty(summary["gitBranch"]), workingBelow: summary["workingBelow"] as? Bool ?? false,
                                  heldByTerminal: nonEmpty(summary["watching"]) != nil

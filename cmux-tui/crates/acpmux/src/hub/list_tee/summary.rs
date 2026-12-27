@@ -174,6 +174,9 @@ fn selected_extra(row: &Map<String, Value>, state: &str) -> Value {
             "mux.children",
             "cmux.chief",
             "cmux.chief.participant",
+            "cmux.chief.owner",
+            "cmux.chief.role",
+            "cmux.chief.slot",
             "archived",
         ],
     );

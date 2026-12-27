@@ -27,12 +27,30 @@ fn the_custom_pane_skill_ships_to_every_chief() {
     for needle in [
         "cmux-tui --json raw command --request-json",
         "cmux-app.v2.json",
-        "await cmux.call(op, params)",
+        "cmux.call(op, params)",
+        "resolves to the op's\n  value itself",
+        "globalThis.cmux?.call",
+        "agent_tree.list",
+        "agent_tree:read",
+        "compaction.slots",
         "optionalScopes",
         "cmux app store --app local/standup-board",
-        "cmux app open local/standup-board",
+        "cmux app open --app local/standup-board",
+        "messageHandlers?.cmuxPage",
+        "Never\n  declare your own top-level `cmux`",
         "Submit for Review",
     ] {
         assert!(text.contains(needle), "skill lacks {needle}");
     }
+}
+
+/// The skill's helper must load beside the pane's non-configurable `cmux`
+/// global: a top-level `const cmux`/`let cmux` would be a SyntaxError there.
+#[test]
+fn the_custom_pane_skill_never_declares_a_top_level_cmux() {
+    let text = include_str!("../skills/cmux-custom-pane/SKILL.md");
+    for bad in ["const cmux", "let cmux ", "var cmux", "{value: ["] {
+        assert!(!text.contains(bad), "skill contains {bad}");
+    }
+    assert!(!text.contains("samples/apps/workspace-board"));
 }

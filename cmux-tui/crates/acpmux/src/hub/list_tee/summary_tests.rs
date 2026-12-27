@@ -213,12 +213,16 @@ async fn a_summary_keeps_the_chief_tags_its_readers_find_the_chief_by() {
     let tag = |value: &str| crate::store::Tag { value: value.into(), expires_at: None };
     hub.edit_test_meta(&session, |meta| {
         meta.tags.insert("cmux.chief".into(), tag("0a1b2c3d"));
+        meta.tags.insert("cmux.chief.role".into(), tag("compactor"));
+        meta.tags.insert("cmux.chief.slot".into(), tag("7"));
         meta.tags.insert("mux.parent".into(), tag("optchat-chief:0a1b2c3d"));
         meta.tags.insert("lane".into(), tag("x"));
     });
     let row = summary_from_session(&hub, &session).unwrap();
     let extra: Value = serde_json::from_str(row.extra.get()).unwrap();
     assert_eq!(extra["tags"]["cmux.chief"], "0a1b2c3d", "{extra}");
+    assert_eq!(extra["tags"]["cmux.chief.role"], "compactor");
+    assert_eq!(extra["tags"]["cmux.chief.slot"], "7");
     assert_eq!(extra["tags"]["mux.parent"], "optchat-chief:0a1b2c3d");
     assert!(extra["tags"].get("lane").is_none());
 }

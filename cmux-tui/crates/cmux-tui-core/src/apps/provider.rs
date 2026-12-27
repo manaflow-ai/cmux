@@ -67,6 +67,9 @@ pub const FAMILIES: &[&str] = &[
     // The agent chats the Mac app's sidebar shows (`agent_chat.list`), for
     // a customize section's own thread list; read from the app's acpmux lanes.
     "agent_chat",
+    // The read-only Chief and agent topology projection (`agent_tree.list`),
+    // also read from the app's acpmux lanes.
+    "agent_tree",
     "credential",
     // `toast.show` (`cmux.toast`), shown by the Mac app's toast presenter.
     "toast",
