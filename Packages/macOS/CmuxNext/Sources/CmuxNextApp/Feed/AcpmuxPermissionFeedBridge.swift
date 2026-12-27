@@ -83,8 +83,7 @@ final class AcpmuxPermissionFeedBridge {
     private var listGate = AcpmuxSessionListGate(capabilities: [])
     /// Waiting requests by id; both `call` and `handle` are `@MainActor`, so the result passes directly without re-encoding.
     private var replies: [Int: CheckedContinuation<CmuxNextSettings.JSONValue?, Never>] = [:]
-    private nonisolated static let initializeFrame = Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-next-feed-bridge","version":"1"},"clientCapabilities":{}}}
-"#.utf8)
+    private nonisolated static let initializeFrame = Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-next-feed-bridge","version":"1"},"clientCapabilities":{}}}"#.utf8) + Data([0x0A])
     /// Feed item id -> the prompt it carries. This launch only.
     private(set) var posted: [String: Posted] = [:]
     /// Permission ids being posted or posted (one item per prompt).
