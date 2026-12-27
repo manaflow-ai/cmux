@@ -418,10 +418,9 @@ fn writable_refusal(path: &Path, mode: u32, owner_only: &str) -> String {
     )
 }
 
-/// Every namespace owner above an acpmux state directory must be this user or root
-/// ([`state_ancestor`]), and no other account may replace a child. A root/current-user
-/// sticky temporary directory is safe: another account cannot rename this user's entry.
-/// The integration test harness uses this same check to choose a home before launching a daemon.
+/// The daemon and its integration tests require trusted owners above the state directory
+/// ([`state_ancestor`]) and prevent other accounts from replacing a child. A sticky temporary
+/// directory owned by root or this user protects this user's entry.
 #[cfg(unix)]
 pub fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
