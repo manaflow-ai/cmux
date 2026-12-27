@@ -523,16 +523,19 @@ impl Hub {
     /// wakeups/s idle in the n=100 bench). Only when the last pass stopped at [`EVICT_AT_ONCE`] do
     /// past deadlines wake it at once.
     pub(super) fn next_evict_deadline(&self) -> Option<std::time::Duration> {
-        let now = std::time::Duration::from_nanos(self.clock_now());
+        let now_ns = self.clock_now();
+        let now = std::time::Duration::from_nanos(now_ns);
         // With a cap set, look at the count every [`CAP_LOOK`].
         let cap_look = self.evicted.cap().map(|_| now + CAP_LOOK);
         if !self.logs_loaded() {
             return cap_look;
         }
         let Some(after) = self.evicted.after() else { return cap_look };
+        let after_ns = u64::try_from(after.as_nanos()).unwrap_or(u64::MAX);
+        let overflow_retry = self.evicted.overflow_retry.load(Ordering::Relaxed);
         let retry = if self.evicted.more_due.load(Ordering::Relaxed) {
             now
-        } else if self.evicted.overflow_retry.load(Ordering::Relaxed) {
+        } else if overflow_retry {
             now + after.min(CAP_LOOK)
         } else {
             now + after
@@ -545,12 +548,14 @@ impl Hub {
                 let since = s.last_active.load(Ordering::Relaxed);
                 let tried = s.evict_tried_at.load(Ordering::Relaxed);
                 if since == 0 && tried == 0 {
-                    std::time::Duration::ZERO
+                    // Untried startup-stale sessions leave immediately once evictable, without
+                    // spinning on kept sessions (e.g. open watches) or bypassing overflow pacing.
+                    if !overflow_retry && self.evictable(s, now_ns, after_ns) { now } else { retry }
                 } else {
-                    std::time::Duration::from_nanos(since.max(tried)) + after
+                    let due = std::time::Duration::from_nanos(since.max(tried)) + after;
+                    if due > now { due } else { retry }
                 }
             })
-            .map(|due| if due > now { due } else { retry })
             .chain(cap_look)
             .min()
     }
