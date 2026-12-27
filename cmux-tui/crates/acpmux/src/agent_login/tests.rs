@@ -193,9 +193,18 @@ async fn claude_version_unknown_is_never_old() {
 fn shared_machine_by_vm_kind() {
     let root = dir("kind");
     let m = Machine { root: root.clone(), home: root.join("home") };
-    // No marker: not a cmux Cloud team machine.
+    // Not a cmux Cloud machine: a Mac, or a person's own Linux host.
     assert!(!m.shared());
     std::fs::create_dir_all(root.join("etc/cmux")).unwrap();
+    assert!(!m.shared());
+    // A Cloud machine with no record yet can be a team's.
+    for marker in ["agent-auth.sh", "image-stamp"] {
+        let marker = root.join("etc/cmux").join(marker);
+        std::fs::write(&marker, "x\n").unwrap();
+        assert!(m.shared(), "{}", marker.display());
+        std::fs::remove_file(marker).unwrap();
+    }
+    std::fs::write(root.join("etc/cmux/agent-auth.sh"), "# image\n").unwrap();
     std::fs::write(root.join("etc/cmux/vm-kind"), "owner\n").unwrap();
     assert!(!m.shared());
     std::fs::write(root.join("etc/cmux/vm-kind"), "team\n").unwrap();
