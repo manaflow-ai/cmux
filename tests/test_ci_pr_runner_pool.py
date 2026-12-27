@@ -4805,16 +4805,12 @@ class IOSWiring(unittest.TestCase):
                 {"run_attempt": 1, "event": "workflow_dispatch", "path": f".github/workflows/{name}",
                  "head_repository": {"id": 1}, "repository": {"id": 1}}, []), name)
 
-    def test_streamed_validation_and_signing_stay_on_blacksmith(self):
-        for name in ("ios-streamed-validate.yml", *SIGNING_WORKFLOWS):
+    def test_signing_stays_on_blacksmith(self):
+        for name in SIGNING_WORKFLOWS:
             text = (WORKFLOWS / name).read_text()
             for routed in ("python3 scripts/ci/ios_runner_pool.py", "needs.runner.outputs", "vars.CI_IOS_OWNED",
                            "vars.CI_PR_POOL_OWNED"):
                 self.assertNotIn(routed, text, f"{name} must not route to an owned Mac")
-        validate = self.workflow("ios-streamed-validate.yml")["jobs"]["validate"]
-        # It holds CLAUDE_CODE_OAUTH_TOKEN: a literal label, never MACOS_RUNNER_IOS.
-        self.assertEqual(validate["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
-                                              "'blacksmith-6vcpu-macos-26' }}")
 
     def test_home_secrets_are_removed_however_the_job_ends(self):
         # A reused runner keeps $HOME: every job that writes a secret file there
@@ -4831,7 +4827,7 @@ class IOSWiring(unittest.TestCase):
                                  and f'rm -f "$HOME/{secret}"' in str(other.get("run") or "")]
                         self.assertTrue(later, f"{path.name} {job_name}: {secret} is never removed")
                         checked.add(path.name)
-        self.assertTrue({"ios-streamed-validate.yml", "iroh-release-gate.yml"} <= checked, checked)
+        self.assertTrue({"ios-e2e.yml", "iroh-release-gate.yml"} <= checked, checked)
 
 
 class LiveIdleRunners(unittest.TestCase):

@@ -10,9 +10,14 @@ name: cmux NEXT resource budget dispatcher
 # or palette timing, so no Debug build), unless a run is already pending. The run reports every budget
 # row (PERF-BUDGET lines in its summary) and fails only on an enforced budget the tip breaks; nothing
 # else reads its result. The gate, tabswitch and palette inputs came with #31199.
+#
+# It also starts feat-cmux-next's rivals-nightly.yml (cmux NEXT against other apps on one Mac), which ran on every
+# push until 2026-12-26. That run submits its measurement and ends, and the next start records it, so it gets two
+# starts a day: the first submits, the second records. only_if_due makes a start with nothing to do stop after one read.
 on:
   schedule:
-    - cron: "17 9 * * *"
+    - cron: "17 9 * * *" # the resource budget and the rivals measurement
+    - cron: "47 15 * * *" # rivals only: record the morning's measurement
   workflow_dispatch:
 
 permissions: {}
@@ -107,7 +112,7 @@ jobs:
           permission-actions: write
           permission-contents: read
 
-      - name: Start the resource budget bench on feat-cmux-next unless one is pending
+      - name: Start the daily benches on feat-cmux-next unless one is pending
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
@@ -118,19 +123,42 @@ jobs:
             const { owner, repo } = context.repo;
             const source = 'feat-cmux-next';
             const workflow = 'cmux-next-perf-bench.yml';
-            for (const status of ['queued', 'in_progress', 'waiting', 'pending', 'requested']) {
-              const { data } = await github.rest.actions.listWorkflowRuns({
-                owner, repo, workflow_id: workflow, branch: source, status, per_page: 5,
-              });
-              if (data.total_count > 0) {
-                core.notice(`A perf bench run is already ${status} (run ${data.workflow_runs[0].id}); nothing to start`);
-                return;
+            const pending = async (workflow_id) => {
+              for (const status of ['queued', 'in_progress', 'waiting', 'pending', 'requested']) {
+                const { data } = await github.rest.actions.listWorkflowRuns({
+                  owner, repo, workflow_id, branch: source, status, per_page: 5,
+                });
+                if (data.total_count > 0) {
+                  core.notice(`${workflow_id} is already ${status} (run ${data.workflow_runs[0].id}); nothing to start`);
+                  return true;
+                }
               }
-            }
-            await github.rest.actions.createWorkflowDispatch({
-              owner, repo, workflow_id: workflow,
-              // Fully qualified: a tag named feat-cmux-next must never be picked.
-              ref: `refs/heads/${source}`,
-              inputs: { browsers: 'cmux-budget', rounds: '3', gate: '0', tabswitch: 'off', palette: 'off' },
+              return false;
+            };
+            // Fully qualified: a tag named feat-cmux-next must never be picked.
+            const ref = `refs/heads/${source}`;
+            const failed = [];
+            // One start that fails must not keep the other from starting.
+            const start = async (name, dispatch) => {
+              try {
+                await dispatch();
+              } catch (error) {
+                failed.push(`${name}: ${error.message}`);
+              }
+            };
+            await start('rivals-nightly.yml', async () => {
+              if (await pending('rivals-nightly.yml')) return;
+              await github.rest.actions.createWorkflowDispatch({
+                owner, repo, workflow_id: 'rivals-nightly.yml', ref, inputs: { only_if_due: 'true' },
+              });
+              core.notice(`Started the rivals head-to-head on ${source}`);
             });
-            core.notice(`Started the cmux-budget resource bench on ${source}`);
+            if (context.payload.schedule !== '47 15 * * *') await start(workflow, async () => {
+              if (await pending(workflow)) return;
+              await github.rest.actions.createWorkflowDispatch({
+                owner, repo, workflow_id: workflow, ref,
+                inputs: { browsers: 'cmux-budget', rounds: '3', gate: '0', tabswitch: 'off', palette: 'off' },
+              });
+              core.notice(`Started the cmux-budget resource bench on ${source}`);
+            });
+            if (failed.length) core.setFailed(failed.join('; '));

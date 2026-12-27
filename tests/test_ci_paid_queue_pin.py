@@ -106,8 +106,6 @@ PAID_ONLY_JOBS: dict[tuple[str, str], str] = {
     ("perf-activation.yml", "activation-session-benchmark"):
         "a benchmark: other jobs on a shared mini skew it; dispatch with runner=<owned label> to measure there",
     ("ios-e2e.yml", "mac-ios-e2e"): "needs a simulator runner and the ios-e2e environment's account; ios_runner_pool.py follow-up",
-    ("ios-streamed-validate.yml", "validate"):
-        "needs a simulator runner and dogfood account secrets; ios_runner_pool.py follow-up",
     ("iroh-release-gate.yml", "simulator-e2e"): "a release-environment simulator gate; ios_runner_pool.py follow-up",
 }
 

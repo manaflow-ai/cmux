@@ -85,7 +85,6 @@ MAC_BASELINE: dict[str, int] = {
     "ios-appstore-upload.yml": 1,
     "ios-e2e.yml": 3,
     "ios-screenshots.yml": 2,
-    "ios-streamed-validate.yml": 1,
     "iroh-release-gate.yml": 2,
     "iroh-v2.yml": 2,
     "nightly-next-canary.yml": 1,

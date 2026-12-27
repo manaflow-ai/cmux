@@ -3713,6 +3713,7 @@ class OrphanDecision:
     orphan: Orphan
     action: str  # "cancel", "skip" or "github-side" (past GHOST_GIVE_UP_AGE)
     note: str = ""
+    rerun: bool = True  # False: a cancel orphan_reruns() never brings back
 
 
 # --- a base tier run waiting for a Mac keeps its place -----------------------------------------------------------
@@ -3728,6 +3729,10 @@ class OrphanDecision:
 BASE_TIER_KIND = "cmux-next base tier"
 BASE_TIER_PATH = ".github/workflows/cmux-next.yml"
 BASE_TIER_BRANCH = "feat-cmux-next"
+# 2026-12-26: whole Swift run 51852919267 was cancelled the same way at 00:34Z (sweep 51871341326), after 2h02m
+# without a Mac while 16 newer jobs on its label got one. Such a run is kept too, one per branch: the one that has
+# waited longest. Any other whole Swift run past the orphan age is cancelled and not re-run, so they never pile up.
+TIP_SWIFT_KIND = "cmux-next tip Swift suite"
 
 
 def keep_waiting_base_tier(env: Mapping[str, str] | None = None) -> bool:
@@ -3735,12 +3740,12 @@ def keep_waiting_base_tier(env: Mapping[str, str] | None = None) -> bool:
     return ((os.environ if env is None else env).get("CMUX_NEXT_BASE_TIER_KEEP_QUEUED") or "").strip() != "0"
 
 
-def waiting_base_tier(orphan: Orphan) -> bool:
-    """A base tier dispatch whose only jobs waiting with no runner wait for a Mac runner."""
+def waiting_base_tier(orphan: Orphan, kind: str = BASE_TIER_KIND) -> bool:
+    """A base tier dispatch (or one of `kind`) whose only jobs waiting with no runner wait for a Mac runner."""
     run = orphan.run
     return (orphan.job_name is not None and orphan.mac_wait_only and run.get("event") == "workflow_dispatch"
             and run.get("path") == BASE_TIER_PATH and run.get("head_branch") == BASE_TIER_BRANCH
-            and dispatch_kind(run) == BASE_TIER_KIND)
+            and dispatch_kind(run) == kind)
 
 
 def build_orphan_plan(
@@ -3755,7 +3760,8 @@ def build_orphan_plan(
     """Which orphans to cancel this sweep, under their own cap.
 
     A base tier run waiting for a Mac runner (waiting_base_tier()) is kept and reported, unless KEEP_BASE_TIER
-    (default: keep_waiting_base_tier()) is off.
+    (default: keep_waiting_base_tier()) is off. So is the whole Swift run that has waited longest; a second one is
+    cancelled without a re-run.
 
     Lost assignments go first, oldest first: they are the ones holding a
     pull request's required check or a concurrency group today. Runs stuck in
@@ -3786,6 +3792,7 @@ def build_orphan_plan(
     if keep_base_tier is None:
         keep_base_tier = keep_waiting_base_tier()
     cancels = 0
+    kept_swift: int | None = None
     for orphan in lost + ghosts:
         run = orphan.run
         protected = orphan_protected_reason(run)
@@ -3797,6 +3804,15 @@ def build_orphan_plan(
                                             "keeps its place and burns nothing while it waits "
                                             "(CMUX_NEXT_BASE_TIER_KEEP_QUEUED=0 cancels it)"))
             continue
+        extra_swift = False
+        if keep_base_tier and waiting_base_tier(orphan, TIP_SWIFT_KIND):
+            if kept_swift is None:
+                kept_swift = run["id"]
+                decisions.append(OrphanDecision(orphan, "skip", "starved whole Swift run waiting for a Mac runner; it "
+                                                "keeps its place, one per branch "
+                                                "(CMUX_NEXT_BASE_TIER_KEEP_QUEUED=0 cancels it)"))
+                continue
+            extra_swift = True
         if orphan.running_jobs:
             # Siblings still running are output someone may read, and
             # force-cancel would skip their cleanup. The run is still an
@@ -3818,7 +3834,8 @@ def build_orphan_plan(
         if cancels >= max_cancels:
             decisions.append(OrphanDecision(orphan, "skip", f"orphan cap of {max_cancels} reached"))
             continue
-        decisions.append(OrphanDecision(orphan, "cancel"))
+        note = f"whole Swift run {kept_swift} already waits for a Mac; not re-run" if extra_swift else ""
+        decisions.append(OrphanDecision(orphan, "cancel", note, rerun=not extra_swift))
         cancels += 1
     decisions += superseded_queued_plan(superseded, prs_by_branch)
     return decisions
@@ -4872,7 +4889,7 @@ def orphan_reruns(decisions: Sequence[OrphanDecision], results: Mapping[int, str
         result = results.get(run["id"]) or ""
         if decision.action != "cancel" or not (result == "cancelled" or result.startswith("force-cancelled")):
             continue
-        if orphan_rerun_scope(decision.orphan) is None:
+        if not decision.rerun or orphan_rerun_scope(decision.orphan) is None:
             continue
         entry: dict[str, Any] = {
             "run_id": run["id"], "attempt": int(run.get("run_attempt") or 1),

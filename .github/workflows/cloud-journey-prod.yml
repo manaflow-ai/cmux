@@ -84,6 +84,14 @@ on:
         description: "Times the Mac side is cut mid-turn and the reconnect timed to the client catching up with the turn the VM finished (0-100; 0 skips it). p50/p95 land in summary.md under Time until useful work without your computer"
         type: string
         default: "0"
+      v2_wakes:
+        description: "Claude only: after the chat's reply its machine is woken by a Cloud v2 message, 8 times after a short pause and 5 after a long one (--v2-wakes 8,5); a machine that does not stay paused is paused again, 5 times at most a wake, and each is printed. About 17 minutes more. With preclaim: the same on staging, instead of the login burst"
+        type: boolean
+        default: false
+      v2_pause_lab:
+        description: "With preclaim and v2_wakes, staging only: instead of the wakes, five test machines are paused side by side this often (1-10) and left alone for 90 s, and what wakes one is printed (--v2-pause-lab). 0 is off"
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -92,7 +100,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size, inputs.restart_watch) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}-{8}-{9}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size, inputs.restart_watch, inputs.v2_wakes, inputs.v2_pause_lab) }}
   cancel-in-progress: false
 
 env:
@@ -238,7 +246,8 @@ jobs:
       # each against its manifest's SHA-256. Manual runs still build the requested checkout first.
       - name: Try a published cmux-tui before restoring build caches
         id: published-tui
-        if: env.SELECTED == 'true' && github.event_name == 'schedule'
+        # The wakes measure Cloud, not this binary: a cold build ends at its 20 minutes with no journey (run 51905767001).
+        if: env.SELECTED == 'true' && (github.event_name == 'schedule' || inputs.v2_wakes)
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -401,7 +410,7 @@ jobs:
         id: journey
         if: env.SELECTED == 'true' && steps.tui.outputs.path != ''
         # Leaves the job time to upload the artifact and open the issue.
-        timeout-minutes: 25
+        timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.v2_wakes && 40 || 25 }}
         env:
           AGENT: ${{ matrix.agent }}
           MODEL: ${{ matrix.model }}
@@ -412,6 +421,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
           IDLE_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.idle_pause && '1' || '' }}
+          V2_WAKES: ${{ github.event_name == 'workflow_dispatch' && inputs.v2_wakes && '1' || '' }}
           STANDBY_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.standby_size || 'default' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells. Unset (the repository variable is not set): skipped.
@@ -444,6 +454,10 @@ jobs:
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
+          if [ "${V2_WAKES:-}" = 1 ]; then
+            if [ "$AGENT" != claude ]; then echo "::error::v2_wakes requires the production Claude stub"; exit 2; fi
+            home_chat_args+=(--v2-wakes "8,5" --v2-wake-pauses 5)
+          fi
           case "$STANDBY_SIZE" in
             default) ;;
             sm|md|lg|xl|2xl)
@@ -613,7 +627,7 @@ jobs:
   preclaim:
     if: github.repository_owner == 'manaflow-ai' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next') && inputs.preclaim
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.v2_wakes && 90 || 60 }}
     environment: cmux-next-vm-image-dev
     permissions:
       contents: read
@@ -629,26 +643,48 @@ jobs:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
           submodules: recursive
+      - name: Try a published cmux-tui for the wakes
+        id: published-tui
+        if: ${{ inputs.v2_wakes }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
+        run: |
+          if python3 -I scripts/cmux-next/cloud-journey-prebuilt-tui.py --commit "$COMMIT" --dest "$RUNNER_TEMP/cmux-tui-prebuilt" > "$RUNNER_TEMP/published-tui.out"; then
+            cat "$RUNNER_TEMP/published-tui.out" >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified published cmux-tui available; building the checkout's"
+          fi
       - name: Install Linux cmux-tui build dependencies
+        if: steps.published-tui.outputs.path == ''
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
+        if: steps.published-tui.outputs.path == ''
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
+        if: steps.published-tui.outputs.path == ''
         id: ghostty-zig-version
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
         run: echo "version=$(bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        if: steps.published-tui.outputs.path == ''
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
       - name: Restore the Zig global cache
+        if: steps.published-tui.outputs.path == ''
         uses: ./.github/actions/zig-global-cache
+      # feat-cmux-next, which this job checks out, has no such script: as in the journey job, the build goes on without it.
       - name: Free cmux-tui target disk before build
+        if: steps.published-tui.outputs.path == ''
+        continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
         run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
+        if: steps.published-tui.outputs.path == ''
         id: build-cmux-tui
         working-directory: cmux-tui
         env:
@@ -672,6 +708,7 @@ jobs:
           bun-version: "1.4.4"
       - name: Mint the private HQ preclaim store token
         id: hq-preclaim-token
+        if: ${{ !inputs.v2_wakes }}
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -680,7 +717,39 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: cmuxterm-hq
           permission-issues: write
+      # The production journey's wakes (v2_wakes) on staging, with this job's own test account: what a deploy did to a wake
+      # is seen here first.
+      - name: Staging wakes by a Cloud v2 message
+        if: ${{ inputs.v2_wakes }}
+        timeout-minutes: 40
+        env:
+          CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_TUI: ${{ steps.published-tui.outputs.path || steps.build-cmux-tui.outputs.path }}
+          PAUSE_LAB: ${{ inputs.v2_pause_lab }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/cloud-preclaim"
+          asked=(--v2-wakes "8,5" --v2-wake-pauses 5)
+          [ "${PAUSE_LAB:-0}" = 0 ] || asked=(--v2-pause-lab "$PAUSE_LAB")
+          bun scripts/cmux-next/cloud-journey.ts --backend staging --model stub --cmux "$CMUX_TUI" --preclaim-login "$CMUX_TUI" --spare-wait 180 \
+            --home-chat reserved --skip sync,pause,cold "${asked[@]}" --out "$out"
+          code=$?
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          exit "$code"
+      - name: Delete the wakes' machines
+        if: ${{ always() && inputs.v2_wakes }}
+        timeout-minutes: 5
+        env:
+          CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+        run: |
+          set -uo pipefail
+          tag="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["meta"]["tag"])' "$RUNNER_TEMP/cloud-preclaim/journey.json" 2>/dev/null || true)"
+          if [ -z "$tag" ]; then echo "no journey tag: the run made no machine"; exit 0; fi
+          bun scripts/cmux-next/cloud-journey.ts --backend staging --model stub --cleanup-tag "$tag"
       - name: Staging preclaim login burst
+        if: ${{ !inputs.v2_wakes }}
         env:
           CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
