@@ -92,8 +92,18 @@ test("SavedEnvironmentPanel ignores IME/modified Escape, deduplicates same-tick 
     Object.defineProperty(kc229, "keyCode", { value: 229 });
     input.dispatchEvent(kc229);
     input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Escape", metaKey: true, bubbles: true }));
+    input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Escape", shiftKey: true, bubbles: true }));
     input.dispatchEvent(
       new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, isComposing: true, bubbles: true }),
+    );
+    input.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, shiftKey: true, bubbles: true }),
+    );
+    input.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, shiftKey: true, bubbles: true }),
+    );
+    input.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, ctrlKey: true, bubbles: true }),
     );
   });
   expect(closes).toBe(0);

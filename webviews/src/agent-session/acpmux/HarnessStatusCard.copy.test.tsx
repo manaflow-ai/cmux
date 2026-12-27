@@ -61,13 +61,13 @@ const SUMMARY: NonNullable<AcpmuxSnapshot["summary"]> = {
 
 test("HarnessStatusCard drops out-of-order field copy resolutions and post-unmount copy completions", async () => {
   const container = installDom();
-  const pendingWrites: Array<() => void> = [];
+  const pendingWrites: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
   Object.defineProperty(dom!.window.navigator, "clipboard", {
     configurable: true,
     value: {
       writeText: () =>
-        new Promise<void>((resolve) => {
-          pendingWrites.push(resolve);
+        new Promise<void>((resolve, reject) => {
+          pendingWrites.push({ resolve, reject });
         }),
     },
   });
@@ -97,32 +97,44 @@ test("HarnessStatusCard drops out-of-order field copy resolutions and post-unmou
 
   // Resolve row 1 first, then stale row 0: row 1 must stay marked copied, not overwritten by row 0.
   await act(async () => {
-    pendingWrites[1]!();
+    pendingWrites[1]!.resolve();
     await Promise.resolve();
   });
   expect(feedback(rows[1]!)).toBe("Copied");
   expect(feedback(rows[0]!)).toBe("");
 
   await act(async () => {
-    pendingWrites[0]!();
+    pendingWrites[0]!.resolve();
     await Promise.resolve();
   });
   expect(feedback(rows[1]!)).toBe("Copied");
   expect(feedback(rows[0]!)).toBe("");
+
+  // A subsequent failed copy while Copied is visible must clear Copied instead of leaving it stuck.
+  await act(async () => {
+    rows[1]!.click();
+  });
+  expect(pendingWrites).toHaveLength(3);
+  await act(async () => {
+    pendingWrites[2]!.reject(new Error("clipboard denied"));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(feedback(rows[1]!)).toBe("");
 
   // Trigger Copy all, unmount before clipboard resolves: must not schedule a leaked 1200ms timer.
   const copyAllBtn = container.querySelector<HTMLButtonElement>(".acpmux-harness-status__copy-all")!;
   await act(async () => {
     copyAllBtn.click();
   });
-  expect(pendingWrites).toHaveLength(3);
+  expect(pendingWrites).toHaveLength(4);
   const timersBeforeUnmount = scheduledTimers;
   await act(async () => {
     root!.unmount();
     root = undefined;
   });
   await act(async () => {
-    pendingWrites[2]!();
+    pendingWrites[3]!.resolve();
     await Promise.resolve();
   });
   expect(scheduledTimers).toBe(timersBeforeUnmount);

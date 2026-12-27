@@ -163,11 +163,18 @@ export function SavedEnvironmentPanel({
     // A menu or folder popover the panel opened draws elsewhere on the page and keeps its own keys.
     if (!event.currentTarget.contains(event.target as Node)) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape" && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
       event.preventDefault();
       event.stopPropagation();
       onClose();
-    } else if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key === "Enter") {
+    } else if (event.metaKey !== event.ctrlKey && !event.altKey && !event.shiftKey && event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
       save();

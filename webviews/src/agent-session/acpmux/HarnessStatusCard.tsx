@@ -120,23 +120,29 @@ export function HarnessStatusCard({
       return;
     }
     const requestId = ++fieldCopyRequest.current;
-    if (!(await copyTextResult(value))) return;
+    const ok = await copyTextResult(value);
     if (!mounted.current || fieldCopyRequest.current !== requestId) return;
     window.clearTimeout(copiedTimer.current);
-    setCopiedField(label);
-    copiedTimer.current = window.setTimeout(() => {
-      if (mounted.current && fieldCopyRequest.current === requestId) setCopiedField(undefined);
-    }, 1200);
+    copiedTimer.current = undefined;
+    setCopiedField(ok ? label : undefined);
+    if (ok) {
+      copiedTimer.current = window.setTimeout(() => {
+        if (mounted.current && fieldCopyRequest.current === requestId) setCopiedField(undefined);
+      }, 1200);
+    }
   };
   const copyAll = async () => {
     const requestId = ++allCopyRequest.current;
-    if (!(await copyTextResult(statusCardCopyText(fields)))) return;
+    const ok = await copyTextResult(statusCardCopyText(fields));
     if (!mounted.current || allCopyRequest.current !== requestId) return;
     window.clearTimeout(allTimer.current);
-    setCopiedAll(true);
-    allTimer.current = window.setTimeout(() => {
-      if (mounted.current && allCopyRequest.current === requestId) setCopiedAll(false);
-    }, 1200);
+    allTimer.current = undefined;
+    setCopiedAll(ok);
+    if (ok) {
+      allTimer.current = window.setTimeout(() => {
+        if (mounted.current && allCopyRequest.current === requestId) setCopiedAll(false);
+      }, 1200);
+    }
   };
   return (
     <section className="acpmux-harness-status" aria-label={t("status.label")}>
