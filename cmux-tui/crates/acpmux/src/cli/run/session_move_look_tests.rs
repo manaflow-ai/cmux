@@ -22,22 +22,27 @@ fn a_hub_moves_folder_is_no_repository_its_branch_holds() {
         let git = StdCommand::new("git").args(args).current_dir(&origin).status();
         assert!(git.unwrap().success(), "{args:?}");
     }
-    let repo = base.path().file_name().unwrap().to_string_lossy().into_owned();
+    // Its checkouts are made below the home folder: a home of its own.
+    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    fn at_home(script: &str) -> String {
+        let home = HOME.get().unwrap().display();
+        format!("export HOME='{home}'\n{}", quiet::from_origin(script))
+    }
+    HOME.set(base.path().join("home")).unwrap();
     let make = |subdir: &str| {
-        prepare_folder_here(&Folder::Worktree {
-            repo: format!("amx-test/{repo}"),
+        let folder = Folder::Worktree {
+            repo: "amx-test/r".into(),
             url: format!("file://{}", origin.display()),
             branch: "topic".into(),
             subdir: subdir.into(),
             dirty: false,
             snapshot: false,
-        })
+        };
+        prepare_folder_here_as(&folder, at_home)
     };
     let (sub, plain) = (make("sub"), make("plain"));
-    // Its checkouts are made below the home folder.
-    let made = dirs::home_dir().unwrap().join(format!("Projects/checkouts/amx-test-{repo}"));
-    std::fs::remove_dir_all(made).unwrap();
     let why = format!("{:#}", sub.expect_err("git finds another repository in sub"));
     assert!(why.contains("repository of its own"), "{why}");
-    assert!(plain.unwrap().ends_with("/plain"));
+    let plain = plain.unwrap();
+    assert!(plain.ends_with("/plain") && plain.contains("/home/Projects/checkouts/"), "{plain}");
 }

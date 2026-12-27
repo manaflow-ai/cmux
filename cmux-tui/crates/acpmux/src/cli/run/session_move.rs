@@ -1458,7 +1458,11 @@ fn prepare_folder_with(
 /// Makes `folder` on this machine (the target of a hub move, `hub/transfer_pull.rs`) as a move
 /// over ssh makes it there, and returns its path. Another machine named its branch.
 pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
-    let there = prepare_folder_with("", folder, None, quiet::from_origin)?;
+    prepare_folder_here_as(folder, quiet::from_origin)
+}
+
+fn prepare_folder_here_as(folder: &Folder, guard: fn(&str) -> String) -> Result<String> {
+    let there = prepare_folder_with("", folder, None, guard)?;
     if matches!(folder, Folder::Worktree { .. }) {
         look::still_there("", &there)?;
     }
