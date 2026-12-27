@@ -19,7 +19,7 @@
 // square with its play glyph (Leo, 2026-11-06: "how come this didn't give a preview and only has
 // file name?"). Its length is one line in the tile's bottom-right corner, or not drawn where a narrow
 // bubble leaves it no room clear of the play glyph (composer/videoLengthFit.ts).
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useT } from "../i18n";
 import { callChipHost, tryChipHost } from "../chips/host";
 import { lengthOf } from "../composer/videoPrompt";
@@ -251,7 +251,9 @@ function Poster({ video, width, height }: { video: SentVideo; width: number; hei
   const image = video.poster!;
   const shown = useStableImage(image.src ? { src: image.src } : { id: image.id, read: promptImage }, video);
   const retry = useRef(shown.retry);
-  retry.current = shown.retry;
+  useLayoutEffect(() => {
+    retry.current = shown.retry;
+  });
   const tries = useRef(0);
   useEffect(() => {
     if (shown.status === "ready") tries.current = 0;
