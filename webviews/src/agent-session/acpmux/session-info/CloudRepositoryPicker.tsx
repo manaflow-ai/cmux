@@ -265,6 +265,7 @@ export function CloudRepositoryPicker({
   const t = useT();
   const [query, setQuery] = useState("");
   const [repos, setRepos] = useState<CloudRepo[]>([]);
+  const [reposKey, setReposKey] = useState<string>();
   /// The row holding focus stays mounted when it scrolls out of view (VirtualList's active row).
   const [focusedIndex, setFocusedIndex] = useState<number>();
   const listId = useId();
@@ -328,14 +329,17 @@ export function CloudRepositoryPicker({
     setAttaching((current) => (current === undefined ? current : undefined));
   }, [open, session]);
 
+  const currentQueryKey = `${session}\u0000${query.trim()}`;
+
   useEffect(() => {
     if (!open) return;
     const id = ++generation.current;
-    const key = `${session}\u0000${query.trim()}`;
+    const key = currentQueryKey;
     const lastRepos = knownRepos(request);
     const known = lastRepos.get(key);
     if (known) {
       setRepos(known.repos);
+      setReposKey(key);
       setConnectUrl(known.connectUrl);
       setError(undefined);
       // An earlier query's read may still be out: the known list shows, not its "Searching" line.
@@ -358,6 +362,7 @@ export function CloudRepositoryPicker({
             const connectUrl = githubInstallUrl(reply?.connect?.install_url) ?? githubInstallUrl(syncedInstallUrl);
             lastRepos.set(key, { repos, ...(connectUrl ? { connectUrl } : {}) });
             setRepos(repos);
+            setReposKey(key);
             setConnectUrl(connectUrl);
             const detected = setupFromListReply(reply, repos);
             if (detected)
@@ -376,7 +381,7 @@ export function CloudRepositoryPicker({
       query.trim() ? 120 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [open, query, reloadNonce, request, session, t]);
+  }, [currentQueryKey, open, query, reloadNonce, request, session, t]);
 
   const showOnboarding = replySetup !== undefined && shouldShowGitHubCloudSetup(replySetup);
   const chooseSetup = (choice: GitHubCloudSetupChoice) => {
@@ -474,7 +479,7 @@ export function CloudRepositoryPicker({
               event.preventDefault();
               event.stopPropagation();
               onOpenChange(false);
-            } else if (event.key === "Enter" && !loading) {
+            } else if (event.key === "Enter" && !loading && reposKey === currentQueryKey) {
               const first = repos[0];
               if (first) {
                 event.preventDefault();

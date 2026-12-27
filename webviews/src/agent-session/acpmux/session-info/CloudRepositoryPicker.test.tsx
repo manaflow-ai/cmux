@@ -218,3 +218,78 @@ test("attach deduplicates same-tick Enter submits and ignores late attach respon
   expect(attached).toEqual([]);
   expect(openChanges).toEqual([]);
 });
+
+test("Enter ignores stale results during the query debounce gap and attaches once the new query's results arrive", async () => {
+  const container = installDom();
+  const anchor = createRef<HTMLElement>();
+  const addCalls: string[] = [];
+  let resolveFiltered!: (reply: unknown) => void;
+
+  const request = <T = unknown,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+    if (method === "cloud.repo.list") {
+      if (params?.query === "beta") {
+        return new Promise<T>((resolve) => {
+          resolveFiltered = resolve as (reply: unknown) => void;
+        });
+      }
+      return Promise.resolve({ repos: [{ fullName: "acme/alpha", source: "installation" }] } as T);
+    }
+    if (method === "cloud.repo.add") {
+      addCalls.push(String(params?.repo));
+      return Promise.resolve({ state: "done", repo: String(params?.repo), folder: "/repo", head: "main" } as T);
+    }
+    return Promise.resolve({} as T);
+  };
+
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <CloudRepositoryPicker
+        session="sess-debounce"
+        anchor={anchor}
+        point={{ left: 10, top: 10, right: 50, bottom: 34 }}
+        open={true}
+        onOpenChange={() => undefined}
+        onAttached={() => undefined}
+        request={request}
+      />,
+    );
+  });
+  await flushTimers();
+
+  const input = dom!.window.document.querySelector<HTMLInputElement>(".acpmux-cloud-repository-search")!;
+  expect(input).not.toBeNull();
+
+  // Type a new query: during the 120 ms debounce gap, loading is still false and old repos are still shown.
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, "beta");
+    input.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+
+  // Pressing Enter during the debounce gap must NOT attach the stale "acme/alpha" result.
+  await act(async () => {
+    input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(addCalls).toEqual([]);
+
+  // Wait for the debounced search to fire, then resolve it with "acme/beta".
+  const startedAt = Date.now();
+  while (!resolveFiltered && Date.now() - startedAt < 2000) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+  expect(resolveFiltered).toBeDefined();
+
+  await act(async () => {
+    resolveFiltered({ repos: [{ fullName: "acme/beta", source: "installation" }] });
+    await Promise.resolve();
+  });
+  await act(async () => {});
+
+  // Now Enter attaches the matching "acme/beta" result.
+  await act(async () => {
+    input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(addCalls).toEqual(["acme/beta"]);
+});
