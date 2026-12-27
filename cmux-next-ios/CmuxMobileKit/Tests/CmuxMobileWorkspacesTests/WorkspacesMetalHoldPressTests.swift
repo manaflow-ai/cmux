@@ -129,6 +129,32 @@ import UIKit
         #expect(controller.holdPress.rowID == id)
     }
 
+    /// The press shows as the scroll view's touch delay passes (it hands the touch's begin over then, as to a
+    /// UICollectionView cell) and the menu's ask that follows keeps it. Waiting for the ask, the Metal row's press showed
+    /// 178 to 358 ms after the touch where the UIKit row's showed at 160 to 182 ms (the parity runs at 87b4d8a9).
+    @Test func aHeldRowsPressShowsAsTheTouchDelayPasses() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions)
+        let id = WorkspacesListModel.rowID("o")
+        let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
+        let centre = CGPoint(x: row.frame.midX, y: row.frame.midY)
+        // No touch down (a tap's begin handed over as it ended): no press.
+        list.touchDelayPassed(at: centre)
+        #expect(list.engine.pressedID == nil, "no finger holds the row")
+
+        controller.holdPress.touchesBegan([], with: UIEvent())
+        list.touchDelayPassed(at: centre)
+        #expect(list.engine.pressedID == id, "the press shows as the delay passes, before the menu's ask")
+        #expect(controller.holdPress.rowID == id)
+        let interaction = UIContextMenuInteraction(delegate: list)
+        try #require(try hold(list, interaction, on: id), "the row has its menu")
+        #expect(list.engine.pressedID == id, "the menu's ask keeps the press")
+        #expect(controller.holdPress.rowID == id)
+        controller.holdPress.touchesEnded([], with: UIEvent())
+        #expect(list.engine.pressedID == nil, "the finger let go lets it go")
+    }
+
     @Test func theLiftTakesTheRowUnpressedFromTheImageDrawnAsTheHoldBegan() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }

@@ -48,6 +48,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// then), and nil as the hold lifts the row (the drag's lift, or the menu showing): the host shows its press for
     /// that time, as a collection view highlights the cell under a held finger and lets it go at the lift.
     public var onMenuHold: ((_ rowID: String?) -> Void)?
+    /// A finger held on row `rowID` past the scroll view's touch delay (`+TouchDelay`): the host shows its press then,
+    /// as the UIKit list's cell under the finger.
+    public var onTouchDelay: ((_ rowID: String) -> Void)?
+    let touchDelayView = ListTouchDelayView()
     /// Live views the host lays over a row's menu preview, in the row's coordinates: the parts it draws outside the list
     /// (a spinner, a shimmer), which the drawn row lacks. A UICollectionView's preview is the live cell, parts included.
     public var previewOverlays: ((_ row: ListVisibleRow) -> [UIView])?
@@ -129,6 +133,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         }
         scrollView.delegate = self
         scrollView.backgroundColor = .clear
+        installTouchDelay()
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.alwaysBounceVertical = true
         scrollView.showsHorizontalScrollIndicator = false
@@ -418,6 +423,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         if abs(scrollView.contentSize.height - height) > 0.5 || scrollView.contentSize.width != bounds.width {
             scrollView.contentSize = CGSize(width: bounds.width, height: height)
         }
+        sizeTouchDelayView()
         let target = CGFloat(engine.offset - systemTop)
         if abs(scrollView.contentOffset.y - target) > 0.25 {
             scrollView.contentOffset.y = target
