@@ -30,7 +30,12 @@ export function threadRead(
   line: string,
   readFor: string,
 ): InboxMessage[] | null | undefined {
-  return reads.get(key(sessionId, line, readFor));
+  const id = key(sessionId, line, readFor);
+  if (!reads.has(id)) return undefined;
+  const hit = reads.get(id)!;
+  reads.delete(id);
+  reads.set(id, hit);
+  return hit;
 }
 
 /// Records a read (`null`: it found nothing, and is not asked again until new messages come).

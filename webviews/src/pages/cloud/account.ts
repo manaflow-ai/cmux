@@ -5,6 +5,7 @@
 // on sign-in and after a confirmed change that may move its usage; the page never computes a limit.
 // Whether the latest payment failed (`cmux.cloud.billing.status`) is read on sign-in and each time
 // the page is shown again; the page shows its notice only when the host answers true.
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
 import type { PageClient } from "../shared/pageClient";
 import type { CloudState } from "./store";
 import { poolOf } from "./pool";
@@ -87,7 +88,7 @@ export function keepMigrationLater(
 ): void {
   const list = [...readLater(storage).filter((item) => item !== account), account].slice(-MIGRATION_LATER_MAX);
   try {
-    storage?.setItem(MIGRATION_LATER_KEY, JSON.stringify(list));
+    writeStorageIfChanged(storage, MIGRATION_LATER_KEY, JSON.stringify(list));
   } catch {
     // A private window or a full store: the banner shows again next time, nothing else changes.
   }

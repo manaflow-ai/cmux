@@ -3,6 +3,7 @@
 // ended shares for a while (revoked, expired, closed); the card lists only the ones that still let
 // someone in, newest first, like ChatGPT's Settings > Data controls > Shared links.
 import type { SharesState, ShareWire } from "./ops";
+import { compareLocale } from "../../ui/compareLocale";
 import { intl } from "../../ui/intl";
 
 /** One shared chat's row. */
@@ -43,7 +44,7 @@ export function sharedLinkRows(state: SharesState | null | undefined, now: numbe
         guests: share.guests.filter((guest) => guest.state === "active").map((guest) => guest.account ?? guest.name),
       };
     })
-    .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+    .sort((a, b) => b.createdAt - a.createdAt || compareLocale(a.id, b.id));
 }
 
 /** `next` with each row equal to the one `previous` had for its id replaced by that one, so a memo

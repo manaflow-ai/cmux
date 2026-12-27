@@ -7,8 +7,7 @@ use std::collections::VecDeque;
 use cmux_rd_core::reassembly::{CompleteFrame, Reassembler};
 use cmux_rd_proto::{
     Arrival, DatagramHeader, DatagramKind, DecodeError, Feedback, HEADER_LEN, MAX_ARRIVALS, Nack,
-    REF_NONE, STREAM_BULK, STREAM_CONTROL, STREAM_DATAGRAM, StreamDeframer, encode_stream_frame,
-    flags,
+    REF_NONE, STREAM_BULK, STREAM_CONTROL, STREAM_DATAGRAM, StreamDeframer, flags,
 };
 
 /// How the session's datagrams travel.
@@ -271,8 +270,8 @@ impl Receiver {
     pub fn note_decode(&mut self, frame: Option<u32>, decode_us: u32) {
         if let Some(frame) = frame
             && let Some(at) = self.popped.iter().position(|p| p.frame == frame)
+            && let Some(decoded) = self.popped.get(at).copied()
         {
-            let decoded = self.popped[at];
             if decoded.keyframe {
                 // An IDR flushes every reference: tokens acknowledged before it,
                 // and frames popped before it, name pictures the decoder no
@@ -462,9 +461,19 @@ impl Receiver {
     }
 
     fn median_decode_us(&self) -> u32 {
-        let mut sorted: Vec<u32> = self.decode_us.iter().copied().collect();
-        sorted.sort_unstable();
-        sorted.get(sorted.len() / 2).copied().unwrap_or(0)
+        let count = self.decode_us.len().min(DECODE_SAMPLES);
+        if count == 0 {
+            return 0;
+        }
+        let mut scratch = [0u32; DECODE_SAMPLES];
+        for (dst, &src) in scratch.iter_mut().take(count).zip(self.decode_us.iter()) {
+            *dst = src;
+        }
+        let Some(slice) = scratch.get_mut(..count) else {
+            return 0;
+        };
+        let (_, median, _) = slice.select_nth_unstable(count / 2);
+        *median
     }
 
     fn nacks(&mut self, now_us: u64) -> Vec<Nack> {
@@ -472,8 +481,8 @@ impl Receiver {
     }
 
     fn frame_datagram(&self, payload: &[u8]) -> Vec<u8> {
-        let mut datagram = Vec::with_capacity(HEADER_LEN + payload.len());
-        DatagramHeader {
+        let datagram_len = HEADER_LEN + payload.len();
+        let header = DatagramHeader {
             flags: 0,
             kind: DatagramKind::Feedback,
             stream: self.stream,
@@ -482,15 +491,22 @@ impl Receiver {
             count: 0,
             fec_count: 0,
             transport_seq: 0,
-        }
-        .encode_into(&mut datagram);
-        datagram.extend_from_slice(payload);
+        };
         match self.carrier {
-            Carrier::Datagram => datagram,
+            Carrier::Datagram => {
+                let mut datagram = Vec::with_capacity(datagram_len);
+                header.encode_into(&mut datagram);
+                datagram.extend_from_slice(payload);
+                datagram
+            }
             Carrier::Stream => {
-                let mut out = Vec::new();
                 // A feedback datagram is far below the stream frame limit.
-                let _ = encode_stream_frame(STREAM_DATAGRAM, &datagram, &mut out);
+                // Write the 5-byte stream frame prefix + datagram header + payload in one Vec.
+                let mut out = Vec::with_capacity(5 + datagram_len);
+                out.push(STREAM_DATAGRAM);
+                out.extend_from_slice(&(datagram_len as u32).to_le_bytes());
+                header.encode_into(&mut out);
+                out.extend_from_slice(payload);
                 out
             }
         }

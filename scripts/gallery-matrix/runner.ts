@@ -259,34 +259,59 @@ export async function captureClip(page: Page): Promise<{ x: number; y: number; w
  *  `freeze=<step>:<ms>` frame strips) are left untouched. */
 export async function freezeInfiniteAnimations(page: Page, restore = false): Promise<boolean> {
   const froze = await page.evaluate(async (saveForRestore: boolean) => {
-    if (typeof document === "undefined" || typeof document.getAnimations !== "function") return false;
-    const saved: { animation: Animation; currentTime: CSSNumberish | null }[] = [];
-    let frozenCount = 0;
-    for (const animation of document.getAnimations()) {
-      if (animation.playState !== "running") continue;
-      const timing = animation.effect?.getTiming();
-      if (!timing || timing.iterations !== Infinity) continue;
-      if (saveForRestore) saved.push({ animation, currentTime: animation.currentTime });
-      const target = (animation.effect as { target?: Element | null } | null)?.target;
-      const phased = Boolean(target?.closest?.("[data-cmux-loop-phase]"));
-      const delay = phased && typeof timing.delay === "number" ? timing.delay : 0;
-      const duration = typeof timing.duration === "number" && timing.duration > 0 ? timing.duration : 0;
-      let time = 0;
-      if (phased && delay < 0 && duration > 0) {
-        const cycle = timing.direction === "alternate" || timing.direction === "alternate-reverse" ? duration * 2 : duration;
-        time = delay + Math.ceil(-delay / cycle) * cycle;
+    if (typeof document === "undefined") return false;
+    const docs: Document[] = [];
+    const visit = (doc: Document) => {
+      docs.push(doc);
+      if (typeof doc.querySelectorAll !== "function") return;
+      for (const frame of doc.querySelectorAll("iframe")) {
+        try {
+          const child = (frame as HTMLIFrameElement).contentDocument;
+          if (child) visit(child);
+        } catch {
+          // Cross-origin iframes cannot be inspected from the parent document.
+        }
       }
-      animation.pause();
-      animation.currentTime = time;
-      frozenCount += 1;
+    };
+    visit(document);
+    const saved: { animation: Animation; currentTime: CSSNumberish | null }[] = [];
+    const frozenDocs: Document[] = [];
+    for (const doc of docs) {
+      if (typeof doc.getAnimations !== "function") continue;
+      let docFroze = false;
+      for (const animation of doc.getAnimations()) {
+        if (animation.playState !== "running") continue;
+        const timing = animation.effect?.getTiming();
+        if (!timing || timing.iterations !== Infinity) continue;
+        if (saveForRestore) saved.push({ animation, currentTime: animation.currentTime });
+        const target = (animation.effect as { target?: Element | null } | null)?.target;
+        const phased = Boolean(target?.closest?.("[data-cmux-loop-phase]"));
+        const delay = phased && typeof timing.delay === "number" ? timing.delay : 0;
+        const duration = typeof timing.duration === "number" && timing.duration > 0 ? timing.duration : 0;
+        let time = 0;
+        if (phased && delay < 0 && duration > 0) {
+          const cycle = timing.direction === "alternate" || timing.direction === "alternate-reverse" ? duration * 2 : duration;
+          time = delay + Math.ceil(-delay / cycle) * cycle;
+        }
+        animation.pause();
+        animation.currentTime = time;
+        docFroze = true;
+      }
+      if (docFroze) frozenDocs.push(doc);
     }
     if (saveForRestore) {
       (window as unknown as { __cmuxGalleryFrozenAnimations?: typeof saved }).__cmuxGalleryFrozenAnimations = saved;
     }
-    if (frozenCount > 0 && typeof requestAnimationFrame === "function") {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    if (frozenDocs.length > 0) {
+      await Promise.all(
+        frozenDocs.map((doc) => {
+          const raf = doc.defaultView?.requestAnimationFrame;
+          if (typeof raf !== "function") return Promise.resolve();
+          return new Promise<void>((resolve) => raf(() => raf(() => resolve())));
+        }),
+      );
     }
-    return frozenCount > 0;
+    return frozenDocs.length > 0;
   }, restore);
   return Boolean(froze);
 }
