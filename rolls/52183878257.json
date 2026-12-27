@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52183878257",
+  "recorded_at": "2026-12-27T23:01:02Z",
+  "reason": "cmux-tui 0a6b39cb5d8b changes the image's cmux-tui (pinned c3c9a4e7a062)",
+  "dry_run": false,
+  "cmux_tui": "0a6b39cb5d8b114ad8eb2d60362037cc2d2cc065",
+  "fixes": [
+    {
+      "sha": "053249959bb6390b01b90031e7568b704dc0e141",
+      "mergedAt": "2026-12-27T22:26:41Z",
+      "subject": "fix(acpmux): park prompt admission across pre-admission waits and exempt new chats from startup adoption (#90192)"
+    },
+    {
+      "sha": "04ca33c8e2312496797e3ea8b0299b42443c0015",
+      "mergedAt": "2026-12-27T22:26:13Z",
+      "subject": "perf(acpmux): eliminate pack-grow fork materialization/sweep churn, surge triage 20s timeout loop, and iroh service.off retry storm (#90237)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T23:01:02Z",
+    "snapshot_id": "sh-e6c773a716ae49328a70788dd6653946",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52183878257): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b639c18b78c68efa164815bd887a6367b9fd6e0f",
+    "image": "cloud-native-auto-0a6b39cb-52183878257-1",
+    "revision": "ci-52183878257-1",
+    "at": "2026-12-27T23:01:02Z"
+  },
+  "rolled_back": false
+}
