@@ -14859,7 +14859,7 @@ export class AcpmuxDirectClient {
     ];
     const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
-      const key = JSON.stringify([generation, entry.id, entry.turnId, entry.listedRevision, entry.prompt]);
+      const key = `${generation}|${entry.id.length}:${entry.id}|${entry.turnId == null ? "-" : `s${entry.turnId.length}:${entry.turnId}`}|${entry.listedRevision ?? "-"}|${entry.prompt.length}:${entry.prompt}`;
       if ((this.queueTextReads.get(key) ?? 0) > Date.now()) continue;
       this.queueTextReads.set(key, Infinity);
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
