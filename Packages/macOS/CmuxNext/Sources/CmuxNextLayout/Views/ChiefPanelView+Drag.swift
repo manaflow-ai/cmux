@@ -56,7 +56,7 @@ extension ChiefPanelView {
     }
 
     override public func cancelOperation(_ sender: Any?) {
-        if press != nil { cancelDrag() } else { super.cancelOperation(sender) }
+        if press != nil { cancelDrag() } else { nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender) }
     }
 
     func cancelDrag() {
@@ -84,12 +84,13 @@ extension ChiefPanelView {
         ]
         dragCancelObservers = names.map { name in
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let target = note.object as? NSWindow, noteName = note.name
                 MainActor.assumeIsolated { // main-proof: observer on queue: .main
                     guard let self else { return }
-                    if note.name == NSApplication.didResignActiveNotification { self.cancelDrag(); return }
-                    guard let myWindow = self.window, let target = note.object as? NSWindow else { return }
+                    if noteName == NSApplication.didResignActiveNotification { self.cancelDrag(); return }
+                    guard let myWindow = self.window, let target else { return }
                     let inFamily = target === myWindow || target.parent === myWindow || myWindow.parent === target
-                    if note.name == NSWindow.didResignKeyNotification ? inFamily : !inFamily { self.cancelDrag() }
+                    if noteName == NSWindow.didResignKeyNotification ? inFamily : !inFamily { self.cancelDrag() }
                 }
             }
         }
