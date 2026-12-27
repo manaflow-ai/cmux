@@ -9,6 +9,12 @@ package final class NewTabTypeAhead {
     package init() {}
 
     private var texts: [String: String] = [:]
+    private var opening: Set<String> = []
+
+    /// The bridge acknowledges tab.open before the daemon answers. A page can retry a
+    /// refused replacement, but only one request for it can be in flight at a time.
+    package func beginOpening(_ key: String) -> Bool { opening.insert(key).inserted }
+    package func endOpening(_ key: String) { opening.remove(key) }
 
     /// The page `key` now shows `text` after its `!`.
     package func update(_ key: String, text: String) { texts[key] = text }

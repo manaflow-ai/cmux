@@ -181,6 +181,9 @@
 }
 .nt-composer[data-cloud-starting="true"] .nt-box { visibility: hidden; pointer-events: none; }
 .nt-location { display: contents; }
+@container acpmux-strip (width < 420px) {
+  .nt-open-terminal > span { display: none; }
+}
 /* No page of this run knows the recent project yet (NewTabScreen projectPending): the folder chip
    keeps its place and names nothing until the daemon lists the chats, never "Choose folder" first. */
 .nt-location[data-project-pending] .acpmux-location-leading > .acpmux-location-picker:first-child .acpmux-location-label {

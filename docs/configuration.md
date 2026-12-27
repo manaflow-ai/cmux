@@ -265,7 +265,7 @@ Option-click on the + (a tab of the selected tab's kind) goes to the same place.
 
 ## `tabs.newTabTemplate`
 
-Your work style: what Cmd-T and Cmd-N open. The first run asks it, and Settings shows it as **Settings > General > Workflow > Work style** (the palette: Work Style).
+Choose **Settings > General > Window > Work style** to set what opens in a new tab (⌘T), workspace (⌘N), or window (⇧⌘N). The sidebar and tab bar + buttons follow the same setting.
 
 ```json
 {
@@ -273,12 +273,10 @@ Your work style: what Cmd-T and Cmd-N open. The first run asks it, and Settings 
 }
 ```
 
-- `minimal` (the default): GUI. Cmd-T opens the New Tab page: the composer, with its folder and machine, and nothing else. Cmd-N opens a new workspace on that page. Ctrl-` opens a terminal (New Terminal Tab).
-- `terminal`: Terminals. Cmd-T opens a terminal, not the New Tab page, and Cmd-N opens a new workspace with a terminal. Ctrl-` opens the New Tab page (New Tab Page), which draws `minimal`.
+- `minimal` (the default) opens **Chat**. Click **New terminal** on a blank local start page to replace it with a terminal in the same tab.
+- `terminal` opens a **Terminal**. You can also set it with `cmux settings set tabs.newTabTemplate terminal`.
 
-Ctrl-` always opens the kind the work style does not. A key you set yourself for New Terminal Tab or New Tab Page (`shortcuts` in cmux.json, or Settings > Keyboard Shortcuts) wins over this.
-
-GUI in Settings clears the key. The first run calls the two Agents First and Terminal First. On the command line: `cmux settings set tabs.newTabTemplate terminal`.
+Press Control and the backtick key to open the other kind of tab. Custom shortcuts for New Terminal Tab and New Tab Page take precedence. Choosing Chat in Settings clears the key.
 
 The Cards, Default, Threads and Console pages no longer ship as templates: each is now a New Tab page you build and edit yourself with [`tabs.newTabApp`](#tabsnewtabapp). Start from its folder in `skills/cmux-customization/templates/` (`newtab-cards`, `newtab-calm`, `newtab-threads`, `newtab-console`): copy it to `~/.config/cmux/customize`, then run `cmux settings set tabs.newTabApp local/customize`. A config that still names `cards`, `default`, `threads`, `console`, `classic` (the Terminal, Browser and Agent page) or the older `composer` shows `minimal`.
 

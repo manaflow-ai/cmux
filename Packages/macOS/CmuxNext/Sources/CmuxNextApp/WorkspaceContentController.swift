@@ -172,7 +172,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         emptyWorkspaceRepair.createFirst = { [weak services, weak daemon] key in
             guard let services, let daemon, let workspace = daemon.store.workspace(key: key) else { throw DaemonError.notConnected }
             // Another machine's empty workspace gets a terminal: its chats start only when asked (cx-k21v).
-            guard services.agentTabs.opensFirstPage(on: daemon) else { return try await fallbackCreate(key) }
+            guard !services.windows.prefersTerminal, services.agentTabs.opensFirstPage(on: daemon) else { return try await fallbackCreate(key) }
             return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)
         }
         themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; services.themes.contentDidShow(self)
@@ -371,8 +371,8 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         { [weak self] surface in self?.expectFocus(on: surface); self?.applyCurrent() }
     }
 
-    /// A lost terminal gets one replacement, focused when it lands. A new empty workspace a window shows opens the New
-    /// Tab composer on this Mac, what Return opens there; another machine's keeps the blank page (cx-k21v).
+    /// A lost terminal gets one replacement, focused when it lands. A new empty workspace uses the saved
+    /// work style on this Mac, what Return opens there; another machine's keeps the blank page (cx-k21v).
     private func repairIfEmpty() {
         emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon), created: firstTabCreated)
     }

@@ -5,6 +5,7 @@ import CmuxNextActions
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 @testable import CmuxNextSettings
+import CmuxNextTabs
 import Foundation
 import Testing
 
@@ -14,6 +15,16 @@ import Testing
 /// "split" and the field stayed empty).
 @MainActor @Suite(.serialized)
 struct NativeNewTabTypeAheadTests {
+    @Test func oneTerminalReplacementPerPageUntilTheDaemonAnswers() {
+        let requests = NewTabTypeAhead()
+        #expect(requests.beginOpening("one"))
+        #expect(!requests.beginOpening("one"))
+        #expect(requests.beginOpening("two"))
+        requests.endOpening("one")
+        #expect(requests.beginOpening("one"))
+        #expect(!requests.beginOpening("two"))
+    }
+
     private static func tree() -> DaemonTree {
         let pane = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 1), title: "~")])
         let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(pane.id), panes: [pane])

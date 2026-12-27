@@ -219,14 +219,12 @@ export function newTabScreenActions(deps: {
     onNowPlaying: (command) => ignore(callNative("nowPlaying.command", { command })),
     // A blank terminal in the tab's folder (nothing typed), or a browser tab on the new tab page.
     // `inPlace`: it takes this page's tab, never a split, as every pick does; `pick`: from a Cloud chat, on its machine.
-    onCreate: (kind) =>
-      ignore(
-        callNative(
-          "tab.open",
-          kind === "terminal"
-            ? { kind, text: "", run: false, inPlace: true, pick: true, ...(cwd ? { cwd } : {}) }
-            : { kind, text: "", inPlace: true, pick: true },
-        ),
+    onCreate: (kind, folder = cwd) =>
+      callNative(
+        "tab.open",
+        kind === "terminal"
+          ? { kind, text: "", run: false, inPlace: true, pick: true, ...(folder ? { cwd: folder } : {}) }
+          : { kind, text: "", inPlace: true, pick: true },
       ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),
   };
