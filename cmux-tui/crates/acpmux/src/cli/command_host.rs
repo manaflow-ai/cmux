@@ -197,6 +197,8 @@ pub enum PeerCmd {
     /// the platform and prints the key the admin names. Accepting is permanent for that key: your
     /// other machines and this one no longer reach each other until it has a new key (`machine
     /// leave`, then `machine join`). Sign in on a team host only with an account made for it.
+    /// Refused in an agent session: a person offers a machine. That stops mistakes, not a hostile
+    /// process of the same user.
     OfferTeamHost {
         /// End the offer, and the team's way in if an admin accepted it.
         #[arg(long)]

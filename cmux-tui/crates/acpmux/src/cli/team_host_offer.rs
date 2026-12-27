@@ -13,11 +13,14 @@
 //! The message's prologue names this machine and its team. Both come from this machine's own
 //! join record, never from the platform's answer: whoever joined another machine under this
 //! machine's public key, and passes their challenge on to it, gets a proof that names this one.
+//!
+//! An offer is refused inside an agent session ([`may_offer`]). That stops an agent's mistake. It
+//! stops no hostile process of the same user: that can read the key and the credential itself.
 use super::command_host::PeerCmd;
 use crate::host_fingerprint;
 use crate::hub_origin::{http_client, origin};
-use crate::machine_record::{MachineCredential, copied_here, load_at, state_dir};
-use anyhow::{Context, Result, anyhow};
+use crate::machine_record::{MachineCredential, copied_here, load_at, safe_id, state_dir};
+use anyhow::{Result, anyhow};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
@@ -58,8 +61,9 @@ fn message(builder: Builder<'_>) -> Result<String> {
     Ok(STANDARD.encode(message))
 }
 
-/// The platform's answer to an offer or a withdrawal, as far as a person needs it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+/// The platform's answer to an offer or a withdrawal. It has to name this machine, its team and
+/// its key, so what is printed is this machine's own.
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Offered {
     machine_id: String,
@@ -74,15 +78,22 @@ async fn offer_at(home: &Path, current: Option<&str>, withdraw: bool) -> Result<
     let record = load_at(home)?
         .filter(|record| !record.revoked && record.credential.starts_with("cmm_"))
         .ok_or_else(|| refused("machine.not_joined", "this machine is not joined to a team"))?;
+    // The platform chose both ids at the join. A line break in one would move the prologue's lines.
+    if [&record.machine_id, &record.team_id].into_iter().any(|id| safe_id(id).is_none()) {
+        return Err(refused(
+            "machine.record_damaged",
+            "this machine's join record is damaged; join it again",
+        ));
+    }
     // A copied home has the other box's key and credential.
-    if copied_here(home, &record, current) {
+    if copied_here(home, &record, current) || crate::mesh_node_key::serves_copied_key(home) {
         return Err(refused(
             "machine.cloned",
             "this join was copied from another box; join this machine itself first",
         ));
     }
-    let proof = if withdraw {
-        None
+    let (public, proof) = if withdraw {
+        (record.wg_public_key.clone(), None)
     } else {
         let challenge = ask(&record, reqwest::Method::POST, &json!({})).await?;
         let server: [u8; 32] = challenge
@@ -93,19 +104,28 @@ async fn offer_at(home: &Path, current: Option<&str>, withdraw: bool) -> Result<
             .ok_or_else(|| anyhow!("the platform's challenge has no usable key"))?;
         let private = crate::mesh_node_key::read_noise_static(home)?;
         let public = crate::mesh_node_key::NodeKeypair::of(&private).public_key_base64();
-        Some(message(builder(&prologue(&record, &public), &private, &server)?)?)
+        let proof = message(builder(&prologue(&record, &public), &private, &server)?)?;
+        (public, Some(proof))
     };
     let body = match &proof {
         Some(proof) => json!({"offered": true, "proof": proof}),
         None => json!({"offered": false}),
     };
-    let answer: Offered = serde_json::from_value(ask(&record, reqwest::Method::PUT, &body).await?)
-        .context("read the platform's answer")?;
-    anyhow::ensure!(
-        answer.machine_id == record.machine_id && answer.offered != withdraw,
-        "the platform answered for another request"
-    );
-    Ok(answer)
+    let answer = ask(&record, reqwest::Method::PUT, &body).await?;
+    let own = Offered {
+        machine_id: record.machine_id,
+        team_id: record.team_id,
+        wg_public_key: public,
+        offered: !withdraw,
+    };
+    // Nothing of another answer is said: a terminal would act on what is in it.
+    if !serde_json::from_value::<Offered>(answer).is_ok_and(|answer| answer == own) {
+        return Err(refused(
+            "platform_answer",
+            "the platform answered for another request; run this command again",
+        ));
+    }
+    Ok(own)
 }
 
 /// One request with the machine's own credential, to the platform its record names.
@@ -119,15 +139,24 @@ async fn ask(record: &MachineCredential, method: reqwest::Method, body: &Value) 
         .send()
         .await
         .map_err(|_| unreachable())?;
-    let ok = response.status().is_success();
-    let answer: Value = response.json().await.map_err(|_| unreachable())?;
-    if ok {
+    let status = response.status();
+    let answer: Value = match response.json().await {
+        Ok(answer) => answer,
+        // A page of another server, or a platform from before team hosts.
+        Err(_) if status == reqwest::StatusCode::NOT_FOUND => {
+            json!({"code": "route.not_found"})
+        }
+        Err(_) => return Err(unreachable()),
+    };
+    if status.is_success() {
         return Ok(answer);
     }
     let code = answer.get("code").and_then(Value::as_str).unwrap_or_default();
     // The code only: a message may repeat what was sent.
     Err(match code {
-        "route.not_found" => refused(code, "this platform takes no team hosts"),
+        "route.not_found" => {
+            refused(code, "the server this machine joined takes no team hosts (it answered 404)")
+        }
         "machine.team_host_ineligible" => refused(
             code,
             "only a Linux machine that a person joined themself, and that is no Cloud machine and \
@@ -169,16 +198,32 @@ pub(crate) async fn run(cmd: PeerCmd, json_out: bool) -> Result<()> {
     }
 }
 
-/// Whether this process may offer this machine. Nothing is refused yet.
-fn may_offer(_linux: bool, _env: impl Fn(&str) -> Option<String>) -> Result<()> {
+/// Whether this process may offer this machine: on Linux, and not from an agent session's
+/// environment (as `--send-env`). A withdrawal is always allowed.
+fn may_offer(linux: bool, env: impl Fn(&str) -> Option<String>) -> Result<()> {
+    if !linux {
+        return Err(refused(
+            "machine.team_host_ineligible",
+            "only a Linux machine can be a team host",
+        ));
+    }
+    if crate::cli_caller::in_session_env(env) {
+        return Err(refused(
+            "machine.team_host_person",
+            "a person offers a machine to its team, not an agent: run this in your own terminal",
+        ));
+    }
     Ok(())
 }
 
 /// `acpmux machine offer-team-host [--withdraw]`.
 async fn offer_team_host(withdraw: bool, json_out: bool) -> Result<()> {
-    let answer = offer_at(&state_dir(), host_fingerprint::current().as_deref(), withdraw).await?;
+    if !withdraw {
+        may_offer(cfg!(target_os = "linux"), crate::tool_env::var)?;
+    }
+    let own = offer_at(&state_dir(), host_fingerprint::current().as_deref(), withdraw).await?;
     if json_out {
-        crate::output::print_json(&serde_json::to_value(&answer)?);
+        crate::output::print_json(&serde_json::to_value(&own)?);
     } else if withdraw {
         println!(
             "withdrawn: this machine serves its team no more; its key stays apart if an admin had accepted it"
@@ -188,7 +233,7 @@ async fn offer_team_host(withdraw: bool, json_out: bool) -> Result<()> {
             "offered to team {}. Nothing is open until a team admin accepts machine {} with this key:\n{}\n\
              Accepting is permanent for this key: your other machines and this one no longer reach \
              each other with it. Sign in here only with an account made for this machine.",
-            answer.team_id, answer.machine_id, answer.wg_public_key
+            own.team_id, own.machine_id, own.wg_public_key
         );
     }
     Ok(())
