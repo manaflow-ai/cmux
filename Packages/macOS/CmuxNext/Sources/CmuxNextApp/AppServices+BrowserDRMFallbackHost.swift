@@ -10,8 +10,7 @@ extension AppServices: BrowserDRMFallbackHost {
     func drmTabKey(of page: any BrowserTab) -> String? { cache.key(of: page).flatMap(cache.tabModel)?.id }
     func drmShown(_ key: String) -> Bool { cache.existingBrowser(key)?.state.chrome != nil }
     func drmEnginePinned(_ key: String) -> Bool { cache.tabModel(key).map(cache.browserTabs.isEnginePinned) ?? true }
-    /// Another Mac's tab counts as moved: the move there would close that Mac's tab, which nobody asked for.
-    func drmMoved(_ key: String) -> Bool { cache.tabModel(key).map { cache.browserTabs.reopenedForProtectedMedia($0) || !machines.daemon(forTab: $0).takesAutomaticChanges } ?? true }
+    func drmMoved(_ key: String) -> Bool { cache.tabModel(key).map(cache.browserTabs.reopenedForProtectedMedia) ?? true }
     func drmNoteMoved(_ key: String) { _ = cache.tabModel(key).map(cache.browserTabs.noteProtectedMediaReopen) }
     func drmOffTheRecord(_ key: String, profile: BrowserProfileID) -> Bool { cache.browserTabs.isIncognitoTab(key) || browserStores.offTheRecord.isOffTheRecord(profile) }
     func drmMovesInPlace(_ key: String) -> Bool { cache.tabModel(key).map(machines.daemon(forTab:))?.movesBrowserEnginesInPlace ?? false }
