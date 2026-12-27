@@ -227,6 +227,7 @@ test("each refusal reason has its own failure", () => {
   expect(loginFailure(refusal("expired"))).toBe("expired");
   expect(loginFailure(refusal("unknown_login"))).toBe("expired");
   expect(loginFailure(refusal("shared_machine"))).toBe("shared_machine");
+  expect(loginFailure(refusal("owner_unknown"))).toBe("owner_unknown");
   expect(loginFailure(refusal("cli_missing"))).toBe("cli_missing");
   expect(loginFailure(refusal("busy"))).toBe("busy");
   expect(loginFailure(refusal("remote_refused"))).toBe("remote_refused");
@@ -594,6 +595,7 @@ test("a refused step names its reason, with Retry", async () => {
     ["bad_code", "That code didn't work. Try again.", true],
     ["expired", "The sign-in expired. Start again.", true],
     ["shared_machine", "This is a shared team machine; sign-in is only available on your own machine.", false],
+    ["owner_unknown", "cmux doesn't know yet who owns this machine. Try again in a few minutes.", true],
     ["cli_missing", "The agent isn't installed on this machine.", true],
     ["remote_refused", "Sign-in on this machine works only from your own Mac.", false],
     ["unknown_session", "This chat isn't on that machine anymore. Open the chat again.", true],

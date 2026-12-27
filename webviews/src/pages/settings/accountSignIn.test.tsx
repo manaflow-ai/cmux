@@ -105,6 +105,18 @@ test("a refusal shows its reason and one recovery action", async () => {
   page.unmount();
 });
 
+test("a machine whose owner is not known yet says so and can be tried again", async () => {
+  const page = await open((provider) => {
+    provider.signInRefusal = "owner_unknown";
+  });
+  await addGitHubAccount(page.container, "cli");
+  const card = page.container.querySelector<HTMLElement>('[data-card="github-connection"] .signin')!;
+  expect(card.textContent).toContain("cmux doesn't know yet who owns this machine. Try again in a few minutes.");
+  const actions = [...card.querySelectorAll<HTMLElement>("[data-sign-in-action]")];
+  expect(actions.map((node) => node.dataset.signInAction)).toContain("tryAgain");
+  page.unmount();
+});
+
 test("Use, Sign out and Remove run their gestures on GitHub rows", async () => {
   const page = await open((provider) => {
     provider.accounts = { ...provider.accounts, signInAccounts: [...ACCOUNT_LISTS.twoEach] };

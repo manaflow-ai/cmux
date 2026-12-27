@@ -71,8 +71,9 @@
 //!
 //! On a team machine every member runs as the same Unix user, so an own
 //! sign-in there would be every member's: refused (`shared_machine`) when
-//! `/etc/cmux/vm-kind` exists and is not `owner`, as `agent-auth.sh`'s
-//! `cmux_agent_own_login_allowed` (fail closed: unreadable is shared).
+//! `/etc/cmux/vm-kind` is not `owner`, as `agent-auth.sh`'s
+//! `cmux_agent_own_login_allowed` (fail closed: unreadable is shared, and so
+//! is a Cloud image without that file).
 //!
 //! Nothing here logs, traces, records or answers a code, key or token.
 
@@ -487,12 +488,15 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// On a team machine (module docs): `etc/cmux/vm-kind` exists and is not
-    /// `owner`, or cannot be read.
+    /// On a team machine (module docs): `etc/cmux/vm-kind` is not `owner`, or
+    /// cannot be read. With no such file, only a Cloud image can be one: its
+    /// record may not have come yet.
     pub fn shared(&self) -> bool {
         let kind = self.root.join("etc/cmux/vm-kind");
         match std::fs::symlink_metadata(&kind) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.cloud_image() || self.root.join("etc/cmux/image-stamp").exists()
+            }
             Err(_) => true,
             Ok(_) => match std::fs::read(&kind) {
                 Ok(bytes) => {
@@ -570,6 +574,13 @@ impl Machine {
 
     pub(crate) fn refuse_shared(&self) -> Result<(), LoginError> {
         if self.shared() {
+            let kind = std::fs::symlink_metadata(self.root.join("etc/cmux/vm-kind"));
+            if kind.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                return Err(LoginError::new(
+                    reason::OWNER_UNKNOWN,
+                    "cmux does not know yet who owns this machine: try again in a few minutes",
+                ));
+            }
             return Err(LoginError::new(
                 reason::SHARED_MACHINE,
                 "this is a team machine: every member runs as the same user, so an own sign-in here would be everyone's",

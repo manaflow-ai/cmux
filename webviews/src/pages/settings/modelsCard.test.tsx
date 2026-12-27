@@ -928,6 +928,7 @@ test.each([
   ["cancelling", null, "Cancelling…", true],
   ["failed", "expired", "The sign-in expired. Start again.", false],
   ["failed", "failed", "Sign-in didn't finish. Try again.", false],
+  ["failed", "owner_unknown", "cmux doesn't know yet who owns this machine. Try again in a few minutes.", false],
   ["disabled", "cli_missing", "Couldn’t start Claude sign-in.", false],
   ["disabled", "shared_machine", "Only the machine's owner can connect Claude here", true],
   ["disabled", "unsupported", "Update", true],
