@@ -643,7 +643,9 @@ jobs:
         run: |
           set -euo pipefail
           start=$(date +%s)
-          derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
+          # Its own DerivedData (scripts/ci/ios-sim-pool.sh pack): a build cut off at the timeout never locks the
+          # build.db the Mac steps build into; they read it only after this step succeeded.
+          derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}/pool-build"
           xcodebuild build-for-testing -scheme CmuxMobileKit-Package -destination 'generic/platform=iOS Simulator' \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -enableCodeCoverage NO -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO -quiet
           out="$RUNNER_TEMP/kit-sim-products"
@@ -928,7 +930,8 @@ jobs:
           # neighbour's compile error) the bench builds only its own target, as CMUX_MOBILE_KIT_TEST_TARGETS says.
           derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
           action="test"
-          if [[ "$KIT_SIM_PREBUILT" == success ]] && compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then
+          if [[ "$KIT_SIM_PREBUILT" == success ]] && compgen -G "$derived/pool-build/Build/Products/*.xctestrun" >/dev/null; then
+            derived="$derived/pool-build"
             action=test-without-building
           fi
           echo "bench: xcodebuild $action"
