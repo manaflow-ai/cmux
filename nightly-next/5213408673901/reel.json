@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "build": "5213408673901",
+  "notes": "notes/5213408673901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89995,
+      "title": "perf(macos): offload MainActor process/file paths, burn down baseline (-37), and cache leaf JSON coders (wave 21)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89995/hv-a39a09c0b997-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90079,
+      "title": "perf(media): Wave 1 — fast chunked frame diffing, candidate-window cut detection, scanline-copy band rendering, and parallel ffmpeg/ffprobe",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90057,
+      "title": "perf(static-analysis): Wave 1 — batched cat-file & parallel base/head zizmor, prefiltered cargo-deny JSONL, and cached ast-grep escapes",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90016,
+      "title": "perf(cmux-health-core): zero-DOM FFI JSON, fast ASCII scanner, 4-ary indexed heaps, and zero-alloc healthy refresh (Wave 24B)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90016/hv-6a955b7e0d43-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89996,
+      "title": "perf(webviews): retain findPaint roots weakly, drop JSON.stringify in intl options cache, cache command label regexes, and route hot formatters through intl",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89996/hv-4e3c1f337799-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90001,
+      "title": "perf(swift): accelerate CmuxNextFiles sort keys, sorting, matching, indexing, and path scanning (Wave 24C)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90001/hv-b47d24648f73-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89965,
+      "title": "perf(swift): accelerate CmuxNextBrowserImport cookie filtering, CSV/DER/binary parsing, and crypto (Wave 23D)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89965/hv-071cd8193eac-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90009,
+      "title": "fix(macos): guard Feedback Return/IME, FileCollectionView modified double-click, and Control-click/press lifecycle on chips",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90009/hv-e8320ef64bb5-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90060,
+      "title": "perf(checkup): Wave 1 — parallel session/config subprocesses, single-sort spread, single-pass check_history, and compiled UUID match",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89992,
+      "title": "fix(macos): fix pointer release, Control-click, drag focus-loss, and modified-key quirks in Design, Home, and UI Inspector",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89992/hv-907bd9a94b3f-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89974,
+      "title": "perf(webviews): consolidate per-row/popup/dock observers onto shared hubs and pause parked-tab timers/glides",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89999,
+      "title": "perf(cmux-next): TTL-cache LinkMenu/WorkspaceFileApps/ComputerUse LaunchServices, lazy TerminalLinkResolver, zero-format hex",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89999/hv-2c2f2fac1a51-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89985,
+      "title": "perf(cmux-next): cache LaunchServices lookups off main, zero-alloc FocusReducer FFI buffer, LUT SidebarFaviconInk",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89985/hv-3f67d10af93d-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
