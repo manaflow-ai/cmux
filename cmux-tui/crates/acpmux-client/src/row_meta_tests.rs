@@ -250,3 +250,113 @@ fn ffi_change_bytes_preserves_wire_shapes_for_all_variants() -> Result<(), Strin
     }
     Ok(())
 }
+
+#[test]
+fn extract_row_meta_and_mirror_walk_support_raw_json_rows() -> Result<(), String> {
+    use crate::wire::{Frame, FrameKind, RawJson, Sub};
+    use crate::{Change, Client};
+    use serde_json::value::RawValue;
+
+    let raw_obj = RawValue::from_string(
+        r#"{"chatId":"raw-1","lastActivity":500,"origin":"peer-r","state":"closed","extra":{"k":1}}"#
+            .to_owned(),
+    )
+    .map_err(|err| err.to_string())?;
+    let meta = extract_row_meta(&raw_obj).ok_or_else(|| "raw extract failed".to_owned())?;
+    assert!(!meta.is_live());
+    assert_eq!(meta.origin(), "peer-r");
+    assert_eq!(meta.chat_id(), Some("raw-1"));
+    assert_eq!(
+        meta.into_list_key(),
+        Some(ListKey {
+            last_activity: 500,
+            chat_id: "raw-1".to_owned(),
+            origin: "peer-r".to_owned(),
+            past: false,
+        })
+    );
+
+    let raw_json: RawJson =
+        serde_json::from_str(r#"{"sessionId":"sess-2","lastActivity":777,"state":"idle"}"#)
+            .map_err(|err| err.to_string())?;
+    let meta = extract_row_meta(&raw_json).ok_or_else(|| "raw_json extract failed".to_owned())?;
+    assert!(meta.is_live());
+    assert_eq!(meta.origin(), "local");
+    assert_eq!(meta.chat_id(), Some("sess-2"));
+    assert_eq!(
+        meta.into_list_key(),
+        Some(ListKey {
+            last_activity: 777,
+            chat_id: "sess-2".to_owned(),
+            origin: "local".to_owned(),
+            past: false,
+        })
+    );
+
+    // Regression: mirror walk with Client<RawJson> and saved held keys must mark returned rows
+    // as seen instead of emitting false Gone { why: "missed" }.
+    let held_key = ListKey {
+        last_activity: 100,
+        chat_id: "held-chat".to_owned(),
+        origin: "local".to_owned(),
+        past: false,
+    };
+    let mut client = Client::<RawJson>::connected_v2();
+    let sub: Sub = serde_json::from_value(json!({
+        "sid": "m1",
+        "stream": "list",
+        "view": "all",
+        "window": 10
+    }))
+    .map_err(|err| err.to_string())?;
+    let sid =
+        client.subscribe_mirror(sub, vec![held_key], true).map_err(|err| format!("{err:?}"))?;
+    let _ = client.take_send();
+
+    let window_frame = Frame::json(
+        FrameKind::Window,
+        &json!({
+            "sid": sid,
+            "cursor": 1,
+            "edition": 1,
+            "rows": [],
+            "origins": [{"id": "local", "state": "connected", "since": 1}],
+            "hasBefore": false,
+            "hasAfter": true,
+            "afterKey": {"lastActivity": 200, "chatId": "head", "origin": "local"}
+        }),
+    )
+    .map_err(|err| format!("{err:?}"))?
+    .encode();
+    client.received(&window_frame);
+    while client.next_change().is_some() {}
+    while client.take_send().is_some() {}
+
+    let page_frame = Frame::json(
+        FrameKind::Page,
+        &json!({
+            "sid": sid,
+            "rows": [
+                {"chatId": "held-chat", "lastActivity": 100, "origin": "local", "state": "idle"}
+            ],
+            "hasBefore": false,
+            "hasAfter": false
+        }),
+    )
+    .map_err(|err| format!("{err:?}"))?
+    .encode();
+    client.received(&page_frame);
+
+    let mut saw_summary = false;
+    while let Some(change) = client.next_change() {
+        match change {
+            Change::Summary { .. } => saw_summary = true,
+            Change::Gone { chat_id, why, .. } => {
+                return Err(format!("unexpected Gone for {chat_id} ({why:?})"));
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_summary, "expected mirror walk Summary for RawJson row");
+    Ok(())
+}

@@ -1,17 +1,20 @@
 //! Zero-DOM top-level row metadata extractor over `serde::Serialize`.
 
+use crate::frame_hints;
 use crate::wire::ListKey;
 use serde::{Serialize, Serializer, ser};
 use std::fmt;
+
+const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
 
 /// Top-level row metadata extracted directly through `serde::Serialize` with zero `Value` DOM.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(crate) struct RowMeta {
     pub(crate) last_activity: Option<u64>,
-    chat_id: Option<String>,
-    session_id: Option<String>,
-    origin: Option<String>,
-    state: Option<String>,
+    pub(crate) chat_id: Option<String>,
+    pub(crate) session_id: Option<String>,
+    pub(crate) origin: Option<String>,
+    pub(crate) state: Option<String>,
 }
 
 impl RowMeta {
@@ -252,20 +255,33 @@ impl Serializer for FieldVisitor {
     }
     fn serialize_map(self, _len: Option<usize>) -> Result<CompoundVisitor, ExtractError> {
         Ok(CompoundVisitor {
-            collect: matches!(self.0, VisitMode::Root),
+            mode: if matches!(self.0, VisitMode::Root) {
+                CompoundMode::RootMap
+            } else {
+                CompoundMode::Skip
+            },
             meta: RowMeta::default(),
             current: None,
+            raw_out: VisitOut::None,
         })
     }
     fn serialize_struct(
         self,
-        _name: &'static str,
+        name: &'static str,
         _len: usize,
     ) -> Result<CompoundVisitor, ExtractError> {
+        let mode = if name == RAW_VALUE_TOKEN {
+            CompoundMode::RawValue(self.0)
+        } else if matches!(self.0, VisitMode::Root) {
+            CompoundMode::RootMap
+        } else {
+            CompoundMode::Skip
+        };
         Ok(CompoundVisitor {
-            collect: matches!(self.0, VisitMode::Root),
+            mode,
             meta: RowMeta::default(),
             current: None,
+            raw_out: VisitOut::None,
         })
     }
     fn serialize_struct_variant(
@@ -279,15 +295,28 @@ impl Serializer for FieldVisitor {
     }
 }
 
+#[derive(Clone, Copy)]
+enum CompoundMode {
+    Skip,
+    RootMap,
+    RawValue(VisitMode),
+}
+
 struct CompoundVisitor {
-    collect: bool,
+    mode: CompoundMode,
     meta: RowMeta,
     current: Option<TargetField>,
+    raw_out: VisitOut,
 }
 
 impl CompoundVisitor {
     fn skip() -> Self {
-        Self { collect: false, meta: RowMeta::default(), current: None }
+        Self {
+            mode: CompoundMode::Skip,
+            meta: RowMeta::default(),
+            current: None,
+            raw_out: VisitOut::None,
+        }
     }
 
     fn apply_field<T: ?Sized + Serialize>(
@@ -386,7 +415,7 @@ impl ser::SerializeMap for CompoundVisitor {
     type Ok = VisitOut;
     type Error = ExtractError;
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), ExtractError> {
-        if self.collect {
+        if matches!(self.mode, CompoundMode::RootMap) {
             self.current = match key.serialize(FieldVisitor(VisitMode::Key))? {
                 VisitOut::Key(field) => field,
                 _ => None,
@@ -397,11 +426,16 @@ impl ser::SerializeMap for CompoundVisitor {
         Ok(())
     }
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), ExtractError> {
-        let field = if self.collect { self.current.take() } else { None };
+        let field =
+            if matches!(self.mode, CompoundMode::RootMap) { self.current.take() } else { None };
         self.apply_field(field, value)
     }
     fn end(self) -> Result<VisitOut, ExtractError> {
-        Ok(if self.collect { VisitOut::Root(self.meta) } else { VisitOut::None })
+        Ok(match self.mode {
+            CompoundMode::RootMap => VisitOut::Root(self.meta),
+            CompoundMode::RawValue(_) => self.raw_out,
+            CompoundMode::Skip => VisitOut::None,
+        })
     }
 }
 
@@ -413,11 +447,40 @@ impl ser::SerializeStruct for CompoundVisitor {
         key: &'static str,
         value: &T,
     ) -> Result<(), ExtractError> {
-        let field = self.collect.then(|| match_field(key)).flatten();
-        self.apply_field(field, value)
+        match self.mode {
+            CompoundMode::RootMap => self.apply_field(match_field(key), value),
+            CompoundMode::RawValue(visit_mode) if key == RAW_VALUE_TOKEN => {
+                let raw = match value.serialize(FieldVisitor(VisitMode::String))? {
+                    VisitOut::String(s) => s,
+                    _ => None,
+                };
+                if let Some(raw) = raw {
+                    self.raw_out = match visit_mode {
+                        VisitMode::Root => VisitOut::Root(frame_hints::parse_raw_row_meta(&raw)),
+                        VisitMode::Key => VisitOut::Key(
+                            serde_json::from_str::<String>(&raw).ok().and_then(|s| match_field(&s)),
+                        ),
+                        VisitMode::U64 => VisitOut::U64(serde_json::from_str::<u64>(&raw).ok()),
+                        VisitMode::String => {
+                            VisitOut::String(serde_json::from_str::<String>(&raw).ok())
+                        }
+                        VisitMode::Skip => VisitOut::None,
+                    };
+                }
+                Ok(())
+            }
+            _ => {
+                value.serialize(FieldVisitor(VisitMode::Skip))?;
+                Ok(())
+            }
+        }
     }
     fn end(self) -> Result<VisitOut, ExtractError> {
-        Ok(if self.collect { VisitOut::Root(self.meta) } else { VisitOut::None })
+        Ok(match self.mode {
+            CompoundMode::RootMap => VisitOut::Root(self.meta),
+            CompoundMode::RawValue(_) => self.raw_out,
+            CompoundMode::Skip => VisitOut::None,
+        })
     }
 }
 

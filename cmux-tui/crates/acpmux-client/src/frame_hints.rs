@@ -161,6 +161,35 @@ pub(crate) struct UnknownOpMeta<'a> {
     pub(crate) origin: Option<Cow<'a, str>>,
 }
 
+#[derive(Deserialize)]
+struct RawRowMetaFields<'a> {
+    #[serde(default, borrow, rename = "lastActivity")]
+    last_activity: Option<&'a RawValue>,
+    #[serde(default, borrow, rename = "chatId")]
+    chat_id: Option<&'a RawValue>,
+    #[serde(default, borrow, rename = "sessionId")]
+    session_id: Option<&'a RawValue>,
+    #[serde(default, borrow)]
+    origin: Option<&'a RawValue>,
+    #[serde(default, borrow)]
+    state: Option<&'a RawValue>,
+}
+
+/// Extracts [`row_meta::RowMeta`] directly from a raw JSON payload (`RawValue` / `RawJson`)
+/// without allocating a full `serde_json::Value` DOM.
+pub(crate) fn parse_raw_row_meta(raw: &str) -> row_meta::RowMeta {
+    let Ok(fields) = serde_json::from_str::<RawRowMetaFields<'_>>(raw) else {
+        return row_meta::RowMeta::default();
+    };
+    row_meta::RowMeta {
+        last_activity: raw_as_u64(fields.last_activity),
+        chat_id: raw_as_str(fields.chat_id).map(Cow::into_owned),
+        session_id: raw_as_str(fields.session_id).map(Cow::into_owned),
+        origin: raw_as_str(fields.origin).map(Cow::into_owned),
+        state: raw_as_str(fields.state).map(Cow::into_owned),
+    }
+}
+
 pub(crate) fn parse_unknown_op_meta(raw: &str) -> UnknownOpMeta<'_> {
     match serde_json::from_str::<UnknownOpFields<'_>>(raw) {
         Ok(fields) => UnknownOpMeta {
