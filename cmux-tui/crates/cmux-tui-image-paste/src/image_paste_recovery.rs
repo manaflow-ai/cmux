@@ -36,8 +36,17 @@ impl ImagePasteRecovery {
                 return Duration::from_secs(30);
             }
         }
+        let Some(entries) = self.entries.as_mut() else {
+            return Duration::from_secs(30);
+        };
+        // Hoist clock/uid lookups out of the 64-entry batch.
+        let now_wall = self.clock.now();
+        let now_inst = Instant::now();
+        // SAFETY: geteuid(2) has no preconditions and never fails.
+        let euid = unsafe { libc::geteuid() };
+        let has_active = !active.is_empty();
         for _ in 0..64 {
-            match self.entries.as_mut().unwrap().next() {
+            match entries.next() {
                 Some(Ok(entry)) => {
                     let name = entry.file_name();
                     let Some(suffix) =
@@ -45,15 +54,16 @@ impl ImagePasteRecovery {
                     else {
                         continue;
                     };
-                    if suffix.len() != 32
-                        || !suffix.bytes().all(|b| b.is_ascii_hexdigit())
-                        || active.contains(&entry.path())
-                    {
+                    if suffix.len() != 32 || !suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        continue;
+                    }
+                    let path = entry.path();
+                    if has_active && active.contains(&path) {
                         continue;
                     }
                     if let Some((deadline, file)) =
-                        ImagePasteFile::recover_one(entry.path(), self.clock.now())
-                        && (deadline > Instant::now()
+                        ImagePasteFile::recover_one_with(path, now_wall, now_inst, euid)
+                        && (deadline > now_inst
                             || !file.claim_for_removal()
                             || !file.remove_owned())
                     {

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A page's dynamic source that can answer some requests at once, from what it already holds, in
 /// the turn the request arrives: a script the document loads at its start (an agent chat's copy,

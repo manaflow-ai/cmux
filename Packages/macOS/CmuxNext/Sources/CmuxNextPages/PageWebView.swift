@@ -4,7 +4,7 @@ public import CmuxNextDesign
 public import CmuxNextSettings
 import Observation
 import os
-import CmuxNextErrorJournal
+import CmuxNextErrorCapture
 public import WebKit
 import CmuxNextWakeups
 

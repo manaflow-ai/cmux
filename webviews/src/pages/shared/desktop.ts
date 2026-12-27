@@ -90,7 +90,7 @@ export function installDesktopLayer(doc: Document = document): void {
   // HAIRLINE: rims and rings in whole device pixels at every scale and zoom (desktop.css).
   updateHairline(doc);
   // A page-zoom or uiScale change resizes the CSS viewport; it may not fire the resolution query.
-  view.addEventListener("resize", () => updateHairline(doc));
+  view.addEventListener("resize", () => updateHairline(doc), { passive: true });
   // SEE-THROUGH: follows the host's theme payload (window.cmuxTheme.apply fires `cmux-theme`). Read at
   // the next frame, before it paints: its probe's computed style resolves the document's style, which
   // here, as the page's code first runs, is a style pass of its own (10 ms over a restored chat's copy);

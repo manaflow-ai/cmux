@@ -1,5 +1,6 @@
 [package]
 name = "cmux-browser-import"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -32,17 +33,6 @@ base64 = { workspace = true, optional = true }
 tempfile = "3"
 
 [[test]]
-name = "ops"
-required-features = ["full"]
-
-[[test]]
-name = "protected"
-required-features = ["full"]
-
-[[test]]
-name = "readers"
-required-features = ["full"]
-
-[[test]]
-name = "swift_parity"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["full"]
