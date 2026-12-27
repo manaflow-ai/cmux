@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { trimConversationCachesForHidden } from "../src/agent-session/acpmux/conversation/hiddenStringCache";
-import { createSessionInfoStore } from "../src/agent-session/acpmux/session-info/sessionInfoState";
 import { setHatHeight } from "../src/agent-session/acpmux/subagents/trayResize";
 import { mentionedRepository, trimGithubReferencesForHidden } from "../src/githubReferences";
 
@@ -67,26 +66,7 @@ describe("githubReferences hidden-tab cache trim", () => {
   });
 });
 
-describe("live localStorage write-skip for sessionInfoState and trayResize", () => {
-  test("createSessionInfoStore skips redundant setItem/removeItem writes and recovers after clear()", () => {
-    const mock = makeCountingStorage();
-    const store = createSessionInfoStore(() => mock.store);
-    store.bind("chat-1");
-
-    store.setOpen(true);
-    const setsAfterFirst = mock.sets;
-    expect(setsAfterFirst).toBeGreaterThan(0);
-
-    // Identical write skips setItem.
-    store.setOpen(true);
-    expect(mock.sets).toBe(setsAfterFirst);
-
-    // External clear + next state change restores storage cleanly.
-    mock.store.clear();
-    store.setOpen(false);
-    expect(mock.sets).toBeGreaterThan(setsAfterFirst);
-  });
-
+describe("live localStorage write-skip for trayResize", () => {
   test("trayResize setHatHeight skips unchanged writes and redundant removes", () => {
     const mock = makeCountingStorage();
     Object.defineProperty(globalThis, "localStorage", { value: mock.store, configurable: true, writable: true });

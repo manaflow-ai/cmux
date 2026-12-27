@@ -183,11 +183,11 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
   };
   const write = (key: string, value: string | null) => {
     try {
-      const store = storage();
-      if (!store || store.getItem(key) === value) return;
-      if (value === null) store.removeItem(key);
-      else store.setItem(key, value);
-    } catch {}
+      if (value === null) storage()?.removeItem(key);
+      else storage()?.setItem(key, value);
+    } catch {
+      // Storage off: the page's copy still holds it.
+    }
   };
   const paneKeys = (): string[] => {
     try {
