@@ -4,30 +4,26 @@ import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 
-/// Settings > Agents > Harnesses: each account's 5-hour and weekly usage at rest (Leo, 2026-11-05:
-/// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
-/// at rest"). Read when the page refreshes, never on a timer: one `_acpmux/account/usage` per
-/// signed-in Codex, Claude or Antigravity account, all at once. A Claude account answers the newest limits
-/// its chats saved (Claude Code reports them only during a turn), so it starts nothing.
-extension SettingsHarnesses {
-    /// Signed-in Codex, Claude and Antigravity logins (API keys have no plan limits), plus any
-    /// native login an older daemon did not list in `_acpmux/accounts`.
-    nonisolated static func usageAccounts(_ accounts: [SettingsProviderAccount]) -> [String] {
-        accounts.filter { ["codex", "claude", "antigravity"].contains($0.family) && $0.signedIn && !$0.key }.map(\.id)
-    }
+/// Settings > Models / Harnesses: each account's 5-hour and weekly usage at rest (`_acpmux/account/usage`).
+/// Batches kept-snapshot hydration, skips redundant live/Keychain reads within the 60s fresh window,
+/// tracks `usagePending` for unshown accounts, and batches stale-while-revalidate background updates.
+enum SettingsAccountUsage {
+    /// How long a usage reading stays fresh before a non-recheck refresh asks the daemon again.
+    nonisolated static let freshWindow: Duration = .seconds(60)
 
     /// Native login ids for older daemons that omit them from `_acpmux/accounts`.
     nonisolated static let nativeUsageIds = ["antigravity-login"]
 
-    /// How long a usage reading stays fresh before a non-recheck refresh asks the daemon again.
-    nonisolated static let usageFreshWindow: Duration = .seconds(60)
-
     /// How long one Keychain read for a Claude login may take.
     nonisolated static let keychainTimeout: Duration = .seconds(5)
 
+    /// Signed-in Codex, Claude and Antigravity logins (API keys have no plan limits).
+    nonisolated static func usageAccounts(_ accounts: [SettingsProviderAccount]) -> [String] {
+        accounts.filter { ["codex", "claude", "antigravity"].contains($0.family) && $0.signedIn && !$0.key }.map(\.id)
+    }
+
     /// The text of a Claude login's Keychain item, read with `security` while Settings is open
-    /// (acpmux never asks the keychain on its own, cx-hh0vu). It goes to acpmux for this one usage
-    /// read and is never kept, logged or shown. Nil when there is no such item.
+    /// (acpmux never asks the keychain on its own, cx-hh0vu). Never kept, logged or shown.
     @concurrent nonisolated static func keychainText(service: String) async -> String? {
         let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/security"),
                                      ["find-generic-password", "-s", service, "-w"], timeout: keychainTimeout)
@@ -47,97 +43,95 @@ extension SettingsHarnesses {
         return (limits, parsed["fresh"]?.boolValue == true)
     }
 
-    /// The `usageLimits` of an `_acpmux/account/usage` reply; null when it read none (`skipped`, or
-    /// Codex reported no plan limit).
+    /// The `usageLimits` of an `_acpmux/account/usage` reply; null when it read none.
     nonisolated static func usageLimits(_ data: Data) -> JSONValue {
         usageReply(data).limits
     }
 
-    /// Reads every signed-in account's usage concurrently, skipping accounts already in flight or
-    /// freshly read within ``usageFreshWindow`` (unless `recheck` is set). First fetches all kept
-    /// snapshots (`keptOnly`) and commits them in one batched state write; accounts whose kept
-    /// snapshot is already fresh skip the live read and Keychain lookup completely. Remaining
-    /// accounts refresh in parallel: unshown accounts paint as each resolves while stale-while-
-    /// revalidate refreshes for already-shown accounts commit together in one write (0 writes when
-    /// unchanged).
-    func readAccountUsage(_ environment: AcpmuxEnvironment, generation mine: Int, recheck: Bool = false) async {
-        let rows = accounts ?? []
-        let ids = Self.usageAccounts(rows) + Self.nativeUsageIds.filter { id in !rows.contains { $0.id == id } }
+    @MainActor
+    static func read(
+        for harnesses: SettingsHarnesses,
+        environment: AcpmuxEnvironment,
+        generation mine: Int,
+        recheck: Bool = false
+    ) async {
+        let rows = harnesses.accounts ?? []
+        let ids = usageAccounts(rows) + nativeUsageIds.filter { id in !rows.contains { $0.id == id } }
         let listed = Set(ids)
         let now = ContinuousClock.now
         let start = ids.filter { id in
-            guard !usageReading.contains(id) else { return false }
-            if !recheck, accountUsage[id] != nil,
-               let readAt = usageReadAt[id],
-               readAt.duration(to: now) < Self.usageFreshWindow {
+            guard !harnesses.usageReading.contains(id) else { return false }
+            if !recheck, harnesses.accountUsage[id] != nil,
+               let readAt = harnesses.usageReadAt[id],
+               readAt.duration(to: now) < freshWindow {
                 return false
             }
             return true
         }
-        usageReading.formUnion(start)
-        let services = Dictionary((accounts ?? []).compactMap { a in a.keychainService.map { (a.id, $0) } },
+        harnesses.usageReading.formUnion(start)
+        let services = Dictionary((harnesses.accounts ?? []).compactMap { a in a.keychainService.map { (a.id, $0) } },
                                   uniquingKeysWith: { first, _ in first })
-        let unshown = start.filter { accountUsage[$0] == nil }
+        let unshown = start.filter { harnesses.accountUsage[$0] == nil }
         if !unshown.isEmpty {
-            let nextPending = usagePending.union(unshown)
-            if nextPending != usagePending { usagePending = nextPending }
+            let nextPending = harnesses.usagePending.union(unshown)
+            if nextPending != harnesses.usagePending { harnesses.usagePending = nextPending }
         }
         var freshFromKept: Set<String> = []
         if !unshown.isEmpty {
             var keptUpdates: [String: JSONValue] = [:]
             await withTaskGroup(of: (String, JSONValue?, Bool).self) { group in
                 for id in unshown {
-                    group.addTask { [self] in
-                        let data = try? await callAccounts(environment, .accountUsage, ["id": id, "keptOnly": true])
+                    group.addTask {
+                        let data = try? await harnesses.callAccounts(environment, .accountUsage, ["id": id, "keptOnly": true])
                         guard let data else { return (id, nil, false) }
-                        let parsed = Self.usageReply(data)
+                        let parsed = usageReply(data)
                         return (id, parsed.limits, parsed.fresh)
                     }
                 }
                 for await (id, limits, isFresh) in group {
                     if let limits, limits != .null, listed.contains(id) {
-                        if accountUsage[id] == nil { keptUpdates[id] = limits }
+                        if harnesses.accountUsage[id] == nil { keptUpdates[id] = limits }
                         if isFresh && !recheck { freshFromKept.insert(id) }
                     }
                 }
             }
             if !keptUpdates.isEmpty {
-                var merged = accountUsage
+                var merged = harnesses.accountUsage
                 for (id, limits) in keptUpdates where merged[id] == nil { merged[id] = limits }
-                if merged != accountUsage { accountUsage = merged }
-                let remainingPending = usagePending.subtracting(keptUpdates.keys)
-                if remainingPending != usagePending { usagePending = remainingPending }
+                if merged != harnesses.accountUsage { harnesses.accountUsage = merged }
+                let remainingPending = harnesses.usagePending.subtracting(keptUpdates.keys)
+                if remainingPending != harnesses.usagePending { harnesses.usagePending = remainingPending }
             }
             for id in freshFromKept {
-                usageReading.remove(id)
-                usageReadAt[id] = .now
+                harnesses.usageReading.remove(id)
+                harnesses.usageReadAt[id] = .now
             }
         }
         let liveIds = start.filter { !freshFromKept.contains($0) }
         if !liveIds.isEmpty {
-            let hadShown = Set(liveIds.filter { accountUsage[$0] != nil })
+            let hadShown = Set(liveIds.filter { harnesses.accountUsage[$0] != nil })
             var backgroundUpdates: [String: JSONValue] = [:]
             await withTaskGroup(of: (String, JSONValue?).self) { group in
                 for id in liveIds {
                     let service = services[id]
-                    group.addTask { [self] in
+                    group.addTask {
                         var params: [String: any Sendable] = ["id": id]
-                        if let service, let text = await Self.keychainText(service: service) {
+                        if let service, let text = await keychainText(service: service) {
                             params["claudeCredentials"] = text
                         }
-                        let data = try? await callAccounts(environment, .accountUsage, params)
-                        return (id, data.map(Self.usageLimits))
+                        let data = try? await harnesses.callAccounts(environment, .accountUsage, params)
+                        return (id, data.map(usageLimits))
                     }
                 }
                 // One read per account at a time, so a read that outlived its refresh is still the newest.
                 for await (id, limits) in group {
-                    usageReading.remove(id)
-                    if let limits, limits != .null { usageReadAt[id] = .now }
+                    harnesses.usageReading.remove(id)
+                    if let limits, limits != .null { harnesses.usageReadAt[id] = .now }
                     if !hadShown.contains(id) {
-                        if usagePending.contains(id) { usagePending.remove(id) }
+                        if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
                         // A read with no numbers keeps the ones shown (the kept read above, or the last refresh).
-                        if let limits, limits != .null, listed.contains(id), accountUsage[id] != limits {
-                            accountUsage[id] = limits
+                        if let limits, limits != .null, listed.contains(id), harnesses.accountUsage[id] != limits {
+                            harnesses.accountUsage[id] = limits
                         }
                     } else if let limits, limits != .null, listed.contains(id) {
                         backgroundUpdates[id] = limits
@@ -145,19 +139,33 @@ extension SettingsHarnesses {
                 }
             }
             if !backgroundUpdates.isEmpty {
-                var merged = accountUsage
+                var merged = harnesses.accountUsage
                 for (id, limits) in backgroundUpdates { merged[id] = limits }
-                if merged != accountUsage { accountUsage = merged }
+                if merged != harnesses.accountUsage { harnesses.accountUsage = merged }
             }
         }
-        let cleanedPending = usagePending.subtracting(start)
-        if cleanedPending != usagePending { usagePending = cleanedPending }
-        if mine == generation {
-            let pruned = accountUsage.filter { listed.contains($0.key) }
-            if pruned != accountUsage { accountUsage = pruned }
-            usageReadAt = usageReadAt.filter { listed.contains($0.key) }
-            let prunedPending = usagePending.filter { listed.contains($0) }
-            if prunedPending != usagePending { usagePending = prunedPending }
+        let cleanedPending = harnesses.usagePending.subtracting(start)
+        if cleanedPending != harnesses.usagePending { harnesses.usagePending = cleanedPending }
+        if mine == harnesses.generation {
+            let pruned = harnesses.accountUsage.filter { listed.contains($0.key) }
+            if pruned != harnesses.accountUsage { harnesses.accountUsage = pruned }
+            harnesses.usageReadAt = harnesses.usageReadAt.filter { listed.contains($0.key) }
+            let prunedPending = harnesses.usagePending.filter { listed.contains($0) }
+            if prunedPending != harnesses.usagePending { harnesses.usagePending = prunedPending }
         }
+    }
+}
+
+extension SettingsHarnesses {
+    nonisolated static var usageFreshWindow: Duration { SettingsAccountUsage.freshWindow }
+    nonisolated static var nativeUsageIds: [String] { SettingsAccountUsage.nativeUsageIds }
+    nonisolated static func usageAccounts(_ accounts: [SettingsProviderAccount]) -> [String] {
+        SettingsAccountUsage.usageAccounts(accounts)
+    }
+    nonisolated static func usageLimits(_ data: Data) -> JSONValue {
+        SettingsAccountUsage.usageLimits(data)
+    }
+    func readAccountUsage(_ environment: AcpmuxEnvironment, generation mine: Int, recheck: Bool = false) async {
+        await SettingsAccountUsage.read(for: self, environment: environment, generation: mine, recheck: recheck)
     }
 }
