@@ -54,7 +54,7 @@ import { useComposerLook } from "./composerLook";
 import { pendingSpeed } from "./pendingSpeed";
 import { fastModeIsOn, nextFastModeValue } from "./fastModeState";
 import { type StringKey, useT } from "./i18n";
-import { ModelPicker } from "./ModelPicker";
+import { LazyModelPicker } from "./LazyModelPicker";
 import { CLAUDE_STDIO_KIND, pickerFaceHarness } from "./modelPickerModel";
 import { AgentOptionsMenu } from "./AgentOptionsMenu";
 import { OnNewTab } from "./newTabComposer";
@@ -1936,7 +1936,7 @@ export function ComposerPickers({
     <div className="acpmux-chips">
       {claudeConnect.card}
       {picksModel ? (
-        <ModelPicker
+        <LazyModelPicker
           catalog={pickerEntries}
           {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
           harness={pickerHarness}
