@@ -137,6 +137,68 @@ fn our_own_repository_is_as_it_was_made() {
     assert!(linked.is_err(), "a link into it");
 }
 
+/// Counted on the disk: uncommitted changes and a filter can write more than what came.
+#[test]
+fn files_past_the_limit_are_refused() {
+    let base = tempfile::tempdir().unwrap();
+    let half = pack::MAX_UNPACKED / 2;
+    for name in ["a", "in/b"] {
+        write(&base.path().join(name), "");
+        fs::File::options()
+            .write(true)
+            .open(base.path().join(name))
+            .unwrap()
+            .set_len(half)
+            .unwrap();
+    }
+    look(base.path(), base.path()).unwrap();
+    write(&base.path().join("in/c"), "x");
+    let why = format!("{:#}", look(base.path(), base.path()).unwrap_err());
+    assert!(why.contains("more than 2 GiB"), "{why}");
+}
+
+/// A Git LFS file of another machine stays a pointer: its checkout here asks no server.
+#[test]
+fn a_checkout_of_another_machines_bundle_downloads_no_file() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    write(&base.join("work/.gitattributes"), "*.bin filter=lfs\n");
+    write(&base.join("work/a.bin"), "pointer\n");
+    // Stands for git-lfs, which reads this name.
+    write(
+        &base.join(".gitconfig"),
+        "[filter \"lfs\"]\n\tclean = cat\n\tsmudge = \"cat; echo skip=$GIT_LFS_SKIP_SMUDGE\"\n",
+    );
+    let run = |script: &str, input: &[u8]| {
+        use std::io::Write as _;
+        let mut child = StdCommand::new("/bin/sh")
+            .args(["-c", script])
+            .current_dir(base.join("work"))
+            .env("HOME", &base)
+            .env_remove("GIT_LFS_SKIP_SMUDGE")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{script}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let head = run(
+        "git init -q -b one . && git add -A && git -c user.name=t -c user.email=t@example.com \
+         commit -qm x && git bundle create -q ../b HEAD --branches && git rev-parse HEAD",
+        b"",
+    );
+    for (limit, bytes) in [("9999", "pointer\nskip=1\n"), ("", "pointer\nskip=\n")] {
+        let new = base.join(format!("new{limit}"));
+        let mut input = format!("{}\none\n{head}\n\n", new.display()).into_bytes();
+        input.extend(fs::read(base.join("b")).unwrap());
+        run(&format!("limit={limit} most=99\n{UNBUNDLE_SCRIPT}"), &input);
+        assert_eq!(fs::read_to_string(new.join("a.bin")).unwrap(), bytes, "limit {limit:?}");
+    }
+}
+
 #[test]
 fn a_folder_that_cannot_be_read_is_refused() {
     let base = tempfile::tempdir().unwrap();

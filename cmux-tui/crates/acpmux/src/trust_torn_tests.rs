@@ -117,3 +117,22 @@ fn trust_read_takes_no_file_at_once() {
     assert_eq!(parsed, None);
     assert_eq!((reads, waits), (1, vec![]));
 }
+
+/// Claude Code starts without a folder's settings when the record answers Don't trust
+/// (`hub/restricted.rs`). A record that cannot be read may hold that answer.
+#[test]
+fn a_record_that_cannot_be_read_holds_every_folder_as_not_trusted() {
+    let (root, paths, work) = scratch("unread");
+    let cwd = work.to_string_lossy().into_owned();
+    assert!(!untrusted(&paths, &cwd), "no record is no answer");
+    set(&paths, &cwd, "trusted").unwrap();
+    assert!(!untrusted(&paths, &cwd));
+    set(&paths, &cwd, "untrusted").unwrap();
+    assert!(untrusted(&paths, &cwd));
+    std::fs::write(&paths.record, "{\"/a\": ").unwrap();
+    assert!(untrusted(&paths, &cwd), "a damaged record");
+    std::fs::remove_file(&paths.record).unwrap();
+    std::fs::create_dir(&paths.record).unwrap();
+    assert!(untrusted(&paths, &cwd), "a record that is no file");
+    let _ = std::fs::remove_dir_all(&root);
+}
