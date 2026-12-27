@@ -233,7 +233,7 @@ public final class ChatsFeed {
 }
 
 private nonisolated final class MainQueueDirectoryWatch: Sendable {
-    private let source: any DispatchSourceFileSystemObject
+    private nonisolated(unsafe) let source: any DispatchSourceFileSystemObject // crash-allow: immutable let set once in init; libdispatch DispatchSource is thread-safe for cancel from any thread
 
     init?(directory: String, onEvent: @escaping @MainActor () -> Void) {
         let fd = open(directory, O_EVTONLY)

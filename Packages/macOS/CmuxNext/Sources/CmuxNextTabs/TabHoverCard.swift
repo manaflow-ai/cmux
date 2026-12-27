@@ -332,7 +332,7 @@ extension TabHoverCardController {
     }
 }
 
-private nonisolated final class MainQueueMemoryPressure: Sendable {
+private final class MainQueueMemoryPressure {
     private let source: any DispatchSourceMemoryPressure
 
     init(onPressure: @escaping @MainActor () -> Void) {
