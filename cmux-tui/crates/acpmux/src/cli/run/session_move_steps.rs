@@ -422,6 +422,7 @@ pub(super) async fn move_steps(
         let left = private.discard(client).await;
         put.map_err(|e| private::refused(&e, &left))
     };
+    let making = super::transfer::kept(&src_end, &begun, super::transfer::BEAT, making);
     let prepared = waiting(&name, "making its folder on the target", making).await;
     o.stages.add("folder", stage);
     let record = match prepared {
@@ -455,6 +456,7 @@ pub(super) async fn move_steps(
             }
             data.finish(source.ssh(), &target.ssh, &c.top, &top).await
         };
+        let finishing = super::transfer::kept(&src_end, &begun, super::transfer::BEAT, finishing);
         let installed = waiting(&name, "finishing its lane data", finishing).await;
         o.data_bytes = Some((data.bytes_copied, data.bytes_delta));
         o.stages.add("data.delta", stage);
@@ -469,7 +471,7 @@ pub(super) async fn move_steps(
         record.set("laneData", json!(o.data_paths));
     }
     let source_top = checkout.as_ref().map(|c| c.top.clone()).unwrap_or_else(|| cwd.clone());
-    let readback = async {
+    let checking = async {
         let mut destination_top =
             PathBuf::from(record.get("cwd").and_then(Value::as_str).context("target has no cwd")?);
         if let Some(c) = &checkout {
@@ -491,8 +493,8 @@ pub(super) async fn move_steps(
             o.stages.add("readback", stage);
         }
         Ok::<_, anyhow::Error>(retire_source)
-    }
-    .await;
+    };
+    let readback = super::transfer::kept(&src_end, &begun, super::transfer::BEAT, checking).await;
     let retire_source = match readback {
         Ok(retire) => retire,
         Err(e) => {

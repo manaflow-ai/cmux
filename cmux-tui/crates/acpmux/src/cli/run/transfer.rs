@@ -265,14 +265,30 @@ async fn begin_with(
 /// nothing of for 5 minutes (`hub/transfer_watch.rs` `TRANSFER_LEASE`).
 pub(super) const BEAT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// `step`, a part of the move `begun` that asks its source nothing (files that come over ssh).
+/// `step`, a part of the move `begun` that asks its source nothing (files that come over ssh),
+/// while the source hears every `every` that the move goes on. A digest of no bytes says so, which
+/// an older source knows too.
 pub(super) async fn kept<T>(
-    _src: &MoveEnd<'_>,
-    _begun: &Begun,
-    _every: std::time::Duration,
+    src: &MoveEnd<'_>,
+    begun: &Begun,
+    every: std::time::Duration,
     step: impl Future<Output = T>,
 ) -> T {
-    step.await
+    let file = begun.begin.pointer("/files/0/path").cloned().unwrap_or(Value::Null);
+    let asked = json!({"transferId": begun.transfer_id, "path": file, "length": 0});
+    tokio::pin!(step);
+    loop {
+        let beat = async {
+            tokio::time::sleep(every).await;
+            // The move's next request finds out what is wrong with the source.
+            let _ = src.call_once("_acpmux/transfer_digest", asked.clone(), Wait::Page).await;
+        };
+        tokio::select! {
+            biased;
+            out = &mut step => return out,
+            () = beat => {}
+        }
+    }
 }
 
 /// Gives the chat back on the source: the move did not happen.
