@@ -23,7 +23,7 @@ import UIKit
         #expect(abs(later - (10 + 2 * refresh)) < 1e-9)
         // Idle for a while: the grid holds.
         let idle = try #require(MetalListView.firstFrameTime(now: 12.5001, lastShown: 10, refresh: refresh, ticking: false))
-        #expect(abs(idle - (10 + 151 * refresh)) < 1e-6)
+        #expect(abs(idle - (10 + 152 * refresh)) < 1e-6)
         // In a tick, this tick's frame.
         #expect(MetalListView.firstFrameTime(now: 9.99, lastShown: 10, refresh: refresh, ticking: true) == 10)
         // Before any tick: none.

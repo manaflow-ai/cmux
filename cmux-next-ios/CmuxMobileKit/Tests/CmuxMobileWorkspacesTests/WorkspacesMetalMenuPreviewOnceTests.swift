@@ -13,7 +13,7 @@ import UIKit
 /// 2.7 ms each for the 0.58 s of every pin clip's flight (to 0cccd639). One image a row a frame serves both.
 @MainActor
 @Suite(.serialized) struct WorkspacesMetalMenuPreviewOnceTests {
-    private func model(title: String, version: Int) -> WorkspacesListModel {
+    private func model(title: String, pinned: Bool = false, version: Int) -> WorkspacesListModel {
         var model = WorkspacesListModel()
         let ids = ["a", "b", "c"]
         model.sections = [ListSectionIDs(id: "recent", items: ids.map { WorkspacesListModel.rowID($0) })]
@@ -21,6 +21,7 @@ import UIKit
             var ws = Workspace(id: id, macID: "mac-1", title: id == "b" ? title : id, directory: "~/\(id)", branch: "main",
                                tabs: [], lastActivityAt: Date())
             ws.group = nil
+            ws.isPinnedInGroup = pinned && id == "b"
             model.items[WorkspacesListModel.rowID(id)] = .row(WorkspaceRowModel(
                 workspace: ws, status: .idle, isStale: false, tracksMacData: false, canManage: true, canArrange: true,
                 canDuplicate: true, canMoveUp: false, canMoveDown: false))
@@ -74,22 +75,23 @@ import UIKit
         window.addSubview(dismissalView)
         defer { liftedView.removeFromSuperview(); dismissalView.removeFromSuperview() }
 
-        // The menu's action changes the row: its text crossfades, so each frame draws the previews anew.
-        controller.update(model: model(title: "after, a longer title", version: 2), actions: actions, animated: true,
-                          membershipKey: 0)
+        // The menu's action pins the row and retitles it: its pin scales in, so frames draw the previews anew.
+        controller.update(model: model(title: "after, a longer title", pinned: true, version: 2), actions: actions,
+                          animated: true, membershipKey: 0)
         controller.applyPending()
         var movingFrames = 0
+        let rendersBefore = list.surface.rowRenders
         for _ in 0..<60 {
             list.engine.advance(to: max(list.engine.now, CACurrentMediaTime()) + 1.0 / 60)
             list.setNeedsRedraw()
             let before = list.surface.rowRenders
             _ = list.drawWithCommit()
-            let row = list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil }
-            guard let row, !row.overrides.isEmpty || !row.fadingOut.isEmpty else { continue }
-            movingFrames += 1
             #expect(list.surface.rowRenders - before <= 1, "one offscreen pass a frame for both previews of the row")
+            let row = list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil }
+            if let row, !row.overrides.isEmpty || !row.fadingOut.isEmpty { movingFrames += 1 }
         }
-        #expect(movingFrames > 0, "the row's parts moved while both previews showed")
+        #expect(list.surface.rowRenders > rendersBefore, "the previews were drawn again for the changed row")
+        #expect(movingFrames > 0, "the pin scaled in while both previews showed")
         let liftedNow = try #require(bytes(liftedView.image))
         #expect(liftedNow == bytes(dismissalView.image), "both previews show the row as drawn now")
     }

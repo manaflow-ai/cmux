@@ -124,10 +124,11 @@ extension MetalListView {
                                        animator: (any UIContextMenuInteractionAnimating)?) {
         if Self.rowID(configuration.identifier) == menuAskedRow { menuAskedRow = nil }
         guard let id = Self.rowID(configuration.identifier), menusShown.contains(id) else { return }
+        let animated = animator != nil
         let done = { [weak self] in
             guard let self, self.menusShown.remove(id) != nil else { return }
             self.menuPreview(of: id, shown: false)
-            self.menuDismissalLanded(id)
+            self.menuDismissalLanded(id, animated: animated)
         }
         if let animator { animator.addCompletion(done) } else { done() }
     }

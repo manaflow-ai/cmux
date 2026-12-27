@@ -11,15 +11,16 @@ extension MetalListView {
     /// every Metal pin clip (f1, f2, f3, m1, m2, fin22, fin23; one 60 Hz refresh in four of them), never in the UIKit
     /// list's, whose cell is the preview.
     ///
-    /// Only where the preview lands: a row the menu's action moved (its slot no longer under the preview's target)
-    /// stays clear until the preview goes, as before, so it never shows twice.
-    func menuDismissalLanded(_ id: String) {
-        guard menuPreviewsShown[id] != nil,
-              let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return }
-        let slot = CGPoint(x: row.frame.midX, y: row.frame.midY)
+    /// Only where the preview lands: a row the menu's action moved (its slot in the layout now no longer under the
+    /// preview's target) stays clear until the preview goes, as before, so it never shows twice. And only after the end's
+    /// animation (`animated`): an end without one (a press let go before the menu) leaves the lifted preview where it is,
+    /// and the row clear under it until it goes.
+    func menuDismissalLanded(_ id: String, animated: Bool) {
+        guard animated, menuPreviewsShown[id] != nil, let index = engine.index(of: id),
+              let slot = engine.slotFrame(index) else { return }
         let onSlot = menuPreviewViews.allObjects.contains { view in
             guard view.rowID == id, view.window != nil, let target = view.targetCenter else { return false }
-            return abs(target.x - slot.x) < 1 && abs(target.y - slot.y) < 1
+            return abs(target.y - slot.midY) < 1
         }
         guard onSlot else { return }
         // The preview's own removal, later, finds no count left and changes nothing (`menuPreview(of:shown:)`).
