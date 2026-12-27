@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Read-only reader of the macOS Messages database (chat.db) for cmux's opt-in Messages mirror: threads, group chats, messages and a watermark for live updates"
+autotests = false
 
 [features]
 # Default enables the read-only SQLite `chat.db` reader (`Reader`, `default_database_path`,
@@ -27,5 +28,5 @@ serde_json = { workspace = true }
 workspace = true
 
 [[test]]
-name = "reader"
-required-features = ["reader"]
+name = "it"
+path = "tests/it/main.rs"

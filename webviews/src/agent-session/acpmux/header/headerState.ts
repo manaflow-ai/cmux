@@ -198,13 +198,11 @@ function savedLook(): Partial<HeaderLook> {
     return {};
   }
 }
-let lastLook = "";
 function saveLook(state: HeaderState): void {
   const look = JSON.stringify(lookOf(state));
-  if (look === lastLook) return;
-  lastLook = look;
   try {
-    storage()?.setItem(LOOK_KEY, look);
+    const store = storage();
+    if (store && store.getItem(LOOK_KEY) !== look) store.setItem(LOOK_KEY, look);
   } catch {}
 }
 // One header a pane view (paneViewStore.ts); the page itself is the null view.

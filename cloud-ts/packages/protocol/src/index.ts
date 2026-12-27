@@ -116,7 +116,7 @@ export type ChatEvent =
   // While "starting", `detail` names the stage the start is in (a StartStage); on "error", the reason.
   | { t: "status"; status: "starting" | "ready" | "working" | "idle" | "error"; detail?: string }
   | { t: "turn_start"; id?: string } // the prompt with this id (a `user` event's) reached the agent
-  | { t: "turn_end"; stop: string }
+  | { t: "turn_end"; id?: string; stop: string } // the same prompt ID, even if replay lost its start. Older machines omit it.
   // `code` and `details`: a refusal a client acts on (ext/plan.ts `Refusal`), e.g. a plan gate; absent on a plain failure.
   | { t: "error"; message: string; code?: string; details?: Record<string, unknown> };
 
@@ -175,6 +175,7 @@ export type ToMachine =
       text: string;
       content?: PromptPart[];
       promptId?: string;
+      retryEpoch?: string; // a retry only while this process can still tell whether it took mid
       steer?: boolean; // inject into the running turn instead of queueing behind it
       resume?: SessionResume; // lets a machine that lost the session load it first
     } & Named)
@@ -228,7 +229,8 @@ export type FromMachine =
   // `nextWaitsMs`: how long one has lain there. `refused`: the build the machine went back from, because it did not link.
   // `takesOnce`: this agent takes a named message once and says that it has it (`Named`). `typesOnce`: it types what a
   // viewer numbered once, and confirms it (`TypedFrom`).
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean; nextWaitsMs?: number; refused?: string }
+  // `epoch`: this process's LinkSeq epoch. Its named-message memory ends with the process.
+  | { op: "hello"; machineId: string; epoch?: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean; nextWaitsMs?: number; refused?: string }
   | { op: "session.got"; mid: string }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).

@@ -994,6 +994,12 @@ jobs:
           set -uo pipefail
           family="$FAMILY"
           udid="$UDID"
+          cleanup_sim() {
+            python3 -I .review-gate/cmux-next-ios/scripts/app_review_pick_simulator.py \
+              --cleanup-udid "$udid" --reap-stale || \
+              xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+          }
+          trap cleanup_sim EXIT INT TERM
           xctestrun="$(find "${PRODUCTS:-$DERIVED/Build/Products}" -name '*.xctestrun' | head -n 1)"
           xcrun simctl boot "$udid" 2>/dev/null || true
           xcrun simctl bootstatus "$udid" -b
@@ -1088,6 +1094,19 @@ jobs:
           retention-days: 3  # retention-class: report
       # The xcresult bundles (about 1 GB) are not uploaded: their test results,
       # logs and screenshots are exported above, which is all the report reads.
+      - name: Shut down and clean up the simulator
+        if: always()
+        run: |
+          if [ -f .review-gate/cmux-next-ios/scripts/app_review_pick_simulator.py ]; then
+            args=(--reap-stale)
+            if [ -n "${UDID:-}" ]; then
+              args=(--cleanup-udid "$UDID" --reap-stale)
+            fi
+            python3 -I .review-gate/cmux-next-ios/scripts/app_review_pick_simulator.py "${args[@]}" || \
+              { [ -n "${UDID:-}" ] && xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; }
+          elif [ -n "${UDID:-}" ]; then
+            xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true
+          fi
 
   asc-validate:
     # Apple's own readiness check, read-only: the version, the attached

@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextCompat
 import Foundation
 
 /// Whether a Chromium tab that committed a page moves to WebKit for its `browser.siteEngines` rule.

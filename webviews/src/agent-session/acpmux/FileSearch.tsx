@@ -25,6 +25,14 @@ type State =
   | { kind: "done"; results: FileMatch[]; truncated: boolean }
   | { kind: "failed"; outside?: boolean };
 
+function runFileSearch(search: FileSearchSource, text: string): Promise<unknown> {
+  try {
+    return Promise.resolve(search(text));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 /// The "Search files" palette:
 /// a field over the transcript that lists the session's files matching what is typed, best
 /// first, with the matched characters bold. Arrows move the highlight, Enter picks and Escape
@@ -81,7 +89,7 @@ export function FileSearch({
       results: current.kind === "done" || current.kind === "searching" ? current.results : [],
     }));
     const timer = setTimeout(() => {
-      search(text).then(
+      runFileSearch(search, text).then(
         (reply) => {
           if (ask !== generation.current) return;
           const result = readFileSearch(reply);
@@ -148,6 +156,15 @@ export function FileSearch({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     styleKeys(event);
     if (event.defaultPrevented) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Tab") {
+      // Closing hands focus back to the prompt; Tab's own move would carry it past.
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.shiftKey) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -158,13 +175,9 @@ export function FileSearch({
         setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
     } else if (event.key === "Enter") {
       event.preventDefault();
+      event.stopPropagation();
       // While a newer query is out, the highlighted row on screen is still what Enter picks.
       pick(results[selected]);
-    } else if (event.key === "Tab") {
-      // Closing hands focus back to the prompt; Tab's own move would carry it past.
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
     }
   };
 
@@ -275,6 +288,7 @@ const FileResultRow = memo(function FileResultRow({
       className={`acpmux-file-result${selected ? " acpmux-menu-active" : ""}`}
       onPointerMove={() => onHover(index)}
       onMouseDown={(event) => {
+        if (event.button !== 0) return;
         event.preventDefault();
         onPick(match.path);
       }}

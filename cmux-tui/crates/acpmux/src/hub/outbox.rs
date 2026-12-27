@@ -220,27 +220,9 @@ pub struct Pin {
     pub link: (u64, u64),
 }
 
-/// What the owner's copy wrote of a delivery's prompt (`open_delivery.rs`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Proof {
-    /// Each journal record of the prompt's life the copy wrote (it waits, runs, ends, or is
-    /// taken off the queue), in seq order.
-    pub records: Vec<Value>,
-    /// The peer's link when the first of them was written: only a later link releases it.
-    pub link: (u64, u64),
-    /// The owner daemon's start that wrote it (`open_delivery::incarnation`): a link's numbers
-    /// start again at each start, so a proof of an earlier one is checked on the next link of
-    /// any number (review of #37284 at 4dcbe192, F6). Empty: from before this was kept.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub incarnation: String,
-    /// The seq from which the owner's copy of its session last said it saw every record
-    /// (`peer_snapshot.rs` `Written`): one past its first record says a record of its prompt's
-    /// life was cut before a write told it, so the proof is not whole, whether or not that copy
-    /// is kept (review of #37284 at 918d2403, F1). 0: none said.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub since: u64,
-}
+#[path = "outbox_compact.rs"]
+mod compact;
+pub use compact::{Proof, ProofRecords};
 
 fn is_zero(n: &u64) -> bool {
     *n == 0

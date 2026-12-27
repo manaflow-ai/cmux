@@ -123,6 +123,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     held: Option<&(dyn Fn() -> bool + Send + Sync)>,
     on_sent: F,
 ) -> Result<Value, RpcError> {
+    if !steer {
+        super::prompt_sender::identify_cloud_prompt(session, turn_id, &mut params);
+    }
     if params.pointer("/_meta/acpmux/sender").is_some()
         && super::inbox::chief_relay(&session.meta())
     {

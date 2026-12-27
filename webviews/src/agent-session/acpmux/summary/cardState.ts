@@ -40,8 +40,12 @@ function readPanelHidden() {
 function setPanelHidden(hidden: boolean) {
   panelHidden = hidden;
   try {
-    if (hidden) globalThis.localStorage?.setItem(PANEL_KEY, "hidden");
-    else globalThis.localStorage?.removeItem(PANEL_KEY);
+    const store = globalThis.localStorage;
+    if (store) {
+      if (hidden) {
+        if (store.getItem(PANEL_KEY) !== "hidden") store.setItem(PANEL_KEY, "hidden");
+      } else if (store.getItem(PANEL_KEY) !== null) store.removeItem(PANEL_KEY);
+    }
   } catch {
     // Storage may be absent (tests, private windows): keep the in-page choice.
   }
@@ -52,24 +56,31 @@ function setPanelHidden(hidden: boolean) {
 /// share one session id.
 export function resetSummaryCards() {
   try {
-    globalThis.localStorage?.removeItem(PANEL_KEY);
+    const store = globalThis.localStorage;
+    if (store && store.getItem(PANEL_KEY) !== null) store.removeItem(PANEL_KEY);
   } catch {
     // Nothing stored.
   }
   setPanelHidden(false);
 }
 
+// One shared storage listener across all mounted summary cards.
+const onPanelStorage = (event: StorageEvent) => {
+  if (event.key !== PANEL_KEY && event.key !== null) return;
+  panelHidden = undefined;
+  for (const listener of panelListeners) listener();
+};
+
 const subscribePanel = (listener: () => void) => {
+  if (panelListeners.size === 0) {
+    globalThis.addEventListener?.("storage", onPanelStorage);
+  }
   panelListeners.add(listener);
-  const storage = (event: StorageEvent) => {
-    if (event.key !== PANEL_KEY && event.key !== null) return;
-    panelHidden = undefined;
-    listener();
-  };
-  globalThis.addEventListener?.("storage", storage);
   return () => {
     panelListeners.delete(listener);
-    globalThis.removeEventListener?.("storage", storage);
+    if (panelListeners.size === 0) {
+      globalThis.removeEventListener?.("storage", onPanelStorage);
+    }
   };
 };
 

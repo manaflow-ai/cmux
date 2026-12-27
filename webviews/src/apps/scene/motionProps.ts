@@ -63,7 +63,11 @@ const springCache = new Map<string, { end: number; easing: string }>();
 export function springLinear(spring: SpringParameters): { end: number; easing: string } {
   const key = `${spring.response}/${spring.dampingFraction}`;
   const cached = springCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    springCache.delete(key);
+    springCache.set(key, cached);
+    return cached;
+  }
   const end = springVisibleEnd(spring);
   // About one point per 60 Hz frame, so an overshoot keeps its peak; at least 12, at most 120.
   const samples = clamp(Math.ceil(end * 60), 12, 120);
@@ -73,7 +77,7 @@ export function springLinear(spring: SpringParameters): { end: number; easing: s
     points.push(String(Math.round(value * 10_000) / 10_000));
   }
   const result = { end, easing: `linear(${points.join(", ")})` };
-  if (springCache.size > 64) springCache.clear();
+  if (springCache.size >= 64) springCache.delete(springCache.keys().next().value!);
   springCache.set(key, result);
   return result;
 }

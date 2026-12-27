@@ -15,9 +15,16 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
 }
 
 async fn chat_with_store(store: Option<Box<dyn crate::store::Store>>) -> (Arc<Hub>, Arc<Session>) {
+    chat_on("fake", store).await
+}
+
+async fn chat_on(
+    name: &str,
+    store: Option<Box<dyn crate::store::Store>>,
+) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
     let fake = crate::manifest_path("/tests/fake_agent.py");
-    let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
+    let cfg = json!({"harnesses": {(name): {"argv": ["python3", fake]}}, "defaultHarness": name});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = store.unwrap_or_else(|| {
@@ -47,6 +54,25 @@ fn prompt(
     let blocks = vec![json!({"type": "text", "text": text})];
     let (hub, s) = (hub.clone(), s.clone());
     tokio::spawn(async move { hub.prompt_with(&s, blocks, "test", false, opts).await })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_cloud_receives_the_accepted_prompt_id() -> Result<()> {
+    for name in ["fake", crate::config::CLOUD_V2_PROFILE] {
+        let (hub, s) = chat_on(name, None).await;
+        let (tx, _) = tokio::sync::oneshot::channel();
+        let sent = prompt(&hub, &s, "submit-1", "hello", tx);
+        let reply = tokio::time::timeout(WAIT, sent).await??;
+        assert!(reply.is_ok(), "{reply:?}");
+        let log = hub.events(&s.id, 0, 1000)?;
+        let request = log
+            .iter()
+            .find(|r| r.dir == "out" && r.kind == "session/prompt")
+            .ok_or_else(|| anyhow::anyhow!("no prompt written for {name}"))?;
+        let id = request.msg.pointer("/params/_meta/acpmux/promptId").and_then(Value::as_str);
+        assert_eq!(id, (name == crate::config::CLOUD_V2_PROFILE).then_some("submit-1"));
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

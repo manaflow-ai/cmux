@@ -71,6 +71,17 @@ export function HarnessStatusCard({
   const copiedTimer = useRef<number | undefined>(undefined);
   const [copiedAll, setCopiedAll] = useState(false);
   const allTimer = useRef<number | undefined>(undefined);
+  const mounted = useRef(true);
+  const fieldCopyRequest = useRef(0);
+  const allCopyRequest = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      fieldCopyRequest.current += 1;
+      allCopyRequest.current += 1;
+    };
+  }, []);
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
   useEffect(() => () => window.clearTimeout(allTimer.current), []);
   if (!summary) return null;
@@ -110,16 +121,30 @@ export function HarnessStatusCard({
       // field just because the browser emits a click after the selection ends.
       return;
     }
-    if (!(await copyTextResult(value))) return;
+    const requestId = ++fieldCopyRequest.current;
+    const ok = await copyTextResult(value);
+    if (!mounted.current || fieldCopyRequest.current !== requestId) return;
     window.clearTimeout(copiedTimer.current);
-    setCopiedField(label);
-    copiedTimer.current = window.setTimeout(() => setCopiedField(undefined), 1200);
+    copiedTimer.current = undefined;
+    setCopiedField(ok ? label : undefined);
+    if (ok) {
+      copiedTimer.current = window.setTimeout(() => {
+        if (mounted.current && fieldCopyRequest.current === requestId) setCopiedField(undefined);
+      }, 1200);
+    }
   };
   const copyAll = async () => {
-    if (!(await copyTextResult(statusCardCopyText(fields)))) return;
+    const requestId = ++allCopyRequest.current;
+    const ok = await copyTextResult(statusCardCopyText(fields));
+    if (!mounted.current || allCopyRequest.current !== requestId) return;
     window.clearTimeout(allTimer.current);
-    setCopiedAll(true);
-    allTimer.current = window.setTimeout(() => setCopiedAll(false), 1200);
+    allTimer.current = undefined;
+    setCopiedAll(ok);
+    if (ok) {
+      allTimer.current = window.setTimeout(() => {
+        if (mounted.current && allCopyRequest.current === requestId) setCopiedAll(false);
+      }, 1200);
+    }
   };
   return (
     <section className="acpmux-harness-status" aria-label={t("status.label")}>

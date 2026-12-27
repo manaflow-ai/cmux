@@ -44,7 +44,9 @@ function load(): Map<string, number> {
 
 function save(all: Map<string, number>): void {
   try {
-    storage()?.setItem(STORAGE_KEY, JSON.stringify([...all]));
+    const store = storage();
+    const raw = JSON.stringify([...all]);
+    if (store && store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // A full or refused store keeps the offset for this page only.
   }

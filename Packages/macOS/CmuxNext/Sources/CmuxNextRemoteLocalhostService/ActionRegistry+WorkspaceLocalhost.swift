@@ -50,9 +50,19 @@ extension ActionRegistry {
     /// The workspace's name for the sheet: one quoted line, so a name an
     /// agent chose cannot read as part of the question.
     private static func quoted(_ name: String) -> String {
-        let line = name.split(whereSeparator: \.isNewline).joined(separator: " ")
-        let shown = line.count > 60 ? String(line.prefix(59)) + "\u{2026}" : line
-        return "\u{201C}\(shown)\u{201D}"
+        var shown = ""; shown.reserveCapacity(64)
+        var count = 0, inNewlines = false, sawContent = false, truncated = false
+        for ch in name {
+            if ch.isNewline { if sawContent { inNewlines = true }; continue }
+            if inNewlines {
+                if count == 60 { truncated = true; break }
+                shown.append(" "); count += 1; inNewlines = false
+            }
+            if count == 60 { truncated = true; break }
+            shown.append(ch); count += 1; sawContent = true
+        }
+        let body = truncated ? String(shown.prefix(59)) + "\u{2026}" : shown
+        return "\u{201C}\(body)\u{201D}"
     }
 
     /// The menu title of a choice, for the sheet.

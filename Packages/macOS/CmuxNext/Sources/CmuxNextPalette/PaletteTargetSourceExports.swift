@@ -1,0 +1,6 @@
+public import CmuxNextActions
+
+public typealias PaletteTargetOption = CmuxNextActions.PaletteTargetOption
+public typealias PaletteTargetRecovery = CmuxNextActions.PaletteTargetRecovery
+public typealias PaletteTargetSource = CmuxNextActions.PaletteTargetSource
+public typealias RefreshingPaletteTargetSource = CmuxNextActions.RefreshingPaletteTargetSource

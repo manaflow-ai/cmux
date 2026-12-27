@@ -11,6 +11,12 @@ import { agentKey } from "../shared/agentKey";
 import { agentBrand } from "../shared/agentBrands.generated";
 import type { SearchWords } from "./modelQuery";
 
+function allocArray<T>(length: number): T[] {
+  const arr: T[] = [];
+  arr.length = length;
+  return arr;
+}
+
 // The composer's model catalog as data (decision M2; contract .cmux-scratch/nx-model-catalog/
 // CONTRACT.md). Three layers meet here: the cmux catalog (the server's projection of the public
 // model feed plus cmux overrides, delivered by the app host, else the snapshot bundled with the
@@ -459,23 +465,61 @@ const NOT_LEVELS = new Set(["default", "ultracode", "ultrathink"]);
 /** The levels among `values` a harness advertised, once each and in its order: every one but the
  *  non-levels. A value no list names is kept beside another level (MiniMax M3's `thinking` beside
  *  `none`); alone it is no choice of a level, and a model that offers only it has none. */
+const EFFORT_ORDER_RANK = new Map<string, number>(EFFORT_ORDER.map((effort, index) => [effort, index]));
+
 export function advertisedEfforts(values: readonly unknown[]): EffortValue[] {
-  const kept = [
-    ...new Set(
-      values.filter(
-        (value): value is string =>
-          typeof value === "string" && value.length > 0 && value.length <= 64 && !NOT_LEVELS.has(value),
-      ),
-    ),
-  ];
-  return kept.length > 1 ? kept : kept.filter((value) => (EFFORT_ORDER as readonly string[]).includes(value));
+  const len = values.length;
+  if (len === 0) return [];
+  const kept: EffortValue[] = [];
+  let seen: Set<string> | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const value = values[i];
+    if (typeof value !== "string" || value.length === 0 || value.length > 64 || NOT_LEVELS.has(value)) continue;
+    if (seen) {
+      if (seen.has(value)) continue;
+      seen.add(value);
+    } else if (kept.length < 12) {
+      if (kept.includes(value)) continue;
+    } else {
+      seen = new Set<string>(kept);
+      if (seen.has(value)) continue;
+      seen.add(value);
+    }
+    kept.push(value);
+  }
+  if (kept.length === 1 && !EFFORT_ORDER_RANK.has(kept[0]!)) return [];
+  return kept;
 }
 
 /** `advertisedEfforts`, the known levels first in their order and the rest after, as advertised. */
 export function orderedEfforts(values: readonly unknown[]): EffortValue[] {
   const kept = advertisedEfforts(values);
-  const known = EFFORT_ORDER.filter((effort) => kept.includes(effort));
-  return [...known, ...kept.filter((effort) => !(EFFORT_ORDER as readonly string[]).includes(effort))];
+  if (kept.length <= 1) return kept;
+  const knownSlots = allocArray<EffortValue | undefined>(EFFORT_ORDER.length);
+  let knownCount = 0;
+  let extra: EffortValue[] | undefined;
+  for (let i = 0; i < kept.length; i += 1) {
+    const effort = kept[i]!;
+    const rank = EFFORT_ORDER_RANK.get(effort);
+    if (rank !== undefined) {
+      knownSlots[rank] = effort;
+      knownCount += 1;
+    } else {
+      extra ??= [];
+      extra.push(effort);
+    }
+  }
+  const out: EffortValue[] = [];
+  if (knownCount > 0) {
+    for (let i = 0; i < knownSlots.length; i += 1) {
+      const slot = knownSlots[i];
+      if (slot !== undefined) out.push(slot);
+    }
+  }
+  if (extra) {
+    for (let i = 0; i < extra.length; i += 1) out.push(extra[i]!);
+  }
+  return out;
 }
 
 /** A host payload when it is a schema 1 catalog, else undefined (the page keeps what it has). */
@@ -541,49 +585,91 @@ function withoutDisabled(harness: CatalogHarness): CatalogHarness {
   };
 }
 
+function hasOwnKeys(obj: Record<string, unknown> | undefined): boolean {
+  if (!obj) return false;
+  for (const key in obj) {
+    if (Object.hasOwn(obj, key)) return true;
+  }
+  return false;
+}
+
 /** Applies cmux.json `agentPane.models` to a catalog. Bad entries are skipped and reported. */
 export function applyUserLayer(catalog: ModelCatalog, user: unknown): ModelCatalog {
   if (!isRecord(user)) return catalog;
-  const diagnostics: { path: string; message: string }[] = [...(catalog.diagnostics ?? [])];
-  const harnessConfig = isRecord(user.harnesses) ? user.harnesses : {};
-  const overrides = isRecord(user.overrides) ? user.overrides : {};
-  const harnesses = catalog.harnesses
-    .filter((harness) => {
-      const config = harnessConfig[harness.id];
-      return !(isRecord(config) && config.hidden === true);
-    })
-    .map((harness, index) => ({
-      harness: withHarnessConfig(harness, harnessConfig[harness.id]),
-      order: orderOf(harnessConfig[harness.id], index),
-    }))
-    .sort((a, b) => a.order - b.order)
-    .map(({ harness }) => harness);
-  for (const [key, raw] of Object.entries(overrides)) {
-    const slash = key.indexOf("/");
-    if (slash <= 0 || slash === key.length - 1 || !isRecord(raw)) {
-      diagnostics.push({
-        path: `agentPane.models.overrides.${key}`,
-        message: 'expected "<harness>/<model>": {…}',
-      });
-      continue;
+  const harnessConfig = isRecord(user.harnesses) ? user.harnesses : undefined;
+  const overrides = isRecord(user.overrides) ? user.overrides : undefined;
+  const hasHarnessCfg = hasOwnKeys(harnessConfig);
+  const hasOvr = hasOwnKeys(overrides);
+  if (!hasHarnessCfg && !hasOvr) return catalog;
+
+  const diagnostics: { path: string; message: string }[] = catalog.diagnostics ? [...catalog.diagnostics] : [];
+  let harnesses: CatalogHarness[];
+  if (hasHarnessCfg) {
+    const entries: Array<{ harness: CatalogHarness; order: number }> = [];
+    let needsSort = false;
+    let prevOrder = -Infinity;
+    for (let i = 0; i < catalog.harnesses.length; i += 1) {
+      const harness = catalog.harnesses[i]!;
+      const config = harnessConfig![harness.id];
+      if (isRecord(config) && config.hidden === true) continue;
+      const order = orderOf(config, entries.length);
+      if (order < prevOrder) needsSort = true;
+      prevOrder = order;
+      entries.push({ harness: withHarnessConfig(harness, config), order });
     }
-    const harnessId = key.slice(0, slash);
-    const modelId = key.slice(slash + 1);
-    for (const harness of harnesses) {
-      if (harnessId === "*" || harnessId === harness.id) applyModelOverride(harness, modelId, raw, harnessId !== "*");
+    if (needsSort) entries.sort((a, b) => a.order - b.order);
+    harnesses = allocArray<CatalogHarness>(entries.length);
+    for (let i = 0; i < entries.length; i += 1) harnesses[i] = entries[i]!.harness;
+  } else {
+    harnesses = catalog.harnesses.slice();
+  }
+
+  if (hasOvr) {
+    const clonedModels = new Set<number>();
+    const ensureMutableHarness = (idx: number): CatalogHarness => {
+      if (!clonedModels.has(idx)) {
+        const current = harnesses[idx]!;
+        harnesses[idx] = { ...current, models: current.models.slice() };
+        clonedModels.add(idx);
+      }
+      return harnesses[idx]!;
+    };
+    for (const [key, raw] of Object.entries(overrides!)) {
+      const slash = key.indexOf("/");
+      if (slash <= 0 || slash === key.length - 1 || !isRecord(raw)) {
+        diagnostics.push({
+          path: `agentPane.models.overrides.${key}`,
+          message: 'expected "<harness>/<model>": {…}',
+        });
+        continue;
+      }
+      const harnessId = key.slice(0, slash);
+      const modelId = key.slice(slash + 1);
+      if (harnessId === "*") {
+        for (let i = 0; i < harnesses.length; i += 1) {
+          applyModelOverride(harnesses[i]!, modelId, raw, false, () => ensureMutableHarness(i));
+        }
+      } else {
+        for (let i = 0; i < harnesses.length; i += 1) {
+          if (harnesses[i]!.id === harnessId) {
+            applyModelOverride(harnesses[i]!, modelId, raw, true, () => ensureMutableHarness(i));
+          }
+        }
+      }
     }
   }
   return { ...catalog, harnesses, ...(diagnostics.length > 0 ? { diagnostics } : {}) };
 }
 
 function withHarnessConfig(harness: CatalogHarness, config: unknown): CatalogHarness {
-  const copy: CatalogHarness = {
-    ...harness,
-    models: harness.models.map((model) => ({ ...model })),
-  };
-  if (!isRecord(config)) return copy;
-  if (typeof config.name === "string" && config.name.trim()) copy.name = config.name.trim();
-  if (typeof config.defaultModel === "string" && config.defaultModel) copy.defaultModel = config.defaultModel;
+  if (!isRecord(config)) return harness;
+  const trimmedName = typeof config.name === "string" ? config.name.trim() : "";
+  const hasName = trimmedName.length > 0;
+  const hasDefault = typeof config.defaultModel === "string" && config.defaultModel.length > 0;
+  if (!hasName && !hasDefault) return harness;
+  const copy: CatalogHarness = { ...harness };
+  if (hasName) copy.name = trimmedName;
+  if (hasDefault) copy.defaultModel = config.defaultModel as string;
   return copy;
 }
 
@@ -600,17 +686,28 @@ function applyModelOverride(
   modelId: string,
   raw: Record<string, unknown>,
   add: boolean,
+  getMutable: () => CatalogHarness,
 ): void {
-  const index = harness.models.findIndex((model) => model.id === modelId || model.aliases?.includes(modelId));
+  const models = harness.models;
+  let index = -1;
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i]!;
+    if (model.id === modelId || (model.aliases !== undefined && model.aliases.includes(modelId))) {
+      index = i;
+      break;
+    }
+  }
   if (raw.hidden === true) {
-    if (index >= 0) harness.models.splice(index, 1);
+    if (index >= 0) getMutable().models.splice(index, 1);
     return;
   }
   const fields = modelFields(raw);
-  if (index >= 0) harness.models[index] = { ...harness.models[index]!, ...fields };
-  else if (add) {
+  if (index >= 0) {
+    const mutable = getMutable();
+    mutable.models[index] = { ...mutable.models[index]!, ...fields };
+  } else if (add) {
     const name = fields.name ?? modelId;
-    harness.models.push({ id: modelId, shortName: name, ...fields, name });
+    getMutable().models.push({ id: modelId, shortName: name, ...fields, name });
   }
 }
 
@@ -648,15 +745,20 @@ type WorkedBest = ReadonlyMap<string, { time: number; at: number }>;
 /// What `workedProfiles` found per list it read, which a list made from one in place (sessionIndex.ts
 /// `noteReplaced`) updates at the replaced entries.
 const workedOf = new WeakMap<readonly Worked[], WorkedBest>();
+const workedSortedOf = new WeakMap<readonly Worked[], string[]>();
 
 /** The profiles of the chats whose last turn completed, most recently updated first, each once. */
 export function workedProfiles(sessions: readonly Worked[]) {
   // A stable sort of the completed chats, newest first, and each profile's first: each profile at
   // its newest chat (the first in the list of those as new), ordered by that chat's time, then its
   // place. Kept per profile, so one chat's change costs that chat, not a sort of every listed chat.
+  const cachedSorted = workedSortedOf.get(sessions);
+  if (cachedSorted) return cachedSorted.slice();
   let best = workedOf.get(sessions);
   if (!best) workedOf.set(sessions, (best = workedBest(sessions)));
-  return [...best].sort(([, a], [, b]) => b.time - a.time || a.at - b.at).map(([harness]) => harness);
+  const sorted = [...best].sort(([, a], [, b]) => b.time - a.time || a.at - b.at).map(([harness]) => harness);
+  workedSortedOf.set(sessions, sorted);
+  return sorted.slice();
 }
 
 function workedBest(sessions: readonly Worked[]): WorkedBest {
@@ -708,38 +810,58 @@ export function buildPickerCatalog({
   // A catalog harness whose own profile acpmux lists as no picker choice (`pickerHidden`: the cmux
   // model router, Claude Code's automatic fallback, whose catalog entry is the router's model list)
   // is no harness of the picker either: it drew a second Claude Code tab under DeepSeek.
-  const hiddenProfiles = new Set(
-    acpmux.filter((entry) => !entry.folder && entry.pickable === false).map((entry) => entry.id),
-  );
-  acpmux = acpmux.filter((entry) => !entry.folder && !isModelRouterKind(entry.kind));
+  const hiddenProfiles = new Set<string>();
+  const filteredAcpmux: AcpmuxHarness[] = [];
+  let shared: AcpmuxHarness | undefined;
+  for (let i = 0; i < acpmux.length; i += 1) {
+    const entry = acpmux[i]!;
+    if (entry.folder) continue;
+    if (entry.pickable === false) hiddenProfiles.add(entry.id);
+    if (isModelRouterKind(entry.kind)) continue;
+    filteredAcpmux.push(entry);
+    if (!shared && entry.id === "opencode" && !entry.endpoint && !entry.unavailable) {
+      shared = entry;
+    }
+  }
   // OpenCode exposes a shared menu. Provider tabs must keep the qualified
   // launch id and its own variants, never another provider's default.
-  const shared = acpmux.find((row) => row.id === "opencode" && !row.endpoint && !row.unavailable);
-  acpmux = acpmux.map((row) => {
+  for (let i = 0; i < filteredAcpmux.length; i += 1) {
+    const row = filteredAcpmux[i]!;
+    if (row.endpoint) continue;
     // Saved registry profiles infer the first word as their family. Discovery reports the
     // full id. Match both without folding the separate legacy "kimi" CLI into Kimi Code.
-    if (
-      !row.endpoint &&
-      (row.id === "kimi-code" || row.id === "qwen-code" || row.id === "factory-droid") &&
-      (!row.family || row.family === row.id.split("-")[0])
-    )
-      return { ...row, family: row.id };
-    if (row.endpoint || (row.id !== "openrouter" && row.id !== "github-copilot")) return row;
-    const belongs = (id: string) => id.startsWith(row.id + "/");
+    if (row.id === "kimi-code" || row.id === "qwen-code" || row.id === "factory-droid") {
+      const dash = row.id.indexOf("-");
+      if (!row.family || row.family === row.id.slice(0, dash)) {
+        filteredAcpmux[i] = { ...row, family: row.id };
+      }
+      continue;
+    }
+    if (row.id !== "openrouter" && row.id !== "github-copilot") continue;
+    const prefix = `${row.id}/`;
+    const belongs = (id: string) => id.startsWith(prefix);
     const live =
       session?.harness === row.id
         ? session.configOptions?.find((option) => option.category === "model" || option.id === "model")?.options
         : undefined;
     if (live?.length && live.some((option) => option.value.includes("/"))) {
-      const previous = new Map(row.models.map((model) => [model.id, model]));
-      const models = live
-        .filter((option) => belongs(option.value))
-        .map(({ value, name }) => previous.get(value) ?? { id: value, name: name || value });
-      return { ...row, models, topModels: models.map(({ id }) => id) };
+      const previous = new Map<string, AcpmuxModel>();
+      for (let j = 0; j < row.models.length; j += 1) previous.set(row.models[j]!.id, row.models[j]!);
+      const models: AcpmuxModel[] = [];
+      const topModels: string[] = [];
+      for (let j = 0; j < live.length; j += 1) {
+        const opt = live[j]!;
+        if (!opt.value.startsWith(prefix)) continue;
+        const m = previous.get(opt.value) ?? { id: opt.value, name: opt.name || opt.value };
+        models.push(m);
+        topModels.push(m.id);
+      }
+      filteredAcpmux[i] = { ...row, models, topModels };
+      continue;
     }
-    const own = row.models.filter((model) => belongs(model.id));
+    const own = row.models.filter((model) => model.id.startsWith(prefix));
     const source = own.length || row.topModels !== undefined || !shared ? row : shared;
-    const models = source === row ? own : source.models.filter((model) => belongs(model.id));
+    const models = source === row ? own : source.models.filter((model) => model.id.startsWith(prefix));
     // Named, non-OpenCode profiles may report native ids. Keep their explicit
     // unqualified choices, but never borrow a different provider's ids.
     if (
@@ -747,27 +869,35 @@ export function buildPickerCatalog({
       row.models.length &&
       row.models.every((model) => !model.id.includes("/") && !isDefaultChoice(model))
     )
-      return row;
-    if (!models.length && !row.models.length && row.topModels === undefined) return row;
-    return { ...row, models, topModels: source.topModels?.filter(belongs) ?? models.map((model) => model.id) };
-  });
+      continue;
+    if (!models.length && !row.models.length && row.topModels === undefined) continue;
+    filteredAcpmux[i] = {
+      ...row,
+      models,
+      topModels: source.topModels?.filter(belongs) ?? models.map((model) => model.id),
+    };
+  }
+  acpmux = filteredAcpmux;
   const layered = applyUserLayer(catalog, user);
   const overrides = userOverrides(user);
-  const { names: releaseNameList, keys: releaseNameKeys } = buildReleaseNames(catalog);
+  const sourceIndexes = getCatalogIndexes(catalog);
+  const layeredIndexes = layered === catalog ? sourceIndexes : getCatalogIndexes(layered);
   const join: Join = {
     catalog: layered,
     sourceCatalog: catalog,
     session,
     worked,
-    harnessSettings: isRecord(user) && isRecord(user.harnesses) ? user.harnesses : {},
+    harnessSettings: isRecord(user) && isRecord(user.harnesses) ? user.harnesses : EMPTY_RECORD,
     overrides,
-    hasOverrides: Object.keys(overrides).length > 0,
-    releaseNames: releaseNameList,
-    releaseNameKeys,
-    sourceHarnesses: indexCatalogHarnesses(catalog),
-    sourceCatalogModels: indexCatalogModels(catalog),
-    bundledCatalogModels: bundledCatalogFallback ? indexCatalogModels(bundledCatalogFallback) : undefined,
-    feedModelsByProvider: undefined,
+    hasOverrides: hasOwnKeys(overrides),
+    releaseNameKeys: sourceIndexes.releaseNameKeys,
+    sourceHarnesses: sourceIndexes.sourceHarnesses,
+    sourceCatalogModels: sourceIndexes.sourceCatalogModels,
+    layeredCatalogByFamily: layeredIndexes.catalogByFamily,
+    layeredIndexes,
+    bundledCatalogModels: bundledCatalogFallback
+      ? getCatalogIndexes(bundledCatalogFallback).sourceCatalogModels
+      : undefined,
   };
   const hidden = hiddenHarnesses(user);
   const acpmuxByFamily = new Map<string, Array<{ entry: AcpmuxHarness; index: number }>>();
@@ -822,6 +952,19 @@ export function buildPickerCatalog({
   return { harnesses, provisional, ...(searchWords ? { searchWords } : {}) };
 }
 
+type CatalogIndexes = {
+  releaseNameKeys: Map<string, Set<string>>;
+  sourceHarnesses: Map<string, CatalogHarness>;
+  sourceCatalogModels: Map<string, Map<string, HarnessModel>>;
+  catalogByFamily: Map<string, CatalogHarness>;
+  uninstalledProbeModels?: Map<string, { bundled: ModelCatalog | undefined; models: PickerModel[] }>;
+};
+
+type FeedIndex = {
+  byProvider: Map<string, Array<{ model: AcpmuxModel; order: number }>>;
+  byHarness: Map<string, AcpmuxModel[]>;
+};
+
 type Join = {
   catalog: ModelCatalog;
   /** The unlayered catalog keeps alias declarations that hidden overrides remove from `catalog`. */
@@ -831,93 +974,123 @@ type Join = {
   harnessSettings: Record<string, unknown>;
   overrides: Record<string, Record<string, unknown>>;
   hasOverrides: boolean;
-  /** Each catalog release's own names, before the user layer renames it: what a harness alias's
-   *  reported name is matched against (`foldAliases`). */
-  releaseNames: Map<string, string[]>;
+  /** Each catalog release's normalized names, before the user layer renames it: what a harness
+   *  alias's reported name is matched against (`foldAliases`). */
   releaseNameKeys: Map<string, Set<string>>;
   sourceHarnesses: Map<string, CatalogHarness>;
   sourceCatalogModels: Map<string, Map<string, HarnessModel>>;
+  layeredCatalogByFamily: Map<string, CatalogHarness>;
+  layeredIndexes: CatalogIndexes;
   bundledCatalogModels: Map<string, Map<string, HarnessModel>> | undefined;
-  feedModelsByProvider: Map<string, Array<{ model: AcpmuxModel; order: number }>> | undefined;
 };
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_RECORD: Record<string, unknown> = Object.freeze({});
+const EMPTY_OVERRIDES: Record<string, Record<string, unknown>> = Object.freeze({});
+const EMPTY_PROBED_MAP: ReadonlyMap<string, AcpmuxModel> = new Map();
+const EMPTY_REPORTED_MAP: Map<string, string> = new Map();
 
-function buildReleaseNames(catalog: ModelCatalog): {
-  names: Map<string, string[]>;
-  keys: Map<string, Set<string>>;
-} {
-  const names = new Map<string, string[]>();
-  const keys = new Map<string, Set<string>>();
-  for (const harness of catalog.harnesses) {
-    for (const model of harness.models) {
-      let list = names.get(model.id);
-      if (!list) {
-        list = [];
-        names.set(model.id, list);
+const catalogIndexesOf = new WeakMap<ModelCatalog, CatalogIndexes>();
+const feedIndexOf = new WeakMap<Record<string, ModelInfo>, FeedIndex>();
+
+function getCatalogIndexes(catalog: ModelCatalog): CatalogIndexes {
+  let cached = catalogIndexesOf.get(catalog);
+  if (cached) return cached;
+
+  const releaseNameKeys = new Map<string, Set<string>>();
+  const sourceHarnesses = new Map<string, CatalogHarness>();
+  const sourceCatalogModels = new Map<string, Map<string, HarnessModel>>();
+  const catalogByFamily = new Map<string, CatalogHarness>();
+
+  const harnesses = catalog.harnesses;
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const harness = harnesses[i]!;
+    const firstHarness = !sourceHarnesses.has(harness.id);
+    if (firstHarness) sourceHarnesses.set(harness.id, harness);
+    if (harness.modelSource === "catalog") {
+      for (let j = 0; j < harness.families.length; j += 1) {
+        const fam = harness.families[j]!;
+        if (!catalogByFamily.has(fam)) catalogByFamily.set(fam, harness);
       }
-      let keySet = keys.get(model.id);
+    }
+    let byModel: Map<string, HarnessModel> | undefined;
+    if (firstHarness) {
+      byModel = new Map<string, HarnessModel>();
+      sourceCatalogModels.set(harness.id, byModel);
+    }
+    const models = harness.models;
+    for (let j = 0; j < models.length; j += 1) {
+      const model = models[j]!;
+      if (byModel && !byModel.has(model.id)) byModel.set(model.id, model);
+      let keySet = releaseNameKeys.get(model.id);
       if (!keySet) {
         keySet = new Set();
-        keys.set(model.id, keySet);
+        releaseNameKeys.set(model.id, keySet);
       }
       if (model.name) {
-        list.push(model.name);
         const k = nameKey(model.name);
         if (k) keySet.add(k);
       }
       if (model.shortName) {
-        list.push(model.shortName);
         const k = nameKey(model.shortName);
         if (k) keySet.add(k);
       }
     }
   }
-  return { names, keys };
-}
 
-function indexCatalogHarnesses(catalog: ModelCatalog): Map<string, CatalogHarness> {
-  const map = new Map<string, CatalogHarness>();
-  for (const harness of catalog.harnesses) {
-    if (!map.has(harness.id)) map.set(harness.id, harness);
-  }
-  return map;
-}
-
-function indexCatalogModels(catalog: ModelCatalog): Map<string, Map<string, HarnessModel>> {
-  const byHarness = new Map<string, Map<string, HarnessModel>>();
-  for (const harness of catalog.harnesses) {
-    if (byHarness.has(harness.id)) continue;
-    const byModel = new Map<string, HarnessModel>();
-    for (const model of harness.models) {
-      if (!byModel.has(model.id)) byModel.set(model.id, model);
-    }
-    byHarness.set(harness.id, byModel);
-  }
-  return byHarness;
+  cached = { releaseNameKeys, sourceHarnesses, sourceCatalogModels, catalogByFamily };
+  catalogIndexesOf.set(catalog, cached);
+  return cached;
 }
 
 function indexProbedById(probed: readonly AcpmuxModel[]): Map<string, AcpmuxModel> {
   const map = new Map<string, AcpmuxModel>();
-  for (const probe of probed) {
+  for (let i = 0; i < probed.length; i += 1) {
+    const probe = probed[i]!;
     if (!map.has(probe.id)) map.set(probe.id, probe);
   }
   return map;
 }
 
 function userOverrides(user: unknown): Join["overrides"] {
-  const overrides = isRecord(user) && isRecord(user.overrides) ? user.overrides : {};
-  return Object.fromEntries(
-    Object.entries(overrides).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1])),
-  );
+  if (!isRecord(user) || !isRecord(user.overrides)) return EMPTY_OVERRIDES;
+  let out: Record<string, Record<string, unknown>> | undefined;
+  for (const key in user.overrides) {
+    if (!Object.hasOwn(user.overrides, key)) continue;
+    const val = user.overrides[key];
+    if (isRecord(val)) {
+      out ??= {};
+      out[key] = val;
+    }
+  }
+  return out ?? EMPTY_OVERRIDES;
 }
 
-function hiddenHarnesses(user: unknown): Set<string> {
-  const config = isRecord(user) && isRecord(user.harnesses) ? user.harnesses : {};
-  return new Set(
-    Object.entries(config)
-      .filter(([, value]) => isRecord(value) && value.hidden === true)
-      .map(([id]) => id),
+function hiddenHarnesses(user: unknown): ReadonlySet<string> {
+  if (!isRecord(user) || !isRecord(user.harnesses)) return EMPTY_STRING_SET;
+  let out: Set<string> | undefined;
+  for (const id in user.harnesses) {
+    if (!Object.hasOwn(user.harnesses, id)) continue;
+    const value = user.harnesses[id];
+    if (isRecord(value) && value.hidden === true) {
+      out ??= new Set();
+      out.add(id);
+    }
+  }
+  return out ?? EMPTY_STRING_SET;
+}
+
+function probeHasDeclaredFields(probe: AcpmuxModel): boolean {
+  const raw = probe as unknown as Record<string, unknown>;
+  return (
+    raw.shortName !== undefined ||
+    raw.family !== undefined ||
+    raw.efforts !== undefined ||
+    raw.defaultEffort !== undefined ||
+    raw.fast !== undefined ||
+    raw.inlineFast !== undefined ||
+    raw.contextWindow !== undefined ||
+    probe.serviceTiers !== undefined
   );
 }
 
@@ -928,38 +1101,47 @@ function layeredModel(
   probe: AcpmuxModel | undefined,
   join: Join,
 ): HarnessModel & { own?: Own } {
-  if (!probe && !join.hasOverrides) return model;
+  const hasProbeMeta = probe !== undefined && probeHasDeclaredFields(probe);
+  if (!hasProbeMeta && !join.hasOverrides) return model;
   // A profile declares metadata, not the model's identity: its name and provider stay the catalog's.
-  const {
-    name: _name,
-    provider: _provider,
-    ...declared
-  } = probe ? modelFields(probe as unknown as Record<string, unknown>) : {};
-  if (probe?.serviceTiers) declared.serviceTiers = probe.serviceTiers;
-  let fields: Partial<HarnessModel> = {};
+  let declared: Partial<HarnessModel> | undefined;
+  if (hasProbeMeta) {
+    declared = modelFields(probe as unknown as Record<string, unknown>);
+    delete declared.name;
+    delete declared.provider;
+    if (probe!.serviceTiers) declared.serviceTiers = probe!.serviceTiers;
+  }
+  let fields: Partial<HarnessModel> | undefined;
   if (join.hasOverrides) {
     // An override of a catalog alias ("<harness>/opus") is one of its release, as applyUserLayer has it.
-    const user: Record<string, unknown> = {};
+    let user: Record<string, unknown> | undefined;
     if (model.aliases) {
-      for (const alias of model.aliases) {
+      for (let i = 0; i < model.aliases.length; i += 1) {
+        const alias = model.aliases[i]!;
         const star = join.overrides[`*/${alias}`];
-        if (star) Object.assign(user, star);
+        if (star) Object.assign((user ??= {}), star);
         const scoped = join.overrides[`${harnessId}/${alias}`];
-        if (scoped) Object.assign(user, scoped);
+        if (scoped) Object.assign((user ??= {}), scoped);
       }
     }
     const starId = join.overrides[`*/${model.id}`];
-    if (starId) Object.assign(user, starId);
+    if (starId) Object.assign((user ??= {}), starId);
     const scopedId = join.overrides[`${harnessId}/${model.id}`];
-    if (scopedId) Object.assign(user, scopedId);
-    fields = modelFields(user);
+    if (scopedId) Object.assign((user ??= {}), scopedId);
+    if (user) fields = modelFields(user);
   }
-  const own: Own = {
-    ...(model as { own?: Own }).own,
-    ...(declared.efforts || fields.efforts ? { efforts: true } : {}),
-    ...(declared.fast !== undefined || fields.fast !== undefined ? { fast: true } : {}),
-  };
-  return { ...model, ...declared, ...fields, ...(own.efforts || own.fast ? { own } : {}) };
+  if (!declared && !fields) return model;
+  const existingOwn = (model as { own?: Own }).own;
+  const ownEfforts = Boolean(existingOwn?.efforts || declared?.efforts || fields?.efforts);
+  const ownFast = Boolean(existingOwn?.fast || declared?.fast !== undefined || fields?.fast !== undefined);
+  const result: HarnessModel & { own?: Own } = { ...model, ...declared, ...fields };
+  if (ownEfforts || ownFast) {
+    const own: Own = {};
+    if (ownEfforts) own.efforts = true;
+    if (ownFast) own.fast = true;
+    result.own = own;
+  }
+  return result;
 }
 
 function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join: Join): PickerHarness {
@@ -979,65 +1161,113 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     }
   }
   chosen ??= members.find((entry) => entry.id === harness.id) ?? members[0];
-  const probed = chosen?.models ?? (harness.modelSource === "probe" ? feedModels(harness.id, join) : []);
-  const probedById = indexProbedById(probed);
-  const topModelSet = chosen?.topModels ? new Set(chosen.topModels) : undefined;
   const live = session?.harness !== undefined && chosen?.id === session.harness ? session.configOptions : undefined;
   const runs = chosen?.id === session?.harness ? runningModel(session, live) : undefined;
-  // An ACP harness that reported its own menu lists only the catalog models it reported, as acpmux
-  // does (models_view.rs `offered`): Codex names what this account runs, and on a ChatGPT account it
-  // refuses the catalog's gpt-5.6 and gpt-5.5 ("not supported when using Codex with a ChatGPT
-  // account"). Claude Code reports only its current aliases, and its older catalog releases run.
-  const ownMenu =
-    chosen?.topModels !== undefined &&
-    chosen.kind !== CLAUDE_STDIO_KIND &&
-    (harness as CatalogHarness & { runsAnyModel?: boolean }).runsAnyModel !== true
-      ? new Set(probedById.keys())
-      : undefined;
-  const reportedHere = (model: HarnessModel) =>
-    !ownMenu ||
-    ownMenu.has(model.id) ||
-    model.aliases?.some((id) => ownMenu.has(id)) === true ||
-    model.id === runs ||
-    userDeclaresModel(model.id, chosen?.id, harness.id, join);
-  const listed =
-    harness.modelSource === "catalog"
-      ? harness.models.filter(
-          (model) => includeCatalogIdentity(model, chosen, runs, harness.id, join, topModelSet) && reportedHere(model),
-        )
-      : [];
-  const listedById = new Map<string, HarnessModel>();
-  for (const model of listed) if (!listedById.has(model.id)) listedById.set(model.id, model);
-  const reported = reportedNames(probed, live);
-  const hiddenReleases = hiddenReleaseIds(harness.id, harness.id, reported, join);
-  const models: PickerModel[] = listed.map((model) => listedModel(model, harness.id, probedById, join));
-  for (const probe of probed) {
-    if (!includeReportedIdentity(probe, chosen, harness.id, runs, join, topModelSet)) continue;
-    if (listedById.has(probe.id)) continue;
-    if (isHiddenByUser(harness.id, probe.id, join)) continue;
-    if (hiddenReleases.has(probe.id)) continue;
-    models.push(probedModel(probe, harness.id, join));
+  const isUninstalledProbe = chosen === undefined && harness.modelSource === "probe";
+  const probed = chosen?.models ?? (isUninstalledProbe ? feedModels(harness.id, join) : []);
+
+  let offered: PickerModel[];
+  let reported: Map<string, string> = EMPTY_REPORTED_MAP;
+  let ownMenu: ReadonlyMap<string, AcpmuxModel> | undefined;
+
+  if (isUninstalledProbe && runs === undefined && !join.hasOverrides) {
+    const cache = (join.layeredIndexes.uninstalledProbeModels ??= new Map());
+    const hit = cache.get(harness.id);
+    if (hit && hit.bundled === bundledCatalogFallback) {
+      offered = hit.models.slice();
+    } else {
+      const built: PickerModel[] = [];
+      for (let i = 0; i < probed.length; i += 1) {
+        const probe = probed[i]!;
+        if (!includeReportedIdentity(probe, undefined, harness.id, undefined, join, undefined)) continue;
+        built.push(probedModel(probe, harness.id, join));
+      }
+      cache.set(harness.id, { bundled: bundledCatalogFallback, models: built });
+      offered = built.slice();
+    }
+  } else {
+    const topModelSet = chosen?.topModels ? new Set(chosen.topModels) : undefined;
+    const needsProbedById =
+      probed.length > 0 &&
+      (harness.modelSource === "catalog" ||
+        chosen?.topModels !== undefined ||
+        live !== undefined ||
+        runs !== undefined);
+    const probedById = needsProbedById ? indexProbedById(probed) : EMPTY_PROBED_MAP;
+    // An ACP harness that reported its own menu lists only the catalog models it reported, as acpmux
+    // does (models_view.rs `offered`): Codex names what this account runs, and on a ChatGPT account it
+    // refuses the catalog's gpt-5.6 and gpt-5.5 ("not supported when using Codex with a ChatGPT
+    // account"). Claude Code reports only its current aliases, and its older catalog releases run.
+    ownMenu =
+      chosen?.topModels !== undefined &&
+      chosen.kind !== CLAUDE_STDIO_KIND &&
+      (harness as CatalogHarness & { runsAnyModel?: boolean }).runsAnyModel !== true
+        ? probedById
+        : undefined;
+    const listed: HarnessModel[] = [];
+    const listedById = new Map<string, HarnessModel>();
+    if (harness.modelSource === "catalog") {
+      for (let i = 0; i < harness.models.length; i += 1) {
+        const model = harness.models[i]!;
+        if (!includeCatalogIdentity(model, chosen, runs, harness.id, join, topModelSet, probedById)) continue;
+        if (
+          ownMenu &&
+          !ownMenu.has(model.id) &&
+          !(model.aliases !== undefined && model.aliases.some((id) => ownMenu!.has(id))) &&
+          model.id !== runs &&
+          !userDeclaresModel(model.id, chosen?.id, harness.id, join)
+        ) {
+          continue;
+        }
+        listed.push(model);
+        if (!listedById.has(model.id)) listedById.set(model.id, model);
+      }
+    }
+    const needsReported =
+      join.hasOverrides || listedById.size > 0 || chosen?.topModels !== undefined || live !== undefined;
+    reported = needsReported ? reportedNames(probed, live) : EMPTY_REPORTED_MAP;
+    const hiddenReleases = join.hasOverrides
+      ? hiddenReleaseIds(harness.id, harness.id, reported, join)
+      : EMPTY_STRING_SET;
+    const models: PickerModel[] = allocArray<PickerModel>(listed.length);
+    for (let i = 0; i < listed.length; i += 1) {
+      models[i] = listedModel(listed[i]!, harness.id, probedById, join);
+    }
+    for (let i = 0; i < probed.length; i += 1) {
+      const probe = probed[i]!;
+      if (!includeReportedIdentity(probe, chosen, harness.id, runs, join, topModelSet)) continue;
+      if (listedById.has(probe.id)) continue;
+      if (isHiddenByUser(harness.id, probe.id, join)) continue;
+      if (hiddenReleases.has(probe.id)) continue;
+      models.push(probedModel(probe, harness.id, join));
+    }
+    addSessionModels(
+      sessionMenu(live, chosen, runs),
+      harness.id,
+      listedById,
+      join,
+      probedById,
+      runs,
+      hiddenReleases,
+      models,
+    );
+    const releases = listedById.size > 0 ? models.filter((model) => listedById.has(model.id)) : [];
+    offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
+      aliasRow(listedById, release, alias, harness.id, probedById, join),
+    );
   }
-  addSessionModels(
-    sessionMenu(live, chosen, runs),
-    harness.id,
-    listedById,
-    join,
-    probedById,
-    runs,
-    hiddenReleases,
-    models,
-  );
-  const releases = listedById.size > 0 ? models.filter((model) => listedById.has(model.id)) : [];
-  const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
-    aliasRow(listedById, release, alias, harness.id, probedById, join),
-  );
   // A signed-in menu can replace the catalog default or omit an install-time fallback.
   // Keep the account's choice inside the models this picker can actually offer.
   const settings = join.harnessSettings[harness.id];
   const preferred = isRecord(settings) && typeof settings.defaultModel === "string" ? settings.defaultModel : undefined;
-  const available = (id: string | undefined) =>
-    id ? offered.find((model) => !model.unavailable && (model.id === id || model.release === id))?.id : undefined;
+  const available = (id: string | undefined) => {
+    if (!id) return undefined;
+    for (let i = 0; i < offered.length; i += 1) {
+      const model = offered[i]!;
+      if (!model.unavailable && (model.id === id || model.release === id)) return model.id;
+    }
+    return undefined;
+  };
   const defaultModel =
     available(preferred) ??
     available(probed.find((model) => model.isDefault)?.id) ??
@@ -1081,11 +1311,14 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
 function feedModels(harnessId: string, join: Join): AcpmuxModel[] {
   const providers = FEED_PROVIDERS[harnessId];
   if (!providers || providers.length === 0) return [];
-  let byProvider = join.feedModelsByProvider;
-  if (!byProvider) {
-    byProvider = new Map();
+  const catalogModels = join.catalog.models;
+  let feedIndex = feedIndexOf.get(catalogModels);
+  if (!feedIndex) {
+    const byProvider = new Map<string, Array<{ model: AcpmuxModel; order: number }>>();
     let order = 0;
-    for (const [id, info] of Object.entries(join.catalog.models)) {
+    for (const id in catalogModels) {
+      if (!Object.hasOwn(catalogModels, id)) continue;
+      const info = catalogModels[id]!;
       if (info.status === "deprecated") continue;
       const slash = id.indexOf("/");
       const provider = slash >= 0 ? id.slice(0, slash) : "";
@@ -1094,22 +1327,34 @@ function feedModels(harnessId: string, join: Join): AcpmuxModel[] {
       if (list) list.push(entry);
       else byProvider.set(provider, [entry]);
     }
-    join.feedModelsByProvider = byProvider;
+    feedIndex = { byProvider, byHarness: new Map() };
+    feedIndexOf.set(catalogModels, feedIndex);
   }
+  const cached = feedIndex.byHarness.get(harnessId);
+  if (cached) return cached;
+
+  let result: AcpmuxModel[];
   if (providers.length === 1) {
-    const list = byProvider.get(providers[0]!);
-    return list ? list.map((entry) => entry.model) : [];
+    const list = feedIndex.byProvider.get(providers[0]!);
+    result = list ? list.map((entry) => entry.model) : [];
+  } else {
+    const seen = new Set<string>();
+    const collected: Array<{ model: AcpmuxModel; order: number }> = [];
+    for (let i = 0; i < providers.length; i += 1) {
+      const provider = providers[i]!;
+      if (seen.has(provider)) continue;
+      seen.add(provider);
+      const list = feedIndex.byProvider.get(provider);
+      if (list) {
+        for (let j = 0; j < list.length; j += 1) collected.push(list[j]!);
+      }
+    }
+    if (collected.length > 1) collected.sort((a, b) => a.order - b.order);
+    result = allocArray<AcpmuxModel>(collected.length);
+    for (let i = 0; i < collected.length; i += 1) result[i] = collected[i]!.model;
   }
-  const seen = new Set<string>();
-  const collected: Array<{ model: AcpmuxModel; order: number }> = [];
-  for (const provider of providers) {
-    if (seen.has(provider)) continue;
-    seen.add(provider);
-    const list = byProvider.get(provider);
-    if (list) for (const entry of list) collected.push(entry);
-  }
-  if (collected.length > 1) collected.sort((a, b) => a.order - b.order);
-  return collected.map((entry) => entry.model);
+  feedIndex.byHarness.set(harnessId, result);
+  return result;
 }
 
 function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
@@ -1117,30 +1362,38 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
   const runs = entry.id === join.session?.harness ? runningModel(join.session, live) : undefined;
   // A profile of a catalogued agent ("claude-sr2" is Claude Code) runs that agent's releases: they
   // name the release its session pins, and the aliases the agent names as one fold into it.
-  const key = agentKey(familyOf(entry));
-  const kin = join.catalog.harnesses.find(
-    (harness) =>
-      !entry.endpoint && harness.modelSource === "catalog" && key !== undefined && harness.families.includes(key),
-  );
+  const key = !entry.endpoint ? agentKey(familyOf(entry)) : undefined;
+  const kin = key !== undefined ? join.layeredCatalogByFamily.get(key) : undefined;
   const probedById = indexProbedById(entry.models);
   const topModelSet = entry.topModels ? new Set(entry.topModels) : undefined;
   const reported = reportedNames(entry.models, live);
-  const hiddenReleases = hiddenReleaseIds(entry.id, kin?.id, reported, join);
-  const hiddenReportedKeys = collectHiddenReportedKeys(entry.id, reported, join);
+  const hiddenReleases = join.hasOverrides ? hiddenReleaseIds(entry.id, kin?.id, reported, join) : EMPTY_STRING_SET;
+  const hiddenReportedKeys = join.hasOverrides ? collectHiddenReportedKeys(entry.id, reported, join) : undefined;
+  const kinId = kin?.id ?? entry.id;
   // A release the user hid here, by its id, a catalog alias or an alias the harness reports as it,
   // is not one of this profile's releases (applyUserLayer drops it so from its own harness).
-  const listed = (kin?.models ?? []).filter(
-    (model) =>
-      includeCatalogIdentity(model, entry, runs, kin?.id ?? entry.id, join, topModelSet) &&
-      !isModelHiddenById(entry.id, model, join) &&
-      !matchesAnyReleaseKey(hiddenReportedKeys, model, join),
-  );
+  const listed: HarnessModel[] = [];
   const listedById = new Map<string, HarnessModel>();
-  for (const model of listed) if (!listedById.has(model.id)) listedById.set(model.id, model);
-  const models = entry.models
-    .filter((probe) => includeReportedIdentity(probe, entry, kin?.id ?? entry.id, runs, join, topModelSet))
-    .filter((probe) => !isHiddenByUser(entry.id, probe.id, join) && !hiddenReleases.has(probe.id))
-    .map((probe) => probedModel(probe, entry.id, join, kin?.id));
+  if (kin) {
+    for (let i = 0; i < kin.models.length; i += 1) {
+      const model = kin.models[i]!;
+      if (
+        includeCatalogIdentity(model, entry, runs, kinId, join, topModelSet, probedById) &&
+        !isModelHiddenById(entry.id, model, join) &&
+        !matchesAnyReleaseKey(hiddenReportedKeys, model, join)
+      ) {
+        listed.push(model);
+        if (!listedById.has(model.id)) listedById.set(model.id, model);
+      }
+    }
+  }
+  const models: PickerModel[] = [];
+  for (let i = 0; i < entry.models.length; i += 1) {
+    const probe = entry.models[i]!;
+    if (!includeReportedIdentity(probe, entry, kinId, runs, join, topModelSet)) continue;
+    if (isHiddenByUser(entry.id, probe.id, join) || hiddenReleases.has(probe.id)) continue;
+    models.push(probedModel(probe, entry.id, join, kin?.id));
+  }
   if (join.hasOverrides) {
     const modelIds = new Set(models.map((row) => row.id));
     for (const model of listed) {
@@ -1279,13 +1532,66 @@ function runningModel(session: Join["session"], options: ConfigOptions | undefin
   return session?.model || undefined;
 }
 
+function isAsciiSpace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
+}
+
 /** "Claude Opus 5.5" and "Opus 5.5" name one model. */
-const nameKey = (name: string | undefined) =>
-  name
-    ?.replace(/^claude\s+/i, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+function nameKey(name: string | undefined): string | undefined {
+  if (name === undefined) return undefined;
+  const len = name.length;
+  if (len === 0) return "";
+  let pos = 0;
+  // Strip leading /^claude\s+/i before trimming, matching the regex pipeline exactly.
+  if (
+    len > 6 &&
+    (name.charCodeAt(0) | 32) === 99 &&
+    (name.charCodeAt(1) | 32) === 108 &&
+    (name.charCodeAt(2) | 32) === 97 &&
+    (name.charCodeAt(3) | 32) === 117 &&
+    (name.charCodeAt(4) | 32) === 100 &&
+    (name.charCodeAt(5) | 32) === 101
+  ) {
+    const c6 = name.charCodeAt(6);
+    if (isAsciiSpace(c6)) {
+      pos = 7;
+      while (pos < len && isAsciiSpace(name.charCodeAt(pos))) pos += 1;
+    } else if (c6 >= 128) {
+      return name
+        .replace(/^claude\s+/i, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+    }
+  }
+  while (pos < len && isAsciiSpace(name.charCodeAt(pos))) pos += 1;
+  let end = len;
+  while (end > pos && isAsciiSpace(name.charCodeAt(end - 1))) end -= 1;
+  if (pos >= end) return "";
+
+  let out = "";
+  let inSpace = false;
+  for (let i = pos; i < end; i += 1) {
+    const c = name.charCodeAt(i);
+    if (c >= 128) {
+      return name
+        .replace(/^claude\s+/i, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+    }
+    if (isAsciiSpace(c)) {
+      inSpace = true;
+      continue;
+    }
+    if (inSpace) {
+      out += " ";
+      inSpace = false;
+    }
+    out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : name[i]!;
+  }
+  return out;
+}
 
 /** The names the harness itself gives its models (its probe, then its session's model option),
  *  by id: a user's rename of an alias does not change which release it is. */
@@ -1316,11 +1622,25 @@ function foldAliases(
 ): PickerModel[] {
   if (releases.length === 0) return models;
   const releaseById = new Map<string, PickerModel>();
+  for (let index = 0; index < releases.length; index += 1) {
+    const candidate = releases[index]!;
+    if (!releaseById.has(candidate.id)) releaseById.set(candidate.id, candidate);
+  }
+  let hasAliasCandidate = false;
+  for (let i = 0; i < models.length; i += 1) {
+    if (!releaseById.has(models[i]!.id)) {
+      hasAliasCandidate = true;
+      break;
+    }
+  }
+  if (!hasAliasCandidate) {
+    const running = current !== undefined ? releaseById.get(current) : undefined;
+    return running && !models.some((model) => model.id === running.id) ? [...models, running] : models;
+  }
   const byNameKey = new Map<string, Array<{ release: PickerModel; index: number }>>();
   const wideById = new Map<string, Array<{ release: PickerModel; index: number }>>();
   for (let index = 0; index < releases.length; index += 1) {
     const candidate = releases[index]!;
-    if (!releaseById.has(candidate.id)) releaseById.set(candidate.id, candidate);
     const knownKeys = join.releaseNameKeys.get(candidate.id);
     const entry = { release: candidate, index };
     if (knownKeys) {
@@ -1541,47 +1861,63 @@ function pickerModel(
   const providerName = model.provider ? catalog.providers[model.provider]?.name : undefined;
   const contextWindow = model.contextWindow ?? info?.contextWindow;
   const status = model.status ?? info?.status;
-  return {
+  let search = model.id;
+  if (model.name) search = search ? `${search} ${model.name}` : model.name;
+  if (model.family) search = search ? `${search} ${model.family}` : model.family;
+  if (providerName) search = search ? `${search} ${providerName}` : providerName;
+  if (model.aliases) {
+    for (let i = 0; i < model.aliases.length; i += 1) {
+      const alias = model.aliases[i];
+      if (alias) search = search ? `${search} ${alias}` : alias;
+    }
+  }
+  const out: PickerModel = {
     id: model.id,
     name: model.name,
     shortName: model.shortName || model.name,
-    ...(model.family ? { family: model.family } : {}),
-    ...(providerName ? { providerName } : {}),
     efforts: model.efforts ?? [],
     // Keep provenance when the normalized picker model materializes an omitted capability as [].
     effortsDeclared: model.efforts !== undefined || Boolean(model.own?.efforts),
-    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
     fast: model.fast === true,
-    ...(model.inlineFast === true ? { inlineFast: true } : {}),
-    ...(model.serviceTiers ? { serviceTiers: model.serviceTiers } : {}),
-    ...(contextWindow ? { contextWindow } : {}),
-    ...(info?.reasoning !== undefined ? { reasoning: info.reasoning } : {}),
-    ...(info?.input ? { input: info.input } : {}),
-    ...(status ? { status } : {}),
-    ...(unavailable ? { unavailable, codexUpdateVersion } : {}),
-    ...(model.own ? { own: model.own } : {}),
-    searchText: [model.id, model.name, model.family, providerName, ...(model.aliases ?? [])]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase(),
+    searchText: search.toLowerCase(),
   };
+  if (model.family) out.family = model.family;
+  if (providerName) out.providerName = providerName;
+  if (model.defaultEffort) out.defaultEffort = model.defaultEffort;
+  if (model.inlineFast === true) out.inlineFast = true;
+  if (model.serviceTiers) out.serviceTiers = model.serviceTiers;
+  if (contextWindow) out.contextWindow = contextWindow;
+  if (info?.reasoning !== undefined) out.reasoning = info.reasoning;
+  if (info?.input) out.input = info.input;
+  if (status) out.status = status;
+  if (unavailable) {
+    out.unavailable = unavailable;
+    out.codexUpdateVersion = codexUpdateVersion;
+  }
+  if (model.own) out.own = model.own;
+  return out;
 }
 
 /** A model acpmux probed that the catalog does not list: described by its ref ("provider/model",
  *  as OpenCode and Pi report it) when the catalog knows it, else by the name the harness gave. */
 function probedModel(probe: AcpmuxModel, harnessId: string, join: Join, identityHarnessId = harnessId): PickerModel {
-  const info = join.catalog.models[probe.id];
-  const provider = probe.id.includes("/") ? probe.id.slice(0, probe.id.indexOf("/")) : undefined;
-  const catalogModel = catalogIdentity(probe.id, identityHarnessId, join);
-  const name = info?.name ?? catalogModel?.name ?? probe.name ?? probe.id;
+  const id = probe.id;
+  const info = join.catalog.models[id];
+  const slash = id.indexOf("/");
+  const provider = slash >= 0 ? id.slice(0, slash) : undefined;
+  const catalogModel = catalogIdentity(id, identityHarnessId, join);
+  const name = info?.name ?? catalogModel?.name ?? probe.name ?? id;
   const base: HarnessModel = {
-    id: probe.id,
-    ...(catalogModel?.ref ? { ref: catalogModel.ref } : info ? { ref: probe.id } : {}),
+    id,
     name,
     shortName: catalogModel?.shortName || name,
-    ...(catalogModel?.family || info?.family ? { family: catalogModel?.family || info?.family } : {}),
-    ...(catalogModel?.provider || provider ? { provider: catalogModel?.provider || provider } : {}),
   };
+  const ref = catalogModel?.ref ?? (info ? id : undefined);
+  if (ref) base.ref = ref;
+  const family = catalogModel?.family || info?.family;
+  if (family) base.family = family;
+  const resolvedProvider = catalogModel?.provider || provider;
+  if (resolvedProvider) base.provider = resolvedProvider;
   return pickerModel(
     layeredModel(base, harnessId, probe, join),
     join.catalog,
@@ -1599,10 +1935,22 @@ function includeCatalogIdentity(
   harnessId: string,
   join: Join,
   topModelSet?: ReadonlySet<string>,
+  probedById?: ReadonlyMap<string, AcpmuxModel>,
 ): boolean {
   if (model.id === runs) return true;
   if (userDeclaresModel(model.id, profile?.id, harnessId, join)) return true;
   if (harnessId === "codex" && profile?.topModels !== undefined) {
+    if (probedById) {
+      const direct = probedById.get(model.id);
+      if (direct && includeReportedIdentity(direct, profile, harnessId, runs, join, topModelSet)) return true;
+      if (model.aliases) {
+        for (let i = 0; i < model.aliases.length; i += 1) {
+          const hit = probedById.get(model.aliases[i]!);
+          if (hit && includeReportedIdentity(hit, profile, harnessId, runs, join, topModelSet)) return true;
+        }
+      }
+      return false;
+    }
     return profile.models.some(
       (row) =>
         (row.id === model.id || model.aliases?.includes(row.id)) &&

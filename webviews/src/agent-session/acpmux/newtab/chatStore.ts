@@ -9,6 +9,8 @@
 // store leaves each page its own list, as before. With `agent.pageHost` on each page has its own
 // store, so this is each page's own list again.
 import { useSyncExternalStore } from "react";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { experimentSwitchOn } from "../../../experiments/switches";
 import { pageLanes } from "../schedule";
 import type { AcpmuxSnapshot } from "../model";
@@ -32,6 +34,7 @@ const PUBLISH_MS = 500;
 
 let current: Stored | undefined;
 let loaded = false;
+let stopVisibility: (() => void) | undefined;
 /// The newest list this page received and has not written yet, the window's timer, and when the
 /// last write went out. The timer is armed only for a list that arrives within `PUBLISH_MS` of a
 /// write, for the window's end: a write with nothing after it arms none, so a chat at rest after a
@@ -105,12 +108,7 @@ function materialize(): void {
 
 /// Whether a write's list is worth parsing now: some reader on this page shows it.
 function readNow(): boolean {
-  if (listeners.size === 0) return false;
-  try {
-    return globalThis.document?.visibilityState !== "hidden";
-  } catch {
-    return true;
-  }
+  return listeners.size > 0 && !isPageHidden(globalThis.document);
 }
 
 function onStorage(event: StorageEvent): void {
@@ -151,8 +149,10 @@ function load(): void {
   try {
     globalThis.window?.addEventListener("storage", onStorage);
     globalThis.window?.addEventListener("pagehide", flushPending);
-    globalThis.document?.addEventListener("visibilitychange", flushPending);
-    globalThis.document?.addEventListener("visibilitychange", onShow);
+    stopVisibility = subscribePageVisibilityWake(() => {
+      flushPending();
+      onShow();
+    }, globalThis.document);
   } catch {
     // No window: this page's own writes still reach it.
   }
@@ -443,8 +443,8 @@ export function reloadChatStoreForTests(): void {
   try {
     globalThis.window?.removeEventListener("storage", onStorage);
     globalThis.window?.removeEventListener("pagehide", flushPending);
-    globalThis.document?.removeEventListener("visibilitychange", flushPending);
-    globalThis.document?.removeEventListener("visibilitychange", onShow);
+    stopVisibility?.();
+    stopVisibility = undefined;
   } catch {
     // No window.
   }

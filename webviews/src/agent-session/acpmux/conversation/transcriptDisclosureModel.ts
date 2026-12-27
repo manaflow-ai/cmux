@@ -158,11 +158,7 @@ function save(sessionId: string, key: string, value: boolean, rows?: Iterable<st
     all.delete(evicted);
     invalidateNamed(evicted);
   }
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(storageValue()));
-  } catch {
-    // The in-memory choice still lasts for this page when storage is unavailable.
-  }
+  persistDisclosure(true);
   notifyDisclosure(sessionId, rows);
 }
 
@@ -239,11 +235,7 @@ function forgetInside(
     }
   }
   if (!changed) return;
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(storageValue()));
-  } catch {
-    // The in-memory change still lasts for this page when storage is unavailable.
-  }
+  persistDisclosure(true);
   // The rows the fold holds are the ones whose lines changed (`ids` names them, and its calls).
   notifyDisclosure(sessionId, ids);
 }
@@ -658,12 +650,18 @@ export function resetTranscriptDisclosure(sessionId?: string): void {
     choices = new Map();
     keptThoughtsBySession.clear();
   }
-  try {
-    if (sessionId) globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(storageValue()));
-    else globalThis.localStorage?.removeItem(STORAGE_KEY);
-  } catch {
-    // Nothing to persist.
-  }
+  persistDisclosure(Boolean(sessionId));
   named.clear();
   notifyDisclosure();
+}
+
+function persistDisclosure(keep: boolean): void {
+  try {
+    const store = globalThis.localStorage;
+    if (!store) return;
+    const raw = keep ? JSON.stringify(storageValue()) : null;
+    if (store.getItem(STORAGE_KEY) === raw) return;
+    if (raw !== null) store.setItem(STORAGE_KEY, raw);
+    else store.removeItem(STORAGE_KEY);
+  } catch {}
 }

@@ -239,13 +239,13 @@ export function PromptText({
   useLayoutEffect(() => {
     const node = body.current;
     if (!node) return;
-    // A measure kept from an earlier mount of the same text at the same bubble width (a row
-    // scrolled out and back): the fold is known without laying the text out again. Only a mount's
-    // first measure reads it. A later one means the bubble changed while drawn (a sent pick
-    // opened, say), so it lays the text out, and the kept answers of that row are dropped.
+    // Reuse the kept fold measure for this text/width on first mount (LRU-promoted on hit).
     const kept = (width: number) => {
       const entry = width > 0 ? longPrompts.get(rowId) : undefined;
-      return entry && entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
+      if (!entry) return undefined;
+      longPrompts.delete(rowId);
+      longPrompts.set(rowId, entry);
+      return entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
     };
     let renderedLong = long;
     const read = (width: number): (() => void) | undefined => {

@@ -45,8 +45,12 @@ export function setQueueing(next: boolean) {
   if (next === queueingOn()) return;
   on = next;
   try {
-    if (next) globalThis.localStorage?.removeItem(STORAGE_KEY);
-    else globalThis.localStorage?.setItem(STORAGE_KEY, "off");
+    const store = globalThis.localStorage;
+    if (store) {
+      if (next) {
+        if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
+      } else if (store.getItem(STORAGE_KEY) !== "off") store.setItem(STORAGE_KEY, "off");
+    }
   } catch {
     // A blocked store keeps the choice for this page only.
   }
@@ -55,22 +59,27 @@ export function setQueueing(next: boolean) {
   for (const listener of listeners) listener();
 }
 
+// One shared storage listener across all mounted subscribers so cross-tab changes read storage once.
+function onStorage(event: StorageEvent) {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  on = stored();
+  // Another page's pick is the newest: it stands over the host's last value until the host's push.
+  if (event.key === STORAGE_KEY) notePickedElsewhere(QUEUEING_KEY, on ? null : false);
+  for (const listener of listeners) listener();
+}
+
 function subscribe(listener: () => void) {
+  if (listeners.size === 0) {
+    globalThis.addEventListener?.("storage", onStorage);
+  }
   listeners.add(listener);
-  // Another page (another chat's tab) changed it in this launch.
-  const changed = (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return;
-    on = stored();
-    // Another page's pick is the newest: it stands over the host's last value until the host's push.
-    if (event.key === STORAGE_KEY) notePickedElsewhere(QUEUEING_KEY, on ? null : false);
-    listener();
-  };
-  globalThis.addEventListener?.("storage", changed);
   // The host's value came or changed.
   const unfollow = subscribeChatDisplay(listener);
   return () => {
     listeners.delete(listener);
-    globalThis.removeEventListener?.("storage", changed);
+    if (listeners.size === 0) {
+      globalThis.removeEventListener?.("storage", onStorage);
+    }
     unfollow();
   };
 }

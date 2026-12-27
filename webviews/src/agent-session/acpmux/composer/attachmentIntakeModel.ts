@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import {
   filesFrom,
   filesOnce,
@@ -990,13 +991,12 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   retryRef.current = retry;
   // The pane showing again retries each failing chip at once; a hidden pane retries nothing (autoRetry.ts). A pending retry timer goes with the composer.
   useEffect(() => {
-    const wake = () => {
+    const stopVisibility = subscribePageVisibilityWake(() => {
       autoRetries.wake();
       originalRetries.wake();
-    };
-    document.addEventListener("visibilitychange", wake);
+    });
     return () => {
-      document.removeEventListener("visibilitychange", wake);
+      stopVisibility();
       autoRetries.dispose();
       originalRetries.dispose();
     };

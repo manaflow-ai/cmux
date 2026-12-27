@@ -21,7 +21,6 @@ function storage(): Storage | undefined {
   }
 }
 
-let lastWritten: string | undefined;
 /// The last list read: a streaming turn emits a snapshot per row with the same `sessions` array.
 let lastSessions: AcpmuxSnapshot["sessions"] | undefined;
 /// This Mac's folders kept as the list changes: a chat's change moves its folder, not a sort of every chat's
@@ -36,10 +35,9 @@ export function rememberRecentFolders(snapshot: Pick<AcpmuxSnapshot, "origin" | 
   const folders = recency.of(snapshot.sessions).slice(0, KEPT);
   if (folders.length === 0) return;
   const text = JSON.stringify(folders);
-  if (text === lastWritten) return;
-  lastWritten = text;
   try {
-    storage()?.setItem(KEY, text);
+    const store = storage();
+    if (store && store.getItem(KEY) !== text) store.setItem(KEY, text);
   } catch {
     // A full or blocked store: the next page waits for its own list.
   }
@@ -72,7 +70,6 @@ export function initialRecentProject(
 
 /// A new page's start (tests).
 export function resetRecentProjectForTests(): void {
-  lastWritten = undefined;
   lastSessions = undefined;
   recency = new FolderRecency(localFolder);
 }
