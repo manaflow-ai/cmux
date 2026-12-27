@@ -41,17 +41,38 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const FRESH: Duration = Duration::from_secs(60);
 /// Cap on in-memory usage answers kept per login folder (`LAST`) and persisted account (`KEPT`).
 const MAX_CACHED_ACCOUNTS: usize = 128;
-/// At most this many Codex processes read at once, however many accounts or callers ask.
-static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+/// At most this many Codex app-server processes read at once, however many accounts or callers ask.
+static CODEX_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+/// At most this many Antigravity `agy usage --json` processes read at once (mostly network-bound,
+/// separate from Codex so multi-account Antigravity reads finish in one parallel wave).
+static AGY_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
 /// The last answer per login folder: when it was read (for [`FRESH`]), when in unix ms (the
 /// answer's `updatedAt`), and the `usageLimits`.
 static LAST: LazyLock<Mutex<HashMap<PathBuf, Read>>> = LazyLock::new(Default::default);
+/// Per-key singleflight table so overlapping callers for the same account (Settings, model picker,
+/// rapid refreshes) share one subprocess/network read instead of spawning duplicates.
+type InFlightResult = Result<Read, String>;
+type InFlightRx = tokio::sync::watch::Receiver<Option<InFlightResult>>;
+static IN_FLIGHT: LazyLock<Mutex<HashMap<PathBuf, InFlightRx>>> = LazyLock::new(Default::default);
 
 #[derive(Clone)]
 struct Read {
     at: Instant,
     at_ms: i64,
     limits: Value,
+}
+
+/// Removes `key` from [`IN_FLIGHT`] even if the leader task is cancelled or panics.
+struct InFlightGuard {
+    key: PathBuf,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = IN_FLIGHT.lock() {
+            map.remove(&self.key);
+        }
+    }
 }
 
 fn now_ms() -> i64 {
@@ -121,16 +142,55 @@ async fn keep(id: &str, limits: &Value, at_ms: i64) {
     }
 }
 
+/// Whether a persisted `updatedAt` unix-ms timestamp is still within [`FRESH`] at `now`.
+/// Guards against small forward clock skew (up to 5 s) while rejecting far-future timestamps.
+fn is_fresh_ms(updated_at_ms: i64, now: i64) -> bool {
+    updated_at_ms > 0
+        && updated_at_ms <= now.saturating_add(5_000)
+        && now.saturating_sub(updated_at_ms) < FRESH.as_millis() as i64
+}
+
 /// `id`'s last kept answer, of any age, with no read: null `usageLimits` when none was kept.
+/// Sets `fresh: true` when a non-null reading is still younger than [`FRESH`], so Settings can
+/// skip spawning keychain/live reads on warm opens.
 async fn kept_only(id: &str) -> Value {
     let kept = kept_answers().await;
     let answer = kept.as_ref().and_then(|map| map.get(id));
+    let limits = answer.and_then(|a| a.get("usageLimits")).cloned().unwrap_or(Value::Null);
+    let updated_at = answer.and_then(|a| a.get("updatedAt")).cloned().unwrap_or(Value::Null);
+    let fresh =
+        !limits.is_null() && updated_at.as_i64().is_some_and(|at_ms| is_fresh_ms(at_ms, now_ms()));
     json!({
         "id": id,
-        "usageLimits": answer.and_then(|a| a.get("usageLimits")).cloned().unwrap_or(Value::Null),
-        "updatedAt": answer.and_then(|a| a.get("updatedAt")).cloned().unwrap_or(Value::Null),
+        "usageLimits": limits,
+        "updatedAt": updated_at,
         "kept": true,
+        "fresh": fresh,
     })
+}
+
+/// Returns `id`'s persisted reading if it is non-null and younger than [`FRESH`], warming [`LAST`]
+/// on cold daemon starts so a fresh disk snapshot avoids spawning a CLI or HTTP read.
+async fn kept_fresh(id: &str, key: &Path) -> Option<Read> {
+    let (limits, at_ms) = {
+        let kept = kept_answers().await;
+        let answer = kept.as_ref()?.get(id)?;
+        let limits = answer.get("usageLimits").filter(|v| !v.is_null())?.clone();
+        let at_ms = answer.get("updatedAt").and_then(Value::as_i64)?;
+        (limits, at_ms)
+    };
+    let now_epoch = now_ms();
+    if !is_fresh_ms(at_ms, now_epoch) {
+        return None;
+    }
+    let age = Duration::from_millis(now_epoch.saturating_sub(at_ms).max(0) as u64);
+    let now = Instant::now();
+    let at = now.checked_sub(age).unwrap_or(now);
+    let read = Read { at, at_ms, limits };
+    if let Ok(mut map) = LAST.lock() {
+        record_last(&mut map, key.to_path_buf(), read.clone(), now);
+    }
+    Some(read)
 }
 
 /// The last answer for `key`, of any age.
@@ -138,56 +198,153 @@ fn last(key: &Path) -> Option<Read> {
     LAST.lock().ok().and_then(|last| last.get(key).cloned())
 }
 
-/// Reads `key`'s usage with `read` unless an answer younger than [`FRESH`] is kept. A read that
-/// fails keeps the last answer: the reply names its `error`, marks it `stale` and keeps its
-/// `updatedAt`; with no answer kept, `fallback` is the `usageLimits`, and with no fallback the
-/// read's error is the reply's.
-async fn cached<F>(
+async fn no_fallback() -> Option<Value> {
+    None
+}
+
+async fn stale_or_error<Fb, FbFut>(
+    id: &str,
+    key: &Path,
+    error: String,
+    fallback: Fb,
+) -> Result<Value, RpcError>
+where
+    Fb: FnOnce() -> FbFut,
+    FbFut: std::future::Future<Output = Option<Value>>,
+{
+    if let Some(kept) = last(key) {
+        return Ok(json!({"id": id, "usageLimits": kept.limits,
+            "updatedAt": kept.at_ms, "error": error, "stale": true}));
+    }
+    let mut kept = kept_only(id).await;
+    if kept.get("usageLimits").is_some_and(|limits| !limits.is_null())
+        && let Some(fields) = kept.as_object_mut()
+    {
+        fields.insert("error".into(), json!(error));
+        fields.insert("stale".into(), json!(true));
+        return Ok(kept);
+    }
+    match fallback().await {
+        Some(fallback) => Ok(json!({"id": id, "usageLimits": fallback,
+            "error": error, "stale": true})),
+        None => Err(RpcError::internal(error)),
+    }
+}
+
+/// Reads `key`'s usage with `read` unless an answer younger than [`FRESH`] is kept (in memory or
+/// persisted on disk). Concurrent callers for the same `key` coalesce onto one in-flight read
+/// (singleflight). A read that fails keeps the last answer: the reply names its `error`, marks it
+/// `stale` and keeps its `updatedAt`; with no answer kept, `fallback` is computed lazily for the
+/// `usageLimits`, and with no fallback the read's error is the reply's.
+async fn cached<F, Fb, FbFut>(
     id: &str,
     key: PathBuf,
     read: F,
-    fallback: Option<Value>,
+    fallback: Fb,
 ) -> Result<Value, RpcError>
 where
     F: std::future::Future<Output = Result<Value, String>>,
+    Fb: FnOnce() -> FbFut,
+    FbFut: std::future::Future<Output = Option<Value>>,
 {
     if let Some(kept) = last(&key).filter(|kept| kept.at.elapsed() < FRESH) {
         return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
     }
+    if let Some(kept) = kept_fresh(id, &key).await {
+        return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
+    }
+    // Singleflight: if another caller is already reading `key`, await its result instead of
+    // spawning a second subprocess/network request.
+    let follower = loop {
+        let existing = IN_FLIGHT.lock().ok().and_then(|map| map.get(&key).cloned());
+        if let Some(mut rx) = existing {
+            let outcome = loop {
+                if let Some(res) = rx.borrow().clone() {
+                    break Some(res);
+                }
+                if rx.changed().await.is_err() {
+                    break None;
+                }
+            };
+            if let Some(outcome) = outcome {
+                break Some(outcome);
+            }
+            // Leader was dropped before finishing: re-check cache, then retry claiming leadership.
+            if let Some(kept) = last(&key).filter(|kept| kept.at.elapsed() < FRESH) {
+                return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
+            }
+            continue;
+        }
+        break None;
+    };
+    if let Some(outcome) = follower {
+        return match outcome {
+            Ok(read) => {
+                if !read.limits.is_null() {
+                    keep(id, &read.limits, read.at_ms).await;
+                }
+                Ok(json!({"id": id, "usageLimits": read.limits, "updatedAt": read.at_ms}))
+            }
+            Err(error) => stale_or_error(id, &key, error, fallback).await,
+        };
+    }
+
+    let (tx, _guard) = {
+        let mut map = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        // Re-check inside lock in case another task inserted between the check above and now.
+        if let Some(mut rx) = map.get(&key).cloned() {
+            drop(map);
+            let outcome = loop {
+                if let Some(res) = rx.borrow().clone() {
+                    break Some(res);
+                }
+                if rx.changed().await.is_err() {
+                    break None;
+                }
+            };
+            if let Some(outcome) = outcome {
+                return match outcome {
+                    Ok(read) => {
+                        if !read.limits.is_null() {
+                            keep(id, &read.limits, read.at_ms).await;
+                        }
+                        Ok(json!({"id": id, "usageLimits": read.limits, "updatedAt": read.at_ms}))
+                    }
+                    Err(error) => stale_or_error(id, &key, error, fallback).await,
+                };
+            }
+            // Fall through and become leader if the raced leader dropped without publishing.
+            let mut map = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+            let (tx, rx) = tokio::sync::watch::channel(None);
+            map.insert(key.clone(), rx);
+            (tx, InFlightGuard { key: key.clone() })
+        } else {
+            let (tx, rx) = tokio::sync::watch::channel(None);
+            map.insert(key.clone(), rx);
+            (tx, InFlightGuard { key: key.clone() })
+        }
+    };
+
     match read.await {
         Ok(limits) => {
             let at_ms = now_ms();
+            let now = Instant::now();
+            let entry = Read { at: now, at_ms, limits: limits.clone() };
             if let Ok(mut last) = LAST.lock() {
-                let now = Instant::now();
-                let read = Read { at: now, at_ms, limits: limits.clone() };
-                record_last(&mut last, key, read, now);
+                record_last(&mut last, key.clone(), entry.clone(), now);
             }
             if !limits.is_null() {
                 keep(id, &limits, at_ms).await;
             }
+            let _ = tx.send(Some(Ok(entry)));
             Ok(json!({"id": id, "usageLimits": limits, "updatedAt": at_ms}))
         }
         // A read that fails (an idle Claude login's expired token, a Codex that did not answer)
         // answers the newest numbers it has: this run's, else the ones kept on disk, else what the
         // chats saved, each marked stale with its time.
         Err(error) => {
-            if let Some(kept) = last(&key) {
-                return Ok(json!({"id": id, "usageLimits": kept.limits,
-                    "updatedAt": kept.at_ms, "error": error, "stale": true}));
-            }
-            let mut kept = kept_only(id).await;
-            if kept.get("usageLimits").is_some_and(|limits| !limits.is_null())
-                && let Some(fields) = kept.as_object_mut()
-            {
-                fields.insert("error".into(), json!(error));
-                fields.insert("stale".into(), json!(true));
-                return Ok(kept);
-            }
-            match fallback {
-                Some(fallback) => Ok(json!({"id": id, "usageLimits": fallback,
-                    "error": error, "stale": true})),
-                None => Err(RpcError::internal(error)),
-            }
+            let _ = tx.send(Some(Err(error.clone())));
+            stale_or_error(id, &key, error, fallback).await
         }
     }
 }
@@ -238,7 +395,7 @@ pub(super) async fn handle(
         Target::Read(home) => home,
     };
     let read = async { read(configured, &home).await.map_err(|e| e.message) };
-    cached(&id, home.clone(), read, None).await
+    cached(&id, home.clone(), read, no_fallback).await
 }
 
 /// A Claude login's usage: Anthropic's own read with the login's credentials
@@ -262,8 +419,7 @@ async fn claude(
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?,
     };
-    let saved = hub.claude_account_usage(home.as_deref(), now_ms() / 1000).await;
-    let key = home.unwrap_or_else(|| PathBuf::from("claude-login"));
+    let key = home.clone().unwrap_or_else(|| PathBuf::from("claude-login"));
     let Some(credentials) = credentials else {
         // No credentials here (the picker asks without them): this run's last read, else the one
         // kept on disk, else what the chats saved.
@@ -274,10 +430,19 @@ async fn claude(
         if kept.get("usageLimits").is_some_and(|limits| !limits.is_null()) {
             return Ok(kept);
         }
+        let saved = hub.claude_account_usage(home.as_deref(), now_ms() / 1000).await;
         return Ok(json!({"id": id, "usageLimits": saved}));
     };
     let read = claude_usage::read(&credentials, now_ms());
-    cached(&id, key, read, Some(saved.unwrap_or(Value::Null))).await
+    let fallback_home = home;
+    cached(&id, key, read, move || async move {
+        Some(
+            hub.claude_account_usage(fallback_home.as_deref(), now_ms() / 1000)
+                .await
+                .unwrap_or(Value::Null),
+        )
+    })
+    .await
 }
 
 /// Antigravity's own login's usage: agy's answer, read again only after [`FRESH`]. agy not
@@ -312,11 +477,11 @@ async fn antigravity(
         return Ok(json!({"id": id, "usageLimits": null, "skipped": "signedOut"}));
     }
     let read = async {
-        let _turn = READS.acquire().await.map_err(|e| e.to_string())?;
+        let _turn = AGY_READS.acquire().await.map_err(|e| e.to_string())?;
         let home = dirs::home_dir().unwrap_or_else(|| store.clone());
         antigravity_usage::read(&cli, &home, account_home.as_deref()).await.map_err(|e| e.message)
     };
-    cached(&id, store.clone(), read, None).await
+    cached(&id, store.clone(), read, no_fallback).await
 }
 
 /// The login folder of account `id`, or why its usage is not read.
@@ -410,7 +575,7 @@ async fn read_with(
     home: &Path,
     mut env: BTreeMap<String, String>,
 ) -> Result<Value, RpcError> {
-    let _turn = READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
+    let _turn = CODEX_READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
     let mut argv = program;
     argv.extend(["-c".to_owned(), "cli_auth_credentials_store=\"file\"".to_owned()]);
     env.insert("CODEX_HOME".to_owned(), home.display().to_string());

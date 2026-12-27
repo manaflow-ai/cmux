@@ -9,10 +9,37 @@ import { timeLeft, usageCells, type UsageWindow } from "../../shared/accountUsag
 import { t } from "../strings";
 import { Tooltip } from "../../../ui/Tooltip";
 
-export function AccountUsageCells({ usage, nowMs }: { usage: AcpmuxUsageLimits | null | undefined; nowMs: number }) {
+export function AccountUsageCells({
+  usage,
+  nowMs,
+  pending = false,
+}: {
+  usage: AcpmuxUsageLimits | null | undefined;
+  nowMs: number;
+  pending?: boolean;
+}) {
   const now = Math.floor(nowMs / 1000);
   const cells = usageCells(usage?.windows as UsageWindow[] | undefined, now);
-  if (!cells.length) return null;
+  if (!cells.length) {
+    if (!pending) return null;
+    // Reserve the exact two-column 148 px x 24 px bar geometry while the first usage read is in
+    // flight so rows paint at final width and height with zero layout shift when numbers arrive.
+    return (
+      <div className="models-usage-cells" data-pending="" aria-hidden="true">
+        {(["session", "weekly"] as const).map((id) => (
+          <span className="models-usage-cell" key={id}>
+            <span className="models-usage-head">
+              <span className="models-usage-skeleton-text" />
+              <span className="models-usage-skeleton-value" />
+            </span>
+            <span className="models-usage-bar">
+              <span className="models-usage-bar-fill models-usage-bar-pending" />
+            </span>
+          </span>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="models-usage-cells">
       {cells.map((cell) => {

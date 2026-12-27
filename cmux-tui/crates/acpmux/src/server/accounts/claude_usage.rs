@@ -11,6 +11,7 @@
 //! Claude can renew sends nothing: its usage updates after the next Claude message.
 
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -116,17 +117,27 @@ pub(super) fn from_file(folder: Option<&Path>) -> Option<Credentials> {
     parse(&text)
 }
 
+/// Shared HTTP client for Anthropic OAuth usage reads so concurrent accounts reuse TLS roots
+/// and HTTP/2 connections instead of rebuilding a client per account.
+static HTTP_CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
+    crate::happy_dial::http_client()
+        .timeout(READ_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("Claude usage request failed: {e}"))
+});
+
+fn http_client() -> Result<&'static reqwest::Client, String> {
+    HTTP_CLIENT.as_ref().map_err(Clone::clone)
+}
+
 /// One usage read with `credentials`: the login's `usageLimits` (null when it names no window),
 /// or the person-facing reason it has none now.
 pub(super) async fn read(credentials: &Credentials, now_ms: i64) -> Result<Value, String> {
     if credentials.expires_at_ms.is_some_and(|at| at <= now_ms) {
         return Err(if credentials.renewable { RENEWS } else { EXPIRED }.to_owned());
     }
-    let client = crate::happy_dial::http_client()
-        .timeout(READ_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| format!("Claude usage request failed: {e}"))?;
+    let client = http_client()?;
     let response = client
         .get(USAGE_URL)
         .bearer_auth(credentials.token.as_str())

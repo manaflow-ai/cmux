@@ -232,4 +232,61 @@ import Testing
         // Only the refresh's reads: the list and the usage of each signed-in Codex account.
         #expect(h.calls.withLock { $0 }.allSatisfy { ["_acpmux/accounts", "_acpmux/account/usage"].contains($0.method) })
     }
+
+    /// When `keptOnly` reports a fresh cached snapshot (`fresh: true`), Settings skips the live
+    /// `_acpmux/account/usage` read (and Keychain lookup) completely and clears `usagePending`.
+    @Test func freshKeptUsageSkipsRedundantLiveRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-fresh-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
+        let freshReply = Data(#"{"id":"codex-login","kept":true,"fresh":true,"usageLimits":{"windows":[{"id":"session","usedPercent":12,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                let flat = params.compactMapValues { value -> String? in
+                    if let text = value as? String { return text }
+                    if let flag = value as? Bool { return flag ? "true" : "false" }
+                    return nil
+                }
+                calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
+                switch method {
+                case .accounts: return Self.accountsReply
+                case .accountUsage: return freshReply
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+        await harnesses.refresh()
+        #expect(Self.usageAsks(calls) == [
+            ["id": "antigravity-login", "keptOnly": "true"],
+            ["id": "codex-login", "keptOnly": "true"],
+        ])
+        #expect(harnesses.state["usagePending"] == .array([]))
+        let accounts = try #require(harnesses.state["accounts"]?.arrayValue)
+        #expect(accounts[0]["usage"]?["plan"] == .string("pro"))
+    }
+
+    /// Re-opening Models within the fresh window skips redundant usage reads unless `recheck: true`
+    /// is explicitly requested; while an initial unshown read is in flight, `usagePending` names it.
+    @Test func repeatRefreshWithinFreshWindowSkipsUsageUnlessRecheck() async throws {
+        let gate = UsageGate()
+        let h = await make(usageGate: gate, refresh: false)
+        let first = Task { await h.harnesses.refresh() }
+        await gate.untilStarted()
+        let pending = h.harnesses.state["usagePending"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        #expect(pending.contains("codex-login"))
+        await gate.release()
+        await first.value
+        #expect(h.harnesses.state["usagePending"] == .array([]))
+        let countAfterFirst = Self.usageAsks(h.calls).count
+        // Tab switch / non-recheck refresh within 60s must not re-query usage.
+        await h.harnesses.refresh(recheck: false)
+        #expect(Self.usageAsks(h.calls).count == countAfterFirst)
+        // Explicit recheck forces fresh live reads.
+        await h.harnesses.refresh(recheck: true)
+        #expect(Self.usageAsks(h.calls).count > countAfterFirst)
+    }
 }

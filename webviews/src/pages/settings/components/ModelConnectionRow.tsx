@@ -85,6 +85,7 @@ export function ModelConnectionRow({
   onRenameMerged,
   onDisconnectMerged,
   usage,
+  usagePending,
 }: {
   connection: ModelConnection;
   index: number;
@@ -115,6 +116,8 @@ export function ModelConnectionRow({
   onDisconnectMerged?(): void;
   /** The row's plan usage at rest (a stack child's account), drawn under its email. */
   usage?: AcpmuxUsageLimits | null;
+  /** True while this account's first usage read is in flight, reserving fixed-geometry bar slots. */
+  usagePending?: boolean;
   /** The row's place in its stack, from 1: "Account N" names an account with no email. */
   accountNumber?: number;
 }) {
@@ -497,7 +500,7 @@ export function ModelConnectionRow({
         noSep={stackChild}
         status={renameError ?? status}
         warning={renameError ?? warning}
-        aside={usageShown ? <AccountUsageCells usage={usage} nowMs={now} /> : undefined}
+        aside={usageShown ? <AccountUsageCells usage={usage} nowMs={now} pending={usagePending} /> : undefined}
         loading={connecting || checking || signingOut}
         checking={checking}
       >

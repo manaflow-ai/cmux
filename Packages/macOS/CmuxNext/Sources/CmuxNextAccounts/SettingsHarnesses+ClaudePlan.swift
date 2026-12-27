@@ -70,11 +70,19 @@ extension SettingsHarnesses {
     /// Asks each signed-in Claude login (not an API key) for its plan (``ClaudeAuthStatus``), all at once. Only the
     /// newest refresh writes; a login whose answer names no plan keeps none, and with no `claude`
     /// found or no signed-in Claude login no plan is kept (a signed-out login shows none).
-    func readClaudePlans(generation mine: Int) async {
+    func readClaudePlans(generation mine: Int, recheck: Bool = false) async {
         // An API-key route is signed in but is no claude.ai login: it has no plan and no folder to ask in.
         let logins = (accounts ?? []).filter { $0.family == "claude" && $0.signedIn && !$0.key }.map { ($0.id, $0.home) }
         guard let claude = claudeProgram, !logins.isEmpty else {
-            claudePlans = [:]
+            claudePlansReadAt = nil
+            claudePlanLogins = []
+            if !claudePlans.isEmpty { claudePlans = [:] }
+            return
+        }
+        let loginKeys = logins.map { "\($0.0)=\($0.1 ?? "")" }
+        if !recheck, let readAt = claudePlansReadAt,
+           readAt.duration(to: .now) < Self.usageFreshWindow,
+           loginKeys == claudePlanLogins {
             return
         }
         let status = claudeStatus ?? { await ClaudeAuthStatus.run(claude: $0, home: $1) }
@@ -87,6 +95,8 @@ extension SettingsHarnesses {
             return found
         }
         guard mine == generation else { return }
-        claudePlans = plans
+        claudePlansReadAt = .now
+        claudePlanLogins = loginKeys
+        if claudePlans != plans { claudePlans = plans }
     }
 }
