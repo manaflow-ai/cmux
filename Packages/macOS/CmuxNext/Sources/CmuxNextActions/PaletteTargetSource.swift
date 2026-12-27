@@ -1,5 +1,4 @@
-public import CmuxNextActions
-public import CmuxNextDesign
+public import CmuxTheme
 
 /// One pickable object for a target argument.
 public struct PaletteTargetOption: Identifiable, Sendable, Hashable {

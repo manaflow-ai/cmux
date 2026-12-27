@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextCompat
 import CmuxNextActions
 public import CmuxNextDesign
 

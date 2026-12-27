@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextBrowserImport
-import CmuxNextDaemon
+import CmuxNextProcessEnvironment
 import CmuxNextDesign
 import CmuxNextImportSuggestions
 import Foundation
@@ -148,7 +148,7 @@ extension ImportSuggestionsCenter {
     /// when it did not run.
     @concurrent nonisolated static func importCLI(_ cli: URL, _ arguments: [String], timeout: Duration = .seconds(60)) async -> Data? {
         do {
-            return try await ProcessRunner.run(executable: cli, arguments: arguments, environment: ProcessInfo.processInfo.environment,
+            return try await ChildProcessRunner.run(executable: cli, arguments: arguments, environment: ProcessInfo.processInfo.environment,
                                                timeout: timeout, clock: ContinuousClock()).stdout
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "import")
