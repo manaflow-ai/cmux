@@ -53,6 +53,7 @@ OPEN = textwrap.dedent('''\
         open(args[args.index("--ready-file") + 1], "w").write("ready display=9 screen=2 frame=1702,1107,1440,900\\n")
     else:
         state["app_pid"] = sleeper()
+        state["inherited"] = {k: v for k, v in os.environ.items() if k.startswith("CMUX_NEXT_CLOUD_") or k == "CMUX_PLATFORM_ORIGIN"}
     json.dump(state, open(state_path, "w"))
 ''')
 
@@ -191,6 +192,14 @@ class SideInstanceParkedLaunchTests(unittest.TestCase):
         for value in values:
             self.assertIn(value, copy)
             self.assertEqual(copy[copy.index(value) - 1], "--env")
+
+    def test_the_backend_of_the_callers_app_does_not_reach_the_copy(self):
+        inherited = {"CMUX_NEXT_CLOUD_RUNTIME": "1", "CMUX_NEXT_CLOUD_ENV": "other", "CMUX_NEXT_CLOUD_BACKEND": "https://other.invalid",
+                     "CMUX_PLATFORM_ORIGIN": "https://other.invalid"}
+        result = self.side("launch", "probe", "--shown", "--env", "CMUX_NEXT_CLOUD_BACKEND=named", **inherited)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.state.read_text())["inherited"], {})
+        self.assertIn("CMUX_NEXT_CLOUD_BACKEND=named", self.copy_open())
 
     def test_bad_environment_refuses_before_launch(self):
         for args in (("--env",), ("--env", "HOME"), ("--env", "=value"), ("--env", "BAD-KEY=value")):

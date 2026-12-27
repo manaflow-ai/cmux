@@ -66,8 +66,12 @@
 #   side-instance.sh seed-chat NAME [--fixture NAME|PATH] [--id ID]
 #                                   put one recorded chat (a sanitized chat-sim fixture) in the copy's acpmux home,
 #                                   so a slot with no signed-in account still shows a transcript (slot_chat_seed.py)
-#   side-instance.sh stop NAME      quit it: the pid launch recorded, then what still runs from the copy
-#                                   (its terminal daemon and helpers outlive the app otherwise)
+#   side-instance.sh stop NAME [--force]
+#                                   quit it: the pid launch recorded, then what still runs from the copy
+#                                   (its terminal daemon and helpers outlive the app otherwise). Refused while
+#                                   macOS still asks to sign in for the copy: the question stays on screen when
+#                                   the app ends. Answer it (Cancel is enough), or pass --force. The copy's
+#                                   terminal holder keeps running, so its terminals are there at the next launch
 #   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
 #                                   the copy's bundled CLI at the copy: CMUX_SOCKET_PATH (its control socket) and
 #                                   CMUX_BUNDLE_ID and CMUX_TAG (its build key, so the CLI derives the copy's
@@ -133,15 +137,16 @@
 #                                   Copies NAME-fN that a killed one left half made, and nobody uses, go then too
 #   side-instance.sh leftovers NAME
 #                                   list those half-made copies, one path per line; removes nothing
-#   side-instance.sh remove NAME [--keep-sign-in]
-#                                   stop it, then delete the folder make wrote and the state the copy
+#   side-instance.sh remove NAME [--keep-sign-in] [--force]
+#                                   stop it (as stop does), end its terminal holder, then delete the folder make wrote and the state the copy
 #                                   kept under its build key (App Support, ~/.acpmux, ~/.cmux/chief:
 #                                   the bundle id plus --<CMUX_TAG>, BuildIdentity.key) and its bundle
 #                                   id (its preferences, caches and web data). --keep-sign-in sets the
 #                                   copy's own Cloud session aside (its credentials.json token stores),
 #                                   and the next make of NAME puts it back when it makes the same
 #                                   identity (the same bundle id): `cmux app try .` remakes its copy each
-#                                   try, and the person signs a copy in once, not every try
+#                                   try, and the person signs a copy in once, not every try. It ends by
+#                                   saying what is left of the copy, and fails when a process is
 #
 # NAME is lower case letters, digits and dashes (try-pr.sh uses pr-N). The copy is
 # $CMUX_SIDE_ROOT/NAME (default ~/Library/Application Support/cmux-side/NAME) and holds:
@@ -196,6 +201,8 @@ buddy="${SIDE_INSTANCE_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/adhoc-seal.sh"
 # shellcheck source=lib/tailnet-guard.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/tailnet-guard.sh"
+
+traces="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/side_instance_traces.py"
 
 cmd="${1:-}"; [[ -n "$cmd" ]] || usage 1; shift
 [[ "$cmd" == -h || "$cmd" == --help ]] && usage
@@ -399,11 +406,47 @@ clear_state() {
   if [[ -n "$account" && "$(cd "$account" 2>/dev/null && pwd -P)" != "$(cd "$HOME" 2>/dev/null && pwd -P)" ]]; then
     homes+=("$account")
   fi
+  # The terminal holder of the copy first: it runs under launchd, from no path of the copy, and ignores TERM. The small
+  # files are listed before the Chief folders go, whose names some of them carry.
+  python3 -I "$traces" end "$bundle" || true
+  local small
+  small="$(python3 -I "$traces" paths "$bundle" "$key" "${homes[@]}" "$dir/home")" || small=""
   for base in "${homes[@]}"; do
     while IFS= read -r path; do
       if [[ -e "$path" ]]; then rm -rf "$path"; fi
     done < <(HOME="$base"; identity_roots "$bundle" "$key"; identity_chief_extra "$bundle" "$key")
   done
+  while IFS= read -r path; do
+    if [[ "$path" == /* && ( -e "$path" || -L "$path" ) ]]; then rm -rf "$path"; fi
+  done < <(printf '%s\n' "$small")
+  cleared+=("$bundle" "$key")
+}
+# What is there now of every identity clear_state cleared in this run, one per line; waits up to 3 s for the last writes.
+cleared=()
+cleared_left() {
+  local i found account
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
+  for _ in 1 2 3 4; do
+    found="$(for ((i = 0; i < ${#cleared[@]}; i += 2)); do
+      python3 -I "$traces" left "${cleared[i]}" "${cleared[i + 1]}" "$HOME" "${account:-$HOME}" || echo "count failed for ${cleared[i]}"
+    done | sort -u)"
+    [[ -n "$found" ]] || return 0
+    /bin/sleep 1
+  done
+  printf '%s\n' "$found"
+}
+# Refuse to end the copy while macOS asks to sign in for it (side_instance_traces.py prompt): the question outlives the app.
+# The recorded pid is asked about also when the app is gone. Not knowable (no log access) is said and does not refuse.
+refuse_open_prompt() {
+  local pid since rc=0
+  pid="$(pid_of)"; [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 0
+  since="$(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$dir/pid")" || return 0
+  python3 -I "$traces" prompt "$pid" "$since" || rc=$?
+  if [[ "$rc" == 1 ]]; then
+    die "macOS still asks to sign in for $name, and that question stays on screen when the copy ends. Answer it (Cancel is enough) and run this again, or pass --force"
+  elif [[ "$rc" != 0 ]]; then
+    echo "side-instance: $name: could not tell whether macOS still asks to sign in for it; look at the screen for a question" >&2
+  fi
 }
 
 # BUNDLE KEY: every data root one identity of a copy keeps, one per line, in a fixed order (two identities' lists
@@ -1235,6 +1278,9 @@ PY
     # 120 s").
     step_keychain
     rm -f "$dir/app.stdout.log" "$dir/app.stderr.log"
+    # A cmux terminal exports the backend its own app chose (LaunchIdentity.cloudSelectionKnobs), and `open` hands it on:
+    # the copy then signed in to that app's backend. Only --env names one for the copy.
+    unset CMUX_NEXT_CLOUD_RUNTIME CMUX_NEXT_CLOUD_ENV CMUX_NEXT_CLOUD_BACKEND CMUX_PLATFORM_ORIGIN
     open_args=(-n --stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log")
     if grep -qx 'fresh=1' "$marker"; then
       fresh_keychain "$dir/home"
@@ -1336,7 +1382,9 @@ PY
     python3 -I "$(dirname "${BASH_SOURCE[0]}")/slot_chat_seed.py" "$seed_account/.acpmux/builds/$seed_key" "$@"
     ;;
   stop)
+    [[ $# == 0 || "$*" == --force ]] || usage 1
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
+    if [[ "${1:-}" != --force ]]; then refuse_open_prompt; fi
     term_s="${SIDE_INSTANCE_STOP_TERM_SECONDS:-8}"
     [[ "$term_s" =~ ^[1-9][0-9]*$ ]] || term_s=8
     helper_term_s="${SIDE_INSTANCE_STOP_HELPER_TERM_SECONDS:-5}"
@@ -1721,15 +1769,16 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     done
     ;;
   remove)
-    keep=""
+    keep="" force=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --keep-sign-in) keep=1; shift ;;
+        --force) force=(--force); shift ;;
         *) usage 1 ;;
       esac
     done
     app_of >/dev/null
-    "$0" stop "$name"
+    "$0" stop "$name" ${force[@]+"${force[@]}"}
     sp="$(spare_dir)"
     if [[ -n "$sp" ]]; then "$0" remove "$(basename "$sp")" >/dev/null || true; fi
     spare_sweep
@@ -1743,7 +1792,12 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
       fi
     done < <(history_list)
     rm -rf "$dir"
-    echo "$name removed"
+    left="$(cleared_left)"
+    if [[ -z "$left" ]]; then echo "$name removed, nothing left"; exit 0; fi
+    echo "$name removed, $(printf '%s\n' "$left" | wc -l | tr -d ' ') left:"
+    printf '%s\n' "$left" | sed 's/^/  /'
+    # A file left is said; a process left, or a count that failed, is an error.
+    if printf '%s\n' "$left" | grep -qv '^file '; then exit 1; fi
     ;;
   *) usage 1 ;;
 esac
