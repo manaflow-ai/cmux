@@ -1,9 +1,9 @@
 import Foundation
 
-/// Zero-regex, zero-allocation UTF-8 byte scanners and lookup tables shared across CmuxNextHangReports.
-nonisolated enum HangReportFastScanners {
+/// Constructable UTF-8 byte validator and encoder shared by CmuxNextHangReports components.
+nonisolated struct HangReportByteValidator: Sendable {
     /// 1 for bytes allowed in report strings and image names (`[A-Za-z0-9 ._+()-]`), else 0.
-    static let safeCharTable: [UInt8] = {
+    private static let safeCharTable: [UInt8] = {
         var t = [UInt8](repeating: 0, count: 128)
         for b in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._+()-".utf8 {
             t[Int(b)] = 1
@@ -12,7 +12,7 @@ nonisolated enum HangReportFastScanners {
     }()
 
     /// 1 for bytes allowed in MetricKit signpost names (`[a-z0-9_.-]`), else 0.
-    static let signpostCharTable: [UInt8] = {
+    private static let signpostCharTable: [UInt8] = {
         var t = [UInt8](repeating: 0, count: 128)
         for b in "abcdefghijklmnopqrstuvwxyz0123456789_.-".utf8 {
             t[Int(b)] = 1
@@ -21,7 +21,7 @@ nonisolated enum HangReportFastScanners {
     }()
 
     /// Hex nibble value (0...15) for ASCII hex digits, 0xFF otherwise.
-    static let hexValueTable: [UInt8] = {
+    private static let hexValueTable: [UInt8] = {
         var t = [UInt8](repeating: 0xFF, count: 128)
         for b in UInt8(0x30)...UInt8(0x39) { t[Int(b)] = b - 0x30 }
         for b in UInt8(0x41)...UInt8(0x46) { t[Int(b)] = b - 0x41 + 10 }
@@ -29,18 +29,25 @@ nonisolated enum HangReportFastScanners {
         return t
     }()
 
-    static let hexUpperDigits: [UInt8] = Array("0123456789ABCDEF".utf8)
+    private static let hexUpperDigits: [UInt8] = Array("0123456789ABCDEF".utf8)
+
+    init() {}
 
     @inline(__always)
-    static func isASCIIDigit(_ b: UInt8) -> Bool {
+    func isASCIIDigit(_ b: UInt8) -> Bool {
         b >= 0x30 && b <= 0x39
+    }
+
+    @inline(__always)
+    func isSafeReportByte(_ b: UInt8) -> Bool {
+        b < 128 && Self.safeCharTable[Int(b)] != 0
     }
 
     /// Parses 4 ASCII hex digits at `base[pos..<pos+4]`, returning nil if truncated or invalid.
     @inline(__always)
-    static func parseHex4(base: UnsafePointer<UInt8>, pos: Int, count: Int) -> UInt32? {
+    func parseHex4(base: UnsafePointer<UInt8>, pos: Int, count: Int) -> UInt32? {
         guard pos &+ 4 <= count else { return nil }
-        let table = hexValueTable
+        let table = Self.hexValueTable
         let b0 = base[pos], b1 = base[pos &+ 1], b2 = base[pos &+ 2], b3 = base[pos &+ 3]
         guard b0 < 128, b1 < 128, b2 < 128, b3 < 128 else { return nil }
         let v0 = table[Int(b0)], v1 = table[Int(b1)], v2 = table[Int(b2)], v3 = table[Int(b3)]
@@ -49,7 +56,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Validates a non-ASCII UTF-8 sequence at `base[pos]` and returns its byte length (2...4), or 0 if invalid.
-    static func validNonASCIIUTF8Length(base: UnsafePointer<UInt8>, pos: Int, count: Int) -> Int {
+    func validNonASCIIUTF8Length(base: UnsafePointer<UInt8>, pos: Int, count: Int) -> Int {
         let b0 = base[pos]
         if b0 >= 0xC2 && b0 <= 0xDF {
             guard pos &+ 2 <= count, (base[pos &+ 1] & 0xC0) == 0x80 else { return 0 }
@@ -75,7 +82,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Encodes a valid Unicode scalar value as UTF-8 bytes into `out`.
-    static func appendUTF8(scalar: UInt32, into out: inout [UInt8]) {
+    func appendUTF8(scalar: UInt32, into out: inout [UInt8]) {
         if scalar < 0x80 {
             out.append(UInt8(scalar))
         } else if scalar < 0x800 {
@@ -94,21 +101,22 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Strict 36-byte UUID check (`8-4-4-4-12` ASCII hex).
-    static func isUUID(utf8 bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+    func isUUID(utf8 bytes: UnsafeBufferPointer<UInt8>) -> Bool {
         guard bytes.count == 36, let base = bytes.baseAddress else { return false }
         guard base[8] == 0x2D, base[13] == 0x2D, base[18] == 0x2D, base[23] == 0x2D else { return false }
+        let table = Self.hexValueTable
         var i = 0
         while i < 36 {
             if i != 8 && i != 13 && i != 18 && i != 23 {
                 let b = base[i]
-                if b >= 128 || hexValueTable[Int(b)] == 0xFF { return false }
+                if b >= 128 || table[Int(b)] == 0xFF { return false }
             }
             i &+= 1
         }
         return true
     }
 
-    static func isUUID(_ value: String) -> Bool {
+    func isUUID(_ value: String) -> Bool {
         guard value.utf8.count == 36 else { return false }
         if let fast = value.utf8.withContiguousStorageIfAvailable({ isUUID(utf8: $0) }) { return fast }
         var copy = value
@@ -116,8 +124,9 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Parses a 36-char ASCII UUID into two big-endian `UInt64`s (16 raw bytes) with zero allocations.
-    static func parseUUIDBytes(_ value: String) -> (UInt64, UInt64)? {
+    func parseUUIDBytes(_ value: String) -> (UInt64, UInt64)? {
         guard value.utf8.count == 36 else { return nil }
+        let table = Self.hexValueTable
         func parse(_ buf: UnsafeBufferPointer<UInt8>) -> (UInt64, UInt64)? {
             guard buf.count == 36, let base = buf.baseAddress else { return nil }
             guard base[8] == 0x2D, base[13] == 0x2D, base[18] == 0x2D, base[23] == 0x2D else { return nil }
@@ -127,7 +136,7 @@ nonisolated enum HangReportFastScanners {
                 if i == 8 || i == 13 || i == 18 || i == 23 { i &+= 1; continue }
                 let b = base[i]
                 if b >= 128 { return nil }
-                let v = hexValueTable[Int(b)]
+                let v = table[Int(b)]
                 if v == 0xFF { return nil }
                 if nibbleIndex < 16 { hi = (hi << 4) | UInt64(v) } else { lo = (lo << 4) | UInt64(v) }
                 nibbleIndex &+= 1; i &+= 1
@@ -140,11 +149,11 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Formats 16 raw UUID bytes (`uuid_t`) into an uppercase 36-char ASCII UUID string.
-    static func formatUUIDBytes(_ raw: uuid_t) -> String {
+    func formatUUIDBytes(_ raw: uuid_t) -> String {
         var copy = raw
+        let hex = Self.hexUpperDigits
         return withUnsafeBytes(of: &copy) { bytes in
             String(unsafeUninitializedCapacity: 36) { out in
-                let hex = hexUpperDigits
                 var dst = 0
                 for i in 0..<16 {
                     if i == 4 || i == 6 || i == 8 || i == 10 { out[dst] = 0x2D; dst &+= 1 }
@@ -159,33 +168,35 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Returns `value` unchanged when no ASCII lowercase letter is present, else `value.uppercased()`.
-    static func uppercasedASCIIHexIfNeeded(_ value: String) -> String {
+    func uppercasedASCIIHexIfNeeded(_ value: String) -> String {
         value.utf8.contains { $0 >= 0x61 && $0 <= 0x7A } ? value.uppercased() : value
     }
 
     /// `^[A-Za-z0-9 ._+()\-]{1,64}$`
-    static func isValidImageName(utf8 bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+    func isValidImageName(utf8 bytes: UnsafeBufferPointer<UInt8>) -> Bool {
         let count = bytes.count
         guard count >= 1 && count <= 64, let base = bytes.baseAddress else { return false }
+        let table = Self.safeCharTable
         var i = 0
         while i < count {
             let b = base[i]
-            if b >= 128 || safeCharTable[Int(b)] == 0 { return false }
+            if b >= 128 || table[Int(b)] == 0 { return false }
             i &+= 1
         }
         return true
     }
 
     /// `^[a-z0-9_.\-]{1,48}$`
-    static func isValidSignpostName(_ name: String) -> Bool {
+    func isValidSignpostName(_ name: String) -> Bool {
         let count = name.utf8.count
         guard count >= 1 && count <= 48 else { return false }
-        for b in name.utf8 where b >= 128 || signpostCharTable[Int(b)] == 0 { return false }
+        let table = Self.signpostCharTable
+        for b in name.utf8 where b >= 128 || table[Int(b)] == 0 { return false }
         return true
     }
 
     /// `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`
-    static func isValidDay(_ day: String) -> Bool {
+    func isValidDay(_ day: String) -> Bool {
         guard day.utf8.count == 10 else { return false }
         func check(_ buf: UnsafeBufferPointer<UInt8>) -> Bool {
             guard buf.count == 10, let b = buf.baseAddress else { return false }
@@ -199,7 +210,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// `^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$`
-    static func isValidVersion(_ version: String) -> Bool {
+    func isValidVersion(_ version: String) -> Bool {
         let count = version.utf8.count
         guard count >= 1 && count <= 27 else { return false }
         var parts = 1, digits = 0
@@ -218,7 +229,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// `^[0-9]{1,20}$`
-    static func isValidBuildDigits(_ build: String) -> Bool {
+    func isValidBuildDigits(_ build: String) -> Bool {
         let count = build.utf8.count
         guard count >= 1 && count <= 20 else { return false }
         for b in build.utf8 where !isASCIIDigit(b) { return false }
@@ -226,7 +237,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Whether `path` starts with `/` and has no empty, `.`, or `..` components.
-    static func isPlainAbsolutePath(_ path: String) -> Bool {
+    func isPlainAbsolutePath(_ path: String) -> Bool {
         func check(_ buf: UnsafeBufferPointer<UInt8>) -> Bool {
             let count = buf.count
             guard count >= 2, let base = buf.baseAddress, base[0] == 0x2F else { return false }
@@ -250,7 +261,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Pure-ASCII run of 32+ letters & digits holding at least one letter and one digit.
-    static func hasTokenRun(asciiUTF8 bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+    func hasTokenRun(asciiUTF8 bytes: UnsafeBufferPointer<UInt8>) -> Bool {
         let count = bytes.count
         guard count >= 32, let base = bytes.baseAddress else { return false }
         var length = 0, hasLetter = false, hasDigit = false, i = 0
@@ -272,7 +283,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// `^Apple M[0-9]{1,2}( (Pro|Max|Ultra))?$` on an already-trimmed string.
-    static func isAppleSiliconBrand(_ trimmed: String) -> Bool {
+    func isAppleSiliconBrand(_ trimmed: String) -> Bool {
         let count = trimmed.utf8.count
         guard count >= 8 && count <= 15 else { return false }
         func check(_ buf: UnsafeBufferPointer<UInt8>) -> Bool {
@@ -300,7 +311,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Case-insensitive `"intel"` check with zero-alloc ASCII fast path and localized fallback.
-    static func containsIntel(_ trimmed: String) -> Bool {
+    func containsIntel(_ trimmed: String) -> Bool {
         let fast: Bool? = trimmed.utf8.withContiguousStorageIfAvailable { buf -> Bool? in
             let count = buf.count
             guard let base = buf.baseAddress else { return false }
@@ -319,7 +330,7 @@ nonisolated enum HangReportFastScanners {
     }
 
     /// Trims leading/trailing whitespace (`CharacterSet.whitespaces`) with zero-alloc ASCII fast path.
-    static func trimWhitespaces(_ raw: String) -> String {
+    func trimWhitespaces(_ raw: String) -> String {
         guard !raw.isEmpty else { return raw }
         let fast: String? = raw.utf8.withContiguousStorageIfAvailable { buf -> String? in
             let count = buf.count

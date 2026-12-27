@@ -37,6 +37,7 @@ public nonisolated struct PrivacyLeakScanner: Sendable {
     public static let maxStringLength = 128
 
     private let rawForbiddenTerms: @Sendable () -> [String]
+    private let validator = HangReportByteValidator()
 
     /// - Parameter forbiddenTerms: Words no string may hold (``ImageClassifier/personalTerms()``);
     ///   terms under 4 letters, and words of the report's own vocabulary, are ignored. Read at
@@ -47,11 +48,21 @@ public nonisolated struct PrivacyLeakScanner: Sendable {
 
     /// Every finding in `json` (empty: safe to send).
     public func findings(in json: Data) -> [Finding] {
-        PrivacyLeakJSONScanner.scan(json, rawTermsProvider: rawForbiddenTerms)
+        guard !json.isEmpty else { return [Finding(path: "$", kind: .notJSON)] }
+        let validator = self.validator
+        let provider = self.rawForbiddenTerms
+        return json.withUnsafeBytes { raw -> [Finding] in
+            let buf = raw.bindMemory(to: UInt8.self)
+            guard let base = buf.baseAddress else { return [Finding(path: "$", kind: .notJSON)] }
+            var scanner = PrivacyLeakJSONScanner(base: base, count: buf.count, validator: validator, rawTermsProvider: provider)
+            guard scanner.parseDocument() else { return [Finding(path: "$", kind: .notJSON)] }
+            return scanner.findings
+        }
     }
 
     /// What is wrong with `text`, nil when it may be sent.
     func kind(of text: String, personal: Bool = true) -> Kind? {
+        let validator = self.validator
         let fast: Kind?? = text.utf8.withContiguousStorageIfAvailable { buf -> Kind?? in
             let len = buf.count
             guard let ptr = buf.baseAddress else { return .some(nil) }
@@ -62,15 +73,14 @@ public nonisolated struct PrivacyLeakScanner: Sendable {
                 i &+= 1
             }
             if len > Self.maxStringLength { return .some(.tooLong) }
-            let table = HangReportFastScanners.safeCharTable
             i = 0
             while i < len {
-                if table[Int(ptr[i])] == 0 { return .some(.unsafeCharacter) }
+                if !validator.isSafeReportByte(ptr[i]) { return .some(.unsafeCharacter) }
                 i &+= 1
             }
-            if len == 36 && HangReportFastScanners.isUUID(utf8: buf) { return .some(nil) }
-            if len >= 32 && HangReportFastScanners.hasTokenRun(asciiUTF8: buf) { return .some(.token) }
-            if personal && PreparedForbiddenTerms.containsForbiddenTerm(asciiUTF8: buf, rawTerms: rawForbiddenTerms()) {
+            if len == 36 && validator.isUUID(utf8: buf) { return .some(nil) }
+            if len >= 32 && validator.hasTokenRun(asciiUTF8: buf) { return .some(.token) }
+            if personal && validator.containsForbiddenTerm(asciiUTF8: buf, rawTerms: rawForbiddenTerms()) {
                 return .some(.personalTerm)
             }
             return .some(nil)
@@ -82,9 +92,10 @@ public nonisolated struct PrivacyLeakScanner: Sendable {
 
     /// A run of 32 or more letters and digits holding both.
     static func hasTokenRun(_ text: String) -> Bool {
+        let validator = HangReportByteValidator()
         let fast: Bool? = text.utf8.withContiguousStorageIfAvailable { buf -> Bool? in
             for b in buf where b >= 0x80 { return nil }
-            return HangReportFastScanners.hasTokenRun(asciiUTF8: buf)
+            return validator.hasTokenRun(asciiUTF8: buf)
         } ?? nil
         if let fast { return fast }
         var length = 0

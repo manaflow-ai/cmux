@@ -6,11 +6,6 @@ import Foundation
 /// report/stack resolution batch (`HangReportBuilder`), preserving lazy evaluation at `init`
 /// while avoiding per-string/per-frame `normalizedTerms` and `lowercased()` allocations.
 nonisolated struct PreparedForbiddenTerms: Sendable {
-    /// NUL-delimited ASCII vocabulary blob matching `ImageClassifier.isOwnWord(_:)`.
-    private static let ownVocabularyBlob: [UInt8] = Array(
-        "cmux next nightly\0ghosttykit\0chromium embedded framework\0metrickit\0watchdog\0stall\0hang\0release\0apple\0intel\0ultra\0other\0arm64\0x86_64".utf8
-    )
-
     let asciiNeedles: [[UInt8]]
     let unicodeNeedles: [String]
     let minASCIILength: Int
@@ -47,8 +42,45 @@ nonisolated struct PreparedForbiddenTerms: Sendable {
         self.firstByteHi = hi
     }
 
+    /// Case-insensitive substring check against pure-ASCII UTF-8 bytes (zero heap allocations).
+    func containsForbiddenTerm(asciiUTF8 bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        let count = bytes.count
+        if asciiNeedles.isEmpty || count < minASCIILength { return false }
+        guard let base = bytes.baseAddress else { return false }
+        let lo = firstByteLo
+        let hi = firstByteHi
+        for index in 0...(count - minASCIILength) {
+            var b = base[index]
+            if b >= 0x41 && b <= 0x5A { b &+= 0x20 }
+            let bit: Bool = b < 64 ? ((lo & (UInt64(1) << UInt64(b))) != 0) : ((hi & (UInt64(1) << UInt64(b &- 64))) != 0)
+            guard bit else { continue }
+            let remaining = count &- index
+            for needle in asciiNeedles {
+                let nCount = needle.count
+                if nCount > remaining || needle[0] != b { continue }
+                var matched = true
+                var j = 1
+                while j < nCount {
+                    var hb = base[index &+ j]
+                    if hb >= 0x41 && hb <= 0x5A { hb &+= 0x20 }
+                    if hb != needle[j] { matched = false; break }
+                    j &+= 1
+                }
+                if matched { return true }
+            }
+        }
+        return false
+    }
+}
+
+extension HangReportByteValidator {
+    /// NUL-delimited ASCII vocabulary blob matching `ImageClassifier.isOwnWord(_:)`.
+    private static let ownVocabularyBlob: [UInt8] = Array(
+        "cmux next nightly\0ghosttykit\0chromium embedded framework\0metrickit\0watchdog\0stall\0hang\0release\0apple\0intel\0ultra\0other\0arm64\0x86_64".utf8
+    )
+
     /// O(1)-allocation ASCII substring check against the report's fixed vocabulary.
-    static func isOwnWord(_ lowered: String) -> Bool {
+    func isOwnWord(_ lowered: String) -> Bool {
         let count = lowered.utf8.count
         guard count > 0, count <= 27 else { return false }
         func check(_ buf: UnsafeBufferPointer<UInt8>) -> Bool {
@@ -57,7 +89,7 @@ nonisolated struct PreparedForbiddenTerms: Sendable {
                 let b = ptr[i]
                 if b == 0 || b >= 0x80 { return false }
             }
-            return ownVocabularyBlob.withUnsafeBufferPointer { blob in
+            return Self.ownVocabularyBlob.withUnsafeBufferPointer { blob in
                 guard let blobBase = blob.baseAddress else { return false }
                 return memmem(blobBase, blob.count, ptr, buf.count) != nil
             }
@@ -67,9 +99,27 @@ nonisolated struct PreparedForbiddenTerms: Sendable {
         return copy.withUTF8(check)
     }
 
+    func isOwnWordCaseInsensitive(ascii buf: UnsafeBufferPointer<UInt8>) -> Bool {
+        let count = buf.count
+        guard count > 0, count <= 27, let ptr = buf.baseAddress else { return false }
+        var lowered = [UInt8](repeating: 0, count: count)
+        for i in 0..<count {
+            var b = ptr[i]
+            if b == 0 { return false }
+            if b >= 0x41 && b <= 0x5A { b &+= 0x20 }
+            lowered[i] = b
+        }
+        return Self.ownVocabularyBlob.withUnsafeBufferPointer { blob in
+            lowered.withUnsafeBufferPointer { needle in
+                guard let blobBase = blob.baseAddress, let needleBase = needle.baseAddress else { return false }
+                return memmem(blobBase, blob.count, needleBase, count) != nil
+            }
+        }
+    }
+
     /// Zero-allocation case-insensitive check of an ASCII haystack directly against un-normalized
-    /// `rawTerms` (used for single-frame `ImageClassifier.sendableName` calls).
-    static func containsForbiddenTerm(asciiUTF8 haystack: UnsafeBufferPointer<UInt8>, rawTerms: [String]) -> Bool {
+    /// `rawTerms` (used for single-frame `ImageClassifier.sendableName` and `PrivacyLeakScanner.kind`).
+    func containsForbiddenTerm(asciiUTF8 haystack: UnsafeBufferPointer<UInt8>, rawTerms: [String]) -> Bool {
         let hCount = haystack.count
         guard hCount >= ImageClassifier.minimumTermLength, let hBase = haystack.baseAddress else { return false }
         for term in rawTerms {
@@ -112,54 +162,6 @@ nonisolated struct PreparedForbiddenTerms: Sendable {
                     let hay = String(decoding: haystack, as: UTF8.self).lowercased()
                     if hay.contains(lowered) { return true }
                 }
-            }
-        }
-        return false
-    }
-
-    private static func isOwnWordCaseInsensitive(ascii buf: UnsafeBufferPointer<UInt8>) -> Bool {
-        let count = buf.count
-        guard count > 0, count <= 27, let ptr = buf.baseAddress else { return false }
-        var lowered = [UInt8](repeating: 0, count: count)
-        for i in 0..<count {
-            var b = ptr[i]
-            if b == 0 { return false }
-            if b >= 0x41 && b <= 0x5A { b &+= 0x20 }
-            lowered[i] = b
-        }
-        return ownVocabularyBlob.withUnsafeBufferPointer { blob in
-            lowered.withUnsafeBufferPointer { needle in
-                guard let blobBase = blob.baseAddress, let needleBase = needle.baseAddress else { return false }
-                return memmem(blobBase, blob.count, needleBase, count) != nil
-            }
-        }
-    }
-
-    /// Case-insensitive substring check against pure-ASCII UTF-8 bytes (zero heap allocations).
-    func containsForbiddenTerm(asciiUTF8 bytes: UnsafeBufferPointer<UInt8>) -> Bool {
-        let count = bytes.count
-        if asciiNeedles.isEmpty || count < minASCIILength { return false }
-        guard let base = bytes.baseAddress else { return false }
-        let lo = firstByteLo
-        let hi = firstByteHi
-        for index in 0...(count - minASCIILength) {
-            var b = base[index]
-            if b >= 0x41 && b <= 0x5A { b &+= 0x20 }
-            let bit: Bool = b < 64 ? ((lo & (UInt64(1) << UInt64(b))) != 0) : ((hi & (UInt64(1) << UInt64(b &- 64))) != 0)
-            guard bit else { continue }
-            let remaining = count &- index
-            for needle in asciiNeedles {
-                let nCount = needle.count
-                if nCount > remaining || needle[0] != b { continue }
-                var matched = true
-                var j = 1
-                while j < nCount {
-                    var hb = base[index &+ j]
-                    if hb >= 0x41 && hb <= 0x5A { hb &+= 0x20 }
-                    if hb != needle[j] { matched = false; break }
-                    j &+= 1
-                }
-                if matched { return true }
             }
         }
         return false

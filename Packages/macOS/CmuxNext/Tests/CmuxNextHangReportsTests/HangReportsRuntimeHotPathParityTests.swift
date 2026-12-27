@@ -364,11 +364,12 @@ struct HangReportsRuntimeHotPathParityTests {
         }
 
         // UUID raw-byte parse & format round-trip + live DyldImageResolver lookup.
+        let validator = HangReportByteValidator()
         for _ in 0..<200 {
             let u = UUID()
-            let parsed = HangReportFastScanners.parseUUIDBytes(u.uuidString.lowercased())
+            let parsed = validator.parseUUIDBytes(u.uuidString.lowercased())
             #expect(parsed != nil)
-            #expect(HangReportFastScanners.formatUUIDBytes(u.uuid) == u.uuidString)
+            #expect(validator.formatUUIDBytes(u.uuid) == u.uuidString)
         }
         let resolver = DyldImageResolver()
         let symAddr = UInt64(UInt(bitPattern: dlsym(UnsafeMutableRawPointer(bitPattern: -2), "malloc")))

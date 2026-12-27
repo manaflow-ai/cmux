@@ -43,6 +43,7 @@ public nonisolated struct HangReportBuilder: Sendable {
     /// Finds the loaded image of an address or UUID.
     public let resolver: any ImageResolving
     private let reader = CallStackTreeReader()
+    private let validator = HangReportByteValidator()
 
     /// Makes the value from its parts.
     public init(classifier: ImageClassifier, resolver: any ImageResolving) {
@@ -90,7 +91,7 @@ public nonisolated struct HangReportBuilder: Sendable {
     private func frames(_ callStackTree: Data, preparedTerms: inout PreparedForbiddenTerms?) -> [HangReportFrame] {
         var loaded: [String: LoadedImage?] = [:]
         return reader.stack(callStackTree).map { raw in
-            let uuid = raw.binaryUUID.map(HangReportFastScanners.uppercasedASCIIHexIfNeeded)
+            let uuid = raw.binaryUUID.map(validator.uppercasedASCIIHexIfNeeded)
             let image = uuid.flatMap { uuid -> LoadedImage? in
                 if let known = loaded[uuid] { return known }
                 let found = resolver.image(uuid: uuid)
@@ -159,18 +160,18 @@ public nonisolated struct HangReportBuilder: Sendable {
 
     /// `yyyy-MM-dd`, else `1970-01-01`.
     static func safeDay(_ day: String) -> String {
-        HangReportFastScanners.isValidDay(day) ? day : "1970-01-01"
+        HangReportByteValidator().isValidDay(day) ? day : "1970-01-01"
     }
 
     /// Digits and dots (at most 4 parts of at most 6 digits), else `0`.
     static func safeVersion(_ version: String) -> String {
-        HangReportFastScanners.isValidVersion(version) ? version : "0"
+        HangReportByteValidator().isValidVersion(version) ? version : "0"
     }
 
     /// A build number: a version, or one run of up to 20 digits (NIGHTLY's `CFBundleVersion` is the
     /// CI run id plus the attempt, about 13 digits); else `0`.
     static func safeBuild(_ build: String) -> String {
-        HangReportFastScanners.isValidBuildDigits(build) ? build : safeVersion(build)
+        HangReportByteValidator().isValidBuildDigits(build) ? build : safeVersion(build)
     }
 
     static func safeApp(_ app: HangReport.App) -> HangReport.App {

@@ -5,6 +5,8 @@ import MachO
 /// ``ImageResolving`` over this process's dyld image list. Runs off the main thread, when a
 /// report or a stall's stack is resolved (it walks load commands and allocates).
 public nonisolated struct DyldImageResolver: ImageResolving {
+    private let validator = HangReportByteValidator()
+
     /// Makes the value from its parts.
     public init() {}
 
@@ -24,7 +26,7 @@ public nonisolated struct DyldImageResolver: ImageResolving {
     /// `dladdr` on the header (under dyld's lock) confirms the image is still loaded and gives
     /// the path of that same image, so a UUID is never paired with another image's path.
     public func image(uuid: String) -> LoadedImage? {
-        guard let wanted = HangReportFastScanners.parseUUIDBytes(uuid) else { return nil }
+        guard let wanted = validator.parseUUIDBytes(uuid) else { return nil }
         for index in 0..<_dyld_image_count() {
             guard let header = _dyld_get_image_header(index) else { continue }
             var info = Dl_info()
@@ -34,7 +36,7 @@ public nonisolated struct DyldImageResolver: ImageResolving {
             guard let (rawUUID, textSize) = Self.parseHeader(hdr64, matchingUUID: wanted) else { continue }
             return LoadedImage(
                 path: String(cString: name),
-                uuid: HangReportFastScanners.formatUUIDBytes(rawUUID),
+                uuid: validator.formatUUIDBytes(rawUUID),
                 base: UInt64(UInt(bitPattern: header)),
                 size: textSize
             )
@@ -48,7 +50,7 @@ public nonisolated struct DyldImageResolver: ImageResolving {
         guard let (rawUUID, textSize) = parseHeader(header, matchingUUID: nil) else { return nil }
         return LoadedImage(
             path: path,
-            uuid: HangReportFastScanners.formatUUIDBytes(rawUUID),
+            uuid: HangReportByteValidator().formatUUIDBytes(rawUUID),
             base: UInt64(UInt(bitPattern: header)),
             size: textSize
         )

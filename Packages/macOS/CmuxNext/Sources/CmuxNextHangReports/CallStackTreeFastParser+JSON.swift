@@ -1,6 +1,6 @@
 import Foundation
 
-extension CallStackTreeFastParser.Parser {
+extension CallStackTreeFastParser {
     mutating func parseUnsignedField(_ out: inout UInt64?) -> Bool {
         guard pos < count else { return false }
         let b = base[pos]
@@ -75,7 +75,7 @@ extension CallStackTreeFastParser.Parser {
         guard pos < count else { return false }
         switch base[pos] {
         case 0x7B:
-            depth &+= 1; guard depth <= CallStackTreeFastParser.maxDepth else { return false }; defer { depth &-= 1 }
+            depth &+= 1; guard depth <= Self.maxDepth else { return false }; defer { depth &-= 1 }
             pos &+= 1; skipWhitespace(); guard pos < count else { return false }
             if base[pos] == 0x7D { pos &+= 1; return true }
             while pos < count {
@@ -90,7 +90,7 @@ extension CallStackTreeFastParser.Parser {
             }
             return false
         case 0x5B:
-            depth &+= 1; guard depth <= CallStackTreeFastParser.maxDepth else { return false }; defer { depth &-= 1 }
+            depth &+= 1; guard depth <= Self.maxDepth else { return false }; defer { depth &-= 1 }
             pos &+= 1; skipWhitespace(); guard pos < count else { return false }
             if base[pos] == 0x5D { pos &+= 1; return true }
             while pos < count {
@@ -118,13 +118,13 @@ extension CallStackTreeFastParser.Parser {
         }
     }
 
-    mutating func scanStringSlice() -> CallStackTreeFastParser.SliceRef? {
+    mutating func scanStringSlice() -> SliceRef? {
         pos &+= 1
         let start = pos
         var hasEscape = false
         while pos < count {
             let b = base[pos]
-            if b == 0x22 { let end = pos; pos &+= 1; return .init(start: start, end: end, hasEscape: hasEscape) }
+            if b == 0x22 { let end = pos; pos &+= 1; return SliceRef(start: start, end: end, hasEscape: hasEscape) }
             if b < 0x20 { return nil }
             if b == 0x5C {
                 hasEscape = true
@@ -132,7 +132,7 @@ extension CallStackTreeFastParser.Parser {
                 continue
             }
             if b < 0x80 { pos &+= 1; continue }
-            let len = HangReportFastScanners.validNonASCIIUTF8Length(base: base, pos: pos, count: count)
+            let len = validator.validNonASCIIUTF8Length(base: base, pos: pos, count: count)
             guard len > 0 else { return nil }
             pos &+= len
         }
@@ -146,12 +146,12 @@ extension CallStackTreeFastParser.Parser {
         case 0x22, 0x5C, 0x2F, 0x62, 0x66, 0x6E, 0x72, 0x74: pos &+= 1; return true
         case 0x75:
             pos &+= 1
-            guard let u1 = HangReportFastScanners.parseHex4(base: base, pos: pos, count: count) else { return false }
+            guard let u1 = validator.parseHex4(base: base, pos: pos, count: count) else { return false }
             pos &+= 4
             if u1 >= 0xD800 && u1 <= 0xDBFF {
                 guard pos &+ 6 <= count, base[pos] == 0x5C, base[pos &+ 1] == 0x75 else { return false }
                 pos &+= 2
-                guard let u2 = HangReportFastScanners.parseHex4(base: base, pos: pos, count: count),
+                guard let u2 = validator.parseHex4(base: base, pos: pos, count: count),
                       u2 >= 0xDC00 && u2 <= 0xDFFF else { return false }
                 pos &+= 4; return true
             }
@@ -160,7 +160,7 @@ extension CallStackTreeFastParser.Parser {
         }
     }
 
-    mutating func sliceEquals(_ slice: CallStackTreeFastParser.SliceRef, _ expected: StaticString) -> Bool {
+    mutating func sliceEquals(_ slice: SliceRef, _ expected: StaticString) -> Bool {
         if !slice.hasEscape {
             let len = slice.end &- slice.start
             guard len == expected.utf8CodeUnitCount else { return false }
@@ -169,7 +169,7 @@ extension CallStackTreeFastParser.Parser {
         return decodeSlice(slice) == String(describing: expected)
     }
 
-    mutating func decodeSlice(_ slice: CallStackTreeFastParser.SliceRef) -> String {
+    mutating func decodeSlice(_ slice: SliceRef) -> String {
         if !slice.hasEscape {
             return String(decoding: UnsafeBufferPointer(start: base.advanced(by: slice.start), count: slice.end &- slice.start), as: UTF8.self)
         }
@@ -190,18 +190,18 @@ extension CallStackTreeFastParser.Parser {
             case 0x74: scratch.append(0x09); p &+= 1
             case 0x75:
                 p &+= 1
-                let u1 = HangReportFastScanners.parseHex4(base: base, pos: p, count: slice.end) ?? 0
+                let u1 = validator.parseHex4(base: base, pos: p, count: slice.end) ?? 0
                 p &+= 4
                 let scalar: UInt32
                 if u1 >= 0xD800 && u1 <= 0xDBFF {
                     p &+= 2
-                    let u2 = HangReportFastScanners.parseHex4(base: base, pos: p, count: slice.end) ?? 0
+                    let u2 = validator.parseHex4(base: base, pos: p, count: slice.end) ?? 0
                     p &+= 4
                     scalar = 0x10000 &+ ((u1 &- 0xD800) << 10) &+ (u2 &- 0xDC00)
                 } else {
                     scalar = u1
                 }
-                HangReportFastScanners.appendUTF8(scalar: scalar, into: &scratch)
+                validator.appendUTF8(scalar: scalar, into: &scratch)
             default: p &+= 1
             }
         }

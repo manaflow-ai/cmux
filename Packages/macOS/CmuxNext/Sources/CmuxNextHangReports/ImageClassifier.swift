@@ -49,6 +49,7 @@ public nonisolated struct ImageClassifier: Sendable {
     private let appBundlePath: String?
     private let rawForbiddenTerms: @Sendable () -> [String]
     private let systemImageExists: @Sendable (String) -> Bool
+    private let validator = HangReportByteValidator()
 
     /// - Parameters:
     ///   - appBundlePath: The running app's bundle (`Bundle.main.bundlePath`); images inside it are ours.
@@ -106,7 +107,7 @@ public nonisolated struct ImageClassifier: Sendable {
             : Self.ownNamePrefixes.contains { name.hasPrefix($0) } ? .ours
             : systemImageExists(name) ? .apple : .other
         guard who != .other, let sent = sendableName(name, preparedTerms: &preparedTerms) else { return .other }
-        return HangReportFrame(image: sent, uuid: HangReportFastScanners.uppercasedASCIIHexIfNeeded(uuid), offset: offset)
+        return HangReportFrame(image: sent, uuid: validator.uppercasedASCIIHexIfNeeded(uuid), offset: offset)
     }
 
     /// Who `path` belongs to.
@@ -123,11 +124,12 @@ public nonisolated struct ImageClassifier: Sendable {
     /// Whether `path` is absolute with no empty, `.` or `..` component (dyld reports a path as it
     /// was given, for example through `DYLD_INSERT_LIBRARIES`).
     static func isPlainAbsolutePath(_ path: String) -> Bool {
-        HangReportFastScanners.isPlainAbsolutePath(path)
+        HangReportByteValidator().isPlainAbsolutePath(path)
     }
 
     /// The last path component of `path` when it may be sent, else nil.
     func sendableName(_ path: String) -> String? {
+        let validator = self.validator
         func extract(_ buf: UnsafeBufferPointer<UInt8>) -> String? {
             guard let base = buf.baseAddress else { return nil }
             var end = buf.count
@@ -136,8 +138,8 @@ public nonisolated struct ImageClassifier: Sendable {
             var start = end
             while start > 0 && base[start &- 1] != 0x2F { start &-= 1 }
             let slice = UnsafeBufferPointer(start: base.advanced(by: start), count: end &- start)
-            guard HangReportFastScanners.isValidImageName(utf8: slice) else { return nil }
-            guard !PreparedForbiddenTerms.containsForbiddenTerm(asciiUTF8: slice, rawTerms: rawForbiddenTerms()) else { return nil }
+            guard validator.isValidImageName(utf8: slice) else { return nil }
+            guard !validator.containsForbiddenTerm(asciiUTF8: slice, rawTerms: rawForbiddenTerms()) else { return nil }
             if start == 0 && end == buf.count { return path }
             return String(decoding: slice, as: UTF8.self)
         }
@@ -147,6 +149,7 @@ public nonisolated struct ImageClassifier: Sendable {
     }
 
     func sendableName(_ path: String, preparedTerms: inout PreparedForbiddenTerms?) -> String? {
+        let validator = self.validator
         func extract(_ buf: UnsafeBufferPointer<UInt8>) -> String? {
             guard let base = buf.baseAddress else { return nil }
             var end = buf.count
@@ -155,7 +158,7 @@ public nonisolated struct ImageClassifier: Sendable {
             var start = end
             while start > 0 && base[start &- 1] != 0x2F { start &-= 1 }
             let slice = UnsafeBufferPointer(start: base.advanced(by: start), count: end &- start)
-            guard HangReportFastScanners.isValidImageName(utf8: slice) else { return nil }
+            guard validator.isValidImageName(utf8: slice) else { return nil }
             let terms: PreparedForbiddenTerms
             if let existing = preparedTerms {
                 terms = existing
@@ -192,11 +195,11 @@ public nonisolated struct ImageClassifier: Sendable {
     /// ("cmux", "nightly", "apple", "stall") says nothing a report does not already say, and must
     /// not refuse every report.
     static func isOwnWord(_ term: String) -> Bool {
-        PreparedForbiddenTerms.isOwnWord(term)
+        HangReportByteValidator().isOwnWord(term)
     }
 
     static func isUUID(_ value: String) -> Bool {
-        HangReportFastScanners.isUUID(value)
+        HangReportByteValidator().isUUID(value)
     }
 
     /// Whether `/System/Library/{Frameworks,PrivateFrameworks}/<name>.framework` exists on disk,

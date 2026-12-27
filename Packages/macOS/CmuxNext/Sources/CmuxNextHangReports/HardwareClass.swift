@@ -26,7 +26,7 @@ public nonisolated struct HardwareClass: Codable, Sendable, Equatable {
     /// The class from raw values (sysctl `hw.machine`, `machdep.cpu.brand_string`), each
     /// reduced to its allowed form.
     public init(rawArch: String?, rawChip: String?, cores: Int, memoryBytes: UInt64) {
-        let arch = rawArch.map(HangReportFastScanners.trimWhitespaces) ?? ""
+        let arch = rawArch.map(HangReportByteValidator().trimWhitespaces) ?? ""
         switch arch {
         case "arm64", "arm64e": self.arch = "arm64"
         case "x86_64": self.arch = "x86_64"
@@ -47,10 +47,11 @@ public nonisolated struct HardwareClass: Codable, Sendable, Equatable {
     /// `Apple M4 Pro` stays; any other brand string becomes `Intel` or `other`.
     static func chipFamily(_ raw: String?) -> String {
         guard let raw else { return "other" }
-        let trimmed = HangReportFastScanners.trimWhitespaces(raw)
+        let validator = HangReportByteValidator()
+        let trimmed = validator.trimWhitespaces(raw)
         guard !trimmed.isEmpty else { return "other" }
-        if HangReportFastScanners.isAppleSiliconBrand(trimmed) { return trimmed }
-        return HangReportFastScanners.containsIntel(trimmed) ? "Intel" : "other"
+        if validator.isAppleSiliconBrand(trimmed) { return trimmed }
+        return validator.containsIntel(trimmed) ? "Intel" : "other"
     }
 
     private static func sysctlString(_ name: String) -> String? {

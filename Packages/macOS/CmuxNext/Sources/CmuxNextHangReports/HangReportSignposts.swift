@@ -24,6 +24,6 @@ public nonisolated struct HangReportSignposts: Sendable {
 
     /// Whether an interval of this category and name may be sent.
     public static func allows(category: String, name: String) -> Bool {
-        categories.contains(category) && HangReportFastScanners.isValidSignpostName(name)
+        categories.contains(category) && HangReportByteValidator().isValidSignpostName(name)
     }
 }

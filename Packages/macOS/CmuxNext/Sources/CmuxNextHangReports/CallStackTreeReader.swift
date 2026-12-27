@@ -26,11 +26,20 @@ public nonisolated struct CallStackTreeReader: Sendable {
         }
     }
 
+    private let validator = HangReportByteValidator()
+
     /// Makes the value from its parts.
     public init() {}
 
     /// The stack in `json`, innermost first and at most `limit` frames; empty when it does not parse.
     public func stack(_ json: Data, limit: Int = HangSample.maxFrames) -> [RawFrame] {
-        CallStackTreeFastParser.stack(json, limit: limit)
+        guard !json.isEmpty else { return [] }
+        let validator = self.validator
+        return json.withUnsafeBytes { raw -> [RawFrame] in
+            let buf = raw.bindMemory(to: UInt8.self)
+            guard let base = buf.baseAddress else { return [] }
+            var parser = CallStackTreeFastParser(base: base, count: buf.count, validator: validator)
+            return parser.parse(limit: limit)
+        }
     }
 }
