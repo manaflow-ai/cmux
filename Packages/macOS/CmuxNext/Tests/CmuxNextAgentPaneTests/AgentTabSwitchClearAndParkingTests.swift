@@ -185,21 +185,22 @@ struct AgentTabSwitchClearAndParkingTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func whenPageDrawsInPlaceCancelsPollingImmediatelyWhenViewHides() async throws {
+    func whenPageDrawsInPlaceBacksOffWhileHiddenAndResumesOnReveal() async throws {
         let (view, _, window, _) = try await makeChat(painted: true)
         defer { view.page?.close(); window.close() }
-        view.holdsPageAway = true
+        view.isHidden = true
 
         var fired = false
         view.whenPageDrawsInPlace(limit: .seconds(30)) { fired = true }
-        // Hide the tab (simulating switching away) before it ever draws in place.
-        view.isHidden = true
-        try await Task.sleep(for: .milliseconds(50))
-        // Later unhiding and releasing holdsPageAway must not fire the cancelled waiter from the old switch.
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(!fired, "hidden view must not clear its cover while hidden")
+
+        // Revealing the tab resumes the wait cleanly so a restored chat's saved picture is never stranded.
         view.isHidden = false
-        view.holdsPageAway = false
-        try await Task.sleep(for: .milliseconds(120))
-        #expect(!fired, "orphaned whenPageDrawsInPlace waiter kept polling after view hid")
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(3)
+        while !fired, clock.now < deadline { try await Task.sleep(for: .milliseconds(15)) }
+        #expect(fired, "revealed view must resume and clear its cover once back in place")
     }
 }
 #endif

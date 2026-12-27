@@ -329,7 +329,7 @@ public final class PaneToolbarView: NSView {
         let allButtons = buttons + nativeButtons
         let count = max(shownCount, reservedCount)
         guard count > 0 else { return NSSize(width: 0, height: NSView.noIntrinsicMetric) }
-        let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth } + PaneToolbarChangesSlot.extraWidth(pinnedCount: buttons.count, nativeItems: nativeItems, gap: Self.toolGap)
+        let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth } + PaneToolbarChangesSlot(pinnedCount: buttons.count, nativeItems: nativeItems).extraWidth(gap: Self.toolGap)
         let reservedWidth = CGFloat(max(0, count - allButtons.count)) * Metrics.tabBarControlSide // the zoom button, pins another tab shows
         let gaps = CGFloat(max(count - 1, 0)) * Self.toolGap
         return NSSize(width: buttonWidth + reservedWidth + gaps + Self.trailingGap, height: NSView.noIntrinsicMetric)
@@ -344,7 +344,7 @@ public final class PaneToolbarView: NSView {
     /// sits on the pane's trailing control column in every pane.
     public var tabRowWidth: CGFloat {
         let allButtons = buttons + nativeButtons
-        let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth } + PaneToolbarChangesSlot.extraWidth(pinnedCount: buttons.count, nativeItems: nativeItems, gap: Self.toolGap)
+        let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth } + PaneToolbarChangesSlot(pinnedCount: buttons.count, nativeItems: nativeItems).extraWidth(gap: Self.toolGap)
         let gaps = CGFloat(max(shownCount - 1, 0)) * Self.toolGap
         return buttonWidth + (zoomed ? 1 : 0) * Metrics.tabBarControlSide + gaps + Self.trailingGap
     }
@@ -442,7 +442,7 @@ public final class PaneToolbarView: NSView {
 
     /// The plan for buttons that must fit `room` points (the bar's width less its trailing gap).
     func foldPlan(room: CGFloat) -> FoldPlan {
-        let inputs = PaneToolbarChangesSlot.foldInputs(items: items, nativeItems: nativeItems, allButtons: buttons + nativeButtons)
+        let inputs = PaneToolbarChangesSlot(items: items, nativeItems: nativeItems, allButtons: buttons + nativeButtons)
         return Self.foldPlan(widths: inputs.widths, order: inputs.order, gap: Self.toolGap,
                              fixed: zoomed ? Metrics.tabBarControlSide + Self.toolGap : 0, room: room)
     }
@@ -487,18 +487,18 @@ public final class PaneToolbarView: NSView {
         let y = buttonTop
         appliedButtonTop = y
         let allButtons = buttons + nativeButtons
-        let inputs = PaneToolbarChangesSlot.foldInputs(items: items, nativeItems: nativeItems, allButtons: allButtons)
+        let inputs = PaneToolbarChangesSlot(items: items, nativeItems: nativeItems, allButtons: allButtons)
         // One plan with tabRowWidth(fitting:): the folded buttons hide (the chat's "..." offers a page's tool, the tab
         // bar's right-click and the palette a pin), the one at the edge narrows, its glyph scaling down with its frame
         // (TitlebarBandButton `scaleProportionallyDown`) and fading (applyTint), as the web row's did.
         let plan = Self.foldPlan(widths: inputs.widths, order: inputs.order, gap: gap, fixed: zoomed ? side + gap : 0, room: bounds.width - Self.trailingGap)
-        let foldedButtons = PaneToolbarChangesSlot.foldedButtonIndices(plan.folded, reservedAt: inputs.reservedAt)
+        let foldedButtons = inputs.foldedButtonIndices(plan.folded)
         var cursor = bounds.width - Self.trailingGap + PaneToolbarHeaderGlyph.nudge(allButtons, folded: foldedButtons, zoomed: zoomed, side: side)
         zoomButton.frame = zoomFrame(trailing: bounds.width - Self.trailingGap)
         if zoomed { cursor -= side + gap }
         shrinkLeft = nil
         for slotIndex in inputs.widths.indices.reversed() {
-            let buttonIndex = PaneToolbarChangesSlot.buttonIndex(forSlot: slotIndex, reservedAt: inputs.reservedAt)
+            let buttonIndex = inputs.buttonIndex(forSlot: slotIndex)
             if plan.folded.contains(slotIndex) {
                 if let index = buttonIndex { allButtons[index].isHidden = true; hideGlass(of: index) }
                 continue

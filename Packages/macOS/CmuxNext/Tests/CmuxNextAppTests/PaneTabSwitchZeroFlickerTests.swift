@@ -210,6 +210,18 @@ struct PaneTabSwitchZeroFlickerTests {
             }
         }
         #expect(layoutRequestedCount == 0, "same-geometry warm switches triggered \(layoutRequestedCount) redundant PaneContentView.layout() passes")
+
+        // Warm switches between two tab-row-sharing chat views at the same geometry also skip redundant layout.
+        let chat1 = TabRowSharingChatStub(frame: pane.bounds)
+        let chat2 = TabRowSharingChatStub(frame: pane.bounds)
+        pane.show(chat1); pane.layoutSubtreeIfNeeded()
+        pane.show(chat2); pane.layoutSubtreeIfNeeded()
+        var chatLayouts = 0
+        for _ in 0..<4 {
+            pane.show(chat1); if pane.needsLayout { chatLayouts += 1 }; pane.layoutSubtreeIfNeeded()
+            pane.show(chat2); if pane.needsLayout { chatLayouts += 1 }; pane.layoutSubtreeIfNeeded()
+        }
+        #expect(chatLayouts == 0, "same-geometry warm chat-to-chat switches triggered \(chatLayouts) redundant PaneContentView.layout() passes")
     }
 
     @Test func paneTrailingSlotsFastPathsUnchangedBufferAndPrunesClosedTabs() {
