@@ -178,7 +178,8 @@ impl Private {
             }
         })
         .await??;
-        let there = top.join(&sub);
+        // Its parts anew: a join with an empty path ends in a slash, and the chat keeps the name.
+        let there: PathBuf = top.join(&sub).components().collect();
         self.placed = Some(top.clone());
         // Before it is there: no program finds it with no answer. Each folder in it has this one.
         untrusted(client, &top).await?;
