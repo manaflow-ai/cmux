@@ -305,10 +305,10 @@ extension AgentTabStore {
             case .taken:
                 if let sequence { store.noteSettled(transaction, at: sequence) } else { store.noteSettledAtNextSnapshot(transaction) }
             case .conflict:
-                if expected != session { self?.views[scoped]?.model.refusedBind = session }; store.rejectIntent(transaction)
+                if expected != session { self?.views[scoped]?.model.tabFollower.refusedBind = session }; store.rejectIntent(transaction)
                 if expected != session { self?.actionRegistry?.refuse(RefusalStrings.agentTabSessionConflict) } // a harness alone: silent
             case .failed:
-                if expected != session { self?.views[scoped]?.model.refusedBind = session }; store.rejectIntent(transaction)
+                if expected != session { self?.views[scoped]?.model.tabFollower.refusedBind = session }; store.rejectIntent(transaction)
                 if expected != session { self?.actionRegistry?.refuse(RefusalStrings.agentTabSessionNotSaved) }
             }
         }

@@ -39,7 +39,7 @@ struct AgentTabFollowsAnotherDeviceTests {
             #expect(tabs.view(for: listed.id) === view, "the page switches in place")
 
             // acpmux names the left chat's agent late: the tab stays on the fork.
-            #expect(view.model.tabMoved(from: "chat-a") && !view.model.tabMoved(from: "chat-b"), "a late reply for the left chat would take the tab back")
+            #expect(view.model.tabFollower.moved(from: "chat-a") && !view.model.tabFollower.moved(from: "chat-b"), "a late reply for the left chat would take the tab back")
             #expect(tab()?.agentSession?.session == "chat-b")
             result = .success(())
         } catch {
