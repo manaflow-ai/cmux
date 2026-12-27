@@ -7,7 +7,7 @@ import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
 import { useFold } from "./conversation/fold";
-import { setSessionRefResolver } from "./conversation/sessionRefs";
+import { setKnownSessionRefHosts, setSessionRefResolver } from "./conversation/sessionRefs";
 import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
@@ -1468,6 +1468,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!toolsBeatOver && clientSnapshot.sessions.length > 0) setToolsBeatOver(true);
   }, [toolsBeatOver, clientSnapshot]);
+  // Publish known host/peer names to `sessionRefs` once the local machine name is known so inline
+  // code spans like `org/repo` or `dir/subdir` do not spam `_acpmux/resolve`.
+  useEffect(() => {
+    if (!localMachineName) return;
+    const hosts: string[] = ["local", localMachineName];
+    if (clientSnapshot.peers) hosts.push(...clientSnapshot.peers);
+    for (const session of clientSnapshot.sessions) {
+      if (session.peer) hosts.push(session.peer);
+      if (session.host) hosts.push(session.host);
+    }
+    setKnownSessionRefHosts(hosts);
+  }, [localMachineName, clientSnapshot.peers, clientSnapshot.sessions]);
+  useEffect(() => () => setKnownSessionRefHosts(undefined), []);
   // The beat counts from the handshake, which the snapshot follows: a page still loading its chunks
   // spent it before the tools ever drew. A host that never answers still shows them after the reveal hold.
   useEffect(() => {
