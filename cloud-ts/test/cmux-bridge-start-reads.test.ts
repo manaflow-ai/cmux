@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
@@ -33,6 +33,8 @@ let inferenceOffers: Json[] = [];
 let optedIn = false;
 /** What the plan's answer waits for, when a test sets it. */
 let admitGate: (() => Promise<void>) | undefined;
+/** What a deferred thread creation waits for, when a test holds the HTTP response. */
+let createGate: Promise<Response | undefined> | undefined;
 /** How many times the bridges ran gh. */
 const ghRuns = () => (existsSync(join(dir, "gh-runs")) ? readFileSync(join(dir, "gh-runs"), "utf8").split("\n").filter(Boolean).length : 0);
 
@@ -69,6 +71,8 @@ beforeAll(() => {
       }
       if ((url.pathname === "/v1/threads" || url.pathname === "/v1/pinned/threads") && req.method === "POST") {
         const now = Date.now();
+        const refusal = await createGate;
+        if (refusal) return refusal;
         return Response.json({ thread: { id: `th_${calls.length}`, title: "t", machineId: null, sessionId: "s_1", agent: "claude", model: "m1", inferenceMode: body?.inferenceMode, createdAt: now, lastSeq: 0, status: "starting", marks: {} } });
       }
       return Response.json({});
@@ -88,7 +92,7 @@ afterAll(() => {
   removeDir(dir);
 });
 
-function bridge(name: string, o: { loginMs?: number; env?: Record<string, string>; keyless?: boolean } = {}) {
+function bridge(name: string, o: { loginMs?: number; env?: Record<string, string>; keyless?: boolean; cancelGraceMs?: number } = {}) {
   let cmux!: RpcPeer;
   const peer = new RpcPeer((line) => queueMicrotask(() => cmux.feed(line)));
   cmux = new RpcPeer((line) => queueMicrotask(() => peer.feed(line)));
@@ -102,6 +106,7 @@ function bridge(name: string, o: { loginMs?: number; env?: Record<string, string
     agent: "claude",
     size: "sm",
     statePath,
+    cancelGraceMs: o.cancelGraceMs,
     modelLogin: async () => {
       logins.push(performance.now());
       if (o.keyless) return undefined;
@@ -206,6 +211,165 @@ test("the picks cmux sends after session/new do not hold the start back, and are
   expect(created()!.body).toMatchObject({ model: "m1", effort: "medium", mode: "plan", prompt: "hello" });
   x.b.close();
 });
+
+const expectPendingStart = (request: Promise<unknown>) =>
+  expect(request).rejects.toMatchObject({ message: expect.stringContaining("still starting"), data: { retryable: true } });
+
+test("a model pick pending a catalog refresh before Send determines the first Cloud request", async () => {
+  calls = [];
+  const x = bridge("pending-catalog");
+  try {
+    const sessionId = await x.open();
+    inferenceOffers = [{ agent: "claude", model: "particle/trial", inference_mode: "free_zdr" }];
+    // The catalog is older than a minute. The page pipelines the prompt behind the pick.
+    setSystemTime(Date.now() + 61_000);
+    const pick = x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle/trial" });
+    void x.prompt(sessionId);
+    await pick;
+    setSystemTime();
+    await until(created);
+    expect(created()!.body).toMatchObject({ model: "particle/trial", inferenceMode: "free_zdr" });
+    expect(created()!.body).not.toHaveProperty("credentials");
+    expect(x.logins).toHaveLength(0);
+  } finally {
+    setSystemTime();
+    x.b.close();
+    inferenceOffers = [];
+  }
+});
+
+test("a rejected pending pick stops the prompt before login and preserves its one-shot history marker", async () => {
+  calls = [];
+  const x = bridge("pending-reject");
+  try {
+    const sessionId = await x.open();
+    const pick = x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle-ai/particle-1" });
+    const prompt = [{ type: "text", text: "<forked_conversation>private</forked_conversation>" }];
+    const send = x.cmux.request("session/prompt", { sessionId, prompt });
+    for (const outcome of await Promise.allSettled([pick, send])) {
+      expect(outcome).toMatchObject({ status: "rejected", reason: { message: expect.stringContaining("model is unavailable") } });
+    }
+    expect(new SessionStore(x.statePath).get(sessionId)?.sharedHistory).toBe(false);
+    expect(created()).toBeUndefined();
+    expect(x.logins).toHaveLength(0);
+  } finally {
+    x.b.close();
+  }
+});
+
+test("a later pending model pick wins over an earlier slow catalog lookup", async () => {
+  calls = [];
+  const x = bridge("pending-last");
+  try {
+    const sessionId = await x.open();
+    inferenceOffers = [{ agent: "claude", model: "particle/trial", inference_mode: "free_zdr" }];
+    setSystemTime(Date.now() + 61_000);
+    const first = x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle/trial" });
+    const last = x.cmux.request("session/set_config_option", { sessionId, configId: "model", value: "claude/m1" });
+    void x.prompt(sessionId);
+    await Promise.all([first, last]);
+    setSystemTime();
+    await until(created);
+    expect(created()!.body).toMatchObject({ model: "m1" });
+    expect(created()!.body).not.toHaveProperty("inferenceMode");
+    expect(x.logins).toHaveLength(1);
+  } finally {
+    setSystemTime();
+    x.b.close();
+    inferenceOffers = [];
+  }
+});
+
+test("a pending create refuses a model alias pick and keeps its route after the thread is released", async () => {
+  calls = [];
+  inferenceOffers = [
+    { agent: "claude", model: "particle/shared", inference_mode: "free" },
+    { agent: "claude", model: "particle/dual", inference_mode: "free" },
+  ];
+  const gate = Promise.withResolvers<Response | undefined>();
+  createGate = gate.promise;
+  const x = bridge("pending-create-success");
+  try {
+    const sessionId = await x.open();
+    await x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle/shared" });
+    void x.prompt(sessionId);
+    await until(() => calls.some((c) => c.path === "POST /v1/pinned/threads"));
+    await expectPendingStart(x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle/dual" }));
+    await expectPendingStart(x.cmux.request("session/set_config_option", { sessionId, configId: "model", value: "claude/particle/dual" }));
+    await expectPendingStart(x.cmux.request("session/unstable_set_model", { sessionId, modelId: "codex/default" }));
+    await expectPendingStart(x.cmux.request("session/set_config_option", { sessionId, configId: "effort", value: "high" }));
+    await expectPendingStart(x.cmux.request("session/set_config_option", { sessionId, configId: "cloud_repo", value: "owner/repo" }));
+    await x.cmux.request("session/set_config_option", { sessionId, configId: "cloud_inference", value: "status" });
+    expect(new SessionStore(x.statePath).get(sessionId)).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+    gate.resolve(undefined);
+    await until(() => new SessionStore(x.statePath).get(sessionId)?.threadId);
+    const stored = new SessionStore(x.statePath).get(sessionId);
+    expect(stored).toMatchObject({ threadId: expect.any(String), model: "particle/shared", inferenceMode: "free" });
+    expect(created()!.body).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+  } finally {
+    gate.resolve(undefined);
+    x.b.close();
+    createGate = undefined;
+    inferenceOffers = [];
+  }
+}, 30_000);
+
+test("a cancelled prompt cannot unlock a pending create or start a second thread", async () => {
+  calls = [];
+  const gate = Promise.withResolvers<Response | undefined>();
+  createGate = gate.promise;
+  const x = bridge("pending-create-cancel", { cancelGraceMs: 1 });
+  try {
+    const sessionId = await x.open();
+    const first = x.prompt(sessionId);
+    await until(created);
+    x.cmux.notify("session/cancel", { sessionId });
+    // The cancel timer releases the turn, but the RPC still awaits the HTTP response.
+    const { sessions } = x.b as unknown as { sessions: Map<string, { turn?: unknown }> };
+    await until(() => sessions.has(sessionId) && !sessions.get(sessionId)?.turn);
+    await expectPendingStart(x.cmux.request("session/set_model", { sessionId, modelId: "claude/m2" }));
+    await expectPendingStart(x.prompt(sessionId));
+    gate.resolve(undefined);
+    expect(await first).toMatchObject({ stopReason: "cancelled" });
+    expect(calls.filter((c) => c.path === "POST /v1/threads")).toHaveLength(1);
+  } finally {
+    gate.resolve(undefined);
+    x.b.close();
+    createGate = undefined;
+  }
+});
+
+test("a pending create refuses a changing resume route, then permits a new model after creation fails", async () => {
+  calls = [];
+  inferenceOffers = [{ agent: "claude", model: "particle/shared", inference_mode: "free" }];
+  const gate = Promise.withResolvers<Response | undefined>();
+  createGate = gate.promise;
+  const x = bridge("pending-create-failure");
+  try {
+    const sessionId = await x.open();
+    await x.cmux.request("session/set_model", { sessionId, modelId: "claude/m1" });
+    const start = x.prompt(sessionId);
+    await until(() => calls.some((c) => c.path === "POST /v1/threads"));
+    await expectPendingStart(
+      x.cmux.request("session/resume", { sessionId, _meta: { acpmux: { inferenceMode: "free_zdr" } } }),
+    );
+    expect(new SessionStore(x.statePath).get(sessionId)).toMatchObject({ model: "m1" });
+    expect(new SessionStore(x.statePath).get(sessionId)).not.toHaveProperty("inferenceMode");
+    gate.resolve(Response.json({ error: "thread create failed" }, { status: 500 }));
+    await expect(start).rejects.toThrow("thread create failed");
+    await x.cmux.request("session/set_model", {
+      sessionId,
+      modelId: "claude/particle/shared",
+      _meta: { acpmux: { inferenceMode: "free" } },
+    });
+    expect(new SessionStore(x.statePath).get(sessionId)).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+  } finally {
+    gate.resolve(undefined);
+    x.b.close();
+    createGate = undefined;
+    inferenceOffers = [];
+  }
+}, 30_000);
 
 for (const [name, model, confirmAt, expected] of [
   ["ordinary selection", "dual", undefined, "free"],

@@ -33,7 +33,7 @@ import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
 import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
-import { type ExtSession, Extras } from "./extras.ts";
+import { CLOUD, type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
@@ -202,6 +202,9 @@ export const OPTION = { size: "cloud_machine_size", effort: "effort" } as const;
 /** The settings a picker of its own shows (model, effort, mode); the rest of a harness's settings are listed by id. */
 const PICKER_CATEGORIES = ["model", "thought_level", "mode"];
 
+type OptionKey = "mode" | "model" | "effort" | "size" | "config";
+const START_OPTIONS = new Set<string>([CLOUD.environment, CLOUD.snapshot, CLOUD.repo, CLOUD.env, CLOUD.envRefs, CLOUD.folder, CLOUD.machine, CLOUD.moveFrom]);
+
 type Turn = {
   resolve: (r: Json) => void;
   reject: (e: Error) => void;
@@ -282,6 +285,10 @@ export class Bridge {
   private readonly store: SessionStore;
   private readonly sessions = new Map<string, Session>();
   private readonly byThread = new Map<string, Session>();
+  // A cancelled turn can end before its create request returns. Keep this guard
+  // until the server answers, independently of the turn and the saved draft.
+  private readonly starting = new WeakSet<Session>();
+  private readonly draftPicks = new WeakMap<Session, Promise<void>>();
   private harnessCache: { at: number; list: HarnessInfo[] } | null = null;
   /** Where the harness list is kept between chats' bridges, and under which name (harness-cache.ts). */
   private readonly harnessFile: string;
@@ -974,17 +981,37 @@ export class Bridge {
     return cloudMessage(e, this.o.baseUrl, this.auth.byCommand ? (this.auth.signedOut ? "signed-out" : "account") : "token");
   }
 
-  private async setOption(p: Json, key: "mode" | "model" | "effort" | "size" | "config", value: string, configId = "") {
+  private async setOption(p: Json, key: OptionKey, value: string, configId = "") {
     const s = this.session(p);
+    // The app pipelines model picks and Send. Order draft picks by arrival,
+    // waiting only for the actual change, never the picker lists in the reply.
+    const draft = key === "model" && !s.threadId && !this.starting.has(s);
+    const pick = this.applyOption(s, p, key, value, configId, draft ? this.draftPicks.get(s) : undefined);
+    if (draft) this.draftPicks.set(s, pick);
+    try {
+      await pick;
+    } finally {
+      if (this.draftPicks.get(s) === pick) this.draftPicks.delete(s);
+    }
+    return { ...(await this.sessionState(s)), _meta: this.meta(s) };
+  }
+
+  private async applyOption(s: Session, p: Json, key: OptionKey, value: string, configId: string, previous?: Promise<void>) {
+    const frozen = this.starting.has(s);
+    // A later explicit pick can correct one that failed.
+    if (previous) await previous.catch(() => {});
     if (!value) throw new RpcError(-32602, `no ${key} given`);
     if (key === "size" && s.threadId) throw new RpcError(-32602, "the chat's machine size is fixed once it has started");
+    if (frozen && (key !== "model" || !(s.forkOf || s.movedChat || s.sharedHistory === false))) throw startingError();
+    // A catalog read can outlive a start. Take the rollback snapshot and check
+    // the draft only after the read, with no await before changing the pick.
+    const [agent, model] = key === "model" ? splitModel(value) : [];
+    const offer = model ? await this.includedOffer(agent ?? s.agent, model) : undefined;
     const before = { agent: s.agent, model: s.model, inferenceMode: s.inferenceMode, effort: s.effort, mode: s.mode, size: s.size, config: s.config };
     let sent = value;
     if (key === "mode") s.mode = value as PermissionMode;
     else if (key === "model") {
       // `<agent>/<model>` picks the agent too; `<agent>/default` is the agent's own default model.
-      const [agent, model] = splitModel(value);
-      const offer = model ? await this.includedOffer(agent ?? s.agent, model) : undefined;
       const selected = inferenceModeOf(p);
       const sameModel = (agent ?? s.agent) === s.agent && model === s.model;
       // Replaying a selection after restore must not silently replace a free trial with retained data or credits.
@@ -997,6 +1024,7 @@ export class Bridge {
       if (!nextMode && isParticleModel(agent ?? s.agent, model))
         throw new RpcError(-32602, "This model is unavailable. Refresh your Cloud models and try again.");
       if (hasContext && changesInferenceMode(s.inferenceMode, nextMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
+      if (frozen) throw startingError();
       if (offer?.creditsRequired && confirmed !== "zdr" && !(hasContext && sameModel && keep)) throw new RpcError(-32602, "This model requires a confirmed prepaid credit selection.");
       if (!hasContext && confirmed === "zdr" && (offer?.inferenceMode === "free" || offer?.inferenceMode === "free_zdr") && !offer.prepaidZdr)
         throw new RpcError(-32602, "Prepaid zero data retention is unavailable for this model.");
@@ -1026,7 +1054,6 @@ export class Bridge {
       }
     }
     this.persist(s);
-    return { ...(await this.sessionState(s)), _meta: this.meta(s) };
   }
 
   /** `POST /v1/threads/:id/config`, then the machine's answer: a `config` event, with `error` events for what it refused. */
@@ -1072,6 +1099,7 @@ export class Bridge {
   /** A `cloud_...` option (extras.ts): a move, a policy, the GitHub card, a pick of the start. */
   private async setExtra(p: Json, id: string, value: string) {
     const s = this.session(p);
+    if (this.starting.has(s) && START_OPTIONS.has(id)) throw startingError();
     try {
       await this.extras.setOption(s as ExtSession, id, value);
     } catch (e) {
@@ -1126,12 +1154,19 @@ export class Bridge {
       if (s.turn !== turn) return { stopReason: "end_turn", _meta: this.meta(s) };
       return new Promise<Json>((resolve, reject) => turn.riders.push({ resolve, reject }));
     }
-    const done = new Promise<Json>((resolve, reject) => {
-      s.turn = { resolve, reject, cancelled: false, asking: true, logged: new Set(), ends: new Map(), riders: [] };
-    });
-    const turn = s.turn!;
+    if (this.starting.has(s)) throw startingError();
+    const { promise: done, resolve, reject } = Promise.withResolvers<Json>();
+    const turn: Turn = { resolve, reject, cancelled: false, asking: true, logged: new Set(), ends: new Map(), riders: [] };
+    s.turn = turn;
     s.refusal = undefined;
+    // Freeze the draft at Send, before any login read. Only picks that arrived
+    // first can finish, even if a catalog refresh or a cancellation intervenes.
+    const draft = !s.threadId;
+    if (draft) this.starting.add(s);
     try {
+      const pick = this.draftPicks.get(s);
+      // Even a rejected pick must not lose a one-shot restore marker on retry.
+      const failed = pick && await pick.then(() => undefined, (error: unknown) => ({ error }));
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
       // A cross-harness fork has a fresh id. Its first prompt can be the first
       // evidence of history, after set_model has already resolved a Free offer.
@@ -1145,6 +1180,8 @@ export class Bridge {
         }
         if (s.inferenceMode === "free") throw new RpcError(-32602, NEW_INFERENCE_CHAT);
       }
+      if (failed) throw failed.error;
+      if (s.turn !== turn) return done;
       await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession, s.thread?.sessionId));
       turn.asking = Boolean(s.threadId);
       if (!s.threadId) {
@@ -1230,8 +1267,7 @@ export class Bridge {
         // Only a fresh, keyless start can take the account's already-consented default.
         // Persist it before the first call. Never infer sharing from a restored conversation.
         const restored = hasHistory || req.context;
-        // A concurrent model pick can finish during admission. Check the actual
-        // request as well, before uploading the folder or creating a thread.
+        // Check the assembled context before uploading the folder or creating a thread.
         if (restored && req.inferenceMode === "free" && s.sharedHistory !== true) {
           folder?.discard();
           this.logins.drop(s.id);
@@ -1261,8 +1297,7 @@ export class Bridge {
         turn.starting = true;
         s.threadId = thread.id;
         s.thread = thread;
-        // Bind only what the start actually sent. A draft pick can arrive while
-        // the POST is in flight, before the session has a thread id.
+        // Bind only what the start actually sent.
         s.inferenceMode = routeMode(thread.inferenceMode) ?? req.inferenceMode;
         s.model = req.model;
         s.agent = thread.agent;
@@ -1289,6 +1324,7 @@ export class Bridge {
         if (s.turn === turn) this.settle(s);
       }
     } catch (e) {
+      if (s.turn !== turn) return done;
       if (e instanceof CloudError && e.refusal?.code === MACHINE_DELETED) {
         // The chat's machine was deleted: the chat's answer, in Cloud's words, and the turn ends (the
         // thread's own `error` event may have said it and ended the turn already).
@@ -1315,6 +1351,8 @@ export class Bridge {
         return done;
       }
       throw new RpcError(-32603, this.failure(e));
+    } finally {
+      if (draft) this.starting.delete(s);
     }
     return done.finally(() => {
       if (turn.timer) clearTimeout(turn.timer);
@@ -1533,6 +1571,7 @@ export class Bridge {
     if (!s.threadId) {
       if ((s.forkOf || s.movedChat || s.sharedHistory === false) && changesInferenceMode(s.inferenceMode, requested))
         throw new RpcError(-32602, NEW_INFERENCE_CHAT);
+      if (requested && requested !== s.inferenceMode && this.starting.has(s)) throw startingError();
       s.inferenceMode = resumeMode(s.inferenceMode, requested);
     }
     if (explicitChat && (s.chat !== explicitChat || !s.chatBound)) {
@@ -2161,6 +2200,10 @@ const obj = (v: unknown): Json | undefined => (v && typeof v === "object" && !Ar
 
 /** Only known modes are accepted from ACP. The platform still checks the account's actual access. */
 const routeMode = (value: unknown): SessionRecord["inferenceMode"] => isInferenceMode(value) ? value : undefined;
+function startingError() {
+  return new RpcError(-32603, "This Cloud chat is still starting. Try again in a moment.", { retryable: true });
+}
+
 /** A server rollback can omit a saved pin, but must never change it or turn the next write into a legacy request. */
 function resumeMode(saved: SessionRecord["inferenceMode"], reported: SessionRecord["inferenceMode"]) {
   if (reported !== undefined && (!isInferenceMode(reported) || (saved !== undefined && reported !== saved)))
