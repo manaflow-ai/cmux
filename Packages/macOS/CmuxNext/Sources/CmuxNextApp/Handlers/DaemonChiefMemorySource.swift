@@ -1,6 +1,6 @@
 import CmuxNextChiefMemory
 import CmuxNextDaemon
-import Foundation
+import CmuxNextCompat; import Foundation
 
 /// The Memory Inspector's ``ChiefMemorySource`` in the app: each call is one
 /// `chief-inspect` request over the daemon in front of the Chief's brain
@@ -30,7 +30,7 @@ nonisolated struct DaemonChiefMemorySource: ChiefMemorySource {
             throw .refused(status: Int(answer.status), message: answer.error ?? "HTTP \(answer.status)")
         }
         do {
-            return try JSONEncoder().encode(body)
+            return try JSONCoders.encode(body)
         } catch {
             throw .malformed
         }

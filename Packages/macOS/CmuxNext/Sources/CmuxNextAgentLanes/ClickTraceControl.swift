@@ -1,4 +1,5 @@
 public import CmuxNextControl
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPageContract
 import Foundation
@@ -20,6 +21,6 @@ public struct ClickTraceControl {
     }
 
     private nonisolated static func encode(_ value: ClickTrace.Report) -> CmuxNextPageContract.JSONValue {
-        (try? JSONDecoder().decode(CmuxNextPageContract.JSONValue.self, from: JSONEncoder().encode(value))) ?? .null
+        (try? JSONCoders.decode(CmuxNextPageContract.JSONValue.self, from: JSONCoders.encode(value))) ?? .null
     }
 }
