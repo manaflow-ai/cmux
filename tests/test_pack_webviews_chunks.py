@@ -318,6 +318,17 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertEqual(zlib.decompress(parsed2[b"chunk-new.js"], -15), new_raw)
         self.assertFalse((shared / "chunk-new.js.deflate").exists())
 
+        # Raw-only incremental update (no new .deflate files): prunes replaced chunk from chunks.pack.
+        (shared / "chunk-0001.js").write_bytes(b"export const unpacked1 = true;\n")
+        pruned = self.pack.pack_deflate_archive(shared)
+        self.assertIsNotNone(pruned)
+        parsed3 = self.pack._parse_deflate_archive(archive_path.read_bytes())
+        assert parsed3 is not None
+        self.assertNotIn(b"chunk-0001.js", parsed3)
+        self.assertIn(b"chunk-0002.js", parsed3)
+        # Re-running after raw-only prune is idempotent.
+        self.assertIsNone(self.pack.pack_deflate_archive(shared))
+
     def test_pack_deflate_archive_skips_when_blocks_not_reduced(self) -> None:
         d = Path(self.tmp.name) / "single-deflate"
         d.mkdir()

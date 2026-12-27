@@ -318,13 +318,12 @@ def pack_deflate_archive(directory: Path) -> tuple[int, int, int] | None:
             if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                 continue
             deflate_files.append(Path(entry.path))
-    if not deflate_files:
-        return None
     deflate_files.sort(key=lambda p: p.name)
 
     archive_path = directory / ARCHIVE_NAME
     had_existing_archive = False
     existing_archive_size = 0
+    pruned_existing = False
     entries: dict[bytes, bytes] = {}
     if archive_path.is_file() and not archive_path.is_symlink():
         existing_blob = archive_path.read_bytes()
@@ -336,9 +335,15 @@ def pack_deflate_archive(directory: Path) -> tuple[int, int, int] | None:
                 try:
                     name_str = name_bytes.decode("utf-8")
                 except UnicodeDecodeError:
+                    pruned_existing = True
                     continue
-                if not (directory / name_str).exists():
+                if (directory / name_str).exists():
+                    pruned_existing = True
+                else:
                     entries[name_bytes] = payload
+
+    if not deflate_files and not pruned_existing:
+        return None
 
     consumed: list[Path] = []
     consumed_bytes = 0
