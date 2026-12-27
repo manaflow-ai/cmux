@@ -4,7 +4,8 @@
 //! (settings `agents.trust.projectRoots`), or when its git repository's remotes all belong to the
 //! person's own GitHub organizations (`agents.trust.ownOrgs`). The rules only ever widen what is
 //! unknown: an explicit "Don't trust" and an agent's own untrusted level still win
-//! (`trust::get`), and `agents.trust.autoTrust` turns both rules off.
+//! (`trust::get`), and `agents.trust.autoTrust` turns both rules off. Neither rule answers for a
+//! folder that a move put here ([`MOVED`]).
 //!
 //! The settings file is read at each use, like the other daemon-read settings
 //! (`user_settings.rs`). A file that cannot be read turns the rules off. The defaults live in
@@ -23,6 +24,9 @@ pub const SETTING_ORGS: &str = "agents.trust.ownOrgs";
 
 /// The rows the daemon reads, from the shared settings source.
 const CATALOG_SOURCE: &str = include_str!("../../../../schemas/settings/source/trust.json");
+
+/// Where a move puts another machine's files, below the home folder: no rule trusts one there.
+pub(crate) const MOVED: &str = "Projects/moved";
 
 /// Why a folder needs no question.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +117,10 @@ impl AutoTrust {
         }
         // Resolved, so a symlink out of a root, `..` and /tmp vs /private/tmp cannot reach in.
         let cwd = std::fs::canonicalize(cwd).ok()?;
+        let moved = self.home.as_deref().and_then(|h| std::fs::canonicalize(h.join(MOVED)).ok());
+        if moved.is_some_and(|moved| cwd.starts_with(moved)) {
+            return None;
+        }
         for root in &self.roots {
             // A root that is "/" or the home folder itself would trust everything: skipped.
             let Ok(root) = std::fs::canonicalize(root) else { continue };

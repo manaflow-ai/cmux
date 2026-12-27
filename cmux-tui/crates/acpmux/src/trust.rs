@@ -428,12 +428,27 @@ fn get_at(paths: &Paths, cwd: &str, home: Option<&Path>) -> Result<Value, Failur
 }
 
 /// Whether acpmux's record answers Don't trust for `cwd` (its own decision, its worktree's or
-/// its repository's). A record that cannot be read is no answer.
+/// its repository's), or may: one that cannot be read can hold that answer.
 pub fn untrusted(paths: &Paths, cwd: &str) -> bool {
-    get(paths, cwd).is_ok_and(|trust| {
+    get(paths, cwd).map_or(true, |trust| {
         trust.get("decided").and_then(Value::as_bool) == Some(true)
             && trust.get("level").and_then(Value::as_str) == Some("untrusted")
     })
+}
+
+/// Records Don't trust for the new folder `cwd`, and for the checkout that holds it, when its
+/// content came with another machine's chat and no answer covers it yet: neither the person's (for
+/// it or its repository) nor a rule's.
+pub fn hold_new(paths: &Paths, cwd: &str) -> Result<(), Failure> {
+    let trust = get(paths, cwd)?;
+    if trust.get("decided").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let top = repository(Path::new(cwd)).map(|repo| repo.worktree.unwrap_or(repo.root));
+    for folder in top.as_deref().and_then(Path::to_str).into_iter().chain([cwd]) {
+        set(paths, folder, Level::Untrusted.as_str())?;
+    }
+    Ok(())
 }
 
 /// The person's own decision for `cwd` in acpmux's record, or None: never an

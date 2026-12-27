@@ -114,13 +114,32 @@ pub(crate) fn claude_args(meta: &crate::store::SessionMeta, untrusted: bool) -> 
 impl Hub {
     /// Whether acpmux's own record answers Don't trust for the folder of `meta`'s chat: the
     /// person's answer, or a move's for a folder that came from another machine
-    /// (`cli/run/session_move_look.rs`).
+    /// (`cli/run/session_move_private.rs`).
     pub(super) async fn folder_untrusted(&self, meta: &crate::store::SessionMeta) -> bool {
         let Some(paths) = self.trust_gate() else { return false };
         let cwd = meta.cwd.to_string_lossy().into_owned();
         tokio::task::spawn_blocking(move || crate::trust::untrusted(&paths, &cwd))
             .await
-            .unwrap_or(false)
+            .unwrap_or(true)
+    }
+
+    /// The folder `cwd` was made here for a chat that came through the hub: it waits for the
+    /// person's trust like one that came over ssh, unless an answer covers it. Not on a machine
+    /// that is its own boundary (`vm_boundary.rs`): nobody is there to ask.
+    pub(super) async fn hold_moved_folder(&self, cwd: &str) -> Result<(), RpcError> {
+        let Some(paths) = self.trust_gate() else { return Ok(()) };
+        if self.takes_vm_boundary().await {
+            return Ok(());
+        }
+        let cwd = cwd.to_owned();
+        tokio::task::spawn_blocking(move || crate::trust::hold_new(&paths, &cwd))
+            .await
+            .map_err(|e| RpcError::internal(format!("move: trust: {e}")))?
+            .map_err(|e| match e {
+                crate::trust::Failure::Invalid(why) | crate::trust::Failure::Record(why) => {
+                    RpcError::internal(format!("move: trust: {why}"))
+                }
+            })
     }
 }
 

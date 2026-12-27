@@ -1202,7 +1202,7 @@ fn a_repo_with_no_remote_moves_as_a_bundle_with_its_changes_and_no_remote() {
     carry::check_base(&read, &commit).unwrap();
     let there = unbundle_folder("", top, branch, subdir, &commit, &bundle, false).unwrap();
     assert_eq!(Path::new(&there), target_home.join("scratch/demo/sub"));
-    apply_carry("", &there, &read).unwrap();
+    apply_carry("", &there, &read, false).unwrap();
 
     let new = target_home.join("scratch/demo");
     assert_eq!(git(&new, &["rev-parse", "HEAD"]), head);

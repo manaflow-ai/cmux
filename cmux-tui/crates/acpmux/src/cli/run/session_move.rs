@@ -1024,16 +1024,15 @@ fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Resu
 
 /// Applies `carry` in the chat's new folder `there` on the ssh host `host` (this machine when
 /// empty), through [`carry::APPLY_SCRIPT`].
-fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
+/// `theirs`: another machine made them, and their Git LFS files stay pointers.
+fn apply_carry(host: &str, there: &str, carry: &Carry, theirs: bool) -> Result<()> {
     let input = carry::apply_input(there, carry)?;
+    let skip = if theirs { "export GIT_LFS_SKIP_SMUDGE=1\n" } else { "" };
+    let script = &format!("{skip}{}", carry::APPLY_SCRIPT);
     let out = if host.is_empty() {
-        run_here(carry::APPLY_SCRIPT, &input)?
+        run_here(script, &input)?
     } else {
-        crate::hosts::Remote::exec(
-            &crate::hosts::SshRemote(host),
-            carry::APPLY_SCRIPT,
-            Some(&input),
-        )?
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input))?
     };
     if !out.ok {
         let host = if host.is_empty() { "this machine" } else { host };
@@ -1059,7 +1058,8 @@ echo"#;
 /// commit it is at and the chat's subfolder on four lines of stdin, then the bundle's bytes. A
 /// fresh repository of its own, no remote: into the folder when it is missing or empty, else a
 /// new one beside it (never into anything already there). Prints the chat's folder.
-pub(crate) const UNBUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
+pub(crate) const UNBUNDLE_SCRIPT: &str = r#"[ -z "$limit" ] || export GIT_LFS_SKIP_SMUDGE=1
+read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
 case "$d" in /*) ;; *) exit 2;; esac
 case "$branch" in -*) exit 2;; esac
 if [ -e "$d" ] && [ -n "$(ls -A -- "$d" 2>/dev/null)" ]; then

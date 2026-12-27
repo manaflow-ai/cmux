@@ -136,3 +136,26 @@ fn a_record_that_cannot_be_read_holds_every_folder_as_not_trusted() {
     assert!(untrusted(&paths, &cwd), "a record that is no file");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A checkout made here for another machine's chat waits, unless an answer covers it.
+#[test]
+fn a_new_folder_waits_unless_an_answer_covers_it() {
+    let (root, paths, work) = scratch("hold");
+    let made = work.join("made");
+    std::fs::create_dir_all(made.join("sub")).unwrap();
+    std::fs::create_dir_all(made.join(".git")).unwrap();
+    let sub = made.join("sub").to_string_lossy().into_owned();
+    hold_new(&paths, &sub).unwrap();
+    for folder in [&made, &made.join("sub"), &made.join("other")] {
+        assert!(untrusted(&paths, &folder.to_string_lossy()), "{folder:?}");
+    }
+    assert!(!untrusted(&paths, &work.to_string_lossy()), "nothing above it");
+    // The person's answer for its repository holds.
+    std::fs::remove_file(&paths.record).unwrap();
+    set(&paths, &made.to_string_lossy(), "trusted").unwrap();
+    hold_new(&paths, &sub).unwrap();
+    assert!(!untrusted(&paths, &sub));
+    std::fs::write(&paths.record, "{").unwrap();
+    assert!(hold_new(&paths, &sub).is_err(), "no move into a folder that cannot be held");
+    let _ = std::fs::remove_dir_all(&root);
+}

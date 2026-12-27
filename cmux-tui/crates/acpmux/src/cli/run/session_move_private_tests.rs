@@ -137,6 +137,30 @@ fn our_own_repository_is_as_it_was_made() {
     assert!(linked.is_err(), "a link into it");
 }
 
+/// The other machine names the chat's folder in its files.
+#[test]
+fn the_chats_folder_is_not_gits_own_and_git_finds_our_repository_in_it() {
+    let base = tempfile::tempdir().unwrap();
+    let tree = base.path().canonicalize().unwrap().join("tree");
+    for name in ["sub/f", "plain/deep/f", "bare/objects/k", "bare/refs/k"] {
+        write(&tree.join(name), "x");
+    }
+    write(&tree.join("bare/HEAD"), "ref: refs/heads/main\n");
+    symlink("sub", tree.join("link")).unwrap();
+    // With no repository of ours, git finds none of theirs.
+    for good in ["", "sub", "plain/deep"] {
+        chats_folder(&tree, &tree.join(good)).unwrap();
+    }
+    assert!(chats_folder(&tree, &tree.join("link")).is_err());
+    assert!(StdCommand::new("git").args(["init", "-q"]).arg(&tree).status().unwrap().success());
+    for good in ["", "sub", "plain/deep"] {
+        chats_folder(&tree, &tree.join(good)).unwrap();
+    }
+    for bad in [".git", ".git/hooks", ".git/objects/info", "bare", "link", "none"] {
+        assert!(chats_folder(&tree, &tree.join(bad)).is_err(), "{bad}");
+    }
+}
+
 /// Counted on the disk: uncommitted changes and a filter can write more than what came.
 #[test]
 fn files_past_the_limit_are_refused() {

@@ -350,17 +350,22 @@ impl Hub {
             Some(cwd) => cwd.to_owned(),
             None => {
                 let made = named_folder(folder)?;
+                let checkout = matches!(made, crate::session_move_plan::Folder::Worktree { .. });
                 if let crate::session_move_plan::Folder::Plain { cwd } = &made
                     && !guard.would_hold(Path::new(cwd)).await
                 {
                     return Err(outside(cwd));
                 }
-                tokio::task::spawn_blocking(move || {
+                let path = tokio::task::spawn_blocking(move || {
                     crate::cli::run::session_move::prepare_folder_here(&made)
                 })
                 .await
                 .map_err(|e| RpcError::internal(format!("move: folder: {e}")))?
-                .map_err(|e| pull_error("folder", format!("{e:#}")))?
+                .map_err(|e| pull_error("folder", format!("{e:#}")))?;
+                if checkout {
+                    self.hold_moved_folder(&path).await?;
+                }
+                path
             }
         };
         match guard.folder(&path).await {

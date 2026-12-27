@@ -198,3 +198,35 @@ fn pulled_ignores_agent_authored_transferred_in() {
         "daemon-authored transferred_in must mark the move as already pulled"
     );
 }
+
+/// A checkout that a move through the hub makes waits for the person's trust; on a machine that
+/// is its own boundary nobody is there to ask.
+#[tokio::test]
+async fn a_checkout_made_for_a_hub_move_waits_for_trust() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    for vm in [false, true] {
+        let mut cfg = crate::config::Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        cfg.vm_host = Some(vm);
+        let hub = Hub::new(
+            cfg.clone(),
+            crate::store::open(&cfg.store, std::path::Path::new("/unused")).unwrap(),
+        );
+        let paths = crate::trust::Paths {
+            claude_json: dir.join("claude.json"),
+            codex_config: dir.join("config.toml"),
+            record: dir.join(format!("trust-{vm}.json")),
+            agent_home: None,
+            cmux_worktrees: None,
+            peer_scratch: None,
+        };
+        hub.set_trust_gate(Some(paths.clone()));
+        let made = dir.join("made").to_string_lossy().into_owned();
+        std::fs::create_dir_all(&made).unwrap();
+        hub.hold_moved_folder(&made).await.unwrap();
+        let boundary = hub.takes_vm_boundary().await;
+        assert_eq!(boundary, vm && cfg!(target_os = "linux"));
+        assert_eq!(crate::trust::untrusted(&paths, &made), !boundary);
+    }
+}

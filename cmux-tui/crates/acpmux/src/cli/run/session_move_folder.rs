@@ -447,7 +447,8 @@ async fn make(
             // here: a folder below it can look like one of its own.
             let at = private.map_or_else(|| there.clone(), |tree| tree.display().to_string());
             let host = target.ssh.clone();
-            move || apply_carry(&host, &at, &carry)
+            let theirs = private.is_some();
+            move || apply_carry(&host, &at, &carry, theirs)
         })
         .await??;
         if let Some(o) = outcome.as_mut() {

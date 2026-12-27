@@ -117,12 +117,10 @@ impl Private {
             let (tree, sub) = (tree.clone(), sub.clone());
             move || {
                 let starts = look(&tree, &blank)?;
-                if tree.join(&sub).canonicalize()? != tree.join(&sub) {
-                    bail!("the chat's subfolder is a link in the other machine's files");
-                }
+                chats_folder(&tree, &tree.join(&sub))?;
                 use std::os::unix::fs::PermissionsExt as _;
                 fs::set_permissions(&tree, fs::Permissions::from_mode(0o700))?;
-                Ok((starts, free_place(&name)?))
+                Ok::<_, anyhow::Error>((starts, free_place(&name)?))
             }
         })
         .await??;
@@ -182,7 +180,7 @@ async fn held(client: &Client, there: &Path) -> Result<()> {
 /// A path in `~/Projects/moved` that names nothing yet.
 fn free_place(name: &str) -> Result<PathBuf> {
     let home = dirs::home_dir().context("this machine has no home folder")?;
-    let moved = home.join("Projects/moved");
+    let moved = home.join(crate::trust_auto::MOVED);
     fs::create_dir_all(&moved)?;
     // Made and removed: the rename needs a name that is free, and a guess of it is no use.
     let made = tempfile::Builder::new()
@@ -209,7 +207,7 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
         let name = path.strip_prefix(tree).unwrap_or(path).to_string_lossy();
         if name.is_empty() { ".".to_owned() } else { name.escape_debug().to_string() }
     };
-    let (mut starts, mut count) = (Vec::new(), 0usize);
+    let (mut starts, mut count, mut bytes) = (Vec::new(), 0usize, 0u64);
     let mut folders = vec![tree.clone()];
     while let Some(folder) = folders.pop() {
         if repository(&folder) || (folder != *tree && there(&folder.join(".git"))) {
@@ -224,7 +222,13 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
             if count > pack::MAX_ENTRIES {
                 bail!("the other machine's files are more than {}", pack::MAX_ENTRIES);
             }
-            let kind = path.symlink_metadata()?.file_type();
+            let meta = path.symlink_metadata()?;
+            let kind = meta.file_type();
+            // A folder's own size is not the same on each disk.
+            bytes = bytes.saturating_add(if kind.is_file() { meta.len() } else { 0 });
+            if bytes > pack::MAX_UNPACKED {
+                bail!("the other machine's files are more than {} GiB", pack::MAX_UNPACKED >> 30);
+            }
             if kind.is_symlink() {
                 if !stays(tree, &folder, &fs::read_link(&path)?) {
                     bail!("a link in the other machine's files leaves them: {}", told(&path));
@@ -245,6 +249,32 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
         .collect();
     starts.sort();
     Ok(starts)
+}
+
+/// Refuses `there`, a folder in the looked-at `tree`, as the chat's: it is a real folder, not in
+/// the repository made here, and git finds that repository in it, or none of the tree's.
+fn chats_folder(tree: &Path, there: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    if there.canonicalize()? != there {
+        bail!("the chat's subfolder is a link in the other machine's files");
+    }
+    // By what the folder is, not by its name: the disk may read `.GIT` as `.git`.
+    let id = |path: &Path| path.symlink_metadata().map(|m| (m.dev(), m.ino())).ok();
+    let own = id(&tree.join(".git"));
+    if own.is_some() && there.ancestors().take_while(|at| *at != tree).any(|at| id(at) == own) {
+        bail!("the chat's subfolder is in git's own folder");
+    }
+    let found = git(there, &["-c", "safe.bareRepository=explicit", "rev-parse", "--show-toplevel"])
+        .map(PathBuf::from);
+    let right = match &found {
+        Some(top) if own.is_some() => top == tree,
+        Some(top) => !top.starts_with(tree),
+        None => own.is_none(),
+    };
+    if !right {
+        bail!("git takes the chat's subfolder for a repository of its own");
+    }
+    Ok(())
 }
 
 fn there(path: &Path) -> bool {
