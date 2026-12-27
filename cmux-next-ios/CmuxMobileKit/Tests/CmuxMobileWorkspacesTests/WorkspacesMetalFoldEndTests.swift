@@ -66,13 +66,13 @@ import UIKit
             let list = try #require(controller.list)
             let engine = list.engine
 
-            func header(_ group: String) -> String? {
+            @MainActor func header(_ group: String) -> String? {
                 controller.items.first { _, item in
                     if case let .group(model) = item { return model.group.id == group }
                     return false
                 }?.key
             }
-            func toggle(_ group: String, _ where: String) throws {
+            @MainActor func toggle(_ group: String, _ where: String) throws {
                 let ws = try #require(store.workspaces.first { $0.group?.id == group })
                 let folded = try #require(ws.group).isCollapsed
                 creator.setGroupCollapsed(try #require(ws.group), on: Fold.macID, !folded)
