@@ -105,8 +105,10 @@ const UNLISTED: &str = "echo \"git did not list your settings here, so no checko
 /// What `git` answers for [`LISTED`]; `None` when it did not answer.
 fn listing(git: &mut Command) -> Option<Vec<u8>> {
     // No repository's settings.
-    let out = git.args(LISTED).current_dir("/").output();
-    Some(out.map(|out| out.stdout).unwrap_or_default())
+    let out = git.args(LISTED).current_dir("/").output().ok()?;
+    // Exit 1 with no words: no setting has such a name.
+    let none = out.status.code() == Some(1) && out.stdout.is_empty();
+    (out.status.success() || none).then_some(out.stdout)
 }
 
 /// [`from_origin`] for the person's filters and hooks `listed`.
