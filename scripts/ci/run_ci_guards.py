@@ -30,10 +30,15 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import dataclasses
+import hashlib
+import http.client
 import json
 import os
+import platform
 import re
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -157,6 +162,144 @@ class StepResult:
     ok: bool | None  # None: skipped on this platform
     seconds: float
     output: str
+    cached: bool = False
+
+
+_PRISM_GUARD_DISABLED = frozenset({"0", "off", "false", "no"})
+_PRISM_GUARD_AC_SCOPE = "cmux-ci-guards"
+_PRISM_GUARD_AC_TTL_S = 604800
+_PRISM_GUARD_TIMEOUT_S = 0.5
+
+
+class _PrismGuardUnixHTTP(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_GUARD_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._sock_path)
+        self.sock = s
+
+
+def _prism_guard_probe(path: str, timeout_s: float = 0.5) -> bool:
+    if not path:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _prism_guard_socket(env: dict[str, str] | None = None, *, candidates: tuple[str, ...] | None = None) -> str:
+    """Resolve a live local prismd AF_UNIX socket honoring Rule #0 Yield-If-Set."""
+    cur = os.environ if env is None else env
+    if cur.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return ""
+    if cur.get("CMUX_PRISM_DAEMON", "").strip().lower() in _PRISM_GUARD_DISABLED:
+        return ""
+    if cur.get("CMUX_GUARDS_NO_PRISM_CACHE", "0").strip() == "1":
+        return ""
+    if "PRISM_DAEMON_SOCKET" in cur:
+        sock = cur["PRISM_DAEMON_SOCKET"].strip()
+        return sock if _prism_guard_probe(sock) else ""
+    search: list[str] = []
+    explicit = cur.get("CMUX_PRISMD_SOCKET", "").strip()
+    if explicit:
+        search.append(explicit)
+    if candidates is not None:
+        search.extend(candidates)
+    else:
+        try:
+            import pwd
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except (ImportError, KeyError):
+            real_home = str(Path.home())
+        if real_home:
+            search.append(os.path.join(real_home, "Library/Caches/cmux-prismd/prismd.sock"))
+        home = cur.get("HOME", "")
+        if home and home != real_home:
+            search.append(os.path.join(home, "Library/Caches/cmux-prismd/prismd.sock"))
+        search.append("/run/cmux-prismd/prismd.sock")
+    for cand in search:
+        if _prism_guard_probe(cand):
+            return cand
+    return ""
+
+
+def _prism_guard_step_key(unit: Unit, step: Step, head_tree: str, base_tree: str) -> str:
+    doc = {
+        "schema": "cmux-ci-guard-step/v1",
+        "head_tree": head_tree,
+        "base_tree": base_tree,
+        "job": unit.job,
+        "group": unit.group,
+        "step": step.name,
+        "run": step.run,
+        "working_directory": step.working_directory,
+        "env": sorted(step.env.items()),
+        "platform": platform.system(),
+        "arch": platform.machine(),
+        "python": f"{sys.version_info[0]}.{sys.version_info[1]}",
+    }
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _prism_guard_ac_get(sock_path: str, digest_hex: str) -> dict | None:
+    if not sock_path or not digest_hex:
+        return None
+    conn = _PrismGuardUnixHTTP(sock_path, timeout=_PRISM_GUARD_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_GUARD_AC_SCOPE}/{digest_hex}")
+        resp = conn.getresponse()
+        raw = resp.read(32768)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        conn.close()
+
+
+def _prism_guard_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
+    if not sock_path or not digest_hex:
+        return False
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > 32768:
+        return False
+    conn = _PrismGuardUnixHTTP(sock_path, timeout=_PRISM_GUARD_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_GUARD_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_GUARD_AC_TTL_S),
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except (OSError, http.client.HTTPException, ValueError):
+        return False
+    finally:
+        conn.close()
 
 
 def load_yaml(path: Path):
@@ -341,6 +484,8 @@ def run_steps(
     base_env: dict[str, str],
     base_sha: str,
     keep_going: bool,
+    *,
+    prism_cache: tuple[str, str, str] | None = None,
 ) -> list[StepResult]:
     """Run steps in order in one job-like sandbox (RUNNER_TEMP, GITHUB_ENV...)."""
     results: list[StepResult] = []
@@ -383,8 +528,32 @@ def run_steps(
                     results.append(StepResult(unit, step, None, 0.0, ""))
                     continue
                 step = dataclasses.replace(step, run=PORTABLE_SUBSTITUTES[step.name])
+            step_cache_key: str | None = None
+            if prism_cache is not None and not is_stateful(unit):
+                p_sock, p_head_tree, p_base_tree = prism_cache
+                step_cache_key = _prism_guard_step_key(unit, step, p_head_tree, p_base_tree)
+                hit = _prism_guard_ac_get(p_sock, step_cache_key)
+                if hit is not None and hit.get("status") == "passed" and hit.get("step") == step.name:
+                    results.append(StepResult(unit, step, True, time.monotonic() - started, "[prism-cache hit]", cached=True))
+                    continue
             returncode, output = run_step(step, cwd, step_env, temp_path / "step.log",
                                           label=f"{unit.label}: {step.name}")
+            if returncode == 0 and step_cache_key is not None and prism_cache is not None:
+                try:
+                    clean_after = tree_is_clean()
+                except (OSError, subprocess.SubprocessError):
+                    clean_after = False
+                if clean_after:
+                    _prism_guard_ac_put(
+                        prism_cache[0],
+                        step_cache_key,
+                        {
+                            "schema": "cmux-ci-guard-step/v1",
+                            "status": "passed",
+                            "unit": unit.label,
+                            "step": step.name,
+                        },
+                    )
             results.append(StepResult(unit, step, returncode == 0, time.monotonic() - started, output))
             if returncode != 0 and not keep_going:
                 break
@@ -535,7 +704,7 @@ def read_times() -> dict[str, float]:
 
 def write_times(results: list[StepResult]) -> None:
     times = _read_seconds(TIMES)
-    times.update({f"{r.unit.label}: {r.step.name}": round(r.seconds, 1) for r in results if r.ok is not None})
+    times.update({f"{r.unit.label}: {r.step.name}": round(r.seconds, 1) for r in results if r.ok is not None and not r.cached})
     try:
         TIMES.parent.mkdir(parents=True, exist_ok=True)
         scratch = TIMES.with_name(f"{TIMES.name}.{os.getpid()}")
@@ -598,6 +767,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--root", help="run this checkout's guard steps instead of the runner's own (no stamp)")
     parser.add_argument("--results", help="write {step name: passed} as JSON to this file")
     parser.add_argument("--json", dest="json_path", help="write the plan and every step's result to this file")
+    parser.add_argument("--no-prism-cache", action="store_true", help="disable local prismd Action Cache lookup/write for clean-tree guard steps")
     args = parser.parse_args(argv)
     if args.root:
         ROOT = Path(args.root).resolve()
@@ -654,6 +824,24 @@ def main(argv: list[str]) -> int:
     env = without_auto_maintenance(dict(os.environ))
     env.setdefault("CI", "true")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    prism_cache: tuple[str, str, str] | None = None
+    if clean_at_start and not args.no_prism_cache:
+        p_sock = _prism_guard_socket(env)
+        if p_sock:
+            head_t = subprocess.run(
+                ["git", "rev-parse", "--verify", f"{head_sha}^{{tree}}"],
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+            )
+            if head_t.returncode == 0:
+                base_tree = ""
+                if base_sha and base_sha != "none":
+                    base_t = subprocess.run(
+                        ["git", "rev-parse", "--verify", f"{base_sha}^{{tree}}"],
+                        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+                    )
+                    if base_t.returncode == 0:
+                        base_tree = base_t.stdout.strip()
+                prism_cache = (p_sock, head_t.stdout.strip(), base_tree)
     if sys.platform != "linux":
         # test_ci_change_areas.py forks one worker per test on Linux and runs
         # serially elsewhere (about two minutes on a Mac) unless asked.
@@ -695,7 +883,8 @@ def main(argv: list[str]) -> int:
             print(f"  FAIL {result.seconds:6.1f}s  at {elapsed:5.0f}s  {result.unit.label}: {result.step.name}", flush=True)
             print(f"::group::{result.step.name}\n{result.output.rstrip()}\n::endgroup::", flush=True)
         elif result.ok:
-            print(f"  ok   {result.seconds:6.1f}s  at {elapsed:5.0f}s  {result.unit.label}: {result.step.name}", flush=True)
+            tag = " [prism-cache hit]" if result.cached else ""
+            print(f"  ok   {result.seconds:6.1f}s  at {elapsed:5.0f}s  {result.unit.label}: {result.step.name}{tag}", flush=True)
             if args.verbose:
                 print(f"::group::{result.step.name}\n{result.output.rstrip()}\n::endgroup::", flush=True)
 
@@ -705,7 +894,7 @@ def main(argv: list[str]) -> int:
         raise KeyboardInterrupt
     previous_term = signal.signal(signal.SIGTERM, interrupted)
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs))
-    futures = [pool.submit(run_steps, unit, steps, env, base_sha, args.keep_going) for unit, steps in tasks]
+    futures = [pool.submit(run_steps, unit, steps, env, base_sha, args.keep_going, prism_cache=prism_cache) for unit, steps in tasks]
     try:
         for future in concurrent.futures.as_completed(futures):
             for result in future.result():
@@ -714,7 +903,7 @@ def main(argv: list[str]) -> int:
         for unit, steps in alone:
             if STOPPING.is_set():
                 break
-            for result in run_steps(unit, steps, env, base_sha, args.keep_going):
+            for result in run_steps(unit, steps, env, base_sha, args.keep_going, prism_cache=prism_cache):
                 report(result)
     except KeyboardInterrupt:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
