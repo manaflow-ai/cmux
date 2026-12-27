@@ -1,7 +1,9 @@
 public import CmuxNextBrowserCore
-public import CmuxNextSettings
+public import CmuxNextCompat
 public import Foundation
 public import WebKit
+
+public typealias BrowserSiteEngineMatching = CmuxNextCompat.BrowserSiteEngineMatching
 
 /// What cmux does when a Chromium tab's protected (DRM) media cannot play: `off`, `knownSites` or
 /// `learned` (the default).
@@ -41,7 +43,7 @@ public nonisolated enum BrowserDRMFallback: String, Sendable, CaseIterable {
 
     /// The rules a tab's engine is picked by: `read` (`browser.siteEngines`), plus its learned sites
     /// (`browser.learnedWebKitSites`) on WebKit when the fallback learns.
-    public func rules(_ read: BrowserSiteEngines) -> BrowserSiteEngines { learns ? read.learning(read.learned) : read }
+    public func rules<Rules: BrowserSiteEngineMatching>(_ read: Rules) -> Rules { learns ? read.applyingLearnedSites() : read }
 }
 
 /// What a Chromium tab does when its page reports protected media it could not play. Pure.
