@@ -36,13 +36,31 @@ const MAX_IMAGE_CHARS = 8 * 1024 * 1024;
 /// JSON nested deeper than this is shown as printed: indenting it would grow it by its depth squared.
 const MAX_PRETTY_DEPTH = 64;
 
+const WS_CHAR_RE = /\s/;
+
+function isWsAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+  if (c < 160) return false;
+  return WS_CHAR_RE.test(text[index]!);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function startsWithJsonContainer(text: string): boolean {
+  const len = text.length;
+  let i = 0;
+  while (i < len && isWsAt(text, i)) i += 1;
+  if (i >= len) return false;
+  const c = text.charCodeAt(i);
+  return c === 123 || c === 91;
+}
+
 /// `text` parsed as JSON when it is an object or an array, else undefined.
 export function parseJSONValue(text: string | undefined): unknown {
-  if (!text || text.length > MAX_PARSE_CHARS || !/^\s*[[{]/.test(text)) return undefined;
+  if (!text || text.length > MAX_PARSE_CHARS || !startsWithJsonContainer(text)) return undefined;
   try {
     return JSON.parse(text);
   } catch {
@@ -50,43 +68,67 @@ export function parseJSONValue(text: string | undefined): unknown {
   }
 }
 
-/// Whether every key of `value` is one of `keys`.
-function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(value).every((key) => keys.includes(key));
+/// Whether every own key of `value` is in `keys`.
+function onlyKeys(value: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
+  for (const key in value) {
+    if (Object.hasOwn(value, key) && !keys.has(key)) return false;
+  }
+  return true;
 }
 
 type Block = Record<string, unknown>;
+
+const TEXT_BLOCK_KEYS = new Set(["type", "annotations", "_meta", "text"]);
+const MEDIA_BLOCK_KEYS = new Set(["type", "annotations", "_meta", "data", "mimeType"]);
+const RESOURCE_BLOCK_KEYS = new Set(["type", "annotations", "_meta", "resource"]);
+const RESOURCE_LINK_BLOCK_KEYS = new Set([
+  "type",
+  "annotations",
+  "_meta",
+  "uri",
+  "name",
+  "title",
+  "description",
+  "mimeType",
+  "size",
+]);
+const CONTENT_BLOCK_KEYS = new Set(["type", "annotations", "_meta", "content"]);
+const RESOURCE_INNER_KEYS = new Set(["uri", "text", "mimeType"]);
+const MCP_RESULT_KEYS = new Set(["content", "structuredContent", "isError", "_meta"]);
+const JSONRPC_KEYS = new Set(["result", "error", "_meta", "id", "jsonrpc"]);
+const JSONRPC_ERROR_KEYS = new Set(["code", "data"]);
+const CODEX_KEYS = new Set(["output", "metadata"]);
 
 /// MCP and ACP content blocks (`ContentBlock`, and ACP's `content` wrapper around one), each with
 /// the field that holds its value and the fields it may carry. An object that names one of these
 /// types but lacks its value or has other fields (Notion's rich text `{"type":"text","text":{…}}`)
 /// is a tool's own JSON, not an envelope.
-const BLOCKS: Record<string, { value: (block: Block, depth: number) => boolean; keys: readonly string[] }> = {
-  text: { value: (block) => typeof block.text === "string", keys: ["text"] },
+const BLOCKS: Record<string, { value: (block: Block, depth: number) => boolean; keys: ReadonlySet<string> }> = {
+  text: { value: (block) => typeof block.text === "string", keys: TEXT_BLOCK_KEYS },
   image: {
     value: (block) => typeof block.data === "string" && typeof block.mimeType === "string",
-    keys: ["data", "mimeType"],
+    keys: MEDIA_BLOCK_KEYS,
   },
   audio: {
     value: (block) => typeof block.data === "string" && typeof block.mimeType === "string",
-    keys: ["data", "mimeType"],
+    keys: MEDIA_BLOCK_KEYS,
   },
   resource: {
     value: (block) => isRecord(block.resource) && typeof block.resource.uri === "string",
-    keys: ["resource"],
+    keys: RESOURCE_BLOCK_KEYS,
   },
   resource_link: {
     value: (block) => typeof block.uri === "string",
-    keys: ["uri", "name", "title", "description", "mimeType", "size"],
+    keys: RESOURCE_LINK_BLOCK_KEYS,
   },
-  content: { value: (block, depth) => isBlock(block.content, depth + 1), keys: ["content"] },
+  content: { value: (block, depth) => isBlock(block.content, depth + 1), keys: CONTENT_BLOCK_KEYS },
 };
 
 function isBlock(value: unknown, depth = 0): value is Block {
   if (depth > MAX_DEPTH || !isRecord(value) || typeof value.type !== "string" || !Object.hasOwn(BLOCKS, value.type))
     return false;
   const shape = BLOCKS[value.type]!;
-  return shape.value(value, depth) && onlyKeys(value, ["type", "annotations", "_meta", ...shape.keys]);
+  return shape.value(value, depth) && onlyKeys(value, shape.keys);
 }
 
 const isBlocks = (value: unknown): value is Block[] =>
@@ -109,19 +151,21 @@ function imageSource(block: Block): string {
 function scanImages(value: unknown, depth: number, scan: ImageScan): boolean {
   if (depth > MAX_DEPTH) return false;
   if (isBlocks(value) || isBlock(value)) {
-    for (const block of (Array.isArray(value) ? value : [value]) as Block[]) scanBlockImages(block, depth, scan);
+    const blocks = (Array.isArray(value) ? value : [value]) as Block[];
+    for (let i = 0; i < blocks.length; i += 1) scanBlockImages(blocks[i]!, depth, scan);
     return true;
   }
   if (!isRecord(value)) return false;
   if (
     Array.isArray(value.content) &&
     (value.content.length === 0 || isBlocks(value.content)) &&
-    onlyKeys(value, ["content", "structuredContent", "isError", "_meta"])
+    onlyKeys(value, MCP_RESULT_KEYS)
   ) {
-    for (const block of value.content as Block[]) scanBlockImages(block, depth, scan);
+    const blocks = value.content as Block[];
+    for (let i = 0; i < blocks.length; i += 1) scanBlockImages(blocks[i]!, depth, scan);
     return true;
   }
-  if (("result" in value || "error" in value) && onlyKeys(value, ["result", "error", "_meta", "id", "jsonrpc"])) {
+  if (("result" in value || "error" in value) && onlyKeys(value, JSONRPC_KEYS)) {
     if (value.error !== undefined && value.error !== null) return true;
     const result = value.result;
     if (result !== undefined && result !== null) {
@@ -130,7 +174,7 @@ function scanImages(value: unknown, depth: number, scan: ImageScan): boolean {
     }
     return true;
   }
-  if (typeof value.output === "string" && "metadata" in value && onlyKeys(value, ["output", "metadata"])) {
+  if (typeof value.output === "string" && "metadata" in value && onlyKeys(value, CODEX_KEYS)) {
     scanNestedText(value.output, depth + 1, scan);
     return true;
   }
@@ -148,6 +192,10 @@ function scanNestedText(text: string, depth: number, scan: ImageScan) {
   scanImages(nested, depth, scan);
 }
 
+function isSupportedImageMime(mimeType: string): boolean {
+  return mimeType === "image/png" || mimeType === "image/jpeg" || mimeType === "image/gif" || mimeType === "image/webp";
+}
+
 function scanBlockImages(block: Block, depth: number, scan: ImageScan) {
   if (block.type === "content") {
     scanBlockImages(block.content as Block, depth + 1, scan);
@@ -155,7 +203,7 @@ function scanBlockImages(block: Block, depth: number, scan: ImageScan) {
   }
   if (block.type === "image") {
     const { data, mimeType } = block as { data: string; mimeType: string };
-    if (!/^image\/(png|jpeg|gif|webp)$/.test(mimeType) || data.length > MAX_IMAGE_CHARS) {
+    if (!isSupportedImageMime(mimeType) || data.length > MAX_IMAGE_CHARS) {
       scan.invalid = true;
       return;
     }
@@ -176,8 +224,10 @@ function imageStrip(value: unknown): Set<string> {
 /// strip: a PNG, JPEG, GIF or WebP under the size cap, at most `MAX_TOOL_IMAGES` different ones.
 /// Otherwise undefined, and every one stays JSON, as when the envelope holds no image.
 function stripImages(blocks: Block[], allowed: ReadonlySet<string>): string[] {
+  if (allowed.size === 0) return [];
   const images = new Set<string>();
-  for (let block of blocks) {
+  for (let i = 0; i < blocks.length; i += 1) {
+    let block = blocks[i]!;
     while (block.type === "content") block = block.content as Block;
     if (block.type === "image") {
       const source = imageSource(block);
@@ -201,11 +251,7 @@ function peelBlock(block: Block, into: Peeled, imageSet?: ReadonlySet<string>) {
   }
   const resource = block.resource as Record<string, unknown> | undefined;
   if (block.type === "text") into.texts.push(block.text as string);
-  else if (
-    block.type === "resource" &&
-    typeof resource?.text === "string" &&
-    onlyKeys(resource, ["uri", "text", "mimeType"])
-  )
+  else if (block.type === "resource" && typeof resource?.text === "string" && onlyKeys(resource, RESOURCE_INNER_KEYS))
     into.texts.push(`${resource.uri as string}\n${resource.text}`);
   else into.rest.push(block);
 }
@@ -253,7 +299,7 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
   if (
     Array.isArray(value.content) &&
     (value.content.length === 0 || isBlocks(value.content)) &&
-    onlyKeys(value, ["content", "structuredContent", "isError", "_meta"])
+    onlyKeys(value, MCP_RESULT_KEYS)
   ) {
     const blocks = value.content as Block[];
     const stripped = images ? stripImages(blocks, images) : undefined;
@@ -273,7 +319,7 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
     return peeled;
   }
   // A JSON-RPC style result: `{"result": …, "error": null}`.
-  if (("result" in value || "error" in value) && onlyKeys(value, ["result", "error", "_meta", "id", "jsonrpc"])) {
+  if (("result" in value || "error" in value) && onlyKeys(value, JSONRPC_KEYS)) {
     const error = value.error;
     if (error !== undefined && error !== null) {
       if (typeof error === "string") return { texts: [error], rest: [] };
@@ -281,7 +327,7 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
       // The message reads as text. A JSON-RPC error (`code`, `message`, `data`) follows with its
       // data; any other error (a REST API's `status`, `details`) with everything but its message.
       const { message, ...others } = error;
-      if (!onlyKeys(others, ["code", "data"])) return { texts: [message], rest: [others] };
+      if (!onlyKeys(others, JSONRPC_ERROR_KEYS)) return { texts: [message], rest: [others] };
       // A `data` the error names, even null, follows it: only an absent one is left out.
       return {
         texts: [message],
@@ -294,7 +340,7 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
     return peelEnvelope(result, depth + 1, images) ?? { texts: [], rest: [result] };
   }
   // Codex's function call output: `{"output": "…", "metadata": {"exit_code": 0, …}}`.
-  if (typeof value.output === "string" && "metadata" in value && onlyKeys(value, ["output", "metadata"]))
+  if (typeof value.output === "string" && "metadata" in value && onlyKeys(value, CODEX_KEYS))
     return { texts: [value.output], rest: [] };
   return undefined;
 }
@@ -308,7 +354,13 @@ export const oneLine = (printed: string): boolean => {
   const first = printed.charCodeAt(0);
   const last = printed.charCodeAt(len - 1);
   if (first > 32 && first < 127 && last > 32 && last < 127) return false;
-  return !printed.trim().includes("\n");
+  let start = 0;
+  while (start < len && isWsAt(printed, start)) start += 1;
+  let end = len;
+  while (end > start && isWsAt(printed, end - 1)) end -= 1;
+  if (firstNl >= start && firstNl < end) return false;
+  const nl = printed.indexOf("\n", start);
+  return nl < 0 || nl >= end;
 };
 
 function deeperThan(value: unknown, limit: number): boolean {
@@ -461,84 +513,263 @@ export function losesNumbers(printed: string): boolean {
   return false;
 }
 
-/// Markdown structure in a result's text: a heading, a fence, a list, a table, a quote line or
-/// clear emphasis. Shell and log output never reaches this classifier; ToolRow keeps those mono.
-const MARKDOWN = /^(?:#{1,6} \S|```|\s*(?:[-*+]|\d+\.) \S|\|.*\|\s*$|> \S|.*(?:\*\*[^*\n]+\*\*|\*[^*\n]+\*).*)/m;
-const LOG_LINE = [
-  /^\s*\[(?:debug|info|warn|error|trace)\]/i,
-  /^\s*(?:\[[^\]]+\]\s*)?(?:debug|info|warn|error|trace)\b/i,
-  /^\s*(?:line|row|chunk|step|test|pass|fail)\s+\d+\b/i,
-  // A timestamp leading the line, bracketed or not: an ISO date and time, or a time of day.
-  /^\s*\[?(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?\s/,
-];
-const CODE_DECLARATION = new RegExp(
-  String.raw`^\s*(?:#!|from|import|def|class|const|let|var|function|return|if|for|while|` +
-    String.raw`try|except|async|await|export)\b`,
-  "m",
-);
-const CODE_ASSIGNMENT = /^\s*[A-Za-z_]\w*\s*=\s*[^=]/m;
-const DUNDER = /(?:^|[^\w])__\w+__(?=$|[^\w])/;
 /// Results longer than this stay plain text: Markdown is for a result someone reads.
 const MAX_MARKDOWN_CHARS = 20_000;
 
-/// A fence line: up to three spaces, then three or more backticks or tildes (CommonMark).
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+function isWordChar(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
+}
 
-/// `text` without the contents of its closed fenced code blocks, so a snippet a Markdown document
-/// quotes (a fenced `const` or `import`) is not read as the result being source. An unclosed fence
-/// keeps its lines: a file that merely starts with backticks is still checked as code.
-const LEADING_WS_RE = /^\s/;
-const ONLY_WS_RE = /^\s*$/;
+function isIdentStart(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95;
+}
 
-function closesToolFence(line: string, target: number, minLen: number): boolean {
-  const len = line.length;
-  if (len < minLen) return false;
-  let i = 0;
-  while (i < 3 && i < len && line.charCodeAt(i) === 32) i += 1;
-  const start = i;
-  while (i < len && line.charCodeAt(i) === target) i += 1;
-  if (i - start < minLen) return false;
-  while (i < len) {
-    const c = line.charCodeAt(i);
-    if (c >= 160) return ONLY_WS_RE.test(line.slice(i));
-    if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 11 && c !== 12) return false;
+function isDigit(c: number): boolean {
+  return c >= 48 && c <= 57;
+}
+
+function isLineWsAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || c === 9 || c === 13 || c === 11 || c === 12;
+  if (c < 160) return false;
+  return WS_CHAR_RE.test(text[index]!);
+}
+
+function matchLowerWord(text: string, pos: number, end: number, word: string): boolean {
+  const wlen = word.length;
+  if (pos + wlen > end) return false;
+  for (let i = 0; i < wlen; i += 1) {
+    const c = text.charCodeAt(pos + i);
+    const lower = c >= 65 && c <= 90 ? c + 32 : c;
+    if (lower !== word.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+function matchExact(text: string, pos: number, end: number, word: string): boolean {
+  const wlen = word.length;
+  if (pos + wlen > end) return false;
+  for (let i = 0; i < wlen; i += 1) {
+    if (text.charCodeAt(pos + i) !== word.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+function openingFenceRange(text: string, start: number, end: number): { target: number; minLen: number } | undefined {
+  let i = start;
+  const maxSpace = Math.min(start + 3, end);
+  while (i < maxSpace && text.charCodeAt(i) === 32) i += 1;
+  if (i + 3 > end) return undefined;
+  const target = text.charCodeAt(i);
+  if (target !== 96 && target !== 126) return undefined;
+  const fStart = i;
+  while (i < end && text.charCodeAt(i) === target) i += 1;
+  const minLen = i - fStart;
+  return minLen >= 3 ? { target, minLen } : undefined;
+}
+
+function closesToolFenceRange(text: string, start: number, end: number, target: number, minLen: number): boolean {
+  if (end - start < minLen) return false;
+  let i = start;
+  const maxSpace = Math.min(start + 3, end);
+  while (i < maxSpace && text.charCodeAt(i) === 32) i += 1;
+  const fStart = i;
+  while (i < end && text.charCodeAt(i) === target) i += 1;
+  if (i - fStart < minLen) return false;
+  while (i < end) {
+    if (!isLineWsAt(text, i)) return false;
     i += 1;
   }
   return true;
 }
 
+/// `text` without the contents of its closed fenced code blocks, so a snippet a Markdown document
+/// quotes (a fenced `const` or `import`) is not read as the result being source. An unclosed fence
+/// keeps its lines: a file that merely starts with backticks is still checked as code.
 function outsideFences(text: string): string {
   if (text.indexOf("```") < 0 && text.indexOf("~~~") < 0) return text;
-  const lines = text.split("\n");
-  const kept: string[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    const open = line.indexOf("```") >= 0 || line.indexOf("~~~") >= 0 ? FENCE.exec(line)?.[1] : undefined;
-    if (!open) {
-      kept.push(line);
-      continue;
+  const len = text.length;
+  let chunks: string[] | undefined;
+  let keepStart = 0;
+  let pos = 0;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const open = openingFenceRange(text, pos, lineEnd);
+    if (open && nl >= 0) {
+      let scanPos = nl + 1;
+      let closedAfter = -1;
+      while (scanPos <= len) {
+        const cNl = text.indexOf("\n", scanPos);
+        const cEnd = cNl < 0 ? len : cNl;
+        if (closesToolFenceRange(text, scanPos, cEnd, open.target, open.minLen)) {
+          closedAfter = cNl < 0 ? len + 1 : cNl + 1;
+          break;
+        }
+        if (cNl < 0) break;
+        scanPos = cNl + 1;
+      }
+      if (closedAfter >= 0) {
+        if (!chunks) chunks = [];
+        if (pos > keepStart) {
+          // Preceding kept text ends at `pos - 1` (right before the `\n` preceding this fence line).
+          chunks.push(text.slice(keepStart, pos - 1));
+        }
+        keepStart = closedAfter;
+        pos = closedAfter;
+        continue;
+      }
     }
-    const target = open.charCodeAt(0);
-    const minLen = open.length;
-    let end = index + 1;
-    while (end < lines.length && !closesToolFence(lines[end]!, target, minLen)) end += 1;
-    if (end === lines.length) {
-      kept.push(line);
-      continue;
-    }
-    index = end;
+    if (nl < 0) break;
+    pos = nl + 1;
   }
-  return kept.join("\n");
+  if (!chunks) return text;
+  if (keepStart <= len) chunks.push(text.slice(keepStart));
+  return chunks.join("\n");
 }
 
-/// A stack frame or cause under a log line, indented or not.
-const LOG_FRAME = /^\s*(?:at\s|Caused by:|\.\.\.)/;
+function matchLevelWord(text: string, pos: number, end: number): number {
+  const c = text.charCodeAt(pos);
+  const lo = c >= 65 && c <= 90 ? c + 32 : c;
+  if (lo === 100 && matchLowerWord(text, pos, end, "debug")) return pos + 5;
+  if (lo === 105 && matchLowerWord(text, pos, end, "info")) return pos + 4;
+  if (lo === 119 && matchLowerWord(text, pos, end, "warn")) return pos + 4;
+  if (lo === 101 && matchLowerWord(text, pos, end, "error")) return pos + 5;
+  if (lo === 116 && matchLowerWord(text, pos, end, "trace")) return pos + 5;
+  return -1;
+}
 
-function isLogLine(line: string): boolean {
-  for (let i = 0; i < LOG_LINE.length; i += 1) {
-    if (LOG_LINE[i]!.test(line)) return true;
+function matchCountKeyword(text: string, pos: number, end: number): number {
+  const c = text.charCodeAt(pos);
+  const lo = c >= 65 && c <= 90 ? c + 32 : c;
+  if (lo === 108 && matchLowerWord(text, pos, end, "line")) return pos + 4;
+  if (lo === 114 && matchLowerWord(text, pos, end, "row")) return pos + 3;
+  if (lo === 99 && matchLowerWord(text, pos, end, "chunk")) return pos + 5;
+  if (lo === 115 && matchLowerWord(text, pos, end, "step")) return pos + 4;
+  if (lo === 116 && matchLowerWord(text, pos, end, "test")) return pos + 4;
+  if (lo === 112 && matchLowerWord(text, pos, end, "pass")) return pos + 4;
+  if (lo === 102 && matchLowerWord(text, pos, end, "fail")) return pos + 4;
+  return -1;
+}
+
+function isTwoDigits(text: string, pos: number, end: number): boolean {
+  return pos + 2 <= end && isDigit(text.charCodeAt(pos)) && isDigit(text.charCodeAt(pos + 1));
+}
+
+function isFourDigits(text: string, pos: number, end: number): boolean {
+  return (
+    pos + 4 <= end &&
+    isDigit(text.charCodeAt(pos)) &&
+    isDigit(text.charCodeAt(pos + 1)) &&
+    isDigit(text.charCodeAt(pos + 2)) &&
+    isDigit(text.charCodeAt(pos + 3))
+  );
+}
+
+/// Zero-regex matcher for LOG_LINE regexes on `text[start..end)` (no `\n` inside).
+function isLogLineRange(text: string, start: number, end: number): boolean {
+  let i = start;
+  while (i < end && isLineWsAt(text, i)) i += 1;
+  if (i >= end) return false;
+  const first = text.charCodeAt(i);
+
+  // Rule 1 & 2 (bracketed): /^\s*\[(?:debug|info|warn|error|trace)\]/i
+  // and /^\s*(?:\[[^\]]+\]\s*)?(?:debug|info|warn|error|trace)\b/i
+  if (first === 91) {
+    const lvlEnd = matchLevelWord(text, i + 1, end);
+    if (lvlEnd >= 0 && lvlEnd < end && text.charCodeAt(lvlEnd) === 93) return true;
+    const rb = text.indexOf("]", i + 1);
+    if (rb > i + 1 && rb < end) {
+      let j = rb + 1;
+      while (j < end && isLineWsAt(text, j)) j += 1;
+      if (j < end) {
+        const afterLvl = matchLevelWord(text, j, end);
+        if (afterLvl >= 0 && (afterLvl >= end || !isWordChar(text.charCodeAt(afterLvl)))) return true;
+      }
+    }
+  } else {
+    // Rule 2 (unbracketed): /^\s*(?:debug|info|warn|error|trace)\b/i
+    const afterLvl = matchLevelWord(text, i, end);
+    if (afterLvl >= 0 && (afterLvl >= end || !isWordChar(text.charCodeAt(afterLvl)))) return true;
   }
+
+  // Rule 3: /^\s*(?:line|row|chunk|step|test|pass|fail)\s+\d+\b/i
+  const afterCount = matchCountKeyword(text, i, end);
+  if (afterCount >= 0 && afterCount < end && isLineWsAt(text, afterCount)) {
+    let j = afterCount + 1;
+    while (j < end && isLineWsAt(text, j)) j += 1;
+    if (j < end && isDigit(text.charCodeAt(j))) {
+      while (j < end && isDigit(text.charCodeAt(j))) j += 1;
+      if (j >= end || !isWordChar(text.charCodeAt(j))) return true;
+    }
+  }
+
+  // Rule 4: /^\s*\[?(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?\s/
+  let t = first === 91 ? i + 1 : i;
+  if (t < end && isDigit(text.charCodeAt(t))) {
+    if (
+      isFourDigits(text, t, end) &&
+      t + 11 <= end &&
+      text.charCodeAt(t + 4) === 45 &&
+      isTwoDigits(text, t + 5, end) &&
+      text.charCodeAt(t + 7) === 45 &&
+      isTwoDigits(text, t + 8, end) &&
+      (text.charCodeAt(t + 10) === 84 || text.charCodeAt(t + 10) === 32)
+    ) {
+      t += 11;
+    }
+    if (
+      isTwoDigits(text, t, end) &&
+      t + 8 <= end &&
+      text.charCodeAt(t + 2) === 58 &&
+      isTwoDigits(text, t + 3, end) &&
+      text.charCodeAt(t + 5) === 58 &&
+      isTwoDigits(text, t + 6, end)
+    ) {
+      t += 8;
+      if (t + 1 < end && (text.charCodeAt(t) === 46 || text.charCodeAt(t) === 44) && isDigit(text.charCodeAt(t + 1))) {
+        t += 2;
+        while (t < end && isDigit(text.charCodeAt(t))) t += 1;
+      }
+      if (t < end) {
+        const tz = text.charCodeAt(t);
+        if (tz === 90) {
+          t += 1;
+        } else if (tz === 43 || tz === 45) {
+          if (isTwoDigits(text, t + 1, end)) {
+            let k = t + 3;
+            if (k < end && text.charCodeAt(k) === 58) k += 1;
+            if (isTwoDigits(text, k, end)) t = k + 2;
+          }
+        }
+      }
+      if (t < end && text.charCodeAt(t) === 93) t += 1;
+      if (t < end && isLineWsAt(text, t)) return true;
+    }
+  }
+
   return false;
+}
+
+/// Zero-regex matcher for LOG_FRAME: /^\s*(?:at\s|Caused by:|\.\.\.)/
+function isLogFrameRange(text: string, start: number, end: number): boolean {
+  let i = start;
+  while (i < end && isLineWsAt(text, i)) i += 1;
+  if (i >= end) return false;
+  const c = text.charCodeAt(i);
+  if (c === 97) {
+    return i + 2 < end && text.charCodeAt(i + 1) === 116 && isLineWsAt(text, i + 2);
+  }
+  if (c === 67) return matchExact(text, i, end, "Caused by:");
+  if (c === 46) return i + 2 < end && text.charCodeAt(i + 1) === 46 && text.charCodeAt(i + 2) === 46;
+  return false;
+}
+
+function isBlankRange(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    if (!isLineWsAt(text, i)) return false;
+  }
+  return true;
 }
 
 /// Log output: the first line is a log line, every other line is one, a frame, or indented detail,
@@ -546,40 +777,249 @@ function isLogLine(line: string): boolean {
 function isLog(text: string): boolean {
   const len = text.length;
   let pos = 0;
-  let firstLine: string | undefined;
+  let firstStart = -1;
+  let firstEnd = -1;
   while (pos <= len) {
     const nl = text.indexOf("\n", pos);
     const end = nl < 0 ? len : nl;
-    const line = text.slice(pos, end);
+    const lineStart = pos;
     pos = nl < 0 ? len + 1 : nl + 1;
-    if (line.trim()) {
-      firstLine = line;
+    if (!isBlankRange(text, lineStart, end)) {
+      firstStart = lineStart;
+      firstEnd = end;
       break;
     }
   }
-  if (firstLine === undefined) return false;
-  if (!isLogLine(firstLine)) return false;
+  if (firstStart < 0) return false;
+  if (!isLogLineRange(text, firstStart, firstEnd)) return false;
   let total = 1;
   let logged = 1;
   while (pos <= len) {
     const nl = text.indexOf("\n", pos);
     const end = nl < 0 ? len : nl;
-    const line = text.slice(pos, end);
+    const lineStart = pos;
     pos = nl < 0 ? len + 1 : nl + 1;
-    if (!line.trim()) continue;
+    if (isBlankRange(text, lineStart, end)) continue;
     total += 1;
-    if (isLogLine(line) || LOG_FRAME.test(line)) logged += 1;
-    else if (!LEADING_WS_RE.test(line)) return false;
+    if (isLogLineRange(text, lineStart, end) || isLogFrameRange(text, lineStart, end)) logged += 1;
+    else if (!isLineWsAt(text, lineStart)) return false;
   }
   return logged * 2 >= total;
 }
 
-function isMarkdownText(text: string, web = false): boolean {
-  if (text.length > MAX_MARKDOWN_CHARS || !text.trim()) return false;
-  if (isLog(text)) return false;
+const CODE_DECL_WORDS = new Set([
+  "from",
+  "import",
+  "def",
+  "class",
+  "const",
+  "let",
+  "var",
+  "function",
+  "return",
+  "if",
+  "for",
+  "while",
+  "try",
+  "except",
+  "async",
+  "await",
+  "export",
+]);
+
+/// Zero-regex single-pass check for CODE_DECLARATION, CODE_ASSIGNMENT, and DUNDER.
+function hasCodeOrDunder(prose: string): boolean {
+  const len = prose.length;
+  // 1. Check DUNDER: /(?:^|[^\w])__\w+__(?=$|[^\w])/
+  let du = prose.indexOf("__");
+  while (du >= 0) {
+    if (du === 0 || !isWordChar(prose.charCodeAt(du - 1))) {
+      let j = du + 2;
+      while (j < len && isWordChar(prose.charCodeAt(j))) j += 1;
+      // j - (du + 2) >= 3 means at least one \w plus trailing __ (Wait: __w+__ where \w+ ends before __)
+      if (j - du >= 5 && prose.charCodeAt(j - 1) === 95 && prose.charCodeAt(j - 2) === 95) {
+        if (j >= len || !isWordChar(prose.charCodeAt(j))) return true;
+      }
+      du = prose.indexOf("__", j > du + 2 ? j : du + 2);
+    } else {
+      du = prose.indexOf("__", du + 2);
+    }
+  }
+
+  // 2. Check CODE_DECLARATION and CODE_ASSIGNMENT line-by-line (note /^\s*.../m skips leading \s
+  // including blank lines, which starting from each line's first non-ws char covers identically).
+  let pos = 0;
+  while (pos <= len) {
+    const nl = prose.indexOf("\n", pos);
+    const end = nl < 0 ? len : nl;
+    let i = pos;
+    while (i < end && isLineWsAt(prose, i)) i += 1;
+    if (i < end) {
+      const c = prose.charCodeAt(i);
+      if (c === 35) {
+        // `#!\b`: `!` is non-word, so `\b` matches iff next char is a word char.
+        if (i + 2 < len && prose.charCodeAt(i + 1) === 33 && isWordChar(prose.charCodeAt(i + 2))) return true;
+      } else if (isIdentStart(c)) {
+        let j = i + 1;
+        while (j < end && isWordChar(prose.charCodeAt(j))) j += 1;
+        const wordLen = j - i;
+        if (wordLen >= 2 && wordLen <= 8 && CODE_DECL_WORDS.has(prose.slice(i, j))) {
+          return true;
+        }
+        // CODE_ASSIGNMENT: /^\s*[A-Za-z_]\w*\s*=\s*[^=]/m (note \s* and [^=] may cross `\n`)
+        let k = j;
+        while (k < len && isWsAt(prose, k)) k += 1;
+        if (k < len && prose.charCodeAt(k) === 61) {
+          k += 1;
+          while (k < len && isWsAt(prose, k)) k += 1;
+          if (k < len && prose.charCodeAt(k) !== 61) return true;
+        }
+      }
+    }
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+  return false;
+}
+
+/// Zero-regex check for MARKDOWN:
+/// /^(?:#{1,6} \S|```|\s*(?:[-*+]|\d+\.) \S|\|.*\|\s*$|> \S|.*(?:\*\*[^*\n]+\*\*|\*[^*\n]+\*).*)/m
+function hasMarkdownSyntax(text: string): boolean {
+  const len = text.length;
+  let pos = 0;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl < 0 ? len : nl;
+    if (pos < end) {
+      const c0 = text.charCodeAt(pos);
+      // Heading: #{1,6} \S
+      if (c0 === 35) {
+        let j = pos;
+        while (j < end && j - pos < 6 && text.charCodeAt(j) === 35) j += 1;
+        if (j + 1 < end && text.charCodeAt(j) === 32 && !isLineWsAt(text, j + 1)) return true;
+      } else if (c0 === 96) {
+        // Fence: ```
+        if (pos + 2 < end && text.charCodeAt(pos + 1) === 96 && text.charCodeAt(pos + 2) === 96) return true;
+      } else if (c0 === 62) {
+        // Blockquote: > \S
+        if (pos + 2 < end && text.charCodeAt(pos + 1) === 32 && !isLineWsAt(text, pos + 2)) return true;
+      } else if (c0 === 124) {
+        // Table row: \|.*\|\s*$ (note `.` does not match `\r`, `\u2028`, `\u2029`)
+        let r = end - 1;
+        while (r > pos && isLineWsAt(text, r)) r -= 1;
+        if (r > pos && text.charCodeAt(r) === 124) {
+          let bad = false;
+          for (let k = pos + 1; k < r; k += 1) {
+            const ch = text.charCodeAt(k);
+            if (ch === 13 || ch === 0x2028 || ch === 0x2029) {
+              bad = true;
+              break;
+            }
+          }
+          if (!bad) return true;
+        }
+      }
+
+      // List item: \s*(?:[-*+]|\d+\.) \S
+      let i = pos;
+      while (i < end && isLineWsAt(text, i)) i += 1;
+      if (i < end) {
+        const ci = text.charCodeAt(i);
+        if (ci === 45 || ci === 42 || ci === 43) {
+          if (i + 2 < end && text.charCodeAt(i + 1) === 32 && !isLineWsAt(text, i + 2)) return true;
+        } else if (isDigit(ci)) {
+          let j = i + 1;
+          while (j < end && isDigit(text.charCodeAt(j))) j += 1;
+          if (j + 2 < end && text.charCodeAt(j) === 46 && text.charCodeAt(j + 1) === 32 && !isLineWsAt(text, j + 2)) {
+            return true;
+          }
+        }
+      }
+
+      // Emphasis: .*(?:\*\*[^*\n]+\*\*|\*[^*\n]+\*).* (equivalent to any `*` + non-`*` + `*` on line)
+      const firstStar = text.indexOf("*", pos);
+      if (firstStar >= 0 && firstStar < end) {
+        let j = firstStar;
+        while (j < end) {
+          while (j < end && text.charCodeAt(j) === 42) j += 1;
+          if (j >= end) break;
+          // j points to a non-`*` char right after at least one `*`.
+          const nextStar = text.indexOf("*", j + 1);
+          if (nextStar >= 0 && nextStar < end) {
+            // Ensure no \r / \u2028 / \u2029 if we matched across `.*`, wait: `[^*\n]` DOES match `\r`!
+            // Only the leading/trailing `.*` on the line cannot cross `\r`, `\u2028`, `\u2029`.
+            let hasCr = false;
+            for (let k = pos; k < firstStar; k += 1) {
+              const ch = text.charCodeAt(k);
+              if (ch === 13 || ch === 0x2028 || ch === 0x2029) {
+                hasCr = true;
+                break;
+              }
+            }
+            if (!hasCr) return true;
+          }
+          break;
+        }
+      }
+    }
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+  return false;
+}
+
+const MARKDOWN_FALLBACK =
+  /^(?:#{1,6} \S|```|\s*(?:[-*+]|\d+\.) \S|\|.*\|\s*$|> \S|.*(?:\*\*[^*\n]+\*\*|\*[^*\n]+\*).*)/m;
+const CODE_DECLARATION_FALLBACK = new RegExp(
+  String.raw`^\s*(?:#!|from|import|def|class|const|let|var|function|return|if|for|while|` +
+    String.raw`try|except|async|await|export)\b`,
+  "m",
+);
+const CODE_ASSIGNMENT_FALLBACK = /^\s*[A-Za-z_]\w*\s*=\s*[^=]/m;
+
+function hasAltLineBreak(text: string): boolean {
+  return text.includes("\r") || text.includes("\u2028") || text.includes("\u2029");
+}
+
+const MD_CACHE_GEN_LIMIT = 256;
+// Cached value: 0 = not markdown even with web=true; 1 = markdown only when web=true; 2 = markdown always.
+let mdCacheCurrent = new Map<string, number>();
+let mdCachePrevious = new Map<string, number>();
+
+function classifyMarkdown(text: string): number {
+  if (isBlankRange(text, 0, text.length)) return 0;
+  if (isLog(text)) return 0;
   const prose = outsideFences(text);
-  if (CODE_DECLARATION.test(prose) || CODE_ASSIGNMENT.test(prose) || DUNDER.test(prose)) return false;
-  return web || MARKDOWN.test(text);
+  if (hasAltLineBreak(prose)) {
+    if (CODE_DECLARATION_FALLBACK.test(prose) || CODE_ASSIGNMENT_FALLBACK.test(prose)) return 0;
+  }
+  if (hasCodeOrDunder(prose)) return 0;
+  const hasMd = hasAltLineBreak(text) ? MARKDOWN_FALLBACK.test(text) : hasMarkdownSyntax(text);
+  return hasMd ? 2 : 1;
+}
+
+function setMdCache(text: string, state: number): void {
+  if (mdCacheCurrent.size >= MD_CACHE_GEN_LIMIT) {
+    mdCachePrevious = mdCacheCurrent;
+    mdCacheCurrent = new Map<string, number>();
+  }
+  mdCacheCurrent.set(text, state);
+}
+
+function isMarkdownText(text: string, web = false): boolean {
+  if (text.length > MAX_MARKDOWN_CHARS) return false;
+  let state = mdCacheCurrent.get(text);
+  if (state === undefined) {
+    const prev = mdCachePrevious.get(text);
+    if (prev !== undefined) {
+      state = prev;
+      setMdCache(text, state);
+    } else {
+      state = classifyMarkdown(text);
+      setMdCache(text, state);
+    }
+  }
+  return web ? state >= 1 : state === 2;
 }
 
 /// What an opened non-shell call shows of `output` (ToolRow.tsx), and what Find in Chat reads of it
@@ -602,13 +1042,41 @@ export function formatToolText(text: string, options: ToolResultOptions = {}): T
   return formatResult({ text, lang: parseJSONValue(text) === undefined ? "text" : "json" }, options);
 }
 
+function isWebReadTitle(title: string | undefined): boolean {
+  if (!title) return false;
+  const len = title.length;
+  let i = 0;
+  while (i < len && isWsAt(title, i)) i += 1;
+  if (i >= len) return false;
+  const c = title.charCodeAt(i);
+  const lo = c >= 65 && c <= 90 ? c + 32 : c;
+  if (lo === 102) {
+    if (!matchLowerWord(title, i, len, "fetch")) return false;
+    const next = i + 5;
+    return next >= len || title.charCodeAt(next) === 58 || isWsAt(title, next);
+  }
+  if (lo === 119) {
+    if (!matchLowerWord(title, i, len, "web")) return false;
+    let j = i + 3;
+    while (j < len) {
+      const ch = title.charCodeAt(j);
+      if (ch === 46 || ch === 95 || ch === 58 || ch === 45 || isWsAt(title, j)) {
+        j += 1;
+      } else {
+        break;
+      }
+    }
+    if (!matchLowerWord(title, j, len, "read")) return false;
+    const next = j + 4;
+    return next >= len || title.charCodeAt(next) === 58 || isWsAt(title, next);
+  }
+  return false;
+}
+
 function formatResult({ text, lang }: ToolResult, options: ToolResultOptions): ToolResult {
   if (lang === "json" || text.length > MAX_MARKDOWN_CHARS) return { text, lang };
   if (options.kind === "execute") return { text, lang: "text" };
-  const webRead =
-    options.markdown ||
-    options.kind === "fetch" ||
-    /^\s*(?:fetch|web[\s._:-]*read)(?:\s|:|$)/i.test(options.title ?? "");
+  const webRead = options.markdown || options.kind === "fetch" || isWebReadTitle(options.title);
   return {
     text,
     lang: isMarkdownText(text, lang === "markdown" || webRead) ? "markdown" : "text",
@@ -628,6 +1096,10 @@ function orderedImages(images: string[], allowed: ReadonlySet<string>): string[]
   return out;
 }
 
+function stripTrailingNewline(text: string): string {
+  return text.length > 0 && text.charCodeAt(text.length - 1) === 10 ? text.slice(0, -1) : text;
+}
+
 function read(output: string, clean: (text: string) => string, strip: boolean): Read {
   const parsed = parseJSONValue(output);
   // Only an envelope the output is, as it came, gives its images to the strip, and never one holding
@@ -637,7 +1109,7 @@ function read(output: string, clean: (text: string) => string, strip: boolean): 
     return fromJSON(parsed, output, 0, clean, allowed);
   }
   // A host may have put its context around the JSON (a reminder after a result): read it again without.
-  const cleaned = clean(output).replace(/\n$/, "");
+  const cleaned = stripTrailingNewline(clean(output));
   const reparsed = cleaned === output ? undefined : parseJSONValue(cleaned);
   if (reparsed !== undefined) return fromJSON(reparsed, cleaned, 0, clean, new Set<string>());
   return { text: cleaned, lang: "text", images: [] };
@@ -679,7 +1151,7 @@ function fromJSON(
       }
       return nested.text;
     });
-    const text = clean(textParts.join("\n\n")).replace(/\n$/, "");
+    const text = stripTrailingNewline(clean(textParts.join("\n\n")));
     if (peeled.rest.length) {
       // Text, then what the envelope held besides, each as the JSON it is: the payload, not a wrapper.
       const rest = peeled.rest.map((part) => JSON.stringify(part, null, 2) ?? "");
@@ -696,30 +1168,68 @@ function fromJSON(
       const nested = fromJSON(inner, text, depth + 1, clean, allowed);
       return { ...nested, images: orderedImages([...nested.images, ...images], allowed) };
     }
-    const markdown = isMarkdownText(text);
-    return { text, lang: markdown ? "markdown" : "text", images: orderedImages(images, allowed) };
+    // `toolResult` always passes this to `formatResult`, which runs `isMarkdownText` once,
+    // and `envelopeImages` ignores `lang`. Returning `"text"` avoids running `isMarkdownText` twice.
+    return { text, lang: "text", images: orderedImages(images, allowed) };
   }
   // JSON the tool returned. On one line it is indented, unless that would change it (a number a
   // double rounds) or it is nested too deep; printed on lines (a file it read) it stays as printed.
   const asPrinted = !oneLine(printed) || losesNumbers(printed) || deeperThan(value, MAX_PRETTY_DEPTH);
   return {
-    text: asPrinted ? printed.replace(/\n$/, "") : JSON.stringify(value, null, 2),
+    text: asPrinted ? stripTrailingNewline(printed) : JSON.stringify(value, null, 2),
     lang: "json",
     images: [],
   };
 }
 
-const imagesCache = new Map<string, string[]>();
+const IMAGES_CACHE_GEN_LIMIT = 256;
+let imagesCacheCurrent = new Map<string, string[]>();
+let imagesCachePrevious = new Map<string, string[]>();
+
+function getCachedImages(output: string): string[] | undefined {
+  const cur = imagesCacheCurrent.get(output);
+  if (cur !== undefined) return cur;
+  const prev = imagesCachePrevious.get(output);
+  if (prev !== undefined) {
+    setCachedImages(output, prev);
+    return prev;
+  }
+  return undefined;
+}
+
+function setCachedImages(output: string, images: string[]): void {
+  if (imagesCacheCurrent.size >= IMAGES_CACHE_GEN_LIMIT) {
+    imagesCachePrevious = imagesCacheCurrent;
+    imagesCacheCurrent = new Map<string, string[]>();
+  }
+  imagesCacheCurrent.set(output, images);
+}
 
 /// The images the call's strip shows from its output's envelope, the ones `toolResult(output, …,
 /// true)` leaves out of its text (which `clean` never changes). Kept for the last few outputs, so a
 /// transcript re-render parses nothing again.
 export function envelopeImages(output: string | undefined): string[] {
   if (!output) return [];
-  const known = imagesCache.get(output);
-  if (known) return known;
-  const images = read(output, identity, true).images;
-  if (imagesCache.size >= 32) imagesCache.delete(imagesCache.keys().next().value!);
-  imagesCache.set(output, images);
+  // Fast reject: an envelope with approved image blocks must be single-line JSON containing
+  // an image mime prefix (`"image/"` or escaped `"image\\/"`) or a `\u` escape, under MAX_PARSE_CHARS.
+  if (
+    output.length > MAX_PARSE_CHARS ||
+    !startsWithJsonContainer(output) ||
+    !oneLine(output) ||
+    (output.indexOf("image/") < 0 && output.indexOf("image\\/") < 0 && output.indexOf("\\u") < 0)
+  ) {
+    return [];
+  }
+  const known = getCachedImages(output);
+  if (known !== undefined) return known;
+  const parsed = parseJSONValue(output);
+  let images: string[];
+  if (parsed === undefined || losesNumbers(output)) {
+    images = [];
+  } else {
+    const allowed = imageStrip(parsed);
+    images = allowed.size === 0 ? [] : fromJSON(parsed, output, 0, identity, allowed).images;
+  }
+  setCachedImages(output, images);
   return images;
 }

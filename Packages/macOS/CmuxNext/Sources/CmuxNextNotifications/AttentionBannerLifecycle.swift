@@ -1,3 +1,5 @@
+public import CmuxNextWakeups
+
 /// Identity and set reconciliation for needs-you requests, independent of the system notifier.
 public struct AttentionBannerLifecycle {
     public init() {}
@@ -5,8 +7,8 @@ public struct AttentionBannerLifecycle {
     /// new request on a marked tab) and the banner ids to withdraw (a mark that cleared or was
     /// replaced). `previous == nil` is the first list of this launch: marks made before it post
     /// nothing, as notifications that arrived before launch do not.
-    public nonisolated static func attentionChanges(previous: [AgentPaneAttentionTabs.Item]?, current: [AgentPaneAttentionTabs.Item])
-        -> (post: [AgentPaneAttentionTabs.Item], withdraw: [String]) {
+    public nonisolated static func attentionChanges(previous: [AttentionTabItem]?, current: [AttentionTabItem])
+        -> (post: [AttentionTabItem], withdraw: [String]) {
         guard let previous else { return ([], []) }
         let before = Set(previous.map(attentionBannerID))
         let now = Set(current.map(attentionBannerID))
@@ -15,14 +17,14 @@ public struct AttentionBannerLifecycle {
 
     /// The watch has already classified current-launch changes per machine. Its eligible set
     /// may include a request seen earlier while the tree was unready, so don't diff it away.
-    public nonisolated static func posts(previous: [AgentPaneAttentionTabs.Item]?, current: [AgentPaneAttentionTabs.Item],
-                                         eligibleRequests: Set<String>?) -> [AgentPaneAttentionTabs.Item] {
+    public nonisolated static func posts(previous: [AttentionTabItem]?, current: [AttentionTabItem],
+                                         eligibleRequests: Set<String>?) -> [AttentionTabItem] {
         if let eligibleRequests { return current.filter { eligibleRequests.contains($0.tabId) } }
         return attentionChanges(previous: previous, current: current).post
     }
 
     /// One banner per request: a new request on the same tab is a new banner.
-    public nonisolated static func attentionBannerID(_ item: AgentPaneAttentionTabs.Item) -> String {
+    public nonisolated static func attentionBannerID(_ item: AttentionTabItem) -> String {
         "\(attentionBannerPrefix)\(item.tabId)"
     }
 

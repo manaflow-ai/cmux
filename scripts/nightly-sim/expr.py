@@ -17,6 +17,7 @@ steps before it.
 """
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -45,29 +46,36 @@ def tokenize(text: str) -> list[tuple[str, Any]]:
     out: list[tuple[str, Any]] = []
     pos = 0
     text = text.rstrip()
-    while pos < len(text):
-        m = _TOKEN.match(text, pos)
+    n = len(text)
+    match = _TOKEN.match
+    append = out.append
+    while pos < n:
+        m = match(text, pos)
         if not m or m.end() == pos:
             raise ExprError(f"cannot read the expression at {text[pos:pos + 40]!r}")
         pos = m.end()
-        if m.group("str") is not None:
-            out.append(("str", m.group("str")[1:-1].replace("''", "'")))
-        elif m.group("num") is not None:
+        kind = m.lastgroup
+        if kind == "str":
+            raw = m.group(1)
+            append(("str", raw[1:-1].replace("''", "'") if "''" in raw else raw[1:-1]))
+        elif kind == "num":
             # A '-' right after a value is not a sign: the language has no subtraction, so this only guards odd text.
-            raw = m.group("num")
-            out.append(("num", int(raw, 16) if raw.lower().startswith("0x") else float(raw)))
-        elif m.group("op") is not None:
-            out.append(("op", m.group("op")))
+            raw = m.group(2)
+            append(("num", int(raw, 16) if raw.startswith(("0x", "0X")) else float(raw)))
+        elif kind == "op":
+            append(("op", m.group(3)))
         else:
-            word = m.group("ident")
+            word = m.group(4)
             low = word.lower()
-            if low in ("true", "false"):
-                out.append(("lit", low == "true"))
+            if low == "true":
+                append(("lit", True))
+            elif low == "false":
+                append(("lit", False))
             elif low == "null":
-                out.append(("lit", None))
+                append(("lit", None))
             else:
-                out.append(("ident", word))
-    out.append(("end", None))
+                append(("ident", word))
+    append(("end", None))
     return out
 
 
@@ -180,6 +188,8 @@ class _Parser:
 
 
 _CACHE: dict[str, Any] = {}
+_STATUS_CACHE: dict[str, bool] = {}
+_STATUS_SET = frozenset(STATUS_FUNCTIONS)
 
 
 def parse(text: str):
@@ -189,15 +199,24 @@ def parse(text: str):
     return node
 
 
-def uses_status_function(text: str) -> bool:
-    def walk(node) -> bool:
-        if not isinstance(node, tuple):
-            return False
-        if node[0] == "call" and node[1] in STATUS_FUNCTIONS:
+def _node_uses_status(node: Any) -> bool:
+    if not isinstance(node, tuple):
+        return False
+    tag = node[0]
+    if tag == "call":
+        if node[1] in _STATUS_SET:
             return True
-        return any(walk(part) for part in node[1:] if isinstance(part, tuple)) or (
-            node[0] == "call" and any(walk(arg) for arg in node[2]))
-    return walk(parse(text))
+        return any(_node_uses_status(arg) for arg in node[2])
+    return any(_node_uses_status(part) for part in node[1:] if isinstance(part, tuple))
+
+
+def uses_status_function(text: str) -> bool:
+    hit = _STATUS_CACHE.get(text)
+    if hit is not None:
+        return hit
+    res = _node_uses_status(parse(text))
+    _STATUS_CACHE[text] = res
+    return res
 
 
 # ---- GitHub's value rules ----
@@ -316,24 +335,24 @@ def _get(obj: Any, name: str) -> Any:
     return None
 
 
+_FORMAT_TOKEN_RE = re.compile(r"\{\{|\}\}|\{([^}]*)\}|\{")
+
+
 def _format(template: str, *args: Any) -> str:
-    out, i = [], 0
-    while i < len(template):
-        c = template[i]
-        if c == "{" and template.startswith("{{", i):
-            out.append("{")
-            i += 2
-        elif c == "}" and template.startswith("}}", i):
-            out.append("}")
-            i += 2
-        elif c == "{":
-            end = template.index("}", i)
-            out.append(to_string(args[int(template[i + 1:end])]))
-            i = end + 1
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
+    if "{" not in template and "}" not in template:
+        return template
+
+    def _sub(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        if tok == "{{":
+            return "{"
+        if tok == "}}":
+            return "}"
+        if tok == "{":
+            raise ValueError("substring not found")
+        return to_string(args[int(m.group(1))])
+
+    return _FORMAT_TOKEN_RE.sub(_sub, template)
 
 
 def _to_json(value: Any) -> str:
@@ -429,38 +448,52 @@ class Evaluator:
 
 
 # ---- `${{ }}` in workflow values ----
-def _pieces(text: str) -> list[tuple[bool, str]]:
-    """[(is_expression, text)] using the same rule as scripts/ci/gh_expressions.py: an expression ends at the first
-    `}}` outside a single-quoted literal."""
+@functools.lru_cache(maxsize=4096)
+def _pieces(text: str) -> tuple[tuple[bool, str], ...]:
+    """((is_expression, text), ...) using the same rule as scripts/ci/gh_expressions.py: an expression ends at the
+    first `}}` outside a single-quoted literal."""
+    if "${{" not in text:
+        return ((False, text),) if text else ()
     out: list[tuple[bool, str]] = []
     pos = 0
+    n = len(text)
     while True:
         start = text.find("${{", pos)
         if start == -1:
-            if pos < len(text):
+            if pos < n:
                 out.append((False, text[pos:]))
-            return out
+            return tuple(out)
         if start > pos:
             out.append((False, text[pos:start]))
-        i, quoted = start + 3, False
-        while i < len(text):
-            if text[i] == "'":
-                if quoted and text.startswith("''", i):
-                    i += 2
-                    continue
-                quoted = not quoted
-            elif not quoted and text.startswith("}}", i):
+        i = start + 3
+        while True:
+            close = text.find("}}", i)
+            if close == -1:
+                raise ExprError(f"unterminated ${{{{ in {text[start:start + 60]!r}")
+            quote = text.find("'", i, close)
+            if quote == -1:
+                i = close
                 break
-            i += 1
-        else:
-            raise ExprError(f"unterminated ${{{{ in {text[start:start + 60]!r}")
+            # Scan inside single-quoted string until unescaped closing quote
+            j = quote + 1
+            while j < n:
+                q2 = text.find("'", j)
+                if q2 == -1:
+                    raise ExprError(f"unterminated ${{{{ in {text[start:start + 60]!r}")
+                if q2 + 1 < n and text[q2 + 1] == "'":
+                    j = q2 + 2
+                    continue
+                i = q2 + 1
+                break
+            else:
+                raise ExprError(f"unterminated ${{{{ in {text[start:start + 60]!r}")
         out.append((True, text[start + 3:i]))
         pos = i + 2
 
 
 def render(value: Any, ev: Evaluator) -> Any:
     """A workflow value with `${{ }}` in it: one whole expression keeps its type, anything else is joined text."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or "${{" not in value:
         return value
     pieces = _pieces(value)
     if len(pieces) == 1 and pieces[0][0]:
@@ -477,6 +510,8 @@ def condition_text(value: Any) -> str | None:
     if isinstance(value, bool):
         return "true" if value else "false"
     text = str(value).strip()
+    if "${{" not in text:
+        return text
     pieces = _pieces(text)
     if len(pieces) == 1 and pieces[0][0]:
         return pieces[0][1].strip()

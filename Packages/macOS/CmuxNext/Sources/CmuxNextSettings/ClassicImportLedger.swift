@@ -69,14 +69,15 @@ extension UserDefaults {
         return record
     }
 
-    /// Writes an import's `edits` where the file holds no value. Returns whether it wrote. A write can land and still
+    /// Writes an import's `edits` where the file holds no value, without the ones the settings' owner refuses. Returns
+    /// whether it wrote. A write can land and still
     /// throw (the daemon's answer is lost when its connection drops), which leaves values and no marker: the keys that
     /// landed are recorded before the error goes on, so the retry never writes one the person removed meanwhile.
     @discardableResult
     func write(_ edits: [(path: [String], value: JSONValue)], as part: ClassicImportRecord.Part) async throws -> Bool {
         guard !edits.isEmpty else { return false }
         do {
-            let applied = try await settings.file.setUnset(edits)
+            let applied = try await settings.file.setUnsetAccepted(edits)
             if !applied.isEmpty { await settings.reloadAfterWrite() }
             return !applied.isEmpty
         } catch {
