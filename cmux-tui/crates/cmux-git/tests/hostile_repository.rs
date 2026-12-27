@@ -588,3 +588,33 @@ fn git_fingerprint_open_runs_no_clean_command_of_a_repository() {
         );
     }
 }
+
+/// A commit can hold plain files that git takes for a repository, with settings of their own.
+/// A read in that folder must stop there, and not read under those settings.
+#[test]
+fn files_of_a_repository_are_not_a_repository() {
+    let scratch = Scratch::new("files");
+    let root = scratch.0.join("repo");
+    new_repository(&root);
+    let folder = root.join("sub");
+    for (name, text) in [
+        ("HEAD", "ref: refs/heads/main\n"),
+        ("config", "[core]\n\tbare = false\n\tworktree = .\n"),
+        ("objects/k", ""),
+        ("refs/k", ""),
+    ] {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("create a folder");
+        std::fs::write(file, text).expect("write a file");
+    }
+    let bound = std::time::Duration::from_secs(30);
+    // Which repository git finds: some versions refuse a `status` there for another reason.
+    let found = |at: &Path| {
+        let ask = ["rev-parse", "--absolute-git-dir"];
+        cmux_git::run::run_git_within(at, &[], &ask, 1024 * 1024, bound)
+    };
+    let read = found(&folder);
+    assert!(read.is_err(), "git read a repository of plain files: {:?}", read.map(|o| o.stdout));
+    assert!(Repository::open(&folder).is_err());
+    assert!(found(&root).is_ok(), "the repository that holds them is found");
+}

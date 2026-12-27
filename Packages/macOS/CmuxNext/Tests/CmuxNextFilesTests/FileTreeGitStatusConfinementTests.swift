@@ -83,4 +83,18 @@ struct FileTreeGitStatusConfinementTests {
         try git(sub, "-c", "filter.nested.clean=", "commit", "-q", "-a", "-m", "next")
         #expect(await FileTreeLocalSupport.gitStatus(in: folder)["sub"] == "M", "a new commit there still shows")
     }
+
+    /// A commit can hold plain files that git takes for a repository, with settings of their own.
+    @Test func filesOfARepositoryAreNotARepository() async throws {
+        let temp = try TempFolder()
+        let folder = try repository(temp, "repo")
+        let sub = try temp.folder("repo/sub")
+        for name in ["objects", "refs"] {
+            try Data().write(to: try temp.folder("repo/sub/\(name)").appendingPathComponent("k"))
+        }
+        try Data("ref: refs/heads/main\n".utf8).write(to: sub.appendingPathComponent("HEAD"))
+        try Data("[core]\n\tbare = false\n\tworktree = .\n".utf8).write(to: sub.appendingPathComponent("config"))
+        #expect(await FileTreeLocalSupport.gitStatus(in: sub).isEmpty, "git read the files as a repository")
+        #expect(await FileTreeLocalSupport.gitStatus(in: folder)["a.txt"] == "M")
+    }
 }
