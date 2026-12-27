@@ -3,6 +3,7 @@
 // owner's list replaces it as soon as it answers; it is only what the page last showed, never a source
 // of truth: no action runs from it (`CloudStore.canChange` waits for the link), and a sign-out, another
 // account or another team drops it.
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
 import type { CloudMachine } from "./ops";
 
 const KEY = "cmux.cloud.machines.v1";
@@ -43,11 +44,14 @@ export function readCachedMachines(storage: CacheStorage | undefined): CachedMac
 }
 
 export function writeCachedMachines(storage: CacheStorage | undefined, value: CachedMachines): void {
-  if (!storage) return;
   try {
-    if (value.machines.length === 0) return storage.removeItem(KEY);
-    const raw = JSON.stringify({ ...value, machines: value.machines.slice(0, CACHED_MACHINES_MAX) });
-    if (storage.getItem(KEY) !== raw) storage.setItem(KEY, raw);
+    writeStorageIfChanged(
+      storage,
+      KEY,
+      value.machines.length === 0
+        ? null
+        : JSON.stringify({ ...value, machines: value.machines.slice(0, CACHED_MACHINES_MAX) }),
+    );
   } catch {
     // A full or refused store: the next open waits for the owner, as before.
   }
@@ -55,7 +59,7 @@ export function writeCachedMachines(storage: CacheStorage | undefined, value: Ca
 
 export function clearCachedMachines(storage: CacheStorage | undefined): void {
   try {
-    storage?.removeItem(KEY);
+    writeStorageIfChanged(storage, KEY, null);
   } catch {
     // Nothing kept, nothing to drop.
   }

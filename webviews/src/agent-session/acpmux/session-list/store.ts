@@ -17,6 +17,8 @@
  *   zero regression cliff on bulk loads or reconnects.
  */
 
+import { compareLocale } from "../../../ui/compareLocale";
+
 export type SessionListRow = { sessionId: string; [key: string]: unknown };
 export type SessionListKey = { origin: string; chatId: string };
 export type SessionListOrigin = { origin: string; state: string };
@@ -124,11 +126,7 @@ function compareOrderFields(
   bOrigin: string,
   bId: string,
 ): number {
-  return (
-    bActivity - aActivity ||
-    (aOrigin === bOrigin ? 0 : aOrigin.localeCompare(bOrigin)) ||
-    (aId === bId ? 0 : aId.localeCompare(bId))
-  );
+  return bActivity - aActivity || compareLocale(aOrigin, bOrigin) || compareLocale(aId, bId);
 }
 
 function compareEntries(a: OrderedEntry, b: OrderedEntry): number {

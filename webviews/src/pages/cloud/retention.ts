@@ -8,6 +8,7 @@
 // nobody used) go silently, with at most a calm "Deletes in N days" in the row. A worked-in machine
 // on a plan that deletes them gets one heads-up and one last note, each once, inline, with Keep.
 // Paid plans keep worked-in machines; there a paused one offers "Archive and delete".
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
 import { isPageError } from "../shared/pageClient";
 import { CloudErrors, type CloudMachine, type CloudSnapshot, type DeleteReason } from "./ops";
 
@@ -98,16 +99,13 @@ export function readDismissed(storage: Pick<Storage, "getItem"> | undefined = sa
 
 export function writeDismissed(
   dismissed: ReadonlySet<string>,
-  storage: Pick<Storage, "setItem"> | undefined = safeStorage(),
+  storage: (Pick<Storage, "setItem"> & Partial<Pick<Storage, "getItem">>) | undefined = safeStorage(),
 ): void {
   if (!storage) return;
   try {
     const list = [...dismissed].slice(-DISMISSED_MAX);
     const raw = JSON.stringify(list);
-    const reader = storage as Partial<Pick<Storage, "getItem">>;
-    if (typeof reader.getItem !== "function" || reader.getItem(DISMISSED_KEY) !== raw) {
-      storage.setItem(DISMISSED_KEY, raw);
-    }
+    writeStorageIfChanged(storage, DISMISSED_KEY, raw);
     dismissedCache.set(storage, { raw, list });
   } catch {
     // A private window or a full store: the notice shows again next time, nothing else changes.
