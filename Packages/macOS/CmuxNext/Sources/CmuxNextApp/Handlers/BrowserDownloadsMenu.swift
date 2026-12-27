@@ -100,8 +100,9 @@ enum BrowserDownloadsMenu {
 
     /// The row's second line: progress and size while running, else how
     /// it ended.
+    private static let byteFormatter: ByteCountFormatter = { let f = ByteCountFormatter(); f.countStyle = .file; return f }()
     static func status(_ download: BrowserDownload) -> String {
-        let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        let size = { (bytes: Int64) in byteFormatter.string(fromByteCount: bytes) }
         switch download.status {
         case .inProgress:
             if download.isPaused { return BrowserHitStrings.downloadPaused }

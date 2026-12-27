@@ -44,31 +44,42 @@ pub fn started_ms(pid: u32) -> Option<u64> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn identity(pid: u32) -> Option<ProcessIdentity> {
-    let stat = crate::process_resources::stat_line(format!("/proc/{pid}/stat")).ok()?;
-    let (head, rest) = stat.rsplit_once(')')?;
-    let name = head.split_once('(')?.1.to_string();
-    // After the name: state(3) ppid(4) ... starttime(22), so ppid is index 1
-    // and starttime index 19 of the remaining fields.
-    let fields: Vec<&str> = rest.split_whitespace().collect();
-    let ppid = fields.get(1)?.parse().ok()?;
-    let start_ticks: u64 = fields.get(19)?.parse().ok()?;
-    // SAFETY: sysconf has no preconditions.
-    let ticks_per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
-        .ok()
-        .filter(|ticks| *ticks > 0)
-        .unwrap_or(100);
-    let boot_seconds: u64 = std::fs::read_to_string("/proc/stat")
+fn ticks_per_second() -> u64 {
+    static TICKS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *TICKS.get_or_init(|| {
+        // SAFETY: sysconf has no preconditions.
+        u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
+            .ok()
+            .filter(|ticks| *ticks > 0)
+            .unwrap_or(100)
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn boot_seconds() -> Option<u64> {
+    static BOOT_SECONDS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    if let Some(&btime) = BOOT_SECONDS.get() {
+        return Some(btime);
+    }
+    let btime: u64 = std::fs::read_to_string("/proc/stat")
         .ok()?
         .lines()
         .find_map(|line| line.strip_prefix("btime "))?
         .trim()
         .parse()
         .ok()?;
+    let _ = BOOT_SECONDS.set(btime);
+    Some(btime)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn identity(pid: u32) -> Option<ProcessIdentity> {
+    let stat = crate::process_resources::read_proc_stat_for_pid(pid)?;
+    let boot_seconds = boot_seconds()?;
     let started_ms = boot_seconds
         .saturating_mul(1000)
-        .saturating_add(start_ticks.saturating_mul(1000) / ticks_per_second);
-    Some(ProcessIdentity { name, ppid, started_ms })
+        .saturating_add(stat.start_ticks.saturating_mul(1000) / ticks_per_second());
+    Some(ProcessIdentity { name: stat.name, ppid: stat.ppid, started_ms })
 }
 
 #[cfg(target_os = "macos")]

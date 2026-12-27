@@ -4,6 +4,7 @@
 // server, acpmux_mcp.rs), team_send and inbox_reply. The transcript draws them as message cards (MessageCard.tsx) instead of
 // raw shell or JSON. A shell `acpmux send` is acpmuxSends.ts's.
 import type { AcpmuxActivity } from "../model";
+import { createStringLru } from "./jsonParseCache";
 import { mcpCall } from "./mcpCalls";
 import { unwrapTruncatedJsonString } from "../subagents/subagent";
 
@@ -162,6 +163,8 @@ function acpmuxTeamMessage(tool: Tool, call: ReturnType<typeof mcpCall>): AgentM
   };
 }
 
+const parsedMessageInputCache = createStringLru<Record<string, unknown> | undefined>(256);
+
 function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
   if (!summary) return undefined;
   let i = 0;
@@ -172,12 +175,14 @@ function parseInput(summary: string | undefined): Record<string, unknown> | unde
     i += 1;
   }
   if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
-  try {
-    const value = JSON.parse(summary);
-    return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
-  } catch {
-    return undefined;
-  }
+  return parsedMessageInputCache.getOrCompute(summary, (raw) => {
+    try {
+      const value = JSON.parse(raw);
+      return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 const MAILBOX_RE = /(?:^|\/)coordinator-inbox\/([\w-]+)\.jsonl$/;
@@ -200,14 +205,13 @@ const FEEDS = new Set(["echo", "printf", "cat"]);
 /// also builds, pushes or tests (`git push && tell-coordinator "pushed"`) stays a command row,
 /// so its output stays reachable.
 export function commandMessage(command: string): AgentMessage | undefined {
-  // Read for every shell row on every reshape of the running turn: the same command line is split
-  // and tokenized once. A copy goes out, so no caller shares the kept one.
   let kept = commandMessages.get(command);
-  if (kept === undefined) {
-    if (commandMessages.size >= 2000) commandMessages.clear();
+  if (kept !== undefined) commandMessages.delete(command);
+  else {
+    if (commandMessages.size >= 2000) commandMessages.delete(commandMessages.keys().next().value!);
     kept = readCommandMessage(command) ?? null;
-    commandMessages.set(command, kept);
   }
+  commandMessages.set(command, kept);
   return kept ? { ...kept } : undefined;
 }
 
@@ -415,11 +419,12 @@ function hasNonAscii(value: string): boolean {
 
 function toStripRegex(target: string): RegExp {
   let re = TO_STRIP_CACHE.get(target);
-  if (!re) {
+  if (re) TO_STRIP_CACHE.delete(target);
+  else {
     re = new RegExp(`\\bto\\s+${target.replace(ESCAPE_RE, "\\$&")}(?![\\w-])`, "gi");
     if (TO_STRIP_CACHE.size >= 64) TO_STRIP_CACHE.delete(TO_STRIP_CACHE.keys().next().value!);
-    TO_STRIP_CACHE.set(target, re);
   }
+  TO_STRIP_CACHE.set(target, re);
   return re;
 }
 
@@ -485,13 +490,17 @@ export function notDeliveredReason(tool: Pick<Tool, "output">): NotDelivered {
   return "other";
 }
 
+const parsedMessageOutputCache = createStringLru<unknown>(256);
+
 function parseJson(text: string): unknown {
   if (!text.startsWith("{")) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+  return parsedMessageOutputCache.getOrCompute(text, (raw) => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n/;

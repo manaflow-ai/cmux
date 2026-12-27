@@ -10,9 +10,12 @@
   fill: var(--cmux-accent, currentColor);
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-status-indicators="static"]) .cv-spinner:not([data-working]),
-  :root:not([data-status-indicators="static"]):not([data-working-look="breathe"]):not([data-working-look="shimmer"])
-    .cv-spinner {
+  :root:not([data-status-indicators="static"]):where(:not([data-cmux-page-hidden]))
+    .cv-spinner:not([data-working]):where(:not([data-spinner-offscreen])),
+  :root:not([data-status-indicators="static"]):where(:not([data-cmux-page-hidden])):not(
+      [data-working-look="breathe"]
+    ):not([data-working-look="shimmer"])
+    .cv-spinner:where(:not([data-spinner-offscreen])) {
     animation: cmux-spin var(--cmux-spinner-period, 2000ms) linear infinite;
   }
 }

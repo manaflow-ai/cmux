@@ -1,6 +1,6 @@
 import CmuxNextAgentPane
 public import CmuxNextControl
-import CmuxNextSettings
+import CmuxNextPageContract
 import Darwin
 import Foundation
 

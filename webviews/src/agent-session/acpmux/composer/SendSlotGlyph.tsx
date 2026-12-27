@@ -20,6 +20,7 @@ import { Icon } from "../icons/Icon";
 import { Spinner } from "../conversation/icons";
 import { ArrowUpIcon, ReturnIcon, StopIcon } from "../ComposerPickers";
 import { RETURN_GLYPH_PATH } from "../composerPickerModel";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { reducedMotion } from "../threadMinimap/scrollMotion";
 import { sendStopMorph, type SendStopMorphArm } from "./sendStopMorph.experiment";
 import { stopPresence } from "./stopPresence.experiment";
@@ -38,10 +39,7 @@ import {
 } from "./sendSlotGlyphModel";
 import { SLOT_TRANSITIONS, type SlotMorphSet, type SlotState } from "./sendSlotTransitions";
 
-function motionAllowed(): boolean {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
-  return !reducedMotion();
-}
+const motionAllowed = (): boolean => !isPageHidden() && !reducedMotion();
 
 export function GlyphIcon({ glyph }: { glyph: SlotGlyph }) {
   // Resume's ▶ is the mic's kind of glyph, a line icon, never a solid one (cmux#51039): the Resume action's own

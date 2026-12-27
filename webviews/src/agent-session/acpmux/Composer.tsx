@@ -1,3 +1,5 @@
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { acpmuxPerf } from "./perf";
 import { withoutHandedBack } from "./handedBack";
 import { sentWords } from "./computerUse/computerUseState";
@@ -125,6 +127,7 @@ import {
   draftHistory,
   draftWasRead,
   flushPendingDraftWrites,
+  flushScheduledDraftWrites,
   forgetQueuedDraft,
   hydratedDraft,
   lastQueuedDraftText,
@@ -136,6 +139,7 @@ import {
   readDurableDraftState,
   readsDurableDrafts,
   readPersistedDraft,
+  scheduleTypedDraftWrite,
   settlePendingDraftWrites,
   writePersistedDraft,
   restoredPrompt,
@@ -956,33 +960,35 @@ function ComposerFrame({
     promptRef.current.draw();
   };
   /// Runs a text change's draft writes once per change, after its handler, as React's flush did.
-  const textChanged = useRef<() => void>(() => {});
+  const textChanged = useRef<(fromTyping?: boolean) => void>(() => {});
   /// The session `textChanged` writes for, so a switch flushes a typed change to the chat it was typed in.
   const textChangedFor = useRef<string | undefined>(undefined);
   /// The person's typing presence (`onTyping`) for the current text.
   const typingSignal = useRef<() => void>(() => {});
   /// The text change underway is the person's own key (`promptChange`): its writes wait.
   const typingChange = useRef(false);
-  /// A typed change's draft writes (remount cache, acpmux draft, new chat's `chat.unsentDraft`) and
-  /// typing presence run once, `TYPED_FLUSH_MS` after a run's first key, never in the key's task
+  /// A typed change's draft writes (remount cache, coalesced acpmux draft, new chat's `chat.unsentDraft`)
+  /// and typing presence run once, `TYPED_FLUSH_MS` after a run's first key, never in the key's task
   /// (goals/typing-latency.md: about 0.5 ms a key on Linux WebKit). Each reads the text as it is then,
-  /// so keys between cost one write. Any other text write, send, blur, page hidden, switch, quit or
-  /// unmount runs them first, at once.
+  /// so keys between cost one local cache write and coalesce daemon writes. Any blur, page hidden,
+  /// switch, quit or unmount flushes both at once (`flushDaemon`).
   const typedFlush = useRef<{ timer: ReturnType<typeof setTimeout>; text: boolean; signal: boolean } | undefined>(
     undefined,
   );
-  const flushTyped = () => {
+  const flushTyped = (flushDaemon = true) => {
     const pending = typedFlush.current;
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    typedFlush.current = undefined;
-    if (pending.text) textChanged.current();
-    if (pending.signal) typingSignal.current();
+    if (pending) {
+      clearTimeout(pending.timer);
+      typedFlush.current = undefined;
+      if (pending.text) textChanged.current(!flushDaemon);
+      if (pending.signal) typingSignal.current();
+    }
+    if (flushDaemon && textChangedFor.current) flushScheduledDraftWrites(textChangedFor.current);
   };
   const holdTyped = (part: "text" | "signal") => {
     let pending = typedFlush.current;
     if (pending == null) {
-      pending = { timer: setTimeout(() => flushTyped(), TYPED_FLUSH_MS), text: false, signal: false };
+      pending = { timer: setTimeout(() => flushTyped(false), TYPED_FLUSH_MS), text: false, signal: false };
       typedFlush.current = pending;
     }
     pending[part] = true;
@@ -999,18 +1005,16 @@ function ComposerFrame({
         if (live) textChanged.current();
       });
     });
-    const hidden = () => {
-      if (document.visibilityState === "hidden") flushTyped();
-    };
-    window.addEventListener("pagehide", flushTyped);
-    document.addEventListener("visibilitychange", hidden);
+    const flushAll = () => flushTyped(true);
+    window.addEventListener("pagehide", flushAll);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && flushTyped());
     return () => {
       // Unmounting or a new store: write what was typed first.
-      flushTyped();
+      flushTyped(true);
       live = false;
       stop();
-      window.removeEventListener("pagehide", flushTyped);
-      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", flushAll);
+      stopVisibility();
     };
   }, [promptText]);
   const [doneWhen, setDoneWhen] = useState("");
@@ -1670,8 +1674,12 @@ function ComposerFrame({
     // holds was typed for this chat, so it stays, merged with the saved draft.
     const typedBefore =
       previous === undefined && !carryPrompt.current ? (field.current?.value() ?? promptRef.current.text) : "";
-    if (previous && hydratedSession.current === previous)
-      writePersistedDraft(previous, field.current?.value() ?? promptRef.current.text);
+    if (previous && hydratedSession.current === previous) {
+      flushScheduledDraftWrites(previous);
+      const leaving = field.current?.value() ?? promptRef.current.text;
+      const known = lastQueuedDraftText(previous) ?? hydratedText.current;
+      if (leaving !== known) writePersistedDraft(previous, leaving);
+    }
     // Leaving that chat: only a quit compares its queued text, and only for the shown chat.
     forgetQueuedDraft(previous);
     persistedSession.current = sessionId;
@@ -1812,7 +1820,7 @@ function ComposerFrame({
     return () => window.removeEventListener(RESTORED_CHAT_EVENT, take);
   }, [sessionId]);
   /// The text's draft write: on each text change (`textChanged`) and on a new session.
-  const persistText = (session: string | undefined, text: string) => {
+  const persistText = (session: string | undefined, text: string, fromTyping = false) => {
     if (restoringSession.current) {
       restoringSession.current = false;
       return;
@@ -1823,7 +1831,8 @@ function ComposerFrame({
       if (editedBeforeHydration.current) cachePersistedDraft(session, text);
       return;
     }
-    writePersistedDraft(session, text);
+    if (fromTyping) scheduleTypedDraftWrite(session, text);
+    else writePersistedDraft(session, text);
   };
   useEffect(() => persistText(sessionId, promptRef.current.text), [sessionId]);
   // Detach at commit. Reattach after the session reset and its saved chips, even
@@ -1845,14 +1854,11 @@ function ComposerFrame({
     });
     unsentDraft.current = throttle;
     const flush = () => throttle.flush();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") throttle.flush();
-    };
     window.addEventListener("pagehide", flush);
-    document.addEventListener("visibilitychange", hidden);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && throttle.flush());
     return () => {
       window.removeEventListener("pagehide", flush);
-      document.removeEventListener("visibilitychange", hidden);
+      stopVisibility();
       throttle.flush();
       throttle.dispose();
       if (unsentDraft.current === throttle) unsentDraft.current = undefined;
@@ -1872,8 +1878,8 @@ function ComposerFrame({
     // Another chat now: a pending typed change is the previous chat's, written with its writes.
     if (textChangedFor.current !== sessionId) flushTyped();
     textChangedFor.current = sessionId;
-    textChanged.current = () => {
-      persistText(sessionId, promptRef.current.text);
+    textChanged.current = (fromTyping = false) => {
+      persistText(sessionId, promptRef.current.text, fromTyping);
       pushUnsent(promptRef.current.text);
     };
     typingSignal.current = () => {
@@ -2379,8 +2385,9 @@ function ComposerFrame({
     }
     const fromSend = document.activeElement?.classList.contains("acpmux-send") ?? false;
     // The key that sent it is spent: the composer's writes after the send are not typing.
+    // Don't flush the pending typed draft to acpmux right before sending and clearing it.
     notTyped();
-    flushTyped();
+    flushTyped(false);
     unsentDraft.current?.flush();
     // Each paste still as pasted goes as a pasted block, not typed words (composer/pasteMarks.ts); a slash command's text stays the command.
     const marked = isCommand ? placed : markPastes(placed, box.current?.pastes() ?? []);
@@ -3232,41 +3239,32 @@ function ComposerFrame({
     const quick = Boolean(onOpenInWindow);
     const commandReturnKey = sendChoiceForKey(event, followUpMode);
     const commandReturn = (commandReturnKey === "queue" || commandReturnKey === "steer") && !quick;
-    const annotated = annotationsNow().length > 0;
-    if (commandReturn && queues && (text.trim() || attachments.length > 0 || annotated)) {
-      event.preventDefault();
-      send(false, followUpSteers("commandReturn", followUpMode, followUp));
-      return;
-    }
-    // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
-    if (
-      commandReturn &&
-      !event.repeat &&
-      !shell &&
-      running &&
-      snapshot.summary?.steering === false &&
-      !text.trim() &&
-      attachments.length === 0 &&
-      !annotated &&
-      queueHandle.current?.stopAndSend()
-    ) {
-      event.preventDefault();
-      return;
-    }
-    // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
-    if (
-      commandReturn &&
-      onEmptyCommandReturn &&
-      !shell &&
-      remote.canSend &&
-      !snapshot.isWorking &&
-      !text.trim() &&
-      attachments.length === 0 &&
-      !annotated
-    ) {
-      event.preventDefault();
-      onEmptyCommandReturn();
-      return;
+    if (commandReturn) {
+      const annotated = annotationsNow().length > 0;
+      const hasContent = Boolean(text.trim()) || attachments.length > 0 || annotated;
+      if (queues && hasContent) {
+        event.preventDefault();
+        send(false, followUpSteers("commandReturn", followUpMode, followUp));
+        return;
+      }
+      // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
+      if (
+        !event.repeat &&
+        !shell &&
+        running &&
+        snapshot.summary?.steering === false &&
+        !hasContent &&
+        queueHandle.current?.stopAndSend()
+      ) {
+        event.preventDefault();
+        return;
+      }
+      // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
+      if (onEmptyCommandReturn && !shell && remote.canSend && !snapshot.isWorking && !hasContent) {
+        event.preventDefault();
+        onEmptyCommandReturn();
+        return;
+      }
     }
     // The @ picker owns arrows (and Ctrl-N/P/J/K), Return, Tab and Esc while it lists files.
     if (mentionAt) {

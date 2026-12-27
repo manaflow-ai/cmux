@@ -38,6 +38,7 @@ for path in \
   "$APP/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample" \
   "$APP/Contents/Library/SystemExtensions/cmuxTunnel.systemextension/Contents/MacOS/cmuxTunnel" \
   "$APP/Contents/Frameworks/libcmux_command_palette_nucleo_ffi.dylib" \
+  "$APP/Contents/Frameworks/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter" \
   "$APP/Contents/Frameworks/Sparkle.framework"
 do
   mkdir -p "$(dirname "$path")"
@@ -84,7 +85,7 @@ cp "$STRINGS_DIR/Broken.strings" "$TMP_DIR/Broken.before"
 cat > "$TMP_DIR/tools/file" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
-  *"/Contents/MacOS/cmux"|*"/Contents/Resources/bin/cmux"|*"/Contents/Resources/bin/cmux-tui"|*"/Contents/Resources/bin/acpmux"|*"/Contents/Resources/bin/cmux-diff-sidecar"|*"/Contents/Resources/bin/cmux-holder"|*"/Contents/Resources/bin/cmux-launch-preread"|*"/Contents/MacOS/cmux-screen-sharing"|*"/RemoteLayerSample/cmux-remote-layer-sample"|*"CmuxDockTilePlugin"|*"/Contents/MacOS/cmuxTunnel"|*"libcmux_"*|*"-apple-darwin"|*"/bin/ghostty"|*"/bin/cmux-app-host"|*"/bin/cmux-browser-host"|*"/bin/cmux-cloud"|*"/libexec/cmux-server-helper"|*"/Contents/MacOS/cmux Helper"*|*"/Contents/MacOS/cmux-remote-browser-host"*)
+  *"/Contents/MacOS/cmux"|*"/Contents/Resources/bin/cmux"|*"/Contents/Resources/bin/cmux-tui"|*"/Contents/Resources/bin/acpmux"|*"/Contents/Resources/bin/cmux-diff-sidecar"|*"/Contents/Resources/bin/cmux-holder"|*"/Contents/Resources/bin/cmux-launch-preread"|*"/Contents/MacOS/cmux-screen-sharing"|*"/RemoteLayerSample/cmux-remote-layer-sample"|*"CmuxDockTilePlugin"|*"/Contents/MacOS/cmuxTunnel"|*"libcmux_"*|*"/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter"|*"-apple-darwin"|*"/bin/ghostty"|*"/bin/cmux-app-host"|*"/bin/cmux-browser-host"|*"/bin/cmux-cloud"|*"/libexec/cmux-server-helper"|*"/Contents/MacOS/cmux Helper"*|*"/Contents/MacOS/cmux-remote-browser-host"*)
     printf '%s: Mach-O universal binary\n' "$1"
     ;;
   *)
@@ -127,6 +128,7 @@ printf '%s\n' \
   "-S -x $APP/Contents/Resources/bin/cmux-tui-ssh/cmux-tui-x86_64-apple-darwin" \
   "-S -x $APP/Contents/PlugIns/CmuxDockTilePlugin.plugin/Contents/MacOS/CmuxDockTilePlugin" \
   "-S -x $APP/Contents/Frameworks/libcmux_command_palette_nucleo_ffi.dylib" \
+  "-S -x $APP/Contents/Frameworks/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter" \
   "-S -x $APP/Contents/Frameworks/cmux Helper (GPU).app/Contents/MacOS/cmux Helper (GPU)" \
   "-S -x $APP/Contents/Frameworks/cmux Helper.app/Contents/MacOS/cmux Helper" \
   "-S -x $APP/Contents/Helpers/cmux-remote-browser-host.app/Contents/Frameworks/cmux-remote-browser-host Helper.app/Contents/MacOS/cmux-remote-browser-host Helper" \

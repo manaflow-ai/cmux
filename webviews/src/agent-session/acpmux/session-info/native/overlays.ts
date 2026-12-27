@@ -171,10 +171,10 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
     listening = want;
     if (want) {
       view.addEventListener("scroll", followScroll, { capture: true, passive: true });
-      view.addEventListener("resize", kick);
+      view.addEventListener("resize", kick, { passive: true });
       view.addEventListener(INTERFACE_SCALE_EVENT, kick);
-      view.visualViewport?.addEventListener?.("resize", kick);
-      view.visualViewport?.addEventListener?.("scroll", kick);
+      view.visualViewport?.addEventListener?.("resize", kick, { passive: true });
+      view.visualViewport?.addEventListener?.("scroll", kick, { passive: true });
       for (const type of MOTION_EVENTS) doc.addEventListener(type, followMotion, true);
     } else {
       view.removeEventListener("scroll", followScroll, true);

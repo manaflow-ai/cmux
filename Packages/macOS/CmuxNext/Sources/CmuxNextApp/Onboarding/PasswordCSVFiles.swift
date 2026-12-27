@@ -3,6 +3,7 @@ import CmuxNextDesign
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextCompat
 import CmuxNextOnboarding
 import Foundation
 import UniformTypeIdentifiers
@@ -161,9 +162,9 @@ struct PasswordCSVFiles {
                 guard error == nil, let trashed = moved[url] else { return offerTrash(url, summary, in: window) }
                 let toast = CmuxToast(id: fileToastID(url), message: (summary + [PasswordCSVStrings.trashed]).joined(separator: " "),
                                       action: .undo(), duration: .seconds(12))
-                CmuxToastCenter.shared.show(toast, in: window).onAction = {
-                    do { try FileManager.default.moveItem(at: trashed, to: url) } catch {
-                        logger.error("password CSV put back failed: \(String(describing: error), privacy: .public)")
+                CmuxToastCenter.shared.show(toast, in: window).onAction = { [logger] in
+                    Task.detached(priority: .userInitiated) {
+                        do { try FileManager.checked.moveItem(at: trashed, to: url) } catch { logger.error("password CSV put back failed: \(String(describing: error), privacy: .public)") }
                     }
                 }
             }

@@ -1129,7 +1129,8 @@ jobs:
     # 30, not 15: on a slow runner the history fetch below alone took 11.5 min (job 138185910029, a Freestyle
     # runner; 34 s on the owned pool), the job was cancelled at 15 before any deploy step ran, and a cancelled
     # deploy-staging counts as a red staging deploy in the production promote's soak window (prod-promote.ts G1).
-    timeout-minutes: 30
+    # 6 more for the wait before a contract migration, on the rare push that has one (--settle-seconds).
+    timeout-minutes: 36
     environment: cmux-next-staging
     concurrency:
       group: cmux-next-deploy-staging
@@ -1252,7 +1253,8 @@ jobs:
           echo "$out"
       # Staging first (plans/cmux-next/db-migrations-DESIGN.md): every Vitess migration runs on staging
       # before any production deploy request. Expand files apply before the Worker deploy (the old code
-      # survives them); contract files apply after the smoke (the new code no longer uses what they drop).
+      # survives them); contract files apply after the smoke, once the version before is gone (the new code no longer
+      # uses what they drop, but running Durable Objects may be on the old one for 5 more minutes).
       # Without the staging credential the deploy is refused when this push changes drizzle-mysql.
       - name: "Vitess staging: expand migrations before the deploy"
         if: github.event_name != 'push' || steps.source.outputs.deploy == 'true'
@@ -1312,7 +1314,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$VITESS_STAGING_URL" ]; then echo "::notice title=Vitess staging migrations not checked::no CMUX_NEXT_VITESS_STAGING_ADMIN_URL"; exit 0; fi
-          bun migrate-mysql.ts --url-env VITESS_STAGING_URL --phase all
+          bun migrate-mysql.ts --url-env VITESS_STAGING_URL --phase all --settle-seconds 360
           bun migrate-mysql.ts --url-env VITESS_STAGING_URL --verify
       # The dashboard (console-staging) deploys in deploy-dashboard-staging, so a Vercel failure (the team's
       # 6000-a-day deployment cap, 2026-11-05) never turns this job, which G1 reads, red.

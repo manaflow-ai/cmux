@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// `browser.learnedWebKitSites`: hosts whose protected (DRM) media failed in a Chromium tab. The tab
@@ -58,4 +59,8 @@ extension BrowserSiteEngines {
         }
         return (hosts, problems)
     }
+}
+
+extension BrowserSiteEngines: BrowserSiteEngineMatching {
+    public func applyingLearnedSites() -> BrowserSiteEngines { learning(learned) }
 }

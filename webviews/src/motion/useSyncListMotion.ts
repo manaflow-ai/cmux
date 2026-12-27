@@ -16,6 +16,7 @@
 //   row entering or leaving the viewport starts or ends just past the visible edge, so a long jump
 //   never streaks across the list.
 // - Retarget: a change during a slide cancels it after reading the drawn transform; nothing jumps.
+import { prefersReducedMotion } from "../ui/mediaQuery";
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isAgentMotionOff } from "../agent-session/shared/motion";
 import { planSyncChange, springSamples, SYNC_FADES, SYNC_SPRINGS, type SyncPlan, type SyncRow } from "./syncMotion";
@@ -47,7 +48,7 @@ export type SyncListOptions = {
 };
 
 function reducedMotion(): boolean {
-  return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  return prefersReducedMotion();
 }
 
 function drawnShift(element: HTMLElement): { x: number; y: number } {

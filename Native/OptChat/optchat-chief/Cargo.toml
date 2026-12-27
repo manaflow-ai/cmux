@@ -34,7 +34,7 @@ path = "tests/it/main.rs"
 name = "acpmux_ended"
 path = "tests/acpmux_ended.rs"
 
-# crate-level inner attribute
+# calls raw libc::fork() without exec; keep standalone so child cannot inherit sibling test FDs
 [[test]]
 name = "acpmux_leftover_handoff"
 path = "tests/acpmux_leftover_handoff.rs"
@@ -64,26 +64,6 @@ path = "tests/brain_daemon.rs"
 name = "brain_gateway"
 path = "tests/brain_gateway.rs"
 
-# referenced by --test in CI/scripts
-[[test]]
-name = "channels_daemon"
-path = "tests/channels_daemon.rs"
-
-# referenced by --test in CI/scripts; owns submodule(s): live_grants
-[[test]]
-name = "chiefs_daemon"
-path = "tests/chiefs_daemon.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "cloud"
-path = "tests/cloud.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "cloud_pair"
-path = "tests/cloud_pair.rs"
-
 # referenced by --test in CI/scripts; mutates process env/cwd
 [[test]]
 name = "compactor_setup_acpmux"
@@ -103,16 +83,6 @@ path = "tests/default_chief_keeps_existing.rs"
 [[test]]
 name = "dm_daemon"
 path = "tests/dm_daemon.rs"
-
-# owns submodule(s): queued
-[[test]]
-name = "done_marker"
-path = "tests/done_marker.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "drafts_daemon"
-path = "tests/drafts_daemon.rs"
 
 # owns submodule(s): change_harness
 [[test]]
@@ -184,21 +154,6 @@ path = "tests/fresh_chief_placement.rs"
 name = "home_view_daemon"
 path = "tests/home_view_daemon.rs"
 
-# referenced by --test in CI/scripts
-[[test]]
-name = "live"
-path = "tests/live.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "live_subagent_goal"
-path = "tests/live_subagent_goal.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "mcp_code_runtime"
-path = "tests/mcp_code_runtime.rs"
-
 # mutates process env/cwd
 [[test]]
 name = "mcp_hub"
@@ -209,35 +164,10 @@ path = "tests/mcp_hub.rs"
 name = "memory_files_cli"
 path = "tests/memory_files_cli.rs"
 
-# owns submodule(s): relay
-[[test]]
-name = "mid_turn_message"
-path = "tests/mid_turn_message.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "no_shell_daemon"
-path = "tests/no_shell_daemon.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "person_profile"
-path = "tests/person_profile.rs"
-
-# referenced by --test in CI/scripts; owns submodule(s): live_grants
-[[test]]
-name = "profile_daemon"
-path = "tests/profile_daemon.rs"
-
 # referenced by --test in CI/scripts; mutates process env/cwd
 [[test]]
 name = "replay_live"
 path = "tests/replay_live.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "runs_daemon"
-path = "tests/runs_daemon.rs"
 
 # mutates process env/cwd
 [[test]]
@@ -248,11 +178,6 @@ path = "tests/slash_skills.rs"
 [[test]]
 name = "spawn_auto_pick"
 path = "tests/spawn_auto_pick.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "spawn_groups_daemon"
-path = "tests/spawn_groups_daemon.rs"
 
 # mutates process env/cwd
 [[test]]

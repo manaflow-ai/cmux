@@ -573,13 +573,30 @@ export const computerUsePreviewTitle = (preview: ComputerUsePreview): string | u
   preview.app.trim() || undefined;
 
 const roomQuery = `(min-width: ${COMPUTER_USE_PREVIEW_MIN_PANE}px)`;
+const roomQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
+
+function getRoomQuery(): MediaQueryList | null {
+  if (typeof window === "undefined") return null;
+  const matchMedia = window.matchMedia;
+  if (typeof matchMedia !== "function") return null;
+  let entry = roomQueries.get(window);
+  if (!entry || entry.matchMedia !== matchMedia) {
+    entry = { matchMedia, query: matchMedia.call(window, roomQuery) };
+    roomQueries.set(window, entry);
+  }
+  return entry.query;
+}
+
 const subscribeRoom = (listener: () => void) => {
-  if (typeof window === "undefined" || !window.matchMedia) return () => undefined;
-  const query = window.matchMedia(roomQuery);
+  const query = getRoomQuery();
+  if (!query) return () => undefined;
   query.addEventListener("change", listener);
   return () => query.removeEventListener("change", listener);
 };
-const hasRoom = () => typeof window === "undefined" || !window.matchMedia || window.matchMedia(roomQuery).matches;
+const hasRoom = () => {
+  const query = getRoomQuery();
+  return !query || query.matches;
+};
 
 /// Whether the pane is wide enough for the card beside the column.
 export function useComputerUsePreviewRoom(): boolean {

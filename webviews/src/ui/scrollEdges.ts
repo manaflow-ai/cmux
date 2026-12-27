@@ -1,4 +1,5 @@
 import { useCallback, useRef } from "react";
+import { createSharedResizeObserver, hasResizeObserver } from "./sharedResizeObserver";
 
 // scrollHeight/clientHeight round to CSS pixels independently. A one-pixel difference can be
 // rounding rather than a hidden row, and must not dim an otherwise completely visible label.
@@ -52,32 +53,44 @@ export function followScrollEdges(
     }
     return rtlCached;
   };
-  const mark =
+  type EdgeSnapshot = { quiet: boolean; start: boolean; end: boolean };
+  const readEdges: () => EdgeSnapshot =
     axis === "y"
       ? () => {
-          if (quiet()) {
-            startOn = clearEdge("data-fade-top", startOn);
-            endOn = clearEdge("data-fade-bottom", endOn);
-            return;
-          }
+          if (quiet()) return { quiet: true, start: false, end: false };
           const past = Math.max(0, node.scrollHeight - node.clientHeight);
           const above = Math.min(past, Math.max(0, node.scrollTop));
-          startOn = setEdge("data-fade-top", above > EDGE_TOLERANCE, startOn);
-          endOn = setEdge("data-fade-bottom", past - above > EDGE_TOLERANCE, endOn);
+          return { quiet: false, start: above > EDGE_TOLERANCE, end: past - above > EDGE_TOLERANCE };
         }
       : () => {
-          if (quiet()) {
-            startOn = clearEdge("data-fade-left", startOn);
-            endOn = clearEdge("data-fade-right", endOn);
-            return;
-          }
+          if (quiet()) return { quiet: true, start: false, end: false };
           const past = Math.max(0, node.scrollWidth - node.clientWidth);
           // Right to left, scrollLeft runs from 0 at the right edge down to -past at the left one.
           const offset = readRtl() ? past + node.scrollLeft : node.scrollLeft;
           const left = Math.min(past, Math.max(0, offset));
-          startOn = setEdge("data-fade-left", left > EDGE_TOLERANCE, startOn);
-          endOn = setEdge("data-fade-right", past - left > EDGE_TOLERANCE, endOn);
+          return { quiet: false, start: left > EDGE_TOLERANCE, end: past - left > EDGE_TOLERANCE };
         };
+  const writeEdges: (snapshot: EdgeSnapshot) => void =
+    axis === "y"
+      ? (snapshot) => {
+          if (snapshot.quiet) {
+            startOn = clearEdge("data-fade-top", startOn);
+            endOn = clearEdge("data-fade-bottom", endOn);
+            return;
+          }
+          startOn = setEdge("data-fade-top", snapshot.start, startOn);
+          endOn = setEdge("data-fade-bottom", snapshot.end, endOn);
+        }
+      : (snapshot) => {
+          if (snapshot.quiet) {
+            startOn = clearEdge("data-fade-left", startOn);
+            endOn = clearEdge("data-fade-right", endOn);
+            return;
+          }
+          startOn = setEdge("data-fade-left", snapshot.start, startOn);
+          endOn = setEdge("data-fade-right", snapshot.end, endOn);
+        };
+  const mark = () => writeEdges(readEdges());
   // A DOM with no frames (the unit tests' fake platforms) reads in the edit's task, as before.
   const framed = typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function";
   let frame: number | undefined;
@@ -94,12 +107,19 @@ export function followScrollEdges(
         });
       }
     : mark;
+  // Two-phase resize delivery via the shared per-window ResizeObserver hub: read geometry while
+  // layout is clean (Phase 1), then return a write thunk so sibling scrollers apply DOM attributes
+  // together (Phase 2) without interleaved write -> read forced layouts.
   const onResize = () => {
     rtlCached = undefined;
-    if (framed) markNow();
-    else mark();
+    if (framed && frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+    const snapshot = readEdges();
+    return () => writeEdges(snapshot);
   };
-  const resize = new ResizeObserver(onResize);
+  const resize = createSharedResizeObserver(onResize);
   resize.observe(node);
   const children = new Set<Element>();
   const boxless = new Set<Element>();
@@ -173,7 +193,7 @@ export function useScrollEdges(axis: "y" | "x" = "y"): (node: HTMLElement | null
     (node: HTMLElement | null) => {
       stop.current?.();
       stop.current =
-        node && typeof ResizeObserver === "function" && typeof MutationObserver === "function"
+        node && hasResizeObserver(node) && typeof MutationObserver === "function"
           ? followScrollEdges(node, axis)
           : undefined;
     },

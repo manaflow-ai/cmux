@@ -1,4 +1,5 @@
 // The fade a chat read cold opens with, for both transcript lists (VirtualTranscript.tsx, list/AnchoredList.tsx).
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { DATE, LIVE_THINKING, THINKING, WORKED, WORKING } from "../conversation/turns";
@@ -12,7 +13,7 @@ const CHAT_OPEN_FADE_MS = 150; // motion-allow: ceiling on the host's fade-in to
 /// is off or the token is 0 (Reduce Motion, ui.animationSpeed off), or the page is away (entranceAllowed).
 export function fadeInOpenedChat(node: HTMLElement | null): Animation | undefined {
   if (!node || typeof node.animate !== "function" || !entranceAllowed()) return undefined;
-  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
+  if (prefersReducedMotion(window)) return undefined;
   const style = getComputedStyle(document.documentElement);
   const token = style.getPropertyValue("--agent-motion-in").trim();
   const value = Number.parseFloat(token);

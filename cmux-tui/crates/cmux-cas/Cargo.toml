@@ -54,19 +54,8 @@ path = "src/bin/cas-publish.rs"
 required-features = ["store"]
 
 [[test]]
-name = "it_store"
-path = "tests/it_store/main.rs"
-required-features = ["store"]
-
-[[test]]
-name = "it_public"
-path = "tests/it_public/main.rs"
-required-features = ["public"]
-
-[[test]]
-name = "round_trip"
-path = "tests/round_trip.rs"
-required-features = ["pointer"]
+name = "it"
+path = "tests/it/main.rs"
 
 [dependencies]
 base64 = { workspace = true, optional = true }

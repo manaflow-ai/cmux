@@ -7,7 +7,9 @@
 //! (`provider_owned`), a group takes a group only while the tree stays within
 //! [`MAX_GROUP_DEPTH`] levels (`nesting`), and a workspace or group of
 //! machine A does not land in machine B's section or in a tree of machine
-//! B's workspaces (`cross_machine`). A row that is dragged, or anything under
+//! B's workspaces (`cross_machine`), but a loose workspace the list of
+//! machine B holds already reorders among its loose rows. (Dropping a chat on
+//! another machine's rows moves the chat there, which reads this refusal.) A row that is dragged, or anything under
 //! a dragged group, refuses with `self`.
 //!
 //! A dragged group lands beside a row only at its own level or above
@@ -53,6 +55,9 @@ pub struct Acceptance {
 struct Dragged {
     keys: HashSet<String>,
     machines: HashSet<String>,
+    /// The machine section every dragged row sits loose in, when all are workspaces of one: they reorder there
+    /// whatever their machine (a `cmux ssh` workspace listed among this Mac's rows).
+    list: Option<SectionId>,
     group_height: usize,
     /// The parents a dragged group may land beside a row of: its own parent and
     /// every group above it, and the top level (`None`). `None` when no group is
@@ -77,12 +82,23 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
     let mut result = Dragged {
         keys: HashSet::new(),
         machines: HashSet::new(),
+        list: None,
         group_height: 0,
         group_levels: None,
         top: false,
         top_sections: HashSet::new(),
         below: false,
     };
+    let mut lists = items.iter().map(|key| {
+        doc.item(key)
+            .filter(|item| item.parent.is_none() && item.body.workspace().is_some())
+            .map(|item| item.section.clone())
+    });
+    if let Some(Some(first)) = lists.next()
+        && lists.all(|list| list.as_ref() == Some(&first))
+    {
+        result.list = Some(first);
+    }
     for key in items {
         result.keys.insert(key.clone());
         if let Some(item) = doc.item(key) {
@@ -180,6 +196,7 @@ fn can_place<'a>(
     }
     if let Some(machine) = target.kind.machine()
         && dragged.machines.iter().any(|m| m != machine)
+        && !(parent.is_none() && dragged.list.as_deref() == Some(section))
     {
         return Err(Refusal::CrossMachine);
     }

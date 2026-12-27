@@ -19,7 +19,12 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
     private var applyingSelection = false
     private var renaming: FileEntry?
     private var displayedFont = Typography.body
-    private let dateFormatter: DateFormatter = {
+    private let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+    private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
@@ -150,10 +155,9 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
             cell.imageView?.image = icons.icon(for: entry)
             cell.alphaValue = entry.isHidden ? 0.55 : 1
         case "modified":
-            cell.textField?.stringValue = dateFormatter.string(from: entry.modified)
+            cell.textField?.stringValue = Self.dateFormatter.string(from: entry.modified)
         case "size":
-            cell.textField?.stringValue = entry.kind == .file
-                ? ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file) : "--"
+            cell.textField?.stringValue = entry.kind == .file ? byteFormatter.string(fromByteCount: entry.size) : "--"
         default:
             cell.textField?.stringValue = icons.kind(for: entry)
         }

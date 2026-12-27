@@ -61,7 +61,7 @@ nonisolated public struct KeptSeal: Codable, Equatable, Sendable {
             }
             hash.update(data: Data((line + "\n").utf8))
         }
-        digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        digest = HexEncoding.lowercase(hash.finalize())
         items = paths.count
         version = Self.currentVersion
     }

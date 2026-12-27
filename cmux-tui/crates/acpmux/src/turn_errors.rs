@@ -446,6 +446,21 @@ pub fn failure_cause(error: &str) -> &'static str {
     "unknown"
 }
 
+/// Whether an ACP `session/prompt` error says the live child process does not hold the
+/// requested agent session (`-32002 Session not found: ...`, `-32002 no session ...`, etc.).
+/// Detaching that stale child and recovering once via resume/rehydrate unblocks the chat
+/// instead of letting every later prompt fail instantly against the same child.
+pub fn is_missing_agent_session(error: &crate::rpc::RpcError) -> bool {
+    if error.code != -32002 {
+        return false;
+    }
+    let message = error.message.trim();
+    contains_ascii_ci(message, "session not found")
+        || starts_with_ascii_ci(message, "no session ")
+        || contains_ascii_ci(message, "unknown session")
+        || contains_ascii_ci(message, "session does not exist")
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "turn_errors_tests.rs"]
 mod tests;

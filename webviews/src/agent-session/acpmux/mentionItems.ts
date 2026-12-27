@@ -33,6 +33,7 @@ export const MENTION_EXTENSION_ITEMS = 6;
 export const MENTION_FOLDERS = 3;
 const RECENT_MENTION_PATHS_KEY = "cmux.acpmux.recentMentionPaths";
 const RECENT_MENTION_PATHS_LIMIT = 12;
+export const MAX_RECENT_MENTION_SCOPES = 64;
 
 /// A file or folder picked from the @ menu, kept for the next bare `@` in the same project.
 export type RecentMention = { kind: "file" | "folder"; path: string };
@@ -48,21 +49,51 @@ export function recentMentionScope(cwd: string | undefined, host: string | undef
   return cwd ? JSON.stringify([host ?? "local", cwd]) : undefined;
 }
 
+const recentMentionCache = new Map<string, { raw: string | null; list: readonly RecentMention[] }>();
+
+function cacheRecentMentions(scope: string, raw: string | null, list: readonly RecentMention[]): void {
+  recentMentionCache.delete(scope);
+  recentMentionCache.set(scope, { raw, list });
+  while (recentMentionCache.size > MAX_RECENT_MENTION_SCOPES) {
+    const oldest = recentMentionCache.keys().next().value;
+    if (oldest === undefined) break;
+    recentMentionCache.delete(oldest);
+  }
+}
+
+/// Tests only: current bounded recent-mentions cache size.
+export const recentMentionCacheSizeForTests = (): number => recentMentionCache.size;
+
+/// Tests only: clear recent-mentions memoization cache.
+export const resetRecentMentionCacheForTests = (): void => {
+  recentMentionCache.clear();
+};
+
 export function loadRecentMentionPaths(scope: string | undefined): RecentMention[] {
   if (!scope) return [];
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(recentKey(scope)) ?? "[]");
-    if (!Array.isArray(value)) return [];
-    return value
-      .filter(
-        (entry): entry is RecentMention =>
-          typeof entry === "object" &&
-          entry !== null &&
-          (entry.kind === "file" || entry.kind === "folder") &&
-          typeof entry.path === "string" &&
-          entry.path.length > 0,
-      )
-      .slice(0, RECENT_MENTION_PATHS_LIMIT);
+    const raw = localStorage.getItem(recentKey(scope));
+    const cached = recentMentionCache.get(scope);
+    if (cached && cached.raw === raw) {
+      recentMentionCache.delete(scope);
+      recentMentionCache.set(scope, cached);
+      return cached.list.slice();
+    }
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(value)
+      ? value
+          .filter(
+            (entry): entry is RecentMention =>
+              typeof entry === "object" &&
+              entry !== null &&
+              (entry.kind === "file" || entry.kind === "folder") &&
+              typeof entry.path === "string" &&
+              entry.path.length > 0,
+          )
+          .slice(0, RECENT_MENTION_PATHS_LIMIT)
+      : [];
+    cacheRecentMentions(scope, raw, list);
+    return list.slice();
   } catch {
     return [];
   }
@@ -71,15 +102,18 @@ export function loadRecentMentionPaths(scope: string | undefined): RecentMention
 export function rememberMentionPath(scope: string | undefined, item: MentionItem): void {
   if (!scope || item.kind === "harness" || item.kind === "tool" || item.kind === "extension") return;
   const picked: RecentMention = { kind: item.kind, path: item.path };
-  const next = [
-    picked,
-    ...loadRecentMentionPaths(scope).filter((entry) => entry.kind !== picked.kind || entry.path !== picked.path),
-  ].slice(0, RECENT_MENTION_PATHS_LIMIT);
+  const existing = loadRecentMentionPaths(scope);
+  if (existing[0]?.kind === picked.kind && existing[0]?.path === picked.path) return;
+  const next = [picked, ...existing.filter((entry) => entry.kind !== picked.kind || entry.path !== picked.path)].slice(
+    0,
+    RECENT_MENTION_PATHS_LIMIT,
+  );
+  const serialized = JSON.stringify(next);
   try {
-    localStorage.setItem(recentKey(scope), JSON.stringify(next));
-  } catch {
-    // Private windows and blocked storage keep the picker functional without recents.
-  }
+    const key = recentKey(scope);
+    if (localStorage.getItem(key) !== serialized) localStorage.setItem(key, serialized);
+    cacheRecentMentions(scope, serialized, next);
+  } catch {}
 }
 
 /// `text` lowercased a character at a time, with the string index in `text` of the character each

@@ -26,12 +26,6 @@ nonisolated struct DesyncReport: Hashable, Sendable, Codable {
         encoder.outputFormatting = [.sortedKeys]
         return encoder
     }()
-
-    static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
 }
 
 /// Where desync reports go: `~/Library/Logs/cmux-next/<tag>/desync/`

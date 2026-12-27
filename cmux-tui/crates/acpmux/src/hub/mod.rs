@@ -985,12 +985,12 @@ pub struct PromptOptions {
     pub interrupt_turn: Option<String>,
     /// Who sent the prompt, when not the person (`prompt_provenance.rs`).
     pub provenance: Option<Value>,
-    /// Connection proof that a person authored this prompt. A `person_message` kind alone is not
-    /// enough: local clients may supply that shape without the authenticated person handshake.
+    /// Connection proof that a teammate wrote this prompt; a `person_message` kind alone is none.
     pub human_authenticated: bool,
-    /// The owner's own terminal send (`server/requests.rs` `owner_terminal`): recorded as the
-    /// person's prompt, yet no connection proved the person, so it lifts no protected hold
-    /// (`protected_hold.rs`), as #37497 made it.
+    /// The proven person's own prompt, naming no other sender (`server/requests/prompt_sender.rs`).
+    pub persons_own: bool,
+    /// The owner's own terminal send (`owner_terminal`): recorded as the person's prompt, yet no
+    /// connection proved the person, so it lifts no hold (`protected_hold.rs`, `session_hold.rs`).
     pub unproven_owner: bool,
     /// Sender identity carried across a peer link. Provenance is intentionally removed at that
     /// boundary, but the additive message event still needs the sender's stable identity.
@@ -1161,9 +1161,9 @@ pub struct Hub {
     pub(crate) op_once: op_once::OpOnce,
     /// This daemon's rows in list order, kept as they change (`list_order.rs`).
     pub(super) list_order: list_order::ListOrder,
-    /// Client requests every connection serves now, each holding its work slot
-    /// (`server/in_flight.rs`, `Hub::requests_in_flight`).
+    /// Client requests every connection serves now (`server/in_flight.rs`, `Hub::requests_in_flight`).
     pub(crate) requests_in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) read_profile_cache: spawn::profile::ReadProfileCache,
     /// Each chat's spend and context as its harness recorded them (`usage_view.rs`).
     pub(crate) usage_stats: usage_view::UsageCache,
     /// `_acpmux/usage`'s last answer, kept by its list position (`usage_answer.rs`).

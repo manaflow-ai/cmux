@@ -677,8 +677,8 @@ class SidebarItemRowView: NSView {
         onPressBegan?()
         let point = convert(event.locationInWindow, from: nil)
         guard pill.frame.contains(point) else { return super.mouseDown(with: event) }
-        // The second click of a double-click renames: no press, so no second switch, lift or drag (its first click
-        // switched, as a list row's does).
+        if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
+        // Double-click renames without a second switch, lift, or drag (first click switched).
         if pressRenames(event) {
             endPress()
             onRename?()

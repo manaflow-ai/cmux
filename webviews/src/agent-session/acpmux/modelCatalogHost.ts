@@ -66,7 +66,9 @@ function remembered(): State {
 
 function remember(delivery: ModelCatalogDelivery): void {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ catalog: delivery.catalog, user: delivery.user }));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify({ catalog: delivery.catalog, user: delivery.user });
+    if (store && store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // Storage full or off: the next launch starts on the bundled catalog.
   }

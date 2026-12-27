@@ -288,3 +288,63 @@ fn mode_owner_and_links_stay_as_a_rename_leaves_them() {
         assert_eq!(f.beside(), ["pointed to"], "{kind:?}");
     }
 }
+
+/// The process dies right after the swap or the delete's rename, with someone's save still under the
+/// temporary name. While it runs nobody touches that file; the first scan after it died offers it.
+#[cfg(unix)]
+#[test]
+fn a_save_left_by_a_sync_that_died_is_offered_as_a_conflict_copy() {
+    for deleting in [false, true] {
+        let mut f = folder(Kind::Swaps, &[]);
+        HOOK.set(Some(Box::new(|at, path| match at {
+            Gap::Checked => save(path, "a save"),
+            Gap::Taken => std::panic::panic_any("died here"),
+            _ => {}
+        })));
+        if deleting {
+            // A delete has no check of its own to save behind: the save is made first.
+            save(&f.file, "a save");
+        }
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match deleting {
+            false => f.write(),
+            true => Outcome::Failed(f.replica.remove(&f.file, &state(OLD)).unwrap().to_string()),
+        }));
+        assert!(died.is_err());
+        HOOK.set(None);
+
+        let mut next = Replica::new(f.dir.path()).unwrap();
+        next.full_scan();
+        let left = leftover(&f).expect("its process runs: the file stays as it is");
+        assert_eq!(fs::read_to_string(&left).unwrap(), "a save");
+
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        let name = left.file_name().unwrap().to_str().unwrap();
+        let own = format!("{TMP_MARK}{}-", std::process::id());
+        let dead = name.replace(&own, &format!("{TMP_MARK}{}-", child.id()));
+        assert_ne!(name, dead);
+        fs::rename(&left, left.with_file_name(dead)).unwrap();
+
+        let mut next = Replica::new(f.dir.path()).unwrap();
+        assert!(next.full_scan().contains("f.cmux-sync-conflict"), "deleting: {deleting}");
+        assert_eq!(next.get("f.cmux-sync-conflict"), Some(&state(b"a save")));
+        assert_eq!(f.beside(), ["a save"], "deleting: {deleting}");
+    }
+}
+
+/// One that says what its path holds has nothing to offer: it goes, read first.
+#[cfg(unix)]
+#[test]
+fn a_leftover_that_says_what_its_path_holds_goes() {
+    let mut f = folder(Kind::Swaps, &[]);
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    child.wait().unwrap();
+    fs::write(f.dir.path().join(format!("{TMP_MARK}{}-0-f", child.id())), OLD).unwrap();
+    assert!(f.replica.full_scan().is_empty());
+    assert!(f.beside().is_empty());
+}
+
+fn leftover(f: &Folder) -> Option<PathBuf> {
+    let mut names = fs::read_dir(f.dir.path()).unwrap().map(|e| e.unwrap().path());
+    names.find(|p| p.file_name().unwrap().to_str().unwrap().starts_with(TMP_MARK))
+}

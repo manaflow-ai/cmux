@@ -27,6 +27,8 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     private var following: Task<Void, Never>?
     /// The chat rows' target (a row holds it weakly).
     private lazy var commands = MenuBarCommandTarget { [weak self] command in self?.run(command) }
+    /// Bounded cache for menu bar app icons and SF Symbols across menu opens.
+    private let iconCache = MenuBarIconCache()
     /// An agent acts through Computer Use now (it acted within the last 2 s): the icon shows its dot.
     /// Set by the App from the daemon's `computer-use-activity`; swapping the image is the whole cost.
     public var computerUseActive = false {
@@ -141,7 +143,7 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     /// The menu is about to open: its rows for the state now.
     public func menuNeedsUpdate(_ menu: NSMenu) {
         let state = state()
-        MenuBarMenuBuilder(registry: registry).fill(menu, state: state, avatar: host?.menuBarAvatar, commands: commands,
+        MenuBarMenuBuilder(registry: registry, iconCache: iconCache).fill(menu, state: state, avatar: host?.menuBarAvatar, commands: commands,
                                                     chatImage: { [weak host] in host?.menuBarChatImage($0) },
                                                     extensionRows: host?.menuBarExtensionRows() ?? [])
     }

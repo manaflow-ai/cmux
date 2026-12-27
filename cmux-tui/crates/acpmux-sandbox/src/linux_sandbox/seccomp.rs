@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use std::io;
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 
 pub fn deny_filter() -> Result<Vec<libc::sock_filter>, String> {
     filter(false)
@@ -35,6 +35,11 @@ const AUDIT_ARCH: u32 = 0xc000_00b7;
 struct Label(usize);
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[inline]
+fn sys_u32(nr: libc::c_long) -> u32 {
+    u32::try_from(nr).unwrap_or(u32::MAX)
+}
+
 struct Assembler {
     program: Vec<libc::sock_filter>,
     labels: Vec<Option<usize>>,
@@ -61,16 +66,26 @@ impl Assembler {
     }
 
     fn stmt(&mut self, code: u32, k: u32) {
-        self.program.push(libc::sock_filter { code: code as u16, jt: 0, jf: 0, k });
+        self.program.push(libc::sock_filter {
+            code: u16::try_from(code).unwrap_or(0),
+            jt: 0,
+            jf: 0,
+            k,
+        });
     }
 
     fn jump(&mut self, code: u32, k: u32, jt: u8, jf: u8) {
-        self.program.push(libc::sock_filter { code: code as u16, jt, jf, k });
+        self.program.push(libc::sock_filter { code: u16::try_from(code).unwrap_or(0), jt, jf, k });
     }
 
     fn cond(&mut self, code: u32, k: u32, jt: Label, jf: Label) {
         let index = self.program.len();
-        self.program.push(libc::sock_filter { code: code as u16, jt: 0, jf: 0, k });
+        self.program.push(libc::sock_filter {
+            code: u16::try_from(code).unwrap_or(0),
+            jt: 0,
+            jf: 0,
+            k,
+        });
         self.patches.push((index, jt, true));
         self.patches.push((index, jf, false));
     }
@@ -84,18 +99,17 @@ impl Assembler {
                 .flatten()
                 .ok_or_else(|| format!("unresolved seccomp label {}", label.0))?;
             let offset = target
-                .checked_sub(index + 1)
+                .checked_sub(index.saturating_add(1))
                 .ok_or_else(|| format!("backward seccomp jump at {index}"))?;
-            if offset > u8::MAX as usize {
-                return Err(format!("seccomp jump at {index} is too far ({offset})"));
-            }
+            let offset_u8 = u8::try_from(offset)
+                .map_err(|_| format!("seccomp jump at {index} is too far ({offset})"))?;
             let Some(insn) = self.program.get_mut(index) else {
                 return Err(format!("seccomp jump at {index} is outside the program"));
             };
             if true_branch {
-                insn.jt = offset as u8;
+                insn.jt = offset_u8;
             } else {
-                insn.jf = offset as u8;
+                insn.jf = offset_u8;
             }
         }
         if self.program.len() >= 4096 {
@@ -118,7 +132,7 @@ const SYS_FCHROOT: u32 = 472;
 fn deny_syscalls() -> Vec<u32> {
     let mut numbers = vec![SYS_FCHROOT];
     #[cfg(target_arch = "x86_64")]
-    numbers.push(libc::SYS_link as u32);
+    numbers.push(sys_u32(libc::SYS_link));
     numbers.extend(
         [
             libc::SYS_linkat,
@@ -156,7 +170,7 @@ fn deny_syscalls() -> Vec<u32> {
             libc::SYS_seccomp,
         ]
         .into_iter()
-        .map(|n| n as u32),
+        .map(sys_u32),
     );
     numbers
 }
@@ -215,7 +229,7 @@ pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
     // E's notify rules are therefore added to this same program before its
     // one install; target code cannot install another filter afterward.
     let after_prctl = asm.label();
-    asm.cond(BPF_JMP | BPF_JEQ | BPF_K, libc::SYS_prctl as u32, prctl_body, after_prctl);
+    asm.cond(BPF_JMP | BPF_JEQ | BPF_K, sys_u32(libc::SYS_prctl), prctl_body, after_prctl);
     asm.mark(prctl_body);
     asm.stmt(BPF_LD | BPF_W | BPF_ABS, SECCOMP_DATA_ARG0_LO);
     asm.cond(BPF_JMP | BPF_JEQ | BPF_K, libc::PR_SET_SECCOMP as u32, deny, prctl_after);
@@ -226,7 +240,7 @@ pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
     // clone's namespace flags occupy the low 32 bits of arg0 on both arches;
     // the high word is separately rejected so no 64-bit flag can hide there.
     let clone_after = asm.label();
-    asm.cond(BPF_JMP | BPF_JEQ | BPF_K, libc::SYS_clone as u32, clone_body, clone_after);
+    asm.cond(BPF_JMP | BPF_JEQ | BPF_K, sys_u32(libc::SYS_clone), clone_body, clone_after);
     asm.mark(clone_body);
     asm.stmt(BPF_LD | BPF_W | BPF_ABS, SECCOMP_DATA_ARG0_LO);
     asm.jump(
@@ -252,7 +266,7 @@ pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
     for (number, action) in [(libc::SYS_clone3, enosys), (libc::SYS_openat2, enosys)] {
         let next = asm.label();
         let here = asm.label();
-        asm.cond(BPF_JMP | BPF_JEQ | BPF_K, number as u32, here, next);
+        asm.cond(BPF_JMP | BPF_JEQ | BPF_K, sys_u32(number), here, next);
         asm.mark(here);
         asm.stmt(BPF_RET | BPF_K, action);
         asm.mark(next);
@@ -260,7 +274,7 @@ pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
 
     // socket: INET/INET6 are allowed; NETLINK is allowed only for route.
     let socket_not = asm.label();
-    asm.cond(BPF_JMP | BPF_JEQ | BPF_K, libc::SYS_socket as u32, socket_body, socket_not);
+    asm.cond(BPF_JMP | BPF_JEQ | BPF_K, sys_u32(libc::SYS_socket), socket_body, socket_not);
     asm.mark(socket_body);
     asm.stmt(BPF_LD | BPF_W | BPF_ABS, SECCOMP_DATA_ARG0_LO);
     asm.cond(BPF_JMP | BPF_JEQ | BPF_K, libc::AF_INET as u32, allow, socket_v6);
@@ -278,7 +292,7 @@ pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
     let socketpair_not = asm.label();
     asm.cond(
         BPF_JMP | BPF_JEQ | BPF_K,
-        libc::SYS_socketpair as u32,
+        sys_u32(libc::SYS_socketpair),
         socketpair_body,
         socketpair_not,
     );
@@ -302,7 +316,7 @@ pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
             #[cfg(target_arch = "x86_64")]
             (libc::SYS_open, SECCOMP_DATA_ARG1_LO),
         ] {
-            asm.jump(BPF_JMP | BPF_JEQ | BPF_K, nr as u32, 0, 3);
+            asm.jump(BPF_JMP | BPF_JEQ | BPF_K, sys_u32(nr), 0, 3);
             asm.stmt(BPF_LD | BPF_W | BPF_ABS, argument);
             asm.jump(
                 BPF_JMP | BPF_JSET | BPF_K,
@@ -320,7 +334,7 @@ pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
         }
         #[cfg(target_arch = "x86_64")]
         {
-            asm.jump(BPF_JMP | BPF_JEQ | BPF_K, libc::SYS_creat as u32, 0, 1);
+            asm.jump(BPF_JMP | BPF_JEQ | BPF_K, sys_u32(libc::SYS_creat), 0, 1);
             asm.stmt(BPF_RET | BPF_K, libc::SECCOMP_RET_USER_NOTIF);
         }
         #[allow(unused_mut)] // The legacy syscall extension exists only on x86_64.
@@ -364,7 +378,7 @@ pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
             libc::SYS_futimesat,
         ]);
         for nr in mutations {
-            asm.jump(BPF_JMP | BPF_JEQ | BPF_K, nr as u32, 0, 1);
+            asm.jump(BPF_JMP | BPF_JEQ | BPF_K, sys_u32(nr), 0, 1);
             asm.stmt(BPF_RET | BPF_K, libc::SECCOMP_RET_USER_NOTIF);
         }
     }
@@ -403,7 +417,8 @@ fn install_flags(filter: &[libc::sock_filter], flags: libc::c_ulong) -> io::Resu
         return Err(io::Error::last_os_error());
     }
     let program = libc::sock_fprog {
-        len: filter.len() as libc::c_ushort,
+        len: libc::c_ushort::try_from(filter.len())
+            .map_err(|_| io::Error::other("seccomp filter too long"))?,
         filter: filter.as_ptr() as *mut libc::sock_filter,
     };
     // SAFETY: `program` remains live for the raw syscall.
@@ -433,7 +448,9 @@ pub fn install_notify(filter: &[libc::sock_filter]) -> io::Result<OwnedFd> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: seccomp returned a newly owned listener descriptor.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd as _) })
+    let raw_fd =
+        RawFd::try_from(fd).map_err(|_| io::Error::other("seccomp listener fd out of range"))?;
+    Ok(unsafe { OwnedFd::from_raw_fd(raw_fd) })
 }
 
 #[cfg(all(test, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
@@ -571,16 +588,16 @@ mod tests {
             SYS_accept4,
         ];
         for nr in denied {
-            assert_eq!(evaluate(&filter, ARCH, nr as u32, [0; 6]), EPERM_ACTION, "nr {nr}");
+            assert_eq!(evaluate(&filter, ARCH, sys_u32(nr), [0; 6]), EPERM_ACTION, "nr {nr}");
         }
         assert_eq!(evaluate(&filter, ARCH, SYS_seccomp as u32, [0; 6]), EPERM_ACTION);
         // fchroot is 472 in arch/x86/entry/syscalls/syscall_64.tbl and scripts/syscall.tbl.
         assert_eq!(evaluate(&filter, ARCH, 472, [0; 6]), EPERM_ACTION, "fchroot");
         for nr in [SYS_clone3, SYS_openat2] {
-            assert_eq!(evaluate(&filter, ARCH, nr as u32, [0; 6]), ENOSYS_ACTION);
+            assert_eq!(evaluate(&filter, ARCH, sys_u32(nr), [0; 6]), ENOSYS_ACTION);
         }
         for nr in [SYS_openat, SYS_write, SYS_getpid, SYS_execve, SYS_close] {
-            assert_eq!(evaluate(&filter, ARCH, nr as u32, [0; 6]), SECCOMP_RET_ALLOW);
+            assert_eq!(evaluate(&filter, ARCH, sys_u32(nr), [0; 6]), SECCOMP_RET_ALLOW);
         }
     }
 
@@ -648,16 +665,16 @@ mod tests {
             {
                 let mut args = [0; 6];
                 args[flag_arg] = flags as u64;
-                assert_eq!(evaluate(&program, ARCH, nr as u32, args), SECCOMP_RET_USER_NOTIF);
+                assert_eq!(evaluate(&program, ARCH, sys_u32(nr), args), SECCOMP_RET_USER_NOTIF);
                 assert_eq!(
-                    evaluate(&filter(false).unwrap(), ARCH, nr as u32, args),
+                    evaluate(&filter(false).unwrap(), ARCH, sys_u32(nr), args),
                     SECCOMP_RET_ALLOW
                 );
             }
             for flags in [O_RDONLY, O_RDONLY | O_CLOEXEC, O_RDONLY | O_DIRECTORY, O_PATH] {
                 let mut args = [0; 6];
                 args[flag_arg] = flags as u64;
-                assert_eq!(evaluate(&program, ARCH, nr as u32, args), SECCOMP_RET_ALLOW);
+                assert_eq!(evaluate(&program, ARCH, sys_u32(nr), args), SECCOMP_RET_ALLOW);
             }
         }
         #[cfg(target_arch = "x86_64")]
@@ -705,7 +722,7 @@ mod tests {
         #[cfg(target_arch = "x86_64")]
         numbers.extend([SYS_mkdir, SYS_mknod, SYS_symlink]);
         for nr in numbers {
-            assert_eq!(evaluate(&program, ARCH, nr as u32, [0; 6]), SECCOMP_RET_USER_NOTIF);
+            assert_eq!(evaluate(&program, ARCH, sys_u32(nr), [0; 6]), SECCOMP_RET_USER_NOTIF);
         }
         assert_eq!(evaluate(&program, ARCH, SYS_linkat as u32, [0; 6]), EPERM_ACTION);
     }
@@ -756,11 +773,15 @@ mod tests {
             SYS_futimesat,
         ] {
             assert_eq!(
-                evaluate(&notify, ARCH, nr as u32, [0; 6]),
+                evaluate(&notify, ARCH, sys_u32(nr), [0; 6]),
                 SECCOMP_RET_USER_NOTIF,
                 "nr {nr}"
             );
-            assert_eq!(evaluate(&deny_only, ARCH, nr as u32, [0; 6]), SECCOMP_RET_ALLOW, "nr {nr}");
+            assert_eq!(
+                evaluate(&deny_only, ARCH, sys_u32(nr), [0; 6]),
+                SECCOMP_RET_ALLOW,
+                "nr {nr}"
+            );
         }
         // One element on aarch64 (no SYS_link), two on x86_64.
         #[allow(clippy::single_element_loop)]
@@ -769,7 +790,7 @@ mod tests {
             #[cfg(target_arch = "x86_64")]
             SYS_link,
         ] {
-            assert_eq!(evaluate(&notify, ARCH, nr as u32, [0; 6]), EPERM_ACTION);
+            assert_eq!(evaluate(&notify, ARCH, sys_u32(nr), [0; 6]), EPERM_ACTION);
         }
     }
 

@@ -35,58 +35,69 @@ public nonisolated struct PrivacyLeakScanner: Sendable {
 
     /// The longest string a report may hold.
     public static let maxStringLength = 128
-    private static let safeCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._+()-")
 
-    private let forbiddenTerms: @Sendable () -> [String]
+    private let rawForbiddenTerms: @Sendable () -> [String]
+    private let validator = HangReportByteValidator()
 
     /// - Parameter forbiddenTerms: Words no string may hold (``ImageClassifier/personalTerms()``);
     ///   terms under 4 letters, and words of the report's own vocabulary, are ignored. Read at
     ///   each scan, never at init: the app passes a value computed once off the main thread.
     public init(forbiddenTerms: @autoclosure @escaping @Sendable () -> [String]) {
-        self.forbiddenTerms = { ImageClassifier.normalizedTerms(forbiddenTerms()) }
+        self.rawForbiddenTerms = forbiddenTerms
     }
 
     /// Every finding in `json` (empty: safe to send).
     public func findings(in json: Data) -> [Finding] {
-        guard let root = try? JSONSerialization.jsonObject(with: json, options: [.fragmentsAllowed]) else {
-            return [Finding(path: "$", kind: .notJSON)]
-        }
-        var found: [Finding] = []
-        walk(root, path: "$", into: &found)
-        return found
-    }
-
-    private func walk(_ value: Any, path: String, into found: inout [Finding]) {
-        switch value {
-        case let object as [String: Any]:
-            for (key, child) in object {
-                // Keys are the schema's names: checked for shape, not for personal terms.
-                let keyKind = kind(of: key, personal: false)
-                if let keyKind { found.append(Finding(path: path + ".<key>", kind: keyKind)) }
-                walk(child, path: path + "." + (keyKind == nil ? key : "<key>"), into: &found)
-            }
-        case let array as [Any]:
-            for (index, child) in array.enumerated() { walk(child, path: "\(path)[\(index)]", into: &found) }
-        case let string as String:
-            if let kind = kind(of: string) { found.append(Finding(path: path, kind: kind)) }
-        default:
-            break
+        guard !json.isEmpty else { return [Finding(path: "$", kind: .notJSON)] }
+        let validator = self.validator
+        let provider = self.rawForbiddenTerms
+        return json.withUnsafeBytes { raw -> [Finding] in
+            let buf = raw.bindMemory(to: UInt8.self)
+            guard let base = buf.baseAddress else { return [Finding(path: "$", kind: .notJSON)] }
+            var scanner = PrivacyLeakJSONScanner(base: base, count: buf.count, validator: validator, rawTermsProvider: provider)
+            guard scanner.parseDocument() else { return [Finding(path: "$", kind: .notJSON)] }
+            return scanner.findings
         }
     }
 
     /// What is wrong with `text`, nil when it may be sent.
     func kind(of text: String, personal: Bool = true) -> Kind? {
+        let validator = self.validator
+        let fast: Kind?? = text.utf8.withContiguousStorageIfAvailable { buf -> Kind?? in
+            let len = buf.count
+            guard let ptr = buf.baseAddress else { return .some(nil) }
+            var i = 0
+            while i < len {
+                let b = ptr[i]
+                if b >= 0x80 || b == 0x0D { return nil }
+                i &+= 1
+            }
+            if len > Self.maxStringLength { return .some(.tooLong) }
+            i = 0
+            while i < len {
+                if !validator.isSafeReportByte(ptr[i]) { return .some(.unsafeCharacter) }
+                i &+= 1
+            }
+            if len == 36 && validator.isUUID(utf8: buf) { return .some(nil) }
+            if len >= 32 && validator.hasTokenRun(asciiUTF8: buf) { return .some(.token) }
+            if personal && validator.containsForbiddenTerm(asciiUTF8: buf, rawTerms: rawForbiddenTerms()) {
+                return .some(.personalTerm)
+            }
+            return .some(nil)
+        } ?? nil
+        if let fast { return fast }
         if text.count > Self.maxStringLength { return .tooLong }
-        if text.unicodeScalars.contains(where: { !Self.safeCharacters.contains($0) }) { return .unsafeCharacter }
-        if ImageClassifier.isUUID(text) { return nil }
-        if Self.hasTokenRun(text) { return .token }
-        let lowered = text.lowercased()
-        if personal, forbiddenTerms().contains(where: { lowered.contains($0) }) { return .personalTerm }
-        return nil
+        return .unsafeCharacter
     }
 
     /// A run of 32 or more letters and digits holding both.
     static func hasTokenRun(_ text: String) -> Bool {
+        let validator = HangReportByteValidator()
+        let fast: Bool? = text.utf8.withContiguousStorageIfAvailable { buf -> Bool? in
+            for b in buf where b >= 0x80 { return nil }
+            return validator.hasTokenRun(asciiUTF8: buf)
+        } ?? nil
+        if let fast { return fast }
         var length = 0
         var letters = false
         var digits = false

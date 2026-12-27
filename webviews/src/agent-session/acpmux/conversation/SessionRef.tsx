@@ -12,7 +12,7 @@ import { SubsessionContext } from "../subagents/subsessions";
 import { useTranscriptReadOnly } from "./readOnly";
 import { CodeBroken } from "./softBreaks";
 import { resolveSessionRef, sessionRefsResolve, whenIdle, type AgentRef, type SessionRefTarget } from "./sessionRefs";
-import { useSessionRef, agentLinkProps } from "./sessionRefModel";
+import { useCanSpeculateNameRef, useSessionRef, agentLinkProps } from "./sessionRefModel";
 import { openSessionAttributes } from "./menuParts";
 import { useSessionHover } from "../started/useSessionHover";
 
@@ -41,8 +41,10 @@ export function SessionRefCode({
   const target = useSessionRef(query, agentRef.kind === "name");
   const title = useOpenTitle(target, text);
 
-  // A name is resolved once the page is idle, once per name for the whole page.
-  const pendingName = agentRef.kind === "name" && query !== undefined && target === undefined;
+  // A name is resolved once the page is idle, once per name for the whole page (only when its host
+  // matches a known machine/peer once the daemon has reported them).
+  const canSpeculate = useCanSpeculateNameRef(agentRef.kind === "name" ? query : undefined);
+  const pendingName = agentRef.kind === "name" && query !== undefined && target === undefined && canSpeculate;
   useEffect(
     () => (pendingName && query ? whenIdle(() => void resolveSessionRef(query)) : undefined),
     [pendingName, query],

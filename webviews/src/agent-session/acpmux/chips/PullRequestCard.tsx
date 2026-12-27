@@ -15,6 +15,7 @@ import { FILE_KINDS, kindTotals, type FileKind } from "../../../fileKinds";
 import { usePaneLanguage, useT, type PaneLanguage, type StringKey, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
+import { intl } from "../../../ui/intl";
 import { copyTextResult } from "../conversation/clipboard";
 import { COPIED_MS } from "../conversation/copyButtonModel";
 import { Check, Copy } from "../conversation/icons";
@@ -596,6 +597,7 @@ function Changes({ read, t }: { read: LinkedPullRequest | undefined; t: Translat
   const additions = read.additions ?? 0;
   const deletions = read.deletions ?? 0;
   if (changed === 0 && additions === 0 && deletions === 0) return null;
+  const num = intl.NumberFormat();
   const totals = kindTotals(files);
   const partial = files.length > 0 && files.length < changed;
   const kinds = FILE_KINDS.flatMap((kind) => totals.filter((total) => total.kind === kind));
@@ -605,8 +607,8 @@ function Changes({ read, t }: { read: LinkedPullRequest | undefined; t: Translat
       <div className="acpmux-pr-card__counts">
         {changed > 0 && <span className="acpmux-pr-card__files">{t("prCard.files", { n: changed })}</span>}
         <span className="acpmux-pr-card__lines" aria-label={t("prCard.linesByKind")}>
-          <span className="acpmux-pr-card__added">+{additions.toLocaleString()}</span>
-          <span className="acpmux-pr-card__removed">−{deletions.toLocaleString()}</span>
+          <span className="acpmux-pr-card__added">+{num.format(additions)}</span>
+          <span className="acpmux-pr-card__removed">−{num.format(deletions)}</span>
         </span>
       </div>
       {kinds.length > 0 && (
@@ -631,9 +633,7 @@ function Changes({ read, t }: { read: LinkedPullRequest | undefined; t: Translat
               <span key={total.kind} className="acpmux-pr-card__kind" data-kind={total.kind}>
                 <span className="acpmux-pr-card__kindDot" aria-hidden="true" />
                 <span className="acpmux-pr-card__kindName">{t(KINDS[total.kind])}</span>
-                <span className="acpmux-pr-card__kindCount">
-                  {(total.additions + total.deletions).toLocaleString()}
-                </span>
+                <span className="acpmux-pr-card__kindCount">{num.format(total.additions + total.deletions)}</span>
               </span>
             ))}
             {partial && (

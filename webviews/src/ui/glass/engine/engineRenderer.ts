@@ -233,7 +233,9 @@ export class PointerLight {
       this.value[0] = event.clientX;
       this.value[1] = event.clientY;
     }
-    this.target = [event.clientX, event.clientY, 1];
+    this.target[0] = event.clientX;
+    this.target[1] = event.clientY;
+    this.target[2] = 1;
     this.onMove();
   };
 
@@ -243,11 +245,25 @@ export class PointerLight {
   };
 }
 
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+const reducedMotionQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
+
+function reducedMotionMatches(view: Window): boolean {
+  const matchMedia = view.matchMedia;
+  if (typeof matchMedia !== "function") return false;
+  let entry = reducedMotionQueries.get(view);
+  if (!entry || entry.matchMedia !== matchMedia) {
+    entry = { matchMedia, query: matchMedia.call(view, REDUCED_MOTION_QUERY) };
+    reducedMotionQueries.set(view, entry);
+  }
+  return entry.query.matches;
+}
+
 /** Whether the page holds motion still: Reduce Motion, or the cmux motion switch off or reduced. */
 export function motionHeld(root: HTMLElement, view: Window): boolean {
   const policy = root.getAttribute("data-cmux-motion");
   if (policy === "off" || policy === "reduced") return true;
-  return typeof view.matchMedia === "function" && view.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return reducedMotionMatches(view);
 }
 
 /** How fast a glass moved this frame (CSS px) as motion energy: a jump up, then 15% less a frame. */

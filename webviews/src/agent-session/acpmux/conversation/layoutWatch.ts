@@ -22,6 +22,7 @@
 // boxes; it stops when its stop function is called (the transcript unmounts) and pauses while the page
 // is hidden. First PR: warn-only (console and overlay), never a failure.
 import { cssEscape } from "../../../cssEscape";
+import { isPageHidden } from "../../../ui/visibleInterval";
 
 /// Reader input this recent explains any move.
 export const INPUT_GRACE_MS = 300;
@@ -543,14 +544,13 @@ export function startLayoutWatch(scroller: HTMLElement, options: LayoutWatchOpti
   const tick = () => {
     handle = 0;
     if (stopped) return;
-    if (scroller.ownerDocument.visibilityState !== "hidden" && scroller.isConnected) {
+    if (!isPageHidden(scroller.ownerDocument) && scroller.isConnected) {
       frameCount += 1;
       const next = readWatchFrame(scroller, frameCount, options.streaming(), options.lastRowId());
       const now = next.at;
       const flags = judgeFrame(prev, next, { inputAt, expects, state });
       // I4 when a declared move's window closes.
-      const closed = closeChecks.filter((check) => check.until <= now);
-      if (closed.length) {
+      if (closeChecks.some((check) => check.until <= now)) {
         closeChecks = closeChecks.filter((check) => check.until > now);
         if (!live(expects, now).length) flags.push(...leftovers(scroller));
       }

@@ -27,8 +27,6 @@ cmux-host/src/cloud/machine_preview.rs /v1/cloud/machines/{machine}/previews/{po
 cmux-host/src/cloud/preview.rs /v1/cloud/machines/{machine}/previews/refresh
 cmux-host/src/cloud/preview.rs /v1/cloud/machines/{machine}/previews/{port}
 cmux-server/src/pairing/unpair.rs /v1/auth/challenge
-cmux-tui/src/cli/automation_webhook.rs /v1/machines/{}/fork
-cmux-tui/src/cli/automation_webhook.rs /v1/workspaces/{}/machine/import
 cmux-tui/src/cli/runnable_link.rs /v1/machines/{machine}
 # Not in openapi.json yet; they match another route only by placeholders, and move once the spec has them.
 cmux-cloud-api/src/chat_secrets.rs /v1/machines/{machine}/chat-secrets

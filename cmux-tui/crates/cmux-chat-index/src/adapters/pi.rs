@@ -1,26 +1,34 @@
-//! Pi: `<sessions dir>/--<encoded cwd>--/<time>_<uuid>.jsonl`, or flat in a
-//! custom session dir (`--session-dir`, `PI_CODING_AGENT_SESSION_DIR`,
-//! `sessionDir`). Line 1 is the session header in every format version
-//! (v1 without `version`, v2 tree ids, v3 current); `message` and
-//! `session_info` records keep their shape across them. `session_info`
-//! renames (last wins, empty clears). Opening an old file migrates it in
-//! place, which the stamp and head print see as a rewrite. v0.30.0 wrote
-//! sessions into the agent dir itself; those strays are listed too.
+//! Pi coding agent (`<PI_CODING_AGENT_DIR|~/.pi/agent>/sessions`,
+//! `~/.coding-agent/sessions` before v0.20, plus `--session-dir`,
+//! `PI_CODING_AGENT_SESSION_DIR`, `sessionDir`). Line 1 is the session header
+//! in every format version (v1 without `version`, v2 tree ids, v3 current);
+//! `message` and `session_info` records keep their shape across them.
+//! `session_info` renames (last wins, empty clears). Opening an old file
+//! migrates it in place, which the stamp and head print see as a rewrite.
+//! v0.30.0 wrote sessions into the agent dir itself; those strays are listed too.
 
+use std::borrow::Cow;
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
-use serde_json::Value;
+use memchr::memmem;
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use super::{PathRole, argv, files_one_level_down, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use memchr::memmem;
-
+use crate::json_scan::{OptCowStr, OptObj, OptStr, PromptField};
 use crate::lines::OpenedSession;
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
-use crate::text::{prompt_text, title_line};
+use crate::text::title_line;
 use crate::time::parse_rfc3339_ms;
+
+static MESSAGE_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""type":"message""#));
+static INFO_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""type":"session_info""#));
 
 pub(super) fn list(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = files_one_level_down(root, |name| name.ends_with(".jsonl"))?;
@@ -46,41 +54,163 @@ fn jsonl_in(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+#[derive(Default)]
+struct PiHeader {
+    kind: Option<String>,
+    id: Option<String>,
+    cwd: Option<String>,
+    timestamp: Option<String>,
+}
+
+impl<'de> de::Deserialize<'de> for PiHeader {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct HeaderVisitor;
+        impl<'de> Visitor<'de> for HeaderVisitor {
+            type Value = PiHeader;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("pi session header")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = PiHeader::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "type" => out.kind = map.next_value::<OptStr>()?.0,
+                        "id" => out.id = map.next_value::<OptStr>()?.0,
+                        "cwd" => out.cwd = map.next_value::<OptStr>()?.0,
+                        "timestamp" => out.timestamp = map.next_value::<OptStr>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(HeaderVisitor)
+    }
+}
+
+#[derive(Default)]
+struct PiInnerMessage {
+    role: Option<String>,
+    content: PromptField,
+}
+
+impl<'de> de::Deserialize<'de> for PiInnerMessage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MsgVisitor;
+        impl<'de> Visitor<'de> for MsgVisitor {
+            type Value = PiInnerMessage;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("pi message")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = PiInnerMessage::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "role" => out.role = map.next_value::<OptStr>()?.0,
+                        "content" => out.content = map.next_value::<PromptField>()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(MsgVisitor)
+    }
+}
+
+#[derive(Default)]
+struct PiMessageLine {
+    message: Option<PiInnerMessage>,
+}
+
+impl<'de> de::Deserialize<'de> for PiMessageLine {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct LineVisitor;
+        impl<'de> Visitor<'de> for LineVisitor {
+            type Value = PiMessageLine;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("pi message line")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut message = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key.as_ref() == "message" {
+                        message = map.next_value::<OptObj<PiInnerMessage>>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(PiMessageLine { message })
+            }
+        }
+        deserializer.deserialize_map(LineVisitor)
+    }
+}
+
+#[derive(Default)]
+struct PiInfoLine<'a> {
+    name: Option<Cow<'a, str>>,
+}
+
+impl<'de> de::Deserialize<'de> for PiInfoLine<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct InfoVisitor;
+        impl<'de> Visitor<'de> for InfoVisitor {
+            type Value = PiInfoLine<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("pi session_info line")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut name = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key.as_ref() == "name" {
+                        name = map.next_value::<OptCowStr<'de>>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(PiInfoLine { name })
+            }
+        }
+        deserializer.deserialize_map(InfoVisitor)
+    }
+}
+
 pub(super) fn read(
     path: &Path,
     stamp: FileStamp,
     prev: Option<&FileState>,
 ) -> io::Result<FileRead> {
     let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
-    let header = session
-        .first_record()?
-        .filter(|record| record.get("type").and_then(Value::as_str) == Some("session"));
-    let Some(header) = header else {
+    let header: Option<PiHeader> = {
+        let first = session.first_line_bytes()?;
+        serde_json::from_slice(&first).ok()
+    };
+    let Some(header) = header.filter(|record| record.kind.as_deref() == Some("session")) else {
         return Ok(FileRead {
             entry: None,
             state: FileState { stamp, offset: stamp.size, ..FileState::default() },
         });
     };
     let (from, mut tally) = session.resume_point(prev, &stamp);
-    let message_finder = memmem::Finder::new(br#""type":"message""#);
-    let info_finder = memmem::Finder::new(br#""type":"session_info""#);
     let offset = session.fold_from(from, |line| {
-        if message_finder.find(line).is_some() {
+        if MESSAGE_FINDER.find(line).is_some() {
             tally.messages += 1;
-            if tally.first_prompt.is_none() {
-                let record: Option<Value> = serde_json::from_slice(line).ok();
-                let message = record.as_ref().and_then(|record| record.get("message"));
-                if message.and_then(|message| message.get("role")).and_then(Value::as_str)
-                    == Some("user")
-                {
-                    tally.first_prompt =
-                        message.and_then(|message| message.get("content")).and_then(prompt_text);
-                }
+            if tally.first_prompt.is_none()
+                && let Ok(record) = serde_json::from_slice::<PiMessageLine>(line)
+                && let Some(msg) = record.message
+                && msg.role.as_deref() == Some("user")
+            {
+                tally.first_prompt = msg.content.0;
             }
-        } else if info_finder.find(line).is_some()
-            && let Ok(record) = serde_json::from_slice::<Value>(line)
+        } else if INFO_FINDER.find(line).is_some()
+            && let Ok(record) = serde_json::from_slice::<PiInfoLine<'_>>(line)
         {
-            tally.name = record.get("name").and_then(Value::as_str).and_then(title_line);
+            tally.name = record.name.as_deref().and_then(title_line);
         }
     })?;
     let (title, title_source) = match (&tally.name, &tally.first_prompt) {
@@ -88,18 +218,13 @@ pub(super) fn read(
         (None, Some(prompt)) => (Some(prompt.clone()), Some(TitleSource::Prompt)),
         (None, None) => (None, None),
     };
-    let session_id = header.get("id").and_then(Value::as_str).map(str::to_owned);
-    let entry = session_id.map(|session_id| ChatEntry {
+    let entry = header.id.map(|session_id| ChatEntry {
         harness: AdapterKind::Pi,
         session_id,
         title,
         title_source,
-        cwd: header
-            .get("cwd")
-            .and_then(Value::as_str)
-            .filter(|cwd| !cwd.is_empty())
-            .map(str::to_owned),
-        created_ms: header.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms),
+        cwd: header.cwd.filter(|cwd| !cwd.is_empty()),
+        created_ms: header.timestamp.as_deref().and_then(parse_rfc3339_ms),
         updated_ms: stamp.mtime_ms,
         message_count: Some(tally.messages),
         source_path: path.to_path_buf(),
