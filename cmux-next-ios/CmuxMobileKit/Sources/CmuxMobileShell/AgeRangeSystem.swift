@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileModel
-import DeclaredAgeRange
+// Apple's `AgeRangeService` is a stateless struct it has not marked Sendable, and its calls are nonisolated.
+@preconcurrency import DeclaredAgeRange
 import UIKit
 
 /// Apple's Declared Age Range behind ``AgeGate/System``. The only file that calls it.
