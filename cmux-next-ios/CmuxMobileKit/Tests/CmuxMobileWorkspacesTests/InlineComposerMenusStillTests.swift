@@ -136,8 +136,8 @@ import UIKit
             #expect(model.macs.filter { $0.unavailable != nil }.map(\.id) == (only || online.count == 2 ? [] : ["mbp"]))
             #expect(model.macs.compactMap(\.unavailable) == (only || online.count == 2 ? [] : ["Offline"]))
         }
-        #expect(TaskMacUnavailable.offline(.sleep).words == "Offline · Asleep")
-        #expect(TaskMacUnavailable.notConnected.words == "Not connected" && TaskMacUnavailable.noAgents.words == "No agents set up")
+        #expect(TaskMacStateText(state: .offline(.sleep)).words == "Offline · Asleep")
+        #expect(TaskMacStateText(state: .notConnected).words == "Not connected" && TaskMacStateText(state: .noAgents).words == "No agents set up")
     }
 }
 #endif

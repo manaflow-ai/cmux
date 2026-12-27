@@ -298,18 +298,20 @@ struct InlineComposerPlaceModel: Equatable {
     }
 }
 
-extension TaskMacUnavailable {
-    /// The device picker's words for it ("Offline · Asleep"), beside the other Macs it offers. No last-seen
-    /// time: it would change an open menu as the clock moves.
+/// Why a Mac can't take a task, in the words the device picker draws, which offers another Mac beside them.
+struct TaskMacStateText {
+    let state: TaskMacUnavailable
+
+    /// In a few words ("Offline · Asleep"). No last-seen time: it would change an open menu as the clock moves.
     var words: String {
-        if self == .noAgents {
+        if state == .noAgents {
             return String(localized: "workspaces.inlineComposer.mac.noAgents", defaultValue: "No agents set up", bundle: .module)
         }
-        if self == .notConnected {
+        if state == .notConnected {
             return String(localized: "workspaces.inlineComposer.mac.notConnected", defaultValue: "Not connected", bundle: .module)
         }
         let offline = String(localized: "workspaces.inlineComposer.mac.offline", defaultValue: "Offline", bundle: .module)
-        return offlineReason.map { "\(offline) · \($0.detail)" } ?? offline
+        return state.offlineReason.map { "\(offline) · \($0.detail)" } ?? offline
     }
 }
 
