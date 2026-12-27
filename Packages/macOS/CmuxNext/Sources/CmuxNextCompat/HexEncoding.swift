@@ -2,7 +2,8 @@
 ///
 /// Avoids per-byte `String(format: "%02x", byte)` Objective-C `NSString` format-string validation
 /// and temporary `String` allocations across hot hashing, caching, and wire-identity paths.
-public nonisolated enum HexEncoding {
+public nonisolated struct HexEncoding {
+    public nonisolated init() {}
     @inline(__always)
     private static func nibble(_ value: UInt8) -> UInt8 {
         value < 10 ? 48 &+ value : 87 &+ value
