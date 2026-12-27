@@ -2756,7 +2756,7 @@ const harnessEnd = (row: AcpmuxRow) =>
     (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped"));
 const isEndState = (state: string | undefined) =>
   state === "completed" || state === "cancelled" || state === "disconnected";
-const liveFoldedWork = (row: AcpmuxRow) =>
+export const liveFoldedWork = (row: AcpmuxRow) =>
   (row.kind === SUBAGENT_DONE && isEndState(row.subagents?.[0]?.state)) ||
   (row.kind === "backgroundTask" &&
     (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped")) ||
