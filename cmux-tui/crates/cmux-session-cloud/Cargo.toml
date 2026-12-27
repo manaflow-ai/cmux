@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Cloud-hosted agent session histories: a cold chat's archive, encrypted on the machine, goes to the person's sync blob store and comes back when the chat is opened"
+autotests = false
 
 [lints]
 workspace = true
@@ -52,9 +53,5 @@ cmux-egress = { path = "../cmux-egress", default-features = false, features = ["
 tempfile = "3"
 
 [[test]]
-name = "roundtrip"
-required-features = ["local"]
-
-[[test]]
-name = "seeded_secret"
-required-features = ["http"]
+name = "it"
+path = "tests/it/main.rs"

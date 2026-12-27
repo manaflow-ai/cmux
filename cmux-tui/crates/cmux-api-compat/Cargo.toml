@@ -1,12 +1,12 @@
 [package]
 name = "cmux-api-compat"
-autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Forwards and backwards JSON API compatibility: per-revision change rules on JSON pointers, compiled lazily into a path trie and applied by a forward-only streaming JSON rewriter"
+autotests = false
 
 [lints]
 workspace = true
@@ -29,11 +29,3 @@ harness = false
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
-
-[[test]]
-name = "rex_parity_bench"
-path = "tests/rex_parity_bench.rs"
-
-[[test]]
-name = "tolerant_readers"
-path = "tests/tolerant_readers.rs"

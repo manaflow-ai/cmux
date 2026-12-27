@@ -6,7 +6,7 @@
 //! admin role, archive-wal produces files, basebackup works, and a second
 //! ensure is a no-op.
 
-mod common;
+use crate::common;
 
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};

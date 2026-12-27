@@ -1,7 +1,7 @@
-//! Consolidated integration test harness for `cmux-api-compat`.
-
-use std::fs;
-use std::path::Path;
+//! Consolidated integration test binary for `cmux-api-compat`.
+//!
+//! Compiling one binary instead of one per `tests/*.rs` file avoids
+//! repeated rustc invocations and link steps for each test file.
 
 #[allow(clippy::module_inception)]
 #[path = "../api_compat.rs"]
@@ -10,29 +10,36 @@ mod api_compat;
 mod api_registry;
 #[path = "../exact_version_gates.rs"]
 mod exact_version_gates;
+#[path = "../rex_parity_bench.rs"]
+mod rex_parity_bench;
+#[path = "../tolerant_readers.rs"]
+mod tolerant_readers;
 
 #[test]
 fn every_test_file_in_tests_is_registered() {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tests_dir = manifest_dir.join("tests");
-    let main_src = fs::read_to_string(tests_dir.join("it/main.rs")).unwrap_or_default();
-    let cargo_toml = fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap_or_default();
-    let mut missing = Vec::new();
-    for entry in fs::read_dir(&tests_dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-            continue;
-        }
-        let name = path.file_name().unwrap().to_str().unwrap();
-        let in_it = main_src.contains(&format!("../{name}"));
-        let in_toml = cargo_toml.contains(&format!("tests/{name}"));
-        if !in_it && !in_toml {
-            missing.push(name.to_owned());
+    let registered: std::collections::BTreeSet<&str> = [
+        "api_compat.rs",
+        "api_registry.rs",
+        "exact_version_gates.rs",
+        "rex_parity_bench.rs",
+        "tolerant_readers.rs",
+    ]
+    .into_iter()
+    .collect();
+    let tests_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut on_disk = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(&tests_dir).expect("read tests dir") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            on_disk.insert(
+                path.file_name().expect("file name").to_str().expect("utf-8 file name").to_owned(),
+            );
         }
     }
-    missing.sort();
-    assert!(
-        missing.is_empty(),
-        "unregistered integration test file(s) in tests/ (autotests = false): {missing:?}"
+    let on_disk_refs: std::collections::BTreeSet<&str> =
+        on_disk.iter().map(String::as_str).collect();
+    assert_eq!(
+        on_disk_refs, registered,
+        "cmux-api-compat: every tests/*.rs file must be wired in tests/it/main.rs or Cargo.toml [[test]]"
     );
 }

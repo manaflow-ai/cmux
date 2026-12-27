@@ -818,3 +818,98 @@ fn control_bus_filters_heavy_inbound_payloads_and_caps_ring_capacity() {
         "ControlBus ring must be capped at CONTROL_BUS_CAPACITY"
     );
 }
+
+#[test]
+fn activity_bus_delivers_compact_phases_without_raw_bus_receivers() {
+    use super::control_bus::{ACTIVITY_BUS_CAPACITY, ActivityEvent, ToolPhaseStatus};
+
+    let cfg: Config = serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "s-act",
+            "name": "s-act", "harness": "claude", "family": "claude",
+            "cwd": "/w", "status": "running", "createdAt": 1, "updatedAt": 1,
+        }))
+        .unwrap(),
+    );
+    let s1 = hub.resolve("s-act").unwrap();
+
+    // Daemon-lifetime control + activity subscriptions must leave raw Events.tx with 0 receivers.
+    let _control = hub.subscribe_control();
+    let mut activity = hub.subscribe_activity();
+    assert_eq!(hub.events.raw_receiver_count(), 0);
+
+    // Emit 10,000 rapid streaming token chunks + non-tool records: zero lag and zero deliveries.
+    for _ in 0..10_000 {
+        hub.append(&s1, "in", "agent_message_chunk", json!({"text": "chunk"}));
+    }
+    hub.append(&s1, "in", "claude.result", json!({"subtype": "success"}));
+    hub.append(&s1, "out", "tool_call", json!({"toolCallId": "ignored"}));
+    assert_eq!(activity.try_recv().err(), Some(tokio::sync::broadcast::error::TryRecvError::Empty));
+
+    // Local mux + inbound tool_call / tool_call_update arrive in strict FIFO order without
+    // retaining large JSON payloads.
+    hub.append(&s1, "mux", "turn_started", json!({"turnId": "t-1"}));
+    hub.append(
+        &s1,
+        "in",
+        "tool_call",
+        json!({"params": {"update": {"toolCallId": "c1", "status": "pending", "raw": "x".repeat(4096)}}}),
+    );
+    hub.append(
+        &s1,
+        "in",
+        "tool_call_update",
+        json!({"params": {"update": {"toolCallId": "c1", "status": "in_progress"}}}),
+    );
+    hub.append(&s1, "in", "tool_call", json!({"toolCallId": "c2", "status": "cancelled"}));
+    hub.append(&s1, "in", "tool_call", json!({"status": "pending"}));
+    hub.append(&s1, "mux", "turn_result", json!({"turnId": "t-1", "status": "completed"}));
+
+    let mut seen = Vec::new();
+    while let Ok(ev) = activity.try_recv() {
+        match ev {
+            ActivityEvent::LocalMux { session_id, action, turn_ended, .. } => {
+                seen.push(format!("mux:{}:{}:{}", session_id.as_str(), action, turn_ended));
+            }
+            ActivityEvent::ToolPhase { session_id, is_call, tool_call_id, status, .. } => {
+                seen.push(format!(
+                    "tool:{}:{}:{:?}:{:?}",
+                    session_id.as_str(),
+                    is_call,
+                    tool_call_id,
+                    status
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        seen,
+        vec![
+            "mux:s-act:true:false".to_owned(),
+            format!("tool:s-act:true:{:?}:{:?}", Some("c1"), Some(ToolPhaseStatus::Pending)),
+            format!("tool:s-act:false:{:?}:{:?}", Some("c1"), Some(ToolPhaseStatus::InProgress)),
+            format!("tool:s-act:true:{:?}:{:?}", Some("c2"), Some(ToolPhaseStatus::Other)),
+            format!(
+                "tool:s-act:true:{:?}:{:?}",
+                Option::<&str>::None,
+                Some(ToolPhaseStatus::Pending)
+            ),
+            "mux:s-act:true:true".to_owned(),
+        ]
+    );
+
+    // ActivityBus ring capacity is capped at ACTIVITY_BUS_CAPACITY.
+    for i in 0..(ACTIVITY_BUS_CAPACITY + 10) {
+        hub.append(&s1, "mux", "status", json!({"n": i}));
+    }
+    assert_eq!(
+        activity.try_recv().err(),
+        Some(tokio::sync::broadcast::error::TryRecvError::Lagged(10)),
+        "ActivityBus ring must be capped at ACTIVITY_BUS_CAPACITY"
+    );
+}

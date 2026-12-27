@@ -1,6 +1,5 @@
 [package]
 name = "cmux-computer-use"
-autotests = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +8,7 @@ rust-version.workspace = true
 license = "MIT"
 publish.workspace = true
 description = "cmux Computer Use: the platform-agnostic engine (tools, policy, sessions, frames) and the macOS, Windows and Linux desktops"
+autotests = false
 
 [lints]
 workspace = true

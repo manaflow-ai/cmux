@@ -1,12 +1,12 @@
 [package]
 name = "cmux-build-identity"
-autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "The cmux-tui build identity (HEAD, plus a hash of the dirty source tree), in a leaf crate so a source edit does not recompile cmux-remote"
+autotests = false
 
 [lints]
 workspace = true
@@ -20,6 +20,7 @@ cmux-tui-source-watch = { path = "../.." }
 name = "it"
 path = "tests/it/main.rs"
 
+# Listed in ci/rust-test-targets-unrun.txt; spawns nested cargo builds sensitive to Linux fleet caching.
 [[test]]
 name = "build_identity"
 path = "tests/build_identity.rs"

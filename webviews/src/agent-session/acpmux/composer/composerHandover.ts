@@ -17,6 +17,7 @@
 import { MOTION_EASE_OUT, MOTION_SPRING } from "../../../motion/scale.generated";
 import { declareMove } from "../../../layout/motionContract";
 import { motionMode, springEasing } from "../../../ui/motion/motionMode";
+import { motionToken } from "../../../ui/motion/motionTokens";
 
 type Place = { left: number; top: number; width: number; height: number };
 type Held = { card: Place; field?: Place; at: number };
@@ -57,7 +58,7 @@ export function holdComposerPlace(doc: Document = document): void {
 function moveMs(element: Element): number {
   const view = element.ownerDocument.defaultView;
   if (!view) return 0;
-  const token = view.getComputedStyle(element).getPropertyValue("--agent-motion-move").trim();
+  const token = motionToken(element, "--agent-motion-move");
   const ms = Number.parseFloat(token);
   return token.endsWith("ms") ? ms : token.endsWith("s") ? ms * 1000 : Number.isFinite(ms) ? ms : 0;
 }

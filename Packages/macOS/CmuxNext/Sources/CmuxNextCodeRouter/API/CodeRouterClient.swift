@@ -145,10 +145,9 @@ public struct CodeRouterClient: Sendable {
 
     /// A single path segment; `/`, `.` and `..` would change the route.
     static func pathSegment(_ value: String) throws -> String {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/?#")
-        guard let encoded = value.addingPercentEncoding(withAllowedCharacters: allowed), !encoded.isEmpty,
-              encoded != ".", encoded != ".." else { throw CodeRouterError.transport("invalid account id") }
+        guard let encoded = CodeRouterUTF8Scanner().encodePathSegment(value) else {
+            throw CodeRouterError.transport("invalid account id")
+        }
         return encoded
     }
 }

@@ -1,12 +1,12 @@
 [package]
 name = "cmux-bounded"
-autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "A state machine whose every waiting state declares its bound and its recovery: an unbounded wait does not compile, and a driver fires the recovery edge when the bound passes"
+autotests = false
 
 [lints]
 workspace = true
