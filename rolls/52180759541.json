@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52180759541",
+  "recorded_at": "2026-12-27T22:39:18Z",
+  "reason": "cmux-tui 052647a46912 changes the image's cmux-tui (pinned fb262a7eddae)",
+  "dry_run": false,
+  "cmux_tui": "052647a46912880ea4b365cab8728d6e84134429",
+  "fixes": [
+    {
+      "sha": "d01cf2bbc67000f497893ec2741c8d09ca793768",
+      "mergedAt": "2026-12-27T21:49:08Z",
+      "subject": "feat(acpmux): route-aware Cloud V3 and multi-account move preflight (#90199)"
+    },
+    {
+      "sha": "f11e94e040ac2b942a68620dc2974a8efb371f5e",
+      "mergedAt": "2026-12-27T21:44:40Z",
+      "subject": "acpmux: add cache-TTL and slow-harness awareness to idle governor and prune ephemeral temp spares (#90081)"
+    },
+    {
+      "sha": "0ba566756ab27c2aa2af8572896f96edc2d017f8",
+      "mergedAt": "2026-12-27T21:41:38Z",
+      "subject": "acpmux: gzip-1 carry wire compression and 1-pass fresh-worktree apply on session move (#90140)"
+    },
+    {
+      "sha": "af0ebf5bcbd058b012e58cfc34556707ec064ce4",
+      "mergedAt": "2026-12-27T21:36:39Z",
+      "subject": "build(rust): consolidate 30 cmux-tui crate integration test suites from 85 to 45 binaries (wave 61) (#90188)"
+    },
+    {
+      "sha": "2d6878be377decf0d6ba01680d7c49f39a1764f2",
+      "mergedAt": "2026-12-27T21:34:38Z",
+      "subject": "acpmux: classify 429 gateway-unreachable and refused errors as transport outages (#90180)"
+    },
+    {
+      "sha": "f073d146c282b1409f3131fba92b8a5581b3f706",
+      "mergedAt": "2026-12-27T13:33:22-08:00",
+      "subject": "fix(acpmux): stop model probe failure storms and fail fast on stdout OAuth prompts (#90197)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T22:39:18Z",
+    "snapshot_id": "sh-ec8fc7554969426a9e6ea0b327446ca3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52180759541): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "23a819f2f3ec4aad12b7b3e82ba1708818d82780",
+    "image": "cloud-native-auto-052647a4-52180759541-1",
+    "revision": "ci-52180759541-1",
+    "at": "2026-12-27T22:39:18Z"
+  },
+  "rolled_back": false
+}
