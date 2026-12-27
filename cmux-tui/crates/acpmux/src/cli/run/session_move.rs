@@ -1066,8 +1066,16 @@ trap 'rm -f -- "$b"' EXIT
 cat >"$b" || exit 1
 git init -q -- "$d" >/dev/null || exit 1
 git -C "$d" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
+if [ -z "$branch" ]; then git -C "$d" fetch -q "$b" HEAD || exit 1; fi
+# Another machine's: what its checkout would write, counted before any of it is written. A tree
+# can name itself many times over, so the count stops at the limit.
+if [ -n "$limit" ]; then
+  git -C "$d" ls-tree -r -l "${branch:+refs/heads/}${branch:-$at}" | awk -v max="$limit" -v most="$most" '
+    { files++; if ($4 != "-") size += $4; if (size > max || files > most) { bad = 1; exit } } END { exit bad }' \
+    || { echo "its checkout is more than $((limit >> 30)) GiB or $most files" >&2; exit 6; }
+fi
 if [ -n "$branch" ]; then git -C "$d" symbolic-ref HEAD "refs/heads/$branch" && git -C "$d" reset -q --hard || exit 1
-else git -C "$d" fetch -q "$b" HEAD && git -C "$d" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
+else git -C "$d" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
 head=$(git -C "$d" rev-parse HEAD) || exit 1
 if [ "$head" != "$at" ]; then echo "the new repository is at $head, not $at" >&2; exit 4; fi
 # The subfolder may go through a link in the bundle: look where the part that is there leads,
@@ -1130,15 +1138,13 @@ fn unbundle_folder(
 ) -> Result<String> {
     let mut input = format!("{top}\n{branch}\n{commit}\n{subdir}\n").into_bytes();
     input.extend_from_slice(bundle);
+    let limit = if theirs { pack::MAX_UNPACKED.to_string() } else { String::new() };
+    let script = &format!("limit={limit} most={}\n{UNBUNDLE_SCRIPT}", pack::MAX_ENTRIES);
     let out = if host.is_empty() {
-        run_here(UNBUNDLE_SCRIPT, &input)?
+        run_here(script, &input)?
     } else {
         progress::begin("the checkout's bundle", input.len() as u64);
-        let out = crate::hosts::Remote::exec(
-            &crate::hosts::SshRemote(host),
-            UNBUNDLE_SCRIPT,
-            Some(&input),
-        );
+        let out = crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input));
         progress::end();
         out?
     };

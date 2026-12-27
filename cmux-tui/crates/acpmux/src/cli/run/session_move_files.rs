@@ -147,22 +147,8 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     }
     let (bytes, left) = super::pack::clean(&bytes, super::pack::MAX_UNPACKED)
         .with_context(|| format!("the files of {} were not taken", dir.display()))?;
-    let some = |names: &mut dyn Iterator<Item = &String>| {
-        names.take(20).map(|n| n.escape_debug().to_string()).collect::<Vec<_>>().join(" ")
-    };
-    if left == super::pack::LeftOut::default() {
-        return Ok(Packed::Files(bytes));
-    }
-    if !left.repositories.is_empty() {
-        eprintln!(
-            "move: only files came, no git history or settings, from: {}",
-            some(&mut left.repositories.iter())
-        );
-    }
-    if !left.other.is_empty() {
-        eprintln!("move: did not come: {}", some(&mut left.other.iter()));
-    }
-    eprintln!("move: {} stays on the other machine", dir.display());
+    let Some(notice) = left.notice(dir) else { return Ok(Packed::Files(bytes)) };
+    eprintln!("move: {notice}");
     Ok(Packed::Part(bytes))
 }
 

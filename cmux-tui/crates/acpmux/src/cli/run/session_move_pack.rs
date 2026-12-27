@@ -15,13 +15,42 @@ use tar::EntryType;
 
 /// The most a pack may hold unpacked, and the most entries it may have.
 pub(super) const MAX_UNPACKED: u64 = 2 << 30;
-const MAX_ENTRIES: usize = 500_000;
+pub(super) const MAX_ENTRIES: usize = 500_000;
 
 /// What stayed out of a [`clean`]ed pack: repositories (their folders), and what is no plain file.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct LeftOut {
     pub(super) repositories: BTreeSet<String>,
     pub(super) other: Vec<String>,
+}
+
+impl LeftOut {
+    /// What the person is told: which part of `folder` did not come, and that the original stays
+    /// there (`files::Packed::Part`). `None`: all of it came.
+    pub(super) fn notice(&self, folder: &Path) -> Option<String> {
+        if self == &Self::default() {
+            return None;
+        }
+        let some = |names: &mut dyn ExactSizeIterator<Item = &String>| {
+            let more = names.len().saturating_sub(20);
+            let mut told: Vec<_> = names.take(20).map(|n| n.escape_debug().to_string()).collect();
+            if more > 0 {
+                told.push(format!("and {more} more"));
+            }
+            told.join(" ")
+        };
+        let mut said = format!("this is not a complete copy of {}.", folder.display());
+        if !self.repositories.is_empty() {
+            let names = some(&mut self.repositories.iter());
+            said.push_str(&format!(" Its git history and settings did not come: {names}."));
+        }
+        if !self.other.is_empty() {
+            let names = some(&mut self.other.iter());
+            said.push_str(&format!(" These are no plain files and did not come: {names}."));
+        }
+        said.push_str(" The original folder stays on the other machine.");
+        Some(said)
+    }
 }
 
 /// A name as a file system that ignores case compares it, without the characters some of them

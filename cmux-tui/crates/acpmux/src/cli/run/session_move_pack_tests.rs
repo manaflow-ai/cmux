@@ -135,3 +135,21 @@ fn a_small_pack_of_a_huge_file_is_refused() {
     assert!(why.contains("unpacked"), "{why}");
     assert!(clean(&pack, 4 << 20).is_ok());
 }
+
+#[test]
+fn the_person_is_told_what_did_not_come_and_that_the_original_stays() {
+    let at = Path::new("/there/work");
+    assert_eq!(LeftOut::default().notice(at), None);
+    let both = LeftOut {
+        repositories: [".".to_owned(), "sub\u{1b}[2J".to_owned()].into(),
+        other: vec!["pipe".to_owned()],
+    };
+    assert_eq!(
+        both.notice(at).unwrap(),
+        "this is not a complete copy of /there/work. Its git history and settings did not come: \
+         . sub\\u{1b}[2J. These are no plain files and did not come: pipe. The original folder \
+         stays on the other machine."
+    );
+    let many = LeftOut { other: (0..25).map(|n| n.to_string()).collect(), ..LeftOut::default() };
+    assert!(many.notice(at).unwrap().contains(" 19 and 5 more. The original"));
+}
