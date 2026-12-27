@@ -47,7 +47,7 @@ struct MachineLookupTests {
         "Remote/RemoteTerminalService": 8,
         "Remote/SSHService": 6,
         "RemoteView/MachineBrowserHosts": 1,
-        "RemoteView/MachineBrowserPages": 9,
+        "RemoteView/MachineBrowserPages": 11,
         "Server/ServerReachService": 5,
         "SidebarBridge": 2,
         "TabContentCache": 6,

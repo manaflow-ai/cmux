@@ -27,7 +27,7 @@ struct MachineBrowserPages {
     func waits(_ entry: BrowserEntry, key: String) -> Bool {
         let tabs = cache.browserTabs
         if let page = entry.tab as? MachineBrowserPageTab {
-            guard page.onStart != nil, !page.asked, waitsForPerson(page.record.machine, key: key) else { return false }
+            guard page.onStart != nil, !page.asked, !page.isStarting, waitsForPerson(page.record.machine, key: key) else { return false }
             let name = cache.pageRequests.services?.machines.machineName(page.record.machine) ?? page.record.machine
             entry.state.showNotice(JoinedMachine.pageWaits(name), action: (JoinedMachine.loadPage, { [weak page] in page?.reload() }), untilResolved: true)
             return true
@@ -62,6 +62,7 @@ struct MachineBrowserPages {
                 guard let cache else { return }
                 MachineBrowserPages(cache: cache).openLocally(key, machine: record.machine, url: url)
             })
+        page.startsWhenAsked = machines.daemon(machine: record.machine)?.takesAutomaticChanges == false
         page.asked = asked
         #if DEBUG
         page.onStart = { [weak cache, weak page] in
@@ -69,8 +70,14 @@ struct MachineBrowserPages {
             if page.asked, let tab = cache.tabModel(key) { cache.browserTabs.askedFor(tab) }
             let pages = MachineBrowserPages(cache: cache)
             guard page.asked || !pages.waitsForPerson(record.machine, key: key) else {
+                switch page.phase {
+                case .failed, .tooOld: return // the reason stays, beside Load Page
+                default: break
+                }
                 // No reason shows: the notice says that it waits (``waits(_:key:)``).
-                return page.phase = cache.pageRequests.services?.machines.daemon(machine: record.machine)?.connection == nil ? nil : .ready
+                let services = cache.pageRequests.services
+                let shows = services?.machines.daemon(machine: record.machine)?.connection == nil || services?.machineBrowserHosts.installed(record.machine) == false
+                return page.phase = shows ? nil : .ready
             }
             pages.start(page, key: key, profile: profile)
         }
@@ -91,6 +98,7 @@ struct MachineBrowserPages {
             page.phase = nil
             return
         }
+        page.asked = false // one click is one start; a failure forgets the click below
         page.phase = .starting(name)
         let hosts = services.machineBrowserHosts
         // task-owner: one browser start; ends with its answer (the daemon's deadline bounds it).
@@ -107,7 +115,7 @@ struct MachineBrowserPages {
                                                                initialURL: page.queuedURL, services: services) else {
                     hosts.stop(machine, runtime: runtime.runtime)
                     page.phase = .failed(name, RemoteBrowserStrings.hostDidNotStart)
-                    return
+                    break
                 }
                 cache.swapPage(key, with: tab)
             case .failure(.notInstalled):
@@ -123,6 +131,9 @@ struct MachineBrowserPages {
                 let detail = reason.hasPrefix(lead) ? reason.dropFirst(lead.count).drop { ": ".contains($0) } : Substring(reason)
                 page.phase = .failed(name, detail.isEmpty ? reason : String(detail))
             }
+            guard page.startsWhenAsked, let entry = cache.browsers[key], entry.tab === page else { return }
+            if let tab = cache.tabModel(key) { cache.browserTabs.openedTabs.forget(tab.surface, on: cache.browserTabs.daemon(for: tab)) }
+            _ = MachineBrowserPages(cache: cache).waits(entry, key: key)
         }
     }
     #endif
@@ -170,5 +181,5 @@ extension BrowserTabService {
         writesBack(tab) || wasOpenedHere(tab) ? nil : RemoteRelayPolicy.remoteBrowserURL(tab.url)
     }
 
-    func askedFor(_ tab: TabModel) { openedSurfaces.insert(key(daemonForTab(tab), tab.surface)) }
+    func askedFor(_ tab: TabModel) { openedTabs.note(tab.surface, on: daemonForTab(tab)) }
 }

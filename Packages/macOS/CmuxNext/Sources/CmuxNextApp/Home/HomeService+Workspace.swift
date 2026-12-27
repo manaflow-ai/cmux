@@ -145,7 +145,7 @@ extension HomeService {
         // The tree reports a just-created home after its event; wait for it
         // (this task is cancelled by the next connection).
         var found: WorkspaceModel?
-        for await workspace in ObservationStream({ local.store.listedWorkspace(resourceID: home) }) {
+        for await workspace in ObservationStream({ local.store.hasLiveTree ? local.store.listedWorkspace(resourceID: home) : nil }) {
             if let workspace { found = workspace; break }
         }
         guard !Task.isCancelled, let workspace = found else { return }

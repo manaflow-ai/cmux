@@ -26,7 +26,9 @@ final class MachineBrowserPageTab: BrowserTab {
     @ObservationIgnored private let openLocallyHandler: @MainActor (URL?) -> Void
     /// Starts the machine's browser (each check, and once at creation); unset: a check only rereads the state.
     @ObservationIgnored var onStart: (@MainActor () -> Void)?
-    /// The person asked for this page (Reload, Load Page, Open on <machine>), so its browser may start on their other Mac.
+    /// On another of the person's Macs a browser starts only when they ask, once each time: a failed start is not tried again.
+    @ObservationIgnored var startsWhenAsked = false
+    /// The person asked for this page (Reload, Load Page, Open on <machine>) and its browser did not start since.
     @ObservationIgnored var asked = false
     /// A start in progress or its failure, over the machine's state.
     @ObservationIgnored var phase: MachineBrowserState? {
@@ -57,7 +59,7 @@ final class MachineBrowserPageTab: BrowserTab {
         settle()
     }
 
-    private var isStarting: Bool {
+    var isStarting: Bool {
         guard case .starting = phase else { return false }
         return true
     }
@@ -86,6 +88,7 @@ final class MachineBrowserPageTab: BrowserTab {
         case .ready: retry.succeeded()
         case .starting: break
         case .unavailable: retry.stop() // for good
+        case .failed where startsWhenAsked: retry.stop() // until the next click
         case .notConnected, .notInstalled, .tooOld, .failed: retry.failed()
         }
         draw()
@@ -93,7 +96,7 @@ final class MachineBrowserPageTab: BrowserTab {
     /// A failed start reads as starting until the quiet bound.
     private func draw() {
         let shown = phase ?? currentState()
-        if case let .failed(name, _) = shown, !retry.showsNotice { return view.show(.starting(name), queued: queuedURL) }
+        if case let .failed(name, _) = shown, !startsWhenAsked, !retry.showsNotice { return view.show(.starting(name), queued: queuedURL) }
         view.show(shown, queued: queuedURL)
     }
     func goBack() {}
