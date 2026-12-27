@@ -265,6 +265,137 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_setup_auto_discovers_readonly_upstream_and_never_embeds_token(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            cfg_dir = root / "prism-cfg"
+            cfg_dir.mkdir()
+            (cfg_dir / "routes.env").write_text(
+                "export PRISM_REMOTE_URL=https://prism-blobs.debussy.workers.dev\n",
+                encoding="utf-8",
+            )
+            tok = cfg_dir / "r2-token"
+            secret = "readonly-upstream-secret-token-abcdef123456"
+            tok.write_text(secret + "\n", encoding="utf-8")
+            os.chmod(tok, 0o600)
+
+            dry = subprocess.run(
+                [
+                    "bash",
+                    str(SETUP_SH),
+                    "install",
+                    "--dry-run",
+                    "--bin-dir",
+                    f"{tmp}/bin",
+                    "--store",
+                    f"{tmp}/store",
+                    "--socket",
+                    f"{tmp}/prismd.sock",
+                    "--ac-cache-dir",
+                    f"{tmp}/ac",
+                    "--log-dir",
+                    f"{tmp}/logs",
+                    "--env-dropin",
+                    f"{tmp}/env.sh",
+                    "--plist",
+                    f"{tmp}/com.cmuxterm.hq.prismd.plist",
+                    "--prism-config-dir",
+                    str(cfg_dir),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn("--remote", dry.stdout)
+            self.assertIn("--ac-upstream-url", dry.stdout)
+            self.assertIn("https://prism-blobs.debussy.workers.dev", dry.stdout)
+            self.assertIn("--ac-read-only", dry.stdout)
+            self.assertIn(str(tok), dry.stdout)
+            self.assertIn("PRISM_REMOTE_TOKEN_FILE", dry.stdout)
+            self.assertNotIn(secret, dry.stdout)
+
+            # --local-only suppresses auto-discovery cleanly
+            dry_local = subprocess.run(
+                [
+                    "bash",
+                    str(SETUP_SH),
+                    "install",
+                    "--dry-run",
+                    "--local-only",
+                    "--bin-dir",
+                    f"{tmp}/bin",
+                    "--store",
+                    f"{tmp}/store",
+                    "--socket",
+                    f"{tmp}/prismd.sock",
+                    "--ac-cache-dir",
+                    f"{tmp}/ac",
+                    "--log-dir",
+                    f"{tmp}/logs",
+                    "--env-dropin",
+                    f"{tmp}/env.sh",
+                    "--plist",
+                    f"{tmp}/com.cmuxterm.hq.prismd.plist",
+                    "--prism-config-dir",
+                    str(cfg_dir),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(dry_local.returncode, 0, dry_local.stderr)
+            self.assertNotIn("--ac-upstream-url", dry_local.stdout)
+
+            # Insecure 0644 token is ignored by auto-discovery
+            os.chmod(tok, 0o644)
+            dry_bad = subprocess.run(
+                [
+                    "bash",
+                    str(SETUP_SH),
+                    "install",
+                    "--dry-run",
+                    "--bin-dir",
+                    f"{tmp}/bin",
+                    "--store",
+                    f"{tmp}/store",
+                    "--socket",
+                    f"{tmp}/prismd.sock",
+                    "--ac-cache-dir",
+                    f"{tmp}/ac",
+                    "--log-dir",
+                    f"{tmp}/logs",
+                    "--env-dropin",
+                    f"{tmp}/env.sh",
+                    "--plist",
+                    f"{tmp}/com.cmuxterm.hq.prismd.plist",
+                    "--prism-config-dir",
+                    str(cfg_dir),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(dry_bad.returncode, 0, dry_bad.stderr)
+            self.assertNotIn("--ac-upstream-url", dry_bad.stdout)
+
+    def test_dev_scripts_wire_prism_local_env_and_pass_bash_syntax(self) -> None:
+        for rel in (
+            "scripts/reload.sh",
+            "scripts/ci/guards-local.sh",
+            "scripts/setup.sh",
+            "scripts/dev/prism-local-setup.sh",
+            "scripts/lib/prism-local-env.sh",
+        ):
+            path = REPO_ROOT / rel
+            proc = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True, timeout=10, check=False)
+            self.assertEqual(proc.returncode, 0, f"{rel}: {proc.stderr}")
+            if rel in ("scripts/reload.sh", "scripts/ci/guards-local.sh", "scripts/setup.sh"):
+                self.assertIn("cmux_prism_export_daemon_socket", path.read_text(encoding="utf-8"))
+
     def test_verify_local_prism_daemon_env_honors_rule_zero(self) -> None:
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         spec = importlib.util.spec_from_file_location("verify_local_mod", VERIFY_LOCAL_PY)
