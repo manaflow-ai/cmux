@@ -516,9 +516,7 @@ async fn scoped_output_with_budget(
     {
         status_read = Some(read.await.ok().and_then(Result::ok));
     }
-    // Only the counts and peers (`listCounts`): the full status waits on its host, disk and
-    // agent reads, and this read runs before the list (#58414). A `--machine local` listing reads
-    // neither peers nor remote closed rows, so it skips this probe and stays on the v2 index.
+    // Only counts and peers (`listCounts`, #58414); `--machine local` skips this and stays on v2.
     let local_only = rows.local_only();
     if walks_all && !local_only && status_read.is_none() {
         let mut counts = json!({});
@@ -529,26 +527,17 @@ async fn scoped_output_with_budget(
         .as_ref()
         .and_then(|status| status.as_ref()?.get("closedListed")?.as_u64())
         .map(|n| usize::try_from(n).unwrap_or(usize::MAX));
-    // `--cursor` is a v1 read kept; it moves before the v1 list is deleted. The compact view
-    // needs the closed count: a status without it means the v1 path. A walk of the whole view
-    // reads v1 while another machine's closed row is listed (decision 213), except `--machine
-    // local`, which never lists another machine's rows.
+    // `--cursor` stays v1; compact needs closedListed; whole non-local walks use v1 on remote closed (decision 213).
     let known_peers =
         status_read.as_ref().and_then(|status| status.as_ref()?.get("peers")?.as_array().cloned());
     let remote_closed = walks_all
         && !local_only
         && list_read::closed_remote_listed(status_read.as_ref().and_then(Option::as_ref));
     let source = if !one_page && !remote_closed && (!compact || closed_listed.is_some()) {
+        let open = via.open_scoped(client, known_peers.as_deref(), local_only);
         match budget {
-            Some(budget) => {
-                bounded_step(
-                    budget,
-                    "request",
-                    via.open_scoped(client, known_peers.as_deref(), local_only),
-                )
-                .await??
-            }
-            None => via.open_scoped(client, known_peers.as_deref(), local_only).await?,
+            Some(budget) => bounded_step(budget, "request", open).await??,
+            None => open.await?,
         }
     } else {
         None
