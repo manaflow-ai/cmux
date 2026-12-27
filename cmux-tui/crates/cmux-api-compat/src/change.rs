@@ -248,11 +248,6 @@ impl<'a> PathRef<'a> {
     }
 
     #[inline]
-    fn is_empty(self) -> bool {
-        self.prefix.is_empty() && self.suffix.is_empty()
-    }
-
-    #[inline]
     fn iter(self) -> std::iter::Chain<std::slice::Iter<'a, String>, std::slice::Iter<'a, String>> {
         self.prefix.iter().chain(self.suffix.iter())
     }
@@ -266,6 +261,13 @@ impl<'a> PathRef<'a> {
     fn eq_path(self, other: PathRef<'_>) -> bool {
         self.len() == other.len() && self.iter().zip(other.iter()).all(|(x, y)| x == y)
     }
+}
+
+/// The 1 or 2 specific top-level object keys an `Op` touches (never `*`, never root).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TopKeys<'a> {
+    One(&'a str),
+    Two(&'a str, &'a str),
 }
 
 impl Op {
@@ -341,6 +343,40 @@ impl Op {
         }
     }
 
+    /// Top-level object keys this op can read or write, or `None` if it
+    /// touches the node's own root value (`[]`) or a wildcard (`*`).
+    pub(crate) fn top_level_keys(&self) -> Option<TopKeys<'_>> {
+        match self {
+            Self::Rename { parent, from, to } => match parent.first().map(String::as_str) {
+                None => Some(TopKeys::Two(from.as_str(), to.as_str())),
+                Some(WILDCARD) => None,
+                Some(k) => Some(TopKeys::One(k)),
+            },
+            Self::Delete { parent, key } | Self::Insert { parent, key, .. } => {
+                match parent.first().map(String::as_str) {
+                    None => Some(TopKeys::One(key.as_str())),
+                    Some(WILDCARD) => None,
+                    Some(k) => Some(TopKeys::One(k)),
+                }
+            }
+            Self::Convert { path, .. } | Self::MapValues { path, .. } => {
+                match path.first().map(String::as_str) {
+                    None | Some(WILDCARD) => None,
+                    Some(k) => Some(TopKeys::One(k)),
+                }
+            }
+            Self::Move { lca, from, to } => match lca.first().map(String::as_str) {
+                None => {
+                    let f = from.first().map(String::as_str)?;
+                    let t = to.first().map(String::as_str)?;
+                    if f == WILDCARD || t == WILDCARD { None } else { Some(TopKeys::Two(f, t)) }
+                }
+                Some(WILDCARD) => None,
+                Some(k) => Some(TopKeys::One(k)),
+            },
+        }
+    }
+
     /// The parent path a move creates when it is missing, relative to `depth`.
     #[inline]
     fn created_parent_at(&self, depth: usize) -> Option<PathRef<'_>> {
@@ -373,7 +409,9 @@ impl Op {
     pub(crate) fn commutes_with_at(&self, other: &Op, other_depth: usize) -> bool {
         let creates_for =
             |created: Option<PathRef<'_>>, needed: Option<PathRef<'_>>| match (created, needed) {
-                (Some(c), Some(n)) => !n.is_empty() && n.len() <= c.len() && n.overlaps(c),
+                (Some(c), Some(n)) => {
+                    n.len() > c.prefix.len() && n.len() <= c.len() && n.overlaps(c)
+                }
                 _ => false,
             };
         if creates_for(self.created_parent_at(0), other.needs_existing_at(other_depth))

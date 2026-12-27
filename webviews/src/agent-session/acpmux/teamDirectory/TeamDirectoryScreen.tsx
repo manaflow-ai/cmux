@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Tooltip } from "../../../ui/Tooltip";
+import { COPIED_MS } from "../conversation/copyButtonModel";
 import { useT, type StringKey } from "../i18n";
 import {
   directoryReason,
@@ -252,9 +253,32 @@ function SessionLinks({
   onClose(): void;
 }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState<string | undefined>(undefined);
   const link = info.actions.find((a) => a.action === "copyLink");
   const linkText = link?.action === "copyLink" ? link.link : undefined;
+  const copied = linkText !== undefined && copiedLink === linkText;
+  const mounted = useRef(true);
+  const copyRequest = useRef(0);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      copyRequest.current += 1;
+      if (copyTimer.current !== undefined) {
+        clearTimeout(copyTimer.current);
+        copyTimer.current = undefined;
+      }
+    };
+  }, []);
+  useEffect(() => {
+    copyRequest.current += 1;
+    if (copyTimer.current !== undefined) {
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+    }
+    setCopiedLink((current) => (current === linkText ? current : undefined));
+  }, [info.session.id, linkText]);
   const refButton = (key: RefKey, label: string, detail?: string) => (
     <li key={`${key.kind}/${key.source}/${key.id}`} className="tdir-row">
       {openRef ? (
@@ -282,7 +306,42 @@ function SessionLinks({
           </Button>
         )}
         {copy && linkText && (
-          <Button size="sm" variant="ghost" onClick={() => void copy(linkText).then(setCopied)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              const target = linkText;
+              const id = ++copyRequest.current;
+              if (copyTimer.current !== undefined) {
+                clearTimeout(copyTimer.current);
+                copyTimer.current = undefined;
+              }
+              setCopiedLink(undefined);
+              let reply: Promise<boolean>;
+              try {
+                reply = Promise.resolve(copy(target));
+              } catch {
+                reply = Promise.resolve(false);
+              }
+              void reply.then(
+                (ok) => {
+                  if (!mounted.current || copyRequest.current !== id) return;
+                  if (!ok) {
+                    setCopiedLink(undefined);
+                    return;
+                  }
+                  setCopiedLink(target);
+                  copyTimer.current = setTimeout(() => {
+                    copyTimer.current = undefined;
+                    if (mounted.current && copyRequest.current === id) setCopiedLink(undefined);
+                  }, COPIED_MS);
+                },
+                () => {
+                  if (mounted.current && copyRequest.current === id) setCopiedLink(undefined);
+                },
+              );
+            }}
+          >
             {copied ? t("teamDirectory.session.copied") : t("teamDirectory.session.copyLink")}
           </Button>
         )}
