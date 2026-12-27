@@ -29,7 +29,8 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium, webkit, type BrowserType, type Page } from "playwright";
+import type { BrowserType, Page } from "playwright";
+import { chromium, webkit } from "./browsers";
 import { probeEngineOrSkip, requireBrowserLane } from "../test/support/requireBrowserLane";
 
 /** One 120 Hz frame. */

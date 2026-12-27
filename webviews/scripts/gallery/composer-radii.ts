@@ -23,7 +23,7 @@ const vite = await createServer({
 });
 await vite.listen();
 const port = (vite.httpServer!.address() as { port: number }).port;
-const browser = await chromium.launch({ headless: true, channel: "chrome" }).catch(() => chromium.launch());
+const browser = await chromium.launch({ headless: true, channel: "chrome" });
 const FAMILY =
   "composer|asks-stack|trust-ask|acpmux-dock|tray|goal|strip|queue|drop|attach|nt-|permission|question|quick";
 

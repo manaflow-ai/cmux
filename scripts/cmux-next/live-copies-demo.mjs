@@ -34,7 +34,7 @@ const variants = [
 const cssFile = (copy) => path.join(copy.worktree, "webviews/src/pages/settings/page.css");
 const banner = (v) => `\n/* live-copies demo */\nbody::before { content: "${v.label}"; display: block; padding: 10px 16px; background: ${v.background}; color: white; font: 600 15px system-ui; }\n`;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "chrome" });
 const page = await browser.newPage({ viewport: { width: 1800, height: 900 } });
 await page.goto(`file://${path.join(setDir, "compare.html")}`);
 const frameOf = async (copy) => {

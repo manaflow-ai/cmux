@@ -1,6 +1,6 @@
 // The dev server and browser the mock-mode drivers share: compare.mjs (scored captures) and
 // first-user-journey/run.mjs (the click-through matrix). Each starts a Vite dev server on a free
-// port, launches Chrome (the bundled Chromium where no Chrome is installed, as on a Linux CI
+// port, launches Chrome (scripts/ci/ensure-system-chrome.sh installs it on a Linux CI
 // worker), and stubs the host bridge so `ready` answers mock and the page runs the real acpmux
 // client against the in-page daemon (src/agent-session/acpmux/mock.ts).
 import { spawnSync } from "node:child_process";
@@ -45,12 +45,11 @@ export async function startDevServer(config) {
 
 /// The browser the tests use (test/support/systemChrome.ts): the patched chrome-headless-shell that
 /// scripts/ci/ensure-system-chrome.sh fetched (`CMUX_CHROME_HEADLESS_SHELL`), else the system Chrome.
-/// Playwright's bundled Chromium only when asked (`CMUX_PLAYWRIGHT_BUNDLED_CHROMIUM=1`): it lags the
-/// security fixes. Never on a Mac outside GitHub Actions (no Playwright on Macs).
+/// Never Playwright's bundled Chromium: it lags the security fixes (tests/test_playwright_system_chrome.py).
+/// Never on a Mac outside GitHub Actions (no Playwright on Macs).
 export async function launchBrowser() {
   if (process.platform === "darwin" && process.env.GITHUB_ACTIONS !== "true")
     throw new Error("browser lane: not on a Mac (no Playwright on Macs); run it in CI or on a cloud VM");
-  if (process.env.CMUX_PLAYWRIGHT_BUNDLED_CHROMIUM === "1") return chromium.launch();
   const shell = process.env.CMUX_CHROME_HEADLESS_SHELL;
   return shell ? chromium.launch({ executablePath: shell }) : chromium.launch({ channel: "chrome" });
 }

@@ -53,8 +53,7 @@ export async function createGuest(out: string, guestAccess: string, shareURL: st
   const { chromium } = createRequire(new URL("../gallery-matrix/package.json", import.meta.url))("playwright") as
     typeof import("../gallery-matrix/node_modules/playwright");
   const browser: Browser = await step("Chromium launch", async () => {
-    try { return await chromium.launch({ timeout: WAIT_MS }); }
-    catch { return chromium.launch({ channel: "chrome", timeout: WAIT_MS }); }
+    return chromium.launch({ channel: "chrome", timeout: WAIT_MS });
   }, WAIT_MS * 2 + 1000);
   let context: BrowserContext | undefined;
   let video: Video | null = null;

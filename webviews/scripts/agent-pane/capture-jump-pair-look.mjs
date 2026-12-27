@@ -37,7 +37,7 @@ if (!address || typeof address === "string") throw new Error("gallery preview di
 const baseUrl = `http://127.0.0.1:${address.port}`;
 let failed = 0;
 try {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "chrome" });
   try {
     for (const scheme of ["dark", "light"]) {
       const context = await browser.newContext({

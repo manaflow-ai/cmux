@@ -205,7 +205,7 @@ const shots: Shot[] = [
   },
 ]
 
-const browser = await chromium.launch()
+const browser = await chromium.launch({ channel: "chrome" })
 const rows: string[] = []
 for (const scheme of ["light", "dark"] as const) {
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 }, colorScheme: scheme, deviceScaleFactor: 1 })

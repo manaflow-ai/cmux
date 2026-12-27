@@ -21,6 +21,12 @@ LAUNCH = re.compile(r"chromium\s*\.\s*(launch|launchPersistentContext)\s*\(")
 DYNAMIC_LAUNCH = re.compile(r"(\]|\bengine)\s*\.\s*launch\s*\(")
 # `playwright install` naming the bundled chromium (or its headless shell) engine.
 INSTALL_CHROMIUM = re.compile(r"playwright\s+install\b[^\n]*?\bchromium(-headless-shell)?\b")
+# webviews/test/support/systemChrome.ts's useSystemChrome, imported under its own name or `useSystemChrome as NAME`.
+WRAPPER_IMPORT = re.compile(r"\buseSystemChrome\s+as\s+(\w+)")
+# `import { ..., chromium, ... } from "./x"`: a browser type from a repository module, not from "playwright".
+LOCAL_CHROMIUM_IMPORT = re.compile(r"import\s*\{[^}]*\bchromium\b[^}]*\}\s*from\s*\"(\.{1,2}/[^\"]+)\"")
+# The one module benches take `chromium` from (cmux#70812): it applies useSystemChrome to playwright's chromium.
+BENCH_BROWSERS = "webviews/bench/browsers.ts"
 
 
 def tracked(*pathspecs: str) -> list[pathlib.Path]:
@@ -43,6 +49,32 @@ def call_args(text: str, open_paren: int) -> str:
     return text[open_paren + 1 :]
 
 
+def wraps_chromium(text: str) -> bool:
+    """Whether TEXT applies useSystemChrome to playwright's `chromium` (any import name of the helper), so every
+    later launch of it gets channel "chrome" or the patched headless shell (test/support/systemChrome.ts)."""
+    names = {"useSystemChrome", *WRAPPER_IMPORT.findall(text)}
+    return any(re.search(rf"(?<![\w.]){re.escape(name)}\s*\(\s*(?:\w+\.)?chromium\s*[,)]", text) for name in names)
+
+
+def system_chrome_modules() -> set[str]:
+    """The repository modules that export a `chromium` they wrapped with useSystemChrome."""
+    found = set()
+    for path in tracked("*.ts", "*.mjs", "*.js"):
+        text = path.read_text(errors="replace")
+        if wraps_chromium(text) and re.search(r"export\s*\{[^}]*\bchromium\b", text):
+            found.add(path.relative_to(ROOT).as_posix())
+    return found
+
+
+def imports_wrapped_chromium(path: pathlib.Path, text: str, wrapped: set[str]) -> bool:
+    for spec in LOCAL_CHROMIUM_IMPORT.findall(text):
+        target = (path.parent / spec).resolve()
+        for candidate in (target, *(target.with_name(target.name + ext) for ext in (".ts", ".mjs", ".js"))):
+            if candidate.is_file() and candidate.relative_to(ROOT).as_posix() in wrapped:
+                return True
+    return False
+
+
 class SystemChromeTests(unittest.TestCase):
     def test_no_bundled_chromium_install(self):
         offenders = []
@@ -58,12 +90,17 @@ class SystemChromeTests(unittest.TestCase):
 
     def test_launches_outside_preload_name_system_chrome(self):
         offenders = []
+        wrapped = system_chrome_modules()
         for path in tracked("*.ts", "*.tsx", "*.mjs", "*.js", "*.yml"):
             rel = path.relative_to(ROOT).as_posix()
             # webviews' bun tests get channel "chrome" from test/preload.ts (useSystemChrome).
             if rel.startswith("webviews/test/"):
                 continue
             text = path.read_text(errors="replace")
+            # A file that wraps playwright's chromium with useSystemChrome, or takes `chromium` from a module that
+            # did (webviews/bench/browsers.ts, cmux#70812), launches system Chrome without naming the channel.
+            if wraps_chromium(text) or imports_wrapped_chromium(path, text, wrapped):
+                continue
             for m in [*LAUNCH.finditer(text), *DYNAMIC_LAUNCH.finditer(text)]:
                 args = call_args(text, m.end() - 1)
                 if "channel" not in args and "executablePath" not in args:
@@ -76,6 +113,13 @@ class SystemChromeTests(unittest.TestCase):
         self.assertIn("useSystemChrome", preload)
         helper = (ROOT / "webviews/test/support/systemChrome.ts").read_text()
         self.assertIn('channel: "chrome"', helper)
+
+    def test_bench_browsers_wrap_chromium_with_system_chrome(self):
+        """Benches launch `chromium` from bench/browsers.ts without a channel, so that module must wrap it."""
+        self.assertIn(BENCH_BROWSERS, system_chrome_modules())
+        text = (ROOT / BENCH_BROWSERS).read_text()
+        self.assertIn('import { chromium, webkit } from "playwright";', text)
+        self.assertRegex(text, r"useSystemChrome as (\w+)[^\n]*\n(?:.*\n)*?\1\(chromium\);")
 
     def test_web_playwright_configs_use_system_chrome(self):
         for config in tracked("web/playwright*.config.ts"):

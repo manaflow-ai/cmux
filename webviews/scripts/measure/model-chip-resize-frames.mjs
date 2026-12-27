@@ -11,7 +11,7 @@ const vite = await createServer({
 });
 await vite.listen();
 const { port } = vite.httpServer.address();
-const b = await chromium.launch();
+const b = await chromium.launch({ channel: "chrome" });
 for (const motion of ["no-preference", "reduce"])
   for (const plain of [false, true]) {
     const p = await b.newPage({ viewport: { width: 520, height: 700 }, reducedMotion: motion });
