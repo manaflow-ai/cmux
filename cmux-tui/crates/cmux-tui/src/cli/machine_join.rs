@@ -77,6 +77,7 @@ pub(super) const USB_TTL_SECS: u64 = MAX_TTL_SECS;
 
 mod bootstrap;
 mod generated;
+mod mesh_id;
 mod placement;
 mod session;
 #[cfg(test)]
@@ -641,20 +642,6 @@ impl Platform {
         entries(body).ok_or(CallError::Unreadable(200))
     }
 
-    /// The mesh's daemon ids for `daemon_id` (`GET /v1/mesh/sessions?daemonId=`): the
-    /// address book's `daemons[].daemonId`.
-    pub(super) fn mesh_daemons(&self, daemon_id: &str) -> Result<Vec<String>, CallError> {
-        let path = format!("/v1/mesh/sessions?daemonId={daemon_id}");
-        let body = self.runtime.block_on(self.call(reqwest::Method::GET, &path, None))?;
-        let daemons =
-            body.get("daemons").and_then(Value::as_array).ok_or(CallError::Unreadable(200))?;
-        Ok(daemons
-            .iter()
-            .filter_map(|d| d.get("daemonId").and_then(Value::as_str))
-            .map(str::to_owned)
-            .collect())
-    }
-
     /// `method path` with an optional JSON body (`machine vault`).
     pub(super) fn request(
         &self,
@@ -1189,6 +1176,7 @@ pub(super) fn joined(entry: &Value) -> Option<Joined> {
     let name = label.clone().or_else(|| hostname.clone()).unwrap_or_else(|| machine_id.to_owned());
     let last_heartbeat = entry.get("lastHeartbeat").cloned().unwrap_or(Value::Null);
     let revoked = !matches!(entry.get("revoked"), None | Some(Value::Null | Value::Bool(false)));
+    let platform = text("platform");
     Some(Joined {
         machine_id: machine_id.to_owned(),
         name,
@@ -1200,9 +1188,8 @@ pub(super) fn joined(entry: &Value) -> Option<Joined> {
         online: entry.get("online").and_then(Value::as_bool),
         revoked,
         join_token_id: text("joinTokenId"),
-        // The mesh daemon id: `meshIdentity` in the platform's rows, `meshPeerId` in the contract.
-        mesh_peer_id: text("meshIdentity").or_else(|| text("meshPeerId")),
-        platform: text("platform"),
+        mesh_peer_id: mesh_id::of(entry, platform.as_deref(), revoked),
+        platform,
         hostname,
         minted_by: minted_by(entry.get("mintedBy")),
     })
