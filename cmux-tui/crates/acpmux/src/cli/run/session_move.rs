@@ -91,6 +91,8 @@ mod outcome;
 use outcome::Outcome;
 #[path = "session_move_receipt.rs"]
 mod receipt;
+#[cfg(test)]
+use folder::apply_carry;
 use folder::prepare;
 #[path = "session_move_lane.rs"]
 mod lane;
@@ -1012,32 +1014,6 @@ fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Resu
         bail!("pushing {branch} to origin on {ssh} failed (it may have moved on there): {why}");
     }
     Ok(head)
-}
-
-/// Applies `carry` in `there` on the ssh host `host` (this machine when empty), through the full
-/// rollback [`carry::APPLY_SCRIPT`].
-#[cfg(test)]
-fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
-    apply_carry_with(host, there, carry, false)
-}
-
-/// Applies `carry` in `there` on the ssh host `host` (this machine when empty). `fresh`: the
-/// target checkout was just created by this move (no pre-existing user files), so the 1-pass
-/// [`carry::APPLY_FRESH_SCRIPT`] runs instead of [`carry::APPLY_SCRIPT`].
-fn apply_carry_with(host: &str, there: &str, carry: &Carry, fresh: bool) -> Result<()> {
-    let script = if fresh { carry::APPLY_FRESH_SCRIPT } else { carry::APPLY_SCRIPT };
-    let input = carry::apply_input(there, carry)?;
-    let out = if host.is_empty() {
-        run_here(script, &input)?
-    } else {
-        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input))?
-    };
-    if !out.ok {
-        let host = if host.is_empty() { "this machine" } else { host };
-        let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
-        bail!("its uncommitted changes did not apply in {there} on {host}: {last}");
-    }
-    Ok(())
 }
 
 /// The fixed script that bundles a checkout with no `origin` on the machine it is on: its top
