@@ -8,7 +8,7 @@ import { memo, useContext, useEffect, useState, useSyncExternalStore } from "rea
 import type { PageClient } from "../../../pages/shared/pageClient";
 import { ChatWidgetMount } from "../../../apps/scene/chatWidgetClient";
 import { appPanelsDevClient } from "../../../apps/scene/panelsClient";
-import { SceneMount } from "../../../apps/scene/panels";
+import { loadScenePanels, loadedScenePanels } from "../lazyAgentPaneChunks";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { pageHostClient } from "../pageHost";
 import type { AcpmuxActivity } from "../model";
@@ -45,7 +45,22 @@ export const ToolWidget = memo(function ToolWidget({ tool }: { tool: Tool }) {
       owner.stop();
     };
   }, [owner]);
-  if (!mounted) return null;
+  const [scenePanels, setScenePanels] = useState(loadedScenePanels);
+  useEffect(() => {
+    if (!mounted || scenePanels) return;
+    let live = true;
+    void loadScenePanels().then(
+      (loaded) => {
+        if (live) setScenePanels(() => loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [mounted, scenePanels]);
+  if (!mounted || !scenePanels) return null;
+  const SceneMount = scenePanels.SceneMount;
   return (
     <div className="cv-tool-widget" data-app={mounted.panel.app} aria-label={mounted.panel.title}>
       <SceneMount mounted={mounted} />

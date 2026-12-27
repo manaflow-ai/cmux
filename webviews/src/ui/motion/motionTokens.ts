@@ -171,7 +171,7 @@ export function motionTokens(
 function warmNow(): void {
   for (const [node, names] of warm) {
     if (!node.isConnected) warm.delete(node);
-    else if (!docHidden(node.ownerDocument)) for (const name of names) motionToken(node, name, node.ownerDocument);
+    else if (!docHidden(node.ownerDocument)) motionTokens(node, names, node.ownerDocument);
   }
 }
 

@@ -1,4 +1,5 @@
 import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useLayoutEffect } from "react";
 
 // The composer hat's crown bar never draws one thing over another (Leo, 2026-12-08, on a narrow pane: "the composer
@@ -109,23 +110,42 @@ export function useCrownFit(element: HTMLElement | null): void {
     if (!element) return;
     let frame = 0;
     let watchedDirty = false;
+    let lastWidth = element.clientWidth;
     const fit = () => {
       frame = 0;
       if (watchedDirty) {
         watchedDirty = false;
         watch();
       }
+      lastWidth = element.clientWidth;
       fitCrown(element);
     };
+    const doc = element.ownerDocument;
+    let pending = false;
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (typeof requestAnimationFrame !== "function") {
         fit();
         return;
       }
       if (!frame) frame = requestAnimationFrame(fit);
     };
+    const onResize = () => {
+      if (element.clientWidth !== lastWidth) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        fit();
+        return;
+      }
+      schedule();
+    };
     fit();
-    const resize = createSharedResizeObserver(schedule);
+    const resize = createSharedResizeObserver(onResize);
     resize.observe(element);
     const watched = new Set<Element>();
     const watch = () => {
@@ -149,7 +169,20 @@ export function useCrownFit(element: HTMLElement | null): void {
       schedule();
     });
     mutation.observe(element, { childList: true, subtree: true });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     return () => {
+      stopVisibility();
       if (frame) cancelAnimationFrame(frame);
       resize.disconnect();
       mutation.disconnect();

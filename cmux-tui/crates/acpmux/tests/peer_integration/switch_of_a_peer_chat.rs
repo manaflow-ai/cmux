@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "moved_chat_account_switch.rs"]
+mod moved_chat_account_switch;
+
 /// A switch of a peer's chat onto another harness (`session/fork` with `_meta.acpmux.harness`)
 /// goes only to a peer that lists `sessionForkRetarget`: an older build forks on the chat's own
 /// harness and ignores the pick, so the next message would reach the old provider (review of

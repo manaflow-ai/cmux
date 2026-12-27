@@ -105,3 +105,34 @@ async fn a_gateway_5xx_outlasts_the_configured_attempts_and_completes() {
     assert_eq!(user_messages(&hub, &id).len(), 6);
     assert_eq!(row(&hub, &id)["retry"], Value::Null);
 }
+
+#[tokio::test]
+async fn a_429_gateway_unreachable_outage_waits_as_transport_without_rate_hold_parking() {
+    const UNREACHABLE_429: &str = "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)";
+    let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![20, 20]);
+    let id = new_session(&mut c, "gateway-unreachable-429").await;
+    let _ = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": format!("rate-fail-n:4:{UNREACHABLE_429}")}], "_meta": {"acpmux": {"promptId": "p-gw429"}}}),
+        )
+        .await
+        .unwrap_err();
+    until(&hub, &id, |k| {
+        k.iter().any(|k| k == "auto_resume_exhausted" || k == "rate_limit_parked")
+            || row(&hub, &id)["lastTurn"]["status"] == "completed"
+    })
+    .await;
+    assert!(records(&hub, &id, "auto_resume_exhausted").is_empty(), "{:?}", kinds(&hub, &id));
+    assert!(records(&hub, &id, "rate_limit_held").is_empty(), "{:?}", kinds(&hub, &id));
+    assert!(records(&hub, &id, "rate_limit_parked").is_empty(), "{:?}", kinds(&hub, &id));
+    assert_eq!(hub.resolve(&id).unwrap().rate_hold_strikes(), 0);
+    assert_eq!(row(&hub, &id)["lastTurn"]["status"], "completed", "{:?}", kinds(&hub, &id));
+    let scheduled = records(&hub, &id, "auto_resume_scheduled");
+    assert_eq!(scheduled.len(), 4, "{scheduled:?}");
+    assert!(scheduled.iter().all(|s| s["reason"] == "transport"), "{scheduled:?}");
+    assert!(scheduled.iter().all(|s| s["untilCapacity"] == true), "{scheduled:?}");
+    assert_eq!(user_messages(&hub, &id).len(), 5);
+    assert_eq!(row(&hub, &id)["retry"], Value::Null);
+}

@@ -2,6 +2,8 @@
  * that string and a sparse byte index instead of making another whole UTF-8 file in memory. */
 export type UploadSource = Pick<File, "name" | "type" | "size" | "slice">;
 
+import { utf8Encoder } from "../../ui/utf8";
+
 const INDEX_CHARS = 16 * 1024;
 /** Inline owner budget, not a send limit: larger text goes through the attachment upload. */
 export const INLINE_TEXT_BYTES = 64 * 1024;
@@ -13,7 +15,6 @@ export class TextUpload implements UploadSource {
   private readonly index: { char: number; byte: number }[] = [];
 
   constructor(private readonly content: string) {
-    const encoder = new TextEncoder();
     let char = 0;
     let byte = 0;
     while (char < content.length) {
@@ -23,7 +24,7 @@ export class TextUpload implements UploadSource {
       const high = content.charCodeAt(end - 1);
       const low = content.charCodeAt(end);
       if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) end -= 1;
-      byte += encoder.encode(content.slice(char, end)).length;
+      byte += utf8Encoder.encode(content.slice(char, end)).length;
       char = end;
     }
     this.index.push({ char, byte });
@@ -42,11 +43,10 @@ export class TextUpload implements UploadSource {
       else hi = mid - 1;
     }
     const parts: Uint8Array<ArrayBuffer>[] = [];
-    const encoder = new TextEncoder();
     for (let at = lo; at + 1 < this.index.length && this.index[at]!.byte < until; at += 1) {
       const block = this.index[at]!;
       const next = this.index[at + 1]!;
-      const bytes = encoder.encode(this.content.slice(block.char, next.char));
+      const bytes = utf8Encoder.encode(this.content.slice(block.char, next.char));
       parts.push(bytes.subarray(Math.max(0, from - block.byte), Math.min(bytes.length, until - block.byte)));
     }
     return new Blob(parts, { type: contentType });

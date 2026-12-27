@@ -1,5 +1,6 @@
 [package]
 name = "cmux-command-class"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -9,3 +10,7 @@ description = "Classifies a shell command by what it needs to run (file read, ne
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

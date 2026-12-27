@@ -26,8 +26,7 @@ export function ApprovedPlanBand({
   const toggleRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   if (closedKey === key || approvedPlanClosed(key)) return null;
-  const firstLine = plan.markdown.split("\n").find((line) => line.trim() !== "") ?? "";
-  const title = firstLine.replace(/^#+\s*/, "").trim();
+  const title = firstPlanHeading(plan.markdown);
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape folds the open plan from any focused control inside it.
     <section
@@ -85,4 +84,18 @@ export function ApprovedPlanBand({
       )}
     </section>
   );
+}
+
+const HEADING_LEAD_RE = /^#+\s*/;
+
+function firstPlanHeading(markdown: string): string {
+  let start = 0;
+  while (start <= markdown.length) {
+    const nl = markdown.indexOf("\n", start);
+    const line = nl === -1 ? markdown.slice(start) : markdown.slice(start, nl);
+    if (line.trim() !== "") return line.replace(HEADING_LEAD_RE, "").trim();
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return "";
 }

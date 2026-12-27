@@ -7,6 +7,12 @@
 mod hop_sim;
 #[path = "../hop_vectors.rs"]
 mod hop_vectors;
+#[cfg(feature = "hub-seal")]
+#[path = "../hub_scoreboard.rs"]
+mod hub_scoreboard;
+#[cfg(feature = "hub-seal")]
+#[path = "../hub_vectors.rs"]
+mod hub_vectors;
 #[path = "../relay_vectors.rs"]
 mod relay_vectors;
 

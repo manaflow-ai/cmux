@@ -8,11 +8,12 @@
 
 pub mod control;
 pub mod cursor;
+mod dispatch;
 pub mod handshake;
 pub mod keyboard;
 pub mod pane;
 pub mod session;
-mod session_ops;
+pub(crate) mod session_ops;
 pub mod tab;
 pub mod tabs;
 pub mod transport;
@@ -333,13 +334,18 @@ fn events(state: &KeyboardState, events: Vec<InputEvent>) -> Value {
     json!({"state": state, "events": events})
 }
 
+/// Runs one request and writes its compact JSON response directly into `out`
+/// (reusing `out`'s allocation) without intermediate `serde_json::Value` DOM
+/// or `#[serde(tag = "op")]` `Content` buffering.
+pub fn call_into(request: &[u8], out: &mut Vec<u8>) -> Result<(), serde_json::Error> {
+    dispatch::call_into(request, out)
+}
+
 /// Runs one request; Err when the request is not one.
 pub fn call(request: &[u8]) -> Result<Value, serde_json::Error> {
-    if let Some(answer) = session_ops::call(request) {
-        return answer;
-    }
-    let request: Request = serde_json::from_slice(request)?;
-    Ok(run(request))
+    let mut buf = Vec::with_capacity(128);
+    call_into(request, &mut buf)?;
+    serde_json::from_slice(&buf)
 }
 
 pub fn run(request: Request) -> Value {

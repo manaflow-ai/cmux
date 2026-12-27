@@ -94,3 +94,42 @@ test("StopButton recovers to failed instead of stranding disabled if stop() thro
   expect(button().dataset.state).toBe("failed");
   expect(button().disabled).toBe(false);
 });
+
+test("StopButton deduplicates same-tick clicks and drops stale rejections after switching away and back", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  const pending: Array<{ id: string; reject: (reason: unknown) => void }> = [];
+  const stop = (id: string) =>
+    new Promise<void>((_, reject) => {
+      pending.push({ id, reject });
+    });
+
+  await act(async () => root!.render(<StopButton agent={agent("a", "Builder A")} stop={stop} />));
+  const button = () => container.querySelector<HTMLButtonElement>(".cv-subagent__stop")!;
+
+  // Same-tick double click calls stop() only once.
+  await act(async () => {
+    button().click();
+    button().click();
+  });
+  expect(pending.map((p) => p.id)).toEqual(["a"]);
+
+  // Switch away to B and back to A while the first stop on A is still pending.
+  await act(async () => root!.render(<StopButton agent={agent("b", "Builder B")} stop={stop} />));
+  await act(async () => root!.render(<StopButton agent={agent("a", "Builder A")} stop={stop} />));
+  expect(button().dataset.state).toBe("idle");
+
+  // Start a fresh stop on A, then reject the stale first stop: must stay stopping, not failed.
+  await act(async () => {
+    button().click();
+  });
+  expect(pending.map((p) => p.id)).toEqual(["a", "a"]);
+  expect(button().dataset.state).toBe("stopping");
+
+  await act(async () => {
+    pending[0]!.reject(new Error("stale"));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(button().dataset.state).toBe("stopping");
+});

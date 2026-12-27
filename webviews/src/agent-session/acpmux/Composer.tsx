@@ -58,7 +58,8 @@ import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
 import type { QueueReturns } from "./composerRestore";
-import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
+import type { ComposerQueueHandle } from "./ComposerQueue";
+import { LazyComposerQueue } from "./LazyComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
 import { type Choice } from "./composerPickerModel";
@@ -1407,7 +1408,7 @@ function ComposerFrame({
       const annotated = parseAnnotatedPrompt(text);
       if (annotated) {
         if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
-        restoredAnnotations ||= annotated.annotations.length > 0;
+        if (annotated.annotations.length > 0) restoredAnnotations = true;
         text = annotated.request;
       }
       for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);
@@ -3663,7 +3664,7 @@ function ComposerFrame({
           />,
           findingFiles,
         )}
-      <ComposerQueue
+      <LazyComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
         key={snapshot.summary?.sessionId || sessionId}
         chat={snapshot.summary?.sessionId || sessionId}

@@ -162,11 +162,19 @@ function creditBalance(usage: AccountUsage): { balance: number; canBuy: boolean;
   const said = usage.credits;
   if (!Array.isArray(said))
     return { balance: said.balance, canBuy: said.can_buy !== false, expiresAt: said.expires_at ?? null };
-  const expiries = said.flatMap((wallet) => (wallet.balance > 0 && wallet.expires_at ? [wallet.expires_at] : []));
+  let balance = 0;
+  let earliest = Infinity;
+  for (let i = 0; i < said.length; i += 1) {
+    const wallet = said[i]!;
+    balance += wallet.balance;
+    if (wallet.balance > 0 && wallet.expires_at && wallet.expires_at < earliest) {
+      earliest = wallet.expires_at;
+    }
+  }
   return {
-    balance: said.reduce((sum, wallet) => sum + wallet.balance, 0),
+    balance,
     canBuy: true,
-    expiresAt: expiries.length > 0 ? Math.min(...expiries) : null,
+    expiresAt: earliest === Infinity ? null : earliest,
   };
 }
 

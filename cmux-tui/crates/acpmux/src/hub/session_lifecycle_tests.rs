@@ -259,3 +259,113 @@ const ARCHIVED_BY: &str = super::super::inactive_archive::ARCHIVED_BY_TAG;
 fn tag(session: &Session, key: &str) -> Option<String> {
     session.read_meta(|m| m.tags.get(key).map(|t| t.value.clone()))
 }
+
+fn enable_fs_cloud(root: &std::path::Path) -> PathBuf {
+    let blobs = root.join("cloud-store");
+    std::fs::create_dir_all(&blobs).unwrap();
+    std::fs::write(
+        root.join(cmux_session_cloud::config::CONFIG_FILE),
+        serde_json::to_vec(&json!({"store": format!("fs:{}", blobs.display())})).unwrap(),
+    )
+    .unwrap();
+    blobs
+}
+
+#[tokio::test]
+async fn lifecycle_skips_oversize_cold_archives_and_does_not_loop_or_rearchive_recent_rehydrates() {
+    let root = Root(
+        std::env::temp_dir().join(format!("acpmux-lifecycle-oversize-{}", uuid::Uuid::now_v7())),
+    );
+    let _blobs = enable_fs_cloud(&root.0);
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let now = now_ms();
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        stored_chat(&*store, "normal", now - 48 * HOUR, "closed");
+        stored_chat(&*store, "oversize-meta", now - 48 * HOUR, "closed");
+        stored_chat(&*store, "oversize-disk", now - 48 * HOUR, "closed");
+        stored_chat(&*store, "rehydrated", now - 48 * HOUR, "closed");
+        store.flush().unwrap();
+    }
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root.0).unwrap());
+
+    // Archive and cold-archive the two oversize chats + the rehydrated chat first.
+    let oversize_bytes = cmux_session_cloud::store::MAX_BLOB as u64 + 4096;
+    for id in ["oversize-meta", "oversize-disk", "rehydrated"] {
+        let s = hub.resolve(id).unwrap();
+        let mut set = serde_json::Map::new();
+        set.insert(ARCHIVED.into(), Value::String(now.to_string()));
+        set.insert(ARCHIVED_BY.into(), Value::String(ARCHIVED_BY_LIFECYCLE.into()));
+        hub.set_tags_answered(&s, Some(&set), &[], None).unwrap();
+        hub.cold_archive_request(s, true).await.unwrap();
+    }
+
+    // `oversize-meta` has bytes_after > 64 MiB in metadata (the normal case after cold-archiving
+    // a huge chat): `lifecycle_finished` must skip it immediately without touching disk or offload.
+    let s_meta = hub.resolve("oversize-meta").unwrap();
+    s_meta.meta.lock().unwrap().cold.as_mut().unwrap().bytes_after = oversize_bytes;
+    let meta_archive = root.0.join("sessions").join("oversize-meta").join("cold.zst");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&meta_archive)
+        .unwrap()
+        .set_len(oversize_bytes)
+        .unwrap();
+
+    // `oversize-disk` models the narrow boundary band where metadata `bytes_after <= 64 MiB` yet
+    // offload fails with `TooLarge`: pass 1 hits `TooLarge` once (without building `cold-search.zst`
+    // or writing a phantom `Taken` line), and pass 2 skips it as `done`.
+    let disk_archive = root.0.join("sessions").join("oversize-disk").join("cold.zst");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&disk_archive)
+        .unwrap()
+        .set_len(oversize_bytes)
+        .unwrap();
+
+    // `rehydrated` was already lifecycle-archived and then brought back by a read: it must be held
+    // back by `REARCHIVE_HOLD_MS` instead of immediately re-compressing on the next pass.
+    let s_rehyd = hub.resolve("rehydrated").unwrap();
+    hub.rehydrate_chat(&s_rehyd).unwrap();
+    hub.cold_recent.lock().unwrap().note("rehydrated", now_ms());
+
+    let log = root.0.join(LOG);
+    let pass1 = tokio::task::spawn_blocking({
+        let hub = hub.clone();
+        let log = log.clone();
+        move || hub.lifecycle_pass(IDLE, false, Some(&log))
+    })
+    .await
+    .unwrap();
+    assert_eq!(pass1["archived"], 1, "only `normal` made progress: {pass1}");
+    assert_eq!(pass1["offloaded"], 1, "only `normal` offloaded: {pass1}");
+    assert_eq!(pass1["skipped"]["done"], 1, "`oversize-meta` already done: {pass1}");
+    assert_eq!(pass1["skipped"]["too large"], 1, "`oversize-disk` hit TooLarge once: {pass1}");
+    assert_eq!(pass1["skipped"]["rehydrated"], 1, "`rehydrated` held back: {pass1}");
+    assert!(hub.store.offloaded("normal"));
+    assert!(!hub.store.offloaded("oversize-meta"));
+    assert!(!hub.store.offloaded("oversize-disk"));
+    assert!(!root.0.join("sessions").join("oversize-meta").join("cold-search.zst").exists());
+    assert!(!root.0.join("sessions").join("oversize-disk").join("cold-search.zst").exists());
+    assert!(!hub.store.is_cold("rehydrated"), "rehydrated chat stayed warm during hold");
+
+    // Second pass: all three finished chats (`normal`, `oversize-meta`, `oversize-disk`) are
+    // immediately skipped as `done`; zero work, zero retries, zero extra `lifecycle.jsonl` lines.
+    let pass2 = tokio::task::spawn_blocking({
+        let hub = hub.clone();
+        let log = log.clone();
+        move || hub.lifecycle_pass(IDLE, false, Some(&log))
+    })
+    .await
+    .unwrap();
+    assert_eq!(pass2["archived"], 0, "{pass2}");
+    assert_eq!(pass2["offloaded"], 0, "{pass2}");
+    assert_eq!(pass2["skipped"]["done"], 3, "{pass2}");
+    assert_eq!(pass2["skipped"]["rehydrated"], 1, "{pass2}");
+    let lines: Vec<String> =
+        std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(lines.len(), 1, "no duplicate lifecycle.jsonl entries on oversize chats: {lines:?}");
+
+    hub.shutdown_all().await;
+}

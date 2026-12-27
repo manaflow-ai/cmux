@@ -17,6 +17,7 @@
 // `none` (the right-click menu alone) and `row` (a Reply button on every message's action row,
 // kept to show why the chip won).
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
@@ -110,6 +111,7 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
       if (!next) setTarget(undefined);
     };
     let scrollFrame = 0;
+    let pendingScroll = false;
     const syncScroll = () => {
       scrollFrame = 0;
       if (!shown.current) return;
@@ -119,19 +121,37 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
       });
     };
     const scrolled = () => {
-      if (!shown.current || scrollFrame) return;
+      if (!shown.current) return;
+      if (isPageHidden(doc)) {
+        pendingScroll = true;
+        return;
+      }
+      if (scrollFrame) return;
       if (view?.requestAnimationFrame) {
         scrollFrame = view.requestAnimationFrame(syncScroll);
       } else {
         syncScroll();
       }
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (scrollFrame && view?.cancelAnimationFrame) {
+          view.cancelAnimationFrame(scrollFrame);
+          scrollFrame = 0;
+          pendingScroll = true;
+        }
+      } else if (pendingScroll) {
+        pendingScroll = false;
+        scrolled();
+      }
+    }, doc);
     doc.addEventListener("pointerup", ended);
     doc.addEventListener("keyup", keyUp);
     doc.addEventListener("selectionchange", changed);
     view?.addEventListener("scroll", scrolled, { capture: true, passive: true });
     view?.addEventListener("resize", scrolled, { passive: true });
     return () => {
+      stopVisibility();
       if (scrollFrame && view?.cancelAnimationFrame) view.cancelAnimationFrame(scrollFrame);
       doc.removeEventListener("pointerup", ended);
       doc.removeEventListener("keyup", keyUp);

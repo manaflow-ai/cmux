@@ -1,3 +1,4 @@
+import { compareLocale } from "../ui/compareLocale";
 import { diffExcerptFor, excerptFor, type CommentFileDiff } from "./anchor";
 import type { DiffCommentRecord } from "./types";
 
@@ -43,7 +44,7 @@ export function commentSubmissionText(
  */
 export function commentsPromptText(comments: readonly DiffCommentRecord[]): string {
   const ordered = [...comments].sort(
-    (a, b) => a.filePath.localeCompare(b.filePath) || a.startLine - b.startLine || a.endLine - b.endLine,
+    (a, b) => compareLocale(a.filePath, b.filePath) || a.startLine - b.startLine || a.endLine - b.endLine,
   );
   const blocks = ordered.map((comment) => (comment.submissionText ?? commentSubmissionText(comment, null)).trimEnd());
   return `${blocks.join("\n\n")}\n`;

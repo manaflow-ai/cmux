@@ -2539,19 +2539,14 @@ const isUnsent = (row: AcpmuxRow) => Boolean(row.pending || row.failed);
 /// unfold or pick up the new turn's `turnStartedAtMs`.
 function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number, end: number): boolean {
   let pendingAt = -1;
+  let pendingIsSteer = false;
   for (let at = end - 1; at > start; at -= 1) {
     const row = rows[at]!;
     if (row.kind === DATE || row.kind === SINCE_DIVIDER) continue;
     if (row.kind === "user") {
-      if (
-        row.pending === true &&
-        !row.failed &&
-        !row.incoming &&
-        !row.received &&
-        !continuesTurn(row) &&
-        !sentSteer(row)
-      ) {
+      if (row.pending === true && !row.failed && !row.incoming && !row.received && !continuesTurn(row)) {
         pendingAt = at;
+        pendingIsSteer = sentSteer(row);
         break;
       }
       if (row.failed) continue;
@@ -2582,6 +2577,10 @@ function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number
       if (row.continued && hidesContinuedSummary(rows.slice(start + 1, end), at - (start + 1), true)) return false;
       return true;
     }
+    // If the pending row carries `delivery.queued` (`sentSteer`), any non-decorative row between it
+    // and an earlier `turnSummary` indicates a live self-started stretch after that summary rather
+    // than a fresh follow-up after an idle completed turn.
+    if (pendingIsSteer && row.kind !== DATE && row.kind !== SINCE_DIVIDER) return false;
   }
   return false;
 }
@@ -2756,7 +2755,7 @@ const harnessEnd = (row: AcpmuxRow) =>
     (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped"));
 const isEndState = (state: string | undefined) =>
   state === "completed" || state === "cancelled" || state === "disconnected";
-const liveFoldedWork = (row: AcpmuxRow) =>
+export const liveFoldedWork = (row: AcpmuxRow) =>
   (row.kind === SUBAGENT_DONE && isEndState(row.subagents?.[0]?.state)) ||
   (row.kind === "backgroundTask" &&
     (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped")) ||

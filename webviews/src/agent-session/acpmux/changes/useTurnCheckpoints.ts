@@ -35,7 +35,12 @@ export function trimTurnCheckpointsForHidden(keepSessionId?: string): number {
 /// The checkpoints known for `sessionId` before any read on this mount: its answered ones.
 const NONE: ReadonlyMap<string, TurnCheckpointLoad> = new Map();
 export function rememberedCheckpoints(sessionId: string | undefined): ReadonlyMap<string, TurnCheckpointLoad> {
-  return (sessionId && answered.get(sessionId)) || NONE;
+  if (!sessionId) return NONE;
+  const hit = answered.get(sessionId);
+  if (!hit) return NONE;
+  answered.delete(sessionId);
+  answered.set(sessionId, hit);
+  return hit;
 }
 
 function askedOf(sessionId: string | undefined) {

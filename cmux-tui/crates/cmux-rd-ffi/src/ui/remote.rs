@@ -18,9 +18,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, args_value: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, args_value: RawArgs<'_>) -> Answer {
     Some(match name {
         "setupStep" => args::<SetupState>(args_value).and_then(|s| answer(&setup_step(&s))),
         "setupAnswer" => {
@@ -31,12 +31,15 @@ pub(crate) fn handle(name: &str, args_value: &Value) -> Answer {
         "forgetUnlessOn" => {
             args::<ForgetArgs>(args_value).and_then(|a| answer(&forget_unless_on(&a)))
         }
-        "callerFromParams" => Ok(caller_from_params(args_value)),
+        "callerFromParams" => answer(&caller_from_params(&args_value.to_value())),
         "callerFromInvocation" => {
             args::<InvocationArgs>(args_value).and_then(|a| answer(&caller_from_invocation(&a)))
         }
-        "confirmRequest" => confirm_request(args_value),
-        "activitySessions" => Ok(answer_value(activity_sessions(args_value.get("sessions")))),
+        "confirmRequest" => confirm_request(&args_value.to_value()).and_then(|v| answer(&v)),
+        "activitySessions" => {
+            let v = args_value.to_value();
+            answer(&activity_sessions(v.get("sessions")))
+        }
         "acting" => {
             args::<ActingArgs>(args_value).and_then(|a| answer(&acting(&a.sessions, a.now_ms)))
         }
@@ -44,15 +47,13 @@ pub(crate) fn handle(name: &str, args_value: &Value) -> Answer {
             args::<ActingArgs>(args_value).and_then(|a| answer(&menu_bar(&a.sessions, a.now_ms)))
         }
         "statusLines" => {
-            Ok(Value::Array(status_lines(args_value.get("status").unwrap_or(&Value::Null))))
+            let v = args_value.to_value();
+            answer(&status_lines(v.get("status").unwrap_or(&Value::Null)))
         }
-        "hostAction" => args::<HostActionArgs>(args_value).and_then(|a| host_action(&a.action)),
+        "hostAction" => args::<HostActionArgs>(args_value)
+            .and_then(|a| host_action(&a.action).and_then(|v| answer(&v))),
         _ => return None,
     })
-}
-
-fn answer_value(sessions: Vec<Session>) -> Value {
-    serde_json::to_value(sessions).unwrap_or(Value::Null)
 }
 
 // MARK: Share This Mac's guide
@@ -170,7 +171,7 @@ fn permission_button(check: bool) -> Button {
 }
 
 /// The sheet of `step`: Cancel first, then its choices.
-fn setup_spec(step: &str) -> Result<Value, String> {
+fn setup_spec(step: &str) -> Result<Vec<u8>, String> {
     let cancel = Button { id: "cancel", title_key: None, role: Some("cancel") };
     let (title_key, line_keys, choices) = match step {
         "overview" => (

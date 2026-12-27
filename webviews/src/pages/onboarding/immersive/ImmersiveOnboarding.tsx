@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, lazy, Suspense } from "react";
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
 import { setAppLanguage } from "../../shared/appLanguage";
@@ -1909,7 +1910,7 @@ function WelcomeCardStage({
     onLaunchingChange?.(false);
     cancelAnimationFrame(eatRafRef.current);
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     const lockupEl = lockupRef.current;
     const chevEl = chevRef.current;
     const measuredShift =
@@ -1956,7 +1957,7 @@ function WelcomeCardStage({
     timersRef.current.forEach((id) => window.clearTimeout(id));
     cancelAnimationFrame(eatRafRef.current);
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     if (reduced) {
       sendRef.current("finish", { completed: true });
       return;
@@ -2074,7 +2075,7 @@ function WelcomeCardStage({
       timers.push(window.setTimeout(fn, ms));
     };
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     if (reduced) {
       schedule(() => {
         handleLaunchRef.current();

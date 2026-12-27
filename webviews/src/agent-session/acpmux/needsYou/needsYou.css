@@ -173,7 +173,7 @@
   align-items: center;
   margin-left: auto;
 }
-.acpmux-needs-you-end > * {
+.acpmux-needs-you-end > :where(span, div, button, svg) {
   grid-area: 1 / 1;
 }
 .acpmux-needs-you-age {

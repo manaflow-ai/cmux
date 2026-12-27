@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::future::pending;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -109,6 +109,7 @@ pub struct LinkRoute {
 
 #[derive(Clone)]
 struct LinkLifecycle {
+    terminated: Arc<AtomicBool>,
     terminal: watch::Sender<Option<TerminalState>>,
     state: Arc<StdMutex<LifecycleState>>,
 }
@@ -140,6 +141,7 @@ impl LinkLifecycle {
     fn new(physical_count: usize) -> Self {
         let (terminal, _) = watch::channel(None);
         Self {
+            terminated: Arc::new(AtomicBool::new(false)),
             terminal,
             state: Arc::new(StdMutex::new(LifecycleState {
                 terminal: None,
@@ -152,6 +154,9 @@ impl LinkLifecycle {
     }
 
     fn error(&self) -> Option<LinkError> {
+        if !self.terminated.load(Ordering::Acquire) {
+            return None;
+        }
         self.lock_state().terminal.as_ref().map(|terminal| terminal.error.clone())
     }
 
@@ -182,6 +187,7 @@ impl LinkLifecycle {
             admitted_control_by_physical: state.admitted_control_by_physical.clone(),
         };
         state.terminal = Some(terminal.clone());
+        self.terminated.store(true, Ordering::Release);
         self.terminal.send_replace(Some(terminal.clone()));
         terminal
     }
@@ -582,7 +588,7 @@ fn spawn_outbound_dispatcher(
     link: Arc<dyn FrameLink>,
     lanes: &BTreeSet<Lane>,
     lifecycle: LinkLifecycle,
-) -> (BTreeMap<Lane, OutboundSender>, JoinHandle<()>) {
+) -> (Vec<(Lane, OutboundSender)>, JoinHandle<()>) {
     let (interactive_tx, interactive_rx) = mpsc::channel(OUTBOUND_FRAMES_PER_LANE);
     let (control_tx, control_rx) = mpsc::channel(OUTBOUND_FRAMES_PER_LANE);
     let (bulk_tx, bulk_rx) = mpsc::channel(OUTBOUND_FRAMES_PER_LANE);
@@ -691,7 +697,7 @@ async fn wait_for_link_close(mut state: watch::Receiver<LinkCloseState>) -> Resu
 pub struct LaneMuxLink {
     description: String,
     maximum: usize,
-    routes: BTreeMap<Lane, OutboundSender>,
+    routes: PerLane<OutboundSender>,
     links: Vec<Arc<dyn FrameLink>>,
     incoming: Arc<Mutex<Ingress>>,
     lifecycle: LinkLifecycle,
@@ -753,7 +759,7 @@ impl LaneMuxLink {
         };
         let links = physical_routes.iter().map(|route| route.link.clone()).collect::<Vec<_>>();
         let physical_count = links.len();
-        let mut routes = BTreeMap::new();
+        let mut route_slots: PerLane<Option<OutboundSender>> = PerLane::from_fn(|_| None);
         let (interactive_tx, interactive_rx) = IngressSender::channel();
         let (control_tx, control_rx) = IngressSender::channel();
         let (bulk_tx, bulk_rx) = IngressSender::channel();
@@ -775,12 +781,13 @@ impl LaneMuxLink {
             }
             let (outbound, dispatcher) =
                 spawn_outbound_dispatcher(link.clone(), &allowed, lifecycle.clone());
-            routes.extend(outbound);
+            for (lane, sender) in outbound {
+                *route_slots.get_mut(lane) = Some(sender);
+            }
             tasks.push(dispatcher);
-            let lane_senders = allowed
-                .iter()
-                .map(|lane| (*lane, ingress_senders.get(*lane).clone()))
-                .collect::<BTreeMap<_, _>>();
+            let lane_senders = PerLane::from_fn(|lane| {
+                allowed.contains(&lane).then(|| ingress_senders.get(lane).clone())
+            });
             let reader_lifecycle = lifecycle.clone();
             let reader = tokio::spawn(async move {
                 let mut terminal = reader_lifecycle.subscribe();
@@ -792,30 +799,22 @@ impl LaneMuxLink {
                     };
                     match received {
                         Ok(Some(encoded)) => {
-                            let validity = WireFrame::decode(&encoded)
+                            let validity = WireFrame::decode_header(&encoded)
                                 .map_err(|error| LinkError::Protocol(error.to_string()))
-                                .and_then(|frame| {
-                                    if allowed.contains(&frame.lane) {
-                                        Ok(frame.lane)
-                                    } else {
-                                        Err(LinkError::Protocol(format!(
-                                            "lane {} arrived on the wrong physical link",
-                                            frame.lane
-                                        )))
-                                    }
+                                .and_then(|(header, _)| {
+                                    lane_senders
+                                        .get(header.lane)
+                                        .as_ref()
+                                        .map(|sender| (header.lane, sender))
+                                        .ok_or_else(|| {
+                                            LinkError::Protocol(format!(
+                                                "lane {} arrived on the wrong physical link",
+                                                header.lane
+                                            ))
+                                        })
                                 });
                             match validity {
-                                Ok(lane) => {
-                                    // Every allowed lane has an ingress queue.
-                                    let Some(sender) = lane_senders.get(&lane) else {
-                                        reader_lifecycle.terminate_after_ingress(
-                                            LinkError::Protocol(format!(
-                                                "lane {lane} has no ingress queue"
-                                            )),
-                                            physical,
-                                        );
-                                        return;
-                                    };
+                                Ok((lane, sender)) => {
                                     let admission = sender.send_admitted(
                                         encoded,
                                         physical,
@@ -856,6 +855,13 @@ impl LaneMuxLink {
             tasks.push(reader);
         }
         drop(ingress_senders);
+        let missing = |lane| LinkError::Protocol(format!("lane {lane} has no physical route"));
+        let routes = PerLane {
+            interactive: route_slots.interactive.ok_or_else(|| missing(Lane::Interactive))?,
+            control: route_slots.control.ok_or_else(|| missing(Lane::Control))?,
+            bulk: route_slots.bulk.ok_or_else(|| missing(Lane::Bulk))?,
+            tunnel: route_slots.tunnel.ok_or_else(|| missing(Lane::Tunnel))?,
+        };
         let (close_state, _) = watch::channel(LinkCloseState::Pending);
         Ok(Self {
             description: description.into(),
@@ -922,12 +928,9 @@ impl FrameLink for LaneMuxLink {
         if frame.len() > self.maximum {
             return Err(LinkError::FrameTooLarge { actual: frame.len(), maximum: self.maximum });
         }
-        let decoded =
-            WireFrame::decode(&frame).map_err(|error| LinkError::Protocol(error.to_string()))?;
-        // Construction checks that every lane has a route.
-        let route = self.routes.get(&decoded.lane).ok_or_else(|| {
-            LinkError::Protocol(format!("lane {} has no physical route", decoded.lane))
-        })?;
+        let (header, _) = WireFrame::decode_header(&frame)
+            .map_err(|error| LinkError::Protocol(error.to_string()))?;
+        let route = self.routes.get(header.lane);
         let mut terminal = self.lifecycle.subscribe();
         let completion = tokio::select! {
             biased;

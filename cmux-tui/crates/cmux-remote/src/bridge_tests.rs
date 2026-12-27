@@ -164,3 +164,25 @@ async fn accepted_forward_socket_disables_nagle() {
     assert!(server.nodelay().unwrap());
     client.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn write_coalesced_line_keeps_buffer_bounded_for_oversized_lines() -> Result<(), BridgeError>
+{
+    let mut out = Vec::new();
+    let mut coalesce = Vec::new();
+    let small = b"{\"event\":\"output\",\"data\":\"a\"}\n";
+    let huge = vec![b'x'; MUX_DOWNLOAD_COALESCE_BYTES.saturating_add(1024)];
+    write_coalesced_line(small, &mut coalesce, &mut out).await?;
+    assert_eq!(coalesce, small);
+    assert!(out.is_empty());
+
+    // Oversized line flushes buffered data first and writes directly without
+    // growing `coalesce` past MUX_DOWNLOAD_COALESCE_BYTES.
+    write_coalesced_line(&huge, &mut coalesce, &mut out).await?;
+    assert!(coalesce.is_empty());
+    assert!(coalesce.capacity() <= MUX_DOWNLOAD_COALESCE_BYTES);
+    assert_eq!(out.len(), small.len().saturating_add(huge.len()));
+    assert!(out.starts_with(small));
+    assert!(out.ends_with(&huge));
+    Ok(())
+}
