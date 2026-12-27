@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "build": "5212982344801",
+  "notes": "notes/5212982344801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90060,
+      "title": "perf(checkup): Wave 1 — parallel session/config subprocesses, single-sort spread, single-pass check_history, and compiled UUID match",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89992,
+      "title": "fix(macos): fix pointer release, Control-click, drag focus-loss, and modified-key quirks in Design, Home, and UI Inspector",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89992/hv-907bd9a94b3f-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89974,
+      "title": "perf(webviews): consolidate per-row/popup/dock observers onto shared hubs and pause parked-tab timers/glides",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89999,
+      "title": "perf(cmux-next): TTL-cache LinkMenu/WorkspaceFileApps/ComputerUse LaunchServices, lazy TerminalLinkResolver, zero-format hex",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89999/hv-2c2f2fac1a51-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89985,
+      "title": "perf(cmux-next): cache LaunchServices lookups off main, zero-alloc FocusReducer FFI buffer, LUT SidebarFaviconInk",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89985/hv-3f67d10af93d-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
