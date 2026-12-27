@@ -5,6 +5,7 @@
 // A chat with summary content shows the inline card when there is room; an empty chat stays quiet
 // until the user explicitly opens the summary button. Any hide choice is stored for this pane.
 import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { chatColumnOf, uiScale, useChatSizing, type ChatColumn } from "../chatWidth";
 import { useChatDisplay } from "../chatDisplay";
@@ -107,6 +108,8 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
       return rail;
     };
     const observer = createSharedResizeObserver(() => schedule());
+    const doc = shell.ownerDocument;
+    let pending = false;
     const measure = () => {
       frame = 0;
       const rail = syncRail(observer);
@@ -117,18 +120,29 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
       setRoom(available >= floor);
     };
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (typeof requestAnimationFrame !== "function") {
         measure();
         return;
       }
       if (!frame) frame = requestAnimationFrame(measure);
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     observer.observe(shell);
     measure();
     schedule();
     const children = new MutationObserver(schedule);
     children.observe(shell, { childList: true });
     return () => {
+      stopVisibility();
       if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
       children.disconnect();

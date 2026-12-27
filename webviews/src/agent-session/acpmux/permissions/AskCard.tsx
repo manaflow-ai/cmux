@@ -4,6 +4,7 @@
 // at once (136 px for a command or a list, 204 px for a diff, 300 px after Expand), with a live fade at
 // the edge that has more past it. The header's Expand shows only while the well holds more than it shows.
 import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { Button } from "../../../ui/Button";
@@ -56,7 +57,13 @@ export function AskWell({
       const atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 2;
       setFade(atTop && atBottom ? undefined : atTop ? "bottom" : atBottom ? "top" : "both");
     };
+    const doc = element.ownerDocument;
+    let pending = false;
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (raf) return;
       if (typeof requestAnimationFrame !== "function") {
         measure();
@@ -64,14 +71,25 @@ export function AskWell({
       }
       raf = requestAnimationFrame(() => {
         raf = 0;
+        if (isPageHidden(doc)) {
+          pending = true;
+          return;
+        }
         measure();
       });
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     measure();
     element.addEventListener("scroll", schedule, { passive: true });
     // The content grows after mount (a diff paints in a later frame): the well itself keeps its height.
     const stopResize = observeElementsResize([element, element.firstElementChild], schedule);
     return () => {
+      stopVisibility();
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       element.removeEventListener("scroll", schedule);
       stopResize();

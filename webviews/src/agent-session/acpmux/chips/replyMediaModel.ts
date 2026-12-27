@@ -8,6 +8,9 @@ export { mediaKind } from "./mediaKind";
 // A GitHub user attachment exactly as the Swift rule reads it (CmuxEgress WebMedia.isAttachment,
 // schemas/web-media/policy.json): an 8 to 64 character id, no query or fragment.
 const ATTACHMENT = /^\/user-attachments\/assets\/[A-Za-z0-9-]{8,64}$/;
+// Omit `%` from pathname so percent-encoded dot segments (`/%2e`) fall back to WHATWG `new URL()`.
+const FAST_HTTPS_MEDIA_RE =
+  /^https:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?([?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#]*)?$/i;
 
 export function webURL(src: string): URL | undefined {
   try {
@@ -20,6 +23,14 @@ export function webURL(src: string): URL | undefined {
 
 /// Whether `src` is web media: an https link to a video or audio file, or a GitHub user attachment.
 export function isRemoteMedia(src: string): boolean {
+  if (!src.includes("/.")) {
+    const fast = FAST_HTTPS_MEDIA_RE.exec(src);
+    if (fast) {
+      const pathname = fast[2] ?? "/";
+      const attachment = fast[1]!.toLowerCase() === "github.com" && !fast[3] && ATTACHMENT.test(pathname);
+      return attachment || mediaKind(pathname) !== undefined;
+    }
+  }
   const url = webURL(src);
   if (!url) return false;
   const attachment =
