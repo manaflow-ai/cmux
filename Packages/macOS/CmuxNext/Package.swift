@@ -1667,6 +1667,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
+                "CmuxNextRemoteLayer",
                 "CmuxNextSettings",
             ],
             swiftSettings: uiSwiftSettings
