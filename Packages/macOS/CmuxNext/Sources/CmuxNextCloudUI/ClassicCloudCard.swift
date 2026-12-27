@@ -83,7 +83,7 @@ class ClassicCloudCard: NSView {
     func addRow(_ label: String, _ controls: [NSView], fills: Bool = false, help: NSView? = nil) {
         let name = Self.label(label, ink: .secondary)
         name.alignment = .right
-        let caption = NSStackView(views: (help.map { [$0] } ?? []) + [name])
+        let caption = NSStackView(views: (help.map { [$0] } ?? []) + [NSView(), name])
         caption.alignment = .centerY
         caption.spacing = Metrics.space1
         names.append(caption)

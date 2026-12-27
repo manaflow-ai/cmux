@@ -75,6 +75,10 @@ public nonisolated struct CloudClassicVMs: Sendable {
         return try JSONDecoder().decode(VM.self, from: await call(args, .seconds(310)))
     }
 
+    func openBrowser(_ id: String) async throws {
+        _ = try await call(["verb": "open_browser", "id": id], .seconds(85))
+    }
+
     public func resume(_ id: String) async throws { _ = try await call(["verb": "resume", "id": id], .seconds(70)) }
     public func pause(_ id: String) async throws { _ = try await call(["verb": "pause", "id": id], .seconds(70)) }
     public func delete(_ id: String) async throws { _ = try await call(["verb": "delete", "id": id], .seconds(70)) }

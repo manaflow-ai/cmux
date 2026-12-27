@@ -44,7 +44,7 @@ public nonisolated struct ClassicCloudMachineDetails: Decodable, Equatable, Send
                 age?.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))].compactMap(\.self).joined(separator: " · ")
     }
 
-    var isDesktop: Bool { kind == "desktop" }
+    public var isDesktop: Bool { kind == "desktop" }
     var privateAddress: String? { address?.ipv4 ?? address?.ipv6 }
     /// The machine's measured size, else what its plan's pool counts it as.
     var size: Shape? { resourceReservation ?? resources }

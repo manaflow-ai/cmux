@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
+import CmuxNextCloudUI
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -15,10 +16,7 @@ import Foundation
 import enum CmuxNextLayout.ChatColumnPlacement
 import enum CmuxNextLayout.NewChatPlacement
 
-/// New terminal tab, new browser tab, and close tab for a shown pane (the
-/// strip's optimistic path) or any daemon pane, so the CLI can act on a
-/// workspace no window shows. Every daemon command is tracked
-/// (`ActionRegistry.track`) for callers that await the effect.
+/// Opens and closes tabs in mounted or daemon-only panes, tracking commands for callers awaiting their effects.
 enum TabLifecycle {
     static func newTerminal(_ ctx: AppActionContext, _ invocation: ActionInvocation, slot: NewTabSlot.Target? = nil) {
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -238,6 +236,10 @@ enum TabLifecycle {
             return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(id))
         }
         guard let invoked = ctx.daemonPane(invocation), !CloudChatFocus.openOnCloud(.browser, pane: invoked, invocation: invocation, namesPlace: plan.engine == BrowserEngineTag.webkit.rawValue, url: url, services: ctx.services) else { return }
+        if invocation.origin == .user, url == nil, plan.engine == nil, rawProfile == nil, ctx.services.cache.browserTabs.browserEnabled(),
+           let pane = ctx.services.paneController(for: invoked), let vm = ctx.services.machines.classicSession(pane.daemon.machineID), vm.details.isDesktop {
+            return ClassicCloudController(services: ctx.services, in: pane.state).openDesktopBrowser(vm)
+        }
         let engine = plan.engine
         if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest) { return }
         // From the docked agent chat, a tab in the strip (ChatColumnPlacement); the header's Preview as an agent's. A lone chat's New Browser Tab (Shift-Cmd-L, menus, palette) stays a tab in its pane, never docks (#49625).

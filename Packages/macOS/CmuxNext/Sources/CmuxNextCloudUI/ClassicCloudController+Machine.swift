@@ -215,6 +215,18 @@ extension ClassicCloudController {
 
     // MARK: Desktop and full client
 
+    /// Classic desktop images ship Chrome and noVNC independently of the streaming browser host.
+    public func openDesktopBrowser(_ session: ClassicCloudMachineSession) {
+        // task-owner: one user request, bounded by the desktop and launch deadlines.
+        Task {
+            await reporting(session.machineID) { vms in
+                let page = try await desktopPage(session)
+                try await vms.openBrowser(session.machineID)
+                show(page, in: .tab)
+            }
+        }
+    }
+
     /// The page of display `number`. The first is the machine's own desktop, which Classic starts when asked.
     private func page(ofDisplay number: Int, _ session: ClassicCloudMachineSession) async throws -> URL {
         guard number > 1 else { return try await desktopPage(session) }

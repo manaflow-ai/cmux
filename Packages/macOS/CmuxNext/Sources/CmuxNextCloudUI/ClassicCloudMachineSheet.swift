@@ -43,7 +43,8 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
             networkPopup.lastItem?.representedObject = mode.rawValue
             networkPopup.lastItem?.toolTip = ClassicCloudStrings.networkModeDetail(mode)
         }
-        addRow(ClassicCloudStrings.name, [Self.box(nameField)], fills: true)
+        let nameBox = Self.box(nameField)
+        addRow(ClassicCloudStrings.name, [nameBox], fills: true)
         for popup in [basePopup, sizePopup, networkPopup] {
             popup.setContentHuggingPriority(.defaultLow, for: .horizontal)
             popup.heightAnchor.constraint(equalToConstant: 24 * Typography.userScale).isActive = true
@@ -52,6 +53,12 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         addRow(ClassicCloudStrings.memory, [sizePopup], fills: true)
         addRow(ClassicCloudStrings.network, [networkPopup, editButton], fills: true, help: info(ClassicCloudStrings.isolation, ClassicCloudStrings.isolationHelp, page: "https://cmux.com/docs/cloud-security", open: actions.openPage))
         addRow(ClassicCloudStrings.agents, [agentsBox], help: info(ClassicCloudStrings.agentUpdates, ClassicCloudStrings.agentUpdatesHelp, page: "https://cmux.com/docs/cloud/machines#agent-updates", open: actions.openPage))
+        for popup in [basePopup, sizePopup, networkPopup] {
+            let edge = popup.trailingAnchor.constraint(equalTo: nameBox.trailingAnchor)
+            // The allowlist editor shares the network row when visible.
+            edge.priority = .init(999)
+            edge.isActive = true
+        }
         // Two lines of room always, so a warning moves nothing.
         noteLabel.heightAnchor.constraint(equalToConstant: ceil(NSLayoutManager().defaultLineHeight(for: Typography.caption)) * 2).isActive = true
         add(noteLabel)
@@ -90,6 +97,7 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         networkPopup.selectItem(at: ClassicCloudNetworkPolicy.Mode.allCases.firstIndex(of: form.network.mode) ?? 0)
         sizePopup.isEnabled = !form.isFork
         networkPopup.isEnabled = !form.isFork && isLoaded
+        editButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         editButton.title = ClassicCloudStrings.allowlistSummary(form.network)
         editButton.isHidden = form.isFork || !isLoaded || form.network.mode != .allowlist
         agentsBox.isEnabled = !form.isFork

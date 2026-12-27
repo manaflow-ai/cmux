@@ -9,13 +9,8 @@ import CmuxNextPages
 import CmuxNextRemoteLocalhostService
 import CmuxNextTabs
 
-/// Opens a browser tab in one pane: daemon-owned when supported, on the
-/// engine `BrowserTabService.resolve` picks (an explicit engine, else
-/// `browser.defaultEngine`, Chromium, with the WebKit fallback), else
-/// session-local. The new tab is selected and focused when it lands; a
-/// blank tab focuses its address bar so the user can type a URL.
-/// `PaneController.newBrowserTab` is its entry point; a value is made per
-/// request and holds its pane until the daemon's answer.
+/// Opens and selects a browser tab, using the daemon when supported and the session otherwise.
+/// BrowserTabService resolves the engine. A blank tab focuses the address bar.
 @MainActor
 struct PaneBrowserTabOpener {
     let controller: PaneController
