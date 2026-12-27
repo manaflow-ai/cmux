@@ -14,7 +14,7 @@ struct OtherMacPrivateWorkspaceTests {
             let store = world.machine.daemon.store, windows = world.services.windows
             let there = try #require(world.machine.daemon.connection)
             let made = try await there.state.createWorkspace(name: "Private there", ephemeral: true, terminal: true, focus: false)
-            func row() -> WorkspaceModel? { store.workspaces.first { $0.resourceID == made.workspaceID } }
+            @MainActor func row() -> WorkspaceModel? { store.workspaces.first { $0.resourceID == made.workspaceID } }
             let deadline = ContinuousClock.now + .seconds(20)
             while row()?.ephemeral != true, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
             let secret = try #require(row(), "the other machine has no private workspace")
