@@ -213,6 +213,8 @@ import Testing
         let fake = Fake()
         fake.asks = [Self.read("a", at: 10)]
         let model = fake.model()
+        var clock = ContinuousClock.now
+        model.ownerPause = ConsentOwnerPause(now: { clock })
         await model.refresh()
         let panel = ReadGrantAskPanel(model: model)
         model.redraw = { [weak panel] in panel?.content.rebuild() }
@@ -234,6 +236,10 @@ import Testing
         for _ in 0..<1000 where fake.confirms == 0 || model.writing { await Task.yield() }
         #expect(fake.confirms == 1 && fake.answers.isEmpty && model.ask != nil, "a cancelled question allows nothing")
         fake.confirm = .confirmed
+        _ = try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress()
+        for _ in 0..<200 { await Task.yield() }
+        #expect(fake.confirms == 1 && fake.answers.isEmpty && model.askError == JoinConsentStrings.confirmWaits, "asked again at once")
+        clock += ConsentOwnerPause.first
         _ = try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress()
         for _ in 0..<1000 where model.ask != nil { await Task.yield() }
         #expect(fake.answers.map(\.1) == [true])
