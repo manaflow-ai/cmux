@@ -294,6 +294,25 @@ import Testing
         #expect(text.contains("in use by another cmux daemon"))
     }
 
+    /// The same, where another cmux daemon there holds the session: the machine says what to do on that Mac, and the
+    /// link ends. Redialing would take the session over once that daemon ends, which only a person may do.
+    @Test func aSessionInUseThereStopsRedialingAlsoWhenItsAppRefusedTheUpdate() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        try "cmux-tui: this session on the machine is in use by another cmux daemon\n"
+            .write(to: fixture.root.appendingPathComponent("remote-fails"), atomically: true, encoding: .utf8)
+        let link = fixture.session.link
+        let text = RemoteStrings.installFailure(RemoteInstallError.appRunsThere, at: fixture.session.host.remoteBinary)
+        await link.onRemoteFailure { await link.refuseInstallToConnect(text) }
+        await fixture.open()
+        try await Self.waitUntil("the link waits for the person") { fixture.session.waitsForUser }
+        #expect(fixture.session.linkStatus == .failed(text), "\(fixture.session.linkStatus)")
+        #expect(RemoteStrings.detail(fixture.session) == text, "the card shows the whole instruction")
+        fixture.mark("reachable")
+        #expect(await !Self.respawns(fixture, within: .milliseconds(300)))
+        #expect(!fixture.connected, "it took the session over by itself")
+    }
+
     /// The link redials while an update is planned: an install that starts after it connected would show
     /// a working machine as installing and close its gate.
     @Test func anInstallToConnectNeverStartsOverAConnectedOrDisconnectedLink() async throws {
