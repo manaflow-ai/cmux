@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52082995507",
+  "recorded_at": "2026-12-27T08:51:47Z",
+  "reason": "cmux-tui 65cdaf95d998 changes the image's cmux-tui (pinned d1b64d3e9ba7)",
+  "dry_run": false,
+  "cmux_tui": "65cdaf95d998c843a6671f20b13f9fc59ee7071d",
+  "fixes": [
+    {
+      "sha": "1f2477202b54e1af713f4b32da689a51b2cedc7c",
+      "mergedAt": "2026-12-27T08:09:18Z",
+      "subject": "perf(cmux-pty): Linux TIOCGPTPEER slave open, move-by-value slave dup, lazy getdtablesize/cached rlimit, macOS input_queue ESC fast path, and 11->0 panic-ratchet (#89981)"
+    },
+    {
+      "sha": "bff60fd99e93fcec27bb120f1287c2ce279ade24",
+      "mergedAt": "2026-12-27T07:59:00Z",
+      "subject": "build(rust): consolidate 10 cmux-tui crate integration test suites from 59 to 18 binaries (wave 57) (#89971)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T08:51:47Z",
+    "snapshot_id": "sh-844773f8b04b4166986e08b6371e514d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52082995507): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2122c37e83b79f95342b56ac1a55d483ba2ee909",
+    "image": "cloud-native-auto-65cdaf95-52082995507-1",
+    "revision": "ci-52082995507-1",
+    "at": "2026-12-27T08:51:47Z"
+  },
+  "rolled_back": false
+}
