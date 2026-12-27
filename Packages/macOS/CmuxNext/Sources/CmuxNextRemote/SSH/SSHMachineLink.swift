@@ -486,21 +486,21 @@ public actor SSHMachineLink {
 
     private func repairEnded(_ reading: ChildProcess, reason: String, handled: Bool) {
         repairing = false
-        guard !handled, child === reading, socket == nil, machine.mayAttempt else { return }
+        guard !handled || refusedInstall != nil, child === reading, socket == nil, machine.mayAttempt else { return }
         reportRemoteFailure(reading, reason: reason)
     }
 
     /// Shows the machine's own error, never "cannot reach". A session in use cannot pass by
     /// redialing: the link ends, and ``linkExitedBeforeReady(_:_:generation:)`` closes the gate.
     private func reportRemoteFailure(_ reading: ChildProcess, reason: String) {
-        if let refusedInstall { return handle(.failed(.remoteFailed(refusedInstall))) }
         let failure = SSHFailure.classifyRemoteCommand(stderr: reading.stderrText, reason: reason)
+        // A refused install says what to do on that Mac, in place of the older build's own words.
         if failure.kind == .sessionInUse {
-            endedInUse = failure
+            endedInUse = refusedInstall.map(SSHFailure.sessionInUse) ?? failure
             reading.terminateProcessOnly()
             return
         }
-        handle(.failed(failure))
+        handle(.failed(refusedInstall.map(SSHFailure.remoteFailed) ?? failure))
     }
 
     /// A link that exits (it crashed, or its session is gone) reports it; the
