@@ -1,0 +1,445 @@
+{
+  "version": 1,
+  "build": "5216408505101",
+  "notes": "notes/5216408505101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90176,
+      "title": "perf(webviews): shared glass root observer/mediaQuery, passive DiffToolbar scroll, zero-JSON PR/workflow keys, parked-tab guards, LRU promotion, and live storage write-skip",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90162,
+      "title": "perf(webviews): WeakMap catalog/menu keys, parked-tab visibility wakes, transcript LRU promotion, and live storage write-skip",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90162/hv-39d9739fc951-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90196,
+      "title": "fix(cmux-next): add future annotations in bundle-ublock.sh for Xcode /usr/bin/python3 (3.9)",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90189,
+      "title": "perf(webviews): shared DOMParser/XMLSerializer singletons, zero-alloc SVG control strip, and cached Intl.Collator compareLocale across hot list sorts",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90189/hv-a1c2324eea10-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90164,
+      "title": "perf(cmux-rd-ffi): SWAR H.264/RBSP, zero-copy fMP4, zero-DOM UI/view FFI, O(1) HID & cursor b64 (Wave 26B)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90159,
+      "title": "perf(bundle): raw-deflate cmuxIcons.json in CmuxNextPages build (-325 KiB logical / -320 KiB APFS)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90159/hv-93a13c4385d1-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90160,
+      "title": "test(ios): eliminate BackgroundDiscoveryTests yield-count timing flake",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90161,
+      "title": "perf(webviews): accelerate streaming Markdown safeTail, incremental boundary/fence scanning, math normalization, prompt detection, and cut previews (Wave 27A)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90161/hv-91109ec1fddd-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90184,
+      "title": "perf(webviews): shared UTF-8 singletons & O(1) byte-cap fast path, shared ResizeObserver in EnvQuickSection, and cached mediaQuery across 5 pages",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90154,
+      "title": "fix(newtab): match prerendered #nt-boot geometry and chrome to live composer",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90154/hv-8daa55a3345d-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90089,
+      "title": "perf(swift): accelerate CmuxNextActions key dispatch, when-clauses, context menus, deep links, and profile classification (Wave 26C)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90149,
+      "title": "perf(cmux-terminal-projection): 2.16x scroll diff, 1.98x capture, 1.91x 1-line diff, sync.rs godfile split (Wave 83)",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90146,
+      "title": "perf(webviews): suppress parked glass-host rAFs, scalar PR row fingerprints, LRU hit-promotion, and live storage write-skip",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90146/hv-e56ba79205e2-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90143,
+      "title": "refactor(cmux-next): decouple 9 UI/feature module edges (Swift decoupling wave 24)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90143/hv-bacd6ae86d26-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90090,
+      "title": "perf(acpmux): move turns_file and cloud_activity off raw 8,192-slot Events.tx bus",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90090/hv-4f69520854b9-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90177,
+      "title": "fix(gallery): also freeze infinite animations inside same-origin iframes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78756,
+      "title": "acpmux: a placed relay only its [private] reaches does not count",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90165,
+      "title": "fix(gallery): freeze infinite animations at deterministic phase before capture",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90111,
+      "title": "perf(swift): accelerate CmuxNextCodeRouter email redaction, TOML/JWT parsing, handles, and config scanners (Wave 27C)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90099,
+      "title": "perf(acpmux): unify LiveRows cache and eliminate double serialization under ClosedRows lock",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90099/hv-0cb0a785f481-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90000,
+      "title": "perf(webviews): route hot motion-token reads through motionTokens cache, skip parked rewarms, guard motionMode mock roots, and memoize viewer-prefs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90000/hv-d3ab32faee7a-flow-after.mp4",
+      "source": "manual",
+      "note": "14 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90128,
+      "title": "ci(ios): run explicit workflow_dispatch of ios-verify even when CI_IOS_VERIFY_AUTO=0",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89908,
+      "title": "Keep new chats in Cloud web when an older list arrives late",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90127,
+      "title": "perf(webviews): wave 48 — consolidate colorScheme listeners and migrate 19 remaining hot matchMedia call sites onto ui/mediaQuery",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90127/hv-eb058391b1b4-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90125,
+      "title": "perf(acpmux): store peer_snapshot records as compact JSONL lines instead of Value trees plus duplicate line cache",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90125/hv-14a7e508c467-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90121,
+      "title": "perf(webviews): parked-tab VirtualTranscript/firstLoadWatch wakes, scalar subsessions key, LRU hit-promotion, and live storage write-skip",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90121/hv-9833cc1b43c3-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90147,
+      "title": "fix(ios-ci): shut down and clean up review-gate simulators on exit and reap stale leaks",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90150,
+      "title": "fix(ci): exclude __pycache__ from fleet-rule-lints rg scan to eliminate parallel .pyc ENOENT flakes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90123,
+      "title": "build(rust): consolidate 18 cmux-tui crate integration test suites from 52 to 24 binaries (wave 59)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89907,
+      "title": "Keep Cloud chat retries on the accepted prompt and ignore stale session events",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89907/hv-52108eb7f484-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 89993,
+      "title": "perf(webviews): optimize keybindings, task-manager, stash, and forum hot-path models (Wave 24A)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89993/hv-6883bfcd712e-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 89950,
+      "title": "Show forwarded ports and snapshots when a Cloud machine selection reconnects",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89950/hv-299d1783aa32-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90105,
+      "title": "perf(webviews): zero-JSON queue equality & cloud recovery key, 6 true LRU caches, live localStorage write-skip",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90105/hv-79737f405f6b-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90075,
+      "title": "perf(webviews): accelerate icon-picker search, indexing, catalog load, grid layout, and icon decoding (Wave 25A)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90075/hv-794d8a839bd8-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90066,
+      "title": "perf(swift): accelerate CmuxNextDiff patch assembly, remote sides, manifest scanning, validators, and comment threads (Wave 25C)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90066/hv-c354454d1623-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90113,
+      "title": "perf(webviews): accelerate model picker catalog, variant grouping, relevance, taxonomy, and quick-menu hot paths (Wave 26A)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90113/hv-9a31505afdbc-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90115,
+      "title": "perf(webviews): reuse diff yield channel, parked-tab swap/budget guards, sidebar/favicon LRU, scalar subagent tool keys, and live storage write-skip",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90115/hv-14352c919902-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90116,
+      "title": "perf(macos): cache AppScene/bookmark/chip/button layout & symbol lookups, reuse LaunchServices URL cache",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90116/hv-0e1cc4dc2bcf-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 89982,
+      "title": "perf(cmux-transport): zero-copy relay/hop framing, O(1) latest-wins queue, word-wide XOR FEC, single-alloc hub/STUN, and O(1) Selector::current (Wave 23B)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89982/hv-00590a90a568-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90093,
+      "title": "perf(cmux-wg): SIMD GF(2^8) RS FEC, word-wide XOR, zero-alloc parity fast paths, and pooled Linux sendmmsg/recvmmsg (Wave 34)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90129,
+      "title": "fix(hot-verify): retry window.record start on busy and stop look video before flow after",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90086,
+      "title": "perf(macos): offload Android/Updater process launches, zero-copy H.264 AVCC, cache ByteCountFormatter, and eliminate whole-input line splits (wave 22)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89782,
+      "title": "Keep a sleeping machine paused when you reopen its chat",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90117,
+      "title": "perf(acpmux): store available_commands as interned CompactJson and skip parts payload in fingerprint check",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90117/hv-a322cf1120b9-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90108,
+      "title": "fix(webviews): guard keyboard modifiers, async copy/save/reconnect races, and pan drags (Wave 14)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90110,
+      "title": "fix(webviews): guard environment/source/diagram/password/review async switches and modifiers (Wave 15)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90072,
+      "title": "perf(webviews): cut agent-pane _acpmux/seen, _acpmux/resolve, readAhead events & brief-hide storms + trim hidden caches",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90072/hv-459c7065f67a-flow-after.mp4",
+      "source": "manual",
+      "note": "5 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90120,
+      "title": "perf(merge-drivers): Wave 2 Finale — fused pbxproj validator/sorter, single-resolve Cargo.lock check, fast baseline & capabilities merge",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89967,
+      "title": "perf(cmux-next): sever 11 Swift module dependency edges across Onboarding, BrowserTabs, ImportCards, AgentIntegrations, RemoteViewSessions, Apps, Server, MacScreen, FilesUI, and PagesTestSupport (Wave 23)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89967/hv-c4d6cff8bfae-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90102,
+      "title": "perf(webviews): zero-JSON injective keys across acpmux/cloud, passive touchend, live localStorage write-skip",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90102/hv-93c45de6dfad-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 89945,
+      "title": "perf(acpmux): cache read-only profile projections, gate read INFO log, and cap Tokio blocking pool",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89945/hv-ccd35d0764be-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90106,
+      "title": "perf(macos): cache tab/toolbar text and profile badge icons, eliminate remaining %02x String(format:)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90109,
+      "title": "perf(ci-tools): Wave 1 — batched cat-file in localize_changes, parallel/batched go & cached SPDX regexes in remote_daemon_notices, parallel compact & zero-copy media checks in android-parity-report",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90112,
+      "title": "perf(acpmux-sandbox): -86.6% proc-status reads, -46.7% fstatfs, 2.11x WritePolicy, supervisor.rs godfile split, 131->0 panic-ratchet (Wave 82)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90112/hv-81a9b14ed375-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90076,
+      "title": "fix(acpmux): fail fast on session/resume auth errors to preserve native session id",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90101,
+      "title": "perf(webviews): wave 47 — shared WeakMap-cached ui/mediaQuery across 20 hot 120Hz motion, scroll, and render call sites",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90098,
+      "title": "perf(webviews): cache renderFrameCSS by theme epoch, eliminate render-path JSON.stringify keys, and mark remaining resize/pointermove listeners passive",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90098/hv-560b62a76c94-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90095,
+      "title": "perf(webviews): reclaim 16MB githubReferences cache on hide and add live localStorage write-skip",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90095/hv-82ff66f716dd-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 90107,
+      "title": "perf(bundle): prune 191 unreferenced flag PNGs and 4 .wat sources from bundled uBlock Origin (-172 KiB logical / -844 KiB APFS)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90091,
+      "title": "perf(webviews): O(1) LRU cache eviction, fix diff-freshness double-fire, zero-JSON popup/toast keys, live localStorage write-skip",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90096,
+      "title": "perf(cmux-worktree-care): zero-alloc NeverDelete, -70.8% discovery syscalls, inventory.rs godfile split, 97->0 panic-ratchet (Wave 81)",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90096/hv-c1befa0916ff-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    }
+  ]
+}
