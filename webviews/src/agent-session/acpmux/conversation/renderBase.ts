@@ -63,7 +63,7 @@ export function renderFrameCSS(): string {
   const doc = document;
   const root = doc.documentElement;
   const epoch = frameThemeEpoch(doc);
-  const sig = `${root?.className ?? ""}${root?.getAttribute("data-theme") ?? ""}${root?.getAttribute("style") ?? ""}${doc.body?.getAttribute("style") ?? ""}`;
+  const sig = `${root?.className ?? ""}${root?.getAttribute("data-theme") ?? ""} ${root?.getAttribute("data-cmux-theme") ?? ""}${root?.getAttribute("style") ?? ""}${doc.body?.getAttribute("style") ?? ""}`;
   const cached = frameCssCache.get(doc);
   if (cached && cached.epoch === epoch && cached.sig === sig) return cached.css;
   const style = getComputedStyle(doc.body);
