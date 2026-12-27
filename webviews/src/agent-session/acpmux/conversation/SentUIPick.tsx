@@ -2,7 +2,7 @@
 // in the message's one body: the element and a snippet of its text, opening the whole report in place
 // with Collapse to fold it back (sentUIPickModel.ts). The text around each pick draws as `typed` does
 // (PromptText.tsx PromptTyped). Its own file, so the bubble's renderer changes by one line.
-import { Fragment, useContext, useLayoutEffect, type ReactNode } from "react";
+import { Fragment, useContext, useLayoutEffect, type ReactNode, useRef } from "react";
 import { BrowserPickChip } from "../composer/BrowserPickChip";
 import { isBrowserPick } from "../composer/browserPickModel";
 import { UIPickChip } from "../composer/UIPickChip";
@@ -22,12 +22,16 @@ export function SentUIPickChip({ slot, name, text }: { slot: string; name: strin
   const reveal = useContext(FindReveal);
   const needle = fold && reveal && reveal.rowId === fold.rowId ? reveal.needle : "";
   const hit = Boolean(needle && foldFind(text).includes(needle));
+  const openStateRef = useRef({ open, fold, setOpen });
   useLayoutEffect(() => {
-    if (!hit || (open && !fold?.collapsed)) return;
-    if (fold?.collapsed) fold.open();
-    setOpen(true);
+    openStateRef.current = { open, fold, setOpen };
+  });
+  useLayoutEffect(() => {
+    const state = openStateRef.current;
+    if (!hit || (state.open && !state.fold?.collapsed)) return;
+    if (state.fold?.collapsed) state.fold.open();
+    state.setOpen(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [hit, reveal]);
   // A browser pick draws as the composer drew it: its number and comment (BrowserPickChip.tsx).
   const Chip = isBrowserPick({ text }) ? BrowserPickChip : UIPickChip;

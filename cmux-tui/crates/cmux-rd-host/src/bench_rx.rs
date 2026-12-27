@@ -16,8 +16,6 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-/// How long the thread's wait lasts before it checks whether the viewer is gone.
-const STOP_POLL_MS: i32 = 100;
 /// A kernel stamp older than this is not believed (a wall clock step): read time instead.
 const MAX_AGE_NS: u64 = 1_000_000_000;
 
@@ -31,6 +29,9 @@ pub struct RxThread {
     rx: Receiver<Rx>,
     /// Readable while datagrams wait in `rx`: the viewer's poll(2) wakes on it.
     wake_read: OwnedFd,
+    /// Write end of the stop pipe: written in `Drop` to wake the rx thread immediately with
+    /// zero idle polling wakeups.
+    stop_write: OwnedFd,
     /// Set by the thread when it wrote a wake byte the viewer has not taken yet.
     pending: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -45,6 +46,7 @@ impl RxThread {
         sock.set_nonblocking(true)?;
         enable_kernel_stamps(sock.as_raw_fd());
         let (wake_read, wake_write) = pipe()?;
+        let (stop_read, stop_write) = pipe()?;
         let (tx, rx) = mpsc::channel();
         let pending = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
@@ -52,9 +54,9 @@ impl RxThread {
             let (pending, stop) = (pending.clone(), stop.clone());
             std::thread::Builder::new()
                 .name("bench-udp-rx".into())
-                .spawn(move || run(sock, tx, wake_write, pending, stop))?
+                .spawn(move || run(sock, tx, wake_write, stop_read, pending, stop))?
         };
-        Ok(Self { rx, wake_read, pending, stop, thread: Some(thread) })
+        Ok(Self { rx, wake_read, stop_write, pending, stop, thread: Some(thread) })
     }
 
     pub fn wake_fd(&self) -> RawFd {
@@ -84,6 +86,9 @@ impl RxThread {
 impl Drop for RxThread {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        let one = 1u8;
+        // SAFETY: writes one byte from a live local to a pipe this struct owns.
+        unsafe { libc::write(self.stop_write.as_raw_fd(), (&one as *const u8).cast(), 1) };
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -94,16 +99,24 @@ fn run(
     sock: UdpSocket,
     tx: Sender<Rx>,
     wake_write: OwnedFd,
+    stop_read: OwnedFd,
     pending: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
     let fd = sock.as_raw_fd();
+    let stop_fd = stop_read.as_raw_fd();
     let mut buf = vec![0u8; 65536];
     while !stop.load(Ordering::SeqCst) {
-        let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        // SAFETY: one valid pollfd.
-        if unsafe { libc::poll(&mut pfd, 1, STOP_POLL_MS) } <= 0 {
+        let mut pfds = [
+            libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: stop_fd, events: libc::POLLIN, revents: 0 },
+        ];
+        // SAFETY: two valid pollfd entries; infinite wait wakes on socket or stop pipe.
+        if unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) } <= 0 {
             continue;
+        }
+        if stop.load(Ordering::SeqCst) || pfds[1].revents != 0 {
+            break;
         }
         let mut queued = false;
         loop {

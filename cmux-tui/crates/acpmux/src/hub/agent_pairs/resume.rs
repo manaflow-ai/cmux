@@ -18,6 +18,14 @@ impl Hub {
     /// After a restart, before the guard checks an agent's message: the sender's log too. A
     /// pause the restart keeps may be only there (what the pair held for the sender), and the
     /// receiver's log is read already (`turns/prompt_entry.rs` `prompt_with`, `log_load.rs`).
+    /// Whether `pair_logs` will block to load or rehydrate the sender chat's log.
+    pub(in crate::hub) fn pair_logs_needs_load(&self, provenance: Option<&Value>) -> bool {
+        !self.logs_loaded()
+            && self.agent_message_sender(provenance).is_some_and(|sender| {
+                !self.session_log_loaded(&sender) || sender.read_meta(|m| m.cold.is_some())
+            })
+    }
+
     pub(in crate::hub) async fn pair_logs(self: &Arc<Self>, provenance: Option<&Value>) {
         if self.logs_loaded() {
             return;

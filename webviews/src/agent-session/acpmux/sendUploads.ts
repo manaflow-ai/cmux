@@ -5,6 +5,7 @@
 // `chat.upload.begin` carries that ticket, which the host holds while the upload runs instead of
 // spending a gesture (CmuxNextAgentPane AgentPaneModel+UploadHolds.swift). The prompt then goes
 // under the ticket.
+import { utf8Encoder } from "../../ui/utf8";
 import { savedAttachment, type ComposerAttachment } from "./attachments";
 import { uploadToMachine } from "./cloudUploads";
 import { translate } from "./i18n";
@@ -13,7 +14,7 @@ export type SendPrompt = { sessionId: string; promptId: string; ticket: string }
 export type SendUploadResult = { ticket: string; attachments: ComposerAttachment[] } | { error: string };
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-const uploadUtf8 = new TextEncoder();
+const uploadUtf8 = utf8Encoder;
 
 /// Uploads `chips` to the chat's machine under the Send's ticket (`prompt.ticket`, bound to
 /// `prompt.sessionId`) and answers each as the link to its copy, in its place (its id kept), with
