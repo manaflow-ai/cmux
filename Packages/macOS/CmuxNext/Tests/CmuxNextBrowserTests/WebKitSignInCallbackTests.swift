@@ -46,20 +46,23 @@ import Testing
         try await Self.until("the sign-in page loads") {
             (try? await page.evaluate("document.readyState === 'complete' && document.title", world: .page, gesture: .agent)) == .string("signin")
         }
-        for (way, script) in [
-            ("a server redirect", "location.href = '/back?wrong'"),
-            ("a script", "location.href = '\(Self.wrong)'"),
-            ("a page link", "document.querySelector('#link').click()"),
-            ("a link to a new window", "document.querySelector('#blank').click()"),
-            ("window.open", "window.open('\(Self.wrong)')"),
-            ("a sized popup", "window.open('\(Self.wrong)', 'p', 'width=320,height=240')"),
+        // `window.open` makes its page before it asks: that page is refused too, and signs nobody in.
+        for (way, script, opens) in [
+            ("a server redirect", "location.href = '/back?wrong'", 0),
+            ("a script", "location.href = '\(Self.wrong)'", 0),
+            ("a page link", "document.querySelector('#link').click()", 0),
+            ("a link to a new window", "document.querySelector('#blank').click()", 0),
+            ("window.open", "window.open('\(Self.wrong)')", 1),
+            ("a sized popup", "window.open('\(Self.wrong)', 'p', 'width=320,height=240')", 1),
         ] {
             judged = []
+            host.closeOpened()
             await run(script)
             try await Self.until("\(way) reaches the app") { !judged.isEmpty }
             #expect(judged == [Self.wrong] && routed.isEmpty && looked.isEmpty && host.closes == 0, "\(way): \(judged) \(routed) \(looked)")
+            #expect(host.opened.count == opens && host.links == 0, "\(way) opened \(host.opened.count) pages")
         }
-        #expect(host.opened == 0, "a refused callback opens no window")
+        host.closeOpened()
         // A frame of the page takes no part in the flow: its link is dropped before anyone is asked.
         judged = []
         await run("const f = document.createElement('iframe'); f.src = '\(Self.right)'; document.body.append(f)")
@@ -87,12 +90,19 @@ import Testing
         }
     }
 
+    /// Keeps the pages it is asked to show, as the app's tabs and popup windows do: a page nobody keeps has no
+    /// delegate to judge its link.
     final class Host: BrowserTabDelegate {
-        private(set) var closes = 0, opened = 0
+        private(set) var closes = 0, links = 0, opened: [any BrowserTab] = []
+        func closeOpened() {
+            opened.forEach { $0.close() }
+            opened = []
+        }
         func browserTab(_ tab: any BrowserTab, didRequest intent: BrowserTabIntent) {
             switch intent {
             case .close: closes += 1
-            case .openPopup, .adoptTab, .openURL: opened += 1
+            case .openPopup(let child, _), .adoptTab(let child, _): opened.append(child)
+            case .openURL: links += 1
             default: break
             }
         }
