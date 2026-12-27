@@ -8,13 +8,14 @@
 //! Before, a move to a machine without the chat's key showed only at the start there (step 4's
 //! `manifest-env` line), after the chat had moved. Off unless `ACPMUX_SESSION_MANIFEST=1` here.
 
+use super::admission::configured_numbered_profile;
 use super::*;
 
 impl Hub {
     /// Checks cached harness auth on this destination during `_acpmux/transfer_preflight`.
     /// Fails closed with `transfer.auth` when this machine is known to be signed out or expired
-    /// for the target harness — never copying OAuth tokens across machines. Unknown/unprobed
-    /// health stays non-blocking so offline or freshly-started daemons remain usable.
+    /// for the target harness. Numbered Antigravity profiles need their own positive check.
+    /// Other harnesses keep accepting an unknown result on a freshly started daemon.
     /// Enriches a `_acpmux/transfer_preflight` answer with destination auth verification
     /// (failing closed on `SignedOut`/`Expired`, never copying OAuth tokens) and `envLacking`.
     pub(in crate::hub) async fn preflight_check_env_and_auth(
@@ -23,7 +24,11 @@ impl Hub {
         as_harness: Option<&str>,
         answer: &mut Value,
     ) -> Result<(), RpcError> {
-        if let Some(auth) = self.preflight_auth_check(manifest, as_harness)? {
+        let auth = {
+            let cfg = self.config.read().await;
+            self.preflight_auth_check(&cfg, manifest, as_harness)?
+        };
+        if let Some(auth) = auth {
             answer.set("auth", json!(auth));
         }
         let lacking = self.env_lacking_here(manifest, as_harness).await;
@@ -35,6 +40,7 @@ impl Hub {
 
     pub(in crate::hub) fn preflight_auth_check(
         &self,
+        cfg: &crate::config::Config,
         manifest: &Value,
         as_harness: Option<&str>,
     ) -> Result<Option<&'static str>, RpcError> {
@@ -47,10 +53,30 @@ impl Hub {
         }
         let rows = self.health.rows();
         let agent = crate::config::name_agent(harness);
-        let row = rows
-            .iter()
-            .find(|r| r.id == harness)
-            .or_else(|| rows.iter().find(|r| crate::config::name_agent(&r.id) == agent));
+        let exact = rows.iter().find(|r| r.id == harness);
+        if configured_numbered_profile(cfg, harness).is_some()
+            && exact.is_none_or(|r| r.auth == Auth::Unknown)
+        {
+            return Err(transfer_error(
+                "auth",
+                format!(
+                    "Cannot confirm the sign-in for {harness:?} on this machine. Check that profile before moving the chat."
+                ),
+            ));
+        }
+        let row = exact.or_else(|| {
+            // Removed aliases lose their family before the health cache refreshes.
+            let antigravity = agent == "antigravity"
+                || cfg
+                    .harnesses
+                    .get(harness)
+                    .is_some_and(|p| crate::config::base_agent(harness, p) == "antigravity");
+            rows.iter().find(|r| {
+                crate::config::name_agent(&r.id) == agent
+                    && (!antigravity || cfg.harnesses.contains_key(&r.id))
+                    && configured_numbered_profile(cfg, &r.id).is_none()
+            })
+        });
         let Some(row) = row else {
             return Ok(None);
         };
