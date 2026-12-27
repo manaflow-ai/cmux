@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52078703163",
+  "recorded_at": "2026-12-27T08:14:26Z",
+  "reason": "cmux-tui 0d37564b7909 changes the image's cmux-tui (pinned 56b34a6d70cc)",
+  "dry_run": false,
+  "cmux_tui": "0d37564b790937454546e4d70abe40a83126f83b",
+  "fixes": [
+    {
+      "sha": "0d37564b790937454546e4d70abe40a83126f83b",
+      "mergedAt": "2026-12-27T07:49:55Z",
+      "subject": "perf(cmux-rd-engine): unified FrameHistory with buffer recycling, flat StreamMap, zero-alloc poll/probe_tails/p90 RTT, and 1->0 indexing ratchet (#89953)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T08:14:26Z",
+    "snapshot_id": "sh-1cbfd7503ff040998f6451eb98caec09",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52078703163): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "82b9abf677580be5906ec8f05b6b71d6e009f19f",
+    "image": "cloud-native-auto-0d37564b-52078703163-1",
+    "revision": "ci-52078703163-1",
+    "at": "2026-12-27T08:14:26Z"
+  },
+  "rolled_back": false
+}
