@@ -37,7 +37,6 @@ struct MachineLookupTests {
     static let automatic: [String: Int] = [
         "AppServices+BrowserDRMFallbackHost": 3,
         "AppServices+Hibernation": 1,
-        "AppServices+WorkspaceHibernationHost": 1,
         "BrowserHistoryStarts+Page": 2,
         "BrowserProfiles/BrowserProfileService+Tabs": 2,
         "Hibernation/AgentPageHibernation": 2,
