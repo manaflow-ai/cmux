@@ -1190,17 +1190,23 @@ function lastScrollAt(): number {
 
 /// Hidden pages' first-frame work (snapshot, prompt index); one visibility listener.
 const waitingForShow = new Set<() => void>();
+let stopWaitingForShow: (() => void) | undefined;
 function waitForShow(wait: () => void): void {
-  if (waitingForShow.size === 0) document.addEventListener("visibilitychange", drawShown);
+  if (waitingForShow.size === 0 && typeof document !== "undefined") {
+    stopWaitingForShow = onPageVisibilityChange(() => drawShown(), document);
+  }
   waitingForShow.add(wait);
 }
 function stopWaiting(wait: () => void): void {
-  if (waitingForShow.delete(wait) && waitingForShow.size === 0)
-    document.removeEventListener("visibilitychange", drawShown);
+  if (waitingForShow.delete(wait) && waitingForShow.size === 0) {
+    stopWaitingForShow?.();
+    stopWaitingForShow = undefined;
+  }
 }
 function drawShown(): void {
   if (!pageShown()) return;
-  document.removeEventListener("visibilitychange", drawShown);
+  stopWaitingForShow?.();
+  stopWaitingForShow = undefined;
   const due = [...waitingForShow];
   waitingForShow.clear();
   for (const wait of due) wait();
@@ -1278,7 +1284,7 @@ function afterPaint(run: () => void): () => void {
   let frame: number | undefined;
   let task: ReturnType<typeof setTimeout> | undefined;
   let done = false;
-  const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+  const hidden = () => !pageShown();
   const stop = () => {
     done = true;
     if (frame !== undefined) cancelAnimationFrame(frame);

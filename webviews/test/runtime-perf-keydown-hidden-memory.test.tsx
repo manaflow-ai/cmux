@@ -30,6 +30,7 @@ import {
 } from "../src/agent-session/acpmux/conversation/incrementalMarkdown";
 import { readDomSelection } from "../src/agent-session/acpmux/markdownFieldModel";
 import { PAGE_HIDDEN_ATTRIBUTE } from "../src/ui/spinnerClock";
+import { nextFrame } from "../src/agent-session/acpmux/direct";
 import { isPageHidden, onPageVisibilityChange } from "../src/ui/visibleInterval";
 
 afterEach(() => {
@@ -208,6 +209,43 @@ describe("hidden-page memory trims", () => {
       dom.window.close();
     }
   });
+
+  test("nextFrame deferred by data-cmux-page-hidden runs when the attribute is removed while visibilityState stays visible", async () => {
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+    const g = globalThis as unknown as Record<string, unknown>;
+    const prevDoc = g.document;
+    const prevRaf = g.requestAnimationFrame;
+    const prevCaf = g.cancelAnimationFrame;
+    g.document = dom.window.document;
+    const frames: Array<() => void> = [];
+    g.requestAnimationFrame = (cb: () => void) => frames.push(cb);
+    g.cancelAnimationFrame = () => {};
+
+    let ran = 0;
+    let cancel: (() => void) | undefined;
+    try {
+      dom.window.document.documentElement.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "");
+      cancel = nextFrame(() => {
+        ran += 1;
+      });
+      // Hidden via attribute: no rAF queued yet.
+      expect(frames.length).toBe(0);
+      expect(ran).toBe(0);
+
+      // Removing data-cmux-page-hidden (while visibilityState remains "visible") wakes waitForShow and queues rAF.
+      dom.window.document.documentElement.removeAttribute(PAGE_HIDDEN_ATTRIBUTE);
+      await Promise.resolve();
+      expect(frames.length).toBe(1);
+      frames.shift()!();
+      expect(ran).toBe(1);
+    } finally {
+      cancel?.();
+      g.document = prevDoc;
+      g.requestAnimationFrame = prevRaf;
+      g.cancelAnimationFrame = prevCaf;
+      dom.window.close();
+    }
+  });
 });
 
 describe("composer keydown hot path", () => {
@@ -267,7 +305,21 @@ describe("composer keydown hot path", () => {
     expect(forceFlushes).toBe(1);
     expect(flushes).toBe(1);
 
-    // 4. Fallback when internal currentSelection / domSelectionRange are absent -> still flushes safely.
+    // 4. Queued DOM mutations present even while selection matches -> calls flush().
+    readDomSelection({
+      domSelectionRange: () => range,
+      domObserver: {
+        flushingSoon: -1,
+        queue: [{}],
+        currentSelection: { eq: () => true },
+        flush: () => {
+          flushes += 1;
+        },
+      },
+    });
+    expect(flushes).toBe(2);
+
+    // 5. Fallback when internal currentSelection / domSelectionRange are absent -> still flushes safely.
     readDomSelection({
       domObserver: {
         flush: () => {
@@ -275,6 +327,6 @@ describe("composer keydown hot path", () => {
         },
       },
     });
-    expect(flushes).toBe(2);
+    expect(flushes).toBe(3);
   });
 });
