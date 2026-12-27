@@ -10,7 +10,7 @@ impl Supervisor {
             self.timers.cancel(timer);
         }
         let Some(every) = widget.every.filter(|_| widget.visible) else { return };
-        let now_ms = super::supervisor::now_ms();
+        let now_ms = super::super::supervisor::now_ms();
         // A boundary not yet ticked for stays the target (one passed while hidden ticks at once).
         // A clock set back leaves the boundary too far ahead: aim at the next one from now.
         if widget.due_ms <= widget.last_tick_ms
@@ -38,7 +38,7 @@ impl Supervisor {
             return;
         }
         widget.timer = None;
-        let now_ms = super::supervisor::now_ms();
+        let now_ms = super::super::supervisor::now_ms();
         // Armed for at most MAX_ARM: until the wall clock reaches the boundary, only re-arm.
         if now_ms >= widget.due_ms {
             self.send_tick_locked(&mut inner, key, now_ms);
@@ -48,7 +48,7 @@ impl Supervisor {
 
     /// Moves `key`'s clock to `now_ms` in its host, when the host runs (a starting or restarting
     /// host mounts it fresh, with a fresh clock).
-    fn send_tick_locked(&self, inner: &mut Inner, key: &MountKey, now_ms: u64) {
+    pub(super) fn send_tick_locked(&self, inner: &mut Inner, key: &MountKey, now_ms: u64) {
         let Some(mount) = inner.mounts.get_mut(key) else { return };
         let Some(widget) = mount.widget.as_mut() else { return };
         widget.last_tick_ms = now_ms;
@@ -142,7 +142,7 @@ impl Supervisor {
 
     /// Mounts `key` again in its host: its first batch replaces the stale tree the page kept (and
     /// any ops held for it), at frame rate.
-    fn widget_remount_locked(&self, inner: &mut Inner, key: &MountKey) -> Vec<Out> {
+    pub(super) fn widget_remount_locked(&self, inner: &mut Inner, key: &MountKey) -> Vec<Out> {
         let Some(mount) = inner.mounts.get_mut(key) else { return vec![] };
         mount.reset = true;
         mount.budget.clear_pending();
@@ -168,7 +168,7 @@ impl Supervisor {
     pub(crate) fn widget_tick_now(&self, client: u64, mount_id: &str) {
         let key = MountKey { client, mount_id: mount_id.to_string() };
         let mut inner = self.inner.lock().recover_poison();
-        self.send_tick_locked(&mut inner, &key, super::supervisor::now_ms());
+        self.send_tick_locked(&mut inner, &key, super::super::supervisor::now_ms());
     }
 
     /// Test hook: whether a widget mount has its next tick armed (`None`: no such widget).
@@ -248,7 +248,8 @@ pub(super) fn read_layout(dir: &std::path::Path) -> Result<Layout, std::io::Erro
     Ok(match serde_json::from_slice::<Layout>(&raw) {
         Ok(layout) => layout,
         Err(error) => {
-            let aside = dir.join(format!("{LAYOUT_FILE}.bad-{}", super::supervisor::now_ms()));
+            let aside =
+                dir.join(format!("{LAYOUT_FILE}.bad-{}", super::super::supervisor::now_ms()));
             let kept = std::fs::rename(&path, &aside);
             eprintln!(
                 "cmux-tui: widget layout {} does not read ({error}); kept as {} ({kept:?}), starting empty",

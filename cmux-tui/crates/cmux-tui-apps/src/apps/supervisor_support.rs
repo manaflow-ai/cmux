@@ -14,7 +14,7 @@ impl Supervisor {
 
     /// Read an installed app's `cmux.keys` overrides only when its catalog
     /// actually declares page keys. Other apps never open storage on list.
-    fn page_key_overrides(&self, inner: &Inner, app: &str) -> Option<Value> {
+    pub(super) fn page_key_overrides(&self, inner: &Inner, app: &str) -> Option<Value> {
         let installed = inner.mirror.apps.get(app).is_some_and(|r| r.installed);
         if !installed || !inner.catalog.packages.get(app).is_some_and(Package::has_page_keys) {
             return None;
@@ -25,7 +25,7 @@ impl Supervisor {
             .call(
                 app,
                 "app.storage.get",
-                &json!({ "key": super::page_keys::OVERRIDES_KEY }),
+                &json!({ "key": super::super::page_keys::OVERRIDES_KEY }),
                 Self::synced_locked(inner, app),
             )
             .ok()?;

@@ -99,14 +99,14 @@ pub(super) enum Wake {
 pub(super) struct Burst {
     /// It held a `Wake::Folder`, or a watched folder itself was removed or
     /// renamed: the folders are armed again.
-    folder: bool,
+    pub(super) folder: bool,
     /// The package folders its events name; every folder when it held a
     /// folder hint, a lost-events signal or an event on a watched folder.
-    scope: Scope,
+    pub(super) scope: Scope,
 }
 
 impl Burst {
-    fn add(
+    pub(super) fn add(
         &mut self,
         wake: Wake,
         relevant: &dyn Fn(&Path) -> bool,
@@ -167,7 +167,7 @@ impl Folders {
     /// Watches each folder in `dirs` that exists, dropping its old watch
     /// first: a renamed folder keeps its watch, and its events would come
     /// under this path.
-    fn arm(&mut self, watcher: &mut impl notify::Watcher, dirs: &[PathBuf]) {
+    pub(super) fn arm(&mut self, watcher: &mut impl notify::Watcher, dirs: &[PathBuf]) {
         for dir in dirs {
             if self.0.remove(dir) {
                 let _ = watcher.unwatch(dir);
@@ -263,7 +263,7 @@ pub(super) fn is_change(
 /// as default, the class such a thread runs at). A thread already above
 /// user-initiated (a connection carrying the person's keys,
 /// `server/input_qos.rs`) keeps its class. Off macOS it only runs `work`.
-fn on_screen<T>(work: impl FnOnce() -> T) -> T {
+pub(super) fn on_screen<T>(work: impl FnOnce() -> T) -> T {
     #[cfg(target_os = "macos")]
     {
         use libc::qos_class_t::{

@@ -1,4 +1,5 @@
 use super::*;
+use crate::panic_free::RecoverPoison;
 
 impl Supervisor {
     pub(crate) fn server_exit(&self, app: &str, generation: u64, exit: Exit) {
@@ -58,7 +59,7 @@ impl Supervisor {
             (outs, gone)
         };
         if let Some(tmp) = gone {
-            super::server_tmp::remove_server_tmp(&tmp);
+            super::super::server_tmp::remove_server_tmp(&tmp);
         }
         self.emit(outs);
     }
@@ -152,13 +153,13 @@ impl Supervisor {
             "this daemon has no state directory, so app servers do not run here".to_string()
         })?;
         let namespace = cmux_app_manifest::app_namespace(app);
-        let tmp = super::server_tmp::server_tmp_dir(&base, &namespace)?;
+        let tmp = super::super::server_tmp::server_tmp_dir(&base, &namespace)?;
         Ok((base.join("apps-data").join(&namespace), tmp))
     }
 
     /// Creates the server's directories and returns its environment (the
     /// allowlist in the module docs).
-    fn prepare_server_env(
+    pub(super) fn prepare_server_env(
         &self,
         inner: &Inner,
         app: &str,
@@ -200,7 +201,7 @@ impl Supervisor {
             }
         }
         // The socket folder is a trust boundary: checked before it is emptied and after it is made.
-        super::server_tmp::fresh_server_tmp(&tmp)
+        super::super::server_tmp::fresh_server_tmp(&tmp)
             .map_err(|e| ApiError::new("apps.server_failed", format!("server directories: {e}")))?;
         let mut env = vec![
             ("CMUX_APP_ID".to_string(), app.to_string()),
@@ -218,7 +219,7 @@ impl Supervisor {
     pub(crate) fn remove_server_dirs(&self, app: &str) {
         if let Ok((data, tmp)) = self.server_dirs(app) {
             let _ = std::fs::remove_dir_all(data);
-            super::server_tmp::remove_server_tmp(&tmp);
+            super::super::server_tmp::remove_server_tmp(&tmp);
         }
     }
 }

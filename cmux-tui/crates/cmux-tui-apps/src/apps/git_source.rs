@@ -932,9 +932,6 @@ impl GitSource {
     }
 }
 
-/// `sources.json`: the installed git apps, and the tree digest of every
-/// commit fetched (kept after an uninstall, so a reinstall is checked).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 /// Longest a custom host's `git fetch` and `git archive` may take in all.
 const GIT_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 

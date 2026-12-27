@@ -1,5 +1,8 @@
 use super::*;
 
+/// `sources.json`: the installed git apps, and the tree digest of every
+/// commit fetched (kept after an uninstall, so a reinstall is checked).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     #[serde(default)]
     pub apps: BTreeMap<String, GitSource>,

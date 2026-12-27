@@ -12,7 +12,7 @@ fn every_bundled_first_party_app_loads_and_is_installed_by_default() {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|dir| dir.join("BUNDLED").is_file())
         .map(|dir| {
-            let file = super::catalog::manifest_file(&dir, true);
+            let file = super::super::catalog::manifest_file(&dir, true);
             let manifest: Value =
                 serde_json::from_str(&std::fs::read_to_string(dir.join(file)).expect("manifest"))
                     .expect("json");
@@ -47,7 +47,7 @@ fn every_bundled_first_party_app_loads_and_is_installed_by_default() {
         Box::new(Arc::new(FakeRouter::default())),
         Box::new(Arc::new(FakeFetcher::default())),
     );
-    let catalog = super::catalog::load(&Sources {
+    let catalog = super::super::catalog::load(&Sources {
         first_party: Some(tree),
         bundled: vec![],
         extra: vec![],
