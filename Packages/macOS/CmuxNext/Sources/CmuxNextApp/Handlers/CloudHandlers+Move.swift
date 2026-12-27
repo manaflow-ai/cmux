@@ -26,24 +26,25 @@ extension CloudHandlers {
         bindSSHMove(into: registry, context: context)
     }
     static func bindSSHMove(into registry: ActionRegistry, context: AppActionContext) {
-        let services = context.services; var moveChoices: [ActionEnumCase] = []; var pausedCloudTargets: [String: String?] = [:]
+        let services = context.services; var moveChoices: [ActionEnumCase] = [], pausedCloudTargets: [String: String?] = [:]
         let previousSuggestions = registry.argumentSuggestions
         registry.argumentSuggestions = { source in source == "chatMoveTargets" ? moveChoices : (previousSuggestions?(source) ?? []) }
         registry.bindEffect("agent.moveToMachine") { invocation in
             guard !isAgent(invocation) else { return .refused(SSHChatMoveStrings.personOnly) }
             guard let (tab, _) = context.daemonTab(invocation) else { return .done }
             let key = services.agentTabs.tabKey(of: tab)
-            let record = services.agentTabs.record(for: key)?.record ?? AgentSessionRef(host: "", session: services.agentTabs.sessions[key])
-            let target = invocation.string("machine")?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            guard let acpmux = QuitAgents.environment(services), var mutableRecord = services.agentTabs.record(for: key)?.record else { return .refused(SSHChatMoveStrings.failed) }; mutableRecord.session = mutableRecord.session ?? services.agentTabs.sessions[key]
+            let record = mutableRecord, target = invocation["machine"]?.stringValue
+            let interactive = !registry.isCapturingRefusal && !invocation.viaControlSocket && invocation.origin == .user
+            if target == nil && !interactive { return .refused(SSHChatMoveStrings.failed) }
+            var pinned = invocation.onMachine(key.machine); pinned.target = ActionTargetRef(kind: .tab, id: key.key)
             let options = CloudMoveTargetRules.MoveOptions(
-                afterTurn: invocation.bool("afterTurn") ?? false, interrupt: invocation.bool("interrupt") ?? false,
-                carryChanges: invocation.bool("carryChanges") ?? false, leaveDirty: invocation.bool("leaveDirty") ?? false, dryRun: invocation.bool("dryRun") ?? false)
-            guard !(options.afterTurn && options.interrupt), !(options.carryChanges && options.leaveDirty) else { return .refused(SSHChatMoveStrings.conflictingOptions) }
-            let pinned = ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key), arguments: invocation.arguments, origin: invocation.origin).onMachine(key.machine)
-            let interactive = invocation.origin == .user || invocation.origin == .shortcut
-            return .work {
+                afterTurn: invocation["afterTurn"]?.boolValue == true, interrupt: invocation["interrupt"]?.boolValue == true,
+                carryChanges: invocation["carryChanges"]?.boolValue == true, leaveDirty: invocation["leaveDirty"]?.boolValue == true, dryRun: invocation["dryRun"]?.boolValue == true)
+            // action-wait-allow: acpmux moves the chat over ssh (another process); where it went is known only once the move answers
+            return .waiting(.externalProcess) {
                 _ = await services.devices.readDevicesIfNeeded()
-                guard let chat = CloudMoveTargets.chat(record: record, machine: key.machine, services: services), let acpmux = QuitAgents.environment(services) else { return ActionWorkFailure(SSHChatMoveStrings.failed) }
+                guard let chat = CloudMoveTargets.chat(record: record, machine: key.machine, services: services) else { return ActionWorkFailure(SSHChatMoveStrings.failed) }
                 let peerList = AcpmuxPeerList(socketPath: acpmux.socketPath), peerStates = CloudMoveTargets.peerStates((try? await peerList.peers()) ?? [])
                 if target == nil {
                     var params: [String: any Sendable] = [:]; let peers = peerStates.map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url) }
@@ -61,11 +62,8 @@ extension CloudHandlers {
                     runMove: { await run.run($0, to: $1, peers: $2, options: $3) })
                 if result.wokePausedTarget { pausedCloudTargets.removeValue(forKey: destination.lowercased()) }
                 if result.cancelled { return nil }
-                guard let moved = result.movedSession else { return ActionWorkFailure(result.errorMessage ?? SSHChatMoveStrings.failed) }
-                if options.dryRun { return nil }
-                guard (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else {
-                    if interactive { flow.closeToast(id: toastID) }; return ActionWorkFailure(SSHChatMoveStrings.tabFailed)
-                }
+                guard let moved = result.movedSession else { return ActionWorkFailure(result.errorMessage ?? SSHChatMoveStrings.failed) }; if options.dryRun { return nil }
+                guard (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else { if interactive { flow.closeToast(id: toastID) }; return ActionWorkFailure(SSHChatMoveStrings.tabFailed) }
                 try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
                 if interactive { flow.showToast(id: toastID, message: SSHChatMoveStrings.moved(destination), working: false, tone: .success) }
                 return nil
