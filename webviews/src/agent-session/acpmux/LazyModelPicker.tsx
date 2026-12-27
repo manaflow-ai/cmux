@@ -17,7 +17,7 @@ import { Icon } from "./icons/Icon";
 import { loadModelPicker, loadedModelPicker } from "./lazyAgentPaneChunks";
 import { setModelChipIcon, useModelChipIcon } from "./modelChipIcon";
 import type { ModelPickerProps } from "./modelPickerLayout";
-import { withoutVendor } from "./modelPickerModel";
+import { uniqueHarnesses, withoutVendor } from "./modelPickerModel";
 import {
   ChatViewParked,
   openAccountsSwitcher,
@@ -79,12 +79,24 @@ export function LazyModelPicker(props: ModelPickerProps) {
     return <LoadedModelPicker {...props} />;
   }
 
+  const harnesses = uniqueHarnesses(props.catalog.filter((entry) => entry.id !== "unii" || props.harness === "unii"));
+  const currentEntry = harnesses.find((entry) => entry.ids.includes(props.harness ?? ""));
+  const current = currentEntry ?? harnesses[0];
   const held = props.fork?.held;
-  const switchingTo = props.switching;
-  const current = props.catalog.find((entry) => entry.id === props.harness);
-  const heldEntry = held ? props.catalog.find((entry) => entry.id === held.harness) : undefined;
+  const heldEntry = held
+    ? (harnesses.find((entry) => entry.ids.includes(held.harness)) ??
+      harnesses.find((entry) => props.profiles?.[entry.id]?.some((profile) => profile.id === held.harness)))
+    : undefined;
+  // Match ModelPicker.tsx: a switch the summary already runs draws its picked model face,
+  // and a switch to another harness resolves its merged HarnessChoice mark.
+  const switchingTo =
+    props.switching && props.switching.harness !== props.harness && !current?.ids.includes(props.switching.harness)
+      ? props.switching
+      : undefined;
   const switchingMark = switchingTo
-    ? (switchingTo.mark ?? props.catalog.find((entry) => entry.id === switchingTo.harness)?.mark ?? switchingTo.harness)
+    ? (switchingTo.mark ??
+      harnesses.find((entry) => entry.ids.includes(switchingTo.harness))?.mark ??
+      switchingTo.harness)
     : undefined;
   const face = switchingTo
     ? harnessFace(switchingMark, switchingTo.name)
