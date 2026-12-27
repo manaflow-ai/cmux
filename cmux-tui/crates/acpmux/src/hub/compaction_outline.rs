@@ -484,7 +484,7 @@ impl Hub {
                         return true;
                     }
                     if let Some(ref ks) = kind_refs
-                        && !ks.iter().any(|k| *k == e.kind.as_str())
+                        && !ks.contains(&e.kind.as_str())
                     {
                         return true;
                     }
