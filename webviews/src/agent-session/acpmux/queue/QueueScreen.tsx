@@ -208,7 +208,7 @@ export function QueueScreen({
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    if (event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const command = queueCommand(event);
     if (!command) return;
     const handled = (() => {
@@ -594,8 +594,9 @@ function CommentBox({
         aria-label={t("waiting.pr.changes")}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
           event.stopPropagation();
-          if (event.nativeEvent.isComposing) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Escape") {
             event.preventDefault();
             onCancel();
