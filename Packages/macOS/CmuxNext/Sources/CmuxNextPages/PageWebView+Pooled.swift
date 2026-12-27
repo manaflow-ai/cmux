@@ -1,6 +1,7 @@
 import CmuxNextErrorCapture
 import AppKit
 import CmuxNextDesign
+public import CmuxNextPageContract
 public import CmuxNextSettings
 public import WebKit
 

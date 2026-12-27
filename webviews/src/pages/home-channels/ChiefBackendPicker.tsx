@@ -670,14 +670,12 @@ function useIsDarkSurface(): boolean {
       if (explicit === "light") return false;
       if (explicit === "dark") return true;
     }
-    const media = typeof window !== "undefined" ? getMediaQuery("(prefers-color-scheme: dark)", window) : undefined;
-    return media ? media.matches : true;
+    return getMediaQuery("(prefers-color-scheme: dark)")?.matches ?? true;
   };
   const [dark, setDark] = useState(read);
   useEffect(() => {
     const update = () => setDark(read());
-    const media =
-      typeof window !== "undefined" ? (getMediaQuery("(prefers-color-scheme: dark)", window) ?? null) : null;
+    const media = getMediaQuery("(prefers-color-scheme: dark)");
     media?.addEventListener?.("change", update);
     const stopRoot =
       typeof document !== "undefined" ? observeRootAttributes(document, ["data-theme", "style"], update) : undefined;

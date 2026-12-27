@@ -10,6 +10,7 @@
 // Nothing here calls GitHub. The host answers from its own cache and reads gh in the background
 // (pullRequestStore.ts, AgentReplyPullRequests); when its answer is not fresh the card prints how
 // old it is instead of an error.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useState, type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 import { FILE_KINDS, kindTotals, type FileKind } from "../../../fileKinds";
 import { usePaneLanguage, useT, type PaneLanguage, type StringKey, type Translate } from "../i18n";
@@ -203,7 +204,7 @@ function fadePlays(): boolean {
   if (typeof document === "undefined") return false;
   const motion = document.documentElement.dataset;
   if ([motion.agentMotion, motion.cmuxMotion].some((value) => value === "off" || value === "reduced")) return false;
-  return !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return !prefersReducedMotion();
 }
 
 type PlaceholderRow = "status" | "who" | "changes" | "branches" | "labels";

@@ -3,6 +3,7 @@
 // screen or just past it. acpmux keeps each sentence by the hunk's content hash, so a reopened
 // diff runs nothing and a changed hunk is asked again alone; this page keeps what it was told
 // by the same content, so scrolling back asks nothing.
+import { utf8ExceedsBytes } from "../ui/utf8";
 //
 // At most `MAX_IN_FLIGHT` asks run at once. A hunk that leaves the window before its turn is
 // dropped from the queue, never sent.
@@ -217,7 +218,7 @@ export class SummaryStore {
       this.wanted = this.wanted.filter((wanted) => wanted.key !== ref.key);
       this.pump();
     };
-    const tooBig = new TextEncoder().encode(ref.patch).length > MAX_PATCH_BYTES;
+    const tooBig = utf8ExceedsBytes(ref.patch, MAX_PATCH_BYTES);
     if (tooBig) {
       queueMicrotask(() => finish({ kind: "failed" }));
       return;

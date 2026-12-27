@@ -47,32 +47,82 @@ extension Shortcut {
     /// private-use character (NSEvent's function keys: Home, Page Up, F5) gets its menu
     /// glyph or name here: drawn as itself, the private-use character is a box or nothing.
     public var keyGlyph: String {
+        let utf8 = key.utf8
+        if utf8.count == 1, let byte = utf8.first {
+            if byte >= 0x61 && byte <= 0x7A { return String(UnicodeScalar(byte &- 32)) }
+            switch byte {
+            case 0x0D: return "↩"
+            case 0x09: return "⇥"
+            case 0x1B: return "⎋"
+            case 0x08, 0x7F: return "⌫"
+            case 0x20: return String(localized: "shortcut.key.space", defaultValue: "Space", bundle: .localizedModule)
+            default: return byte < 0x80 ? key : key.uppercased()
+            }
+        }
         if let number = functionKeyNumber { return "F\(number)" }
         return switch key {
         case Self.upArrowKey: "↑"
         case Self.downArrowKey: "↓"
         case Self.leftArrowKey: "←"
         case Self.rightArrowKey: "→"
-        case Self.returnKey: "↩"
-        case Self.tabKey: "⇥"
-        case Self.escapeKey: "⎋"
-        case Self.deleteKey, "\u{7F}": "⌫"
         case Self.forwardDeleteKey: "⌦"
         case Self.homeKey: "↖"
         case Self.endKey: "↘"
         case Self.pageUpKey: "⇞"
         case Self.pageDownKey: "⇟"
         case Self.clearKey: "⌧"
-        case Self.spaceKey: String(localized: "shortcut.key.space", defaultValue: "Space", bundle: .localizedModule)
-        default: key.uppercased()
+        default: Self.uppercaseASCIIFast(key)
         }
     }
 
+    private static func uppercaseASCIIFast(_ text: String) -> String {
+        var hasLowercase = false
+        for byte in text.utf8 {
+            if byte >= 0x80 { return text.uppercased() }
+            if byte >= 0x61 && byte <= 0x7A { hasLowercase = true }
+        }
+        return hasLowercase ? text.uppercased() : text
+    }
+
     /// Separate keycaps, for rendering one badge per key: `["⇧", "⌘", "P"]`.
-    public var keycaps: [String] { modifierGlyphs + [keyGlyph] }
+    public var keycaps: [String] {
+        var result: [String] = []
+        result.reserveCapacity(5)
+        if modifiers.contains(.control) { result.append("⌃") }
+        if modifiers.contains(.option) { result.append("⌥") }
+        if modifiers.contains(.shift) { result.append("⇧") }
+        if modifiers.contains(.command) { result.append("⌘") }
+        result.append(keyGlyph)
+        return result
+    }
 
     /// Compact menu-style text: `⇧⌘P`.
-    public var displayString: String { keycaps.joined() }
+    public var displayString: String {
+        var result = ""
+        result.reserveCapacity(16)
+        if modifiers.contains(.control) { result.append("⌃") }
+        if modifiers.contains(.option) { result.append("⌥") }
+        if modifiers.contains(.shift) { result.append("⇧") }
+        if modifiers.contains(.command) { result.append("⌘") }
+        let utf8 = key.utf8
+        if utf8.count == 1, let byte = utf8.first {
+            if byte >= 0x61 && byte <= 0x7A {
+                result.unicodeScalars.append(UnicodeScalar(byte &- 32))
+                return result
+            }
+            switch byte {
+            case 0x0D: result.append("↩"); return result
+            case 0x09: result.append("⇥"); return result
+            case 0x1B: result.append("⎋"); return result
+            case 0x08, 0x7F: result.append("⌫"); return result
+            case 0x20: result.append(String(localized: "shortcut.key.space", defaultValue: "Space", bundle: .localizedModule)); return result
+            default:
+                if byte < 0x80 { result.append(key); return result }
+            }
+        }
+        result.append(keyGlyph)
+        return result
+    }
 
     /// Words that let a search for "cmd shift p" or "command d" find this
     /// shortcut.

@@ -96,7 +96,7 @@ function currentTheme(): string {
       ? true
       : scheme === "light"
         ? false
-        : (getMediaQuery("(prefers-color-scheme: dark)", window)?.matches ?? true);
+        : (getMediaQuery("(prefers-color-scheme: dark)")?.matches ?? true);
   return dark ? DARK_THEME : LIGHT_THEME;
 }
 
@@ -177,7 +177,7 @@ export function MonacoFilePane({
     let cancelled = false;
     const disposables: Monaco.IDisposable[] = [];
 
-    const scheme = getMediaQuery("(prefers-color-scheme: dark)", window) ?? null;
+    const scheme = getMediaQuery("(prefers-color-scheme: dark)");
     const syncTheme = () => monacoRef.current?.editor.setTheme(currentTheme());
     scheme?.addEventListener("change", syncTheme);
     const stopRoot = observeRootAttributes(
