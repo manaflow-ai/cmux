@@ -289,13 +289,13 @@ public final class CloudAuth {
         // Every open here follows the person's Sign In, so the browser comes to the front:
         // opened behind cmux, the click looked dead (2026-10-31). The open never blocks (cx-050n).
         let openExternalURL: @MainActor @Sendable (URL) -> Bool = { url in
-            guard !useCaptureFixture else { return false }
+            guard !useCaptureFixture, configuration.callbackComesBack() else { return false }
             return NSWorkspace.shared.openInForeground(url)
         }
         #else
         let sessionFactory: any HostBrowserAuthSessionFactory = ASWebBrowserAuthSessionFactory(anchor: anchor)
         let openExternalURL: @MainActor @Sendable (URL) -> Bool = { url in
-            NSWorkspace.shared.openInForeground(url)
+            configuration.callbackComesBack() && NSWorkspace.shared.openInForeground(url)
         }
         #endif
         browserSignIn = HostBrowserSignInFlow(
@@ -467,12 +467,12 @@ public final class CloudAuth {
     /// The hosted page of the last sign-in opened in a cmux tab.
     @ObservationIgnored private var signInPage: URL?
 
-    /// Whether a cmux tab's `url` is this build's configured sign-in callback (nil: it is another link) and may finish
-    /// the sign-in in progress: only from the tab opened for it (`pages`: the flow pages that tab began at) and with its
-    /// state. For a build that does not register the scheme itself, whose callback macOS would give to another app.
+    /// Whether a cmux tab's `url` may finish the sign-in in progress: only this build's exact callback, from the tab
+    /// opened for it (`pages`: the flow pages that tab began at) and with its state. Nil: a link in another scheme. For
+    /// a build that does not register its sign-in scheme, whose links macOS would give to another app.
     public func acceptsTabCallback(_ url: URL, from pages: [URL]) -> Bool? {
-        guard configuration.isExactCallback(url) else { return nil }
-        guard let signInPage, pages.contains(signInPage) else { return false }
+        guard url.scheme?.lowercased() == configuration.callbackScheme.lowercased() else { return nil }
+        guard configuration.isExactCallback(url), let signInPage, pages.contains(signInPage) else { return false }
         return browserSignIn.awaitsCallback(url)
     }
 
@@ -509,7 +509,8 @@ public final class CloudAuth {
     /// way on when the popup shows nothing); false when none is in progress.
     @discardableResult
     public func continueSignInInBrowser() -> Bool {
-        guard !captureCleanupActive, !usesCaptureFixture, let url = browserSignIn.activeAttemptSignInURL else { return false }
+        guard !captureCleanupActive, !usesCaptureFixture, configuration.callbackComesBack(),
+              let url = browserSignIn.activeAttemptSignInURL else { return false }
         return NSWorkspace.shared.openInForeground(url)
     }
 

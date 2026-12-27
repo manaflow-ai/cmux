@@ -107,25 +107,25 @@ public final class BrowserExternalApps {
     }
 
     /// Whether a tab that began at `pages` (the ones of ``noteFlowPage(_:)``) may finish the sign-in with `url`; nil when
-    /// `url` is not this build's sign-in callback. Asked only for a scheme this build does not register: a side copy signs
+    /// `url` is not in the scheme this build signs in with. Asked only for a scheme this build does not register: a side copy signs
     /// in with the callback of the build it was made from, and macOS would give that link to the other app.
     public var signInCallback: (@MainActor (_ url: URL, _ pages: [URL]) -> Bool?)?
 
-    /// Takes this build's sign-in callback in a scheme it does not register. True also when the app refuses it: no other
-    /// app gets it then, the tab stays, and its flow goes on.
+    /// Takes a link in this build's sign-in scheme when it does not register that scheme. True also when the app refuses
+    /// it: no other app ever gets one from a cmux tab, the tab stays, and its flow goes on.
     private func takeSignInCallback(_ url: URL, first: URL?, requested: URL?, close: (() -> Void)?) -> Bool {
         let pages = [first, requested].compactMap { $0 }.filter { flowPages.contains($0.absoluteString) }
-        guard let scheme = url.scheme?.lowercased(), !ownSchemes.contains(scheme), let route = openOwnURL,
+        guard let scheme = url.scheme?.lowercased(), !ownSchemes.contains(scheme),
               let accepted = signInCallback?(url, pages) else { return false }
-        guard accepted, !pages.isEmpty else { return true }
+        guard accepted, !pages.isEmpty, let route = openOwnURL else { return true }
         route(url)
         endFlow(first: first, requested: requested)
         close?()
         return true
     }
 
-    /// The app macOS opens a URL with (Launch Services), nil when none does.
-    let appFor: @MainActor (URL) -> URL?
+    /// The app macOS opens a URL with (Launch Services), nil when none does. Tests set their own.
+    var appFor: @MainActor (URL) -> URL?
     /// The last "no app opens it" notice per tab and scheme (``open``). Per tab, not app-wide: a
     /// sign-in popup that ends on the same scheme a second after its opener did is a different flow
     /// the person is watching, and was silenced by the opener's notice (ask-2d244f2b2e live run,
