@@ -28,10 +28,30 @@ public struct AgentQuestionFixture: Sendable, Identifiable {
     }
 
     public init(name: String) throws {
-        let directory = Self.directory
+        try self.init(name: name, in: Self.directory)
+    }
+
+    init(name: String, in directory: URL) throws {
         self.name = name
-        request = try AgentQuestionJSON(data: Data(contentsOf: directory.appendingPathComponent("\(name).request.json")))
-        question = try JSONDecoder().decode(AgentQuestion.self, from: Data(contentsOf: directory.appendingPathComponent("\(name).json")))
+        request = try AgentQuestionJSON(data: Self.loadFixtureData(named: "\(name).request.json", in: directory))
+        question = try JSONDecoder().decode(AgentQuestion.self, from: Self.loadFixtureData(named: "\(name).json", in: directory))
+    }
+
+    /// Reads `fileName` raw or raw-deflated (`<fileName>.deflate`, packed by
+    /// `scripts/cmux-next/pack-webviews-chunks.py`) from a fixture directory.
+    private static func loadFixtureData(named fileName: String, in directory: URL) throws -> Data {
+        let rawURL = directory.appendingPathComponent(fileName)
+        if FileManager.default.fileExists(atPath: rawURL.path) {
+            return try Data(contentsOf: rawURL)
+        }
+        #if canImport(Darwin)
+        let packedURL = directory.appendingPathComponent(fileName + ".deflate")
+        if FileManager.default.fileExists(atPath: packedURL.path) {
+            let stored = try Data(contentsOf: packedURL)
+            return try (stored as NSData).decompressed(using: .zlib) as Data
+        }
+        #endif
+        return try Data(contentsOf: rawURL)
     }
 
     /// The question mapped from `request`, with the fixture's recorded state
