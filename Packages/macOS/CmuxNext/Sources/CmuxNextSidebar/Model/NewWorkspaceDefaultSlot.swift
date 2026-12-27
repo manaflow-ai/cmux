@@ -129,6 +129,14 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
         return local
     }
 
+    /// Where a new workspace of `machine` placed by `rule` goes in a window's `sections` (``list(for:in:mixes:)``), and the
+    /// rows its slot resolves against there; no rule (a slot it was given) names a place in its own machine's section.
+    public static func list(of rule: NewWorkspaceDefaultSlot?, for machine: MachineID, in sections: [SidebarSection],
+                            mixes: Bool) -> (section: SectionID, rows: [SidebarSection]) {
+        let list = rule?.list(for: machine, in: sections, mixes: mixes) ?? .machine(machine)
+        return (list, rows(for: machine, in: list, of: sections))
+    }
+
     /// The rows a new workspace of `machine` resolves its slot against in `list` (``list(for:in:mixes:)``): in another
     /// machine's list only the machine sections, since no group in Pinned or a custom section takes it there.
     public static func rows(for machine: MachineID, in list: SectionID, of sections: [SidebarSection]) -> [SidebarSection] {
