@@ -125,6 +125,7 @@ import { useListArrivals } from "./useListArrivals";
 import { KeepFrom, SeenRows, unloadedTurns } from "./useListClient";
 import { useListJumpUp, useListSince } from "./useListJumpUp";
 import { useListKeptLayouts } from "./useListKeptLayouts";
+import { useCommittedEvent } from "../useCommittedEvent";
 import { useListKeys } from "./useListKeys";
 import { useListLayoutWatch } from "./useListLayoutWatch";
 import { useListOpenHold } from "./useListOpenHold";
@@ -4225,51 +4226,38 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Anchor a disclosure toggle (e.g., expanding "Worked for" or "Show more"): expanding a fold
   // above the live edge keeps the reader at their current scroll offset instead of jumping to the bottom.
-  const runDisclosure = useCallback(
-    (_rowId: string, change: () => void) => {
-      const el = scroller.current;
-      if (el && followingRef.current && !working && el.scrollTop <= 1) {
-        stopFollowing({ releaseSendTop: false });
-      }
-      foldOpeningRef.current = true;
-      runThen(change, () => {
-        queueMicrotask(() => {
-          foldOpeningRef.current = false;
-        });
+  // Kept referentially stable via `useCommittedEvent` so `working` flips on send/turn-end or
+  // `expanded` updates never invalidate `RowFrameCache` and redraw every mounted row.
+  const runDisclosure = useCommittedEvent((_rowId: string, change: () => void) => {
+    const el = scroller.current;
+    if (el && followingRef.current && !workingRef.current && el.scrollTop <= 1) {
+      stopFollowing({ releaseSendTop: false });
+    }
+    foldOpeningRef.current = true;
+    runThen(change, () => {
+      queueMicrotask(() => {
+        foldOpeningRef.current = false;
       });
-    },
-    [working, stopFollowing],
-  );
+    });
+  });
 
-  const handleToggleActivity = useCallback(
-    (id: string) => {
-      const current = rowsRef.current;
-      const index = rowIndexOf(current, id);
-      const open = (index === undefined ? undefined : current[index]?.foldOpen) ?? expanded.has(id);
-      const el = scroller.current;
-      const rowNode = thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(id)}"]`) ?? null;
-      if (!open) {
-        freezeFootRoomForDisclosure();
-        holdLiveTailForDisclosure();
-        captureDisclosureAnchor(rowNode);
-        disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
-        if (followingRef.current && !pendingScrollRef.current) stopFollowing({ releaseSendTop: false });
-      } else if (el) {
-        prepareDisclosureClose(el, rowNode);
-      }
-      runDisclosure(id, () => onToggleActivity?.(id));
-    },
-    [
-      expanded,
-      stopFollowing,
-      runDisclosure,
-      onToggleActivity,
-      freezeFootRoomForDisclosure,
-      holdLiveTailForDisclosure,
-      captureDisclosureAnchor,
-      prepareDisclosureClose,
-    ],
-  );
+  const handleToggleActivity = useCommittedEvent((id: string) => {
+    const current = rowsRef.current;
+    const index = rowIndexOf(current, id);
+    const open = (index === undefined ? undefined : current[index]?.foldOpen) ?? expanded.has(id);
+    const el = scroller.current;
+    const rowNode = thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(id)}"]`) ?? null;
+    if (!open) {
+      freezeFootRoomForDisclosure();
+      holdLiveTailForDisclosure();
+      captureDisclosureAnchor(rowNode);
+      disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
+      if (followingRef.current && !pendingScrollRef.current) stopFollowing({ releaseSendTop: false });
+    } else if (el) {
+      prepareDisclosureClose(el, rowNode);
+    }
+    runDisclosure(id, () => onToggleActivity?.(id));
+  });
 
   const scrollTopNow = virtualizer.scrollOffset ?? 0;
   const renderScroll = useMemo(() => ({ top: scrollTopNow }), [scrollTopNow]);
