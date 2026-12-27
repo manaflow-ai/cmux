@@ -61,10 +61,10 @@ const TIERS: InferenceTiers = {
     team_required: false,
     team_enabled: false,
     can_manage_team: false,
-    multiplier: 2,
-    prompts: 100,
-    prompts_zdr: 50,
-    free: false,
+    active: false,
+    quota: [],
+    retained_multiplier: 5,
+    estimated_prompts: { zdr: 80, retained: 400 },
   },
 };
 

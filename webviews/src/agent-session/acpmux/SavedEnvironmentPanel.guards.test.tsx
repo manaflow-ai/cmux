@@ -58,10 +58,10 @@ test("SavedEnvironmentPanel ignores IME/modified Escape, deduplicates same-tick 
   await act(async () => {
     root = createRoot(container);
     root.render(
-      <UiProvider>
+      <UiProvider container={container}>
         <SavedEnvironmentPanel
-          environment={{ id: "env-1", name: "Work", kind: "local", folder: "/tmp/work" }}
-          folders={[{ path: "/tmp/work", label: "work" }]}
+          environment={{ id: "env-1", name: "Work", kind: "local", folder: "/tmp/work", updatedAt: 1 }}
+          folders={[{ id: "/tmp/work", label: "work" }]}
           machines={[]}
           machineFolders={() => []}
           onSave={() => {

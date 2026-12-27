@@ -72,19 +72,21 @@ test("HarnessStatusCard drops out-of-order field copy resolutions and post-unmou
     },
   });
   let scheduledTimers = 0;
-  const origSetTimeout = dom!.window.setTimeout.bind(dom!.window);
-  dom!.window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+  const win = dom!.window;
+  const origSetTimeout = win.setTimeout.bind(win);
+  win.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
     if (delay === 1200) scheduledTimers += 1;
     return origSetTimeout(fn, delay, ...args);
-  }) as typeof dom.window.setTimeout;
+  }) as typeof win.setTimeout;
 
   await act(async () => {
     root = createRoot(container);
     root.render(<HarnessStatusCard summary={SUMMARY} onDismiss={() => undefined} />);
   });
 
-  const rows = Array.from(container.querySelectorAll<HTMLElement>(".acpmux-harness-status__row"));
+  const rows = Array.from(container.querySelectorAll<HTMLButtonElement>(".acpmux-harness-status__value"));
   expect(rows.length).toBeGreaterThanOrEqual(2);
+  const feedback = (row: HTMLElement) => row.querySelector(".acpmux-harness-status__copy-feedback")?.textContent ?? "";
 
   // Click row 0 then row 1 while both clipboard writes are pending.
   await act(async () => {
@@ -98,15 +100,15 @@ test("HarnessStatusCard drops out-of-order field copy resolutions and post-unmou
     pendingWrites[1]!();
     await Promise.resolve();
   });
-  expect(rows[1]!.dataset.copied).toBe("true");
-  expect(rows[0]!.dataset.copied).toBeUndefined();
+  expect(feedback(rows[1]!)).toBe("Copied");
+  expect(feedback(rows[0]!)).toBe("");
 
   await act(async () => {
     pendingWrites[0]!();
     await Promise.resolve();
   });
-  expect(rows[1]!.dataset.copied).toBe("true");
-  expect(rows[0]!.dataset.copied).toBeUndefined();
+  expect(feedback(rows[1]!)).toBe("Copied");
+  expect(feedback(rows[0]!)).toBe("");
 
   // Trigger Copy all, unmount before clipboard resolves: must not schedule a leaked 1200ms timer.
   const copyAllBtn = container.querySelector<HTMLButtonElement>(".acpmux-harness-status__copy-all")!;
