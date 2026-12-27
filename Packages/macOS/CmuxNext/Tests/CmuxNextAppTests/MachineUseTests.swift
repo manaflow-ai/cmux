@@ -97,7 +97,7 @@ struct MachineUseTests {
     }
 
     /// Three panes side by side; the last one's shell ends on the machine that runs it.
-    private static func columns(_ count: UInt64) -> DaemonTree {
+    static func columns(_ count: UInt64) -> DaemonTree {
         let panes = (1...count).map { PaneSnapshot(id: .init(rawValue: $0), tabs: [TabSnapshot(surface: .init(rawValue: $0), title: "shell")]) }
         let last: LayoutNode = count == 2 ? .leaf(2) : .split(id: 2, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(2), b: .leaf(3))
         let layout: LayoutNode = .split(id: 1, resourceID: nil, direction: .right, ratio: 0.3, a: .leaf(1), b: last)
@@ -105,7 +105,7 @@ struct MachineUseTests {
     }
 
     /// The automatic size intents a pane's end makes here, and how many of them went to `daemon`.
-    private func sizesAfterAPaneEnds(on daemon: DaemonService, in services: AppServices) async throws -> (made: Int, sent: Int) {
+    static func sizesAfterAPaneEnds(on daemon: DaemonService, in services: AppServices) async throws -> (made: Int, sent: Int) {
         daemon.store.apply(snapshot: Self.columns(3))
         let workspace = try #require(daemon.store.workspaces.first)
         let state = WindowState(record: try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8)))
@@ -136,9 +136,9 @@ struct MachineUseTests {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         let mac = DaemonService(machineID: Self.joinedID), box = DaemonService(machineID: "ssh-1")
-        let there = try await sizesAfterAPaneEnds(on: mac, in: services)
+        let there = try await Self.sizesAfterAPaneEnds(on: mac, in: services)
         #expect(there.made > 0 && there.sent == 0, "made \(there.made), sent \(there.sent) to the other Mac")
-        let other = try await sizesAfterAPaneEnds(on: box, in: services)
+        let other = try await Self.sizesAfterAPaneEnds(on: box, in: services)
         #expect(other.made > 0 && other.sent == other.made, "an SSH machine's panes are still sized from here")
     }
 
@@ -167,7 +167,6 @@ struct MachineUseTests {
         "ActionRouting.swift": "find 1",
         "AgentPaneGitReads.swift": "find 1",
         "AgentTabs+Wiring.swift": "find 1",
-        "AppActions+Workspaces.swift": "find 1",
         "AppServices+BrowserTabMachines.swift": "find 1",
         "AppServices+Incognito.swift": "find 2",
         "AppServices+NotificationSoundHost.swift": "find 1",
@@ -184,7 +183,6 @@ struct MachineUseTests {
         "Handlers/NotificationSettingsHandlers.swift": "find 1",
         "Handlers/PaneHandlers+Verbs.swift": "find 1",
         "Handlers/TabHandlers.swift": "find 2",
-        "Handlers/WorkspaceSelectionClose.swift": "find 1",
         "Handlers/WorkspaceStructureHandlers.swift": "find 1",
         "Home/HomeLinkPreviewProvider.swift": "find 3",
         "MacScreen/MacScreenPageService.swift": "find 1",
