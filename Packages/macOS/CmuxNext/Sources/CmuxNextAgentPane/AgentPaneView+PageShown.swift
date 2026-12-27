@@ -101,13 +101,13 @@ private final class PageShownWait {
         body = nil
     }
 
-    /// Cancels orphaned 60 Hz polling immediately when the tab is hidden, drawn-parked, or out of a window.
+    /// Cancels orphaned 60 Hz polling immediately when the tab is hidden or drawn-parked away.
     func scheduleRecheck(for view: AgentPaneView, _ body: @escaping @MainActor @Sendable () -> Void) {
-        guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.page?.isDrawnAway != true else {
+        guard !view.isHiddenOrHasHiddenAncestor, view.page?.isDrawnAway != true else {
             cancel()
             return
         }
-        recheck.schedule(after: .milliseconds(16), body)
+        recheck.schedule(after: .milliseconds(16)) { @MainActor in body() }
     }
 }
 
