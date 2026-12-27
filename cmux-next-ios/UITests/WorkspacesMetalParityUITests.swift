@@ -285,6 +285,30 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     /// Each list opens with the search drawer as the other does: the mock list is about a screen tall, and the
     /// UICollectionView list starts with Search tucked under the bar. The search ledger's notes (what the tuck did,
     /// the list's content height then) go to the marks.
+    /// PROBE (scratch): a row whose menu builds as nil when it opens (as a row removed by a live update mid-hold), in
+    /// both lists: what the system shows after the hold.
+    @MainActor func testProbeNilMenu() {
+        for list in Self.lists {
+            let app = launch(list, env: ["CMUX_PROBE_MENU_NIL": "1"])
+            defer { app.terminate() }
+            let web = row(app, "ws-web")
+            XCTAssertTrue(web.waitForExistence(timeout: 30), "\(list): rows\n\(app.debugDescription)")
+            pause(1.5)
+            mark("nilmenu", list, "start")
+            web.press(forDuration: 1.0)
+            mark("nilmenu", list, "released")
+            shot(app, "nilmenu-released-\(list)")
+            pause(1.5)
+            shot(app, "nilmenu-later-\(list)")
+            note("CMUX_PROBE nilmenu \(list) menuShows=\(menuShows(app)) rowHittable=\(web.isHittable)")
+            mark("nilmenu", list, "tap")
+            row(app, "ws-release").tap()
+            pause(1.5)
+            shot(app, "nilmenu-aftertap-\(list)")
+            mark("nilmenu", list, "end")
+        }
+    }
+
     @MainActor func testLaunchDrawer() {
         var shown: [String: Bool] = [:]
         for list in Self.lists {

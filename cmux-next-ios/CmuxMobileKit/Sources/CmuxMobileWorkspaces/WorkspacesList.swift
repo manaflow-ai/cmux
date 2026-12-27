@@ -7,8 +7,11 @@ import CmuxMobileModel
 import CmuxSpinner
 import CmuxTelemetryUplink
 import SwiftUI
+import os
 
 private let theme = CmuxMobileTheme.standard
+/// PROBE (scratch): every row menu built, in either list, and a switch that makes every build return nil.
+private let probeMenuLog = Logger(subsystem: "dev.cmux.mobile", category: "metal-hold")
 
 /// SPEC 11.1: the Workspaces tab, an inbox ordered by what needs the user.
 ///
@@ -1103,7 +1106,11 @@ public struct WorkspacesList: View {
         return WorkspacesCollectionActions(
             row: { model in WorkspaceListRow(model: model, host: host).equatable() },
             content: { _, item in host.content(item) },
-            menu: { _, item in host.menu(item) },
+            menu: { _, item in
+                let built = ProcessInfo.processInfo.environment["CMUX_PROBE_MENU_NIL"] == "1" ? nil : host.menu(item)
+                probeMenuLog.notice("MENU-BUILT nil=\(built == nil, privacy: .public)")
+                return built
+            },
             swipe: { _, item in host.swipeActions(item) },
             refresh: refresh,
             scrollBegan: { host.listScrollBegan() },
