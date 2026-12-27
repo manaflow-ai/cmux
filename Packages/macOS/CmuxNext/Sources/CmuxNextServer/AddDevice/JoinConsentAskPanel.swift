@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
+import CmuxNextSettings
 
 /// The one-time sheet of the join consent gate: the first request acpmux refused with
 /// `consent_required` asks the person at this Mac once. The cmux dialog card in the floating dialog
@@ -9,7 +10,7 @@ public import CmuxNextDesign
 /// SECURITY: it is left out of every capture cmux makes (screen sharing, `cmux rd serve`, the recorders
 /// read `CaptureExcludedWindows`), and Computer Use refuses it (`sharingType = .none`). Since macOS 15.4
 /// another app's capture may still show it, so the ask never relies on being unseen: only the person's
-/// own click answers Allow.
+/// own click answers Allow, or their Touch ID or login password once a press that is no click was refused.
 @MainActor
 public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
     /// Weak: the model's `present` owns this panel.
@@ -96,6 +97,15 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
     }
 }
 
+extension CmuxDialogButton {
+    /// The other proof of the person beside a consent card's Allow, once Allow did not work (`error`): Touch ID or the
+    /// login password, for a person whose VoiceOver, Voice Control, Switch Control or keyboard presses buttons with no
+    /// click. Its press grants nothing: the model asks the device's owner before every grant.
+    static func ownerWay(after error: String?) -> [CmuxDialogButton] {
+        error == nil ? [] : [CmuxDialogButton(id: "owner", title: SettingsSchema.protectedChangeOwnerButton)]
+    }
+}
+
 /// The sheet's content: the cmux dialog card with who asked for what, the question, a note, Settings…, Deny
 /// (Escape) and Allow. Allow is person-only: it shows no key and no key presses it. Settings… opens Settings >
 /// Devices at the switch the sheet asks about and answers nothing, so any press may take it.
@@ -121,6 +131,7 @@ public final class JoinConsentAskView: CmuxDialogHostView {
             // Settings… only with Settings > Experiments > Themed Floating Prompts on (off by default, Leo's UI hold).
             buttons: (DesignSettings.shared.themedPrompts ? [CmuxDialogButton(id: "settings", title: JoinConsentStrings.settings)] : []) + [
                 CmuxDialogButton(id: "deny", title: JoinConsentStrings.decline(ask.surface), role: .cancel),
+            ] + CmuxDialogButton.ownerWay(after: model.askError) + [
                 CmuxDialogButton(id: "allow", title: JoinConsentStrings.allow, role: .default, personOnly: true),
             ],
             identifier: "cmux.joinConsentAsk.card", error: model.askError)
@@ -131,7 +142,10 @@ public final class JoinConsentAskView: CmuxDialogHostView {
             // Settings… only shows the page: the sheet stays up and nothing is written.
             if id == "settings" { self?.model?.showSettings() }
             if id == "allow" { (self?.window as? JoinConsentAskPanel)?.allowActionPressed() }
+            // SECURITY: any press may ask; only Touch ID or the login password answers.
+            if id == "owner" { self?.ownerPressed() }
         }
+        card.buttonView("allow")?.onRefusedPress = { [weak self] in (self?.window as? JoinConsentAskPanel)?.allowActionPressed() }
         card.buttonView("allow")?.setAccessibilityIdentifier("cmux.joinConsentAsk.allow")
         card.buttonView("deny")?.setAccessibilityIdentifier("cmux.joinConsentAsk.deny")
         card.buttonView("settings")?.setAccessibilityIdentifier("cmux.joinConsentAsk.settings")
@@ -141,4 +155,7 @@ public final class JoinConsentAskView: CmuxDialogHostView {
 
     // task-owner: one answer per press; the sheet hides at once and the write ends on its own
     private func denyPressed() { Task { [weak model] in await model?.answer(allow: false) } }
+
+    // task-owner: one answer per press, after the device owner's own check in the model
+    private func ownerPressed() { Task { [weak model] in await model?.answer(allow: true) } }
 }

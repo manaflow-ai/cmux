@@ -336,9 +336,15 @@ open class CmuxDialogHostView: NSView {
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
-    /// Draws `spec` in a new card, in place of the one drawn; `onPress` gets each press by click or key.
+    /// Draws `spec` in a new card, in place of the one drawn; `onPress` gets each press by click or key. An error the
+    /// card did not show before is said to VoiceOver, whose focus the new card loses.
     @discardableResult
     public func draw(_ spec: CmuxDialogSpec, onPress: @escaping (String) -> Void) -> CmuxDialogView {
+        if let error = spec.error, error != card?.spec.error {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+                .announcement: error, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ])
+        }
         let hadKeyboard = card?.containsKeyboard == true
         card?.removeFromSuperview()
         let view = CmuxDialogView(dialog: .standalone(spec, activeLook: CmuxFloatingDialogPanel.appActiveLook, floatsOverApps: true,

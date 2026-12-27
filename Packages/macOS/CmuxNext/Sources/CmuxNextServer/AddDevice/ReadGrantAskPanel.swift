@@ -8,7 +8,8 @@ public import CmuxNextDesign
 ///
 /// SECURITY: left out of every capture cmux makes and refused by Computer Use (`sharingType = .none`);
 /// only the person's own click answers Allow (``CmuxDialogPersonClick``), never a key, an Accessibility
-/// press or a program's click. Not now takes any press: it grants nothing.
+/// press or a program's click; once one was refused, Touch ID or the login password is the other way. Not now
+/// takes any press: it grants nothing.
 @MainActor
 public final class ReadGrantAskPanel: CmuxFloatingDialogPanel {
     /// Weak: the model's `present` owns this panel.
@@ -101,6 +102,7 @@ public final class ReadGrantAskView: CmuxDialogHostView {
             lines: ReadGrantAskStrings.lines(ask),
             buttons: [
                 CmuxDialogButton(id: "deny", title: ReadGrantAskStrings.notNow, role: .cancel),
+            ] + CmuxDialogButton.ownerWay(after: model.askError) + [
                 CmuxDialogButton(id: "allow", title: ask.kind == .owner ? ReadGrantAskStrings.allowOnce : ReadGrantAskStrings.allow,
                                  role: .default, personOnly: true),
             ],
@@ -108,7 +110,10 @@ public final class ReadGrantAskView: CmuxDialogHostView {
         let card = draw(spec) { [weak self] id in
             if id == "deny" { self?.denyPressed() }
             if id == "allow" { (self?.window as? ReadGrantAskPanel)?.allowActionPressed() }
+            // SECURITY: any press may ask; only Touch ID or the login password answers.
+            if id == "owner" { self?.ownerPressed() }
         }
+        card.buttonView("allow")?.onRefusedPress = { [weak self] in (self?.window as? ReadGrantAskPanel)?.allowActionPressed() }
         card.buttonView("allow")?.setAccessibilityIdentifier("cmux.readGrantAsk.allow")
         card.buttonView("deny")?.setAccessibilityIdentifier("cmux.readGrantAsk.deny")
         card.setButtonsEnabled(model.writing != true)
@@ -116,4 +121,7 @@ public final class ReadGrantAskView: CmuxDialogHostView {
 
     // task-owner: one answer per press; the card hides at once and the write ends on its own
     private func denyPressed() { Task { [weak model] in await model?.answer(allow: false) } }
+
+    // task-owner: one answer per press, after the device owner's own check in the model
+    private func ownerPressed() { Task { [weak model] in await model?.answer(allow: true) } }
 }

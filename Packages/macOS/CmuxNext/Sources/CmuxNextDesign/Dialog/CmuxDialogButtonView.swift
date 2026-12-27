@@ -142,9 +142,19 @@ public final class CmuxDialogButtonView: ClickableButton {
         return resigned
     }
 
+    /// SECURITY: a ``CmuxDialogButton/personOnly`` button was pressed by Accessibility or by Space. It is never the
+    /// button's action: its card only says why nothing happened, and what the person can do instead. Nil: no word.
+    public var onRefusedPress: (@MainActor () -> Void)?
+
+    private func refusePress() -> Bool {
+        guard isEnabled, let onRefusedPress else { return false }
+        onRefusedPress()
+        return true
+    }
+
     /// Accessibility presses never activate `personOnly` buttons (only hardware mouse clicks do).
     public override func accessibilityPerformPress() -> Bool {
-        guard !button.personOnly else { return false }
+        guard !button.personOnly else { return refusePress() }
         return super.accessibilityPerformPress()
     }
 
@@ -152,7 +162,7 @@ public final class CmuxDialogButtonView: ClickableButton {
     /// `personOnly` buttons which require a hardware mouse click by the person.
     public override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == " " {
-            if !button.personOnly { performClick(nil) }
+            if button.personOnly { _ = refusePress() } else { performClick(nil) }
         } else {
             super.keyDown(with: event)
         }
