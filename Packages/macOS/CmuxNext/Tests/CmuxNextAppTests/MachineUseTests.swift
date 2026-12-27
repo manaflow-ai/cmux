@@ -8,6 +8,7 @@ import CmuxNextHibernation
 @testable import CmuxNextLayout
 import CmuxNextRemote
 import CmuxNextServer
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
