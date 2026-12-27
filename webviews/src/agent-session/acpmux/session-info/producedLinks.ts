@@ -301,9 +301,12 @@ export function producedLabel(link: ProducedLink, pullRequest: (n: number) => st
 export function producedLinks(rows: readonly AcpmuxRow[], repository?: string | null): ProducedLink[] {
   const key = repository ?? "";
   let fold = folds.get(key);
-  if (!fold) {
-    // A page shows a few folders' chats: the folds stay few, and each holds its rows weakly.
-    if (folds.size >= 8) folds.clear();
+  if (fold) {
+    folds.delete(key);
+    folds.set(key, fold);
+  } else {
+    // A page shows a few folders' chats: evict only the least-recently-used repo past 8.
+    if (folds.size >= 8) folds.delete(folds.keys().next().value!);
     folds.set(
       key,
       (fold = new PrefixFold(

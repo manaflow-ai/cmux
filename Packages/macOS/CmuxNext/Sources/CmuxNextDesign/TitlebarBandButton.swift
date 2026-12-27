@@ -54,6 +54,10 @@ public final class TitlebarBandButton: ClickableButton {
     }
     private let badgeLabel = NSTextField(labelWithString: "")
     private var renderedIconSize: CGFloat = 0
+    private var cachedTextWidth: (text: String, font: NSFont, width: CGFloat)?
+    var measureTextWidth: @MainActor (String, NSFont) -> CGFloat = { text, font in
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
     public private(set) lazy var hover = ChromeHover(self, behindContent: true)
     /// Set once `hover` follows the pointer (not during NSButton's init).
     private var followsPointer = false
@@ -162,9 +166,19 @@ public final class TitlebarBandButton: ClickableButton {
     public var preferredWidth: CGFloat {
         let side = controlSide?() ?? (roundsAsTabBarControl ? Metrics.tabBarControlSide : Self.side)
         guard let text, !text.isEmpty else { return side }
-        let textWidth = ceil((text as NSString).size(withAttributes: [.font: Typography.caption]).width)
+        let textWidth = measuredTextWidth(for: text)
         let badgeClearance = badge == nil ? 0 : Metrics.space3 + Metrics.space1
         return side + Metrics.space2 + textWidth + Metrics.space2 + badgeClearance
+    }
+
+    private func measuredTextWidth(for text: String) -> CGFloat {
+        let font = Typography.caption
+        if let cached = cachedTextWidth, cached.text == text, cached.font == font {
+            return cached.width
+        }
+        let width = measureTextWidth(text, font)
+        cachedTextWidth = (text, font, width)
+        return width
     }
 
     /// Draws the glyph at the current density's size, once per size. `layout()` runs it; a container that measures the
@@ -265,9 +279,14 @@ public final class TitlebarBandButton: ClickableButton {
         }
         guard menuProvider != nil, longPressOpensMenu, let window else { return super.mouseDown(with: event) }
         let deadline = Date().addingTimeInterval(NSEvent.doubleClickInterval)
+        var inside = bounds.contains(convert(event.locationInWindow, from: nil))
         while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: deadline, inMode: .eventTracking, dequeue: true) {
-            if next.type == .leftMouseUp { sendAction(action, to: target); return }
+            inside = bounds.contains(convert(next.locationInWindow, from: nil))
+            if next.type == .leftMouseUp {
+                if inside { sendAction(action, to: target) }
+                return
+            }
         }
-        if let menu = menuProvider?() { showMenu { presentMenu(menu, self) } }
+        if inside, let menu = menuProvider?() { showMenu { presentMenu(menu, self) } }
     }
 }

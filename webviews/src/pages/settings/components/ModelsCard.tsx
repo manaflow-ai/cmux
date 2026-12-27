@@ -66,10 +66,10 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const environment = family === "claude" ? search.environment : undefined;
   const machineName = family === "claude" && !machine ? search.machineName : undefined;
   const recoverySession = family === "claude" && machine ? search.recoverySession : undefined;
-  const request = JSON.stringify([focus, family, open, fromSend, machine, environment, recoverySession, machineName]);
+  const k = (v: string | null | undefined) => (v == null ? "-" : `${v.length}:${v}`);
+  const request = `${k(focus)},${k(family)},${k(open)},${fromSend ? 1 : 0},${k(machine)},${k(environment)},${k(recoverySession)},${k(machineName)}`;
   const add = cloud ? CLOUD_MODELS_ADD_FOCUS : MODELS_ADD_FOCUS;
   const addFocus = focus?.startsWith(add + ".") ? focus.slice(add.length + 1).split(".", 1)[0] : undefined;
-
   const available = models?.personal.available === true;
   const loading = !available && !modelsSettled;
   const store = useStore();

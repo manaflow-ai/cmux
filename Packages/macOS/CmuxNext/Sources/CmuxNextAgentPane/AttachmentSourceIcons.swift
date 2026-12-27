@@ -20,7 +20,8 @@ import AppKit
     /// Where the answered apps are kept.
     nonisolated static let answeredKey = "attachmentSource.answeredApps"
 
-    private var cache: [String: String?] = [:]
+    private var cache: [String: String] = [:]
+    private var answeredSet: Set<String> = []
     private let workspace: NSWorkspace
     private let defaults: UserDefaults
     private let ownBundleId: String?
@@ -40,22 +41,36 @@ import AppKit
     /// The apps this Mac said attachments came from, oldest first.
     private var answered: [String] { defaults.stringArray(forKey: Self.answeredKey) ?? [] }
 
+    private func isAnswered(_ bundleId: String) -> Bool {
+        if answeredSet.contains(bundleId) { return true }
+        let persisted = answered
+        answeredSet = Set(persisted)
+        return answeredSet.contains(bundleId)
+    }
+
     /// Records that this Mac said an attachment came from `bundleId`, so its icon may be drawn.
     func noteAnswered(_ bundleId: String) {
         guard bundleId != ownBundleId else { return }
-        var apps = answered.filter { $0 != bundleId }
+        let existing = answered
+        if existing.last == bundleId {
+            answeredSet.insert(bundleId)
+            return
+        }
+        var apps = existing.filter { $0 != bundleId }
         apps.append(bundleId)
-        defaults.set(Array(apps.suffix(Self.limit)), forKey: Self.answeredKey)
+        let kept = Array(apps.suffix(Self.limit))
+        defaults.set(kept, forKey: Self.answeredKey)
+        answeredSet = Set(kept)
     }
 
     /// The data URL of `bundleId`'s icon, or nil when this Mac never said an attachment came from
     /// it, or no such app is installed.
     func dataURL(_ bundleId: String) -> String? {
-        guard bundleId == ownBundleId || dictationApps.contains(bundleId) || answered.contains(bundleId) else { return nil }
+        guard bundleId == ownBundleId || dictationApps.contains(bundleId) || isAnswered(bundleId) else { return nil }
         if let kept = cache[bundleId] { return kept }
+        guard let made = workspace.urlForApplication(withBundleIdentifier: bundleId).flatMap({ png(of: $0) })
+            .map({ "data:image/png;base64,\($0.base64EncodedString())" }) else { return nil }
         if cache.count >= Self.limit { cache = [:] }
-        let made = workspace.urlForApplication(withBundleIdentifier: bundleId).flatMap { png(of: $0) }
-            .map { "data:image/png;base64,\($0.base64EncodedString())" }
         cache[bundleId] = made
         return made
     }

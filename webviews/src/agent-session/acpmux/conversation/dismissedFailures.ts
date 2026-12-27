@@ -31,7 +31,9 @@ export function dismissFailure(chat: string, rowId: string): void {
   const next = [...ids, key].slice(-DISMISSED_LIMIT);
   ids = new Set(next);
   try {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify(next));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(next);
+    if (store && store.getItem(KEY) !== raw) store.setItem(KEY, raw);
   } catch {
     // A blocked store keeps the card closed for this page only.
   }

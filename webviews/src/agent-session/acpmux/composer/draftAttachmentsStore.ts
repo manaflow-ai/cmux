@@ -41,7 +41,9 @@ function readAuthority(sessionId: string): Authority | undefined {
 
 function rememberAuthority(sessionId: string, authority: Authority): void {
   try {
-    globalThis.localStorage?.setItem(authorityKey(sessionId), authority);
+    const store = globalThis.localStorage;
+    const key = authorityKey(sessionId);
+    if (store && store.getItem(key) !== authority) store.setItem(key, authority);
   } catch {
     // Web storage is optional in galleries and can be unavailable in a private page. The
     // process-local marker still protects the current page when persistence is unavailable.
@@ -50,7 +52,9 @@ function rememberAuthority(sessionId: string, authority: Authority): void {
 
 function forgetAuthority(sessionId: string): void {
   try {
-    globalThis.localStorage?.removeItem(authorityKey(sessionId));
+    const store = globalThis.localStorage;
+    const key = authorityKey(sessionId);
+    if (store && store.getItem(key) !== null) store.removeItem(key);
   } catch {
     // Web storage is optional in galleries and can be unavailable in a private page.
   }

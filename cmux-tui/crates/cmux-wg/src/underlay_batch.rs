@@ -170,6 +170,7 @@ impl ReceiveBatch {
 #[cfg(target_os = "linux")]
 pub(crate) mod linux {
     //! `sendmmsg`/`recvmmsg` with UDP GSO and GRO (Linux 4.18 and 5.0).
+    use std::cell::RefCell;
     use std::io;
     use std::mem::{size_of, zeroed};
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -177,6 +178,20 @@ pub(crate) mod linux {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use super::{EF_TOS, Mark, ReceiveBatch, SendBatch};
+
+    /// Reusable per-thread buffers for `sendmmsg` so steady-state batch sends do 0 heap allocs.
+    #[derive(Default)]
+    struct SendScratch {
+        names: Vec<libc::sockaddr_storage>,
+        name_lens: Vec<libc::socklen_t>,
+        iovecs: Vec<libc::iovec>,
+        controls: Vec<[u64; CONTROL_BYTES / 8]>,
+        headers: Vec<libc::mmsghdr>,
+    }
+
+    thread_local! {
+        static SEND_SCRATCH: RefCell<SendScratch> = RefCell::new(SendScratch::default());
+    }
 
     /// Messages one `sendmmsg` or `recvmmsg` carries.
     const MESSAGES: usize = 64;
@@ -270,6 +285,7 @@ pub(crate) mod linux {
     /// One message: datagrams `first..first + count` of the batch, which sit
     /// back to back, as GSO segments of `segment` bytes when `count > 1`,
     /// all with one `mark`.
+    #[derive(Clone, Copy)]
     struct Message {
         first: usize,
         count: usize,
@@ -277,21 +293,24 @@ pub(crate) mod linux {
         mark: Mark,
     }
 
-    /// Group datagrams from `from` on into messages: a run to one address of
+    const EMPTY_MESSAGE: Message = Message { first: 0, count: 0, segment: 0, mark: Mark::Plain };
+
+    /// Group datagrams from `from` on into `messages`: a run to one address of
     /// one size (the last may be shorter) and one mark is one GSO message.
     /// `marks`: whether marks are sent at all (a run ignores them when not).
     /// A datagram over `segment_max` bytes goes alone.
-    fn plan(
+    fn plan_into(
+        messages: &mut [Message; MESSAGES],
         batch: &SendBatch,
         from: usize,
         gso: bool,
         marks: bool,
         segment_max: usize,
-    ) -> Vec<Message> {
+    ) -> usize {
         let mark_of = |index| if marks { batch.mark(index) } else { Mark::Plain };
-        let mut messages: Vec<Message> = Vec::new();
+        let mut len = 0usize;
         let mut index = from;
-        while index < batch.len() && messages.len() < MESSAGES {
+        while index < batch.len() && len < MESSAGES {
             let Some((first, target)) = batch.get(index) else { break };
             let mark = mark_of(index);
             let segment = first.len();
@@ -312,10 +331,26 @@ pub(crate) mod linux {
                     break; // A shorter segment ends the message.
                 }
             }
-            messages.push(Message { first: index, count, segment, mark });
+            if let Some(slot) = messages.get_mut(len) {
+                *slot = Message { first: index, count, segment, mark };
+                len = len.saturating_add(1);
+            }
             index += count;
         }
-        messages
+        len
+    }
+
+    #[cfg(test)]
+    fn plan(
+        batch: &SendBatch,
+        from: usize,
+        gso: bool,
+        marks: bool,
+        segment_max: usize,
+    ) -> Vec<Message> {
+        let mut messages = [EMPTY_MESSAGE; MESSAGES];
+        let len = plan_into(&mut messages, batch, from, gso, marks, segment_max);
+        messages.get(..len).unwrap_or_default().to_vec()
     }
 
     /// Send datagrams `from..` of `batch` with one `sendmmsg`. Returns how
@@ -326,6 +361,7 @@ pub(crate) mod linux {
 
     /// As [`send`], through `sender` (one `sendmmsg` of the messages), with
     /// `segment_max` as the GSO segment bound it lowers.
+    #[inline(never)]
     fn send_with(
         batch: &SendBatch,
         from: usize,
@@ -334,14 +370,18 @@ pub(crate) mod linux {
     ) -> io::Result<usize> {
         let gso = !GSO_OFF.load(Ordering::Relaxed);
         let marks = super::marking();
+        let mut buf = [EMPTY_MESSAGE; MESSAGES];
         loop {
-            let messages = plan(batch, from, gso, marks, segment_max.load(Ordering::Relaxed));
+            let len =
+                plan_into(&mut buf, batch, from, gso, marks, segment_max.load(Ordering::Relaxed));
+            let messages = buf.get(..len).unwrap_or_default();
             let marked = messages.iter().any(|message| message.mark != Mark::Plain);
-            return match sender(&messages) {
+            return match sender(messages) {
                 Err(error) if gso && error.raw_os_error() == Some(libc::EIO) => {
                     // The device cannot checksum a GSO message: one a datagram.
                     GSO_OFF.store(true, Ordering::Relaxed);
-                    sender(&plan(batch, from, false, marks, 0))
+                    let len = plan_into(&mut buf, batch, from, false, marks, 0);
+                    sender(buf.get(..len).unwrap_or_default())
                 }
                 Err(error)
                     if error.raw_os_error() == Some(libc::EMSGSIZE)
@@ -364,7 +404,15 @@ pub(crate) mod linux {
                     continue;
                 }
                 Err(error) if super::marks_refused(&error, marked) => {
-                    sender(&plan(batch, from, gso, false, segment_max.load(Ordering::Relaxed)))
+                    let len = plan_into(
+                        &mut buf,
+                        batch,
+                        from,
+                        gso,
+                        false,
+                        segment_max.load(Ordering::Relaxed),
+                    );
+                    sender(buf.get(..len).unwrap_or_default())
                 }
                 result => result,
             };
@@ -382,15 +430,33 @@ pub(crate) mod linux {
     }
 
     fn send_messages(fd: RawFd, batch: &SendBatch, messages: &[Message]) -> io::Result<usize> {
+        SEND_SCRATCH.with(|cell| match cell.try_borrow_mut() {
+            Ok(mut scratch) => send_messages_with(fd, batch, messages, &mut scratch),
+            Err(_) => {
+                let mut scratch = SendScratch::default();
+                send_messages_with(fd, batch, messages, &mut scratch)
+            }
+        })
+    }
+
+    fn send_messages_with(
+        fd: RawFd,
+        batch: &SendBatch,
+        messages: &[Message],
+        scratch: &mut SendScratch,
+    ) -> io::Result<usize> {
         let count = messages.len();
+        scratch.names.clear();
+        scratch.name_lens.clear();
+        scratch.iovecs.clear();
+        scratch.controls.clear();
+        scratch.headers.clear();
         // SAFETY: all-zero is a valid value of these C structs.
-        let mut names: Vec<libc::sockaddr_storage> = vec![unsafe { zeroed() }; count];
-        let mut name_lens: Vec<libc::socklen_t> = Vec::with_capacity(count);
-        let mut iovecs: Vec<libc::iovec> = Vec::with_capacity(count);
-        let mut controls = vec![[0u64; CONTROL_BYTES / 8]; count];
+        scratch.names.resize(count, unsafe { zeroed() });
+        scratch.controls.resize(count, [0u64; CONTROL_BYTES / 8]);
         // SAFETY: as above.
-        let mut headers: Vec<libc::mmsghdr> = vec![unsafe { zeroed() }; count];
-        for (message, name) in messages.iter().zip(&mut names) {
+        scratch.headers.resize(count, unsafe { zeroed() });
+        for (message, name) in messages.iter().zip(&mut scratch.names) {
             let Some((first, target)) = batch.get(message.first) else {
                 return Err(io::ErrorKind::InvalidInput.into());
             };
@@ -398,16 +464,18 @@ pub(crate) mod linux {
                 .filter_map(|i| batch.get(message.first + i))
                 .map(|(datagram, _)| datagram.len())
                 .sum();
-            name_lens.push(encode(target, name));
-            iovecs.push(libc::iovec { iov_base: first.as_ptr().cast_mut().cast(), iov_len: bytes });
+            scratch.name_lens.push(encode(target, name));
+            scratch
+                .iovecs
+                .push(libc::iovec { iov_base: first.as_ptr().cast_mut().cast(), iov_len: bytes });
         }
-        for (i, header) in headers.iter_mut().enumerate() {
+        for (i, header) in scratch.headers.iter_mut().enumerate() {
             let (Some(message), Some(name), Some(&name_len), Some(iovec), Some(control)) = (
                 messages.get(i),
-                names.get_mut(i),
-                name_lens.get(i),
-                iovecs.get_mut(i),
-                controls.get_mut(i),
+                scratch.names.get_mut(i),
+                scratch.name_lens.get(i),
+                scratch.iovecs.get_mut(i),
+                scratch.controls.get_mut(i),
             ) else {
                 break;
             };
@@ -461,7 +529,8 @@ pub(crate) mod linux {
         // SAFETY: every header points at a name, an iovec and a control
         // buffer that live until the call returns, and the iovecs at the
         // batch's bytes, borrowed for the call.
-        let sent = unsafe { libc::sendmmsg(fd, headers.as_mut_ptr(), count as libc::c_uint, 0) };
+        let sent =
+            unsafe { libc::sendmmsg(fd, scratch.headers.as_mut_ptr(), count as libc::c_uint, 0) };
         if sent < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -471,19 +540,24 @@ pub(crate) mod linux {
 
     /// Read what waits on `fd` with one `recvmmsg` into `batch` (empty on
     /// entry), splitting each message GRO joined at its segment size.
+    #[inline(never)]
     pub(crate) fn recv(fd: RawFd, batch: &mut ReceiveBatch) -> io::Result<()> {
         batch.entries.clear();
         batch.data.resize(RECEIVE_SLOTS * SLOT_BYTES, 0);
+        // Fixed stack buffers (RECEIVE_SLOTS = 8 -> ~2.1 KiB) avoid 4 heap allocs per recvmmsg;
+        // `#[inline(never)]` keeps this frame out of async caller state machines.
         // SAFETY: all-zero is a valid value of these C structs.
-        let mut names: Vec<libc::sockaddr_storage> = vec![unsafe { zeroed() }; RECEIVE_SLOTS];
-        let mut controls = vec![[0u64; CONTROL_BYTES / 8]; RECEIVE_SLOTS];
-        let mut iovecs: Vec<libc::iovec> = batch
-            .data
-            .chunks_exact_mut(SLOT_BYTES)
-            .map(|slot| libc::iovec { iov_base: slot.as_mut_ptr().cast(), iov_len: SLOT_BYTES })
-            .collect();
+        let mut names: [libc::sockaddr_storage; RECEIVE_SLOTS] =
+            [unsafe { zeroed() }; RECEIVE_SLOTS];
+        let mut controls = [[0u64; CONTROL_BYTES / 8]; RECEIVE_SLOTS];
+        // SAFETY: all-zero is a valid value of `libc::iovec`.
+        let mut iovecs: [libc::iovec; RECEIVE_SLOTS] = [unsafe { zeroed() }; RECEIVE_SLOTS];
+        for (iovec, slot) in iovecs.iter_mut().zip(batch.data.as_chunks_mut::<SLOT_BYTES>().0) {
+            iovec.iov_base = slot.as_mut_ptr().cast();
+            iovec.iov_len = SLOT_BYTES;
+        }
         // SAFETY: as above.
-        let mut headers: Vec<libc::mmsghdr> = vec![unsafe { zeroed() }; RECEIVE_SLOTS];
+        let mut headers: [libc::mmsghdr; RECEIVE_SLOTS] = [unsafe { zeroed() }; RECEIVE_SLOTS];
         for (((header, name), iovec), control) in
             headers.iter_mut().zip(&mut names).zip(&mut iovecs).zip(&mut controls)
         {

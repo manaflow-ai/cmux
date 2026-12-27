@@ -16,6 +16,8 @@
 // that changes no DOM counts as `unpainted`. A page that draws no frames (a hidden or fully covered page) has no such time, so the
 // result says it measured nothing instead of returning numbers no person saw.
 
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { type FrameOwners, startFrameOwners } from "./frameOwners";
 import { acpmuxPerf, type AcpmuxPerf, percentile, round2, summary, typingSummary } from "./perf";
 import { browserShiftEnv, type RenderReport, type ShiftReport, ShiftSampler, startRenderCounts } from "./renderCounts";
@@ -402,11 +404,8 @@ export function browserEnv(): CaptureEnv {
         },
       };
     },
-    visibility: () => document.visibilityState,
-    onVisibilityChange(listener) {
-      document.addEventListener("visibilitychange", listener);
-      return () => document.removeEventListener("visibilitychange", listener);
-    },
+    visibility: () => (isPageHidden(document) ? "hidden" : document.visibilityState),
+    onVisibilityChange: (listener) => subscribePageVisibilityWake(listener),
     observe(type, onEntries, options) {
       if (typeof PerformanceObserver === "undefined") return undefined;
       try {

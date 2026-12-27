@@ -41,6 +41,7 @@ type Link = {
   lastRx?: number;
   /** Its agent takes a named message once and says when it has it (`Named`): what was sent here may be sent again. */
   takesOnce?: boolean;
+  epoch?: string;
   /** Its agent types what a viewer numbered once (`TypedFrom`): what was sent here may be sent again. */
   typesOnce?: boolean;
   /** Which agent is on it (`hello.build`): the SHA-256 of its file. None from an agent of before it was said. */
@@ -175,7 +176,7 @@ const AWAKE_MAX = 64;
 
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
-export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
+export type PromptExtras = { content?: PromptPart[]; steer?: boolean; submissionId?: string; onReplay?: (seq: number) => void };
 
 /** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). `held`: the
  * chat a spare is kept for until then (`machineForChat`). `wakeAt`: when the wake under way was asked for, only while
@@ -1570,8 +1571,12 @@ export class Control {
     link.lastRx = Date.now();
     const m = this.machines.get(machineId);
     if (!m) return;
+    // A late frame from a replaced socket must not move the cursor back to its
+    // old epoch, acknowledge another link's delivery or mutate a session.
+    if ((msg.op === "session.event" || msg.op === "session.ready" || msg.op === "session.got") && this.links.get(machineId) !== link) return;
     if ((msg.op === "session.event" || msg.op === "session.ready") && msg.seq) {
       // Sent again after a redial: taken already.
+      if (link.epoch && link.epoch !== msg.seq[0]) return;
       const last = this.linkSeq.get(machineId);
       if (last && last[0] === msg.seq[0] && msg.seq[1] <= last[1]) return;
       this.linkSeq.set(machineId, msg.seq);
@@ -1579,6 +1584,7 @@ export class Control {
     }
     switch (msg.op) {
       case "hello": {
+        link.epoch = msg.epoch;
         link.warm = msg.warm;
         link.takesOnce = msg.takesOnce === true;
         link.typesOnce = msg.typesOnce === true;
@@ -1938,10 +1944,10 @@ export class Control {
   }
 
   /** Append a chat event to a thread's log (also usable by features, e.g. a system note). */
-  append(threadId: string, ev: ChatEvent) {
+  append(threadId: string, ev: ChatEvent, submissionId?: string) {
     const t = this.threads.get(threadId)!;
     const e: StoredEvent = { seq: ++t.lastSeq, ts: Date.now(), ev };
-    this.o.store.appendEvent(threadId, e);
+    this.o.store.appendEvent(threadId, e, submissionId);
     const msg: FromControl = { op: "event", threadId, e };
     for (const s of this.subs.get(threadId) ?? []) s.send(msg);
     for (const f of this.features) f.onThreadEvent?.(t, e, this.ctx);
@@ -2202,10 +2208,10 @@ export class Control {
   }
 
   /** Sends what a person did in a chat, and keeps it until the agent says it has it. No link now: the next one gets it. */
-  private sendNamed(t: ThreadInfo, link: Link | undefined, what: NamedMessage, mid = newId("m")) {
+  private sendNamed(t: ThreadInfo, link: Link | undefined, what: NamedMessage, mid = newId("m"), dispatchEpoch?: string | null) {
     if (!t.machineId) return;
     const msg = { ...what, mid };
-    if (!link || link.takesOnce) this.unheard.set(mid, { threadId: t.id, machineId: t.machineId, on: link ?? null, at: Date.now(), msg, sends: link ? 1 : 0 });
+    if (!link || link.takesOnce) this.unheard.set(mid, { threadId: t.id, machineId: t.machineId, on: link ?? null, at: Date.now(), msg, sends: link ? 1 : 0, dispatchEpoch });
     link?.send(msg);
   }
 
@@ -2217,7 +2223,11 @@ export class Control {
       const late = p.msg.op === "session.prompt" && Date.now() - p.at > PROMPT_AGAIN_MS;
       const gone = this.threads.get(p.threadId)?.machineId !== machineId;
       // An agent that does not take a message once gets only what was never sent.
-      if (late || gone || p.sends >= 4 || (p.sends > 0 && !link.takesOnce)) {
+      // The original process may have acted before its acknowledgement was
+      // lost. A new process has no record of taking that ID. Leave the outcome
+      // unknown, even across a Control restart. Legacy messages have no fence.
+      const uncertain = p.dispatchEpoch !== undefined && (!p.dispatchEpoch || p.dispatchEpoch !== link.epoch);
+      if (uncertain || late || gone || p.sends >= 4 || (p.sends > 0 && !link.takesOnce)) {
         this.unheard.delete(mid);
         continue;
       }
@@ -2228,7 +2238,7 @@ export class Control {
       // One from before a restart has none (`kept`): its env is not written down.
       if (p.msg.op === "session.prompt" || p.msg.op === "session.config") p.msg.resume ??= this.resumeOf(this.threads.get(p.threadId)!);
       if (link.takesOnce) this.unheard.set(mid, p);
-      link.send(p.msg);
+      link.send(p.dispatchEpoch && p.msg.op === "session.prompt" ? { ...p.msg, retryEpoch: p.dispatchEpoch } : p.msg);
       if (p.sends > 1) this.sentAgain({ op: p.msg.op, sends: p.sends });
     }
   }
@@ -2348,6 +2358,22 @@ export class Control {
   async prompt(threadId: string, text: string, extra: PromptExtras = {}) {
     const t = this.threads.get(threadId);
     if (!t) throw new Error(`no thread ${threadId}`);
+    const { submissionId } = extra;
+    const content = extra.content?.length ? extra.content : undefined;
+    const replay = () => {
+      if (submissionId === undefined) return;
+      if (typeof submissionId !== "string" || !submissionId.trim() || submissionId.length > 256) throw new Error("invalid submissionId");
+      const prior = this.o.store.submission(threadId, submissionId);
+      if (!prior) return;
+      const { ev } = prior;
+      if (ev.t !== "user" || !ev.id || ev.text !== text || !!ev.steer !== !!extra.steer || JSON.stringify(ev.content) !== JSON.stringify(content)) {
+        throw new Error("submissionId already used for a different prompt");
+      }
+      extra.onReplay?.(prior.seq);
+      return ev.id;
+    };
+    const prior = replay();
+    if (prior) return prior;
     const promptId = newId("p");
     const waiting = { threadId, stopped: false };
     this.unsent.add(waiting);
@@ -2357,15 +2383,19 @@ export class Control {
     } finally {
       this.unsent.delete(waiting);
     }
-    const content = extra.content?.length ? extra.content : undefined;
-    this.append(threadId, { t: "user", text, id: promptId, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) });
+    // A concurrent POST can win while this one waits for a link. No await between
+    // this check and the durable append. A retry must never enter sendNamed again.
+    const winner = replay();
+    if (winner) return winner;
+    this.append(threadId, { t: "user", text, id: promptId, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) }, submissionId);
     if (waiting.stopped) {
       // Stopped while the machine was still being reached: the message stays in the chat and starts nothing.
       const w = t.machineId ? this.wakes.get(t.machineId) : undefined;
       if (w?.promptId === promptId) this.wakeLost(t.machineId!, w);
       return promptId;
     }
-    this.sendNamed(t, link, { op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) }, promptId);
+    const dispatchEpoch = submissionId ? (link.epoch ?? null) : undefined;
+    this.sendNamed(t, link, { op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) }, promptId, dispatchEpoch);
     return promptId;
   }
 

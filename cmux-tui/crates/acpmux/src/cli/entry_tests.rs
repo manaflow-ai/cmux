@@ -251,3 +251,32 @@ fn a_session_list_under_a_group_word_is_ls() {
     assert_eq!(rewrite(&["chats", "ls"]), (false, "chats ls".into()));
     assert_eq!(rewrite(&["ls", "session"]), (false, "ls session".into()));
 }
+
+#[test]
+fn daemon_blocking_pool_cap_clamps_and_serves_concurrent_bursts() {
+    assert_eq!(daemon_max_blocking_threads(1), 16);
+    assert_eq!(daemon_max_blocking_threads(4), 16);
+    assert_eq!(daemon_max_blocking_threads(8), 16);
+    assert_eq!(daemon_max_blocking_threads(12), 24);
+    assert_eq!(daemon_max_blocking_threads(15), 30);
+    assert_eq!(daemon_max_blocking_threads(16), 32);
+    assert_eq!(daemon_max_blocking_threads(64), 32);
+
+    // Verify bounded blocking pools handle a burst exceeding their cap without deadlocking.
+    for rt in
+        [runtime_with(false, None).unwrap(), runtime_with(false, Some(ONE_SHOT_WORKERS)).unwrap()]
+    {
+        let sum: usize = rt.block_on(async {
+            let mut handles = Vec::with_capacity(64);
+            for i in 0..64 {
+                handles.push(tokio::task::spawn_blocking(move || i));
+            }
+            let mut total = 0;
+            for h in handles {
+                total += h.await.unwrap();
+            }
+            total
+        });
+        assert_eq!(sum, (0..64).sum::<usize>());
+    }
+}

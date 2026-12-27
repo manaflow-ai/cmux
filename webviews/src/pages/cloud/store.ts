@@ -1200,7 +1200,10 @@ export class CloudStore {
     // Events of one projection change share a revision, so only an older one is stale; one at the
     // mirror's own revision is re-applied, describing the same state.
     if (event.revision < this.state.revision) {
-      if (patch.connection) this.set(patch);
+      if (patch.connection) {
+        this.set(patch);
+        this.detail.retryInterrupted();
+      }
       return;
     }
     const target = event.type === "removed" ? event.id : event.machine.id;
@@ -1309,6 +1312,8 @@ export class CloudStore {
       },
       later,
     );
+    // A fresh list or the first event after a drop confirms the surviving selection.
+    if (patch.connection === "connected") this.detail.retryInterrupted();
     this.openIfRunning();
     this.createIfRoom();
     if (!later) this.keepList();

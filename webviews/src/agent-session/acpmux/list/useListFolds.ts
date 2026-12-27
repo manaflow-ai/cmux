@@ -12,6 +12,8 @@
 
 import React, { createElement, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { MOTION_MS } from "../../../motion/scale.generated";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { pageAway } from "../../shared/pageReveal";
 import { foldMotion, foldMs } from "../conversation/fold";
 import {
@@ -405,12 +407,9 @@ export function useListFolds(
       for (const ghost of motions.current.ghosts) ghost.remove();
       motions.current.ghosts.clear();
     };
-    const onVisibility = () => {
-      if (doc.visibilityState === "hidden") settle();
-    };
-    doc.addEventListener("visibilitychange", onVisibility);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && settle(), doc);
     return () => {
-      doc.removeEventListener("visibilitychange", onVisibility);
+      stopVisibility();
       settle();
       endFlip();
     };

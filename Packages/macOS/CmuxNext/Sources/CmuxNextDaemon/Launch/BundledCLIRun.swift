@@ -1,3 +1,4 @@
+public import CmuxNextProcessEnvironment
 public import Foundation
 
 /// One run of the app's bundled `cmux` CLI (``BundledExecutable/cli(resources:work:)``) off the main

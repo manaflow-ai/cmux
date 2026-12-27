@@ -1,3 +1,4 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import {
   createSharedResizeBatchObserver,
   createSharedResizeObserver,
@@ -149,7 +150,7 @@ function watchMotionGate(field: HTMLElement, still: () => void): () => void {
     if (motionMode(doc) !== "full") still();
   };
   const stopRoot = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion", "style"], check);
-  const media = doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const media = getMediaQuery(REDUCED_MOTION_QUERY, doc.defaultView);
   media?.addEventListener?.("change", check);
   return () => {
     stopRoot();

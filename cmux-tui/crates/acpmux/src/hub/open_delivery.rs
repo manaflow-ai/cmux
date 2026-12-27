@@ -40,7 +40,7 @@
 //! deliveries times the size of their prompts' records.
 
 use super::Hub;
-use super::outbox::{Delivery, Outbox, Pin, Proof, State};
+use super::outbox::{Delivery, Outbox, Pin, Proof, ProofRecords, State};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -160,17 +160,18 @@ pub(crate) fn take_proof(d: &mut Delivery, records: &[Value], link: (u64, u64)) 
         return false;
     }
     let mut proof = d.proof.take().unwrap_or_else(|| Proof {
-        records: Vec::new(),
+        records: ProofRecords::default(),
         link,
         incarnation: incarnation(),
         since: 0,
     });
+    let existing = proof.records.to_vec();
     let mut turns: HashSet<String> =
-        proof.records.iter().filter_map(turn_of).map(str::to_owned).collect();
+        existing.iter().filter_map(turn_of).map(str::to_owned).collect();
     let mine = |r: &Value| prompt_of(r) == Some(prompt.as_str());
     turns.extend(records.iter().filter(|r| mine(r)).filter_map(turn_of).map(str::to_owned));
     let mut held: BTreeMap<u64, Value> =
-        proof.records.drain(..).filter_map(|r| Some((seq(&r)?, r))).collect();
+        existing.into_iter().filter_map(|r| Some((seq(&r)?, r))).collect();
     let before = held.len();
     for r in records {
         if (mine(r) || turn_of(r).is_some_and(|t| turns.contains(t)) || affects(r, &prompt))
@@ -180,7 +181,7 @@ pub(crate) fn take_proof(d: &mut Delivery, records: &[Value], link: (u64, u64)) 
         }
     }
     let new = held.len() > before;
-    proof.records = held.into_values().collect();
+    proof.records = ProofRecords::from_vec(held.into_values().collect());
     if !proof.records.is_empty() {
         d.proof = Some(proof);
     }
@@ -387,9 +388,9 @@ pub(crate) fn proof_needs(d: &Delivery) -> Needs {
     let Some(proof) = &d.proof else { return needs };
     let Some(blocks) = d.request.get("prompt").and_then(Value::as_array) else { return needs };
     let saved: HashMap<usize, String> = crate::attach::saved_names(blocks).into_iter().collect();
-    let named = named_images(&proof.records);
-    let links: Vec<(std::path::PathBuf, String)> = proof
-        .records
+    let proof_records = proof.records.to_vec();
+    let named = named_images(&proof_records);
+    let links: Vec<(std::path::PathBuf, String)> = proof_records
         .iter()
         .filter(|r| kind(r) == "queued")
         .filter_map(|r| r.pointer("/msg/prompt").and_then(Value::as_array))
@@ -415,7 +416,7 @@ pub(crate) fn proof_needs(d: &Delivery) -> Needs {
             }
             Part::Upload => {
                 if let Some(Some(upload)) = crate::prompt_uploads::named_upload(block)
-                    && !ended(&proof.records)
+                    && !ended(&proof_records)
                 {
                     needs.uploads.push(upload);
                 }
@@ -459,20 +460,20 @@ pub(crate) type Since = HashMap<String, (u64, u64)>;
 /// without its removal and ran).
 pub(crate) fn whole(d: &Delivery, since: &Since) -> bool {
     let (Some(pin), Some(proof)) = (&d.pin, &d.proof) else { return false };
-    let first = proof.records.first().and_then(seq);
+    let records = proof.records.to_vec();
+    let first = records.first().and_then(seq);
     let kept = since.get(&pin.session).filter(|(generation, _)| *generation == pin.generation);
-    let cut = cut(proof);
+    let cut = cut(proof, first);
     let gone = kept.is_none() && !crate::hub::journal_restore::rules_of_27f3() && !cut;
     let seen = !cut && kept.is_some_and(|(_, since)| first.is_some_and(|f| *since <= f));
-    !restarts(&proof.records) || gone || seen
+    !restarts(&records) || gone || seen
 }
 
 /// Whether `proof` is known to miss a record of its prompt's life: the copy of its session said
 /// it saw every record only from past the proof's first one ([`Proof::since`]), as a record
 /// its bound cut before a write told it, a write whose proofs were not saved, or a gap moves
 /// it (`peer_snapshot.rs`). Kept on the proof, so it holds after the copy goes.
-fn cut(proof: &Proof) -> bool {
-    let first = proof.records.first().and_then(seq);
+fn cut(proof: &Proof, first: Option<u64>) -> bool {
     !crate::hub::journal_restore::rules_of_918d() && first.is_some_and(|f| proof.since > f)
 }
 
@@ -497,7 +498,9 @@ pub(crate) fn unproven(
 ) -> bool {
     let (Some(pin), Some(proof)) = (&d.pin, &d.proof) else { return false };
     let Some((generation, last)) = ends.get(&pin.session) else { return false };
-    let through = proof.records.iter().filter_map(seq).max();
+    let records = proof.records.to_vec();
+    let first = records.first().and_then(seq);
+    let through = records.iter().filter_map(seq).max();
     let copy = since.get(&pin.session).is_some_and(|(g, _)| *g == pin.generation);
     // Of a link before this one (`step`): a proof of this link's records is of this machine's
     // own journal, which a listing read before them does not show yet.
@@ -505,11 +508,11 @@ pub(crate) fn unproven(
         || (proof.incarnation != incarnation() && !crate::hub::journal_restore::rules_of_4dcb());
     *generation == pin.generation
         && through.is_some_and(|t| t > *last)
-        && restarts(&proof.records)
+        && restarts(&records)
         && !copy
-        && !cut(proof)
+        && !cut(proof, first)
         && later
-        && !held_by_stop(&proof.records, d.prompt_id())
+        && !held_by_stop(&records, d.prompt_id())
 }
 
 /// Whether a Stop holds `prompt` where `records` of its life end: the last record that holds
@@ -549,8 +552,12 @@ pub(crate) fn proofs_past(
     for d in outbox.open_on_peers_where(wanted) {
         let (Some(pin), Some(proof)) = (&d.pin, &d.proof) else { continue };
         let Some((_, _, last)) = row_of(pin) else { continue };
-        let past: Vec<Value> =
-            proof.records.iter().filter(|r| seq(r).is_some_and(|s| s > *last)).cloned().collect();
+        let past: Vec<Value> = proof
+            .records
+            .to_vec()
+            .into_iter()
+            .filter(|r| seq(r).is_some_and(|s| s > *last))
+            .collect();
         if !past.is_empty() {
             out.entry(pin.session.clone()).or_default().push(past);
         }
@@ -652,17 +659,18 @@ pub(crate) fn step(
     // #37284 at 07f76930, F2, and at a088585e, F2): delivered again, as one not proven is.
     let needs = proof_needs(d);
     let images: HashSet<String> = needs.images.into_iter().map(|(id, _)| id).collect();
+    let records = proof.records.to_vec();
     let rerun = if crate::hub::journal_restore::rules_of_a088() {
-        rerunnable_at_a088(&proof.records)
+        rerunnable_at_a088(&records)
     } else {
         // A block no rule names (at 77f91e5a, F1) is never taken as held.
-        rerunnable(&proof.records, &images)
+        rerunnable(&records, &images)
             && (!needs.unknown || crate::hub::journal_restore::rules_of_77f9())
     };
     if !rerun && !crate::hub::journal_restore::rules_of_07f7() {
         return Step::Again;
     }
-    let through = proof.records.iter().filter_map(seq).max();
+    let through = records.iter().filter_map(seq).max();
     // A link of this start after the proof's, or any link of a later start (F6).
     let later = link > proof.link
         || (proof.incarnation != incarnation() && !crate::hub::journal_restore::rules_of_4dcb());
@@ -826,7 +834,7 @@ impl Hub {
     pub(crate) async fn proof_held(&self, d: &Delivery, link: (u64, u64)) -> Option<bool> {
         let (pin, proof) = (d.pin.as_ref()?, d.proof.as_ref()?);
         let peer = self.peer(&pin.peer).filter(|p| (p.generation, p.link_epoch()) == link)?;
-        for record in &proof.records {
+        for record in &proof.records.to_vec() {
             let at = seq(record)?;
             let params = json!({"sessionId": pin.session, "afterSeq": at - 1, "limit": 1});
             let page =

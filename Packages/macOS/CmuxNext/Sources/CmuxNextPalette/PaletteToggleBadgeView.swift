@@ -34,12 +34,53 @@ final class PaletteToggleBadgeView: NSView {
         return [.font: Typography.caption, .foregroundColor: ink]
     }
 
-    /// The wider of "On" and "Off", so a row's layout never moves when the state changes.
-    private var wordWidth: CGFloat {
-        let attributes = wordAttributes(on: true)
-        return ceil(max((PaletteStrings.on as NSString).size(withAttributes: attributes).width,
-                        (PaletteStrings.off as NSString).size(withAttributes: attributes).width))
+    private struct WordMetrics {
+        let fontPointSize: CGFloat
+        let onWord: String
+        let offWord: String
+        let onSize: NSSize
+        let offSize: NSSize
+        let maxWidth: CGFloat
     }
+
+    private struct CheckKey: Equatable {
+        let side: CGFloat
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+    }
+
+    private var cachedWordMetrics: WordMetrics?
+    private var cachedCheck: (key: CheckKey, image: NSImage)?
+
+    private func wordMetrics() -> WordMetrics {
+        let font = Typography.caption
+        let onWord = PaletteStrings.on
+        let offWord = PaletteStrings.off
+        if let cached = cachedWordMetrics,
+           cached.fontPointSize == font.pointSize,
+           cached.onWord == onWord,
+           cached.offWord == offWord {
+            return cached
+        }
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let onSize = (onWord as NSString).size(withAttributes: attributes)
+        let offSize = (offWord as NSString).size(withAttributes: attributes)
+        let built = WordMetrics(
+            fontPointSize: font.pointSize,
+            onWord: onWord,
+            offWord: offWord,
+            onSize: onSize,
+            offSize: offSize,
+            maxWidth: ceil(max(onSize.width, offSize.width))
+        )
+        cachedWordMetrics = built
+        return built
+    }
+
+    /// The wider of "On" and "Off", so a row's layout never moves when the state changes.
+    private var wordWidth: CGFloat { wordMetrics().maxWidth }
 
     override var intrinsicContentSize: NSSize {
         let height = PaletteLayout.keycapSize
@@ -88,7 +129,8 @@ final class PaletteToggleBadgeView: NSView {
     /// theme-scoped. The state word, right-aligned at `right`.
     private func drawWord(rightAt right: CGFloat) {
         let attributes = wordAttributes(on: isOn)
-        let size = (word as NSString).size(withAttributes: attributes)
+        let metrics = wordMetrics()
+        let size = isOn ? metrics.onSize : metrics.offSize
         (word as NSString).draw(at: NSPoint(x: right - size.width, y: (bounds.height - size.height) / 2), withAttributes: attributes)
     }
 
@@ -101,15 +143,36 @@ final class PaletteToggleBadgeView: NSView {
         NSBezierPath(roundedRect: rect, xRadius: height / 2, yRadius: height / 2).fill()
         var attributes = wordAttributes(on: isOn)
         if isOn { attributes[.foregroundColor] = Palette.onAccent }
-        let size = (word as NSString).size(withAttributes: attributes)
+        let metrics = wordMetrics()
+        let size = isOn ? metrics.onSize : metrics.offSize
         (word as NSString).draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attributes)
+    }
+
+    func checkImage(for ink: NSColor, side: CGFloat) -> NSImage? {
+        let key: CheckKey? = ink.usingColorSpace(.sRGB).map { srgb in
+            CheckKey(
+                side: side,
+                red: srgb.redComponent,
+                green: srgb.greenComponent,
+                blue: srgb.blueComponent,
+                alpha: srgb.alphaComponent
+            )
+        }
+        if let key, let cachedCheck, cachedCheck.key == key {
+            return cachedCheck.image
+        }
+        guard let image = PaletteText.symbol("checkmark", size: side)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [ink])) else { return nil }
+        if let key {
+            cachedCheck = (key, image)
+        }
+        return image
     }
 
     /// theme-scoped. A checkmark while on, in the primary text color.
     private func drawCheck() {
-        guard isOn, let image = PaletteText.symbol("checkmark", size: Metrics.iconSize)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [Palette.textPrimary])) else { return }
         let side = Metrics.iconSize
+        guard isOn, let image = checkImage(for: Palette.textPrimary, side: side) else { return }
         image.draw(in: NSRect(x: bounds.maxX - side, y: (bounds.height - side) / 2, width: side, height: side))
     }
 }
