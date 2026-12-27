@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 /// Where a design mode card goes (plans/cmux-next/design-mode-DESIGN.md).
 public nonisolated enum BrowserDesignModeDelivery: Sendable, Equatable {
     /// A variation pick: sent to the shown Home chat as this message, at once.

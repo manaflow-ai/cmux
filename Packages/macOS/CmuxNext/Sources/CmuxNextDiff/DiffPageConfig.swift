@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// The repository a diff tab shows, from the session host's `git.status` of

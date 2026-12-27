@@ -643,7 +643,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextFeedback",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextActions",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
@@ -1383,8 +1382,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextAgentIntegrations",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
+                "CmuxNextPageContract",
                 "CmuxNextProcessEnvironment",
-                "CmuxNextSettings",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -1535,7 +1534,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextFiles",
-                "CmuxNextSettings",
+                "CmuxNextPageContract",
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
             ],
             resources: [
@@ -1551,7 +1550,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextDiff",
-                "CmuxNextTerminal",
             ],
             resources: [
                 .process("Resources"),
@@ -2541,9 +2539,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextDiff",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextAgentGit",
-                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
-                "CmuxNextSettings",
+                "CmuxNextPageContract",
                 "CmuxNextWakeups",
             ],
             resources: [.process("Resources")],
@@ -2887,9 +2884,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextHibernation",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
-                "CmuxNextSettings",
+                "CmuxNextPageContract",
                 "CmuxNextWakeups",
             ],
             swiftSettings: uiSwiftSettings

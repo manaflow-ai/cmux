@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// The diff page's display preferences as settings (coordinator decision
@@ -61,15 +61,15 @@ public protocol DiffPrefsStoring: AnyObject {
 /// The display prefs in the settings store (cmux.json `diff.*`, schema rows), written through the
 /// schema setter only. Writes are visible to `prefs()` at once, before the file watcher reloads.
 public final class SettingsDiffPrefs: DiffPrefsStoring {
-    private let settings: () -> SettingsController?
+    private let settings: () -> (any DiffSettingsAccess)?
     private var pending: [String: JSONValue] = [:]
 
-    public init(settings: @escaping () -> SettingsController?) {
+    public init(settings: @escaping () -> (any DiffSettingsAccess)?) {
         self.settings = settings
     }
 
     public func prefs() -> [String: JSONValue] {
-        var stored = DiffPrefKey.sanitized(settings()?.fileRoot[DiffPrefKey.section])
+        var stored = DiffPrefKey.sanitized(settings()?.diffSettingsSection)
         for (key, value) in pending {
             if stored[key] ?? .null == value { pending[key] = nil }
             if value == .null { stored[key] = nil } else { stored[key] = value }
@@ -83,7 +83,7 @@ public final class SettingsDiffPrefs: DiffPrefsStoring {
         let settings = settings
         // task-owner: lives until the page's subscription stops; event-driven (Observation)
         let task = Task { [weak self] in
-            for await _ in ObservationStream({ settings()?.fileRoot[DiffPrefKey.section] }) {
+            for await _ in ObservationStream({ settings()?.diffSettingsSection }) {
                 guard let self, !Task.isCancelled else { return }
                 onPrefs(prefs())
             }
@@ -93,10 +93,13 @@ public final class SettingsDiffPrefs: DiffPrefsStoring {
 
     public func setPref(_ key: String, to value: JSONValue) async throws {
         let path = DiffPrefKey.path(key)
-        guard DiffPrefKey.displayKeys.contains(key), SettingsSchema.descriptor(for: path) != nil else { throw NotASetting(key: key) }
-        guard let settings = settings() else { throw Unavailable() }
+        guard let settings = settings() else {
+            guard DiffPrefKey.displayKeys.contains(key) else { throw NotASetting(key: key) }
+            throw Unavailable()
+        }
+        guard DiffPrefKey.displayKeys.contains(key), settings.hasDiffSettingSchema(at: path) else { throw NotASetting(key: key) }
         let written: JSONValue? = value == .null ? .none : .some(value)
-        try await settings.setSetting(at: path, to: written, by: .caller("page"))
+        try await settings.setDiffSetting(at: path, to: written)
         // Only a write that succeeded shows before the file watcher reloads.
         pending[key] = value
     }

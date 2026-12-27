@@ -1,5 +1,5 @@
 public import CmuxNextAgentGit
-import CmuxNextSettings
+import CmuxNextPageContract
 public import Foundation
 import CmuxNextCompat
 
@@ -26,7 +26,7 @@ public final class DiffPageRuntime {
     nonisolated private static let live = Mutex<[ObjectIdentifier: DiffSessionGrant]>([:])
 
     init(root: URL = DiffSessionRoot.url(), sidecar: (any DiffSidecarRunning)?? = nil,
-         configFile: URL = CmuxConfigFile.defaultURL(),
+         configFile: URL = CmuxConfigPaths.defaultConfigURL(),
          status: (@MainActor (String) async throws -> JSONValue)? = nil,
          isRemote: Bool = false) {
         self.root = root

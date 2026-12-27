@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 import GhosttyNextKit
 
@@ -6,7 +7,7 @@ import GhosttyNextKit
 /// keeps, as ``togglePlaceViewport()`` and Ghostty's `scroll_to_row`). The thread keeps them, and
 /// Show on its card scrolls back to them and selects them again, even after output pushed them
 /// off the screen.
-extension TerminalSession {
+extension TerminalSession: TerminalCommentAnchorHost {
     /// The rows the selection covers now; nil when nothing is selected or Ghostty reported no
     /// scrollbar yet. Reads the viewport once (one surface lock), on the person's Comment… click.
     public func commentAnchorRows() -> ClosedRange<Int>? {

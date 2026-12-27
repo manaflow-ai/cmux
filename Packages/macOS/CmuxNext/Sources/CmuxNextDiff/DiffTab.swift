@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 
 /// What a diff tab has once its repository is known: the grant its sidecar

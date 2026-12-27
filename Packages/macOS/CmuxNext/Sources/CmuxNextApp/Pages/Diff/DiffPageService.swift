@@ -416,7 +416,7 @@ final class DiffPageService: InternalPageProvider {
         let chat = tab.route?.isChatPatch == true && lost == nil // a lost one takes a dropped folder like any empty tab
         let tabGit: (any DiffGitRunning)? = chat ? nil : tab.gitLink.map { DiffAgentGit(link: $0, local: .live) } ?? diffGit
         let provider = DiffPageProvider(ready: ready, sidecar: chat ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
-                                        stores: stores, git: tabGit, machine: (tab.machine ?? remoteDaemon(for: tab.gitLink)).map { machineName($0) }, chatPatch: chat, lost: lost)
+                                        stores: stores, git: tabGit, machine: (tab.machine ?? remoteDaemon(for: tab.gitLink)).map { machineName($0) }, chatPatch: chat, lost: lost); provider.onPullRequestOpened = { LinkRouter.shared.open($0) }
         let native = AppPageNativeProvider(services: services, page: .diff)
         // The page keeps its annotations of selected code until its send dock sends them (ViewerSendPageProvider).
         let send = services.agentTabs.paneShared.viewerAnnotations.map {

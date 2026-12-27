@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// Constructable UTF-8 engine for unified diff patch assembly, truncated hunk header repair,

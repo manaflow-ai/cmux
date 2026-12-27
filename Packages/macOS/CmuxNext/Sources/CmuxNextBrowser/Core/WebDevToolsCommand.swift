@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 nonisolated extension WebDevToolsCommand {
     /// Whether `engine` can run the command on its page.
     ///

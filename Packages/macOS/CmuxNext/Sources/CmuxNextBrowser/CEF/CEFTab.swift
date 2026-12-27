@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxNextDesign
 public import Foundation
 public import Observation
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextWakeups
 
 /// A Chromium tab (CEF fork, Chrome style). Its page is a child window that

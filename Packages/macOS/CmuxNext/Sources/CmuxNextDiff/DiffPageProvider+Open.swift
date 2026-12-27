@@ -1,6 +1,6 @@
 import CmuxNextCompat
 import AppKit
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// Where `cmux.diff.openFile` takes a file of the tab's repository.

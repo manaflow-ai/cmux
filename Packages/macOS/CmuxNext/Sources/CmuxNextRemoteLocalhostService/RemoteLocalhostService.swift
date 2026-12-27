@@ -1,5 +1,5 @@
 public import CmuxNextBrowserCore
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextRemoteLocalhost
 import CryptoKit

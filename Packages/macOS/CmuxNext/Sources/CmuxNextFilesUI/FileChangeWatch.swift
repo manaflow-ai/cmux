@@ -1,9 +1,9 @@
 public import CmuxNextFiles
-import CmuxNextSettings
+import CmuxNextCompat
 import Darwin
 public import Foundation
 
-/// Watches a file page's file (kernel vnode events through ``ConfigFileWatcher``, which follows
+/// Watches a file page's file (kernel vnode events through ``FileVnodeWatcher``, which follows
 /// in-place writes, atomic renames and delete-and-recreate) and reports its new content once per
 /// burst: each event restarts a debounce on the injected clock, then the file is read off the main
 /// actor and reported when its hash differs from ``knownHash`` (nil: deleted). The page's own
@@ -17,7 +17,7 @@ public final class FileChangeWatch {
     private let clock: any Clock<Duration>
     private let debounce: Duration
     private let onChange: (FileSnapshot?) -> Void
-    private var watcher: ConfigFileWatcher?
+    private var watcher: FileVnodeWatcher?
     private var pending: Task<Void, Never>?
     private var generation = 0
     /// The file's identity, size and modification time at the last read: an event that changes
@@ -55,7 +55,7 @@ public final class FileChangeWatch {
     /// Begins watching until stopped.
     public func start() {
         guard watcher == nil else { return }
-        let watcher = ConfigFileWatcher(url: url) { [weak self] in
+        let watcher = FileVnodeWatcher(url: url) { [weak self] in
             // task-owner: hops one kernel event to the main actor; the debounce owns the work
             Task { @MainActor in self?.noteEvent() }
         }

@@ -1,5 +1,5 @@
 public import CmuxNextAgentGit
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// Where a diff tab's review comments live: the session host's `diff.comments.*`, keyed by the

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// Where a browser tab hands a local file instead of loading it: Markdown opens the markdown
