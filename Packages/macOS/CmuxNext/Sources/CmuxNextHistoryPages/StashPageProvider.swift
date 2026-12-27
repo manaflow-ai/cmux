@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesignTokens
 public import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
@@ -20,7 +20,7 @@ import Foundation
 public final class StashPageProvider: PageProvider {
     /// Shows the Undo toast and reports how it ended; answers the toast's dismiss, or nil when
     /// no window shows it (the delete is then kept). Tests replace it.
-    typealias PresentUndo = @MainActor (CmuxToast, _ ended: @escaping @MainActor (CmuxToastDismissReason) -> Void) -> (() -> Void)?
+    public typealias PresentUndo = @MainActor (CmuxToast, _ ended: @escaping @MainActor (CmuxToastDismissReason) -> Void) -> (() -> Void)?
 
     private let restore: @MainActor (String, [String]?, Bool) async throws -> Void
     private let commitDelete: @MainActor (String, [String]?) async throws -> Void
@@ -33,7 +33,7 @@ public final class StashPageProvider: PageProvider {
     private var pending: [ObjectIdentifier: PendingUndo] = [:]
     /// The page view whose window shows the Undo toast.
     public var anchor: () -> NSView? = { nil }
-    var presentUndo: PresentUndo
+    public var presentUndo: PresentUndo
     public static var title: String { StashPageStrings.title }
 
     public init(restore: @escaping @MainActor (String, [String]?, Bool) async throws -> Void,
@@ -43,12 +43,6 @@ public final class StashPageProvider: PageProvider {
          describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
         (self.restore, commitDelete, self.importEngine, self.relay) = (restore, delete, importEngine, relay)
         (self.personOnlyMessage, self.describeError, presentUndo) = (personOnlyMessage, describeError, { _, _ in nil })
-        presentUndo = { [weak self] toast, ended in
-            guard let window = self?.anchor()?.window else { return nil }
-            let handle = CmuxToastCenter.shared.show(toast, in: window)
-            handle.onDismiss = { ended($0) }
-            return { handle.dismiss() }
-        }
     }
 
     public func call(_ op: String, params: CmuxNextPageContract.JSONValue, context: PageCallContext) async throws -> CmuxNextPageContract.JSONValue {
@@ -103,7 +97,7 @@ public final class StashPageProvider: PageProvider {
     /// ran out. Resolves once: Undo, a replacement, a close, the page's close and a cancel keep it.
     private func undoToast(id: String, members: [String]?) async -> Bool {
         let message = members == nil ? StashPageStrings.deletedGroup : StashPageStrings.deletedTab
-        let toast = CmuxToast(id: "stash.delete.\(id).\(members?.joined(separator: ",") ?? "all")", message: message, action: .undo())
+        let toast = CmuxToast(id: "stash.delete.\(id).\(members?.joined(separator: ",") ?? "all")", message: message, action: CmuxToast.Action(title: StashPageStrings.undo, isUndo: true))
         let undo = PendingUndo()
         let key = ObjectIdentifier(undo)
         defer { pending[key] = nil }
@@ -202,4 +196,5 @@ nonisolated enum StashPageStrings {
     static var title: String { t("stash.title", "Stashed Tabs") }
     static var deletedTab: String { t("stash.deleted.tab", "Stashed tab deleted") }
     static var deletedGroup: String { t("stash.deleted.group", "Stashed group deleted") }
+    static var undo: String { t("stash.undo", "Undo") }
 }

@@ -1,6 +1,5 @@
 public import AppKit; public import CmuxNextPageContract
 import CmuxNextDesign
-public import CmuxNextPages
 import Foundation
 
 extension PageDescriptor {
@@ -26,14 +25,20 @@ public final class CloudPricingSheet {
 
     private let subscribe: @MainActor (String) -> Void
     private let seeAll: @MainActor () -> Void
+    private let makePage: @MainActor (PageDescriptor, [PageRoute], PageEngineOptions) -> (any PageWebViewHost)?
     private var panel: CloudPricingSheetPanel?
-    private var page: PageWebView?
+    private var page: (any PageWebViewHost)?
     private weak var parent: NSWindow?
 
     /// `subscribe`: opens a plan's checkout (`next_plus`, `next_pro`, `next_max`). `seeAll`: opens the pricing page.
-    public init(subscribe: @escaping @MainActor (String) -> Void, seeAll: @escaping @MainActor () -> Void) {
+    public init(
+        subscribe: @escaping @MainActor (String) -> Void,
+        seeAll: @escaping @MainActor () -> Void,
+        makePage: @escaping @MainActor (PageDescriptor, [PageRoute], PageEngineOptions) -> (any PageWebViewHost)? = { _, _, _ in nil }
+    ) {
         self.subscribe = subscribe
         self.seeAll = seeAll
+        self.makePage = makePage
     }
 
     public var isPresented: Bool { panel != nil && parent != nil }
@@ -63,10 +68,10 @@ public final class CloudPricingSheet {
                 self?.dismiss()
             }
         )
-        guard let page = PageWebView(
-            descriptor: .cloudPricing,
-            routes: [PageRoute(prefix: "cmux.cloudPricing.", provider: provider)],
-            options: Self.engineOptions
+        guard let page = makePage(
+            .cloudPricing,
+            [PageRoute(prefix: "cmux.cloudPricing.", provider: provider)],
+            Self.engineOptions
         ) else {
             return false
         }
@@ -112,7 +117,7 @@ public final class CloudPricingSheet {
 final class CloudPricingSheetPanel: NSPanel {
     var onCancel: (() -> Void)?
 
-    init(page: PageWebView, size: CGSize) {
+    init(page: any PageWebViewHost, size: CGSize) {
         super.init(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless],
@@ -127,16 +132,17 @@ final class CloudPricingSheetPanel: NSPanel {
 
         let glass = Glass.makeSurface(.sheet, cornerRadius: CloudPricingSheet.cornerRadius)
         glass.translatesAutoresizingMaskIntoConstraints = false
-        page.translatesAutoresizingMaskIntoConstraints = false
-        glass.contentView.addSubview(page)
+        let pageView = page.hostView
+        pageView.translatesAutoresizingMaskIntoConstraints = false
+        glass.contentView.addSubview(pageView)
 
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         root.addSubview(glass)
         NSLayoutConstraint.activate([
-            page.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
-            page.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-            page.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
-            page.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
+            pageView.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
+            pageView.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
+            pageView.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
+            pageView.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             glass.topAnchor.constraint(equalTo: root.topAnchor),
