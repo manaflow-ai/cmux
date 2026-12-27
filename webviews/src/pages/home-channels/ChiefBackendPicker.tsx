@@ -1,4 +1,5 @@
 // The Chief editor's Backend (ChiefPage.tsx): the acpmux harness the Chief thinks with, its model
+import { getMediaQuery } from "../../ui/mediaQuery";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 // and effort ("Default (Chief's usual)": the owner's default), or one the person brings: an ACP
 // agent command, or an Anthropic- or OpenAI-compatible endpoint with its key. The key goes to the
@@ -669,18 +670,14 @@ function useIsDarkSurface(): boolean {
       if (explicit === "light") return false;
       if (explicit === "dark") return true;
     }
-    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-      return window.matchMedia("(prefers-color-scheme: dark)").matches;
-    }
-    return true;
+    const media = typeof window !== "undefined" ? getMediaQuery("(prefers-color-scheme: dark)", window) : undefined;
+    return media ? media.matches : true;
   };
   const [dark, setDark] = useState(read);
   useEffect(() => {
     const update = () => setDark(read());
     const media =
-      typeof window !== "undefined" && typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-color-scheme: dark)")
-        : null;
+      typeof window !== "undefined" ? (getMediaQuery("(prefers-color-scheme: dark)", window) ?? null) : null;
     media?.addEventListener?.("change", update);
     const stopRoot =
       typeof document !== "undefined" ? observeRootAttributes(document, ["data-theme", "style"], update) : undefined;

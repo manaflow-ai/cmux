@@ -27,6 +27,7 @@
 // MessageChannel post from the next animation frame so `measure()` runs right after paint with
 // clean layout (zero forced synchronous layouts). Closing the surface removes all of it. A window
 // without those observers (a test DOM) gets nothing.
+import { matchesMedia } from "../mediaQuery";
 import { type RefObject, useLayoutEffect } from "react";
 import { createSharedResizeObserver } from "../sharedResizeObserver";
 import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE } from "./glassState";
@@ -332,18 +333,6 @@ export function drawsBackdropOver(view: Window): boolean {
  * - Hover cards (`owner === "hover-card"`) blur in every Chromium page (glass.css line 661).
  * - Every other surface blurs only in a see-through page (`data-cmux-see-through` on `<html>`). */
 const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
-const reducedTransparencyQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
-
-function reducedTransparencyMatches(view: Window): boolean {
-  const matchMedia = view.matchMedia;
-  if (typeof matchMedia !== "function") return false;
-  let entry = reducedTransparencyQueries.get(view);
-  if (!entry || entry.matchMedia !== matchMedia) {
-    entry = { matchMedia, query: matchMedia.call(view, REDUCED_TRANSPARENCY_QUERY) };
-    reducedTransparencyQueries.set(view, entry);
-  }
-  return entry.query.matches;
-}
 
 export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", reduceTransparency?: boolean): boolean {
   const root = doc.documentElement;
@@ -356,7 +345,7 @@ export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", r
   ) {
     return false;
   }
-  const reduced = reduceTransparency ?? reducedTransparencyMatches(view);
+  const reduced = reduceTransparency ?? matchesMedia(REDUCED_TRANSPARENCY_QUERY, view);
   return !reduced;
 }
 

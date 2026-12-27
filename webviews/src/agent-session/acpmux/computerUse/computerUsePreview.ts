@@ -26,6 +26,7 @@
 // The agent's cursor and the person's pointer arrive as telepointers: window fractions with a visible
 // flag and age, metadata beside the frame, never drawn into it. Ported from Petal's telepointers
 // (kiruna-labs/petal @ 7ac436a, web-harness/src/telepointer.ts and telepointerDisplay.ts, Apache-2.0).
+import { getMediaQuery } from "../../../ui/mediaQuery";
 import { useSyncExternalStore } from "react";
 import { usePaneView, viewStore } from "../paneViewStore";
 
@@ -573,18 +574,10 @@ export const computerUsePreviewTitle = (preview: ComputerUsePreview): string | u
   preview.app.trim() || undefined;
 
 const roomQuery = `(min-width: ${COMPUTER_USE_PREVIEW_MIN_PANE}px)`;
-const roomQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
 
 function getRoomQuery(): MediaQueryList | null {
   if (typeof window === "undefined") return null;
-  const matchMedia = window.matchMedia;
-  if (typeof matchMedia !== "function") return null;
-  let entry = roomQueries.get(window);
-  if (!entry || entry.matchMedia !== matchMedia) {
-    entry = { matchMedia, query: matchMedia.call(window, roomQuery) };
-    roomQueries.set(window, entry);
-  }
-  return entry.query;
+  return getMediaQuery(roomQuery, window) ?? null;
 }
 
 const subscribeRoom = (listener: () => void) => {
