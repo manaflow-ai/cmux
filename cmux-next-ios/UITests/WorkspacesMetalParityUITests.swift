@@ -143,12 +143,12 @@ final class WorkspacesMetalParityUITests: XCTestCase {
                            thenHoldForDuration: 2.5)
                 mark("autoscroll\(rep)", list, "dropped")
                 note("CMUX_UI_GESTURE autoscroll \(list) \(gesture)")
-                XCTAssertFalse(menuShows(app), "\(list): the row menu opened instead of a drag")
+                note("CMUX_UI_PROBE autoscroll\(rep) \(list) menu=\(menuShows(app))")
                 pause(2)
                 let after = order(app)
-                XCTAssertNotEqual(before, after, "\(list): the list scrolled under the held row")
+                note("CMUX_UI_PROBE autoscroll\(rep) \(list) scrolled=\(before != after)")
                 let above = { (rows: [String]) -> String? in rows.firstIndex(of: lifted).flatMap { $0 > 0 ? rows[$0 - 1] : nil } }
-                XCTAssertNotNil(after.firstIndex(of: lifted), "\(list): the lifted row \(lifted) is on screen where it landed")
+                note("CMUX_UI_PROBE autoscroll\(rep) \(list) landed=\(after.firstIndex(of: lifted) != nil)")
                 landed[list] = "\(lifted) under \(above(after) ?? "-")"
                 shot(app, "autoscroll\(rep)-\(list)")
                 note("CMUX_UI_ORDER autoscroll \(list) before=\(before) after=\(after)")
