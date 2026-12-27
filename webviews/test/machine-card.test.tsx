@@ -4,6 +4,7 @@
 // carries the same dot), shows the last load and memory reading while awake, offers Wake machine
 // while asleep, and lists where the chat can go under Continue on.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { LASTING_MS, setLastingGrace } from "../src/ui/lasting";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
 import { act } from "react";
@@ -292,27 +293,32 @@ test("Escape closes the popover", async () => {
 });
 
 test("running VM with dropped peer link offers one-click Reconnect and calls onReconnectPeer", async () => {
-  const reconnected: string[] = [];
-  await mount({
-    stage: "running",
-    connected: false,
-    resources: READING,
-    onReconnectPeer: (peer) => {
-      reconnected.push(peer);
-    },
-  });
-  expect(chipDot()?.getAttribute("data-connected")).toBe("false");
-  expect(chipDot()?.textContent).toBe(t("machineLink.offline"));
-  await open();
-  expect(card()?.getAttribute("data-disconnected")).toBe("");
-  expect(text(".acpmux-machine-card-status")).toBe(t("machineCard.awake"));
-  expect(text(".acpmux-machine-card-note")).toBe(t("machineCard.linkDisconnected"));
-  // Stale readings from before the link dropped are hidden.
-  expect(card()?.querySelector(".acpmux-plan-usage-rows")).toBeNull();
-  expect(rows().map(label)).toEqual([t("machineCard.reconnect"), t("composer.thisMac"), "other-box"]);
-  await act(async () => rows()[0]!.click());
-  expect(reconnected).toEqual(["box-1"]);
-  expect(posted.some((message) => message.method === "cloudMachine.list")).toBe(true);
+  setLastingGrace(0);
+  try {
+    const reconnected: string[] = [];
+    await mount({
+      stage: "running",
+      connected: false,
+      resources: READING,
+      onReconnectPeer: (peer) => {
+        reconnected.push(peer);
+      },
+    });
+    expect(chipDot()?.getAttribute("data-connected")).toBe("false");
+    expect(chipDot()?.textContent).toBe(t("machineLink.offline"));
+    await open();
+    expect(card()?.getAttribute("data-disconnected")).toBe("");
+    expect(text(".acpmux-machine-card-status")).toBe(t("machineCard.awake"));
+    expect(text(".acpmux-machine-card-note")).toBe(t("machineCard.linkDisconnected"));
+    // Stale readings from before the link dropped are hidden.
+    expect(card()?.querySelector(".acpmux-plan-usage-rows")).toBeNull();
+    expect(rows().map(label)).toEqual([t("machineCard.reconnect"), t("composer.thisMac"), "other-box"]);
+    await act(async () => rows()[0]!.click());
+    expect(reconnected).toEqual(["box-1"]);
+    expect(posted.some((message) => message.method === "cloudMachine.list")).toBe(true);
+  } finally {
+    setLastingGrace(LASTING_MS);
+  }
 });
 
 test("ready VM with dropped peer link falls back to runCloudMachine when no onReconnectPeer is wired", async () => {

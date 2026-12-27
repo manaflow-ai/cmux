@@ -13,6 +13,7 @@
 // dot, words only where there is something to read).
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { Icon } from "./icons/Icon";
+import { useConnectionQuiet } from "../../ui/lasting";
 import { useT } from "./i18n";
 import type { MachineCardModel } from "./machineCardModel";
 import { formatNumber, machineSpecsText, machineStatusWord } from "./machineCardText";
@@ -25,6 +26,7 @@ export function MachineCard({ model }: { model: MachineCardModel }) {
   const t = useT();
   const specs = machineSpecsText(model.specs, t);
   const { usage } = model;
+  const showLinkDisconnected = useConnectionQuiet(Boolean(model.needsReconnect));
   return (
     <section
       className="acpmux-machine-card"
@@ -78,7 +80,7 @@ export function MachineCard({ model }: { model: MachineCardModel }) {
           )}
         </ul>
       )}
-      {model.needsReconnect && <p className="acpmux-machine-card-note">{t("machineCard.linkDisconnected")}</p>}
+      {showLinkDisconnected && <p className="acpmux-machine-card-note">{t("machineCard.linkDisconnected")}</p>}
       {usage.kind === "unread" && <p className="acpmux-machine-card-note">{t("machineCard.usageUnread")}</p>}
     </section>
   );
