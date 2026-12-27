@@ -109,6 +109,7 @@ public final class AgentPaneShell {
     private var runs: [String: Run] = [:]
     private var order: [String] = []
     private var pendingSpawns = 0
+    private var terminateGeneration: UInt64 = 0
     private let spawner: AgentPaneShellSpawner
     private let home: String
 
@@ -138,13 +139,13 @@ public final class AgentPaneShell {
 
     /// Starts `command` in `cwd` (the home folder when nil) off the main thread and returns its id.
     public func run(_ command: String, cwd: String?) async throws(Failure) -> String {
-        guard !closed else { throw .spawnFailed(ECANCELED) }
         guard runs.values.filter({ $0.exit == nil }).count + pendingSpawns < Self.maximumRunning else { throw .tooMany }
+        let generation = terminateGeneration
         pendingSpawns += 1
         defer { pendingSpawns -= 1 }
         let folder = cwd ?? home
         let (pid, readFD) = try await spawner.spawn(command, folder: folder)
-        if closed {
+        if terminateGeneration != generation {
             kill(-pid, SIGHUP)
             kill(-pid, SIGCONT)
             Darwin.close(readFD)
@@ -245,6 +246,7 @@ public final class AgentPaneShell {
     /// Ends every running command (the pane closed): hangup, as a closed terminal sends. A
     /// command on a chat's machine is stopped there (Ctrl-C, then SIGTERM and SIGKILL).
     public func terminateAll() {
+        terminateGeneration &+= 1
         for run in runs.values where run.exit == nil {
             kill(-run.pid, SIGHUP)
             kill(-run.pid, SIGCONT)

@@ -85,6 +85,7 @@ public nonisolated final class ChiefSettleWatch: Sendable {
                     source.resume()
                 } else {
                     source.cancel()
+                    source.resume()
                     return
                 }
             }
