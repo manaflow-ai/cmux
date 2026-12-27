@@ -1,4 +1,5 @@
 import CmuxEgress
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -208,5 +209,5 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
 }
 
 private nonisolated extension Data {
-    var hexString: String { map { String(format: "%02x", $0) }.joined() }
+    var hexString: String { HexEncoding.lowercase(self) }
 }

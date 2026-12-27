@@ -351,7 +351,7 @@ const Minimap = memo(function Minimap({
     };
     valueFrame.current = () => void (boxFrame ||= requestAnimationFrame(follow));
     const stopTheme = observeRootAttributes(document, ["class", "style", "data-theme"], recolor);
-    window.addEventListener("resize", resize);
+    window.addEventListener("resize", resize, { passive: true });
     node?.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       stopTheme();

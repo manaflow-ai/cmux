@@ -91,7 +91,7 @@ export function presetApprovalDecision(
   return preset && digest && outcome ? { preset, digest, outcome } : undefined;
 }
 
-const keyOf = (ask: { preset: string; digest: string }) => JSON.stringify([ask.preset, ask.digest]);
+const keyOf = (ask: { preset: string; digest: string }) => `${ask.preset.length}:${ask.preset}:${ask.digest}`;
 
 /// Smallest index in ascending-`seq` `list` whose `seq >= target` (or `list.length`).
 function lowerBound(list: readonly { seq: number }[], target: number): number {

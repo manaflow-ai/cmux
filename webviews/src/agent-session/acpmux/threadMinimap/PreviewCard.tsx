@@ -511,7 +511,7 @@ export const PreviewCard = React.forwardRef<
       originAt.current = null;
     };
     doc.addEventListener("scroll", scrolled, { capture: true, passive: true });
-    doc.defaultView?.addEventListener("resize", resized);
+    doc.defaultView?.addEventListener("resize", resized, { passive: true });
     return () => {
       observer.disconnect();
       doc.removeEventListener("scroll", scrolled, { capture: true });
