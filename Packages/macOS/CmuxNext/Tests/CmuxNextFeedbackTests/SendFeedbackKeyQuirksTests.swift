@@ -46,4 +46,41 @@ import Testing
         #expect(!view.performKeyEquivalent(with: try Self.returnKey(in: window, modifiers: [.command])))
         #expect(!view.isSubmitting)
     }
+
+    @Test func disabledSendButtonSlotIgnoresControlClick() throws {
+        _ = NSApplication.shared
+        let suite = "cmux-feedback-slot-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let log = FeedbackRequestLog()
+        let view = SendFeedbackView(client: FeedbackClient(environment: [:], transport: recordingTransport(log, status: 200)),
+                                    defaults: defaults, metadata: { FeedbackAppMetadata(appVersion: "1.0") }, chooseImages: { _ in })
+        view.sendButton.isEnabled = false
+        let slot = try #require(view.sendButton.superview as? FeedbackSendButtonSlot)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+
+        var clicks = 0
+        slot.onDisabledClick = { clicks += 1 }
+        let pt = slot.convert(CGPoint(x: slot.bounds.midX, y: slot.bounds.midY), to: nil)
+
+        let ctrlDown = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: pt, modifierFlags: [.control],
+                                                       timestamp: ProcessInfo.processInfo.systemUptime,
+                                                       windowNumber: window.windowNumber, context: nil,
+                                                       eventNumber: 0, clickCount: 1, pressure: 1))
+        slot.mouseDown(with: ctrlDown)
+        #expect(clicks == 0, "Control-click on disabled send slot must not fire onDisabledClick")
+
+        let plainDown = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: pt, modifierFlags: [],
+                                                        timestamp: ProcessInfo.processInfo.systemUptime,
+                                                        windowNumber: window.windowNumber, context: nil,
+                                                        eventNumber: 0, clickCount: 1, pressure: 1))
+        slot.mouseDown(with: plainDown)
+        #expect(clicks == 1)
+    }
 }
