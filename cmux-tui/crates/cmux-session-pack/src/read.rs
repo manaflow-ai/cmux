@@ -315,6 +315,73 @@ impl Pack {
         Ok(parts.into_iter().flatten().collect())
     }
 
+    /// Scans packed acpmux records whose `seq` falls in `from_seq..=to_seq` (and, when `seqs` is
+    /// `Some`, is in `seqs`), optionally filtered by `kinds` before reading any blob chunks.
+    /// Calls `visit(seq, line)` in log order and stops as soon as `visit` returns `false`.
+    pub fn scan_seqs(
+        &self,
+        from_seq: u64,
+        to_seq: u64,
+        seqs: Option<&BTreeSet<u64>>,
+        kinds: Option<&[&str]>,
+        visit: &mut dyn FnMut(u64, &[u8]) -> bool,
+    ) -> Result<()> {
+        if from_seq > to_seq {
+            return Ok(());
+        }
+        let mut held: HashMap<usize, Arc<Blobs>> = HashMap::new();
+        let mut line = Vec::new();
+        for s in &self.manifest.segments {
+            let Some((lo, hi)) = s.seq else {
+                continue;
+            };
+            if hi < from_seq || lo > to_seq {
+                continue;
+            }
+            if let Some(wanted) = seqs
+                && wanted.range(lo..=hi).next().is_none()
+            {
+                continue;
+            }
+            let e = self.events(s)?;
+            for (i, seq_opt) in e.seqs.iter().enumerate() {
+                let Some(seq) = *seq_opt else {
+                    continue;
+                };
+                if seq < from_seq || seq > to_seq {
+                    continue;
+                }
+                if let Some(wanted) = seqs
+                    && !wanted.contains(&seq)
+                {
+                    continue;
+                }
+                if let Some(ks) = kinds {
+                    let Some(k) = e.kind(i) else {
+                        continue;
+                    };
+                    if !ks.iter().any(|want| want.as_bytes() == k) {
+                        continue;
+                    }
+                }
+                line.clear();
+                let mut blob = |n: u64, o: &mut Vec<u8>| {
+                    let seg = self.blob_segment(n)?;
+                    let b = match held.get(&seg) {
+                        Some(b) => b,
+                        None => held.entry(seg).or_insert(self.segment_blobs(seg)?),
+                    };
+                    b.get((n - self.segment(seg)?.blob) as usize, o)
+                };
+                e.line(i, &mut blob, &mut line)?;
+                if !visit(seq, &line) {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The acpmux record with this `seq`: its line number and the line.
     pub fn by_seq(&self, seq: u64) -> Result<Option<(u64, Vec<u8>)>> {
         let mut blob = |n: u64, o: &mut Vec<u8>| self.push_blob(n, o);
