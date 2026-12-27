@@ -2952,3 +2952,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_appstore_promote.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_prism_local_dev.py"
+lane = "linux-guard"
