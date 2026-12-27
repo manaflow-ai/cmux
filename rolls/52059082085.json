@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52059082085",
+  "recorded_at": "2026-12-27T05:00:12Z",
+  "reason": "cmux-tui 1eefe730b893 changes the image's cmux-tui (pinned a031fd3d705a)",
+  "dry_run": false,
+  "cmux_tui": "1eefe730b893effdedd630f790ed4dc7622e0f78",
+  "fixes": [
+    {
+      "sha": "1eefe730b893effdedd630f790ed4dc7622e0f78",
+      "mergedAt": "2026-12-26T20:34:01-08:00",
+      "subject": "Ollama: its files run acpmux's checks; offline asks for no sign-in (#89896)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T05:00:12Z",
+    "snapshot_id": "sh-4e354335c45b49f0a9c7e3c0cfdeeb9c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52059082085): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "db9ef9f371aab53046aadfd7a5a7b14a6bca345d",
+    "image": "cloud-native-auto-1eefe730-52059082085-1",
+    "revision": "ci-52059082085-1",
+    "at": "2026-12-27T05:00:12Z"
+  },
+  "rolled_back": false
+}
