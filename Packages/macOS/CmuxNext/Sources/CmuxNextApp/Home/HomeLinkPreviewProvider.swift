@@ -83,9 +83,9 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
         guard let tabID, let (tab, _) = services.locateTabOnAnyMachine(tabID) else { return out }
         switch tab.kind {
         case .pty, .remoteTerminal:
-            guard let connection = services.machines.daemon(forTab: tab).connection,
-                  let screen = try? await connection.request(ReadScreenRequest(surface: tab.surface), timeout: .seconds(2)) else { return out }
-            let lines = screen.text.components(separatedBy: "\n").map { line in line.lastIndex(where: { !$0.isWhitespace }).map { String(line[...$0]) } ?? "" }
+            let daemon = services.machines.daemon(forTab: tab)
+            guard let screen = await ParkedTerminal.screenText(of: tab, in: daemon.store, over: daemon.connection, at: daemon.endpoint) else { return out }
+            let lines = screen.components(separatedBy: "\n").map { line in line.lastIndex(where: { !$0.isWhitespace }).map { String(line[...$0]) } ?? "" }
             out.lines = Array(lines.filter { !$0.isEmpty }.suffix(Self.maxLines))
             out.monospaced = true
             fallthrough  // the pane's cached live picture too, with PanePictures on

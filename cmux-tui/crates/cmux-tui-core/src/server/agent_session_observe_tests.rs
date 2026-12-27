@@ -57,7 +57,8 @@ fn observe_replays_and_streams_but_rejects_session_mutations() {
     }
     fake.no_frame();
     // Whether the observer's window shows the chat is still its own to say.
-    let viewed = client.request(json!({"cmd":"agent-session-view","surface":surface,"visible":false}));
+    let viewed =
+        client.request(json!({"cmd":"agent-session-view","surface":surface,"visible":false}));
     assert_eq!(viewed["ok"], json!(true), "{viewed}");
     assert_eq!(fake.frame()["method"], json!("_acpmux/view"));
 }
@@ -116,4 +117,38 @@ fn attach_rejects_mode_change_on_existing_read_only_observer() {
         assert_code(&client.request(mutation), "agent_session.read_only");
     }
     fake.no_frame();
+}
+
+/// Another of the person's Macs shows a chat of this one with `visible: false`: acpmux then reads the
+/// attach as a read, wakes no agent and releases no held work (`attach_shows`). A client that says
+/// nothing opens the chat, as before.
+#[test]
+fn attach_and_observe_pass_whether_the_chat_is_opened() {
+    let fake = FakeAcpmux::start("visible");
+    let mux = mux_with(&fake, "asa-visible");
+    let identity = run(&mux, json!({"cmd":"identify"}));
+    let capabilities = identity["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("agent-session-visible-v1")), "{identity}");
+    let surface = agent_tab(&mux, Some(SESSION));
+    for (name, cmd) in [("attach", "agent-session-attach"), ("observe", "agent-session-observe")] {
+        for visible in [Some(false), Some(true), None] {
+            let mut client = Client::connect(&mux, &format!("visible-{name}-{visible:?}"));
+            let mut request = json!({"cmd":cmd,"surface":surface,"limit":400});
+            if let Some(visible) = visible {
+                request["visible"] = json!(visible);
+            }
+            // The first attach, then a page on the live attachment: both reach acpmux as attaches.
+            for turn in ["attach", "page"] {
+                let reply = client.request(request.clone());
+                assert_eq!(reply["ok"], json!(true), "{reply}");
+                let sent = fake.frame();
+                assert_eq!(sent["method"], json!("_acpmux/attach"));
+                assert_eq!(
+                    sent["params"].get("visible").cloned(),
+                    visible.map(|visible| json!(visible)),
+                    "{cmd} {turn}: {sent}"
+                );
+            }
+        }
+    }
 }

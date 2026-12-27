@@ -156,9 +156,12 @@ nonisolated final class PresenceDaemon: @unchecked Sendable {  // the fd is writ
     }
 
     private let answers: [String: [String: any Sendable]]
+    /// Answers a request itself: the reply without its id. nil leaves it to the rest.
+    private let reply: @Sendable ([String: Any]) -> [String: Any]?
 
-    init(capabilities: [String], answers: [String: [String: any Sendable]] = [:]) throws {
+    init(capabilities: [String], answers: [String: [String: any Sendable]] = [:], reply: @escaping @Sendable ([String: Any]) -> [String: Any]? = { _ in nil }) throws {
         self.answers = answers
+        self.reply = reply
         path = FileManager.default.temporaryDirectory
             .appendingPathComponent("asp-\(UUID().uuidString.prefix(8)).sock").path
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -199,7 +202,9 @@ nonisolated final class PresenceDaemon: @unchecked Sendable {  // the fd is writ
                 recorded.withLock { $0.append(line) }
                 let cmd = object["cmd"] as? String ?? ""
                 let data: [String: Any] = cmd == "identify" ? identity : answers[cmd] ?? [:]
-                guard var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": data]) else { continue }
+                var answer = self.reply(object) ?? ["ok": true, "data": data]
+                answer["id"] = id
+                guard var reply = try? JSONSerialization.data(withJSONObject: answer) else { continue }
                 reply.append(0x0A)
                 _ = reply.withUnsafeBytes { send(client, $0.baseAddress, reply.count, 0) }
             }

@@ -17,8 +17,8 @@ extension AgentPaneView {
     /// Opens the frontend's Continue In… chooser. The chooser owns target selection and
     /// preparation; native actions do not create a second handoff pipeline.
     public func showContinueIn() { send("continueIn") }
-    /// Archive Chat (Ctrl-Cmd-A, cx-ncc.72): the page archives the chat the way its menu's Archive does.
-    public func archiveChat() { send("archiveChat") }
+    public func askAgain() { send("askAgain") } // the person asked for a chat that waited: its page connects now, not at the end of its own wait
+    public func archiveChat() { send("archiveChat") } // Archive Chat (Ctrl-Cmd-A, cx-ncc.72): the page archives the chat the way its menu's Archive does
     /// Stop Agent Turn: the palette, keyboard and composer button use the same guarded stop path.
     public func stopTurn() {
         guard let session = model.sessionId else { return }

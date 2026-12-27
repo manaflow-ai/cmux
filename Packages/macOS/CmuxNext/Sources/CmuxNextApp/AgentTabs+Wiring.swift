@@ -366,14 +366,14 @@ extension AgentTabStore {
             var host = AgentTabRemoteHost(surface: tab.surface.rawValue, session: session, machine: machine, hostID: record.host, endpoint: endpoint, reconnect: reconnect, servesTrust: daemon.supports(DaemonCapability.agentSessionTrust.rawValue),
                                            servesKeyedReason: daemon.supports(DaemonCapability.agentSessionStartKeyedReason.rawValue))
             host.linksHost = AgentTabStore.registryHost(of: daemon); host.chatNoted = AgentTabRemoteHost.notesChats(of: machineID) // names from this daemon only (cmux#55668)
-            host.servesSide = daemon.supports(DaemonCapability.agentSessionSide.rawValue)
+            host.showOnly = AgentTabContent.showGate(for: tabs.resolvedKey(key), of: machineID, in: services); host.servesSide = daemon.supports(DaemonCapability.agentSessionSide.rawValue)
             host.servesFork = daemon.supports(DaemonCapability.agentSessionFork.rawValue); host.knownCapabilities = daemon.connection != nil && daemon.identity != nil
             host.servesMachineLogin = daemon.supports(DaemonCapability.agentSessionLoginMachine.rawValue)
             host.servesLogin = daemon.supports(DaemonCapability.agentSessionLogin.rawValue)
             if started {
                 // The tab may still be provisional here: each handshake reads its store surface.
-                host.existing = { [weak tabs] in
-                    guard let tabs else { throw CancellationError() }
+                host.existing = { [weak tabs, weak daemon, looks = host.showOnly != nil] in
+                    guard let tabs else { throw CancellationError() }; if looks, await daemon?.store.hasLiveTree != true { throw DaemonError.notConnected } // the surface below is the tree's
                     return try await tabs.existingRemoteChat(key.key, machine: key.machine)
                 }
             }

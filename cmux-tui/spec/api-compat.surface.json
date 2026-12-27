@@ -13509,6 +13509,10 @@
         "ty": "uint16",
         "nullable": true
       },
+      "/start": {
+        "ty": "boolean",
+        "nullable": true
+      },
       "/surface": {
         "ty": "uint64",
         "nullable": true

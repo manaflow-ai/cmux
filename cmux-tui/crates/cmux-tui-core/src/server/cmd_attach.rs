@@ -34,6 +34,7 @@ use super::detach_committed_attach;
 use super::detach_own_view;
 use super::detached_event_json;
 use super::get_surface;
+use super::get_surface_without_start;
 use super::handle_attach_send_error;
 use super::kick_client;
 use super::mark_client_attached;
@@ -43,6 +44,7 @@ use super::report_attach_overflow;
 use super::require_pty;
 use super::rollback_failed_attach;
 use super::send_browser_attach_update;
+use super::size_lease;
 use super::spawn_attach_notification_stream;
 use super::spawn_attach_notification_stream_coalesced;
 use super::terminal_colors_json;
@@ -181,12 +183,18 @@ pub(super) fn detach_attached_view(
     Ok(json!({"outcome": "applied"}))
 }
 
+/// `start: false` on `attach-surface`: a parked tab is not started. The reply says `parked` and
+/// carries its saved screen as text, with no stream.
+pub const ATTACH_NO_START_CAPABILITY: &str = "attach-no-start-v1";
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn attach_surface(
     mux: &Arc<Mux>,
     client: u64,
     writer: &MessageWriter,
     surface_id: Option<SurfaceId>,
+    // False: a viewer that must not start a parked tab (`attach-no-start-v1`).
+    start: bool,
     mode: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
@@ -203,6 +211,10 @@ pub(super) fn attach_surface(
     ),
     snapshot: terminal_snapshot::SnapshotAttachParams,
 ) -> anyhow::Result<Value> {
+    // A sized attach is a size report: it starts (or renews) the lease before the size applies.
+    if let Some(surface) = surface_id.filter(|_| cols.is_some() && rows.is_some()) {
+        size_lease::renew_size_lease(mux, client, surface);
+    }
     let hybrid_declared =
         mux.control_clients().supports_capability(client, AGENT_CLI_HYBRID_CAPABILITY);
     let hybrid_lean =
@@ -255,7 +267,9 @@ pub(super) fn attach_surface(
             })?;
             let terminal = TerminalPublicId::parse(terminal)
                 .map_err(|_| anyhow::anyhow!("attachment_terminal_mismatch"))?;
-            mux.wake_lazy_terminal(&terminal);
+            if start {
+                mux.wake_lazy_terminal(&terminal);
+            }
             // The tab's view, not the runtime's catalog id: a terminal reopened or projected into
             // a new tab keeps its first surface id, and the client listening on its tab's surface
             // drops every event the stream names the runtime by (cmux#53022).
@@ -263,10 +277,22 @@ pub(super) fn attach_surface(
                 .ok_or_else(|| anyhow::anyhow!("attachment_terminal_mismatch"))?
         }
     };
+    if !start && let Some(parked) = mux.parked_tab_screen(surface_id) {
+        anyhow::ensure!(
+            expected_terminal_id.as_deref().is_none_or(|id| id == parked.terminal.as_str()),
+            "attachment_terminal_mismatch"
+        );
+        return Ok(json!({"parked": true, "screen": parked.text}));
+    }
     // A workspace command can finish before its first viewer attaches. Only
     // attach may read a placed terminal's final screen. The live lookup still
     // wakes parked tabs first, and input and resize keep requiring a live PTY.
-    let (surface, initial_size) = match get_surface(mux, surface_id) {
+    let live = if start {
+        get_surface(mux, surface_id)
+    } else {
+        get_surface_without_start(mux, surface_id)
+    };
+    let (surface, initial_size) = match live {
         Ok(live) => (live, initial_size),
         Err(error) => {
             let exited = mux

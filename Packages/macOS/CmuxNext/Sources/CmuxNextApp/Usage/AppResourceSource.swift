@@ -85,7 +85,7 @@ final class AppResourceSource: ResourceSampleSource {
         // Terminals: one request per daemon.
         for query in resolved.daemons {
             let request = TerminalResourcesRequest(surfaces: query.terminals.map(\.surface))
-            guard query.supported, let connection = query.connection,
+            guard query.supported, !query.terminals.isEmpty, let connection = query.connection,
                   let response = try? await connection.request(request, timeout: .seconds(1)) else {
                 for terminal in query.terminals { if let index = tabIndex[terminal.tabID] { tabs[index].available = false } }
                 continue
@@ -159,10 +159,10 @@ final class AppResourceSource: ResourceSampleSource {
                 } else {
                     index = resolved.daemons.count
                     daemonIndex[key] = index
-                    resolved.daemons.append(DaemonQuery(host: daemon.isLocal ? ProcessKey.localHost : daemon.machineID, connection: daemon.connection,
+                    resolved.daemons.append(DaemonQuery(host: daemon.isLocal ? ProcessKey.localHost : daemon.machineID, connection: daemon.store.hasLiveTree ? daemon.connection : nil,
                                                         supported: daemon.supports(TerminalResourcesRequest.capability), terminals: []))
                 }
-                resolved.daemons[index].terminals.append(TerminalQuery(tabID: tab.id, surface: tab.surface))
+                if !tab.dead { resolved.daemons[index].terminals.append(TerminalQuery(tabID: tab.id, surface: tab.surface)) } // a parked one starts when it is named
             case .browser:
                 let page = services.cache.existingBrowser(tab.id)?.tab
                 let kind: TabResourceKind = switch page?.engineKind {

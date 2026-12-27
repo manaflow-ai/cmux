@@ -48,8 +48,11 @@ mod bad_field;
 mod context;
 #[path = "agent_session_inventory_socket.rs"]
 mod inventory_socket;
+#[path = "agent_session_page.rs"]
+pub(super) mod page;
 #[path = "agent_session_refusal.rs"]
 mod refusal;
+use page::{PageParams, page_params};
 pub(crate) use refusal::Refusal;
 use refusal::Refused;
 #[path = "agent_session_side.rs"]
@@ -555,22 +558,6 @@ fn unsent_reason(stream: &OutboundStream) -> Option<&'static str> {
 }
 
 // MARK: Requests
-
-/// Page params shared by attach and events.
-#[derive(Deserialize, Default)]
-struct PageParams {
-    surface: SurfaceId,
-    #[serde(default)]
-    after_seq: Option<u64>,
-    #[serde(default)]
-    before_seq: Option<u64>,
-    #[serde(default)]
-    limit: Option<u64>,
-    #[serde(default)]
-    kinds: Option<Vec<String>>,
-    #[serde(default)]
-    max_bytes: Option<u64>,
-}
 
 /// Params no agent-session verb takes because they would name another session, folder,
 /// program or ACP request: refused (a bad request) even though other unknown params are
@@ -1508,42 +1495,6 @@ pub(super) fn tab_session(mux: &Mux, surface: SurfaceId) -> Option<String> {
 /// protocol traffic. acpmux filters the attachment's live records by the same kinds.
 fn teammate_kinds(params: &mut Value) {
     params["kinds"] = json!(["transcript"]);
-}
-
-fn page_params(session: &str, params: &PageParams, attach: bool) -> Result<Value, Refusal> {
-    let mut out =
-        json!({"sessionId": session, "limit": params.limit.unwrap_or(200).clamp(1, MAX_PAGE)});
-    if let Some(after) = params.after_seq {
-        out.insert("afterSeq", json!(after));
-    }
-    if let Some(before) = params.before_seq {
-        out.insert("beforeSeq", json!(before));
-    }
-    if let Some(kinds) = &params.kinds {
-        let valid = kinds.len() <= MAX_KINDS
-            && kinds.iter().all(|kind| {
-                (1..=64).contains(&kind.len())
-                    && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b == b'.')
-            });
-        if !valid {
-            return Err(Refusal::BadRequest);
-        }
-        out.insert("kinds", json!(kinds));
-    }
-    if let Some(bytes) = params.max_bytes {
-        if bytes == 0 {
-            return Err(Refusal::BadRequest);
-        }
-        out.insert("maxBytes", json!(bytes.min(MAX_PAGE_BYTES as u64)));
-    }
-    if attach {
-        out.insert("eventStream", json!(true));
-        // The page opening the chat asks for its newest records at once, as the app's local
-        // attach does (`direct.ts` `sendAttach`): waiting for a restarted daemon's log restore
-        // of a long chat outlasted `CALL_TIMEOUT`, and the remote chat opened empty.
-        out.insert("waitLogs", json!(false));
-    }
-    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]

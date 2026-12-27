@@ -3,7 +3,12 @@ import AppKit
 import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCloudUI
+import CmuxNextCompat
+import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextPages
+import CmuxNextRemote
+import CmuxNextServer
 import CmuxNextTabs
 import CmuxNextWakeups
 import Foundation
@@ -25,6 +30,7 @@ struct AgentTabContent {
         let services = pane.services
         let focused = pane.workspace?.focus.state.pane
         let chat = key, machine = pane.daemon.machineID
+        judgeAnew(AgentTabKey(machine: machine, key: key))
         let deferred = (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
             chat, machine: machine, reveal: services.launchReveal, focusedPane: focused, pane: pane.paneKey,
             focusedDraws: focused.flatMap { key in pane.workspace?.panes.values.first { $0.paneKey == key } }?.showsLiveTerminal ?? false
@@ -109,5 +115,64 @@ struct AgentTabContent {
         let paneView = pane.view
         let size = pane.services.newTabSpares.openingSize(of: view) ?? paneTargetTerminalContentSize(pane, addingTab: false) ?? paneView.contentHost.bounds.size
         view.coverMove(in: paneView, size: size, limit: paneLaunchImageLimit, mark: { BenchSpans.mark($0) })
+    }
+}
+
+/// Tabs of another of the person's Macs that is open here. To show one, by hand, at a restore or after a reconnect, starts
+/// nothing on that Mac: a tab whose shell or agent waits there says so, and its button is the person's action.
+extension AgentTabContent {
+    /// What terminal tab `tab` shows while its shell waits to start on another Mac; nil: its terminal.
+    static func parked(_ tab: TabModel, of daemon: DaemonService, in services: AppServices) -> NSView? {
+        let tabs = services.agentTabs, key = AgentTabKey(machine: daemon.machineID, key: tab.id)
+        guard ServerReach.isJoinedMac(machineID: key.machine) else { return nil }
+        // A terminal shown here when its shell ended keeps its last screen, under its own Restart.
+        let shows = services.cache.existingTerminal(tab.id)?.validity == daemon.terminalViewValidity(of: tab)
+        guard tab.isParked, !shows else { if tabs.notices[key] != nil { tabs.notices[key] = nil }; return nil }
+        if let notice = tabs.notices[key] { return notice }
+        let readsScreen = daemon.supports(DaemonCapability.attachNoStart.rawValue), restarts = daemon.supports(DaemonCapability.tabRestart.rawValue)
+        let view = MachineWaitsView(message: JoinedMachine.terminalWaits(services.machines.machineName(key.machine) ?? key.machine), detail: readsScreen ? nil : JoinedMachine.savedScreenNeedsUpdate,
+                                    button: restarts ? JoinedMachine.restartTerminal : nil) { [weak services] in
+            _ = services?.registry.perform(TabRestart.action, invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key)))
+        }
+        tabs.notices[key] = view
+        let target = TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: daemon.store.generation)
+        view.follows = Task { [weak view, weak services] in // task-owner: the view; it ends with the view, or when the shell runs
+            if readsScreen, let endpoint = try? await daemon.endpoint() { view?.show(detail: nil, screen: await ParkedTerminal.savedScreen(of: target, at: endpoint)) }
+            await ParkedTerminal.waitWhileParked(key.key, in: daemon.store)
+            if !Task.isCancelled, let services { showAgain(key, notice: nil, in: services) }
+        }.owned()
+        return view
+    }
+
+    /// The gate of chat `key`'s page when its machine is another of the person's Macs.
+    static func showGate(for key: AgentTabKey, of machine: String, in services: AppServices) -> AgentSessionShowOnly? {
+        guard ServerReach.isJoinedMac(machineID: machine) else { return nil }
+        if let gate = services.agentTabs.showGates[key] { return gate }
+        let gate = AgentSessionShowOnly(reads: services.agentTabs.showGates.first { $0.key.machine == machine }?.value.reads ?? AgentSessionShowReads(), tab: { [weak services] in services.flatMap { services in services.machines.daemon(machine: machine).flatMap { .init(services.agentTabs.resolvedKey(key).key, in: $0.store) } } }, isShown: { [weak services] in
+            services?.locateTab(key.key, onMachine: machine).flatMap { services?.paneController(for: $0.1) }.map { $0.currentTabKey == key.key && $0.presence == .visible } ?? false
+        }) { [weak services] waits in if let services { chatWaits(key, waits, in: services) } }
+        services.agentTabs.showGates[key] = gate; return gate
+    }
+
+    /// Chat `key` would start something on its Mac: Show Chat is the way in; its page (with the text typed) stays under it. Nil: the chat opens.
+    private static func chatWaits(_ key: AgentTabKey, _ waits: AgentSessionShowOnly.Waits?, in services: AppServices) {
+        let old = services.agentTabs.notices[key]; guard let waits else { return old == nil ? () : showAgain(key, notice: nil, in: services) }
+        guard old == nil, services.agentTabs.views[key] != nil else { return }
+        let why = waits == .asleep ? JoinedMachine.chatAsleep : waits == .protectedFolder ? JoinedMachine.chatFolderProtected : JoinedMachine.chatStateUnknown
+        showAgain(key, notice: MachineWaitsView(message: JoinedMachine.chatWaits(services.machines.machineName(key.machine) ?? key.machine), detail: why, button: JoinedMachine.showChat) { [weak services] in
+            if let services { services.agentTabs.showGates[key]?.open(); showAgain(key, notice: nil, in: services); services.agentTabs.views[key]?.askAgain() }
+        }, in: services)
+    }
+
+    /// A chat back on screen: the click's permission ended when it left, and one that waited reads its state again.
+    private func judgeAnew(_ key: AgentTabKey) {
+        guard pane.currentTabKey != key.key else { return }; pane.services.agentTabs.showGates[key]?.close()
+        guard let notice = pane.services.agentTabs.notices[key] as? MachineWaitsView, notice.wasShown, notice.window == nil else { return }
+        pane.services.agentTabs.notices[key] = nil
+    }
+
+    private static func showAgain(_ key: AgentTabKey, notice: NSView?, in services: AppServices) {
+        services.agentTabs.notices[key] = notice
+        if let (_, pane) = services.locateTab(key.key, onMachine: key.machine) { _ = services.paneController(for: pane)?.showsAgain(key.key) }
     }
 }

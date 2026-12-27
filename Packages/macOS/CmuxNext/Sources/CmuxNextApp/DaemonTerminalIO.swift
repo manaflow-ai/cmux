@@ -62,7 +62,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     private let burstTrace: BurstTrace?
     /// The app's grid sender (`AppServices.resizes`): a view's grid now, one in flight.
     private let resizes: ResizeCoordinator
-    let predictsEcho: Bool // the shell runs on another machine (a Cloud machine's daemon): keys show before their echo
+    let predictsEcho: Bool, startsNothing: Bool // predicts: the shell runs on another machine, keys show before their echo; startsNothing: a view that must start no program there
     /// The id of the terminal still being created whose keys go to the daemon by id, nil otherwise.
     var creatingTerminalID: String? { creatingInput?.terminalID }
 
@@ -77,7 +77,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     /// (``TerminalAttachMachine``).
     init(target: Target, resizes: ResizeCoordinator, visible: Bool = true, gate: TerminalTargetGate? = nil,
          creatingInput: CreatingTerminalInput? = nil, remoteShell: Bool = false,
-         uploadsPasteboardFiles: Bool = false, viewer: Bool = false,
+         uploadsPasteboardFiles: Bool = false, viewer: Bool = false, startsNothing: Bool = false,
          burstTrace: BurstTrace? = nil, policyBlocked: @escaping @Sendable () -> Bool = { false },
          endpoint: @escaping @Sendable () async throws -> DaemonEndpoint) {
         self.resizes = resizes
@@ -104,11 +104,11 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
                 #if DEBUG
                 try await DebugSlowAttach.shared.beforeAttach(surface: String(surface))
                 #endif
-                return try await TerminalAttachment.attach(endpoint: try await endpoint(), target: attachment,
+                let endpoint = try await endpoint(); return try await TerminalAttachment.attach(endpoint: endpoint, target: attachment,
                                                     size: size, claimGeometry: claimsOnAttach && size != nil,
                                                     snapshotVersion: Self.attachSnapshotVersion,
                                                     localHistory: Self.attachLocalHistory,
-                                                    device: TerminalSizingDevice(kind: "mac", name: await TerminalSharingMap.sizingDeviceName.value))
+                                                    device: TerminalSizingDevice(kind: "mac", name: await TerminalSharingMap.sizingDeviceName.value), startsNothing: startsNothing ? .whereItCan(checked: endpoint.generation) : .no)
             },
             onFailure: { error in
                 logger.error("attach \(surface) failed: \(String(describing: error), privacy: .public)")
@@ -128,7 +128,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
                 }
             }
         )
-        self.driver = driver
+        (self.driver, self.startsNothing) = (driver, startsNothing)
         self.creatingInput = creatingInput
         self.burstTrace = burstTrace
         events = AsyncStream(unfolding: {

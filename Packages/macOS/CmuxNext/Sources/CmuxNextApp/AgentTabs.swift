@@ -185,8 +185,8 @@ final class AgentTabStore {
     var launchImages = AgentPaneLaunchImages(directory: nil)
     /// New chats' typed text from before they have a session, kept across a relaunch (cx-z5vd).
     var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles()); let newTabOmnibars = NewTabOmnibarStateStore<AgentTabKey>()
-    /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
-    var notices: AgentTabMap<AgentTabElsewhereView> = .init()
+    /// What tabs of another Mac show in place of their content (``AgentTabContent``), and the gates of its chats.
+    var notices: AgentTabMap<NSView> = .init(), showGates: AgentTabMap<AgentSessionShowOnly> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
     var aliases: AgentTabMap<String> = .init()
     /// Cloud v2 terminals beside their chat, and New Tab pages opened from a Cloud v2 chat.
@@ -529,7 +529,7 @@ final class AgentTabStore {
     /// pane then shows the "runs on" notice).
     func view(for key: String, machine: String? = nil, known: (record: AgentSessionRef, store: DaemonStore)? = nil, leaving: PaneController? = nil) -> AgentPaneView? { // known: a tab no store lists (a reserved Cmd-N page); leaving: the pane that shows the tab now, and leaves another tab for it (`idlePage`)
         let tabKey = tabKey(key, machine: machine)
-        if let view = views[tabKey] { return view }
+        if showGates[tabKey] != nil, notices[tabKey] != nil { return nil }; if let view = views[tabKey] { return view }
         pageStampBook.mark("view_requested", "\(tabKey)", page: nil); defer { views[tabKey].map { pageStampBook.made("\(tabKey)", page: $0.model) } }
         let key = tabKey.key
         guard let (record, store) = known ?? record(for: tabKey) else { return nil }

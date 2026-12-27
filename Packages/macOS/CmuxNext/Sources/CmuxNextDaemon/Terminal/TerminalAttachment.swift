@@ -109,7 +109,7 @@ public actor TerminalAttachment: TerminalByteChannel {
         snapshotVersion: UInt16? = nil,
         localHistory: Bool = false,
         clientName: String = "cmux-next-terminal",
-        device: TerminalSizingDevice? = nil
+        device: TerminalSizingDevice? = nil, startsNothing: StartsNothing = .no
     ) async throws -> TerminalAttachment {
         DaemonLaunchTimings.shared.mark("terminal.attach_start")
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -123,7 +123,7 @@ public actor TerminalAttachment: TerminalByteChannel {
         do {
             try await attachment.open(target: target, size: size, claimGeometry: claimGeometry,
                                       snapshotVersion: snapshotVersion, localHistory: localHistory,
-                                      clientName: clientName, device: device,
+                                      clientName: clientName, device: device, startsNothing: startsNothing,
                                       // Only a direct local daemon Unix socket is byte-clean; remote/carrier bridges cut lines.
                                       outputFrames: endpoint.isByteClean)
         } catch {
@@ -148,7 +148,7 @@ public actor TerminalAttachment: TerminalByteChannel {
 
     private func open(target: Target, size: CellSize?, claimGeometry: Bool, snapshotVersion: UInt16?,
                       localHistory: Bool, clientName: String,
-                      device: TerminalSizingDevice?, outputFrames: Bool) async throws {
+                      device: TerminalSizingDevice?, startsNothing: StartsNothing, outputFrames: Bool) async throws {
         let queue = queue
         let control = control
         let resolvedSurface = resolvedSurface
@@ -230,7 +230,7 @@ public actor TerminalAttachment: TerminalByteChannel {
         )
         // The reply carries the replay (up to 32 MiB): 10 s of silence, not 10 s in all. A replay still arriving over a
         // slow link keeps going (``TransportProgress``); a daemon that sends nothing for 10 s fails the attach.
-        let response = try await DaemonConnection.perform(request, on: transport, timeout: .seconds(10))
+        let response = try await DaemonConnection.perform(startsNothing.request(request, identity), on: transport, timeout: .seconds(10)).notParked()
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed {
             NewTerminalTrace.shared.mark(.attachReplied, surface: target.surface.rawValue,

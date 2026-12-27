@@ -10244,6 +10244,15 @@ when its reader scrolls up to them. Attaches without the field are
 unchanged; a client must not send the field to a server that does not
 advertise the capability.
 
+Servers advertising `attach-no-start-v1` accept `start` (boolean). An attach starts the
+shell of a parked tab (`relaunch.on_show`); with `start:false` it does not. A
+parked tab then answers `{"parked":true,"screen":<text or null>}` with no
+stream: the rows of its last screen as text, null when no screen of it is on
+disk (memory-only persistence, an incognito terminal, a tab that never ran).
+Any other tab attaches as without the field. A frontend on another computer
+sends it, so that showing a tab starts nothing there; `restart-tab` starts the
+shell.
+
 Servers advertising `attach-replay-history-window-v1` also accept
 `replay_history_start` (uint64, only with `replay_history_rows`): the Mac
 keeps the scrollback and the viewer holds a window of it. The first
@@ -10347,6 +10356,7 @@ Params:
 | `snapshot_local_history` | `bool` | default false | `terminal-snapshot-local-history-v1`; only with `snapshot` |
 | `snapshot_images` | `bool` | default false | Ignored: the former `terminal-snapshot-images-v1`; GHOSTSNP carries the images |
 | `replay_history_rows` | `uint32` | default null (whole history) | `attach-replay-history-rows-v1`; bytes mode without `snapshot` |
+| `start` | `bool` | default true | `attach-no-start-v1`; false keeps a parked tab parked and answers its saved screen |
 | `replay_history_start` | `uint64` | default null (the newest rows) | `attach-replay-history-window-v1`; only with `replay_history_rows` |
 | `output_coalesce_ms` | `uint32` | default null (16.667 ms when coalescing) | `attach-output-coalesce-v1` declared in `set-client-info`; 0 to 1000, 0 is off; bytes mode without `snapshot`; ignored without the capability |
 | `hybrid_stream` | `string` | default null | `agent-cli-hybrid-v1` declared in `set-client-info`; with `hybrid_frame`: the `agent-cli-frame` stream to resume; ignored without the capability |
@@ -10355,7 +10365,7 @@ Params:
 Result:
 
 ```text
-object{lease?:string}
+object{lease?:string, parked?:bool, screen?:string|null}
 ```
 
 Errors:
@@ -11305,7 +11315,7 @@ see `agent-session-proxy-bind`).
 
 ### agent-session-attach
 
-`{id, cmd:"agent-session-attach", surface, after_seq?, before_seq?, limit?, kinds?, max_bytes?}`
+`{id, cmd:"agent-session-attach", surface, after_seq?, before_seq?, limit?, kinds?, max_bytes?, visible?}`
 subscribes the connection to the tab's session and answers acpmux's attach
 page `{session, events, hasMore, lastSeq}` (`limit` 1 to 500, default 200;
 `kinds` at most 32 acpmux record kinds or categories; at most 8 MiB of
@@ -11325,6 +11335,11 @@ acpmux line over 32 MiB). The close is a control message and can arrive before
 records still queued, which may be dropped; what the client received is
 always a gap-free prefix of the log, so it attaches again with `after_seq` set
 to the newest seq it holds. A record never overtakes the attach reply.
+
+`visible` (`agent-session-visible-v1`; attach and observe) goes to acpmux as it
+came. False: the client only shows the chat. acpmux reads the attach as a read:
+it starts no agent, releases no held work and does not mark the chat seen. The
+agent starts with the first prompt. Absent or true: an open.
 
 ### agent-session-observe
 

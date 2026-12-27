@@ -66,7 +66,7 @@ extension AgentTabStore {
         guard let (record, store) = record(for: scopedKey), let tab = store.tab(id: key), !ProvisionalTab.isProvisional(key) else {
             throw AgentRemoteStartRefusal(code: "agent_session.unknown_tab", machine: machineName ?? machine)
         }
-        let surface = tab.surface.rawValue
+        let surface = tab.surface.rawValue, shown = showGates[scopedKey].map { AgentSessionShow(gate: $0, session: "") } // finds the tab's number on each connection
         let seed = await remoteSeeds[scopedKey]?.peek()
         if let session = sessions[scopedKey] ?? record.session {
             onRemoteChatStarted?(record.host, session, chosen ?? seed?.cwd, chosenHarness ?? record.harness)
@@ -82,7 +82,7 @@ extension AgentTabStore {
         var fallback = absolute(chosen) ?? absolute(seed?.cwd) ?? (ownerLink == nil ? remoteFolderScoped?(scopedKey) ?? remoteFolder?(key) : nil)
         var supportsNoCwd = false
         if fallback == nil {
-            let lister = AgentSessionAttachClient(surface: surface, reconnect: reconnect, endpoint: endpoint)
+            let lister = AgentSessionAttachClient(surface: surface, reconnect: reconnect, showOnly: shown, endpoint: endpoint)
             do { if ownerLink != nil { supportsNoCwd = try await lister.supportsNoCwd() }; if !supportsNoCwd { fallback = try await lister.folders().work } } catch where ownerLink != nil {
                 await lister.close(); throw (error as? AgentSessionAttachError).map { AgentRemoteStartRefusal(code: $0.code, machine: machineName ?? machine, detail: $0.message) } ?? error
             } catch {}
@@ -91,7 +91,7 @@ extension AgentTabStore {
         if fallback == nil && !supportsNoCwd {
             throw AgentRemoteStartRefusal.folderNeeded(machine: machineName ?? machine)
         }
-        let client = AgentSessionAttachClient(surface: surface, requestTimeout: AgentTabRemoteStart.timeout, reconnect: reconnect, endpoint: endpoint)
+        let client = AgentSessionAttachClient(surface: surface, requestTimeout: AgentTabRemoteStart.timeout, reconnect: reconnect, showOnly: shown, endpoint: endpoint)
         let result: Result<String, any Error>
         let home = fallback.map { existingView(key, machine: machine)?.model.transport.remoteHomeChosen.contains($0) == true } ?? false // the person's Use Home Folder (cx-1bhjj)
         let harness = chosenHarness ?? seed?.harness
