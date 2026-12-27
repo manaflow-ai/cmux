@@ -283,7 +283,7 @@ def read_baseline(path: Path) -> set[str]:
                 if s and not raw.startswith("#"):
                     out.add(s)
             return out
-    except OSError:
+    except FileNotFoundError:
         return set()
 
 
