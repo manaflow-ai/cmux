@@ -134,8 +134,6 @@ cmux-action-catalog:swift_parity
 cmux-agent-cli-render:parity
 cmux-agent-pane-policy:ffi
 cmux-agent-pane-policy:it
-cmux-api-compat:rex_parity_bench
-cmux-api-compat:tolerant_readers
 cmux-automations:dst
 cmux-automations:it
 cmux-braid-path:quic_tcp_ttfb_bench
@@ -156,19 +154,15 @@ cmux-history:visits_search_scale
 cmux-holder:session_ended
 cmux-hop-relay:it
 cmux-image-linear:compare
-cmux-imessage:reader
 cmux-kitty-media:throughput
-cmux-live-sync:live
+cmux-live-sync:it
 cmux-mobile-core:read_first_r1  # a bench, #[ignore]d
-cmux-mobile-workspaces-list:pinned_parity
-cmux-mobile-workspaces-list:store
-cmux-mobile-workspaces-list:streams
+cmux-mobile-workspaces-list:it
 cmux-mock-codex:acpmux_records
 cmux-mock-codex:through_bridge
 cmux-panic-log:named_frames
 cmux-pool-pod:live_host
 cmux-process:windows_tree
-cmux-projection:git_mount_restart
 cmux-projection:overlay_stress
 cmux-remote:direct_wss_e2e
 cmux-remote:first_dial_e2e
@@ -187,13 +181,8 @@ cmux-remote:switch_duplicate_e2e
 cmux-sdk:local_socket_windows  # Windows only; its automatic step runs on Linux
 cmux-server:cli
 cmux-server:it
-cmux-server:pairing_native
 cmux-server:pause_gate
-cmux-server:pg_integration
-cmux-server:service_ownership
-cmux-server:session_service
-cmux-session-cloud:roundtrip
-cmux-session-cloud:seeded_secret
+cmux-session-cloud:it
 cmux-session-pack:grow_duress
 cmux-supervise-core:supervisor_faults
 cmux-sync:converge
@@ -223,9 +212,7 @@ cmux-tui:spill_first_path
 cmux-tui:spill_to_cloud
 cmux-tui:windows_daemon_start
 cmux-tui:windows_terminal_hosts
-cmux-weft:parsers_fuzz
-cmux-weft:policy
-cmux-weft:signing
+cmux-weft:it
 cmux-wg:it
 cmux-worktree-care:care_lifecycle
 cmux-worktree-care:care_rescan

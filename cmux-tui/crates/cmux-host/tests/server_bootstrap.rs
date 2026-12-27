@@ -1,6 +1,5 @@
 //! Signed installer -> content-addressed profile -> real managed worker.
 //! Service-manager commands are recorded; only temporary fixture processes run.
-#![cfg(unix)]
 
 // Reuse the installer's signing, archive and fetch fixtures, not production keys.
 #[path = "../../cmux-server/tests/common/mod.rs"]
