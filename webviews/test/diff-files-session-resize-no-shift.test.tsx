@@ -296,13 +296,12 @@ describe("pre-paint zero-shift resize across Files, Session Info, and Tree Title
     expect(queuedRafs).toHaveLength(0);
 
     // Sidebar drag / pane split changes body size & heading top without firing window.resize.
+    // Call fireResize directly (no act() wrapper) to prove flushSync commits before paint!
     h1Top = 140;
     bodyH = 520;
-    act(() => {
-      fireResize([{ target: body, contentRect: { width: 460, height: 520 } }]);
-    });
+    fireResize([{ target: body, contentRect: { width: 460, height: 520 } }]);
 
-    // Must update synchronously to 140 + 14 - 8 = 146px BEFORE any rAF!
+    // Must update synchronously to 140 + 14 - 8 = 146px BEFORE any rAF or act flush!
     expect(rail.style.top).toBe("146px");
     expect(queuedRafs).toHaveLength(0);
   });
@@ -346,12 +345,31 @@ describe("pre-paint zero-shift resize across Files, Session Info, and Tree Title
     const shell = mount.querySelector<HTMLElement>(".acpmux-shell")!;
     const panel = mount.querySelector<HTMLElement>("aside.acpmux-session-info")!;
     const card = mount.querySelector<HTMLElement>(".acpmux-cu-card")!;
+    const ops: string[] = [];
     Object.defineProperty(panel, "offsetTop", { configurable: true, get: () => 40 });
-    Object.defineProperty(panel, "offsetHeight", { configurable: true, get: () => panelHeight });
+    Object.defineProperty(panel, "offsetHeight", {
+      configurable: true,
+      get: () => {
+        ops.push("read:panel");
+        return panelHeight;
+      },
+    });
     Object.defineProperty(panel, "offsetWidth", { configurable: true, get: () => panelWidth });
-    Object.defineProperty(card, "offsetHeight", { configurable: true, get: () => cardHeight });
+    Object.defineProperty(card, "offsetHeight", {
+      configurable: true,
+      get: () => {
+        ops.push("read:card");
+        return cardHeight;
+      },
+    });
+    const origSetProp = shell.style.setProperty.bind(shell.style);
+    shell.style.setProperty = (prop: string, val: string | null, prio?: string) => {
+      ops.push(`write:${prop}`);
+      origSetProp(prop, val, prio);
+    };
 
     queuedRafs = [];
+    ops.length = 0;
     panelHeight = 220;
     cardHeight = 150;
     fireResize([
@@ -359,10 +377,20 @@ describe("pre-paint zero-shift resize across Files, Session Info, and Tree Title
       { target: card, contentRect: { width: 180, height: cardHeight } },
     ]);
 
-    // Must update synchronously pre-paint without waiting for rAF!
+    // Must update synchronously pre-paint without waiting for rAF, with ALL Phase-1 reads before ANY Phase-2 write!
     expect(shell.style.getPropertyValue("--acpmux-session-info-under-top")).toBe("268px");
     expect(shell.style.getPropertyValue("--acpmux-session-info-under-room")).toBe("158px");
     expect(queuedRafs).toHaveLength(0);
+    const firstWrite = ops.findIndex((o) => o.startsWith("write:"));
+    let lastRead = -1;
+    for (let i = ops.length - 1; i >= 0; i -= 1) {
+      if (ops[i]!.startsWith("read:")) {
+        lastRead = i;
+        break;
+      }
+    }
+    expect(firstWrite).toBeGreaterThan(0);
+    expect(lastRead).toBeLessThan(firstWrite);
 
     // Parked tab suppresses updates until visible again.
     dom.window.document.documentElement.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "");

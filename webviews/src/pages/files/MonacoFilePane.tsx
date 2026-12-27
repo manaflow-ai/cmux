@@ -225,7 +225,8 @@ export function MonacoFilePane({
         let lastWidth = -1;
         let lastHeight = -1;
         let pendingLayout = false;
-        const syncLayout = (entry?: ResizeObserverEntry) => {
+        // Phase 1 reads dimensions cleanly; Phase 2 applies `editor.layout` before paint.
+        const syncLayout = (entry?: ResizeObserverEntry): (() => void) | undefined => {
           if (isPageHidden(doc)) {
             pendingLayout = true;
             return;
@@ -238,16 +239,18 @@ export function MonacoFilePane({
           if (width === lastWidth && height === lastHeight) return;
           lastWidth = width;
           lastHeight = height;
-          editor.layout({ width, height });
+          return () => {
+            if (!cancelled) editor.layout({ width, height });
+          };
         };
         const stopResize = observeElementResize(host, syncLayout);
         const stopVisibility = onPageVisibilityChange((hidden) => {
           if (!hidden && pendingLayout) {
             pendingLayout = false;
-            syncLayout();
+            syncLayout()?.();
           }
         }, doc);
-        syncLayout();
+        syncLayout()?.();
 
         disposables.push(
           { dispose: stopResize },

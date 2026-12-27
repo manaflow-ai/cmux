@@ -66,7 +66,13 @@ export function useUnderSessionInfo(
     let lastRight = "";
     const doc = shell.ownerDocument;
     let pending = false;
-    const publish = () => {
+    // Phase 1 reads layout cleanly; Phase 2 writes shell CSS vars before paint so sibling
+    // ResizeObserver listeners (e.g. useUnderSessionInfoRoom) never hit forced style recalcs.
+    const prepareWrite = (): (() => void) | undefined => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (!stage || !stage.isConnected) stage = shell.querySelector<HTMLElement>(STAGE);
       const place = underSessionInfo(
         { top: panel.offsetTop, height: panel.offsetHeight, width: panel.offsetWidth },
@@ -77,31 +83,26 @@ export function useUnderSessionInfo(
       );
       const nextTop = `${place.top}px`;
       const nextRight = `${place.right}px`;
-      if (nextTop !== lastTop) {
-        lastTop = nextTop;
-        shell.style.setProperty(TOP, nextTop);
-      }
-      if (nextRight !== lastRight) {
-        lastRight = nextRight;
-        shell.style.setProperty(RIGHT, nextRight);
-      }
-    };
-    // Run synchronously pre-paint inside ResizeObserver so the stacked card under Session Info
-    // never lags 1 frame behind pane/panel resizes; defer while parked.
-    const sync = () => {
-      if (isPageHidden(doc)) {
-        pending = true;
-        return;
-      }
-      publish();
+      if (nextTop === lastTop && nextRight === lastRight) return;
+      return () => {
+        if (nextTop !== lastTop) {
+          lastTop = nextTop;
+          shell.style.setProperty(TOP, nextTop);
+        }
+        if (nextRight !== lastRight) {
+          lastRight = nextRight;
+          shell.style.setProperty(RIGHT, nextRight);
+        }
+      };
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
         pending = false;
-        publish();
+        prepareWrite()?.();
       }
     }, doc);
-    sync();
+    prepareWrite()?.();
+    const sync = prepareWrite;
     const stopResize = observeElementResize(panel, sync);
     return () => {
       stopVisibility();
@@ -121,27 +122,28 @@ export function useUnderSessionInfoRoom(card: HTMLElement | null): void {
     const doc = shell.ownerDocument;
     let lastRoom = "";
     let pending = false;
-    const publish = () => {
-      const nextRoom = `${underSessionInfoRoom(card.offsetHeight)}px`;
-      if (nextRoom !== lastRoom) {
-        lastRoom = nextRoom;
-        shell.style.setProperty(ROOM, nextRoom);
-      }
-    };
-    const sync = () => {
+    const prepareWrite = (): (() => void) | undefined => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
-      publish();
+      const nextRoom = `${underSessionInfoRoom(card.offsetHeight)}px`;
+      if (nextRoom === lastRoom) return;
+      return () => {
+        if (nextRoom !== lastRoom) {
+          lastRoom = nextRoom;
+          shell.style.setProperty(ROOM, nextRoom);
+        }
+      };
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
         pending = false;
-        publish();
+        prepareWrite()?.();
       }
     }, doc);
-    sync();
+    prepareWrite()?.();
+    const sync = prepareWrite;
     const stopResize = observeElementResize(card, sync);
     return () => {
       stopVisibility();

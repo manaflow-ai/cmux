@@ -1,4 +1,5 @@
 import { useEffectEvent, useLayoutEffect, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../ui/sharedResizeObserver";
 
 /**
@@ -12,12 +13,16 @@ export function useDiffViewerWidth(viewerRef: RefObject<HTMLElement | null>, onW
   useLayoutEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
-    const initial = Math.round(viewer.clientWidth);
-    if (initial > 0) report(initial);
+    let lastWidth = Math.round(viewer.clientWidth);
+    if (lastWidth > 0) report(lastWidth);
     return observeElementResize(viewer, (entry) => {
       const raw = entry?.contentRect?.width;
       const measured = Math.round(raw && raw > 0 ? raw : viewer.clientWidth);
-      if (measured > 0) report(measured);
+      if (measured <= 0 || measured === lastWidth) return;
+      lastWidth = measured;
+      return () => {
+        flushSync(() => report(measured));
+      };
     });
   }, [viewerRef]);
 }
