@@ -1346,6 +1346,11 @@ if [ -n "$sub" ] && [ ! -d "$dir/$sub" ]; then
 fi
 cd -- "$dir/$sub" && pwd -P"#;
 
+/// [`WORKTREE_SCRIPT`] for a checkout whose branch another machine named (a hub move).
+fn hub_worktree_script() -> String {
+    WORKTREE_SCRIPT.to_owned()
+}
+
 /// Makes `folder` on the ssh host `host` (this machine when empty) and returns its path there.
 /// `at`: a snapshot's ref and commit, checked out detached instead of the branch.
 fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Result<String> {
@@ -1814,6 +1819,9 @@ fn sum_tree_sizes(listing: &[u8]) -> u64 {
         .sum()
 }
 
+#[cfg(test)]
+#[path = "session_move_origin_tests.rs"]
+mod origin_tests;
 #[cfg(test)]
 #[path = "session_move_tests.rs"]
 mod tests;

@@ -33,6 +33,46 @@ fn a_move_folder_is_checked_before_anything_is_made() {
     }
 }
 
+/// The checkout comes from the repository that `repo` names, at a host this machine knows: the
+/// source names both, and git sends the person's credentials to where the URL goes.
+#[test]
+fn a_move_clones_the_repository_it_names_from_a_known_host_only() {
+    let url = |repo: &str, url: &str| {
+        let v = json!({"repo": repo, "url": url, "branch": "lane/x", "subdir": ""});
+        named_folder(v.as_object().unwrap()).map(|made| match made {
+            crate::session_move_plan::Folder::Worktree { url, .. } => url,
+            other => panic!("{other:?}"),
+        })
+    };
+    for (given, made) in [
+        ("https://github.com/o/n.git", "https://github.com/o/n.git"),
+        ("https://github.com/o/n", "https://github.com/o/n.git"),
+        ("https://name:pass@github.com/o/n.git", "https://github.com/o/n.git"),
+        ("https://gitlab.com/o/n.git", "https://gitlab.com/o/n.git"),
+        ("git@github.com:o/n.git", "git@github.com:o/n.git"),
+        ("ssh://git@bitbucket.org/o/n.git", "git@bitbucket.org:o/n.git"),
+    ] {
+        assert_eq!(url("o/n", given).unwrap(), made, "{given}");
+    }
+    for bad in [
+        "https://github.com.evil.example/o/n.git",
+        "https://github.com@evil.example/o/n.git",
+        "https://github.com:8443/o/n.git",
+        "https://github.com/o/other.git",
+        "https://github.com/other/n.git",
+        "https://github.com/o/n.git?x=1",
+        "https://github.com/o/n/../../x/y",
+        "git@github.com.evil.example:o/n.git",
+        "git@evil.example:github.com/o/n.git",
+        "ssh://git@github.com:22/o/n.git",
+        "ssh://-oProxyCommand=x/o/n.git",
+        "http://github.com/o/n.git",
+        "https://git.example.com/o/n.git",
+    ] {
+        assert!(url("o/n", bad).is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn only_a_plain_daemon_id_is_dialed() {
     assert!(plain_daemon("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
