@@ -12,13 +12,9 @@ describe("agent-pane/bundle.mjs stray chunk CSS", () => {
   test("drops emitted .css and .css.map outputs for split chunks and omits them from metafile", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "cmux-agent-pane-stray-css-"));
     try {
-      writeFileSync(path.join(dir, "lazy.css"), ".lazy-panel { color: red; }
-");
-      writeFileSync(path.join(dir, "lazy.ts"), 'import "./lazy.css";
-export const label = "lazy";
-');
-      writeFileSync(path.join(dir, "entry.ts"), 'export async function load() { return import("./lazy.ts"); }
-');
+      writeFileSync(path.join(dir, "lazy.css"), ".lazy-panel { color: red; }\n");
+      writeFileSync(path.join(dir, "lazy.ts"), 'import "./lazy.css";\nexport const label = "lazy";\n');
+      writeFileSync(path.join(dir, "entry.ts"), 'export async function load() { return import("./lazy.ts"); }\n');
 
       const outJs = path.join(dir, "out", "pane.js");
       const cssInputs = path.join(dir, "css-inputs.txt");
