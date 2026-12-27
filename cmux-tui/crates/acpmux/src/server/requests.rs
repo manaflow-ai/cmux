@@ -1008,7 +1008,7 @@ async fn handle_request_unstamped(
     let checks = heap(|| prepare_request(hub, conn, m, params, sender_token));
     let (m, params, resolved, verdict) =
         if matches!(m, method::SESSION_PROMPT | method::MUX_SEND_QUEUE) {
-            prompt_preparation(
+            prompt_sender::prompt_preparation(
                 received + crate::hub::prompt_admission::ANSWER_BOUND,
                 "prompt sender and access checks",
                 checks,
@@ -1823,7 +1823,7 @@ async fn dispatch_method(
                 if !crate::prompt_uploads::owned_refs(&blocks).is_empty() {
                     admission.enter("rpc_uploads_owned");
                 }
-                prompt_preparation(
+                prompt_sender::prompt_preparation(
                     answer_due,
                     "prompt_uploads::owned",
                     crate::prompt_uploads::owned_paths(&s.id, &blocks),
@@ -2071,21 +2071,20 @@ async fn dispatch_method(
             // the owner only: a person's prompt neither replaces nor is replaced.
             let supersede = crate::hub::supersede_key(&params)?.filter(|_| !person_message);
             let supersede_set = supersede.is_some();
-            admission.enter("config");
-            let inbox_on =
-                match prompt_preparation(answer_due, "hub.config.read", hub.config.read()).await {
-                    Ok(config) => config.agent_inbox(),
-                    Err(error) => {
-                        preserve_owned_uploads_for_retry(&mut owned);
-                        return Err(error);
-                    }
-                };
+            let inbox_on = prompt_sender::prompt_stage(
+                &admission,
+                "config",
+                "hub.config.read",
+                &mut owned,
+                hub.config.read(),
+            )
+            .await?
+            .agent_inbox();
             // Files uploaded first and named in the prompt get their bytes back here, before
             // anything reads them (`prompt_uploads.rs`). A prompt id the chat took already goes on
             // to `prompt_with`, which answers with its first run even once its uploads are gone
             // (`turns.rs` reads any left at dispatch, so none reaches an agent without its bytes).
             if crate::prompt_uploads::any(&blocks) {
-                admission.enter("rpc_uploads");
                 let (hub, s, id) = (hub.clone(), s.clone(), prompt_id.clone());
                 let resend = flag("resend") == Some(true);
                 let resolved = tokio::task::spawn_blocking(move || {
@@ -2098,35 +2097,35 @@ async fn dispatch_method(
                         result => result.map(|()| blocks),
                     }
                 });
-                blocks = match prompt_preparation(answer_due, "prompt_uploads::resolve", resolved)
-                    .await
-                {
-                    Ok(result) => result.map_err(|e| RpcError::internal(e.to_string()))??,
-                    Err(error) => {
-                        preserve_owned_uploads_for_retry(&mut owned);
-                        return Err(error);
-                    }
-                };
+                blocks = prompt_sender::prompt_stage(
+                    &admission,
+                    "rpc_uploads",
+                    "prompt_uploads::resolve",
+                    &mut owned,
+                    resolved,
+                )
+                .await?
+                .map_err(|e| RpcError::internal(e.to_string()))??;
             }
             // Files sent with the message (`acpmux send --attach`), after every check that can
             // refuse it: saved in the session's uploads, and what the agent gets put in their
             // place (`attach.rs`).
             let mut saved = None;
             if crate::attach::any(&blocks) {
-                admission.enter("attach");
                 crate::attach::check_wire(&params)?;
                 let id = s.id.clone();
                 let received = tokio::task::spawn_blocking(move || {
                     crate::attach::receive(&id, web, &mut blocks).map(|saved| (blocks, saved))
                 });
-                (blocks, saved) =
-                    match prompt_preparation(answer_due, "attach::receive", received).await {
-                        Ok(result) => result.map_err(|e| RpcError::internal(e.to_string()))??,
-                        Err(error) => {
-                            preserve_owned_uploads_for_retry(&mut owned);
-                            return Err(error);
-                        }
-                    };
+                (blocks, saved) = prompt_sender::prompt_stage(
+                    &admission,
+                    "attach",
+                    "attach::receive",
+                    &mut owned,
+                    received,
+                )
+                .await?
+                .map_err(|e| RpcError::internal(e.to_string()))??;
             }
             // Where the send came from, as its harness says and the daemon checked: a record of
             // its own beside the prompt, written once the prompt is kept, never part of who sent
@@ -4149,23 +4148,6 @@ fn stamp_bound_sender(
         fields.insert(crate::prompt_provenance::VERIFIED.to_owned(), json!(true));
     }
     Some(provenance)
-}
-
-/// Bounds every await while an incoming prompt is prepared for the hub.
-async fn prompt_preparation<T>(
-    expires: tokio::time::Instant,
-    wait: &'static str,
-    preparation: impl std::future::Future<Output = T>,
-) -> Result<T, RpcError> {
-    let timeout = expires.saturating_duration_since(tokio::time::Instant::now());
-    tokio::time::timeout_at(expires, preparation)
-        .await
-        .map_err(|_| RpcError::deadline_exceeded(wait, timeout))
-}
-
-/// A timed-out preparation must leave prompt-owned uploads for the caller's retry.
-fn preserve_owned_uploads_for_retry(owned: &mut crate::attach::OwnedUploads) {
-    let _ = owned.take();
 }
 
 fn preparation_budget(deadline: Option<&Value>, now: u64) -> Result<std::time::Duration, RpcError> {
