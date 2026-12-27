@@ -316,7 +316,16 @@ export function untilNotBusy(
   const answer = new Promise<RetryNote | undefined>((resolve, reject) => {
     const ask = () => {
       loop?.pause();
-      attempt().then(
+      let pending: Promise<RetryNote | undefined>;
+      try {
+        pending = Promise.resolve(attempt());
+      } catch (error) {
+        if (stopped) return;
+        end();
+        reject(error);
+        return;
+      }
+      pending.then(
         (note) => {
           if (stopped) return;
           if (note === "retry.busy") return loop?.fail();
