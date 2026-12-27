@@ -23,9 +23,11 @@ import Testing
     }
 
     @Test func machineQuotaFallsBackToListedCountWithoutInventingAnAllowance() throws {
+        let capped = try self.limits(#"{"savedVmLimit":5}"#)
+        #expect(capped.withMachineCount(0).machineMeterText == "0/5")
         let limits = try self.limits(#"{"planId":"pro"}"#)
         #expect(limits.withMachineCount(0).countText == "0")
-        #expect(limits.withMachineCount(1).machineMeterText == "1 machine in use")
+        #expect(limits.withMachineCount(1).machineMeterText == ClassicCloudStrings.machinesInUse(1))
     }
 
     /// Classic's rule for a server that does not name a verb, and for a fork made from a snapshot.

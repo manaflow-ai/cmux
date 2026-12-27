@@ -63,15 +63,11 @@ struct PaneBrowserTabOpener {
             return false
         }
         let daemon = controller.daemon
-        // A new tab in another machine's workspace runs on that machine
-        // (cx-2cob, decided 2026-10-09): its record names the machine; the
-        // page says when it is not ready and offers Open Locally Instead.
-        // Classic sessions keep the machine record while their browser runtime is probed.
-        let classicMachine = target == nil && services.machines.classicSession(daemon.machineID) != nil
+        // A blank Classic tab belongs to the VM even while its host is being probed. Forwarded links stay local.
         let placement = child == nil && inherited == nil
             ? BrowserPlacement.resolve(isLocal: daemon.isLocal, machine: daemon.machineID,
                                        hostAvailable: services.cache.browserTabs.browserHostAvailable(daemon.machineID),
-                                       classic: classicMachine) : .local
+                                       classic: target == nil && services.machines.classicSession(daemon.machineID) != nil) : .local
         let url = placement.address(for: target)
         let onMachine = MachineBrowserRecord.matches(url)
         let requested = onMachine ? nil : requested ?? (child == nil && inherited == nil ? url.flatMap(FilePageOpener.tabEngine(for:)) : nil)

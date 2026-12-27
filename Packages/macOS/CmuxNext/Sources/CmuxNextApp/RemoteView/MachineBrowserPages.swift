@@ -6,10 +6,7 @@ import Foundation
 import CmuxNextRemoteBrowser
 #endif
 
-/// Tabs whose page runs on another machine (`MachineBrowserRecord`,
-/// cx-2cob slice 1), served for `cache`. Until a machine has a browser
-/// host the tab shows `MachineBrowserPageTab`: why, the typed address, Open
-/// Locally Instead (this Mac's page in place, slice 1a) and Retry.
+/// Machine browser tabs, including the waiting page with Retry and Open Locally Instead.
 @MainActor
 struct MachineBrowserPages {
     let cache: TabContentCache

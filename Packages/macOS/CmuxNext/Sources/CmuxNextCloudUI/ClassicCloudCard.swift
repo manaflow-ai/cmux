@@ -27,7 +27,7 @@ class ClassicCloudCard: NSView {
         stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.widthAnchor.constraint(equalToConstant: cardWidth).isActive = true
-        stack.addArrangedSubview(Self.label(title, font: Typography.system(size: 15 * Typography.userScale, weight: .semibold)))
+        stack.addArrangedSubview(Self.label(title, font: Typography.system(size: TypeScale.title, weight: TypeScale.emphasis)))
         self.identifier = NSUserInterfaceItemIdentifier(identifier)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
