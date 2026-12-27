@@ -111,7 +111,13 @@ export function watchToastAvoidance(
     if (!frame) frame = view.requestAnimationFrame(measure);
   };
   const stopVisibility = onPageVisibilityChange((hidden) => {
-    if (!hidden && pending) {
+    if (hidden) {
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+        pending = true;
+      }
+    } else if (pending) {
       pending = false;
       schedule();
     }

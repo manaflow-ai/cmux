@@ -87,6 +87,21 @@ describe("PR #2ao runtime perf regressions", () => {
         while (callbacks.length) callbacks.shift()!(16);
         expect(sent).toHaveLength(1);
         expect(sent[0]?.right).toBe(310);
+
+        // Queue a new rAF while visible, then park before it fires: the queued rAF must be cancelled
+        // and re-scheduled on reveal.
+        let cancelled = 0;
+        (dom.window as unknown as { cancelAnimationFrame: (id: number) => void }).cancelAnimationFrame = () => {
+          cancelled += 1;
+        };
+        dom.window.dispatchEvent(new dom.window.Event("resize"));
+        expect(rafs).toBe(2);
+        dom.window.document.documentElement.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "1");
+        await flushObservers();
+        expect(cancelled).toBe(1);
+        dom.window.document.documentElement.removeAttribute(PAGE_HIDDEN_ATTRIBUTE);
+        await flushObservers();
+        expect(rafs).toBe(3);
       } finally {
         stop();
       }
@@ -125,6 +140,10 @@ describe("PR #2ao runtime perf regressions", () => {
     expect(isRemoteMedia("https://cdn.example.com/clips/demo.mp4?t=1")).toBe(true);
     expect(isRemoteMedia("https://github.com/user-attachments/assets/12345678-abcd")).toBe(true);
     expect(isRemoteMedia("https://github.com/user-attachments/assets/12345678-abcd?raw=1")).toBe(false);
+    // WHATWG new URL() yields empty search/hash for trailing ?, #, and ?#.
+    expect(isRemoteMedia("https://github.com/user-attachments/assets/12345678-abcd?")).toBe(true);
+    expect(isRemoteMedia("https://github.com/user-attachments/assets/12345678-abcd#")).toBe(true);
+    expect(isRemoteMedia("https://github.com/user-attachments/assets/12345678-abcd?#")).toBe(true);
     // Percent-encoded dot segments fall back to WHATWG URL normalization.
     expect(isRemoteMedia("https://github.com/user-attachments/assets/%2e%2e/assets/12345678-abcd")).toBe(true);
     expect(isRemoteMedia("https://xn--invalid---/clip.mp4")).toBe(false);

@@ -112,6 +112,10 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
     let pending = false;
     const measure = () => {
       frame = 0;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const rail = syncRail(observer);
       const reserved = rail?.offsetWidth ?? 0;
       const available = shell.clientWidth - reserved;
@@ -131,7 +135,13 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
       if (!frame) frame = requestAnimationFrame(measure);
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
         pending = false;
         schedule();
       }

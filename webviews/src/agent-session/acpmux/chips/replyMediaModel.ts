@@ -27,7 +27,10 @@ export function isRemoteMedia(src: string): boolean {
     const fast = FAST_HTTPS_MEDIA_RE.exec(src);
     if (fast) {
       const pathname = fast[2] ?? "/";
-      const attachment = fast[1]!.toLowerCase() === "github.com" && !fast[3] && ATTACHMENT.test(pathname);
+      const attachment =
+        fast[1]!.toLowerCase() === "github.com" &&
+        (!fast[3] || fast[3] === "?" || fast[3] === "#" || fast[3] === "?#") &&
+        ATTACHMENT.test(pathname);
       return attachment || mediaKind(pathname) !== undefined;
     }
   }

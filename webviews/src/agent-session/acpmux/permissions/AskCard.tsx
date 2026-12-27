@@ -79,7 +79,13 @@ export function AskWell({
       });
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
+      if (hidden) {
+        if (raf) {
+          if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+          raf = 0;
+          pending = true;
+        }
+      } else if (pending) {
         pending = false;
         schedule();
       }
