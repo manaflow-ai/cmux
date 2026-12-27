@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { pathName } from "../chips/paths";
 import { mcpTitleName } from "../conversation/mcpCalls";
 import { toolIcon } from "../conversation/toolRowModel";
@@ -222,8 +222,7 @@ function GroupAsk({
   }, [expandSignal, expand, overflow]);
   const grouped = group.items.map((item) => ({ item, ask: askOf(item, t("permission.toolRequest")) }));
   const single = grouped.length === 1 ? grouped[0] : undefined;
-  const singleTool = single?.ask.tool;
-  const diffs = useMemo(() => (singleTool ? permissionDiffs(singleTool) : undefined), [singleTool]);
+  const diffs = single?.ask.tool ? permissionDiffs(single.ask.tool) : undefined;
   const files = useProposedFiles(single?.item.permissionId ?? group.groupId, diffs);
   const file = files.length === 1 ? files[0] : undefined;
   const label = (ask: ReturnType<typeof askOf>) => (ask.verb ? `${t(ask.verb)} ${ask.subject}` : ask.subject);
@@ -349,10 +348,12 @@ export function PermissionPanel({ state, onRespond, onRetry, onRevoke, onRefresh
   const [expandSignal, setExpandSignal] = useState(0);
   const pendingRef = useRef<typeof state.groups>([]);
   const stateRef = useRef(state);
-  stateRef.current = state;
-  pendingRef.current = state.groups.filter((group) => group.state === "pending" || group.state === "collecting");
   const callbacks = useRef({ onRespond, onRetry, onRevoke, onRefresh });
-  callbacks.current = { onRespond, onRetry, onRevoke, onRefresh };
+  useLayoutEffect(() => {
+    stateRef.current = state;
+    pendingRef.current = state.groups.filter((group) => group.state === "pending" || group.state === "collecting");
+    callbacks.current = { onRespond, onRetry, onRevoke, onRefresh };
+  });
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     const handlers = new Map<string, EventListener>([

@@ -71,6 +71,7 @@ export type FindPillProps = {
 };
 
 function markPress(event: ReactPointerEvent<HTMLButtonElement>) {
+  if (event.button !== 0) return;
   event.currentTarget.dataset.pressActive = "true";
 }
 
@@ -90,14 +91,21 @@ export function FindPill(props: FindPillProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // Candidate acceptance/cancellation belongs to the IME. WebKit can report only 229 on commit.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    const commandG = props.commandGSteps !== false && event.metaKey && event.key.toLowerCase() === "g";
-    const step = event.key === "Enter" || commandG;
-    if (step) {
+    const commandG =
+      props.commandGSteps !== false &&
+      event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "g";
+    const enterStep = event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey;
+    if (enterStep || commandG) {
       event.preventDefault();
+      event.stopPropagation();
       if (event.shiftKey) props.onPrevious();
       else props.onNext();
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       event.preventDefault();
+      event.stopPropagation();
       props.onClose();
     }
   };
@@ -224,12 +232,14 @@ export function FindPill(props: FindPillProps) {
   );
   const onReplaceKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.ctrlKey && !event.shiftKey) {
       event.preventDefault();
+      event.stopPropagation();
       if (event.metaKey || event.altKey) replace?.onReplaceAll();
       else replace?.onReplace();
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       event.preventDefault();
+      event.stopPropagation();
       props.onClose();
     }
   };
@@ -249,12 +259,14 @@ export function FindPill(props: FindPillProps) {
     .join(" ");
   const onRootKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       event.preventDefault();
+      event.stopPropagation();
       props.onClose();
     }
   };
   return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- HTML <search> landmark intercepts Escape from buttons inside the find pill.
     <search
       id={ids?.root}
       className={rootClass}

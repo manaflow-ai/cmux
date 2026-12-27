@@ -1841,6 +1841,18 @@ function ThreadMinimapView({
     dismiss();
   }, [shown, dismiss, wave]);
 
+  // Mirror the rail's presence and side onto the scroller so conversation.css does not need
+  // `.acpmux-scroll:has(> .acpmux-minimap)`, avoiding `:has()` invalidations on every row mount/unmount.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (shown) el.setAttribute("data-minimap-side", side);
+    else el.removeAttribute("data-minimap-side");
+    return () => {
+      el.removeAttribute("data-minimap-side");
+    };
+  }, [scroller, shown, side]);
+
   if (!shown) return null;
   const leaveRail = (relatedTarget: EventTarget | null = null) => {
     pointerY.current = undefined;

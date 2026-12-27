@@ -81,7 +81,7 @@ public nonisolated extension PageDescriptor {
             "cmux.cloud.machine.archive_delete": .irreversible,
             "cmux.cloud.snapshot.restore": .spends,
         ],
-        dynamicPrefixes: ["backdrop", "museum", "icon", "symbol", "symbol-bold"], ownsSearchField: true, acceptsFirstMouse: false)
+        dynamicPrefixes: ["backdrop", "museum", "icon", "symbol", "symbol-bold", "chat-font"], ownsSearchField: true, acceptsFirstMouse: false)
 
     /// The App Store page (react-pages.md 3). Install, update, Remove, `set` and allowing a scope pass
     /// the host's native sheet before they reach the owner (the app's ConfirmingPageProvider); Open

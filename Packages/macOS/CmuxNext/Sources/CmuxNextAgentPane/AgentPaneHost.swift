@@ -289,7 +289,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// actor (it changes at every launch, so it is read at every handshake and reconnect).
     private func connection(_ endpoint: AcpmuxWebEndpoint) -> AcpmuxConnection {
         AcpmuxConnection(endpoint: endpoint, home: environment?.home, socketPath: environment?.socketPath,
-                         executable: environment?.executable, webModesReader: AcpmuxStatusClient.hostWebModesReader(socketPath: environment?.socketPath, pool: statusPool))
+                         executable: environment?.executable, statusCall: AcpmuxStatusClient.hostStatusCaller(socketPath: environment?.socketPath, pool: statusPool))
     }
 
     public func prewarm() async throws {
@@ -328,7 +328,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         let left = deadline - .now
         guard left > .zero else { throw AgentPaneHostError.timedOut }
         do {
-            return try await AcpmuxStatusClient.chatPeers(socketPath: environment.socketPath, deadline: left)
+            return try await AcpmuxStatusClient.chatPeers(socketPath: environment.socketPath, pool: statusPool, deadline: left)
         } catch is AgentPaneDeadlineExceeded {
             throw AgentPaneHostError.timedOut
         }
@@ -337,7 +337,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     public func peerSnapshot(sessionId: String) async -> Data? {
         if environment == nil { environment = resolveEnvironment() }
         guard let environment,
-              let reply = try? await AcpmuxStatusClient.call(
+              let reply = try? await statusPool.call(
                 socketPath: environment.socketPath, method: "_acpmux/peer_snapshot",
                 params: ["sessionId": sessionId, "limit": 400, "maxBytes": 256 * 1024],
                 deadline: .milliseconds(200)) else { return nil }
@@ -347,7 +347,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     public func sessionFolder(sessionId: String) async throws -> AgentPaneSessionFolder? {
         if environment == nil { environment = resolveEnvironment() }
         guard let environment else { throw AgentPaneHostError.acpmuxNotFound }
-        return try await AcpmuxStatusClient.sessionFolder(socketPath: environment.socketPath, sessionId: sessionId)
+        return try await AcpmuxStatusClient.sessionFolder(socketPath: environment.socketPath, sessionId: sessionId, pool: statusPool)
     }
 
     public func putFile(sessionId: String, name: String, data: Data) async throws -> String {
@@ -383,7 +383,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         guard startsDaemons else { return nil }
         if environment == nil { environment = resolveEnvironment() }
         guard let environment, !environment.isAttached,
-              let status = try? await AcpmuxStatusClient.status(socketPath: environment.socketPath),
+              let status = try? await AcpmuxStatusClient.status(socketPath: environment.socketPath, pool: statusPool, deadline: AcpmuxEnvironment.answerDeadline),
               AcpmuxVersionHandoff.keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk),
               let daemon = await daemonStop.daemon(environment), daemons.claimStop(daemon.pid) else { return nil }
         let pid = daemon.pid
@@ -417,7 +417,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         // once (AcpmuxVersionHandoff.handOffIfStale returns false and the lookup serves it). Its
         // answer says nothing about this build.
         if let bundled = await AcpmuxVersionHandoff.bundledBuild(environment) {
-            let running = (try? await Self.lookupStatus(socketPath: environment.socketPath))?.build
+            let running = (try? await Self.lookupStatus(socketPath: environment.socketPath, pool: statusPool))?.build
             if running != bundled { return .inconclusive("the agent service runs build \(running ?? "?"), not \(bundled)") }
         }
         return await AcpmuxInstallCanary.run(socketPath: environment.socketPath)
@@ -839,10 +839,10 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             let launched = try await daemons.launch(environment, adoption: adoption)
             Self.markLookup("spawn_ready", owned: owned)
             // A signed daemon ignores the spawn key: it takes the key by this app's signature.
-            if let status = await Self.startedStatus(environment, until: deadline), status.serves(home: environment.home) {
+            if let status = await Self.startedStatus(environment, pool: statusPool, until: deadline), status.serves(home: environment.home) {
                 _ = await AcpmuxPersonKey.enroll(status, environment: environment,
                                                  mayHandOff: Self.mayHandOff(after: launched), daemons: daemons)
-                approver?.register(environment)
+                approver?.register(environment, daemonPid: status.pid)
             }
             return launched.endpoint
         } catch AcpmuxDaemonLauncher.Failure.exited {
