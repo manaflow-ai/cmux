@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52070866873",
+  "recorded_at": "2026-12-27T06:58:49Z",
+  "reason": "cmux-tui 7441c2785c30 changes the image's cmux-tui (pinned a000901b4415)",
+  "dry_run": false,
+  "cmux_tui": "7441c2785c308cca385c0004a043199072bfd2e0",
+  "fixes": [
+    {
+      "sha": "7441c2785c308cca385c0004a043199072bfd2e0",
+      "mergedAt": "2026-12-27T06:30:55Z",
+      "subject": "fix(acpmux): the Ollama agent survives a malformed line (#89887)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T06:58:49Z",
+    "snapshot_id": "sh-351befcab9c94a729417a60f8c6579df",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52070866873): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d7c8afcfe4f6565ae4ea213cade18f7f04890fc0",
+    "image": "cloud-native-auto-7441c278-52070866873-1",
+    "revision": "ci-52070866873-1",
+    "at": "2026-12-27T06:58:49Z"
+  },
+  "rolled_back": false
+}
