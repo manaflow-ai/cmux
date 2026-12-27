@@ -33,16 +33,45 @@ pub(crate) fn is_paused_cloud_peer(row: &Value) -> bool {
 fn is_cloud_peer(row: &Value) -> bool {
     row.get("leased").and_then(Value::as_bool) == Some(true)
         || row.get("vmBoundary").and_then(Value::as_bool) == Some(true)
-        || cloud_registry_id(row).is_some()
+        || row_cloud_registry_id(row).is_some()
         || row.get("kind").and_then(Value::as_str) == Some("cloud")
 }
 
-/// The Cloud machine registry id carried on `row` (`cloudRegistryId` or `cloudMachineId`), if non-empty.
-fn cloud_registry_id(row: &Value) -> Option<&str> {
+/// The Cloud machine registry id carried directly on `row` (`cloudRegistryId` or `cloudMachineId`).
+fn row_cloud_registry_id(row: &Value) -> Option<&str> {
     row.get("cloudRegistryId")
         .or_else(|| row.get("cloudMachineId"))
         .and_then(Value::as_str)
+        .map(str::trim)
         .filter(|id| !id.is_empty())
+}
+
+/// Authoritative Cloud machine registry id carried on `row` or recorded on `registry` for the peer.
+pub(crate) fn cloud_registry_id(row: &Value, registry: Option<&Value>) -> Option<String> {
+    if let Some(id) = row_cloud_registry_id(row) {
+        return Some(id.to_owned());
+    }
+    let name = row.get("name").and_then(Value::as_str)?;
+    registry_cloud_id(registry, name)
+}
+
+/// Authoritative Cloud machine registry id recorded on `registry` for `name` (by canonical alias).
+pub(crate) fn registry_cloud_id(registry: Option<&Value>, name: &str) -> Option<String> {
+    let canonical = super::canonical(name);
+    registry?
+        .get("machines")?
+        .as_object()?
+        .iter()
+        .find(|(key, machine)| super::machine_names(key, machine).contains(&canonical))
+        .and_then(|(_, machine)| {
+            machine
+                .get("cloudRegistryId")
+                .or_else(|| machine.get("cloudMachineId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
 }
 
 /// Connected machines and paused Cloud V3 peers, once each and excluding the source. Non-SSH peers
@@ -95,10 +124,19 @@ pub(crate) fn targets(
             let host = by_name.get(name).copied().unwrap_or(&Value::Null);
             let url = row.get("url").and_then(Value::as_str).filter(|u| !u.is_empty());
             let ssh = url.is_some_and(|url| crate::hub_parts::ssh::ssh_target(url).is_ok());
+            let registry_id = cloud_registry_id(row, registry);
             let paused_ssh_capable = paused && (ssh || url.is_none());
             let reason = if let Some(reason) = source_reason {
                 Some(reason.to_owned())
-            } else if paused_ssh_capable || ssh {
+            } else if paused {
+                if !paused_ssh_capable {
+                    Some("Moving to this machine requires an SSH connection".to_owned())
+                } else if registry_id.is_none() {
+                    Some("Resume this Cloud machine before moving chats to it".to_owned())
+                } else {
+                    super::held(registry, name)
+                }
+            } else if ssh {
                 super::held(registry, name)
             } else {
                 Some("Moving to this machine requires an SSH connection".to_owned())
@@ -122,7 +160,7 @@ pub(crate) fn targets(
             });
             if paused && let Some(obj) = entry.as_object_mut() {
                 obj.insert("paused".to_owned(), Value::Bool(true));
-                if let Some(id) = cloud_registry_id(row) {
+                if let Some(id) = registry_id {
                     obj.insert("cloudRegistryId".to_owned(), json!(id));
                 }
             }
