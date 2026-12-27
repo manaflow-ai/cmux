@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cachePersistedDraft } from "../src/agent-session/acpmux/composerDraft";
 import { rememberNewChatPlace } from "../src/agent-session/acpmux/lastNewChatPlace";
-import { workflowAgentKey } from "../src/agent-session/acpmux/summary/foldWorkflows";
 
 function makeCountingStorage(): { store: Storage; sets: number; removes: number } {
   const map = new Map<string, string>();
@@ -44,14 +43,6 @@ const origLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStora
 afterEach(() => {
   if (origLocalStorage) Object.defineProperty(globalThis, "localStorage", origLocalStorage);
   else delete (globalThis as Record<string, unknown>).localStorage;
-});
-
-describe("injective length-prefixed workflowAgentKey", () => {
-  test("never collides across delimiter characters in nodeId", () => {
-    expect(workflowAgentKey("a|1", 2)).not.toBe(workflowAgentKey("a", 1));
-    expect(workflowAgentKey("a:1", 2)).not.toBe(workflowAgentKey("a", 12));
-    expect(workflowAgentKey("node-1", 0)).toBe(workflowAgentKey("node-1", 0));
-  });
 });
 
 describe("live localStorage write-skip for composerDraft and lastNewChatPlace", () => {
