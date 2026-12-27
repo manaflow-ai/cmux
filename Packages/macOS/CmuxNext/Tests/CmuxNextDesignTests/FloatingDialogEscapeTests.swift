@@ -43,4 +43,23 @@ import Testing
         panel.sendEvent(try Self.escapeKey(in: panel))
         #expect(!panel.isVisible)
     }
+
+    @Test func nativePopupContentIgnoresModifiedEscapeAndClosesOnPlainEscape() throws {
+        _ = NSApplication.shared
+        let content = NativePopupContent(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = content
+
+        var dismissed = 0
+        content.onDismiss = { dismissed += 1 }
+
+        content.keyDown(with: try Self.escapeKey(in: window, modifiers: [.shift]))
+        content.keyDown(with: try Self.escapeKey(in: window, modifiers: [.option]))
+        #expect(dismissed == 0, "modified Escape must not dismiss NativePopupContent")
+
+        content.keyDown(with: try Self.escapeKey(in: window))
+        #expect(dismissed == 1)
+    }
 }

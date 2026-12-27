@@ -57,6 +57,16 @@ import Testing
         #expect(divider.dragging)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: other)
         #expect(!divider.dragging)
+
+        // Detaching an ancestor container removes the divider from its window and cancels drag.
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        parent.contentView?.addSubview(container)
+        divider.removeFromSuperview()
+        container.addSubview(divider)
+        divider.mouseDown(with: try Self.mouse(.leftMouseDown, at: pt, in: parent))
+        #expect(divider.dragging)
+        container.removeFromSuperview()
+        #expect(!divider.dragging)
     }
 
     @Test func extensionActionButtonControlClickOpensMenuInsteadOfRunning() throws {

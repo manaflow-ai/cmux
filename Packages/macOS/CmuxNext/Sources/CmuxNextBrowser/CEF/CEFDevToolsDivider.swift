@@ -82,9 +82,15 @@ final class CEFDevToolsDivider: NSView {
     override func viewWillMove(toSuperview newSuperview: NSView?) {
         super.viewWillMove(toSuperview: newSuperview)
         if newSuperview == nil {
-            stopDragWatch()
-            dragStartLayout = nil
-            dragging = false
+            cancelDrag()
+            hovered = false
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            cancelDrag()
             hovered = false
         }
     }
@@ -123,8 +129,7 @@ final class CEFDevToolsDivider: NSView {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        guard dragging else { return super.cancelOperation(sender) }
-        cancelDrag()
+        if dragging { cancelDrag() } else { nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender) }
     }
 
     func cancelDrag() {
@@ -149,18 +154,19 @@ final class CEFDevToolsDivider: NSView {
         let names: [Notification.Name] = [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification]
         dragFocusObservers = names.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let target = note.object as? NSWindow, noteName = note.name
                 MainActor.assumeIsolated { // main-proof: observer on queue: .main
-                    if let self, self.dragLostFocus(note) { self.cancelDrag() }
+                    if let self, self.dragLostFocus(noteName, target: target) { self.cancelDrag() }
                 }
             }
         }
     }
 
-    private func dragLostFocus(_ note: Notification) -> Bool {
-        if note.name == NSApplication.didResignActiveNotification { return true }
-        guard let myWindow = window, let target = note.object as? NSWindow else { return false }
+    private func dragLostFocus(_ name: Notification.Name, target: NSWindow?) -> Bool {
+        if name == NSApplication.didResignActiveNotification { return true }
+        guard let myWindow = window, let target else { return false }
         let inFamily = target === myWindow || target.parent === myWindow || myWindow.parent === target
-        return note.name == NSWindow.didResignKeyNotification ? inFamily : !inFamily
+        return name == NSWindow.didResignKeyNotification ? inFamily : !inFamily
     }
 
     private func stopDragWatch() {
