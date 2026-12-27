@@ -104,11 +104,11 @@ fn main() {
     let mut paths_list = Vec::with_capacity(50);
     for i in 0..50usize {
         match i % 5 {
-            0 => paths_list.push(format!("/Users/dev/project/src/file_{i}.rs")),
-            1 => paths_list.push(format!("/Users/dev/project/assets/shot_{i}.PNG?v=2")),
+            0 => paths_list.push(format!("/workspace/project/src/file_{i}.rs")),
+            1 => paths_list.push(format!("/workspace/project/assets/shot_{i}.PNG?v=2")),
             2 => paths_list.push(format!("file:///tmp/screenshot%20{i}.webp#top")),
             3 => paths_list.push(format!("file://localhost/tmp/diagram_{i}.jpeg")),
-            _ => paths_list.push(format!("/Users/dev/project/README_{i}.md")),
+            _ => paths_list.push(format!("/workspace/project/README_{i}.md")),
         }
     }
     let link_frame = json!({

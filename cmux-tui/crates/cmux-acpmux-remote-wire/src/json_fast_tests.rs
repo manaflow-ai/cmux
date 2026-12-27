@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use super::*;
 use crate::json_emit::{
     serialize_effects_json, serialize_single_notify_ffi_json, serialize_step_json,
@@ -85,7 +87,6 @@ fn is_structured_matches_serde_json_edge_cases_and_depths() {
         assert_eq!(is_structured_json(c), ref_is_structured(c), "mismatch for case: {c:?}");
     }
 
-    // Verify 32-byte SWAR boundary offsets (0..=40).
     for offset in 0..=40usize {
         for special in [r#"\""#, r#"\\"#, r#"\n"#, "\x01"] {
             let s = format!(r#"{{"k":"{}{}{}"}}"#, "a".repeat(offset), special, "b".repeat(40));
@@ -225,17 +226,26 @@ fn chat_names_from_raw_matches_chat_names() {
     ];
     for sample in samples {
         let raw = sample.to_string();
-        let obj = sample.as_object().expect("object");
-        let expected = crate::wire::chat_names(obj);
-        let (actual, uncapped) = chat_names_from_raw(&raw, None).expect("valid obj");
-        assert_eq!(actual, expected);
-        assert_eq!(uncapped.as_deref(), obj.get("sessionId").and_then(Value::as_str));
+        let obj = sample.as_object();
+        assert!(obj.is_some());
+        if let Some(obj) = obj {
+            let expected = crate::wire::chat_names(obj);
+            let res = chat_names_from_raw(&raw, None);
+            assert!(res.is_some());
+            if let Some((actual, uncapped)) = res {
+                assert_eq!(actual, expected);
+                assert_eq!(uncapped.as_deref(), obj.get("sessionId").and_then(Value::as_str));
+            }
 
-        let mut overridden = obj.clone();
-        overridden.insert("sessionId".to_owned(), json!("override-id"));
-        let expected_ov = crate::wire::chat_names(&overridden);
-        let (actual_ov, _) = chat_names_from_raw(&raw, Some("override-id")).expect("valid obj");
-        assert_eq!(actual_ov, expected_ov);
+            let mut overridden = obj.clone();
+            overridden.insert("sessionId".to_owned(), json!("override-id"));
+            let expected_ov = crate::wire::chat_names(&overridden);
+            let res_ov = chat_names_from_raw(&raw, Some("override-id"));
+            assert!(res_ov.is_some());
+            if let Some((actual_ov, _)) = res_ov {
+                assert_eq!(actual_ov, expected_ov);
+            }
+        }
     }
 }
 
@@ -259,9 +269,9 @@ fn fast_ffi_serializers_are_byte_exact_with_serde_json() {
         Effect::HostReply { call_id: 99, code: "agent_session.read_only", message: "no" },
         Effect::Probe { task: 7, owner_cloud: true, login: false, side: true, fork: false },
     ];
-    let expected = serde_json::to_string(&effects_list).expect("serde");
-    let actual =
-        String::from_utf8(serialize_effects_json(&effects_list).expect("fast")).expect("utf8");
+    let expected = serde_json::to_string(&effects_list).ok();
+    let actual = serialize_effects_json(&effects_list).and_then(|b| String::from_utf8(b).ok());
+    assert!(expected.is_some());
     assert_eq!(actual, expected);
 
     for step in [
@@ -269,8 +279,9 @@ fn fast_ffi_serializers_are_byte_exact_with_serde_json() {
         Step { accepted: true, effects: Vec::new() },
         Step { accepted: true, effects: effects_list },
     ] {
-        let expected = serde_json::to_string(&step).expect("serde");
-        let actual = String::from_utf8(serialize_step_json(&step).expect("fast")).expect("utf8");
+        let expected = serde_json::to_string(&step).ok();
+        let actual = serialize_step_json(&step).and_then(|b| String::from_utf8(b).ok());
+        assert!(expected.is_some());
         assert_eq!(actual, expected);
     }
 
@@ -278,8 +289,9 @@ fn fast_ffi_serializers_are_byte_exact_with_serde_json() {
     let expected_notify = serde_json::to_string(&[Effect::Emit {
         frame: format!(r#"{{"jsonrpc":"2.0","method":"_acpmux/event","params":{params}}}"#),
     }])
-    .expect("serde");
+    .ok();
     let actual_notify =
-        String::from_utf8(serialize_single_notify_ffi_json("_acpmux/event", params)).expect("utf8");
+        String::from_utf8(serialize_single_notify_ffi_json("_acpmux/event", params)).ok();
+    assert!(expected_notify.is_some());
     assert_eq!(actual_notify, expected_notify);
 }
