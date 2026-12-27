@@ -32,8 +32,25 @@ fn a_script_with_room_answers_as_usual() {
     assert!(run_with("exit 0", &input, &|| None).unwrap().ok);
 }
 
+/// Ctrl-C ends the command, and so what it runs, which is in a group of its own.
+#[test]
+fn a_script_ends_when_the_command_is_gone() {
+    use std::os::unix::process::CommandExt as _;
+    let started = std::time::Instant::now();
+    // The inner shell stands for the command, and the outer one waits for it, as a terminal's
+    // does. The pipes close once the script is gone too.
+    let out = StdCommand::new("/bin/sh")
+        .args(["-c", "(/bin/sh -c \"$0\" & sleep 1); :", &format!("{GROUP}sleep 60; echo late")])
+        .process_group(0)
+        .output()
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(30), "it went on");
+    assert!(out.stdout.is_empty(), "{out:?}");
+}
+
 fn git(at: &Path, args: &[&str]) {
     let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.compression=1"];
+
     let out = StdCommand::new("git").arg("-C").arg(at).args(who).args(args).output().unwrap();
     assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
@@ -57,7 +74,18 @@ fn repository(base: &Path, files: u8, mib: u64) -> PathBuf {
 
 /// The script that unpacks the bundle of `from` in `to`, and its input.
 fn unbundle(from: &Path, to: &Path) -> (String, Vec<u8>) {
-    git(from, &["bundle", "create", "-q", "../bundle", "HEAD", "--branches", "--tags"]);
+    // Not as a child of this process: git takes much memory here too, and only what the script
+    // takes is measured.
+    let make =
+        "(git bundle create -q ../bundle- HEAD --branches --tags; mv ../bundle- ../bundle) &";
+    assert!(
+        StdCommand::new("/bin/sh").args(["-c", make]).current_dir(from).status().unwrap().success()
+    );
+    let started = std::time::Instant::now();
+    while !from.with_file_name("bundle").exists() {
+        assert!(started.elapsed() < Duration::from_secs(600), "no bundle was made");
+        std::thread::sleep(EVERY);
+    }
     let head = StdCommand::new("git").arg("-C").arg(from).args(["rev-parse", "HEAD"]).output();
     let head = String::from_utf8(head.unwrap().stdout).unwrap();
     let mut input = format!("{}\nmain\n{head}\n", to.display()).into_bytes();

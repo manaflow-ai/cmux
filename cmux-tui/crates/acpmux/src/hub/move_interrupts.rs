@@ -227,7 +227,12 @@ fn tree_ports(roots: &[u32]) -> Option<Vec<Port>> {
 /// The checkout's unsynced state at `cwd`: changed files (`git status --porcelain`) and commits
 /// on HEAD that no remote-tracking ref holds (none counted without a remote).
 pub(crate) fn files_of(cwd: &std::path::Path) -> Files {
-    let git = |args: &[&str]| super::wip_ref::git(cwd, None, args);
+    // It is asked before the person has answered for the folder, and a setting of the person can
+    // name a program in it.
+    let git = |args: &[&str]| {
+        let read = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+        super::wip_ref::git(cwd, None, &[&read[..], args].concat())
+    };
     if git(&["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
         return Files::default();
     }

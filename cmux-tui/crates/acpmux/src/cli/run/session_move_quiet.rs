@@ -29,12 +29,9 @@ pub(super) const UTF8: &str = "* !working-tree-encoding\n";
 /// The most that one file may be here (`ulimit -f`, in blocks of 512 or 1024 bytes).
 const BLOCKS: u64 = super::pack::MAX_UNPACKED / 512;
 
-/// git as the script waits for it: a signal to the script (`watch::stop`, Ctrl-C) ends the git
-/// that runs too, and not only the script once that git is done.
-const ENDS: &str = r#"acpmux_runs=
-git() { command git "$@" & acpmux_runs=$!; wait "$acpmux_runs"; }
-trap 'kill "$acpmux_runs" 2>/dev/null; exit 143' INT TERM HUP
-"#;
+/// The most memory that git takes for one object (`GIT_ALLOC_LIMIT`). It holds each file of up to
+/// 512 MiB whole (`core.bigFileThreshold`), and every other object of any size.
+const ALLOC: &str = "1g";
 
 /// Adds one setting for each git that the script starts, over every settings file.
 const ADD: &str = r#"acpmux_git() {
@@ -53,8 +50,10 @@ pub(super) fn alone(script: &str) -> String {
          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
          GIT_TEMPLATE_DIR=\nacpmux_n=0\n",
     );
+    said.push_str(&format!("export GIT_ALLOC_LIMIT={ALLOC}\n"));
     // Kept as the pack that it is: written one by one, its objects would take what they stand for.
-    let packed = [("fetch.unpackLimit", "1"), ("transfer.unpackLimit", "1")];
+    // One thread, since each holds objects of its own.
+    let packed = [("fetch.unpackLimit", "1"), ("transfer.unpackLimit", "1"), ("pack.threads", "1")];
     let settings = NONE.iter().chain(&packed);
     said.push_str(&with(
         &settings.map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect::<Vec<_>>(),
@@ -67,7 +66,6 @@ pub(super) fn alone(script: &str) -> String {
         "ulimit -f {BLOCKS} 2>/dev/null || :\nacpmux_as_kept() {{\n  \
          mkdir -p -- \"$1/.git/info\" && printf '%s\\n' '{AS_KEPT}' >\"$1/{ATTRIBUTES}\"\n}}\n",
     ));
-    said.push_str(ENDS);
     said.push_str(script);
     said
 }

@@ -13,6 +13,15 @@ const MOST: u64 = 10 << 30;
 /// What stays free in any case.
 const FREE: u64 = 1 << 30;
 const EVERY: Duration = Duration::from_millis(100);
+/// How long a stopped script may take to remove its own files.
+const LAST: Duration = Duration::from_secs(5);
+
+/// The script runs in a process group of its own, so that all that it started can be stopped: git
+/// unpacks a bundle in a program of a program. The terminal's Ctrl-C does not reach that group.
+/// So a part of the script ends the group when this process is gone, however it ended.
+const GROUP: &str = r#"trap 'exit 143' INT TERM HUP
+(trap - INT TERM HUP; while kill -0 "$PPID" 2>/dev/null; do sleep 1; done; kill -TERM 0) </dev/null >/dev/null 2>&1 &
+"#;
 
 /// [`run_here`] for a script of [`quiet::alone`], with a look at the disk that has `folder`.
 pub(super) fn run(script: &str, input: &[u8], folder: &Path) -> Result<crate::hosts::RemoteOut> {
@@ -27,9 +36,11 @@ fn run_with(
     free: &dyn Fn() -> Option<u64>,
 ) -> Result<crate::hosts::RemoteOut> {
     use std::io::Write as _;
+    use std::os::unix::process::CommandExt as _;
     let first = free();
     let mut child = StdCommand::new("/bin/sh")
-        .args(["-c", script])
+        .args(["-c", &format!("{GROUP}{script}")])
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -48,8 +59,10 @@ fn run_with(
         let out = scope.spawn(move || read(stdout.as_mut().map(|p| p as &mut dyn std::io::Read)));
         let err = scope.spawn(move || read(stderr.as_mut().map(|p| p as &mut dyn std::io::Read)));
         let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
+            if ended(&child) {
+                // What it left behind would hold the pipes, as the part of it that waits does.
+                signal(&child, libc::SIGKILL);
+                break child.wait()?;
             }
             if let (Some(first), Some(now)) = (first, free())
                 && (now < FREE || first.saturating_sub(now) > MOST)
@@ -66,21 +79,43 @@ fn run_with(
         let whole = |pipe: std::thread::ScopedJoinHandle<'_, std::io::Result<String>>| {
             pipe.join().map_err(|_| anyhow!("the script's answer was not read"))
         };
-        Ok(crate::hosts::RemoteOut {
-            ok: status.success(),
-            stdout: whole(out)??,
-            stderr: quiet::shown(&whole(err)??),
-        })
+        let (stdout, mut stderr) = (whole(out)??, quiet::shown(&whole(err)??));
+        if !status.success() && stderr.contains("attempting to allocate") {
+            stderr.push_str("\none object of the other machine's git history or files ");
+            stderr.push_str("needs more than 1 GiB of memory, so it was refused\n");
+        }
+        Ok(crate::hosts::RemoteOut { ok: status.success(), stdout, stderr })
     })
 }
 
-/// Ends the script `child`, which ends the git that it runs (`quiet::alone`).
+/// Ends the script `child` and all that it started.
 fn stop(child: &mut Child) {
-    if let Ok(script) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: it is a child of this process that was not waited for, so the number is its own.
-        unsafe { libc::kill(script, libc::SIGTERM) };
+    signal(child, libc::SIGTERM);
+    let asked = std::time::Instant::now();
+    while !ended(child) && asked.elapsed() < LAST {
+        std::thread::sleep(EVERY);
     }
+    signal(child, libc::SIGKILL);
     let _ = child.wait();
+}
+
+/// Whether the script itself has ended. It is not waited for yet, so its number, which is its
+/// group's too, is not given to another program.
+fn ended(child: &Child) -> bool {
+    // SAFETY: a zeroed `siginfo_t` is a value of this plain struct, and the call fills it.
+    unsafe {
+        let mut found: libc::siginfo_t = std::mem::zeroed();
+        let how = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        libc::waitid(libc::P_PID, child.id(), &raw mut found, how) == 0 && found.si_pid() != 0
+    }
+}
+
+/// Sends `signal` to the group of the script `child`, which was not waited for.
+fn signal(child: &Child, signal: libc::c_int) {
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: the group is the script's own (`process_group`), and its number is still taken.
+        unsafe { libc::kill(-group, signal) };
+    }
 }
 
 #[cfg(all(test, acpmux_tests_cli))]
