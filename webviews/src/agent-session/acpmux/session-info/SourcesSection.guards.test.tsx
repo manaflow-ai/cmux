@@ -74,7 +74,7 @@ test("SourcesSection FolderRow deduplicates remove clicks, catches sync throws, 
     root!.render(
       <SourcesSection
         sources={[]}
-        folders={["/Users/dev/docs"]}
+        folders={["/workspace/docs"]}
         expanded={false}
         onExpandedChange={() => {}}
         onRemoveFolder={onRemoveFolder}
@@ -86,7 +86,7 @@ test("SourcesSection FolderRow deduplicates remove clicks, catches sync throws, 
     removeBtn()!.click();
     removeBtn()!.click();
   });
-  expect(removed).toEqual(["/Users/dev/docs"]);
+  expect(removed).toEqual(["/workspace/docs"]);
 
   await act(async () => {
     pendingReject(new Error("busy"));

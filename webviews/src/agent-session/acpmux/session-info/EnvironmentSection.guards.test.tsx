@@ -62,14 +62,14 @@ test("EnvironmentSection resets Saved/Saving state on chat switch and drops stal
     );
 
   // Chat A: start saving, then switch to Chat B while Chat A's save is still in flight.
-  renderSession("chat-a", "/Users/dev/repo-a");
+  renderSession("chat-a", "/workspace/repo-a");
   await act(async () => {
     saveButton()!.click();
   });
   expect(saveButton()!.disabled).toBe(true);
   expect(saveButton()!.getAttribute("aria-busy")).toBe("true");
 
-  renderSession("chat-b", "/Users/dev/repo-b");
+  renderSession("chat-b", "/workspace/repo-b");
   expect(saveButton()!.textContent?.trim()).toBe(translate("sessionInfo.environment.save"));
   expect(saveButton()!.disabled).toBe(false);
 
@@ -94,7 +94,7 @@ test("EnvironmentSection resets Saved/Saving state on chat switch and drops stal
   expect(saveButton()!.textContent?.trim()).toBe(translate("artifact.saved"));
   expect(saveButton()!.disabled).toBe(true);
 
-  renderSession("chat-c", "/Users/dev/repo-c");
+  renderSession("chat-c", "/workspace/repo-c");
   expect(saveButton()!.textContent?.trim()).toBe(translate("sessionInfo.environment.save"));
   expect(saveButton()!.disabled).toBe(false);
 });
