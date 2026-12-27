@@ -242,7 +242,18 @@ import Testing
         #expect(throws: ChromiumCookieCrypto.Failure.unknownPrefix) {
             try session.decrypt(Data("v11xxxx".utf8), hostKey: "a", databaseVersion: 24)
         }
-        #expect(throws: ChromiumCookieCrypto.Failure.badPadding) {
+        var corruptedV23 = try crypto.encrypt("x", hostKey: "a", databaseVersion: 23)
+        corruptedV23[corruptedV23.count - 1] ^= 0xFF
+        #expect(throws: ChromiumCookieCrypto.Failure.notUTF8) {
+            try crypto.decrypt(corruptedV23, hostKey: "a", databaseVersion: 23)
+        }
+        #expect(throws: ChromiumCookieCrypto.Failure.notUTF8) {
+            try session.decrypt(corruptedV23, hostKey: "a", databaseVersion: 23)
+        }
+        #expect(throws: ChromiumCookieCrypto.Failure.hostMismatch) {
+            try crypto.decrypt(Data("v10short".utf8), hostKey: "a", databaseVersion: 24)
+        }
+        #expect(throws: ChromiumCookieCrypto.Failure.hostMismatch) {
             try session.decrypt(Data("v10short".utf8), hostKey: "a", databaseVersion: 24)
         }
 
