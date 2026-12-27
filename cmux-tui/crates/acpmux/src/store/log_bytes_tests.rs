@@ -367,8 +367,8 @@ fn forget_evicted_releases_per_session_log_and_segment_caches() {
     assert!(!segs_a.is_empty() && !segs_b.is_empty());
     let _ = store.segment_starts.first_seq("evict-a", segs_a[0].0, &segs_a[0].1).unwrap();
     let _ = store.segment_starts.first_seq("evict-b", segs_b[0].0, &segs_b[0].1).unwrap();
-    let _ = store.scan_kinds("evict-a", &["user_message", "turn_result"], &mut |_| true).unwrap();
-    let _ = store.scan_kinds("evict-b", &["user_message", "turn_result"], &mut |_| true).unwrap();
+    store.scan_kinds("evict-a", &["user_message", "turn_result"], &mut |_| true).unwrap();
+    store.scan_kinds("evict-b", &["user_message", "turn_result"], &mut |_| true).unwrap();
 
     let reads_before = store.segment_starts.reads.load(Ordering::Relaxed);
     // Cache hit before eviction: first_seq does not re-read from disk.
