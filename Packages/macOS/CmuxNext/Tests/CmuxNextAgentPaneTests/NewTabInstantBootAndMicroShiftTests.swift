@@ -145,6 +145,30 @@ struct NewTabInstantBootAndMicroShiftTests {
         #expect(!script.contains("__cmuxInitNT"))
     }
 
+    @Test func initialDocumentScriptInjectsStartDefaultsSynchronously() throws {
+        let file = try #require(AgentPageTestRoot.page)
+        let newTab = AgentPaneNewTab(kind: .agent).withStartDefaults(
+            AgentPaneNewTabStartDefaults(permissionMode: "ask", allowsFullAccess: false, efforts: ["codex": "high"])
+        )
+        let model = AgentPaneModel(host: NoHost(), newTab: newTab)
+        let madePage = AgentPanePageHost.makePage(
+            root: file.deletingLastPathComponent(),
+            testRoot: true,
+            provider: AgentPageProvider { [weak model] _ in model },
+            renderRate: .capped,
+            chromium: FakeChromiumHosting(),
+            chatModel: model
+        )
+        let page = try #require(madePage)
+        defer { page.close() }
+
+        let script = try #require(page.initialDocumentScript?())
+        #expect(script.contains("startDefaults"))
+        #expect(script.contains("\"permissionMode\":\"ask\""))
+        #expect(script.contains("\"allowsFullAccess\":false"))
+        #expect(script.contains("\"codex\":\"high\""))
+    }
+
     @Test func spareReturnsDropAllRemovesAndClearsWaitingViews() throws {
         let file = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(

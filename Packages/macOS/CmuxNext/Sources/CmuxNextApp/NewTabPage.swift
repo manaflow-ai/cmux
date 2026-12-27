@@ -129,7 +129,7 @@ enum NewTabPage {
             home: machine.home,
             template: services.settings?.snapshot.newTabTemplate?.rawValue
         ).showingApp(services.settings?.snapshot.newTabApp).showingClock(services.settings?.snapshot.newTabClock).dismissingHarnessHint(services.newTabChoices.harnessHintDismissed).listingAllChats(showsAllChats(services))
-            .startingIn(machine.remoteFolders == nil ? services.newTabChoices : nil)
+            .startingIn(machine.remoteFolders == nil ? services.newTabChoices : nil).withStartDefaults(from: machine.remoteFolders == nil ? services.settings : nil)
             .warmedOnThisMac(machine.remoteFolders == nil)
     }
 
@@ -142,7 +142,7 @@ enum NewTabPage {
             lastPicks: services.newTabChoices.picks, home: NSHomeDirectory(),
             template: services.settings?.snapshot.newTabTemplate?.rawValue
         ).showingApp(services.settings?.snapshot.newTabApp).showingClock(services.settings?.snapshot.newTabClock).dismissingHarnessHint(services.newTabChoices.harnessHintDismissed).listingAllChats(showsAllChats(services))
-            .startingIn(services.newTabChoices).warmedOnThisMac().parkedSpare()
+            .startingIn(services.newTabChoices).withStartDefaults(from: services.settings).warmedOnThisMac().parkedSpare()
     }
 
     /// Show All Chats on New Tab (`sidebar.showChats`; All chats left the sidebar for this page, cx-n0i9).
