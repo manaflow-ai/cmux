@@ -11,7 +11,6 @@ import QuartzCore
 import OSLog
 import SwiftUI
 import UIKit
-import os
 
 /// Saved tab groups (Reopen / Delete Saved Tab Group…) and the tab and card menus.
 extension WorkspaceTabsSource {

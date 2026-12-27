@@ -1623,8 +1623,6 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
               let place = sync.tree?.tabPlaces[tab.id] else {
             throw WorkspaceCreationError("This chat hasn't started.", isForPerson: true)
         }
-        // Another device moved the tab since: the message was not written to this chat.
-        guard source == nil || source == session else { throw WorkspaceCreationError("The tab shows another chat now") }
         let forked: String
         do {
             var params: [String: JSONValue] = ["sessionId": .string(session)]
