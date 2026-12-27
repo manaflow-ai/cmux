@@ -1,30 +1,3 @@
-import CmuxNextBrowserTabs
-import Foundation
-
-/// Where a new browser tab of a pane runs (cx-2cob design, decided
-/// 2026-10-09): this Mac for this Mac's panes; the pane's machine for
-/// another machine's panes while that machine's browser host is available
-/// (a cached check, never a wait on the key press). Classic Cloud sessions keep
-/// the machine record while that check runs. Otherwise this Mac's tab says so
-/// with the This Mac omnibar chip; its menu offers Open on <machine>.
-nonisolated enum BrowserPlacement: Equatable, Sendable {
-    case local
-    case machine(String)
-
-    static func resolve(isLocal: Bool, machine: String, hostAvailable: Bool, classic: Bool = false) -> BrowserPlacement {
-        isLocal || (!hostAvailable && !classic) ? .local : .machine(machine)
-    }
-
-    /// The address a new tab opens: on a machine, its record with `url` as
-    /// the first page. A local file or a Chromium internal page is this
-    /// Mac's own and stays as it is.
-    func address(for url: URL?) -> URL? {
-        guard case let .machine(machine) = self else { return url }
-        if let url, !["http", "https"].contains(url.scheme?.lowercased() ?? "") { return url }
-        return MachineBrowserRecord(machine: machine, initialURL: url).url
-    }
-}
-
 /// Why a machine browser tab shows no page yet (the design's not-ready
 /// states, cx-2cob slice 2).
 nonisolated enum MachineBrowserState: Equatable, Sendable {

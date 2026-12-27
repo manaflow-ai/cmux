@@ -2948,7 +2948,8 @@
         "cmux-tui/crates/cmux-tui-core/tests/fixtures/browser_site_engines.json",
         "docs/configuration.md",
         "docs/mdm/",
-        "schemas/settings/settings-schema.json"
+        "schemas/settings/settings-schema.json",
+        "tests/fixtures/classic-to-next/settings.json"
       ]
     },
     "CmuxNextSettingsWindow": {

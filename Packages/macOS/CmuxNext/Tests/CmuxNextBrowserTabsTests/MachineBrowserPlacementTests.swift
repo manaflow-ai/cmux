@@ -1,4 +1,4 @@
-@testable import CmuxNextApp
+import CmuxNextBrowserTabs
 import Testing
 
 /// A Classic Cloud workspace's new browser shortcut keeps the machine as its first destination.

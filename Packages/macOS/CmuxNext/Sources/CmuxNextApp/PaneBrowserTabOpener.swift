@@ -67,7 +67,7 @@ struct PaneBrowserTabOpener {
         // (cx-2cob, decided 2026-10-09): its record names the machine; the
         // page says when it is not ready and offers Open Locally Instead.
         // Classic sessions keep the machine record while their browser runtime is probed.
-        let classicMachine = services.machines.classicSession(daemon.machineID) != nil
+        let classicMachine = target == nil && services.machines.classicSession(daemon.machineID) != nil
         let placement = child == nil && inherited == nil
             ? BrowserPlacement.resolve(isLocal: daemon.isLocal, machine: daemon.machineID,
                                        hostAvailable: services.cache.browserTabs.browserHostAvailable(daemon.machineID),

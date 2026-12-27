@@ -196,9 +196,9 @@ extension AppOnboardingServices {
             if firstContact { try await client.record(.seen) }
             throw error
         }
-        let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
+        let restored = try await owner.classicRestoreProgress.restoring { try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
-            settingsImported: settingsError == nil, observed: probe.observed, progress: progress)
+            settingsImported: settingsError == nil, observed: probe.observed, progress: progress) }
         if let settingsError { throw restored.failures.isEmpty ? ClassicSettingsNotImported(settingsError) : settingsError }
         return restored
     }
