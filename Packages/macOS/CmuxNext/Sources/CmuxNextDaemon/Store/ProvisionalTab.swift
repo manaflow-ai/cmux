@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// The id and surface of a tab a create intent shows before the daemon has the tab: neither can
