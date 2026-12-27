@@ -29,8 +29,7 @@ public struct DetectionEnvironment: Sendable {
 
     /// A non-empty environment value, else nil.
     func value(_ key: String) -> String? {
-        guard let raw = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        return raw
+        CodeRouterUTF8Scanner().trimmedNonEmpty(environment[key])
     }
 
     /// A path from the environment (with `~` expanded), else `fallback` under home.
