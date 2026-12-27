@@ -68,25 +68,37 @@ this_build() {
   printf '%s %s\n' "$NIGHTLY_BUILD" "$digest"
 }
 this_app_build() {
-  local app="${1:?}" digest
-  [ -f "$app/Contents/Info.plist" ] && [ -f "$app/Contents/CodeResources" ] || return 1
-  digest="$(cat "$app/Contents/Info.plist" "$app/Contents/CodeResources" | shasum -a 256 | awk '{print $1}')" || return 1
+  local app="${1:?}" seal digest
+  [ -f "$app/Contents/Info.plist" ] || return 1
+  if [ -f "$app/Contents/_CodeSignature/CodeResources" ]; then
+    seal="$app/Contents/_CodeSignature/CodeResources"
+  elif [ -f "$app/Contents/CodeResources" ]; then
+    seal="$app/Contents/CodeResources"
+  else
+    return 1
+  fi
+  digest="$(cat "$app/Contents/Info.plist" "$seal" | shasum -a 256 | awk '{print $1}')" || return 1
   [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
-  printf '%s %s\n' "$NIGHTLY_BUILD" "$digest"
+  printf '%s %s
+' "$NIGHTLY_BUILD" "$digest"
 }
 prebuild_matches() {
-  local actual app_actual
+  local actual app_actual candidate
   if [ -f "$prebuilt/done" ]; then
     actual="$(this_build)" || return 1
     [ "$(cat "$prebuilt/done")" = "$actual" ] && return 0
   fi
-  if [ -f "$prebuilt/app-done" ] && [ -n "${CHANNEL_APP_PATH:-}" ]; then
-    app_actual="$(this_app_build "$CHANNEL_APP_PATH")" || return 1
-    if [ "$(cat "$prebuilt/app-done")" = "$app_actual" ]; then
-      actual="$(this_build)" || return 1
-      printf '%s\n' "$actual" > "$prebuilt/done"
-      return 0
-    fi
+  if [ -f "$prebuilt/app-done" ]; then
+    for candidate in "${CMUX_FINAL_DMG_MOUNT:+$CMUX_FINAL_DMG_MOUNT/${CHANNEL_APP_NAME:-}.app}" "${CHANNEL_APP_PATH:-}"; do
+      [ -n "$candidate" ] && [ -d "$candidate" ] || continue
+      app_actual="$(this_app_build "$candidate")" || continue
+      if [ "$(cat "$prebuilt/app-done")" = "$app_actual" ]; then
+        actual="$(this_build)" || return 1
+        printf '%s
+' "$actual" > "$prebuilt/done"
+        return 0
+      fi
+    done
   fi
   return 1
 }
