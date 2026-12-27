@@ -224,7 +224,7 @@ enum AgentHandlers {
                 let asText = invocation["asText"]?.boolValue ?? (invocation["asText"]?.stringValue == "true"), services = context.services
                 // action-wait-allow: the page needs that machine's session, which a joined Mac's dial opens over the network first.
                 return .waiting(.network) {
-                    switch await MachineRowActions.fileOpener(services).pane(machine: machine) {
+                    switch await MachineRowActions.fileOpener(services, byPerson: invocation.origin == .user).pane(machine: machine) {
                     case .failure(let refusal): ActionWorkFailure(refusal.message ?? MiscHandlerStrings.noPane)
                     case .success(let pane): services.viewers.openFile(URL(fileURLWithPath: path), on: pane.daemon, from: pane, userChose: false, asText: asText).map { ActionWorkFailure($0) }
                     }

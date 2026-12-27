@@ -114,7 +114,7 @@ extension WindowManager {
             window.id != windowID && states[window.id]?.profileID == profile
         }.flatMap(\.workspaceIDs))
         let machines = services.machines
-        return machines.daemons.flatMap { WindowProfiles.workspaces(of: $0, in: profile, machines: machines) }
+        return machines.daemons(for: .show).flatMap { WindowProfiles.workspaces(of: $0, in: profile, machines: machines) }
             .map(\.id).filter { !shownElsewhere.contains($0) }
     }
 

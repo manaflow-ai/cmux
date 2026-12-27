@@ -381,7 +381,7 @@ final class AppServices {
         return service
     }()
     /// This app's own sidebar document (sidebar-v2), whose store starts with `sidebarLayout`; apps never share one.
-    private(set) lazy var sidebarDoc = SidebarDocument(stores: { [machines] in machines.daemons.map(\.store) }, machine: { [machines] in machines.daemon(machine: $0)?.store }, home: { [machines] in machines.local.store })
+    private(set) lazy var sidebarDoc = SidebarDocument(stores: { [machines] in machines.daemons(for: .show).map(\.store) }, machine: { [machines] in machines.daemon(machine: $0)?.store }, home: { [machines] in machines.local.store })
     /// Sleepy Mode, the keep-awake screensaver (`palette.sleepyMode`); tests set one with fake seams.
     lazy var sleepyMode = SleepyModeController(
         keepAwake: SleepyKeepAwakeActivity(),
@@ -853,7 +853,7 @@ final class AppServices {
     /// machine holds it. Forks can preserve ids; never pick one by registry order.
     func locateTab(_ id: String) -> (TabModel, PaneModel)? {
         var found: (TabModel, PaneModel)?
-        for daemon in machines.daemons {
+        for daemon in machines.daemons(for: .find) {
             guard let tab = daemon.store.tab(idOrResource: id), let pane = daemon.store.pane(holding: tab) else { continue }
             guard found == nil else { return nil }
             found = (tab, pane)
@@ -865,7 +865,7 @@ final class AppServices {
     /// pre-#5338 first match across machines. Do not add callers; migrate these
     /// to machine-scoped state instead (the source guard ratchets the existing set).
     func locateTabOnAnyMachine(_ id: String) -> (TabModel, PaneModel)? {
-        for daemon in machines.daemons {
+        for daemon in machines.daemons(for: .find) {
             if let tab = daemon.store.tab(idOrResource: id), let pane = daemon.store.pane(holding: tab) { return (tab, pane) }
         }
         return nil
@@ -881,14 +881,14 @@ final class AppServices {
     /// Finds this very model, not a same-id tab on another machine. A model removed
     /// from its store (including a disconnected machine) has no current pane.
     func locateTab(model tab: TabModel) -> (TabModel, PaneModel)? {
-        for daemon in machines.daemons {
+        for daemon in machines.daemons(for: .find) {
             guard daemon.store.tab(idOrResource: tab.id) === tab,
                   let pane = daemon.store.pane(holding: tab) else { continue }
             return (tab, pane)
         }
         return nil
     }
-    func locatePane(_ id: String) -> PaneModel? { machines.daemons.uniquePane(id)?.pane }
+    func locatePane(_ id: String) -> PaneModel? { machines.daemons(for: .find).uniquePane(id)?.pane }
     func locatePane(_ id: String, onMachine machineID: String) -> PaneModel? { machines.daemon(machine: machineID)?.store.pane(idOrResource: id) }
     /// The tab on `surface` (the local daemon's surfaces).
     func locateTab(surface: SurfaceID) -> TabModel? {

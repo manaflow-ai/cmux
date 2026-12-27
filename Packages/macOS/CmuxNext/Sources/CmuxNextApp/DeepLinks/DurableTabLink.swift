@@ -71,7 +71,7 @@ enum DurableTabLink {
         let listed = Task { @MainActor () -> Bool in
             // `tabListRevision`: the tracked read hears the tab appear (AppServices.locateTab).
             for await found in ObservationStream({
-                for daemon in services.machines.daemons { _ = daemon.store.tabListRevision }
+                for daemon in services.machines.daemons(for: .find) { _ = daemon.store.tabListRevision }
                 return services.locateTabOnAnyMachine(id) != nil
             }) where found {
                 return true

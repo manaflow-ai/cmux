@@ -60,7 +60,7 @@ extension AppServices {
         let browserTabs = cache.browserTabs
         browserTabs.daemonForPane = { pane in machines.daemon(forPane: pane) }
         browserTabs.daemonForTab = { tab in machines.daemon(forTab: tab) }
-        browserTabs.daemons = { machines.daemons }
+        browserTabs.daemons = { machines.daemons(for: .find) }
         browserTabs.machineName = { daemon in machines.machineName(daemon.machineID) ?? daemon.machineID }
         // Built now so it reads each machine's browser status when the machine connects.
         let hosts = machineBrowserHosts

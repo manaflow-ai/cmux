@@ -188,7 +188,7 @@ enum TabHandlers {
     static func revealScreen(screenID: String, ctx: AppActionContext) {
         guard ActionRunScope.viewChangeAllowed() else { return }
         // Each machine's index, local first (the order `allWorkspaces` walked).
-        for daemon in ctx.services.machines.daemons {
+        for daemon in ctx.services.machines.daemons(for: .find) {
             if let screen = daemon.store.screen(idOrResource: screenID), let workspace = daemon.store.workspace(holding: screen) {
                 return reveal(workspace: workspace, screen: screen, pane: nil, tab: nil, ctx: ctx)
             }
@@ -198,7 +198,7 @@ enum TabHandlers {
 
     /// The workspace and screen holding this very `pane`, from each machine's index (O(machines)).
     private static func owner(of pane: PaneModel, _ ctx: AppActionContext) -> (WorkspaceModel, ScreenModel)? {
-        ctx.services.machines.daemons.lazy.compactMap { $0.store.location(of: pane) }.first.map { ($0.workspace, $0.screen) }
+        ctx.services.machines.daemons(for: .find).lazy.compactMap { $0.store.location(of: pane) }.first.map { ($0.workspace, $0.screen) }
     }
 
     /// The one reveal of tab.focus, pane.focus and screen.focus: the window

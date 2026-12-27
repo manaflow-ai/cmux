@@ -21,8 +21,8 @@ extension MachineRegistry {
     /// Resolves a peer strictly by exact canonical route/machine identity (never sidebar labels or short-host guesses), failing closed on ambiguity.
     func canonicalPeerMachineID(peer: String) -> String? {
         let sshIDs = ssh.map { ($0.machineID, [$0.machineID, $0.host.destination.host, $0.host.destination.description, $0.host.destination.route]) }
-        let serverIDs: [(String, [String])] = servers.compactMap { s in
-            switch s.reach.route { case .unix: nil; case .ssh(let h): (s.machineID, [s.machineID, s.reach.hostID, s.reach.installID, h.destination.host, h.destination.description, h.destination.route]); case .overlay: (s.machineID, [s.machineID, s.reach.hostID, s.reach.installID]) }
+        let serverIDs: [(String, [String])] = servers(for: .find).compactMap { s in
+            switch s.reach.route { case .unix: nil; case .ssh(let h): (s.machineID, [s.machineID, s.reach.hostID, s.reach.installID, h.destination.host, h.destination.description, h.destination.route]); case .overlay: (s.machineID, [s.machineID, s.reach.hostID, s.reach.installID]); case .joined(let mac): (s.machineID, [s.machineID, s.reach.hostID, mac.peer]) }
         }
         return AgentPeerGitRoute.uniqueMatch(peer: peer, candidates: sshIDs + serverIDs)
     }

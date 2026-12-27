@@ -4,10 +4,12 @@ import Foundation
 /// section 4.1) with Foundation's full Markdown parser. Every text run is escaped and raw HTML in
 /// the Markdown is never passed through, so a shared file cannot put markup or script on the page;
 /// links keep only `http`, `https`, `mailto` and relative targets.
-nonisolated struct MarkdownHTMLRenderer: Sendable {
+public nonisolated struct MarkdownHTMLRenderer: Sendable {
+    public init() {}
+
     /// The whole page: a strict content policy, the page style, the rendered body and, with
     /// `eventsPath`, the script that reloads the page when the server says the file changed.
-    func document(_ markdown: String, title: String, eventsPath: String?) -> String {
+    public func document(_ markdown: String, title: String, eventsPath: String?) -> String {
         let reload = eventsPath.map { path in
             "<script>new EventSource(\"\(Self.scriptString(path))\").onmessage=function(e){if(e.data===\"reload\")location.reload()}</script>"
         } ?? ""
@@ -23,7 +25,7 @@ nonisolated struct MarkdownHTMLRenderer: Sendable {
     }
 
     /// The rendered blocks only.
-    func body(_ markdown: String) -> String {
+    public func body(_ markdown: String) -> String {
         let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: false, interpretedSyntax: .full,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
         guard let parsed = try? AttributedString(markdown: markdown, options: options) else {

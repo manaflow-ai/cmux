@@ -16,7 +16,7 @@ extension TabContentCache {
     /// Every page of a tab (web, app page, a late Chromium start, a
     /// session-local tab) shows the tab's pending notice once.
     func showPendingNotice(on entry: BrowserEntry, key: String) {
-        guard let notice = browserTabs.takeNotice(forKey: key) ?? browserTabs.tabModel(key).flatMap(browserTabs.takeNotice(for:)) else { return }
+        guard !MachineBrowserPages(cache: self).waits(entry, key: key), let notice = browserTabs.takeNotice(forKey: key) ?? browserTabs.tabModel(key).flatMap(browserTabs.takeNotice(for:)) else { return }
         entry.state.showNotice(notice)
     }
 }

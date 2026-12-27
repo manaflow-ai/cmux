@@ -15,7 +15,7 @@ enum ActionRouting {
         services.registry.invocationScope = { [weak services] invocation, body in
             guard let services else { return body() }
             let windows = services.windows.controllers
-            let routed = daemon(for: invocation, daemons: services.machines.daemons) { windowID in
+            let routed = daemon(for: invocation, daemons: services.machines.daemons(for: .find)) { windowID in
                 windows.first { $0.state.id == windowID }.flatMap { services.machines.daemon(machine: $0.state.machineID) }
             }
             // A native context menu carries an explicit machine owner. If that

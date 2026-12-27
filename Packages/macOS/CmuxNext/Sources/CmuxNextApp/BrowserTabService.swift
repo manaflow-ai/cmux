@@ -119,7 +119,7 @@ final class BrowserTabService {
     private var incognitoURLs: [SurfaceKey: String] = [:]; var onIncognitoStartURLStored: @MainActor (String) -> Void = { _ in }
     /// Surfaces created in this process (`open`): pages the user asked for
     /// now, as opposed to tabs restored from the daemon.
-    private var openedSurfaces: Set<SurfaceKey> = []
+    var openedSurfaces: Set<SurfaceKey> = []
     /// A split's tab is opened here before the reply names it: its page starts at once (``ChromiumNewTabNow``), not after a history read.
     private let openingSplits = OpeningSplits()
     /// Surfaces whose engine someone asked for (`BrowserEngineChoice.pinned`), in memory only.
@@ -197,7 +197,7 @@ final class BrowserTabService {
     /// The daemon that owns `tab`.
     func daemon(for tab: TabModel) -> DaemonService { daemonForTab(tab) }
 
-    private func key(_ daemon: DaemonService, _ surface: SurfaceID) -> SurfaceKey {
+    func key(_ daemon: DaemonService, _ surface: SurfaceID) -> SurfaceKey {
         SurfaceKey(machine: daemon.machineID, surface: surface)
     }
 
@@ -373,7 +373,7 @@ final class BrowserTabService {
         // A stand-in has no daemon record to write back to: the daemon's tab tracks the page it adopts.
         guard !ProvisionalTab.isProvisional(surface: tab.surface) else { return }
         trackEmulation(page, id: tab.id)
-        guard tab.isFrontendOwned, writers[tab.id] == nil, privacy.permitsPersistence(for: tab.id, incognito: isIncognitoTab(tab.id)) else { return }
+        guard tab.isFrontendOwned, writesBack(tab), writers[tab.id] == nil, privacy.permitsPersistence(for: tab.id, incognito: isIncognitoTab(tab.id)) else { return }
         let update = update, updateState = updateState, settled = settled, id = tab.id, daemonForTab = daemonForTab
         let keeps = keepsState(tab)
         if keeps, let zoom = tab.zoom, abs(page.state.zoom - zoom) > 0.001 { page.setZoom(zoom) }
@@ -457,7 +457,7 @@ final class BrowserTabService {
     /// address), after any earlier such write of the tab; quit's ``flushRecords()`` awaits it. Never an
     /// incognito, stand-in or another frontend's tab.
     func writeRecordURL(_ url: URL, for tab: TabModel) {
-        guard tab.isFrontendOwned, privacy.permitsPersistence(for: tab.id, incognito: isIncognitoTab(tab.id)),
+        guard tab.isFrontendOwned, writesBack(tab), privacy.permitsPersistence(for: tab.id, incognito: isIncognitoTab(tab.id)),
               !ProvisionalTab.isProvisional(surface: tab.surface) else { return }
         let update = update, daemon = daemonForTab(tab), surface = tab.surface, previous = recordWrites[tab.id]
         // task-owner: recordWrites; flushRecords awaits it before quit goes on.

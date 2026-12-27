@@ -23,7 +23,7 @@ extension WindowManager {
                     _ body: (inout WindowRegistry) -> WindowRegistry.Changes) -> WindowRegistry.Changes {
         let before = registry.value
         let previous = Dictionary(before.windows.map { ($0.id, $0.workspaceIDs) }, uniquingKeysWith: { first, _ in first })
-        let live = order ?? services.machines.daemons.flatMap { daemon in registry.orderBuild { Self.orderedIDs(of: daemon, machines: self.services.machines, doc: self.services.sidebarDoc) } }
+        let live = order ?? services.machines.daemons(for: .show).flatMap { daemon in registry.orderBuild { Self.orderedIDs(of: daemon, machines: self.services.machines, doc: self.services.sidebarDoc) } }
         let changes = registry.apply { registry in
             let changes = body(&registry)
             shareSpaces(&registry) // the guests follow the owners in the same registry write (`WindowManager+SharedSpaces`)
@@ -441,8 +441,8 @@ extension WindowManager {
         membershipObservation?.cancel()
         membershipObservation = Task { [weak self] in
             for await _ in ObservationStream({ () -> [String] in
-                machines.daemons.map { "\($0.machineID):\($0.store.isLoaded)" }
-                    + [Self.profileTags(of: machines.local)] + EphemeralWorkspaces.ephemeralIDs(machines.local).sorted()
+                machines.daemons(for: .show).map { "\($0.machineID):\($0.store.isLoaded)" }
+                    + [Self.profileTags(of: machines.local)] + machines.daemons(for: .show).flatMap { EphemeralWorkspaces.ephemeralIDs($0).sorted() }
             }) {
                 self?.reconcileMembership()
                 self?.recordIncognitoWorkspaces()
@@ -461,11 +461,11 @@ extension WindowManager {
         var live: [String] = []
         var cloud: [[String]] = []
         var listed: Set<String> = [] // ids the stores so far list, in `workspace(id:)`'s first-store-wins order: no walk per id
-        for daemon in services.machines.daemons {
+        for daemon in services.machines.daemons(for: .show) {
             installWorkspaceListHook(on: daemon)
             let ids = registry.orderBuild { Self.orderedIDs(of: daemon, machines: services.machines, doc: services.sidebarDoc) }
             for id in ids { live.append(id); seenMachine[id] = daemon.machineID }
-            listed.formUnion(daemon.store.indexedWorkspaceIDs)
+            listed.formUnion(Set(daemon.store.indexedWorkspaceIDs).subtracting(EphemeralWorkspaces.othersPrivateIDs(daemon)))
         }
         let liveSet = Set(live)
         var placements = claims.pending
@@ -580,8 +580,7 @@ extension WindowManager {
     /// outside the sidebar.
     /// `doc`: the app's own sidebar document.
     static func orderedIDs(of daemon: DaemonService, machines: MachineRegistry, doc: SidebarDocument) -> [String] {
-        if let personal = PersonalSidebar.orderedIDs(of: daemon, machines: machines, doc: doc) { return personal }
-        return daemon.store.sidebarOrderedIDs
+        EphemeralWorkspaces.listed(PersonalSidebar.orderedIDs(of: daemon, machines: machines, doc: doc) ?? daemon.store.sidebarOrderedIDs, of: daemon)
     }
 
     /// The room rules (each room's followed sessions, each workspace pin)

@@ -239,7 +239,7 @@ extension TabDragSession {
     }
 
     func paneModel(id: String) -> PaneModel? {
-        for (workspace, _) in services.machines.allWorkspaces {
+        for (workspace, _) in services.machines.allWorkspaces(for: .find) {
             for screen in workspace.screens {
                 if let pane = screen.panes.first(where: { $0.id == id }) { return pane }
             }

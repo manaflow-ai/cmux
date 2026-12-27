@@ -32,7 +32,7 @@ enum WindowProfiles {
     static func visible(_ members: [String], profile: ProfileID, machines: MachineRegistry) -> [String] {
         // No rooms, or none pinning or following anything while `default` shows: every member shows, none is read.
         guard let membership = membership(machines), profile != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return members }
-        return membership.visible(members, in: profile, local: machines.local.store) { machines.remoteDaemons.map(\.store) }
+        return membership.visible(members, in: profile, local: machines.local.store) { machines.remoteDaemons(for: .show).map(\.store) }
     }
 
     /// `visible` without the workspaces whose close is under way (`ClosingWorkspaces`), unless none would be left; plus `keeping`, a member just sent here whose pin has not landed (notify-banner-click), once (`registry.rows`).

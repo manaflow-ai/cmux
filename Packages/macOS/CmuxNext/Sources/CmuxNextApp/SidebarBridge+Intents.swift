@@ -14,14 +14,7 @@ import CmuxNextSidebarActions
 extension SidebarBridge {
     func handle(_ intent: SidebarIntent) {
         guard let state else { return }; if model.isOnboardingLocked { guard case .select = intent else { return } }
-        // A group's fold is view state: this window shows it now, on that group's rows only, then tells the
-        // document (its owner of record) the value. No round trip and no rebuild (state-ownership-DESIGN.md).
-        if case let .toggleCollapse(.group(group)) = intent, let doc = services.sidebarDoc.activeStore,
-           let shown = model.group(group)?.isCollapsed {
-            rows.edits.foldShown(group, collapsed: !shown)
-            doc.setGroupCollapsed(group.rawValue, !shown) { [weak self] in self?.rows.edits.dropFold(group) }
-            return
-        }
+        if services.sidebarDoc.handleFold(intent, bridge: self) { return }
         // A row still being created: the daemon has no workspace to move yet, so its drop is the create's slot.
         if case let .reorder(ids, position) = intent, !ids.isEmpty, ids.allSatisfy(model.isCreating) {
             if !services.windows.reslotCreates(ids.map(\.rawValue), at: position, in: state.id, sections: model.sections) { resync() }
@@ -223,7 +216,7 @@ extension SidebarBridge {
             .applying(to: sections)
         // A connecting SSH machine keeps its pending row through a resync (cx-gaq9).
         if !model.groupsByComputer { sections = SSHConnectingRows.adding(services.machines, to: sections, window: state.id, windows: services.windows.connectingRowWindows(making: state.id)) }
-        rows.show(SidebarScreenActions(macs: services.macScreenPages.hub?.macScreenAvailability ?? [:], aliases: DaemonService.screenDeviceAliases(in: services.machines.daemons), sharing: services.macScreenPages.hub?.sharesMacScreen ?? false).applying(to: sections), shownAt: shownAt)
+        rows.show(SidebarScreenActions(macs: services.macScreenPages.hub?.macScreenAvailability ?? [:], aliases: DaemonService.screenDeviceAliases(in: services.machines.daemons(for: .show)), sharing: services.macScreenPages.hub?.sharesMacScreen ?? false).applying(to: sections), shownAt: shownAt)
         model.profiles = SidebarSpaceBar.profiles(services.machines.local, window: state.id, windows: services.windows)
         groupFlow.openPendingEditor()
     }
