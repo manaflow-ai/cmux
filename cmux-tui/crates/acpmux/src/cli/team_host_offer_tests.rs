@@ -67,7 +67,8 @@ fn platform(answers: Vec<(u16, Value)>) -> (String, std::thread::JoinHandle<Vec<
             let mut bytes = vec![0; length];
             reader.read_exact(&mut bytes).unwrap();
             seen.push((request, serde_json::from_slice(&bytes).unwrap()));
-            let text = body.to_string();
+            // A string is a body as it is, not JSON.
+            let text = body.as_str().map_or_else(|| body.to_string(), str::to_owned);
             write!(
                 socket,
                 "HTTP/1.1 {status} answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
@@ -125,7 +126,9 @@ async fn an_offer_proves_the_node_key_and_a_withdrawal_needs_no_proof() {
     let key = node.public_key_base64();
     let (hub, thread) =
         platform(vec![challenge(json!({})), answer(true, &key), answer(false, &key)]);
-    save_at(home.path(), &record("machine_1", "team_1", &hub)).unwrap();
+    let mut own = record("machine_1", "team_1", &hub);
+    own.wg_public_key = key.clone();
+    save_at(home.path(), &own).unwrap();
     let offered = offer_at(home.path(), None, false).await.unwrap();
     assert_eq!((offered.offered, offered.wg_public_key), (true, key));
     assert!(!offer_at(home.path(), None, true).await.unwrap().offered);
@@ -177,4 +180,85 @@ async fn no_join_a_revoked_one_and_a_copied_one_ask_nothing() {
     save_at(home.path(), &own).unwrap();
     let error = offer_at(home.path(), Some("this box"), false).await.unwrap_err();
     assert!(error.to_string().contains("copied"), "{error:#}");
+}
+
+/// Another machine, team or key in the answer is no answer to this machine, and none of it is
+/// said again: a terminal would act on what a server puts there.
+#[tokio::test]
+async fn an_answer_for_another_machine_team_or_key_is_refused_unsaid() {
+    let home = tempfile::tempdir().unwrap();
+    let key = crate::mesh_node_key::load_or_create_at(home.path()).unwrap().public_key_base64();
+    let other = STANDARD.encode(public([9; 32]));
+    for (field, theirs) in [
+        ("machineId", "\u{1b}[31mother"),
+        ("teamId", "\u{1b}[31mother"),
+        ("wgPublicKey", other.as_str()),
+    ] {
+        for withdraw in [false, true] {
+            let (status, mut body) = answer(!withdraw, &key);
+            body[field] = json!(theirs);
+            let mut answers = vec![(status, body)];
+            if !withdraw {
+                answers.insert(0, challenge(json!({})));
+            }
+            let (hub, thread) = platform(answers);
+            let mut own = record("machine_1", "team_1", &hub);
+            own.wg_public_key = key.clone();
+            save_at(home.path(), &own).unwrap();
+            let said = match offer_at(home.path(), None, withdraw).await {
+                Ok(_) => panic!("{field} {withdraw}: taken"),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(said.contains("another request"), "{said}");
+            assert!(!said.contains(theirs) && !said.contains('\u{1b}'), "{said:?}");
+            thread.join().unwrap();
+        }
+    }
+}
+
+/// The record's ids came from the platform at the join: they are said and proved only as one
+/// line each, so none can end a line of the prologue early.
+#[tokio::test]
+async fn a_record_with_a_control_code_in_an_id_proves_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
+    for (machine, team) in [("machine_1\nteam_2", "team_1"), ("machine_1", "team_1\u{1b}[31m")] {
+        save_at(home.path(), &record(machine, team, "http://127.0.0.1:9")).unwrap();
+        let error = offer_at(home.path(), None, false).await.unwrap_err();
+        assert!(error.to_string().contains("join record is damaged"), "{error:#}");
+    }
+}
+
+#[tokio::test]
+async fn a_key_recorded_as_copied_is_never_offered() {
+    let home = tempfile::tempdir().unwrap();
+    crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
+    save_at(home.path(), &record("machine_1", "team_1", "http://127.0.0.1:9")).unwrap();
+    crate::mesh_node_key::record_copied_key(home.path()).unwrap();
+    let error = offer_at(home.path(), None, false).await.unwrap_err();
+    assert!(error.to_string().contains("copied"), "{error:#}");
+}
+
+#[tokio::test]
+async fn a_404_that_is_no_json_says_what_it_means() {
+    let home = tempfile::tempdir().unwrap();
+    crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
+    for body in ["<html>\u{1b}[31mnot found</html>", ""] {
+        let (hub, thread) = platform(vec![(404, json!(body))]);
+        save_at(home.path(), &record("machine_1", "team_1", &hub)).unwrap();
+        let error = offer_at(home.path(), None, false).await.unwrap_err();
+        assert!(error.to_string().contains("takes no team hosts"), "{error:#}");
+        thread.join().unwrap();
+    }
+}
+
+#[test]
+fn only_a_person_on_a_linux_machine_offers_it() {
+    let person = |_: &str| None;
+    let agent = |key: &str| (key == "ACPMUX_SESSION_ID").then(|| "s1".to_owned());
+    assert!(may_offer(true, person).is_ok());
+    let error = may_offer(false, person).unwrap_err().to_string();
+    assert!(error.contains("only a Linux machine"), "{error}");
+    let error = may_offer(true, agent).unwrap_err().to_string();
+    assert!(error.contains("a person offers"), "{error}");
 }

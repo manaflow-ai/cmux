@@ -169,6 +169,11 @@ pub(crate) async fn run(cmd: PeerCmd, json_out: bool) -> Result<()> {
     }
 }
 
+/// Whether this process may offer this machine. Nothing is refused yet.
+fn may_offer(_linux: bool, _env: impl Fn(&str) -> Option<String>) -> Result<()> {
+    Ok(())
+}
+
 /// `acpmux machine offer-team-host [--withdraw]`.
 async fn offer_team_host(withdraw: bool, json_out: bool) -> Result<()> {
     let answer = offer_at(&state_dir(), host_fingerprint::current().as_deref(), withdraw).await?;
