@@ -513,7 +513,10 @@ impl Selector {
                 // Regain: a relay the session rides that lost one probe is
                 // held while it is suspect, not handed to a direct path short
                 // of its streak (the unqualified fallback is for when nothing
-                // else carries).
+                // else carries). Otherwise each lost relay probe while a
+                // flapping direct path answered once flipped the session
+                // there and back, a few seconds apart (Leo's phone on lossy
+                // cellular, 2026-11-27), whatever the streak.
                 let relay_holds = !held_view.kind.class().is_direct() && !best_is_qualified;
                 if best_view.rank() < rank && !slower_than_held_relay && !relay_holds {
                     Some((best_idx, best_view))
@@ -534,7 +537,13 @@ impl Selector {
         if to != chosen {
             // Relay-first and regain: a direct path the session left for a
             // relay needs a longer streak (from zero) to take it again, and
-            // so does every other direct path to the peer.
+            // so does every other direct path to the peer. They share the
+            // network that just failed (a Mac's LAN, loopback and tailnet
+            // addresses all ride the phone's Wi-Fi), so each one's first
+            // answer on a flapping link took the session at once and lost
+            // it a second later: the session hopped from address to address,
+            // the label flipping Direct/Turn and the echo stalling 2 s each
+            // time (Leo's phone, 2026-11-27).
             let to_relay = picked.is_some_and(|(_, view)| !view.kind.class().is_direct());
             let track_demotions = relay_first || regain;
             let left_direct = self
