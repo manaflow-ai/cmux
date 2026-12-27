@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "build": "5207275865501",
+  "notes": "notes/5207275865501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89938,
+      "title": "perf(cmux-next): eliminate 378 ms live main-thread hangs in FilePageService, SidebarDocStore, HoverCard, and TabSearch",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89792,
+      "title": "perf(swift): accelerate CmuxNextHangReports JSON scanning, stack parsing, and validators (Wave 22D)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89792/hv-569ff0bf81b9-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89929,
+      "title": "perf(swift): pace SidebarRowFeed off 120Hz display link and skip unobserved DeviceDirectory peer churn",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89937,
+      "title": "perf(cmux-rd-link): coalesced/batched pipe2 Wake syscalls, zero-alloc datagram/TURN/poll paths, O(gap/64) ReplayWindow, and lowered panic-ratchet (Wave 75)",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89887,
+      "title": "fix(acpmux): the Ollama agent survives a malformed line",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89887/hv-b58ffcb5ea46-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
