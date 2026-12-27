@@ -12,12 +12,12 @@ import {
 import { CLOUD_LIMIT_CODES, cloudLimit, cloudLimitWords, type CloudLimit } from "./cloudLimit";
 import { translate, type StringKey } from "./i18n";
 import { errorMessage } from "./transportErrors";
+import { intl } from "../../ui/intl";
 import { sliceWhole } from "../../ui/wholeChars";
 
 /// A chat starting in Cloud, as CloudStartView shows it (leo-workspace design/cloud-work-mode.md): while the host's
 /// `cloud.startChat` runs (a new machine boots in minutes), the chat shows the message and, as metadata under it,
 /// the step, folder, machine, secrets and network. Never a sheet or modal, no Full Access warning.
-///
 /// The page knows the message and folder from the send; the rest arrives as `cloudStartProgress` on the page
 /// bridge (keyed by `key`), the folder too if the send named none. With no host push the card stays at "Starting
 /// in Cloud". Success closes this tab, so there is no done state; a failure shows the host's words and the message
@@ -202,7 +202,7 @@ export function cloudFolderTooBig(details: unknown): { tooBig: CloudFolderTooBig
   const files = number(record.files);
   const size =
     bytes !== undefined && files !== undefined
-      ? translate("cloudStartup.folderSize", { size: folderSizeText(bytes), files: files.toLocaleString() })
+      ? translate("cloudStartup.folderSize", { size: folderSizeText(bytes), files: intl.NumberFormat().format(files) })
       : bytes !== undefined
         ? folderSizeText(bytes)
         : "?";

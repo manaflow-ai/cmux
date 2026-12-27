@@ -63,8 +63,9 @@ public struct ChromiumLoginDataReader {
 
     public func read(profile: URL, crypto: ChromiumPasswordCrypto) throws -> (logins: [ImportedLogin], skipped: LoginSkipCounts) {
         var skipped = LoginSkipCounts()
-        var byKey: [String: ImportedLogin] = [:]
-        var order: [String] = []
+        var logins: [ImportedLogin] = []
+        var indexByKey: [LoginDedupKey: Int] = [:]
+        let browserTime = BrowserTime()
         for name in Self.files {
             let file = profile.appending(path: name)
             guard FileManager.default.fileExists(atPath: file.path) else { continue }
@@ -90,19 +91,21 @@ public struct ChromiumLoginDataReader {
                 }
                 guard !password.isEmpty else { skipped.empty += 1; return true }
                 let login = ImportedLogin(url: row.string(0) ?? realm, signonRealm: realm, username: row.string(2) ?? "",
-                                          password: password, created: BrowserTime().chromium(row.int64(4)))
-                let key = realm + "\u{0}" + login.username
-                if let kept = byKey[key] {
+                                          password: password, created: browserTime.chromium(row.int64(4)))
+                let key = LoginDedupKey(realm: realm, username: login.username)
+                if let existingIndex = indexByKey[key] {
                     skipped.duplicate += 1
-                    if (login.created ?? .distantPast) > (kept.created ?? .distantPast) { byKey[key] = login }
+                    if (login.created ?? .distantPast) > (logins[existingIndex].created ?? .distantPast) {
+                        logins[existingIndex] = login
+                    }
                 } else {
-                    byKey[key] = login
-                    order.append(key)
+                    indexByKey[key] = logins.count
+                    logins.append(login)
                 }
                 return true
             }
         }
-        return (order.compactMap { byKey[$0] }, skipped)
+        return (logins, skipped)
     }
 }
 #endif

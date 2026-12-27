@@ -535,5 +535,53 @@ class EndToEndTests(TempDirTest):
         self.assertFalse((self.dir / "x.mp4").exists())
 
 
+
+class MediaPolishWave1Tests(unittest.TestCase):
+    def test_render_band_bit_exact_with_clipping(self) -> None:
+        # Compare optimized scanline-copy render_band against a reference pixel loop (including right/bottom clipping).
+        lines = [("before: wide label text 12345", (255, 255, 255)), ("p95=12.3ms", (190, 190, 190))]
+        for width, height, scale in [(80, 20, 1), (120, 32, 2), (160, 45, 3)]:
+            bg = (17, 17, 17)
+            actual = MODULE.render_band(lines, width, height, scale, bg)
+            pad = 3 * scale
+            ref = bytearray(bytes(bg) * (width * height))
+            max_chars = max(0, (width - 2 * pad + scale) // (6 * scale))
+            for li, (text, color) in enumerate(lines):
+                top = pad + li * (MODULE.FONT_ROWS + 3) * scale
+                for ci, ch in enumerate(MODULE.fit_text(text, max_chars)):
+                    left = pad + ci * 6 * scale
+                    for r, bits in enumerate(MODULE.glyph(ch)):
+                        for c in range(MODULE.FONT_COLS):
+                            if not (bits & (1 << (MODULE.FONT_COLS - 1 - c))):
+                                continue
+                            for dy in range(scale):
+                                y = top + r * scale + dy
+                                if y >= height:
+                                    continue
+                                for dx in range(scale):
+                                    x = left + c * scale + dx
+                                    if x < width:
+                                        off = (y * width + x) * 3
+                                        ref[off:off + 3] = bytes(color)
+            expected = f"P6\n{width} {height}\n255\n".encode() + bytes(ref)
+            self.assertEqual(actual, expected, f"mismatch for {width}x{height} scale={scale}")
+
+    def test_changed_fraction_and_divergence_cut_parity(self) -> None:
+        self.assertEqual(MODULE.changed_fraction(b"", b"", 10), 0.0)
+        self.assertEqual(MODULE.changed_fraction(b"\x10" * 1000, b"\x10" * 1000, 0), 0.0)
+        # Unequal lengths match zip() / len(a) semantics
+        self.assertAlmostEqual(MODULE.changed_fraction(b"\x00\x50\x50\x50", b"\x00\x00", 10), 0.25)
+        # Threshold boundary: abs(x - y) == threshold does NOT count; > threshold DOES count.
+        self.assertEqual(MODULE.changed_fraction(b"\x00\x18\x19", b"\x00\x00\x00", 24), 1 / 3)
+        # Cut within 2 frames in both clips is skipped; cut only in before is NOT skipped.
+        blk = bytes(64)
+        wht = bytes([250]) * 64
+        before = [blk, blk, blk, wht, wht, wht, wht, wht]
+        after = [blk, blk, blk, blk, wht, wht, wht, blk]
+        res = MODULE.divergence(before, after, threshold=24, min_fraction=0.5, cut_fraction=0.9)
+        self.assertIsNotNone(res)
+        self.assertEqual(res[:2], (7, 7))
+
+
 if __name__ == "__main__":
     unittest.main()
