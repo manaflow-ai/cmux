@@ -24,6 +24,8 @@ struct ChatPickerModel: Equatable {
     var harnessName: String
     /// The Mac's agents, the chat's own among them; nil: the picker lists the chat's models only.
     var agents: [AgentHarnessChoice]?
+    /// The pick the chat's next message takes: the chips show it, and the menu checks it.
+    var held: HeldAgentPick?
     /// The pickers on their own row (an accessibility text size): the model's name may take two lines.
     var ownRow: Bool
     /// The brand mark's scale beside the model's name (``ComposerGlyphs/scale``).
@@ -45,11 +47,16 @@ struct ChatPickerModel: Equatable {
         harness = store.newChatHarness ?? store.summary.harness
         harnessName = store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
         agents = agentSwitch?.agents
+        held = agentSwitch?.held
         self.ownRow = ownRow
         self.markScale = markScale
-        effort = ChatEffortMenu(option: store.effortOption,
-                                harness: store.harnessChoices.first { $0.id == harness },
-                                model: store.currentModelID)
+        effort = if let held {
+            ChatEffortMenu(held: held)
+        } else {
+            ChatEffortMenu(option: store.effortOption,
+                           harness: store.harnessChoices.first { $0.id == harness },
+                           model: store.currentModelID)
+        }
     }
 
     /// The model picker is there: a model or a mode to pick, or the Mac's list still loading.
@@ -58,6 +65,8 @@ struct ChatPickerModel: Equatable {
     var currentModeName: String? { modes.first { $0.id == currentModeID }?.name }
     /// The chat's provider by its mark's family ("claude"), else its harness id.
     var family: String { AgentSenderIcon.family(harness) ?? harness }
+    /// What the chip names and the menu's first row checks: the held pick, else the model in force.
+    var shownModelName: String? { held.map { $0.modelName ?? $0.agentName } ?? currentModelName ?? currentModelID }
 }
 
 /// What the pickers' rows do, in the composer: one instance for the composer's life (its
@@ -65,6 +74,10 @@ struct ChatPickerModel: Equatable {
 @MainActor final class ChatPickerMenuActions {
     /// Another agent picked: its harness and the model (nil: its own start model).
     let pick = MenuActions<(harness: String, model: String?)>()
+    /// One of the chat's own models picked, which drops a held pick.
+    let own = MenuActions<String>()
+    /// A level picked for the held pick.
+    let heldEffort = MenuActions<String>()
 }
 
 /// The composer's model and effort pickers, side by side. Equal to another for the same chat,
@@ -121,7 +134,7 @@ struct ChatPickerMenu: View, Equatable {
                 StillMenuButton(
                     label: model.loading || model.hasModel ? String(localized: "Model") : String(localized: "Mode"),
                     value: model.loading ? String(localized: "Loading")
-                        : [model.currentModelName ?? model.currentModelID, model.currentModeName].compactMap { $0 }.joined(separator: ", "),
+                        : [model.shownModelName, model.held.map(Self.nextMessage) ?? model.currentModeName].compactMap { $0 }.joined(separator: ", "),
                     identifier: "agentChat.composer.model") { modelUIMenu() }
             }
             // Nothing to open until the Mac answered.
@@ -152,12 +165,18 @@ struct ChatPickerMenu: View, Equatable {
         return UIMenu(children: rows)
     }
 
-    /// The model in force, first in the menu with the system's own checkmark and its provider under
+    /// Where a held pick takes the chat, in words: the first row's subtitle and the chip's value.
+    nonisolated static func nextMessage(_ held: HeldAgentPick) -> String {
+        String(localized: "mobile.agentChat.composer.heldPick", defaultValue: "Your next message switches this chat to \(held.agentName)", bundle: .module)
+    }
+
+    /// The model in force (or the held pick, which the next message takes), first in the menu with the system's own checkmark and its provider under
     /// it: the selection reads at a glance when the menu opens (Aziz, 2026-12-21: the badge on the
     /// provider's logo alone did not say clearly enough which model is selected).
     private var currentModelRow: [UIMenuElement] {
-        guard let name = model.currentModelName ?? model.currentModelID else { return [] }
-        let row = UIAction(title: name, subtitle: AgentPickerList.title(family: model.family) ?? model.harnessName, state: .on) { _ in }
+        guard let name = model.shownModelName else { return [] }
+        let subtitle = model.held.map(Self.nextMessage) ?? AgentPickerList.title(family: model.family) ?? model.harnessName
+        let row = UIAction(title: name, subtitle: subtitle, state: .on) { _ in }
         row.accessibilityIdentifier = "agentChat.composer.model.current"
         return [section([row])]
     }
@@ -168,9 +187,10 @@ struct ChatPickerMenu: View, Equatable {
         // Named as the row it is when another chat's agent ("Claude Code", not "Claude").
         let title = AgentPickerList.title(family: model.family) ?? model.harnessName
         let menu = UIMenu(title: title, subtitle: model.currentModelName ?? model.currentModelID,
-                          image: AgentPickerList.mark(model.family, dark: model.dark, checked: true) ?? UIImage(systemName: "checkmark"),
+                          image: AgentPickerList.mark(model.family, dark: model.dark, checked: model.held == nil)
+                              ?? UIImage(systemName: model.held == nil ? "checkmark" : "terminal"),
                           children: modelRows + ownOlderModels)
-        menu.accessibilityLabel = String(localized: "\(title), selected")
+        if model.held == nil { menu.accessibilityLabel = String(localized: "\(title), selected") }
         menu.accessibilityIdentifier = "agentChat.composer.provider.own"
         return menu
     }
@@ -181,9 +201,12 @@ struct ChatPickerMenu: View, Equatable {
         guard let agent = model.agents?.first(where: { $0.id == model.harness }) else { return [] }
         let older = AgentNewChatChoices.olderModels(of: agent).filter { choice in !model.models.contains { $0.id == choice.id } }
         return olderModels(older.map { choice in
-            checkRow(choice.displayName, checked: choice.id == model.currentModelID) { [store] in store.setModel(choice.id) }
+            checkRow(choice.displayName, checked: isInForce(choice.id)) { [actions] in actions.own(choice.id) }
         }, identifier: "agentChat.composer.olderModels")
     }
+
+    /// One of the chat's own models the next message runs on: none while another agent's is held.
+    private func isInForce(_ id: String) -> Bool { model.held == nil && id == model.currentModelID }
 
     private func olderModels(_ rows: [UIMenuElement], identifier: String? = nil) -> [UIMenuElement] {
         guard !rows.isEmpty else { return [] }
@@ -197,12 +220,18 @@ struct ChatPickerMenu: View, Equatable {
     /// 51331: "Opus 5.5 Bypass permissions Medium" read as one long run of words).
     private var modelLabel: some View {
         HStack(spacing: 6) {
-            if let family = AgentSenderIcon.family(model.harness), AgentBrandCatalog.spec(forAgent: family) != nil {
+            if let family = model.held?.family ?? AgentSenderIcon.family(model.harness), AgentBrandCatalog.spec(forAgent: family) != nil {
                 AgentBrandMark(agent: family, size: (16 * model.markScale).rounded(), style: .brand)
                     .accessibilityHidden(true)
             }
-            Text(model.currentModelName ?? model.currentModelID ?? model.currentModeName ?? "Model")
-            if model.hasModel, let mode = model.currentModeID, mode != model.modes.first?.id, model.currentModeName != nil {
+            Text(model.shownModelName ?? model.currentModeName ?? "Model")
+            if model.held != nil {
+                // The Mac's fork mark on a held pick: the chat goes there with the next message.
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            } else if model.hasModel, let mode = model.currentModeID, mode != model.modes.first?.id, model.currentModeName != nil {
                 Image(systemName: ACPMode.pillSymbol(mode))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(ACPMode.isFullAccess(mode) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
@@ -241,8 +270,8 @@ struct ChatPickerMenu: View, Equatable {
             checkRow(level.isDefault
                      ? String(localized: "mobile.agentChat.composer.effortDefault", defaultValue: "\(level.name) (Default)", bundle: .module)
                      : level.name,
-                     checked: level.value == effort.current) { [store] in
-                store.setConfig(effort.optionID, value: level.value)
+                     checked: level.value == effort.current) { [store, actions, held = model.held != nil] in
+                if held { actions.heldEffort(level.value) } else { store.setConfig(effort.optionID, value: level.value) }
             }
         }, title: title)])
     }
@@ -258,11 +287,11 @@ struct ChatPickerMenu: View, Equatable {
     /// One checkable row per model of the chat.
     private var modelRows: [UIMenuElement] {
         if model.models.isEmpty, let name = model.currentModelName ?? model.currentModelID {
-            return [checkRow(name, checked: true) {}]
+            return [checkRow(name, checked: model.held == nil) { [actions, id = model.currentModelID ?? name] in actions.own(id) }]
         }
         return model.models.map { choice in
-            checkRow(choice.name, checked: choice.id == model.currentModelID, identifier: "agentChat.composer.model.\(choice.id)") { [store] in
-                store.setModel(choice.id)
+            checkRow(choice.name, checked: isInForce(choice.id), identifier: "agentChat.composer.model.\(choice.id)") { [actions] in
+                actions.own(choice.id)
             }
         }
     }
@@ -270,8 +299,8 @@ struct ChatPickerMenu: View, Equatable {
     /// The Mac's agents other than the chat's, in its order, as its own picker lists every harness
     /// (`ComposerPickers.tsx`): each a submenu of its models. One the Mac can't run now (its
     /// launcher's `unavailable`) shows disabled with the Mac's reason. Before the first message a
-    /// pick makes it the chat's agent; in a started chat it opens a new chat on that agent, as the
-    /// Mac's `chat.new {harness}` (a session keeps its agent).
+    /// pick makes it the chat's agent; in a started chat it is held for the next message, which forks
+    /// the chat onto it in this tab, as the Mac's (a session keeps its agent).
     private func otherAgents(_ agents: [AgentHarnessChoice]) -> [UIMenuElement] {
         let list = AgentPickerList(agents: agents, own: model.harness)
         let main = list.main.map(otherAgentRow)
@@ -287,7 +316,9 @@ struct ChatPickerMenu: View, Equatable {
     private func otherAgentRow(_ row: AgentPickerList.Row) -> UIMenuElement {
         let agent = row.agent
         let models = AgentNewChatChoices.models(of: agent)
-        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: model.dark) ?? UIImage(systemName: "terminal")
+        let isHeld = model.held?.agent.id == agent.id
+        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: model.dark, checked: isHeld)
+            ?? UIImage(systemName: isHeld ? "checkmark" : "terminal")
         let element: UIMenuElement
         if let reason = agent.unavailableReason {
             // The Mac's words for why its launcher can't run now (acpmux `unavailable`), under the name.
@@ -296,7 +327,7 @@ struct ChatPickerMenu: View, Equatable {
             element = UIAction(title: row.title, image: mark) { [actions] _ in actions.pick((agent.id, nil)) }
         } else {
             func pick(_ choice: AgentModelChoice) -> UIMenuElement {
-                UIAction(title: choice.displayName) { [actions] _ in actions.pick((agent.id, choice.id)) }
+                checkRow(choice.displayName, checked: isHeld && choice.id == model.held?.model) { [actions] in actions.pick((agent.id, choice.id)) }
             }
             let older = AgentNewChatChoices.olderModels(of: agent).filter { choice in !models.contains { $0.id == choice.id } }
             element = UIMenu(title: row.title, image: mark, children: models.map(pick) + olderModels(older.map(pick)))
