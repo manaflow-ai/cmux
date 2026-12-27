@@ -108,7 +108,7 @@ test("ShareDialogHost deduplicates same-tick submits, recovers from sync throws,
   let resolveInvite!: () => void;
 
   const call: ShareCall = (op) => {
-    if (op === "list") {
+    if (op === "state") {
       listCalls += 1;
       return Promise.resolve({ shares: [] });
     }
@@ -192,4 +192,144 @@ test("ShareDialogHost deduplicates same-tick submits, recovers from sync throws,
     await Promise.resolve();
   });
   expect(listCalls).toBe(listsBeforeClose);
+});
+
+test("ShareDialogHost refreshes reopened dialog when a pending change finishes on the same chat, but drops updates after switching chats", async () => {
+  const container = installDom();
+  let inviteResolved = false;
+  let resolveInvite!: () => void;
+  let stateCalls = 0;
+
+  const call: ShareCall = (op) => {
+    if (op === "state") {
+      stateCalls += 1;
+      return Promise.resolve({
+        shares: inviteResolved
+          ? [
+              {
+                shareId: "lnk-2",
+                state: "active",
+                url: null,
+                inviteUrl: "https://example.com/i/2",
+                role: null,
+                createdAt: 1,
+                expiresAt: 0,
+                usesLeft: 0,
+                guests: [],
+                invitees: [{ account: "@alex", role: "view", state: "invited", joined: false }],
+              },
+            ]
+          : [],
+      });
+    }
+    if (op === "invite") {
+      return new Promise((resolve) => {
+        resolveInvite = () => {
+          inviteResolved = true;
+          resolve({});
+        };
+      });
+    }
+    return Promise.resolve({});
+  };
+
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ShareDialogHost
+        sessionId="sess-1"
+        chat="Design chat"
+        open={true}
+        onOpenChange={() => undefined}
+        call={call}
+        initial={INITIAL_VIEW}
+      />,
+    );
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(stateCalls).toBe(1);
+
+  const input = dom!.window.document.querySelector<HTMLInputElement>(".share-dialog__field")!;
+  const form = dom!.window.document.querySelector<HTMLFormElement>("form.share-dialog__add")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, "@alex");
+    input.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    form.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+
+  // Close and reopen while the invite is still pending: reopen reads the pre-invite empty list.
+  await act(async () => {
+    root!.render(
+      <ShareDialogHost
+        sessionId="sess-1"
+        chat="Design chat"
+        open={false}
+        onOpenChange={() => undefined}
+        call={call}
+        initial={INITIAL_VIEW}
+      />,
+    );
+  });
+  await act(async () => {
+    root!.render(
+      <ShareDialogHost
+        sessionId="sess-1"
+        chat="Design chat"
+        open={true}
+        onOpenChange={() => undefined}
+        call={call}
+        initial={INITIAL_VIEW}
+      />,
+    );
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(stateCalls).toBe(2);
+  expect(dom!.window.document.body.textContent ?? "").not.toContain("@alex");
+
+  // Pending invite finishes while reopened on the same chat: dialog refreshes and displays @alex.
+  await act(async () => {
+    resolveInvite();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(stateCalls).toBe(3);
+  expect(dom!.window.document.body.textContent ?? "").toContain("@alex");
+
+  // Start another pending invite, switch to a different sessionId, then resolve: must not reload old client.
+  inviteResolved = false;
+  const input2 = dom!.window.document.querySelector<HTMLInputElement>(".share-dialog__field")!;
+  const form2 = dom!.window.document.querySelector<HTMLFormElement>("form.share-dialog__add")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input2), "value")!.set!.call(input2, "@sam");
+    input2.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    form2.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await act(async () => {
+    root!.render(
+      <ShareDialogHost
+        sessionId="sess-2"
+        chat="Other chat"
+        open={true}
+        onOpenChange={() => undefined}
+        call={call}
+        initial={INITIAL_VIEW}
+      />,
+    );
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const statesAfterSwitch = stateCalls;
+  await act(async () => {
+    resolveInvite();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(stateCalls).toBe(statesAfterSwitch);
 });

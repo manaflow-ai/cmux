@@ -38,6 +38,16 @@ async function runShareStep(work: () => Promise<unknown>): Promise<string | null
   }
 }
 
+async function readShareState(
+  state: () => Promise<ShareView>,
+): Promise<{ ok: true; view: ShareView } | { ok: false; error: unknown }> {
+  try {
+    return { ok: true, view: await state() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
 export function ShareDialogHost({
   sessionId,
   chat,
@@ -71,6 +81,9 @@ export function ShareDialogHost({
   const [readFailed, setReadFailed] = useState<{ error: unknown }>();
   const [reads, setReads] = useState(0);
   const mounted = useRef(true);
+  const openRef = useRef(open);
+  const clientGeneration = useRef(0);
+  const readGeneration = useRef(0);
   const stepGeneration = useRef(0);
   const busyRef = useRef(false);
   const prevClient = useRef(client);
@@ -78,12 +91,17 @@ export function ShareDialogHost({
   useEffect(() => {
     latestInitial.current = initial;
   }, [initial]);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
   const { stillTrying } = useAutoRetry(open ? readFailed : undefined, () => setReads((count) => count + 1));
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      clientGeneration.current += 1;
+      readGeneration.current += 1;
       stepGeneration.current += 1;
       busyRef.current = false;
     };
@@ -91,6 +109,7 @@ export function ShareDialogHost({
 
   useEffect(() => {
     stepGeneration.current += 1;
+    readGeneration.current += 1;
     busyRef.current = false;
     setBusy(false);
   }, [client, open]);
@@ -98,6 +117,7 @@ export function ShareDialogHost({
   useEffect(() => {
     if (prevClient.current === client) return;
     prevClient.current = client;
+    clientGeneration.current += 1;
     setView(latestInitial.current ?? EMPTY);
     setLoaded(latestInitial.current !== undefined);
     setReadFailed(undefined);
@@ -107,15 +127,16 @@ export function ShareDialogHost({
 
   // The read after a step: one that fails is read again on its own, as the open's is (readFailed).
   const reload = async (isCurrent: () => boolean) => {
-    try {
-      const next = await client.state();
-      if (!isCurrent()) return;
-      setView(next);
+    const readId = ++readGeneration.current;
+    const result = await readShareState(() => client.state());
+    if (!isCurrent() || readGeneration.current !== readId) return;
+    if (result.ok) {
+      setView(result.view);
+      setLoaded(true);
       setReadFailed(undefined);
-    } catch (error) {
-      if (!isCurrent()) return;
-      console.warn("agent pane: reading the chat's shares failed", error);
-      setReadFailed({ error });
+    } else {
+      console.warn("agent pane: reading the chat's shares failed", result.error);
+      setReadFailed({ error: result.error });
     }
   };
   /// `done` is the status line a step that worked leaves (a role change says so); else it clears.
@@ -123,13 +144,19 @@ export function ShareDialogHost({
     if (busyRef.current) return;
     busyRef.current = true;
     const id = ++stepGeneration.current;
+    const clientGen = clientGeneration.current;
     const isCurrent = () => mounted.current && stepGeneration.current === id;
+    const isSameClientOpen = () => mounted.current && clientGeneration.current === clientGen && openRef.current;
     setBusy(true);
     const failed = await runShareStep(work);
     if (isCurrent()) {
       setStatus(failed);
       setNotice(failed ? null : done);
       await reload(isCurrent);
+    } else if (isSameClientOpen()) {
+      // Closed and reopened on the same chat while this change was pending: refresh permissions now
+      // that the mutation settled so the reopened dialog never stays on pre-change state.
+      await reload(isSameClientOpen);
     }
     if (stepGeneration.current === id) busyRef.current = false;
     if (isCurrent()) setBusy(false);
@@ -138,17 +165,18 @@ export function ShareDialogHost({
   useEffect(() => {
     if (!open) return;
     let current = true;
+    const readId = ++readGeneration.current;
     setStatus(null);
     setNotice(null);
     client.state().then(
       (next) => {
-        if (!current) return;
+        if (!current || readGeneration.current !== readId) return;
         setView(next);
         setLoaded(true);
         setReadFailed(undefined);
       },
       (error: unknown) => {
-        if (!current) return;
+        if (!current || readGeneration.current !== readId) return;
         console.warn("agent pane: reading the chat's shares failed", error);
         setReadFailed({ error });
       },
