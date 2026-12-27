@@ -81,12 +81,37 @@ function ChatMinimapOn(props: Props) {
 }
 
 /// Only the visible map owns the row projection and its retained history.
+type HoldBox = { top: number; height: number };
+
 class StreamingRowTracker {
   private last: { rows: readonly AcpmuxRow[]; index: number } | undefined;
+  private held: { streaming: number; track: number; box: HoldBox } | undefined;
+
   read(rows: readonly AcpmuxRow[], change: Props["change"]): number {
     const index = streamingRow(rows, this.last, change);
     this.last = { rows, index };
     return index;
+  }
+
+  /// Computes the streaming placeholder's box once from the current commit's layout when a reply
+  /// starts streaming (or track height changes), returning a stable object reference on subsequent
+  /// streaming tokens so memoized `Minimap` does not re-render per token.
+  holdFor(streaming: number, track: number, layout: Props["layout"]): HoldBox | undefined {
+    if (streaming < 0) {
+      this.held = undefined;
+      return undefined;
+    }
+    if (this.held && this.held.streaming === streaming && this.held.track === track) {
+      return this.held.box;
+    }
+    const scale = minimapScale(layout.totalHeight, track);
+    const geometry = layoutGeometry(layout);
+    const from = streaming < geometry.count ? geometry.topAt(streaming) : layout.totalHeight;
+    const top = Math.min(track - MIN_PLACEHOLDER, (from + THREAD_PADDING_TOP) * scale);
+    const height = Math.min(track - top, Math.max(MIN_PLACEHOLDER, geometry.heightAt(streaming) * scale));
+    const box = { top, height };
+    this.held = { streaming, track, box };
+    return box;
   }
 }
 
@@ -101,11 +126,13 @@ function VisibleChatMinimap({ props, track, width }: { props: Props; track: numb
   useEffect(() => changed.current?.(), [rows, layout]);
   const [streamingTracker] = useState(() => new StreamingRowTracker());
   const streaming = streamingTracker.read(rows, props.change);
+  const hold = streamingTracker.holdFor(streaming, track, layout);
   return (
     <Minimap
       source={source}
       changed={changed}
       streaming={streaming}
+      hold={hold}
       scroller={props.scroller}
       viewportHeight={props.viewportHeight}
       track={track}
@@ -124,6 +151,7 @@ const Minimap = memo(function Minimap({
   source,
   changed,
   streaming,
+  hold,
   scroller,
   viewportHeight,
   track,
@@ -132,6 +160,7 @@ const Minimap = memo(function Minimap({
   source: React.RefObject<Source>;
   changed: React.RefObject<(() => void) | undefined>;
   streaming: number;
+  hold: HoldBox | undefined;
   scroller: React.RefObject<HTMLElement | null>;
   viewportHeight: number;
   track: number;
@@ -157,7 +186,6 @@ const Minimap = memo(function Minimap({
   const [dragging, setDragging] = useState(false);
   /// The placeholder over the streaming reply: its place on the map, set once per stream.
   const [look] = useState(placeholderLook);
-  const [hold, setHold] = useState<{ top: number; height: number } | undefined>(undefined);
   const live = useRef({ viewportHeight, track, streaming, width });
   useLayoutEffect(() => {
     live.current = { viewportHeight, track, streaming, width };
@@ -309,17 +337,8 @@ const Minimap = memo(function Minimap({
   // A reply starts streaming: everything above it (the prompt that started it too) draws once as it
   // stands, and the reply's place on the map is the placeholder, sized now. It ends: one draw.
   useLayoutEffect(() => {
-    if (streaming >= 0) {
-      const { layout } = source.current;
-      const scale = minimapScale(layout.totalHeight, track);
-      const geometry = layoutGeometry(layout);
-      const from = streaming < geometry.count ? geometry.topAt(streaming) : layout.totalHeight;
-      const top = Math.min(track - MIN_PLACEHOLDER, (from + THREAD_PADDING_TOP) * scale);
-      const height = Math.min(track - top, Math.max(MIN_PLACEHOLDER, geometry.heightAt(streaming) * scale));
-      setHold({ top, height });
-    } else setHold(undefined);
     schedule(false);
-  }, [streaming, track, schedule, source]);
+  }, [streaming, track, schedule]);
 
   // A reply starts streaming: the box freezes where the view is now, after the transcript has placed
   // itself (a passive effect runs after its layout effects), so its own follow never moves the box.
