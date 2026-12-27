@@ -152,3 +152,78 @@ test("commandLine quotes only what needs it", () => {
   expect(commandLine(["ls", "-la", "/var/db"])).toBe("sudo ls -la /var/db");
   expect(commandLine(["echo", "a b", ""])).toBe("sudo echo 'a b' ''");
 });
+
+test("a synchronous throw from onAnswer restores the password and re-enables the card", async () => {
+  const container = await render(() => {
+    throw new Error("sync failure");
+  });
+  const field = await approve(container, "pw-sync");
+  expect(field.value).toBe("pw-sync");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  const approveButton = [...container.querySelectorAll("button")].find((b) => b.textContent === "Approve")!;
+  const denyButton = [...container.querySelectorAll("button")].find((b) => b.textContent === "Deny")!;
+  expect(approveButton.disabled).toBe(false);
+  expect(denyButton.disabled).toBe(false);
+});
+
+test("switching asks resets typed state and ignores a late rejection from the previous ask", async () => {
+  let rejectFirst!: (error: Error) => void;
+  const container = await render(
+    () =>
+      new Promise((_, reject) => {
+        rejectFirst = reject;
+      }),
+  );
+  const field = container.querySelector<HTMLInputElement>("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, "old-secret-pw");
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    container
+      .querySelector("form")!
+      .dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  const denyButton = [...container.querySelectorAll("button")].find((b) => b.textContent === "Deny")!;
+  expect(denyButton.disabled).toBe(true);
+
+  const nextAsk = { ...ask, secretId: "e-2", reason: "Second root request" };
+  await act(async () => {
+    root!.render(<ElevationCard ask={nextAsk} agent="Claude" onAnswer={() => undefined} />);
+  });
+  expect(field.value).toBe("");
+  expect(field.getAttribute("aria-invalid")).toBe("false");
+  expect(denyButton.disabled).toBe(false);
+
+  // Settling the first ask late must never leak the old password or mark the new ask invalid.
+  await act(async () => {
+    rejectFirst(new Error("late failure"));
+    await Promise.resolve();
+  });
+  expect(field.value).toBe("");
+  expect(field.getAttribute("aria-invalid")).toBe("false");
+  expect(denyButton.disabled).toBe(false);
+});
+
+test("deny locks actions while pending and prevents duplicate submissions", async () => {
+  let resolveDeny!: () => void;
+  let calls = 0;
+  const container = await render(() => {
+    calls += 1;
+    return new Promise<void>((resolve) => {
+      resolveDeny = resolve;
+    });
+  });
+  const denyButton = [...container.querySelectorAll("button")].find((b) => b.textContent === "Deny")!;
+  await act(async () => {
+    denyButton.click();
+    denyButton.click();
+  });
+  expect(calls).toBe(1);
+  expect(denyButton.disabled).toBe(true);
+  await act(async () => {
+    resolveDeny();
+    await Promise.resolve();
+  });
+  expect(denyButton.disabled).toBe(false);
+});
