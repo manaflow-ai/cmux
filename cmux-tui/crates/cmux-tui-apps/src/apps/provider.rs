@@ -404,7 +404,7 @@ impl Supervisor {
                 "id": app,
                 "host": crate::machine_name::machine_name(),
                 "version": version,
-                "on_behalf_of": { "kind": "user", "id": crate::conversation_store::LOCAL_USER },
+                "on_behalf_of": { "kind": "user", "id": crate::LOCAL_USER },
             },
             "origin": origin,
             "op": op,

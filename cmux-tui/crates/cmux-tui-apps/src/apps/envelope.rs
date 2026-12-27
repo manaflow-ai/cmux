@@ -49,7 +49,7 @@ pub(crate) fn request(
         }
     }
     let mut envelope = json!({
-        "protocol": crate::resource::PROTOCOL,
+        "protocol": crate::PROTOCOL,
         "type": "request",
         "id": "app",
         "operation": op,
