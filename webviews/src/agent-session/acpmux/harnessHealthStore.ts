@@ -30,27 +30,45 @@ function onStorage(event: StorageEvent) {
   if (event.key === storageKey) notifyLocalListeners();
 }
 
-/// Takes down the cross-context listeners and every subscriber (tests: the leak detector fails a file
-/// that leaves its "storage" listener on globalThis). The next subscribe or notify sets them up again.
-export function resetHarnessHealthForTests() {
-  listeners.clear();
+function teardownCrossContextListeners() {
   channel?.close();
   channel = undefined;
   if (crossContextReady) globalThis.removeEventListener?.("storage", onStorage as EventListener);
   crossContextReady = false;
 }
 
+/// Takes down the cross-context listeners and every subscriber (tests: the leak detector fails a file
+/// that leaves its "storage" listener on globalThis). The next subscribe or notify sets them up again.
+export function resetHarnessHealthForTests() {
+  listeners.clear();
+  teardownCrossContextListeners();
+}
+
 export function subscribeHarnessHealth(listener: HarnessHealthListener): () => void {
   ensureCrossContextListeners();
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) teardownCrossContextListeners();
+  };
 }
 
 /// Announces a successful harness update to every open chat, including chats in another webview.
 export function notifyHarnessHealthChanged() {
-  ensureCrossContextListeners();
   notifyLocalListeners();
-  channel?.postMessage({ type: "changed" });
+  if (channel) {
+    channel.postMessage({ type: "changed" });
+  } else {
+    const scope = globalThis as typeof globalThis & { BroadcastChannel?: typeof BroadcastChannel };
+    if (typeof scope.BroadcastChannel === "function") {
+      const transient = new scope.BroadcastChannel(channelName);
+      try {
+        transient.postMessage({ type: "changed" });
+      } finally {
+        transient.close();
+      }
+    }
+  }
   try {
     globalThis.localStorage?.setItem(storageKey, String(Date.now()));
   } catch {

@@ -106,7 +106,7 @@ nonisolated enum AcpmuxPersonKey {
     /// kernel's cryptographic generator (`arc4random_buf`).
     static func newKey() -> String {
         var generator = SystemRandomNumberGenerator()
-        return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
+        return HexEncoding.lowercase((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
     }
 
     /// A new key for the daemon this app is about to start on `socketPath`.
@@ -176,7 +176,7 @@ nonisolated enum AcpmuxPersonKey {
         message.append(0)
         message.append(Data(connection.utf8))
         let mac = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: keyBytes))
-        return mac.map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(mac)
     }
 
     private static func hexBytes(_ text: String) -> Data? {

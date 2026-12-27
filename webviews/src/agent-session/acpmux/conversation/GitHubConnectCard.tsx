@@ -6,7 +6,9 @@
 // turn's failure card's (TurnRows.tsx TurnFailure), the notice the reader already knows.
 import { useContext, useEffect, useState } from "react";
 import { Popover } from "../../../ui/Popover";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { useT, type StringKey } from "../i18n";
 import { actionRefusal } from "../actionRefusal";
 import { experimentArm } from "../../../experiments/experiment";
@@ -328,15 +330,15 @@ export function GitHubConnectCard({ need, phaseKey }: { need: GitHubConnectNeed;
       if (next === "continue") return continueOnce(phaseKey, setPhase, offer);
       if (next !== cardPhase(phaseKey)) storePhase(phaseKey, setPhase, next);
     };
-    const onVisibility = () => seen(document.visibilityState !== "hidden");
+    const onVisibility = () => seen(!isPageHidden(document));
     // Focus moving into a frame of this page is not leaving it.
     const onBlur = () => !document.hasFocus() && seen(false);
-    const onFocus = () => seen(true);
-    document.addEventListener("visibilitychange", onVisibility);
+    const onFocus = () => !isPageHidden(document) && seen(true);
+    const stopVisibility = subscribePageVisibilityWake(onVisibility);
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
+      stopVisibility();
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", onFocus);
     };

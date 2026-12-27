@@ -13,6 +13,7 @@
 // matches and a selection keep a smaller, still clearly visible step from the surface, and every
 // highlight keeps its text at WCAG AA (4.5:1), or, for text already fainter than that on its surface,
 // all the contrast the fill's step leaves it.
+import { matchesMedia } from "./mediaQuery";
 import { DESKTOP_LEVELS, parseComputedColor, type RGBA } from "../backdrop";
 import {
   contrast,
@@ -315,8 +316,7 @@ function canvasOf(element: Element): RGB {
   const view = element.ownerDocument.defaultView;
   const scheme = view?.getComputedStyle(element.ownerDocument.documentElement).colorScheme ?? "";
   const dark =
-    scheme.includes("dark") &&
-    (!scheme.includes("light") || view?.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    scheme.includes("dark") && (!scheme.includes("light") || matchesMedia("(prefers-color-scheme: dark)", view));
   return dark ? BLACK : WHITE;
 }
 

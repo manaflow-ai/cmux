@@ -1,3 +1,4 @@
+import { getMediaQuery, prefersReducedMotion, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import { useLayoutEffect, useRef, useState } from "react";
 import { StreamReveal, wordEdge } from "../streamReveal";
 import { pageAway } from "../../shared/pageReveal";
@@ -25,8 +26,7 @@ export const revealFrames = {
 /// long, and a held last word shows too. When frames come they do the work, and the timer finds none.
 export const REVEAL_BACKSTOP_MS = 250;
 
-const reducedMotion = () =>
-  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+const reducedMotion = () => typeof window !== "undefined" && prefersReducedMotion(window);
 
 /// Text revealed `count` characters at a time; each step fades in for FRESH_FADE_STEPS of the
 /// host's `--agent-motion-in` from `born`.
@@ -189,14 +189,17 @@ export function useStreamReveal(
   text: string,
   streaming: boolean,
   style: StreamingStyle = "words",
+  options?: { allowShrink?: boolean },
 ): { visible: string; fresh: Reveal[]; now: number } {
   const reduce = useRef<boolean | null>(null);
   reduce.current ??= reducedMotion();
+  const allowShrink = options?.allowShrink === true;
   // Assistant text is append-only. A reconnect can briefly deliver a shorter prefix; keep the
-  // last complete body on screen until the replacement page restores it.
+  // last complete body on screen until the replacement page restores it, unless the caller
+  // authoritatively trimmed a leaked trailer or hidden error chunk (`allowShrink`).
   const [knownText, setKnownText] = useState(text);
-  if (text.length >= knownText.length && text !== knownText) setKnownText(text);
-  const displayText = text.length < knownText.length ? knownText : text;
+  if ((allowShrink || text.length >= knownText.length) && text !== knownText) setKnownText(text);
+  const displayText = !allowShrink && text.length < knownText.length ? knownText : text;
   // Text there when the row mounts shows at once; only what arrives after it fades in.
   const [shown, setShown] = useState<Shown>(() => ({
     text: displayText,
@@ -266,7 +269,7 @@ export function useStreamReveal(
   // Turned on, the whole reply shows now and no step is left fading; later text shows as it arrives
   // with no fade. Turned off, later text fades in again.
   useLayoutEffect(() => {
-    const query = typeof window === "undefined" ? undefined : window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const query = typeof window === "undefined" ? undefined : getMediaQuery(REDUCED_MOTION_QUERY, window);
     if (!query) return;
     const changed = () => {
       const on = query.matches;

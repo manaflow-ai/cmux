@@ -492,7 +492,7 @@ function waitForSwapChange(doc: Document, root: HTMLElement, step: () => void, c
   };
   const observer = new view.MutationObserver(again);
   observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
-  view.addEventListener("resize", again);
+  view.addEventListener("resize", again, { passive: true });
   if (capMs === undefined) {
     answerLanded = again;
   } else {
@@ -591,7 +591,7 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     const resized = () => {
       frame ??= view.requestAnimationFrame(check);
     };
-    view.addEventListener("resize", resized);
+    view.addEventListener("resize", resized, { passive: true });
     stopCoverWait = () => {
       observer.disconnect();
       view.removeEventListener("resize", resized);
@@ -950,7 +950,7 @@ export function watchChatSnapshot(
       write("resize");
     }, RESIZE_QUIET_MS);
   };
-  view.addEventListener("resize", resized);
+  view.addEventListener("resize", resized, { passive: true });
   const now = (cause: string) => {
     idleWrite = false;
     slackTimers.cancel(timer);
