@@ -56,6 +56,7 @@ mod new_auto_retry;
 mod new_non_tty;
 mod no_unread_step_stop;
 mod no_unread_tool_cut;
+mod ollama_agent;
 mod pairing_join_stdin;
 mod panic_log;
 mod parent_deadline;

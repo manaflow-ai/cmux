@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave24.py"
+lane = "manual"
+reason = "Guards Step-Results Wave 24 HEAD^1 reuse closures, transitive TS/helper input gaps, and contention timeout guards."

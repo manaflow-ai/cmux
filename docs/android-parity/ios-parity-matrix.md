@@ -248,6 +248,7 @@ Several comparisons still need more than the linked tests cover.
 | `browser-mirror-file-url` | BR-01 | `BrowserFileTest#decodesOnlyTheMacPath` |
 | `browser-pinch-zoom-safari-rule` | BR-02 | `BrowserPinchTest#zoomedPageKeepsTheWholePinchAndOnlyANewPinchOpensTheGrid BrowserDeviceTest#inwardPinchAtMinimumZoomOpensTheGrid` |
 | `browser-site-data-destination` | BR-01 | `BrowserSiteDataTest#bindsReceiptToTheExactConsentedPageAndSite BrowserProfilesTest#profileIdentityIsStableAndOpaque` |
+| `chat-model-switch-in-place` | AC-02 | Missing |
 | `chat-audit-plain-words` | AC-08 | `AgentAuditTest#turnAndPausedQueueNeverEchoErrorBodies AgentAuditTest#failedEditRemovesAnEarlierOptimisticDiff` |
 | `chat-content-pinned-to-composer` | GE-09 | `AgentComposerDeviceTest#newestMessageTracksDock ChiefComposerDeviceTest#chatContentPinnedToComposerKeepsLatestReplyVisible` |
 | `chat-dock-drawn-height-no-commit` | AC-07 | `AgentComposerDeviceTest#dockDoesNotMutateDraftDuringRelayout` |
@@ -295,6 +296,7 @@ Several comparisons still need more than the linked tests cover.
 | `composer-grow-and-controls` | GE-09 | `AgentComposerDeviceTest#multilineFieldGrowsThenScrolls ChiefComposerDeviceTest#composerGrowAndControlsRemainVisibleAfterText` |
 | `composer-menus-stable` | GE-09 | `AgentComposerDeviceTest#plusMenuRetainsFirstTap ChiefComposerDeviceTest#composerMenusStableExposeAttachmentAndSkillsActions` |
 | `composer-notices-top-toast` | TE-04 | `TerminalNoticeDeviceTest#connectionNoticeAndRetryKeepTheDockInPlace TerminalNoticeDeviceTest#reconnectKeepsTheUnsentDraft` |
+| `composer-picker-holds-still` | AC-02 | Missing |
 | `composer-pickers-and-agents` | AC-02 | `AgentDirectoryDeviceTest#emptyTabAppliesModelModeAndEffortBeforeSend AgentDirectoryDeviceTest#switchHarnessAndForkFromStartedChat` |
 | `composer-tall-glass-rim` | GE-09 | `AgentComposerDeviceTest#tallDraftKeepsSameBorderAndFill ChiefComposerDeviceTest#composerTallGlassRimSurvivesMultilineDraft` |
 | `connection-section-order` | SE-06 | `SettingsDeviceTest#connectionSectionOrder` |
@@ -430,6 +432,7 @@ Several comparisons still need more than the linked tests cover.
 | `compose-open-recent-one-list` | CH-03 | `WorkspaceDialogsDeviceTest#openRecentExpandsInPlaceAndCollapsesWithoutMovingThePrimary` |
 | `compose-rows-move-as-one` | CH-03 | `WorkspaceDialogsDeviceTest#composeRowsKeepIconAndTitleTogether` |
 | `composer-back-swipe` | GE-09 | `ComposerBackSwipeDeviceTest#terminalPredictiveBackCancelKeepsDraftImeAndRigidComposer ComposerBackSwipeDeviceTest#standaloneAgentPredictiveBackCancelKeepsComposerAttached ComposerBackSwipeDeviceTest#pushedChiefPredictiveBackCancelKeepsDraftAndComposerAttached ComposerBackSwipeDeviceTest#terminalPredictiveBackCommitPopsTheRealWorkspacePage` |
+| `composer-device-picker` | WS-13 | Missing |
 | `composer-no-scroll-indicator` | GE-09 | `ChiefComposerDeviceTest#chiefComposerLongDraftHasNoScrollIndicatorSemantics TerminalComposerDeviceTest#terminalComposerLongDraftHasNoScrollIndicatorSemantics` |
 | `composer-pull-follows-finger` | GE-09 | `ChiefComposerDeviceTest#chiefComposerPullGestureKeepsBarWithinVisibleWindow ComposerBehaviorTest#composerPullFollowsMostlyDownwardFingerWhileKeyboardIsVisible` |
 | `feed-math-standin` | FE-02 | `FeedTimelineUiTest#feedEquationsReachASynchronizedWebViewPaint` |
