@@ -2952,3 +2952,13 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_appstore_promote.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_install_static_adopted_manifest.py"
+lane = "manual"
+reason = "Proves one install-static copy, a file that never changes once it is served, so a run per pull request repeats the same answer. Run it when a copy is added: python3 tests/test_install_static_adopted_manifest.py"
+
+[[test]]
+path = "tests/test_install_static_stall_limit.py"
+lane = "manual"
+reason = "Proves one install-static copy, a file that never changes once it is served, and waits about 40 s for a silent server. Run it when a copy is added: python3 tests/test_install_static_stall_limit.py"
