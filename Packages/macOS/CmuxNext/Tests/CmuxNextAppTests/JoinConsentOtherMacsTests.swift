@@ -64,7 +64,8 @@ import Testing
         await model.refresh()
         #expect(model.shown)
         func page() throws -> [String: Any] {
-            try #require(try JSONSerialization.jsonObject(with: try #require(model.pageData())) as? [String: Any])
+            let data = try #require(model.pageData())
+            return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         }
         #expect(try (page()["switches"] as? [[String: Any]])?.map { $0["surface"] as? String } == ["signedInMachines"])
         #expect(try page()["help"] as? String == "", "it says nobody sees this Mac until allowed, which the Labs switch decides")
