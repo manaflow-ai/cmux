@@ -135,6 +135,53 @@ describe("injective zero-JSON keys", () => {
     });
     expect(fence.accepts({ type: "change", popupId: "popup", revision: 1, id: "a|b", value: "y,2" })).toBe(false);
     expect(fence.accepts({ type: "change", popupId: "popup", revision: 3, id: "a|b", value: "x:1" })).toBe(true);
+
+    // Comma-containing slider stop values must encode injectively and retire prior revisions.
+    fence.update({
+      ...base,
+      revision: 4,
+      rows: [
+        base.rows![0]!,
+        {
+          ...base.rows![1]!,
+          children: [
+            {
+              ...base.rows![1]!.children![0]!,
+              slider: {
+                stops: [
+                  { value: "a,b", label: "First" },
+                  { value: "c", label: "Second" },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(fence.accepts({ type: "change", popupId: "popup", revision: 4, id: "child", value: "a,b" })).toBe(true);
+    fence.update({
+      ...base,
+      revision: 5,
+      rows: [
+        base.rows![0]!,
+        {
+          ...base.rows![1]!,
+          children: [
+            {
+              ...base.rows![1]!.children![0]!,
+              slider: {
+                stops: [
+                  { value: "a", label: "First" },
+                  { value: "b,c", label: "Second" },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(fence.accepts({ type: "change", popupId: "popup", revision: 4, id: "child", value: "a,b" })).toBe(false);
+    expect(fence.accepts({ type: "change", popupId: "popup", revision: 5, id: "child", value: "b,c" })).toBe(true);
   });
 });
 

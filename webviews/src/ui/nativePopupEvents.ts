@@ -41,7 +41,7 @@ export class NativePopupEventFence {
         if (row.slider) {
           const list = row.slider.stops;
           stops = `${list.length}[`;
-          for (let i = 0; i < list.length; i += 1) stops += `${list[i]!.value},`;
+          for (let i = 0; i < list.length; i += 1) stops += `${field(list[i]!.value)},`;
         }
         const fingerprint = `${ancestryKey}|${row.kind}|${field(row.kind === "action" ? row.value : undefined)}|${field(row.kind === "toggle" ? row.checked : undefined)}|${field(row.kind === "choice" ? row.value : undefined)}|${field(row.completion)}|${field(row.keepOpen)}|${opts}|${field(row.minimum)}|${field(row.maximum)}|${field(row.step)}|${stops}`;
         const prior = this.rows.get(row.id);
