@@ -1248,7 +1248,7 @@ rc=0
 root="$PWD"
 export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+if [ -f "$root/scripts/ci/cmux-tui-test-target.sh" ]; then bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || exit $?; fi
 cd cmux-tui
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
@@ -3970,7 +3970,7 @@ python3 -I tests/test_ci_daemon_pr_crate_steps.py
 root="$PWD"
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+if [ -f "$root/scripts/ci/cmux-tui-test-target.sh" ]; then bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || exit $?; fi
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
@@ -4149,6 +4149,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/mcp_gateway/*",
   "cmux-tui/crates/acpmux/src/mcp_pool/*",
   "cmux-tui/crates/acpmux/src/memory_mount/*",
+  "cmux-tui/crates/acpmux/src/ollama/*",
   "cmux-tui/crates/acpmux/src/pairing/*",
   "cmux-tui/crates/acpmux/src/place_mode/*",
   "cmux-tui/crates/acpmux/src/placement/*",
@@ -4861,7 +4862,7 @@ channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' cmux-tui/rust-toolchain.to
 rustup toolchain install "$channel" --profile minimal
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/cmux-tui/target}"
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+if [ -f "$root/scripts/ci/cmux-tui-test-target.sh" ]; then bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || exit $?; fi
 scripts/ci/new_red_only.sh "Settings keys published" -- \
   bash -c 'cd cmux-tui && cargo test -p cmux-config --locked --test published_keys cmux_next_' || status=1
 exit "$status"
@@ -5038,7 +5039,7 @@ run = '''
 root="$PWD"
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+if [ -f "$root/scripts/ci/cmux-tui-test-target.sh" ]; then bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || exit $?; fi
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt

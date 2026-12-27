@@ -448,8 +448,11 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
             if background_busy and r["busy"]:
                 busy0[r["labels"]] += 1
     sig_list = list(sigs)
-    free = {s: sigs[s] for s in sig_list}
-    jit_only = {key for key in {j.labels for j in jobs} if _owned_jit(key, runners)}
+    sig_idx = {s: i for i, s in enumerate(sig_list)}
+    free_count = [sigs[s] for s in sig_list]
+    label_keys = {j.labels for j in jobs}
+    elastic_keys = {key for key in label_keys if _elastic(key)}
+    jit_only = {key for key in label_keys if _owned_jit(key, runners)}
     sets: dict[tuple, list[int]] = {}
     for j in jobs:
         if j.labels not in sets:
@@ -461,20 +464,29 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
             serves[i].append(key)
     queues: dict[tuple, deque] = {k: deque() for k in sets}
     stats = {k: {"jobs": 0, "waits": [], "max_depth": 0} for k in sets}
+    # Pre-resolve each Job's duration once so arrivals/completions never format f-strings or eagerly call _guess().
+    job_dur: dict[int, float] = {}
+    for j in jobs:
+        dkey = f"{j.workflow}|{j.job}"
+        job_dur[id(j)] = durations[dkey] if dkey in durations else _guess(j)
     events: list[tuple[float, int, str, Any]] = []
+    heappush = heapq.heappush
+    heappop = heapq.heappop
     n = 0
     end = hours * 3600.0
+    end3 = end * 3
     # the runners busy at census time free up over the first minutes, as their jobs end
     for s, b in busy0.items():
-        i = sig_list.index(s)
-        take = min(b, free[sig_list[i]])
-        free[sig_list[i]] -= take
+        i = sig_idx[s]
+        take = min(b, free_count[i])
+        free_count[i] -= take
         for _ in range(take):
             n += 1
-            heapq.heappush(events, (rng.uniform(0, 600), n, "free", i))
+            heappush(events, (rng.uniform(0, 600), n, "free", i))
     t = 0.0
+    rate_per_s = push_rate / 3600.0
     while t < end:
-        t += push_rng.expovariate(push_rate / 3600.0) if push_rate > 0 else end
+        t += push_rng.expovariate(rate_per_s) if push_rate > 0 else end
         if t >= end:
             break
         for j, jrng in zip(jobs, job_rngs):
@@ -483,56 +495,66 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
             reps = int(j.weight) if j.weight >= 1 else 1
             for _ in range(reps):
                 n += 1
-                heapq.heappush(events, (t, n, "arrive", j))
+                heappush(events, (t, n, "arrive", j))
     at_end: dict[tuple, int] | None = None
     while events:
-        now, _, kind, obj = heapq.heappop(events)
+        now, _, kind, obj = heappop(events)
         if at_end is None and now >= end:
             at_end = {k: len(q) for k, q in queues.items()}
         if kind == "arrive":
             j: Job = obj
-            if _elastic(j.labels):
+            jlabels = j.labels
+            st = stats[jlabels]
+            st["jobs"] += 1
+            if jlabels in elastic_keys:
                 # a vendor or hosted pool scales on demand: it starts after its boot delay, holds no listed runner
-                stats[j.labels]["jobs"] += 1
-                stats[j.labels]["waits"].append(ELASTIC_BOOT_S)
+                st["waits"].append(ELASTIC_BOOT_S)
                 continue
-            if j.labels in jit_only:
+            if jlabels in jit_only:
                 # OWNED_JIT_ELASTIC: one JIT runner per queued job, so no listed runner bounds it
-                stats[j.labels]["jobs"] += 1
-                stats[j.labels]["waits"].append(OWNED_JIT_START_S)
+                st["waits"].append(OWNED_JIT_START_S)
                 continue
-            if not sets.get(j.labels):
-                stats[j.labels]["jobs"] += 1
-                queues[j.labels].append(now)  # never served: stays in the backlog
-                stats[j.labels]["max_depth"] = max(stats[j.labels]["max_depth"], len(queues[j.labels]))
+            idxs = sets.get(jlabels)
+            if not idxs:
+                q = queues[jlabels]
+                q.append(now)  # never served: stays in the backlog
+                qlen = len(q)
+                if qlen > st["max_depth"]:
+                    st["max_depth"] = qlen
                 continue
-            stats[j.labels]["jobs"] += 1
             started = False
-            for i in sets[j.labels]:
-                if free[sig_list[i]] > 0:
-                    free[sig_list[i]] -= 1
-                    stats[j.labels]["waits"].append(0.0)
+            for i in idxs:
+                if free_count[i] > 0:
+                    free_count[i] -= 1
+                    st["waits"].append(0.0)
                     n += 1
-                    heapq.heappush(events, (now + durations.get(f"{j.workflow}|{j.job}", _guess(j)), n, "free", i))
+                    heappush(events, (now + job_dur[id(j)], n, "free", i))
                     started = True
                     break
             if not started:
-                queues[j.labels].append((now, j))
-                stats[j.labels]["max_depth"] = max(stats[j.labels]["max_depth"], len(queues[j.labels]))
+                q = queues[jlabels]
+                q.append((now, j))
+                qlen = len(q)
+                if qlen > st["max_depth"]:
+                    st["max_depth"] = qlen
         else:
             i = obj
             best = None
+            best_t = 0.0
             for key in serves.get(i, ()):
                 q = queues[key]
-                if q and (best is None or q[0][0] < queues[best][0][0]):
-                    best = key
-            if best is None or now > end * 3:
-                free[sig_list[i]] += 1
+                if q:
+                    qt = q[0][0]
+                    if best is None or qt < best_t:
+                        best = key
+                        best_t = qt
+            if best is None or now > end3:
+                free_count[i] += 1
                 continue
             arrived, j = queues[best].popleft()
             stats[best]["waits"].append(now - arrived)
             n += 1
-            heapq.heappush(events, (now + durations.get(f"{j.workflow}|{j.job}", _guess(j)), n, "free", i))
+            heappush(events, (now + job_dur[id(j)], n, "free", i))
     if at_end is None:
         at_end = {k: len(q) for k, q in queues.items()}
     out = {}

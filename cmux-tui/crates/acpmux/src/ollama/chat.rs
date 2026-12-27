@@ -2,6 +2,7 @@
 //! streamed answer (`/api/chat`). The server is the person's own Ollama, or ollama.com with their
 //! `OLLAMA_API_KEY` for a cloud model that server does not run.
 
+use cmux_json::{JsonGet as _, JsonSet as _};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -104,7 +105,7 @@ impl Route {
         let running =
             super::json_of(client.get(format!("{}/api/ps", self.base)).send().await).await?;
         let same = |model: &&Value| model["name"] == self.model.as_str();
-        running["models"].as_array()?.iter().find(same)?["context_length"].as_u64()
+        running.get_array("models").iter().find(same)?.get_u64("context_length")
     }
 
     /// Streams one answer to `messages` into `answer`, telling `heard` each new piece. Dropped, it
@@ -135,15 +136,15 @@ impl Route {
             for line in lines.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
                 let event: Value =
                     serde_json::from_slice(line).map_err(|_| (INTERNAL, UNREADABLE.to_owned()))?;
-                if let Some(error) = event["error"].as_str() {
+                if let Some(error) = event.get_str("error") {
                     return Err(self.refused(None, error));
                 }
                 hear(&event, answer, &mut heard);
-                if event["done"] == true {
+                if event.get_bool("done") == Some(true) {
                     ended = Some(Ended {
-                        tokens: event["prompt_eval_count"].as_u64().unwrap_or(0)
-                            + event["eval_count"].as_u64().unwrap_or(0),
-                        cut_short: event["done_reason"] == "length",
+                        tokens: event.get_u64("prompt_eval_count").unwrap_or(0)
+                            + event.get_u64("eval_count").unwrap_or(0),
+                        cut_short: event.get_str("done_reason") == Some("length"),
                     });
                 }
             }
@@ -186,8 +187,8 @@ impl Route {
             }
             // An older Ollama says 403 for a model outside the plan.
             _ if status == Some(402) || said.contains("subscription") => format!(
-                "Your Ollama account's plan or credit does not cover {model}. Pick another model; \
-                 the ones on your own machine are free."
+                "Your Ollama account's plan or credit does not cover {model}. Add credit or a plan \
+                 at https://ollama.com/plans, or pick a model on your own machine: those are free."
             ),
             Some(403) => format!(
                 "Your Ollama account or its settings do not allow {model}. Pick another model."
@@ -252,7 +253,7 @@ impl Post {
                 continue;
             }
             let said = response.json::<Value>().await.unwrap_or_default();
-            let said = said["error"].as_str().unwrap_or_default();
+            let said = said.get_str("error").unwrap_or_default();
             return Err(self.route.refused(Some(status), said));
         }
     }
@@ -314,13 +315,13 @@ impl Ask<'_> {
         }));
         let mut body = json!({"model": model, "messages": messages, "stream": stream});
         if !self.tools.is_empty() {
-            body["tools"] = json!(self.tools);
+            body.set("tools", json!(self.tools));
         }
         if let Some(think) = &self.think {
-            body["think"] = think.clone();
+            body.set("think", think.clone());
         }
         if let Some(size) = self.num_ctx {
-            body["options"] = json!({"num_ctx": size});
+            body.set("options", json!({"num_ctx": size}));
         }
         body
     }
@@ -345,13 +346,13 @@ impl Ability {
             shown["capabilities"].as_array().is_some_and(|all| all.iter().any(|c| c == what))
         };
         let thinks = can("thinking") || known.is_some_and(|m| m.reasoning);
-        let named = shown["thinking"]["values"].as_array().filter(|v| !v.is_empty());
-        let (levels, default_level) = match named {
-            Some(values) => {
-                (values.iter().filter_map(level).collect(), level(&shown["thinking"]["default"]))
+        let thinking = shown.get("thinking").unwrap_or(&Value::Null);
+        let (levels, default_level) = match thinking.get_array("values") {
+            values @ [_, ..] => {
+                (values.iter().filter_map(level).collect(), thinking.get("default").and_then(level))
             }
-            None if thinks => (vec![OFF.into(), ON.into()], Some(ON.into())),
-            None => (Vec::new(), None),
+            [] if thinks => (vec![OFF.into(), ON.into()], Some(ON.into())),
+            [] => (Vec::new(), None),
         };
         let most = shown["model_info"]
             .as_object()

@@ -113,7 +113,17 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
   useEffect(() => {
     if (!expanded || !focusKey) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
       const inIsland = Boolean(target && island.current?.contains(target));
       const nowhere = !target || target === document.body || target === document.documentElement;
@@ -132,18 +142,42 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
   // while it is still the one on show: a newer ask that lands mid-press gets a fresh card (IslandAsk
   // is keyed by the request), and a click that still arrives for the old one sends nothing.
   const current = useRef(state.attention?.id);
+  const mounted = useRef(true);
+  const attempt = useRef(0);
+  const inFlightItem = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useLayoutEffect(() => {
     current.current = state.attention?.id;
   });
   const answer = (item: NeedsYouItem, choice: NeedsYouAnswer) => {
-    if (item.id !== current.current) return;
+    if (item.id !== current.current || inFlightItem.current === item.id) return;
+    const focusAtSend = state.focus;
+    const id = ++attempt.current;
+    inFlightItem.current = item.id;
     setSending(item.id);
     setFailedFocus(undefined);
-    actions.answer(item, choice).then(
-      () => setSending(undefined),
+    let reply: Promise<unknown>;
+    try {
+      reply = Promise.resolve(actions.answer(item, choice));
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply.then(
       () => {
-        setSending(undefined);
-        setFailedFocus(state.focus);
+        if (inFlightItem.current === item.id && attempt.current === id) inFlightItem.current = undefined;
+        if (!mounted.current || attempt.current !== id) return;
+        setSending((now) => (now === item.id ? undefined : now));
+      },
+      () => {
+        if (inFlightItem.current === item.id && attempt.current === id) inFlightItem.current = undefined;
+        if (!mounted.current || attempt.current !== id) return;
+        setSending((now) => (now === item.id ? undefined : now));
+        if (current.current === item.id) setFailedFocus(focusAtSend);
       },
     );
   };

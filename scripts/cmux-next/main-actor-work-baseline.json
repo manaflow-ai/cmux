@@ -2,9 +2,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Billing/PaidPlanUpgrade.swift": {
   "JSON / property-list decode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/GitHubConnections+Entrypoints.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsHarnesses+Accounts.swift": {
   "string scan inside a loop": 1
  },
@@ -30,14 +27,6 @@
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentPriorityMarks.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentSessionParents.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentTurnStateFeed+Follow.swift": {
   "JSON / property-list encode": 2
  },
@@ -45,8 +34,7 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentTurnStateFeed.swift": {
-  "JSON / property-list encode": 1,
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/ChatsFeed.swift": {
   "JSON / property-list encode": 2,
@@ -75,8 +63,7 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneEnvironmentRequest.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
+  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitBranchPullRequest.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
@@ -97,26 +84,16 @@
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneNewTabText.swift": {
-  "JSON / property-list encode": 2
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneProjectFiles.swift": {
-  "synchronous file write or file-system change": 1
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneProjectInstructions.swift": {
-  "synchronous file write or file-system change": 2
+  "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift": {
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSandboxRuns.swift": {
   "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSavePanel.swift": {
-  "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneScrollAnchors.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneShell.swift": {
   "process launch": 1
@@ -141,7 +118,7 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ContextMenu.swift": {
-  "JSON / property-list encode": 2
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+DebugClick.swift": {
   "JSON / property-list decode": 1
@@ -151,12 +128,6 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+HoverPrefetch.swift": {
   "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+Links.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+NewTab.swift": {
-  "JSON / property-list encode": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+Popup.swift": {
   "JSON / property-list encode": 1
@@ -173,19 +144,8 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentSessionRemoteClient.swift": {
   "JSON / property-list decode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentUnsentDrafts.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Approvals/AcpmuxApprovalAnswerer.swift": {
   "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ClickTraceControl.swift": {
-  "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/DaemonPageValue.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RemoteAcpmuxWire.swift": {
   "JSON / property-list decode": 1
@@ -196,10 +156,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentTabSeed.swift": {
   "line split of a whole input": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentTabs.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Bookmarks/BookmarkChromiumSync.swift": {
   "JSON / property-list encode": 1
  },
@@ -209,20 +165,8 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserProfiles/BrowserProfileService+Lifecycle.swift": {
   "synchronous file write or file-system change": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserTabService+Emulation.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChatSettingsPush.swift": {
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChiefMove/ChiefMoveHandlers.swift": {
-  "synchronous file write or file-system change": 2
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudPresenter.swift": {
   "line split of a whole input": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+Updates.swift": {
-  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift": {
   "JSON / property-list decode": 1,
@@ -232,12 +176,8 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAXFrame.swift": {
   "Accessibility IPC (waits up to 6 s on an app that does not answer)": 8
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAgentCursor.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAgentPane.swift": {
-  "JSON / property-list decode": 2,
-  "synchronous file write or file-system change": 1
+  "JSON / property-list decode": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAgentPaneClick.swift": {
   "JSON / property-list decode": 2
@@ -260,8 +200,7 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/AcpmuxPermissionFeedBridge.swift": {
   "JSON / property-list decode": 2,
-  "JSON / property-list encode": 1,
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 2
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/AgentDialogDesk.swift": {
   "JSON / property-list decode": 1,
@@ -273,48 +212,17 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Focus/DebugPaletteCapture.swift": {
   "synchronous file write or file-system change": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Focus/DebugPaletteEntries.swift": {
-  "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/BrowserDeviceHandlers.swift": {
-  "JSON / property-list encode": 2
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ChiefInspectorPage.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/SettingsHandlers.swift": {
   "synchronous file write or file-system change": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspacePullRequestLinks.swift": {
-  "regular expression": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Hibernation/BrowserHibernation.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Hints/WindowHintTargets.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/History/AgentHistory.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/History/HiddenHistoryStore.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView+StopAll.swift": {
   "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeLinkPreviewProvider.swift": {
   "line split of a whole input": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/HostPressure/HostPressureService.swift": {
-  "JSON / property-list decode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/AppControl+Input.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/AppOnboardingServices+ClassicSessions.swift": {
-  "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/ExternalOpenController.swift": {
   "line split of a whole input": 1
@@ -322,18 +230,12 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/PasswordCSVFiles.swift": {
   "synchronous file write or file-system change": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/SettingsPageProvider+Backdrop.swift": {
-  "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/SettingsSharedLinks.swift": {
-  "JSON / property-list encode": 2
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Passwords/SamplePasswordStore.swift": {
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Phone/PhoneHandlers.swift": {
-  "JSON / property-list encode": 2,
-  "JSON encode with sorted keys": 2
+  "JSON / property-list encode": 1,
+  "JSON encode with sorted keys": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Popups/DebugPopups.swift": {
   "synchronous file write or file-system change": 2
@@ -344,35 +246,11 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/PeerApprovals+App.swift": {
   "JSON / property-list decode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/SSHService+PersonKey.swift": {
-  "JSON / property-list decode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings/MuseumArtSession.swift": {
   "string scan inside a loop": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarSections/SidebarLayoutRemote.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TerminalHostDelegate.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Themes/WorkspaceBackgroundStore.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Viewers/ViewerRecents.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Render/AppFailureCopy.swift": {
-  "regular expression": 3
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/ProgramStatusSeen.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/SidebarDocBridging.swift": {
-  "JSON / property-list encode": 5
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFBookmarkBridge.swift": {
   "JSON / property-list decode": 1
@@ -405,9 +283,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFVerificationBridge.swift": {
   "JSON / property-list decode": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserDownloadPlacement.swift": {
-  "synchronous file write or file-system change": 2
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/BrowserPageBusy.swift": {
   "JSON / property-list decode": 1
  },
@@ -436,40 +311,27 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/WebKit/WebKitDesignModeHandler.swift": {
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserAutomation/WebKitDriver+Cookies.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
+ "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserDownloadPlacement.swift": {
+  "synchronous file write or file-system change": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserExtensionMenuSource+Manifest.swift": {
   "JSON / property-list decode": 2
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextChiefMemory/ChiefMemoryInspectorModel.swift": {
-  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 3
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Hands/HandsEngine.swift": {
-  "JSON / property-list decode": 2,
-  "JSON / property-list encode": 2,
-  "process launch": 1
+  "JSON / property-list decode": 1,
+  "JSON / property-list encode": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Hands/HandsService.swift": {
-  "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentResponder+Nightly.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CatalogRequestHandlers.swift": {
-  "JSON / property-list encode": 2
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudEnvironmentRunner.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudRepositoryLocalRunner.swift": {
-  "JSON / property-list encode": 1
+  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/HoverCards/GroupHoverCardView.swift": {
   "line split of a whole input": 1
@@ -481,16 +343,10 @@
   "JSON / property-list encode": 1,
   "synchronous file write or file-system change": 4
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/OpenPanelMakeHistory.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/DeclarativePopupHost.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
+  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupModel+Validation.swift": {
-  "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/LabelParityProbe.swift": {
@@ -526,14 +382,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeMentions.swift": {
   "string scan inside a loop": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeSidebarSource.swift": {
-  "JSON / property-list decode": 3,
-  "JSON / property-list encode": 3
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/ChatColors/HomeChatColorStore.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient+Act.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
@@ -543,32 +391,16 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/HostedChiefCopy.swift": {
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/HostedChiefMigration.swift": {
-  "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/BrowserImportOfferState.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/ImportCardJSON.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
+  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenHubDebug.swift": {
-  "JSON / property-list decode": 2,
-  "JSON / property-list encode": 2
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenStore.swift": {
-  "JSON / property-list encode": 1,
-  "keychain call (securityd IPC; can wait on a prompt)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneBrowserHosts.swift": {
-  "synchronous file write or file-system change": 1
+  "JSON / property-list decode": 1,
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/MobileHostApproverSync.swift": {
   "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1,
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 2
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextNotifications/NotificationBannerFormatter.swift": {
   "line split of a whole input": 1
@@ -576,9 +408,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextNowPlaying/MediaRemoteAdapter.swift": {
   "a main-actor Task per line or event (batch with MainActorLineBatch)": 1,
   "process launch": 2
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextPages/BackdropImagesPageProvider.swift": {
-  "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageInputReadiness.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
@@ -590,8 +419,7 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView+Debug.swift": {
-  "JSON / property-list encode": 1,
-  "synchronous file write or file-system change": 2
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView+Evaluate.swift": {
   "JSON / property-list encode": 1
@@ -605,10 +433,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/FolderPicker/PickerSession.swift": {
   "synchronous file write or file-system change": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/FrecencyPersistence.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/Scopes/PaletteController+RankFixture.swift": {
   "JSON / property-list encode": 1,
   "JSON encode with sorted keys": 1
@@ -616,13 +440,10 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Android/AndroidScreenStream.swift": {
   "process launch": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextPhone/PhoneService.swift": {
-  "synchronous file write or file-system change": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteBrowser/LocalHost/LocalRemoteBrowserHost.swift": {
   "process launch": 1,
   "string scan inside a loop": 1,
-  "synchronous file write or file-system change": 4
+  "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhostService/ActionRegistry+WorkspaceLocalhost.swift": {
   "line split of a whole input": 1
@@ -630,25 +451,11 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextScreenshots/ScreenshotsModel.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/DeviceDirectory.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/JoinConsentModel+Page.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextServer/MachineStorage/MachineStoragePopover.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/AutoArchive/AutoArchiveLedger.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarLookedStore.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocStore+PendingChief.swift": {
-  "JSON / property-list decode": 2,
+  "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocStore.swift": {
@@ -656,7 +463,7 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarMirror.swift": {
   "JSON / property-list decode": 1,
-  "JSON / property-list encode": 5
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/DebugNativeRowToolsFixtureView.swift": {
   "window-server list query (CGWindowList*)": 1
@@ -682,8 +489,5 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateDropBack.swift": {
   "process launch": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+SurfaceHighlights.swift": {
-  "JSON / property-list encode": 1
  }
 }

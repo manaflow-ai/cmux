@@ -115,12 +115,34 @@ export interface HeaderState {
   readonly version: number;
 }
 
+/// Maximum pull request URLs retained in `stateSince` (LRU) so long-lived sessions stay bounded.
+export const MAX_PR_STATE_SINCE = 512;
+
 /// When the App first reported each pull request's current state (epoch ms), so a state the chat
 /// set itself (a close) can tell an older read from a newer one.
 const stateSince = new Map<string, { state: string; at: number }>();
 
+function rememberPullRequestState(url: string, state: string, at: number): void {
+  stateSince.delete(url);
+  stateSince.set(url, { state, at });
+  while (stateSince.size > MAX_PR_STATE_SINCE) {
+    const oldest = stateSince.keys().next().value;
+    if (oldest === undefined) break;
+    stateSince.delete(oldest);
+  }
+}
+
 /// When the App first reported pull request `url` in the state it has now.
-export const pullRequestStateSince = (url: string): number | undefined => stateSince.get(url)?.at;
+export function pullRequestStateSince(url: string): number | undefined {
+  const entry = stateSince.get(url);
+  if (!entry) return undefined;
+  stateSince.delete(url);
+  stateSince.set(url, entry);
+  return entry.at;
+}
+
+/// Tests only: current `stateSince` cache size.
+export const pullRequestStateSinceSizeForTests = (): number => stateSince.size;
 
 const INITIAL: HeaderState = {
   pinned: false,
@@ -311,7 +333,7 @@ export function setHeaderState(value: unknown, view: string | null = null): void
   // The App's own reply or push (version 1 and up) is what the next page load starts from.
   if (version > 0) saveLook(next);
   const pr = next.pullRequest;
-  if (pr && stateSince.get(pr.url)?.state !== pr.state) stateSince.set(pr.url, { state: pr.state, at: Date.now() });
+  if (pr && stateSince.get(pr.url)?.state !== pr.state) rememberPullRequestState(pr.url, pr.state, Date.now());
   store.set(next, view);
 }
 

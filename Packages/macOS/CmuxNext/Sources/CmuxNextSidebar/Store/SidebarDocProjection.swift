@@ -89,7 +89,10 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     /// The bands' sections, with the workspace list's place.
     public var layout: SidebarLayoutDocument
     /// Each machine's nodes in order, by session id.
-    public var machines: [String: [Node]]
+    public var machines: [String: [Node]] { didSet { guests = Self.guests(machines) } }
+    /// The loose workspaces another machine's list holds (`cmux ssh` puts its workspace right below the current one, as
+    /// Cmd-N does), by the session they run on: each one's item and the session whose list holds it.
+    public private(set) var guests: [String: [Guest]] = [:]
     /// The item that places each workspace (any section).
     public var items: [SidebarDocWorkspaceRef: String] { didSet { placedBySession = Self.placedBySession(items) } }
     /// The workspace ids `items` places, by session id: made with the projection (off the main thread where the
@@ -154,6 +157,7 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
         layout = SidebarLayoutDocument(revision: revision, sections: sections)
         bandOrder = orders
         machines = wire.machines.mapValues { $0.map(Self.node) }
+        guests = Self.guests(machines)
         items = Dictionary(wire.items.map { ($0.ref, $0.item) }, uniquingKeysWith: { _, last in last })
         placedBySession = Self.placedBySession(items)
         machineSections = wire.machineSections
