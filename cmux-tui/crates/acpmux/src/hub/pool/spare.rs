@@ -207,6 +207,7 @@ impl Hub {
             let list = g.get_or_insert_with(|| read_file(&file_path()));
             let before = list.clone();
             change(list);
+            list.retain(|r| !is_ephemeral_cwd(&r.cwd));
             (list.clone(), *list != before)
         };
         if changed && let Err(e) = write_file(&file_path(), list.clone()) {

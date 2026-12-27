@@ -113,4 +113,9 @@ fn ephemeral_temp_cwds_are_excluded_from_recent_spares() {
         r("opencode", "/private/var/folders/fd/abc/T/optchat/shared", 400),
     ];
     assert_eq!(recent(&list, 500), vec![r("claude", "/Users/leoli/Projects", 100)]);
+
+    let bytes = serde_json::to_vec(&SpareFile { spares: list }).unwrap();
+    let sent = cmux_cloud_start_core::spare_shapes::shapes(&bytes, 500);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].harness, "claude");
 }
