@@ -59,7 +59,8 @@ struct SidebarHeldDragChange {
 /// A sidebar being filled (the app: Classic's workspaces coming back) shows its rows also under a resting pointer.
 /// The hold keeps rows from jumping under a reader; a restore only fills the list, and held back it left the sidebar at
 /// its first rows, its groups at "0 workspaces", beside a progress bar at 100%.
-@MainActor public enum SidebarFill {
+@MainActor public struct SidebarFill {
+    public init() {}
     /// `view`'s changes wait for no pointer while `filling` says yes; a held drag still holds them.
     public static func shows(in view: SidebarView, while filling: @escaping @MainActor () -> Bool) { view.list.heldDrag.fills = filling }
 }
